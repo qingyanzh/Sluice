@@ -24,7 +24,7 @@ final class SubscriptionGroupsTests: XCTestCase {
         XCTAssertEqual(node.endpoint, "[::1]:443")
         XCTAssertEqual(node.kind, "TROJAN")
         XCTAssertFalse(node.canDelete)
-        XCTAssertTrue(node.matches("A / HK"))
+        XCTAssertTrue(node.matches("A / HK", privacy: PrivacyDisplay()))
         XCTAssertEqual(subscriptionNodeLabel("@A/group/Auto%20Test"), "A / Auto Test · 策略组")
     }
 
@@ -70,7 +70,7 @@ final class SubscriptionGroupsTests: XCTestCase {
         XCTAssertEqual(node.endpoint, "example.test")
         XCTAssertEqual(node.filter, "HK,01")
         XCTAssertNil(node.copyableEndpoint)
-        XCTAssertFalse(node.matches("private"))
+        XCTAssertFalse(node.matches("private", privacy: PrivacyDisplay()))
     }
 
     func testReferencesKeepTheSourceIdentityAndDisplayReadableNames() {

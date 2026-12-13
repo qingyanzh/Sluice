@@ -101,12 +101,12 @@ pub struct SkippedNode {
 
 impl SkippedNode {
     pub(crate) fn new(name: impl Into<String>, key: String, error: &anyhow::Error) -> Self {
-        SkippedNode { name: name.into(), key, reason: format!("{error:#}"), kept: false }
+        SkippedNode { name: name.into(), key, reason: crate::connection_failure::chain_text(error), kept: false }
     }
 
     /// An entry from a text line or link, whose key comes from the parser's message.
     pub(crate) fn from_error(name: impl Into<String>, error: &anyhow::Error) -> Self {
-        let reason = format!("{error:#}");
+        let reason = crate::connection_failure::chain_text(error);
         SkippedNode { name: name.into(), key: key_from_error(&reason), reason, kept: false }
     }
 
@@ -1287,6 +1287,19 @@ impl Refresh {
     fn covers(&self, name: &str) -> bool {
         match self { Refresh::All => true, Refresh::Only(only) => only == name }
     }
+    /// The one subscription asked for by name: its download counts as asked for (a network
+    /// failure is a failure, `ruleset::as_requested`); the others that happen to be due in the
+    /// same build stay background downloads, so they cannot fail or mark this update.
+    fn asks_for(&self, name: &str) -> bool { matches!(self, Refresh::Only(only) if only == name) }
+}
+
+/// A single update names a subscription the profile has; an unknown or empty name is refused
+/// (`POST /v1/subscriptions/update?name=`), not a reload that downloads nothing.
+pub fn require_named(cfg: &Config, name: &str) -> Result<()> {
+    if name.is_empty() || !cfg.providers.iter().any(|p| p.name == name) {
+        bail!(crate::problem::Cause::new(crate::problem::Code::Failed, format!("unknown subscription {name:?}")));
+    }
+    Ok(())
 }
 
 tokio::task_local! { static FORCE_REFRESH: Option<Refresh>; }
@@ -1374,7 +1387,8 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             bail!("subscription {:?}: a template must be a Sluice template (sluice:template/…)", provider.name);
         }
         let interval = if provider.template { provider.update_interval_secs.min(TEMPLATE_CHECK_SECS) } else { provider.update_interval_secs };
-        let result = fetch_validated(&provider.path, base, max_age(&provider.name, interval), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
+        let fetch = fetch_validated(&provider.path, base, max_age(&provider.name, interval), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path));
+        let result = if refresh.as_ref().is_some_and(|r| r.asks_for(&provider.name)) { crate::ruleset::as_requested(fetch).await } else { fetch.await };
         let mut template = None;
         let (text, metadata, last_error) = match result {
             Ok(r) => {
@@ -1658,7 +1672,7 @@ async fn provider_nodes(cfg: &mut Config, provider: &crate::config::Subscription
             Ok(result) => decoded_body(&result.text).into_owned(),
             Err(e) => {
                 warn!("{}", subscription_failure(&format!("{}/{}", provider.name, spec.clash), &format!("{e:#}")));
-                out.push((spec.clash.clone(), Some(SkippedNode { name: spec.clash.clone(), key: "provider:download".into(), reason: format!("provider {:?} could not be downloaded: {e:#}", spec.clash), kept: false })));
+                out.push((spec.clash.clone(), Some(SkippedNode { name: spec.clash.clone(), key: "provider:download".into(), reason: format!("provider {:?} could not be downloaded: {}", spec.clash, crate::connection_failure::chain_text(&e)), kept: false })));
                 continue;
             }
         };

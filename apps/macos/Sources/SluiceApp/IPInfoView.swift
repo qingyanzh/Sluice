@@ -294,6 +294,7 @@ struct ExitRouteCard: View {
             }
         } header: {
             FormSectionTitle(text: title, icon: "point.topleft.down.to.point.bottomright.curvepath", tint: DS.Hue.sapphire.color) {
+                PrivacyEyeButton(kind: .exitIP)
                 Button("重新检测") { refresh() }
                     .glassButton()
                     .actionHelp("重新检测", detail: "重新查询线路与出口 IP")
@@ -379,11 +380,10 @@ struct ExitRouteCard: View {
                 if let info {
                     // An old reading while a new one is taken: the hint colour, not transparency (6.2).
                     // Masked while 出口 IP is hidden; the copy then is off and says so (`PrivacyDisplay`).
-                    let hidden = privacy.isHidden(.exitIP)
                     Text(verbatim: privacy.exitIP(info.ip)).font(DS.code).foregroundStyle(checking ? DS.ink3 : DS.ink).textSelection(.enabled)
-                    Button { copyText(info.ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hidden)
-                        .actionHelp("拷贝", detail: hidden ? PrivacyDisplay.Kind.exitIP.hiddenNote : info.ip)
+                    PrivacyCopyControl(kind: .exitIP, value: info.ip) { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+                        .actionHelp("拷贝", detail: privacy.exitIP(info.ip))
                 } else {
                     Text(verbatim: "—").font(DS.body).foregroundStyle(DS.ink2)
                 }
@@ -407,7 +407,7 @@ struct ExitRouteCard: View {
                 // Sluice not running: the Mac's own exit, and the line says so (9.4).
                 Text(([running ? nil : L("未经 Sluice"), place, info.isp] as [String?]).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             } else if let failure, !checking {
-                Text(Self.lookupFailure(failure, direct: exitDirect)).help(failure)
+                Text(Self.lookupFailure(failure, direct: exitDirect)).appHelp(failure)
             }
         }
     }

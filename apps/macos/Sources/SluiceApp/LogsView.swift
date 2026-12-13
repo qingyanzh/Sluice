@@ -13,6 +13,7 @@ struct LogsView: View {
     @State private var follow = true
     @State private var kind = Kind.all
     @AppStorage("logs.wrap") private var wrap = true
+    @PrivacySetting private var privacy
 
     /// Which lines to show: everything, one routing decision per connection, the core's
     /// other messages, or only warnings and errors.
@@ -33,7 +34,11 @@ struct LogsView: View {
     var body: some View { LiveScope(core.live) { liveBody } }
     @ViewBuilder private var liveBody: some View {
         let problems = core.logs.filter { LogSeverity(level: $0.level) != .normal }.count
-        let lines = core.logs.filter {
+        // Lines as shown, copied and searched: what the person hid stays hidden (emails, servers,
+        // exit IPs the core writes, `PrivacyDisplay.redact`); a search never finds a hidden value.
+        let all = privacy.hidden.isEmpty ? core.logs
+            : core.logs.map { LogLine(id: $0.id, time: $0.time, level: $0.level, message: privacy.redact($0.message)) }
+        let lines = all.filter {
             kind.admits($0)
                 && (filter.isEmpty || $0.message.localizedCaseInsensitiveContains(filter) || $0.level.localizedCaseInsensitiveContains(filter)
                     || LogLevel($0.level).label.localizedCaseInsensitiveContains(filter))

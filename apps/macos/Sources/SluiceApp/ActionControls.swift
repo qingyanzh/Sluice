@@ -158,12 +158,19 @@ final class ActionHelpAnchorView: NSView {
     /// Includes the waiting period, so mouse movement does not restart its timer.
     func isTracking(from source: NSView) -> Bool { anchor === source }
 
+    /// Every hint as shown: what the person hid stays hidden on hover too, a raw error included
+    /// (`PrivacyDisplay.redact`, the choice read when the hint opens).
+    static func shown(_ title: String, _ detail: String) -> (String, String) {
+        let privacy = PrivacyDisplay.current()
+        return (privacy.redact(title), privacy.redact(detail))
+    }
+
     func refresh(from anchor: NSView, title: String, detail: String) {
         // A click may already have dismissed the hint while the pointer remains
         // inside the button. Its new state must not immediately reopen the hint.
         guard self.anchor === anchor else { return }
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { hide(); return }
-        self.title = title; self.detail = detail
+        (self.title, self.detail) = Self.shown(title, detail)
         if panel != nil { present() }
     }
 
@@ -179,7 +186,7 @@ final class ActionHelpAnchorView: NSView {
         }
         hide()
         self.anchor = anchor
-        self.title = title; self.detail = detail
+        (self.title, self.detail) = Self.shown(title, detail)
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .mouseExited, .leftMouseDragged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
             if [.mouseMoved, .mouseEntered, .mouseExited, .leftMouseDragged].contains(event.type) {
                 self?.dismissIfOutside(screenPoint: NSEvent.mouseLocation)

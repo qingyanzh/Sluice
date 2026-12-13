@@ -17,27 +17,20 @@ struct PrivacyDisplay: Equatable, Sendable {
         case account, exitIP = "exit-ip", subscription, server
         var id: String { rawValue }
 
-        /// The kind's name (design-system.md 8: 账号 is a ChatGPT or Claude login).
-        var title: String {
-            switch self {
-            case .account: "账号"
-            case .exitIP: "出口 IP"
-            case .subscription: "订阅地址"
-            case .server: "节点服务器"
-            }
-        }
-        /// What hiding it covers, and how it then reads (the settings row).
+        /// What hiding it covers, and how it then reads (the settings row). The first kind is
+        /// emails, the Sluice account's (账户) and the ChatGPT and Claude logins' (账号) alike;
+        /// two that still read the same are told apart by their notes.
         var detail: String {
             switch self {
-            case .account: "Sluice 账户与 Claude、ChatGPT 账号的邮箱，隐藏后显示为 a•••@example.com"
-            case .exitIP: "公网出口 IP，隐藏后仅显示末两段"
+            case .account: "Sluice 账户与 Claude、ChatGPT 账号的邮箱，隐藏后显示为 a•••z@•••.com；读起来相同的账号以备注区分"
+            case .exitIP: "公网出口 IP，隐藏后仅显示最后一段"
             case .subscription: "订阅的地址与域名，隐藏后仅显示顶级域名"
             case .server: "节点的服务器地址，隐藏后仅显示最后一段与端口"
             }
         }
         var hiddenNote: String {
             switch self {
-            case .account: "账号已隐藏"
+            case .account: "邮箱已隐藏"
             case .exitIP: "出口 IP 已隐藏"
             case .subscription: "订阅地址已隐藏"
             case .server: "节点服务器已隐藏"
@@ -45,7 +38,7 @@ struct PrivacyDisplay: Equatable, Sendable {
         }
         var showTitle: String {
             switch self {
-            case .account: "显示账号"
+            case .account: "显示邮箱"
             case .exitIP: "显示出口 IP"
             case .subscription: "显示订阅地址"
             case .server: "显示节点服务器"
@@ -53,7 +46,7 @@ struct PrivacyDisplay: Equatable, Sendable {
         }
         var hideTitle: String {
             switch self {
-            case .account: "隐藏账号"
+            case .account: "隐藏邮箱"
             case .exitIP: "隐藏出口 IP"
             case .subscription: "隐藏订阅地址"
             case .server: "隐藏节点服务器"
@@ -73,11 +66,16 @@ struct PrivacyDisplay: Equatable, Sendable {
     }
     var stored: String { Kind.allCases.filter(hidden.contains).map(\.rawValue).joined(separator: ",") }
 
-    /// The choice as stored now; places outside views (notifications, menus) read it when they write.
-    static func current(_ defaults: UserDefaults = .standard) -> PrivacyDisplay {
+    /// The app's store (`core.preferences`, the windows' `defaultAppStorage`), set by the app's
+    /// `Core`; a test's own `Core` leaves it alone.
+    nonisolated(unsafe) static var store: UserDefaults = .standard
+    /// The choice as stored now in the app's store; places outside views read it when they write.
+    static func current() -> PrivacyDisplay { current(store) }
+    /// The choice as stored in `defaults` (a watcher or a test with its own store).
+    static func current(_ defaults: UserDefaults) -> PrivacyDisplay {
         PrivacyDisplay(stored: defaults.string(forKey: key) ?? "")
     }
-    static func set(_ kind: Kind, hidden: Bool, in defaults: UserDefaults = .standard) {
+    static func set(_ kind: Kind, hidden: Bool, in defaults: UserDefaults) {
         var display = current(defaults)
         display.setHidden(kind, hidden)
         defaults.set(display.stored, forKey: key)
@@ -95,6 +93,15 @@ struct PrivacyDisplay: Equatable, Sendable {
     func account(_ text: String) -> String { isHidden(.account) ? Self.maskEmails(in: text) : text }
     /// A public exit address, or several joined by any separator.
     func exitIP(_ text: String) -> String { isHidden(.exitIP) ? Self.maskAddresses(in: text, Self.maskIP) : text }
+    /// An allowed exit as the guard lists it: a single address (`/32`, `/128`, what the exit
+    /// finder adds) is an exit IP and masked; a wider range is the person's setting and shown.
+    func exitRange(_ range: String) -> String {
+        guard isHidden(.exitIP) else { return range }
+        let parts = range.split(separator: "/", maxSplits: 1).map(String.init)
+        let single = parts.count == 1 || parts[1] == "32" || parts[1] == "128"
+        guard single, Self.isAddress(parts[0]) else { return range }
+        return Self.maskIP(parts[0]) + (parts.count > 1 ? "/" + parts[1] : "")
+    }
     /// A subscription's whole address.
     func subscription(_ url: String) -> String { isHidden(.subscription) ? Self.maskURL(url) : url }
     /// A subscription's host alone (the cards and the nodes page show the host); the words for a
@@ -102,44 +109,54 @@ struct PrivacyDisplay: Equatable, Sendable {
     func subscriptionHost(_ host: String) -> String {
         isHidden(.subscription) && (host.contains(".") || host.contains(":")) ? Self.maskHost(host) : host
     }
+    /// A subscription's name: one that is its address's host (older subscriptions were named
+    /// after it) reads as the host does.
+    func subscriptionName(_ name: String, url: String) -> String {
+        guard let host = URL(string: url)?.host, !host.isEmpty, name == host else { return name }
+        return subscriptionHost(name)
+    }
     /// A node's server: `host`, `host:port` or `[v6]:port`.
     func server(_ endpoint: String) -> String { isHidden(.server) ? Self.maskEndpoint(endpoint) : endpoint }
 
-    // MARK: free text (events and notices)
+    // MARK: free text (events, notices, raw errors, logs)
 
-    /// Free text written before the choice could apply (an event's title, reason and detail),
-    /// masked when it is drawn so a toggle reaches what is already listed: emails while 账号 is
-    /// hidden; IPv4 and IPv6 literals while 出口 IP is hidden, except loopback and private ranges,
-    /// which are no exit address.
-    static func redact(text: String, hidden: Set<Kind>) -> String {
+    /// Free text the core or an earlier moment wrote (an event, a raw error, a log line), masked
+    /// when it is drawn, copied or put in a tooltip, so a toggle reaches what is already listed:
+    /// - 邮箱: every email;
+    /// - 节点服务器: every `host:port` and `[v6]:port`, and every bare mention of a known node
+    ///   server (`KnownServers`, from the catalog), since the core writes them into its errors
+    ///   (“connect to hk1.example.com:443”);
+    /// - 出口 IP: every public IPv4 and IPv6 literal; loopback, private, link-local, shared,
+    ///   documentation, benchmarking, multicast and reserved ranges are no exit and stay.
+    static func redact(text: String, hidden: Set<Kind>, servers: [String] = KnownServers.current) -> String {
         var out = text
         if hidden.contains(.account) { out = maskEmails(in: out) }
+        if hidden.contains(.server) { out = maskServers(in: out, known: servers) }
         if hidden.contains(.exitIP) { out = maskAddresses(in: out) { isPublic($0) ? maskIP($0) : $0 } }
         return out
     }
     func redact(_ text: String) -> String { Self.redact(text: text, hidden: hidden) }
     func redact(_ text: String?) -> String? { text.map(redact) }
 
-    /// Whether a literal is a public address: not loopback, private (RFC 1918, IPv6 ULA),
-    /// link-local, shared (100.64/10), unspecified or not an address at all.
+    /// Whether a literal is a public address. Not public: 0/8, 10/8, 100.64/10, 127/8,
+    /// 169.254/16, 172.16/12, 192.0.0/24, 192.0.2/24, 192.168/16, 198.18/15, 198.51.100/24,
+    /// 203.0.113/24, 224/4 and 240/4 (broadcast included); ::, ::1, fc00::/7, fe80::/10, ff00::/8,
+    /// 2001:db8::/32; an IPv4-mapped or NAT64 address by its IPv4 part.
     static func isPublic(_ text: String) -> Bool {
-        var v4 = in_addr()
-        if inet_pton(AF_INET, text, &v4) == 1 {
-            let b = withUnsafeBytes(of: &v4) { Array($0) }
-            switch (b[0], b[1]) {
-            case (0, _), (10, _), (127, _): return false
-            case (169, 254), (192, 168): return false
-            case (172, 16...31), (100, 64...127): return false
+        if let b = ipv4Bytes(text) {
+            switch (b[0], b[1], b[2]) {
+            case (0, _, _), (10, _, _), (127, _, _), (224...255, _, _): return false
+            case (169, 254, _), (192, 168, _), (172, 16...31, _), (100, 64...127, _), (198, 18...19, _): return false
+            case (192, 0, 0), (192, 0, 2), (198, 51, 100), (203, 0, 113): return false
             default: return true
             }
         }
-        guard let groups = ipv6Groups(text), let first = UInt16(groups[0], radix: 16) else { return false }
+        guard let groups = ipv6Groups(text) else { return false }
+        if let v4 = embeddedIPv4(groups) { return isPublic(v4) }
+        let first = UInt16(groups[0], radix: 16) ?? 0
         if groups.allSatisfy({ $0 == "0" }) || groups.dropLast().allSatisfy({ $0 == "0" }) && groups[7] == "1" { return false }
-        if first & 0xFE00 == 0xFC00 || first & 0xFFC0 == 0xFE80 { return false }
-        // An IPv4-mapped address is judged by its IPv4 part.
-        if groups[0..<5].allSatisfy({ $0 == "0" }) && groups[5] == "ffff", let hi = UInt16(groups[6], radix: 16), let lo = UInt16(groups[7], radix: 16) {
-            return isPublic("\(hi >> 8).\(hi & 0xFF).\(lo >> 8).\(lo & 0xFF)")
-        }
+        if first & 0xFE00 == 0xFC00 || first & 0xFFC0 == 0xFE80 || first & 0xFF00 == 0xFF00 { return false }
+        if groups[0] == "2001" && groups[1] == "db8" { return false }
         return true
     }
 
@@ -147,25 +164,27 @@ struct PrivacyDisplay: Equatable, Sendable {
 
     private static let emailPattern = try! NSRegularExpression(pattern: #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"#)
 
-    /// `alice@example.com` → `a•••@example.com`: the first character and the domain.
+    /// `alice.z@mail.example.com` → `a•••z@•••.com`: the local part's first and last character,
+    /// the domain's last label; a one-character local part keeps that one.
     static func maskEmail(_ email: String) -> String {
         guard let at = email.lastIndex(of: "@"), at > email.startIndex else { return dots }
-        return String(email[email.startIndex]) + dots + email[at...]
+        let local = email[..<at], domain = email[email.index(after: at)...]
+        let ends = local.count > 1 ? String(local.first!) + dots + String(local.last!) : String(local) + dots
+        return ends + "@" + maskHost(String(domain))
     }
     static func maskEmails(in text: String) -> String {
         replacing(emailPattern, in: text, with: maskEmail)
     }
 
-    /// IPv4 keeps its last two octets (`•••.•••.115.53`), IPv6 its last two groups
-    /// (`•••:a1b2:c3d4`, canonical); anything else is `•••`.
+    /// IPv4 keeps its last octet (`•••.•••.•••.53`), IPv6 its last group (`•••:c3d4`,
+    /// canonical); an IPv4-mapped or NAT64 address reads as its IPv4; anything else is `•••`.
     static func maskIP(_ text: String) -> String {
         let ip = text.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))
-        var v4 = in_addr()
-        if inet_pton(AF_INET, ip, &v4) == 1 {
-            let octets = ip.split(separator: ".")
-            return "\(dots).\(dots).\(octets[2]).\(octets[3])"
+        if let b = ipv4Bytes(ip) { return "\(dots).\(dots).\(dots).\(b[3])" }
+        if let groups = ipv6Groups(ip) {
+            if let v4 = embeddedIPv4(groups) { return maskIP(v4) }
+            return "\(dots):\(groups[7])"
         }
-        if let groups = ipv6Groups(ip) { return "\(dots):\(groups[6]):\(groups[7])" }
         return dots
     }
 
@@ -177,11 +196,11 @@ struct PrivacyDisplay: Equatable, Sendable {
         return "\(scheme)://\(maskHost(host))"
     }
 
-    /// All but the last label: `hk1.example.com` → `•••.com`; an IPv4 literal `•••.251`, an IPv6
-    /// literal `•••:c3d4`; a single label `•••`.
+    /// All but the last label: `hk1.example.com` → `•••.com`; an address literal as `maskIP`;
+    /// a single label `•••`.
     static func maskHost(_ text: String) -> String {
         let host = text.trimmingCharacters(in: CharacterSet(charactersIn: "[] "))
-        if let groups = ipv6Groups(host) { return "\(dots):\(groups[7])" }
+        if isAddress(host) { return maskIP(host) }
         let labels = host.split(separator: ".", omittingEmptySubsequences: true)
         guard labels.count > 1, let last = labels.last else { return dots }
         return "\(dots).\(last)"
@@ -201,11 +220,44 @@ struct PrivacyDisplay: Equatable, Sendable {
         return maskHost(endpoint)
     }
 
-    /// Every address in a list (“1.2.3.4, 2001:db8::1”) through `mask`, separators kept.
+    /// Every address in a text (“1.2.3.4, 2001:db8::1”) through `mask`, the rest kept. An
+    /// address stands alone: not inside a longer number or word (“1234.5.6.7”, “v1.2.3.4a”),
+    /// an IPv4 may carry a `:port`, an IPv6 needs two non-empty groups (“std::io::Error” is none).
     static func maskAddresses(in text: String, _ mask: (String) -> String) -> String {
-        replacing(addressPattern, in: text, with: mask)
+        replacing(addressPattern, in: text) { token in
+            guard isAddress(token) else { return nil }
+            if token.contains(":"), token.split(separator: ":", omittingEmptySubsequences: true).count < 2 { return nil }
+            return mask(token)
+        }
     }
-    private static let addressPattern = try! NSRegularExpression(pattern: #"(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}"#)
+    private static let addressPattern = try! NSRegularExpression(pattern:
+        #"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d|:(?!\d{1,5}(?![\w.:])))"# + "|" +
+        #"(?<![\w.:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?<=:)(?:\d{1,3}\.){3}\d{1,3})?(?![\w:]|\.\d)"#)
+
+    /// `host:port`, `[v6]:port` and the known servers' bare hosts, masked.
+    static func maskServers(in text: String, known: [String]) -> String {
+        var out = replacing(endpointPattern, in: text) { token in
+            let host = token.hasPrefix("[") ? String(token.dropFirst().prefix { $0 != "]" }) : String(token[..<(token.lastIndex(of: ":") ?? token.endIndex)])
+            if host.lowercased() == "localhost" || isAddress(host) && !isPublic(host) { return nil }
+            return maskEndpoint(token)
+        }
+        for host in known where out.contains(host) {
+            let pattern = try? NSRegularExpression(pattern: "(?<![\\w.-])" + NSRegularExpression.escapedPattern(for: host) + "(?![\\w-]|\\.\\w)")
+            if let pattern { out = replacing(pattern, in: out) { maskHost($0) } }
+        }
+        return out
+    }
+    private static let endpointPattern = try! NSRegularExpression(pattern:
+        #"\[[0-9A-Fa-f:.]+\]:\d{1,5}(?![\w.])"# + "|" +
+        #"(?<![\w.@-])(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3}):\d{1,5}(?![\w.:])"#)
+
+    static func isAddress(_ text: String) -> Bool { ipv4Bytes(text) != nil || ipv6Groups(text) != nil }
+
+    private static func ipv4Bytes(_ text: String) -> [UInt8]? {
+        var v4 = in_addr()
+        guard inet_pton(AF_INET, text, &v4) == 1 else { return nil }
+        return withUnsafeBytes(of: &v4) { Array($0) }
+    }
 
     /// The eight groups of an IPv6 address, lowercase without leading zeros; nil for anything else.
     private static func ipv6Groups(_ text: String) -> [String]? {
@@ -216,17 +268,48 @@ struct PrivacyDisplay: Equatable, Sendable {
         return stride(from: 0, to: 16, by: 2).map { String(UInt16(bytes[$0]) << 8 | UInt16(bytes[$0 + 1]), radix: 16) }
     }
 
-    private static func replacing(_ regex: NSRegularExpression, in text: String, with mask: (String) -> String) -> String {
+    /// The IPv4 inside an IPv4-mapped (`::ffff:0:0/96`) or NAT64 (`64:ff9b::/96`) address.
+    private static func embeddedIPv4(_ groups: [String]) -> String? {
+        let mapped = groups[0..<5].allSatisfy { $0 == "0" } && groups[5] == "ffff"
+        let nat64 = groups[0] == "64" && groups[1] == "ff9b" && groups[2..<6].allSatisfy { $0 == "0" }
+        guard mapped || nat64, let hi = UInt16(groups[6], radix: 16), let lo = UInt16(groups[7], radix: 16) else { return nil }
+        return "\(hi >> 8).\(hi & 0xFF).\(lo >> 8).\(lo & 0xFF)"
+    }
+
+    /// Each match through `mask`; nil keeps the match as it is.
+    private static func replacing(_ regex: NSRegularExpression, in text: String, with mask: (String) -> String?) -> String {
         var out = "", cursor = text.startIndex
         for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let range = Range(match.range, in: text) else { continue }
-            let token = String(text[range])
-            // A time (“12:30:05”) or a lone run of colons is not an address.
-            if token.contains(":") && ipv6Groups(token) == nil { continue }
-            out += text[cursor..<range.lowerBound] + mask(token)
+            guard let range = Range(match.range, in: text), let masked = mask(String(text[range])) else { continue }
+            out += text[cursor..<range.lowerBound] + masked
             cursor = range.upperBound
         }
         return out + text[cursor...]
+    }
+}
+
+/// The node servers the catalog knows, by host, for `PrivacyDisplay.redact`: a raw error names
+/// a server alone (“lookup hk1.example.com”) as often as with its port. Set by `Core` with the
+/// node records; read from any thread.
+enum KnownServers {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var hosts: [String] = []
+
+    static var current: [String] { lock.withLock { hosts } }
+
+    /// The hosts of `endpoints` (`host:port`, `[v6]:port`), longest first so a host is masked
+    /// before a shorter one inside it; loopback and private addresses left out.
+    static func set(_ endpoints: [String]) {
+        var found = Set<String>()
+        for endpoint in endpoints {
+            var host = endpoint
+            if host.hasPrefix("["), let close = host.firstIndex(of: "]") { host = String(host[host.index(after: host.startIndex)..<close]) }
+            else if let colon = host.lastIndex(of: ":"), !PrivacyDisplay.isAddress(host) { host = String(host[..<colon]) }
+            guard host.count > 3, host.lowercased() != "localhost", !(PrivacyDisplay.isAddress(host) && !PrivacyDisplay.isPublic(host)) else { continue }
+            found.insert(host)
+        }
+        let sorted = found.sorted { $0.count > $1.count }
+        lock.withLock { hosts = sorted }
     }
 }
 
@@ -261,7 +344,38 @@ struct PrivacyEyeButton: View {
             Image(systemName: hidden ? "eye.slash" : "eye").foregroundStyle(DS.ink2)
         }
         .buttonStyle(.borderless)
-        .actionHelp(hidden ? kind.showTitle : kind.hideTitle, detail: "与设置中的“隐私”同步，影响所有页面、菜单和通知")
+        .actionHelp(hidden ? kind.showTitle : kind.hideTitle, detail: "与设置中的“隐私”同步，作用于页面、菜单、事件与日志；已送达的系统通知、配置文本编辑器与诊断导出按各自规则处理")
+    }
+}
+
+/// The eye as a menu item, where a button cannot go (a system table's column title): the same
+/// symbol and words as `PrivacyEyeButton`.
+struct PrivacyEyeMenuItem: View {
+    let kind: PrivacyDisplay.Kind
+    @PrivacySetting private var privacy
+
+    var body: some View {
+        let hidden = privacy.isHidden(kind)
+        Button { $privacy.set(kind, !hidden) } label: {
+            Label(L(hidden ? kind.showTitle : kind.hideTitle), systemImage: hidden ? "eye.slash" : "eye")
+        }
+    }
+}
+
+/// The one hidden-copy look: a copy control of a kind that may be hidden is disabled while it
+/// is, with a visible note beside it saying so (a tooltip on a disabled control may never show).
+struct PrivacyCopyControl<Label: View>: View {
+    let kind: PrivacyDisplay.Kind
+    let value: String
+    @ViewBuilder var label: Label
+    @PrivacySetting private var privacy
+
+    var body: some View {
+        let hidden = privacy.isHidden(kind)
+        HStack(spacing: 4) {
+            Button { copyText(value) } label: { label }.disabled(hidden)
+            if hidden { Text(L(kind.hiddenNote)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).fixedSize() }
+        }
     }
 }
 
@@ -277,7 +391,7 @@ struct PrivacySettingsGroup: View {
                 }
             }
         } footer: {
-            Text("页面旁的眼睛按钮与此处同步。隐藏后不在悬停时显示全文，拷贝按钮不可用；事件列表随开关即时遮盖，已送达的系统通知不变；诊断导出另行脱敏，不受此设置影响")
+            Text("页面旁的眼睛按钮与此处同步。隐藏后不在悬停时显示全文，拷贝按钮不可用；事件列表与日志随开关即时遮盖。已送达的系统通知不变；配置文本编辑器显示原文，以便编辑；诊断导出另行脱敏，不受此设置影响")
         }
     }
 }
@@ -295,35 +409,33 @@ extension CommandSet {
     }
 }
 
-/// An account note in the rename sheet (“修改账号备注”). While 账号 is hidden a note that holds an
+/// An account note in the rename sheet (“修改账号备注”). While 邮箱 is hidden a note that holds an
 /// email would show it in the field: the field starts empty with the masked note as its prompt,
-/// and saving it empty keeps the old note, so a mask is never saved by accident. Any other note
-/// prefills as before.
+/// and saving it empty keeps the note, so a mask is never saved by accident; 清除备注 is its own
+/// action. The choice is read again when the sheet is drawn and saved (it can change while the
+/// sheet is open). Any other note prefills as before.
 struct AccountNoteDraft: Equatable {
-    /// What the field starts with.
-    let text: String
-    /// The masked old note as the field's prompt; nil when the note prefills.
-    let placeholder: String?
     let original: String
+    /// Started empty over a note that holds an email.
+    let blanked: Bool
 
     init(note: String, privacy: PrivacyDisplay) {
         original = note
-        let masked = privacy.account(note)
-        if masked != note {
-            text = ""; placeholder = masked
-        } else {
-            text = note; placeholder = nil
-        }
+        blanked = privacy.account(note) != note
     }
 
-    /// The field's prompt: the masked note, or the usual example.
-    var prompt: String { placeholder ?? "例如 工作" }
-    /// Whether saving an empty field is allowed (it keeps the old note).
-    var keepsOnEmpty: Bool { placeholder != nil }
+    /// What the field starts with.
+    var text: String { blanked ? "" : original }
+    /// The field's prompt: the note as shown now, or the usual example.
+    func prompt(_ privacy: PrivacyDisplay) -> String { blanked ? privacy.account(original) : "例如 工作" }
+    /// Whether saving an empty field is allowed (it keeps the note).
+    var keepsOnEmpty: Bool { blanked }
 
-    /// What saving writes for the typed text: trimmed; an empty field over a masked note keeps it.
-    func saved(_ typed: String) -> String {
+    /// What saving writes for the typed text: trimmed; an empty field keeps a note that holds an
+    /// email while emails are hidden, or when the field started empty over it.
+    func saved(_ typed: String, privacy: PrivacyDisplay) -> String {
         let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty && keepsOnEmpty ? original : name
+        guard name.isEmpty else { return name }
+        return blanked || privacy.account(original) != original ? original : ""
     }
 }

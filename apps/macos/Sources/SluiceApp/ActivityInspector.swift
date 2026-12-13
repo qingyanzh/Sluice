@@ -257,6 +257,7 @@ struct PublicExitSection: View {
             HStack {
                 Text(verbatim: title)
                 Spacer()
+                PrivacyEyeButton(kind: .exitIP)
                 Button(L("重新检测"), action: refresh).controlSize(.small).disabled(loading)
             }
         }
@@ -283,15 +284,14 @@ struct PublicExitSection: View {
             if let ip {
                 HStack(spacing: 4) {
                     // Masked while 出口 IP is hidden; the copy then is off and says so (`PrivacyDisplay`).
-                    let hidden = privacy.isHidden(.exitIP)
                     Text(verbatim: privacy.exitIP(ip)).font(DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    Button { copyText(ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote) }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hidden)
-                        .actionHelp("拷贝", detail: hidden ? PrivacyDisplay.Kind.exitIP.hiddenNote : ip)
+                    PrivacyCopyControl(kind: .exitIP, value: ip) { Image(systemName: "doc.on.doc").font(DS.footnote) }
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+                        .actionHelp("拷贝", detail: privacy.exitIP(ip))
                 }
             } else {
                 // A failed check is no reading ("—"), its reason under the name, not "无".
-                Text(verbatim: loading ? L("正在检测") : DisplayFormat.none).foregroundStyle(DS.ink3).help(error ?? "")
+                Text(verbatim: loading ? L("正在检测") : DisplayFormat.none).foregroundStyle(DS.ink3).appHelp(error ?? "")
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -430,7 +430,7 @@ struct ExitInspector: View {
                 if exit.checkFailed {
                     // The check itself failed: no address was read, so nothing says the exit is wrong.
                     Text(verbatim: exit.checkError.map { String(format: L("检测失败：%@"), CoreErrorSummary.text($0)) } ?? L("检测失败"))
-                        .foregroundStyle(Verdict.attention.color).help(exit.checkError ?? "")
+                        .foregroundStyle(Verdict.attention.color).appHelp(exit.checkError ?? "")
                 } else {
                     // The header tag's word for the state and its colour (`Exit.guardWord`).
                     let state = exit.guardWord
@@ -590,8 +590,7 @@ struct ExitInspector: View {
                     }
                 }
                 if let ip {
-                    Button(L("拷贝出口 IP")) { copyText(ip) }
-                        .disabled(privacy.isHidden(.exitIP)).appHelp(privacy.isHidden(.exitIP) ? PrivacyDisplay.Kind.exitIP.hiddenNote : "")
+                    PrivacyCopyControl(kind: .exitIP, value: ip) { Text(L("拷贝出口 IP")) }
                 }
                 if isNode { Button(L("在策略页打开")) { pane = .policy } }
             }
@@ -624,7 +623,7 @@ struct NodeTestRow: View {
             if let error = test.error {
                 // The core's own words only on hover (8.1); the reason in a few words here.
                 Text(verbatim: CoreErrorSummary.text(error)).foregroundStyle(Verdict.problem.color).lineLimit(2).multilineTextAlignment(.trailing)
-                    .help(readableNodeReferences(in: error))
+                    .appHelp(readableNodeReferences(in: error))
             } else {
                 let connect = test.connectMs.map { String(format: L("建连 %@"), DisplayFormat.latency(milliseconds: Int(clamping: $0))) }
                 let response = (test.firstResponseMs ?? test.latencyMs).map { String(format: L("首次响应 %@"), DisplayFormat.latency(milliseconds: $0)) }

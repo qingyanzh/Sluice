@@ -99,7 +99,7 @@ enum ClaudeQuotaAdvisor {
         let manager = CodexExtensionManager.claude
         guard manager.installed, manager.enabled, !manager.busy, !inProgress else { return }
         let running = ClaudeDesktopSession.runningPID != nil
-        if running, !confirmDesktopSwitch(to: ClaudeAccountNames.label(key), message: "先保存工作，Sluice 将退出并重新打开 Claude") { return }
+        if running, !confirmDesktopSwitch(to: ClaudeAccountNames.label(key, defaults: PrivacyDisplay.store), message: "先保存工作，Sluice 将退出并重新打开 Claude") { return }
         let refresher = AccountUsageRefresh.shared
         refresher.claudeSuspended = true
         Task {
@@ -126,12 +126,12 @@ enum ClaudeQuotaAdvisor {
 /// What a saved Claude account is called outside its page: the email, else the note; the email
 /// masked while 账号 is hidden (`PrivacyDisplay`), as the notifications and dialogs show it.
 enum ClaudeAccountNames {
-    static func label(_ key: String, defaults: UserDefaults = .standard) -> String {
+    static func label(_ key: String, defaults: UserDefaults) -> String {
         PrivacyDisplay.current(defaults).account(unmasked(key, defaults: defaults))
     }
 
     /// The name itself, for words stored as events (masked when drawn, `PrivacyDisplay.redact`).
-    static func unmasked(_ key: String, defaults: UserDefaults = .standard) -> String {
+    static func unmasked(_ key: String, defaults: UserDefaults) -> String {
         let usage = defaults.data(forKey: "claudeDesktop.directUsage").flatMap {
             try? JSONDecoder().decode([String: ClaudeAccountUsageEntry].self, from: $0)
         }?[key]

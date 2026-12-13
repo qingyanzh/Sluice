@@ -204,7 +204,9 @@ struct TokenUsageSection: View {
             Section("模型") { lines(breakdown.models, of: breakdown.total.total, colours: colours) }
             Section("来源") { lines(breakdown.sources, of: breakdown.total.total, colours: nil) }
             if !breakdown.accounts.isEmpty {
-                Section("账号") { lines(breakdown.accounts, of: breakdown.total.total, colours: nil) }
+                Section { lines(breakdown.accounts, of: breakdown.total.total, colours: nil) } header: {
+                    HStack(spacing: DS.inline) { Text("账号"); Spacer(minLength: DS.inline); PrivacyEyeButton(kind: .account) }
+                }
             }
         } else {
             Section {

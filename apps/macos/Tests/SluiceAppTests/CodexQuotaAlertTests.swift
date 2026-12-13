@@ -58,7 +58,7 @@ final class CodexQuotaAlertTests: XCTestCase {
     @MainActor func testTheWordsNameTheServiceTheAccountAndWhereToGo() throws {
         let snapshot = snapshot([account("a", session: 92, week: 10), account("b", session: 0, week: 0)])
         let advice = try XCTUnwrap(CodexQuotaAdvisor.advice(snapshot, threshold: 90, now: now))
-        let text = CodexQuotaWatch.text(advice, snapshot: snapshot, now: now)
+        let text = CodexQuotaWatch.text(advice, snapshot: snapshot, privacy: PrivacyDisplay(), now: now)
         XCTAssertEqual(text.title, "ChatGPT 五小时额度即将用完")
         XCTAssertTrue(text.hint.hasPrefix("a@example.com · 剩余 8%"))
         XCTAssertTrue(text.hint.hasSuffix("可切换到 b@example.com（剩余 100%）"))

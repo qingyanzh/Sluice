@@ -357,10 +357,14 @@ impl Reloader {
     pub async fn update_subscriptions(&self, only: Option<&str>) -> Result<String> {
         let _one_build = self.builds.lock().await;
         let path = self.path();
-        let build = self.reload_from(&path, "subscription update requested");
         match only {
-            Some(name) => ruleset::as_requested(subscription::with_refresh_of(name, build)).await,
-            None => ruleset::as_requested(subscription::with_refresh(true, build)).await,
+            // Only the named subscription's download is asked for (`Refresh::asks_for`); the
+            // rest of the build is an ordinary reload.
+            Some(name) => {
+                subscription::require_named(&read_config(&path)?, name)?;
+                subscription::with_refresh_of(name, self.reload_from(&path, "subscription update requested")).await
+            }
+            None => ruleset::as_requested(subscription::with_refresh(true, self.reload_from(&path, "subscription update requested"))).await,
         }
     }
 
@@ -375,7 +379,7 @@ impl Reloader {
             let max_age = if set.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
             match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::as_requested(ruleset::refresh_on(&set, config_dir(&path), max_age, Some(&router))))).await {
                 Ok(_) => updated += 1,
-                Err(e) => failed.push(format!("{e:#}")),
+                Err(e) => failed.push(crate::connection_failure::chain_text(&e)),
             }
         }
         (updated, failed)
@@ -917,6 +921,51 @@ mod tests {
         std::fs::File::open(&cache).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
         let path = write(&root, "start.conf", &format!("[Subscription]\nAir=policy-path={source}\n[Proxy Group]\nMain=select,DIRECT,use=Air\n[Rule]\nFINAL,DIRECT\n"));
         (root, path, cache, listener)
+    }
+
+    /// 更新此订阅 downloads the named subscription and only it: the other one, cached and
+    /// fresh, is not fetched; an unknown or empty name is refused.
+    #[tokio::test]
+    async fn a_named_update_downloads_only_that_subscription() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-named-update-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&root).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (a, b) = (format!("http://{address}/a"), format!("http://{address}/b"));
+        for (source, node) in [(&a, "OldA"), (&b, "OldB")] {
+            let cache = ruleset::cache_path(source, None);
+            std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+            std::fs::write(&cache, format!("{node} = trojan, {node}.example, 443, password=fixture\n")).unwrap();
+        }
+        let counts = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0)]);
+        let seen = counts.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+                let path = String::from_utf8_lossy(&request).split_whitespace().nth(1).unwrap_or("").to_string();
+                seen[usize::from(path == "/b")].fetch_add(1, Ordering::SeqCst);
+                let body = if path == "/b" { "NewB = trojan, b.example, 443, password=fixture\n" } else { "NewA = trojan, a.example, 443, password=fixture\n" };
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            }
+        });
+        let path = write(&root, "two.conf", &format!("[Subscription]\nA=policy-path={a}\nB=policy-path={b}\n[Proxy Group]\nMain=select,DIRECT,use=A,use=B\n[Rule]\nFINAL,DIRECT\n"));
+        let (cfg, _) = tokio::time::timeout(Duration::from_secs(5), subscription::with_refresh_of("A", build(read_config(&path).unwrap(), &path, true))).await.unwrap().unwrap();
+        assert_eq!(counts[0].load(Ordering::SeqCst), 1, "the named subscription is downloaded");
+        assert_eq!(counts[1].load(Ordering::SeqCst), 0, "the other, fresh in its cache, is not");
+        let nodes = |name: &str| cfg.subscriptions.iter().find(|s| s.group == name).unwrap().nodes.clone();
+        assert_eq!(nodes("A"), ["NewA"]);
+        assert_eq!(nodes("B"), ["OldB"]);
+        let config = read_config(&path).unwrap();
+        assert!(subscription::require_named(&config, "A").is_ok());
+        for name in ["", "Nope"] {
+            let error = subscription::require_named(&config, name).unwrap_err();
+            assert!(crate::connection_failure::chain_text(&error).starts_with("unknown subscription"), "{error:#}");
+        }
+        server.abort();
     }
 
     #[tokio::test]

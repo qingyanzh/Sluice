@@ -372,7 +372,12 @@ struct RequestInspector: View {
                                    icon: "mappin.and.ellipse"))
         }
         return VStack(alignment: .leading, spacing: 8) {
-            Text(L("决定链")).font(DS.bodyStrong).foregroundStyle(DS.ink)
+            // The chain ends at the node's server: its eye beside the title (`PrivacyDisplay`).
+            HStack(spacing: DS.inline) {
+                Text(L("决定链")).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                Spacer(minLength: DS.inline)
+                if decision.ending != .direct && decision.ending != .reject { PrivacyEyeButton(kind: .server) }
+            }
             RouteChain(steps: steps).padding(.horizontal, -8)
         }
     }
@@ -535,7 +540,8 @@ struct RequestInspector: View {
                     let note = row.notes[i]
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Circle().fill(Self.noteVerdict(note).color).frame(width: 7, height: 7)
-                        Text(note.text).font(DS.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        // The core's words name servers and exits: masked as everywhere (`PrivacyDisplay.redact`).
+                        Text(privacy.redact(note.text)).font(DS.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.vertical, 2)
                 }
@@ -543,7 +549,7 @@ struct RequestInspector: View {
                 if let error = exchange?.error {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Circle().fill(Verdict.problem.color).frame(width: 7, height: 7)
-                        Text(String(format: L("HTTP 请求失败：%@"), error)).font(DS.body).textSelection(.enabled)
+                        Text(String(format: L("HTTP 请求失败：%@"), privacy.redact(error))).font(DS.body).textSelection(.enabled)
                     }
                 }
             }

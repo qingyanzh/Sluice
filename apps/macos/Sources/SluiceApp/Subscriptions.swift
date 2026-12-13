@@ -482,7 +482,7 @@ private struct SubscriptionCard: View {
                 IconTile(symbol: "link", on: SubscriptionHealth(source.status).verdict != .ok, size: 32, tone: health.1)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
-                        Text(source.name).font(DS.heading).lineLimit(1)
+                        Text(verbatim: privacy.subscriptionName(source.name, url: source.url)).font(DS.heading).lineLimit(1)
                         StatusBadge(text: health.0, tone: health.1)
                         if !source.inLibrary {
                             StatusBadge(text: L("仅此配置"), tone: DS.ink2)

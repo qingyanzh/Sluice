@@ -443,8 +443,10 @@ struct ErrorText: View {
     let raw: String
     var example: String?
     @State private var open = false
+    /// The core's words masked as everywhere (`PrivacyDisplay.redact`): they name servers and exits.
+    @PrivacySetting private var privacy
     var body: some View {
-        let error = NoticeCatalog.explain(raw)
+        let error = NoticeCatalog.explain(privacy.redact(raw))
         VStack(alignment: .leading, spacing: 6) {
             Label(error.title, systemImage: "exclamationmark.triangle.fill")
                 .font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)

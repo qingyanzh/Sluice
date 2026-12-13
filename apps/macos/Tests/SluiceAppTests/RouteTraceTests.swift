@@ -14,10 +14,10 @@ final class RouteTraceTests: XCTestCase {
     func testTheTraceDecodesAndReadsInOrder() throws {
         let json = #"{"target":"www.example.com:443","sniffed":null,"mode":"rule","decided_by":"rule","rule":{"text":"DOMAIN-SUFFIX,example.com","index":2,"of":3,"list_picks":"DOMAIN-SUFFIX,example.com","list_policy":"Proxy"},"guard":null,"policy":"Proxy","path":["Proxy","HK"],"outbound":"HK","server":"hk.example:8388","process":null,"decrypt":false,"http":{"url":"https://example.com/ads","url_rewrite":{"kind":"reject","answer":"Dict"},"map_local":false,"request_script":null,"response_script":"fix"}}"#
         let trace = try JSONDecoder().decode(RouteTrace.self, from: Data(json.utf8))
-        let titles = trace.steps.map(\.0)
+        let titles = trace.steps(PrivacyDisplay()).map(\.0)
         XCTAssertEqual(titles.first, L("出站模式"))
         XCTAssertTrue(titles.contains(L("策略链")) && titles.contains(L("脚本")))
-        XCTAssertEqual(trace.steps.first { $0.0 == L("策略链") }?.1, "Proxy → HK")
-        XCTAssertEqual(trace.steps.first { $0.0 == L("规则") }?.2, String(format: L("第 %lld 条，共 %lld 条"), 2, 3))
+        XCTAssertEqual(trace.steps(PrivacyDisplay()).first { $0.0 == L("策略链") }?.1, "Proxy → HK")
+        XCTAssertEqual(trace.steps(PrivacyDisplay()).first { $0.0 == L("规则") }?.2, String(format: L("第 %lld 条，共 %lld 条"), 2, 3))
     }
 }
