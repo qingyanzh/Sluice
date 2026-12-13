@@ -1365,12 +1365,13 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
                 if provider.template {
                     template = Some(TemplateStatus { version: crate::ruleset::template_version(&r.text), from: r.from.to_string(), renamed_overrides: Vec::new() });
                 }
-                (r.text, r.metadata, r.last_error)
+                let fetched = !matches!(r.from, "cache" | "startup cache" | "stale cache" | "signed-cache");
+                (r.text, r.metadata, crate::problem::settled_failure(&provider.path, r.last_error, fetched))
             }
             Err(e) if strict && !cfg.library_subscriptions.contains(&provider.name) => return Err(e.context(format!("subscription {:?}", provider.name))),
             Err(e) => {
                 warn!("{}", subscription_failure(&provider.name, &format!("{e:#}")));
-                (String::new(), Default::default(), Some(crate::problem::Failure::of(&e)))
+                (String::new(), Default::default(), crate::problem::settled_failure(&provider.path, Some(crate::problem::Failure::of(&e)), false))
             }
         };
         let text = decoded_body(&text).into_owned();

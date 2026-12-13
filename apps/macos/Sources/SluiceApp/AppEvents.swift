@@ -590,8 +590,10 @@ private struct OwnCapsuleBefore26: ViewModifier {
 
 /// Leaves a popover or window with no focused control when it opens: AppKit gives the first
 /// key view the focus, and SwiftUI draws its ring even when the popover was opened with the mouse
-/// (VM rounds 13–14: 全部清除, then 重新检测 and the first ×). The window itself becomes first
-/// responder, so nothing shows a ring and Tab still starts the key view loop.
+/// (VM rounds 13–14: 全部清除, then 重新检测 and the first ×). The SwiftUI host itself becomes
+/// first responder, not the window: with the window as responder Tab never reached SwiftUI's
+/// focus system and showed no ring (VM round 15); from the host, Tab moves to the first
+/// focusable control, which the scroll view brings into view.
 struct InitialFocusNone: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Probe() }
     func updateNSView(_ view: NSView, context: Context) {}
@@ -601,9 +603,13 @@ struct InitialFocusNone: NSViewRepresentable {
             super.viewDidMoveToWindow()
             guard let window else { return }
             // After SwiftUI has made its own choice for the new window.
-            DispatchQueue.main.async { [weak window] in
-                guard let window, window.firstResponder !== window else { return }
-                if NSApp.currentEvent?.type != .keyDown { window.makeFirstResponder(nil) }
+            // The SwiftUI host this view sits in (a popover's content view is AppKit's frame).
+            var host: NSView? = superview
+            while let view = host, !String(describing: type(of: view)).contains("HostingView") { host = view.superview }
+            let target = host ?? window.contentView
+            DispatchQueue.main.async { [weak window, weak target] in
+                guard let window, let host = target, window.firstResponder !== host else { return }
+                if NSApp.currentEvent?.type != .keyDown { window.makeFirstResponder(host) }
             }
         }
     }

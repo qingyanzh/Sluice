@@ -113,6 +113,12 @@ struct SubscriptionHealth: Equatable {
     /// 已用 223 GB / 378 GB · 剩余 40% · 12月28日到期”. The expiry is left out where the health
     /// word already says it (`expiring`). `nodes` stands in for the count without a status.
     static func summary(_ status: SubscriptionStatus?, nodes: Int? = nil, expiry: Bool = true, now: Date = Date()) -> String {
+        summaryParts(status, nodes: nodes, expiry: expiry, now: now).joined(separator: " · ")
+    }
+
+    /// `summary`'s pieces, each whole (“28 个节点”, never “28”): a row that runs out of room drops
+    /// a piece, it does not cut one.
+    static func summaryParts(_ status: SubscriptionStatus?, nodes: Int? = nil, expiry: Bool = true, now: Date = Date()) -> [String] {
         var parts: [String] = []
         if let count = status?.nodeCount ?? nodes { parts.append(Localization.count("%lld 个节点", count)) }
         if let status {
@@ -120,7 +126,7 @@ struct SubscriptionHealth: Equatable {
             if status.usedFraction != nil { parts.append(String(format: L("剩余 %@"), status.remainingPercent)) }
             if expiry, let text = expiryPart(status, now: now) { parts.append(text) }
         }
-        return parts.joined(separator: " · ")
+        return parts
     }
 
     /// The expiry date alone, judged by the same lines: past is a problem, within 7 days needs
