@@ -282,6 +282,13 @@
           ": AppEventAction(title: \"重新检测\") { Task { await core.recheckNetwork() } }",
           1,
           "f2347eec8b2cb3cd87ad0fe6d02bf404abfee3b899fab7a0485322f547799cad"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "DispatchQueue.main.async { [weak window] in",
+          1,
+          "77a9a54ffe9eb4ae6ac67ecfc972347c4f3c3e67aba45ab9fa64940a4c65b621"
         ]
       ]
     },

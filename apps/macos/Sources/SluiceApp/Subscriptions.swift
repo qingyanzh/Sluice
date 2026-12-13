@@ -30,7 +30,7 @@ struct SubscriptionNotice: Identifiable, Hashable {
 /// How a subscription is doing, the one judgement every page reads (design-system.md 4.8, 6.4,
 /// 6.9 同源: the nodes page's row and inspector, the subscription card, the activity page's card
 /// and attention lines, the status menu): an update failure or a plan run out or expired is a
-/// problem, a failure with the last nodes still in use, a plan nearly used up (over 90%), ending
+/// problem, a failure with the last nodes still in use, a plan with less than 20% left (`lowRemaining`), ending
 /// within 7 days or a filter that leaves no node needs attention.
 struct SubscriptionHealth: Equatable {
     enum Kind: Equatable {
@@ -98,6 +98,12 @@ struct SubscriptionHealth: Equatable {
         }.map(\.0)
     }
 
+    /// The summary's expiry, nil where the health word already says it (`expiring`).
+    static func expiryPart(_ status: SubscriptionStatus?, now: Date = Date()) -> String? {
+        guard let status, let date = status.expiryDate, SubscriptionHealth(status, now: now).kind != .expiring else { return nil }
+        return expiryText(date, now: now)
+    }
+
     /// The expiry in one phrase: near or past, how near (`expiryNote`); otherwise the day.
     static func expiryText(_ date: Date, now: Date = Date()) -> String {
         expiry(date, now: now) != nil ? expiryNote(date, now: now) : String(format: L("%@到期"), DisplayFormat.date(date, now: now))
@@ -106,13 +112,13 @@ struct SubscriptionHealth: Equatable {
     /// A subscription in one line, as the nodes row and the status menu write it: “28 个节点 ·
     /// 已用 223 GB / 378 GB · 剩余 40% · 12月28日到期”. The expiry is left out where the health
     /// word already says it (`expiring`). `nodes` stands in for the count without a status.
-    static func summary(_ status: SubscriptionStatus?, nodes: Int? = nil, now: Date = Date()) -> String {
+    static func summary(_ status: SubscriptionStatus?, nodes: Int? = nil, expiry: Bool = true, now: Date = Date()) -> String {
         var parts: [String] = []
         if let count = status?.nodeCount ?? nodes { parts.append(Localization.count("%lld 个节点", count)) }
         if let status {
             if let usage = status.usageText { parts.append(usage) }
             if status.usedFraction != nil { parts.append(String(format: L("剩余 %@"), status.remainingPercent)) }
-            if let date = status.expiryDate, SubscriptionHealth(status, now: now).kind != .expiring { parts.append(expiryText(date, now: now)) }
+            if expiry, let text = expiryPart(status, now: now) { parts.append(text) }
         }
         return parts.joined(separator: " · ")
     }
@@ -125,11 +131,18 @@ struct SubscriptionHealth: Equatable {
         return date.timeIntervalSince(now) < 7 * 86400 ? .attention : nil
     }
 
-    /// The plan's use alone: used up is a problem, over 90% used needs attention, nil when it is
-    /// fine or not reported. The bar's colour is the quota scale's (`DS.quotaTint`, 6.4).
+    /// The one quota line (user, 2026-12-13: “统一用 20%，健康也按剩余 20% 提醒”): below this share
+    /// left a quota needs attention and every bar, ring and “剩余 x%” turns red (`DS.quotaTint`
+    /// and `DS.quotaLow` read it). Accounts and subscriptions alike.
+    static let lowRemaining = 0.20
+    /// Less than `lowRemaining` is left.
+    static func isLow(remaining fraction: Double) -> Bool { fraction < lowRemaining - 1e-9 }
+
+    /// The plan's use alone: used up is a problem, less than 20% left needs attention
+    /// (`lowRemaining`), nil when it is fine or not reported.
     static func quota(_ status: SubscriptionStatus) -> Verdict? {
         guard let used = status.usedFraction else { return nil }
-        return used >= 1 ? .problem : used > 0.9 ? .attention : nil
+        return used >= 1 ? .problem : isLow(remaining: 1 - used) ? .attention : nil
     }
 
     /// Calendar days from today to the expiry day: 0 on the day, negative once past. Every page

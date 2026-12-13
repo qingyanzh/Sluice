@@ -351,12 +351,28 @@ final class SameSourceTests: XCTestCase {
                     RuleSetRowModel(id: "o|RULE-SET|c", kind: "RULE-SET", source: "c", origin: "", profiles: "Work")]
         XCTAssertTrue(rows[1].otherProfiles)
         XCTAssertEqual(RuleSetsView.statusLine(shown: 3, all: rows, searching: false),
-                       String(format: L("%@ 个规则集"), "1") + " · " + String(format: L("其他配置 %@ 个"), "2"))
+                       Localization.count("%lld 个规则集", 1) + " · " + String(format: L("其他配置 %@ 个"), "2"))
     }
 
     func testAnErrorChainNamesEachAddressOnce() {
         let raw = "Gamma: download https://host-1a2b3c4d.com/[REDACTED]: connect https://host-1a2b3c4d.com/[REDACTED]: host-1a2b3c4d.com refused"
         XCTAssertEqual(AppNotice.collapsed(raw), "Gamma: download https://host-1a2b3c4d.com/[REDACTED]: connect …: … refused")
         XCTAssertEqual(AppNotice.collapsed("a\na\nb"), "a\nb", "a repeated line once")
+    }
+
+    /// One quota line, 20% left (user, 2026-12-13): the health word and every quota colour.
+    func testOneQuotaLineForTheWordAndTheColour() {
+        var environment = EnvironmentValues()
+        environment.colorScheme = .light
+        let accent = DS.accent.resolve(in: environment)
+        let warned = SubscriptionStatus(group: "A", url: "https://a.test", download: 81, total: 100, lastFetch: 1, nodeCount: 1)
+        XCTAssertEqual(SubscriptionHealth(warned, now: now).verdict, .attention, "81% used warns")
+        XCTAssertTrue(SubscriptionHealth.isLow(remaining: warned.remainingFraction ?? 1))
+        XCTAssertNotEqual(DS.quotaTint(remaining: (warned.remainingFraction ?? 1) * 100).resolve(in: environment), accent, "and is red")
+        let fine = SubscriptionStatus(group: "B", url: "https://b.test", download: 79, total: 100, lastFetch: 1, nodeCount: 1)
+        XCTAssertEqual(SubscriptionHealth(fine, now: now).kind, .ok, "79% used reads normal")
+        XCTAssertFalse(SubscriptionHealth.isLow(remaining: fine.remainingFraction ?? 1))
+        XCTAssertEqual(DS.quotaTint(remaining: (fine.remainingFraction ?? 1) * 100).resolve(in: environment), accent, "and is not red")
+        XCTAssertEqual(DS.quotaLow, SubscriptionHealth.lowRemaining * 100)
     }
 }

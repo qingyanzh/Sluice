@@ -391,23 +391,17 @@ struct EgressGuardView: View {
         let others = monitor?.others ?? []
         let recentViolations = (monitor?.violations ?? []).filter { Double($0.timeMs) / 1000 > Date().timeIntervalSince1970 - 600 }.count
         return LabeledContent {
-            if monitor != nil {
-                let verdict: Verdict = leaks > 0 ? .problem : recentViolations > 0 ? .attention : .ok
+            if let reading = monitor?.reading(leaks: leaks, recentViolations: recentViolations) {
                 HStack(spacing: 4) {
-                    Circle().fill(verdict.color).frame(width: 7, height: 7)
-                    Text(leaks > 0 ? L("\(leaks) 处泄漏") : recentViolations > 0 ? L("已断开 \(recentViolations) 条") : L("未发现泄漏"))
-                        .foregroundStyle(DS.ink2)
+                    Circle().fill(reading.verdict.color).frame(width: 7, height: 7)
+                    Text(verbatim: reading.word).foregroundStyle(DS.ink2)
                 }
                 // The verdict stays on one line; the label's detail wraps instead.
                 .fixedSize()
             }
         } label: {
             Text("全机监测")
-            Text(monitor.map { m in
-                L("每 4 秒复核 \(m.carried ?? 0) 条连接，断开 \(m.violationTotal ?? 0) 条")
-                    + L("，") + (others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice"))
-                    + (!m.seesOthers ? L("（无法查看其他程序，监测未生效）") : m.seesAll ? "" : L("（仅当前用户的程序）"))
-            } ?? L("复核连接是否合规，并检查本机是否有程序绕过 Sluice"))
+            Text(monitor?.reading(leaks: leaks, recentViolations: recentViolations).detail ?? L("复核连接是否合规，并检查本机是否有程序绕过 Sluice"))
         }
         .appHelp(others.isEmpty ? "" : others.prefix(12).map { "\($0.displayName) → \($0.remote)" }.joined(separator: "\n"))
     }

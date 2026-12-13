@@ -237,19 +237,19 @@ struct FigureText: View {
 /// the type keyword as the rules page writes it; the raw rule text in the help.
 struct RuleCell: View {
     let reading: RuleReading
+    /// The column width from which every row shows its type tag. Decided by the column, never
+    /// by the row: a ViewThatFits showed “IP-CIDR” on short rows and hid “DOMAIN-SUFFIX” on long
+    /// ones in the same column (VM round 14).
+    static let tagColumnWidth: CGFloat = 220
+    @State private var width: CGFloat = 0
+
     var body: some View {
-        // On the title's baseline, and always a full text line tall. The title names the rule and
-        // the type only qualifies it, so in a narrow column the type gives way first (it stays in
-        // the tooltip) instead of squeezing the title to a few letters.
-        // The tag is fixed size, so it is dropped whole when tag and title do not both fit: the
-        // title wins the column (the type stays in the help).
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if let tag = reading.tag { RuleTypeTag(type: tag) }
-                title
-            }
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let tag = reading.tag, width >= Self.tagColumnWidth { RuleTypeTag(type: tag) }
             title
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width = $0 }
         .appHelp(reading.raw)
     }
 

@@ -505,8 +505,18 @@ pub struct Block {
 
 const RECENT_BLOCKS: usize = 40;
 
-fn config_len_queues(config: &GuardConfig) -> Vec<std::collections::VecDeque<Block>> {
-    config.defs.iter().map(|_| std::collections::VecDeque::with_capacity(2 * RECENT_BLOCKS)).collect()
+/// One guard's refusals since the core started. Shared, not copied, across a reload: a request
+/// that waited for an exit check on the router being replaced finishes there and records its
+/// refusal after the new router took over (VM round 14: 3 refusals, the core reported 1).
+#[derive(Default)]
+pub(crate) struct Tally {
+    blocked: std::sync::atomic::AtomicU64,
+    /// Requests held back only because the node's exit could not be verified (not checked yet,
+    /// the check failed, or it expired), counted apart from `blocked`: an outage or a broken
+    /// route produces thousands of these and they are not refusals of a wrong exit.
+    held: std::sync::atomic::AtomicU64,
+    /// The latest rejected requests, newest last.
+    recent: Mutex<std::collections::VecDeque<Block>>,
 }
 
 /// (guard index, node name).
@@ -560,15 +570,10 @@ pub struct Guard {
     /// Fake-range addresses other interfaces hold right now (another app's TUN on
     /// 198.18.0.1): a socket bound to one is not proof it goes through Sluice.
     tunnel_addresses_elsewhere: Mutex<std::collections::HashSet<IpAddr>>,
-    blocked: Vec<std::sync::atomic::AtomicU64>,
-    /// Requests held back only because the node's exit could not be verified (not checked yet,
-    /// the check failed, or it expired), counted apart from `blocked`: an outage or a broken
-    /// route produces thousands of these and they are not refusals of a wrong exit.
-    held: Vec<std::sync::atomic::AtomicU64>,
+    /// Each guard's refusals (`Tally`), shared with the guards that replace this one on a reload.
+    tallies: parking_lot::RwLock<Vec<Arc<Tally>>>,
     /// Nodes guarded traffic went through lately, kept checked in the background.
     used: Mutex<HashMap<NodeKey, Instant>>,
-    /// The latest rejected requests per guard, newest last.
-    recent: Mutex<Vec<std::collections::VecDeque<Block>>>,
     /// Replaces the network probe in tests: (node, url) -> address.
     pub(crate) probe: Option<ProbeFn>,
     #[cfg(test)]
@@ -584,12 +589,10 @@ pub fn held_for_check(reason: &str) -> bool {
 
 impl Guard {
     pub fn new(config: GuardConfig) -> Self {
-        let blocked = config.defs.iter().map(|_| Default::default()).collect();
-        let held = config.defs.iter().map(|_| Default::default()).collect();
-        let recent = Mutex::new(config_len_queues(&config));
+        let tallies = parking_lot::RwLock::new(config.defs.iter().map(|_| Arc::new(Tally::default())).collect());
         Guard { config, network_epoch: Default::default(), exits: Default::default(), address_cache: Default::default(), datagrams: Default::default(), datagram_locks: Default::default(), https_cache: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), suspect_epoch: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), blocked, held, used: Default::default(),
-                recent, probe: None,
+                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), suspect_epoch: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), tallies, used: Default::default(),
+                probe: None,
                 #[cfg(test)] https_probe: None,
                 #[cfg(test)] datagram_probe: None }
     }
@@ -1083,20 +1086,20 @@ impl Guard {
             .map(|((_, node), _)| node.clone()).collect()
     }
 
+    fn tally(&self, index: usize) -> Option<Arc<Tally>> { self.tallies.read().get(index).cloned() }
+
     pub fn count_block(&self, index: usize) {
-        if let Some(c) = self.blocked.get(index) { c.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        if let Some(t) = self.tally(index) { t.blocked.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
     }
 
-    /// Counts a rejection and keeps it among the latest for this guard.
+    /// Counts a rejection, exactly once, in `blocked` or `held`, and keeps it among the latest
+    /// for this guard.
     pub fn record_block(&self, index: usize, target: &Target, node: Option<&str>, reason: &str, owner: Option<&crate::process::Owner>, network: &'static str) {
-        if held_for_check(reason) {
-            if let Some(c) = self.held.get(index) { c.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
-        } else {
-            self.count_block(index);
-        }
+        let Some(tally) = self.tally(index) else { return };
+        let counter = if held_for_check(reason) { &tally.held } else { &tally.blocked };
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let ips = node.and_then(|n| self.exit(index, n)).map(|e| e.ips).unwrap_or_default();
-        let mut recent = self.recent.lock();
-        let Some(queue) = recent.get_mut(index) else { return };
+        let mut queue = tally.recent.lock();
         // Refusals and requests held for an exit check each keep their own latest
         // RECENT_BLOCKS: an outage holds thousands of requests, and they must not push the
         // real refusals out (the card would show a count with no rows behind it).
@@ -1111,8 +1114,8 @@ impl Guard {
 
     /// Ties the newest unlinked block for `target` to the request record it was logged as.
     pub fn link_block(&self, index: usize, target: &str, request: u64) {
-        let mut recent = self.recent.lock();
-        let Some(queue) = recent.get_mut(index) else { return };
+        let Some(tally) = self.tally(index) else { return };
+        let mut queue = tally.recent.lock();
         if let Some(block) = queue.iter_mut().rev().find(|b| b.request.is_none() && b.target == target) { block.request = Some(request); }
     }
 
@@ -1187,26 +1190,27 @@ impl Guard {
         }
         self.teams.lock().extend(old.teams.lock().iter().map(|(k, v)| (k.clone(), v.clone())));
         // The refusal counts and the latest refusals are "since the core started", not since the
-        // last reload: a reload (a guard edit, a profile save) reset them and the app's count
-        // fell from 2 to nothing while the requests were still being refused (VM round 13).
-        let mut recent = self.recent.lock();
-        for (old_index, queue) in old.recent.lock().iter().enumerate() {
-            let Some(index) = by_name(old_index) else { continue };
-            let ordering = std::sync::atomic::Ordering::Relaxed;
-            self.blocked[index].fetch_add(old.blocked[old_index].load(ordering), ordering);
-            self.held[index].fetch_add(old.held[old_index].load(ordering), ordering);
-            if let Some(mine) = recent.get_mut(index) {
-                let mut merged = queue.clone();
-                merged.extend(mine.drain(..));
-                *mine = merged;
+        // last reload (VM round 13), and shared rather than copied (VM round 14): a request still
+        // deciding on the old router records into the same tally the new one reports.
+        {
+            let old_tallies = old.tallies.read();
+            let mut tallies = self.tallies.write();
+            for (old_index, tally) in old_tallies.iter().enumerate() {
+                if let Some(index) = by_name(old_index) { tallies[index] = tally.clone(); }
             }
         }
-        drop(recent);
         let old_monitor = old.monitor.lock();
         let mut monitor = self.monitor.lock();
         monitor.audited = old_monitor.audited;
         monitor.violation_total = old_monitor.violation_total;
         monitor.sweeps = old_monitor.sweeps;
+        // What the last sweep could see stands until the next one: reset, the app read “cannot
+        // see other programs” after every reload (VM round 14).
+        monitor.sees_all = old_monitor.sees_all;
+        monitor.processes = old_monitor.processes;
+        monitor.carried = old_monitor.carried;
+        *self.fed.lock() = *old.fed.lock();
+        *self.own_view.lock() = *old.own_view.lock();
         // Judged again once against this configuration's suspects.
         monitor.counted = old_monitor.counted.iter().map(|(flow, (index, _))| (*flow, (index.and_then(by_name), u64::MAX))).collect();
         monitor.pending = old_monitor.pending.clone();
@@ -1404,7 +1408,8 @@ impl Guard {
                     exit.map_or("null".into(), |e| e.checked_ms.to_string()),
                     exit.and_then(|e| e.error.as_deref()).map_or("null".into(), json_str))
             }).collect();
-            let recent: Vec<String> = self.recent.lock().get(index).map(|q| q.iter().rev().map(|b| format!(
+            let tally = self.tally(index).unwrap_or_default();
+            let recent: Vec<String> = Some(tally.recent.lock()).map(|q| q.iter().rev().map(|b| format!(
                 "{{\"time_ms\":{},\"target\":{},\"node\":{},\"ips\":[{}],\"reason\":{},\"process\":{},\"process_path\":{},\"pid\":{},\"network\":\"{}\",\"request_id\":{}}}",
                 b.time_ms, json_str(&b.target), b.node.as_deref().map_or("null".into(), json_str),
                 b.ips.iter().map(|ip| json_str(&ip.to_string())).collect::<Vec<_>>().join(","), json_str(&b.reason),
@@ -1417,8 +1422,8 @@ impl Guard {
                 json_str(&d.policy),
                 d.expect.iter().map(|n| json_str(&n.to_string())).collect::<Vec<_>>().join(","),
                 json_str(&d.probe), d.udp,
-                self.blocked[index].load(std::sync::atomic::Ordering::Relaxed),
-                self.held[index].load(std::sync::atomic::Ordering::Relaxed),
+                tally.blocked.load(std::sync::atomic::Ordering::Relaxed),
+                tally.held.load(std::sync::atomic::Ordering::Relaxed),
                 node_items.join(","))
         }).collect();
         let now = Instant::now();
@@ -1769,12 +1774,16 @@ mod tests {
         // Reloaded with another guard first: counts follow the guard by name, not by place.
         let new = Guard::new(config(r#"gemini = domains=gemini.google.com, policy=P, expect-ip=203.0.113.0/28"#));
         new.inherit(&old, &|_| true);
+        // VM round 14: a request that waited for the exit check on the router being replaced
+        // records its refusal there after the reload; it still counts, once.
+        old.record_block(1, &target, Some("N"), "could not check the exit of N: timed out", None, "HTTPS");
+        new.record_block(0, &Target::new("gemini.google.com", 443), Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS");
         let status: serde_json::Value = serde_json::from_str(&new.status_json(&|_| Vec::new())).unwrap();
         let claude = status["guards"].as_array().unwrap().iter().find(|g| g["name"] == "claude").unwrap();
-        assert_eq!((claude["blocked"].as_u64(), claude["held"].as_u64()), (Some(1), Some(1)));
-        assert_eq!(claude["recent"].as_array().unwrap().len(), 2);
+        assert_eq!((claude["blocked"].as_u64(), claude["held"].as_u64()), (Some(1), Some(2)), "every refusal once: 1 blocked, 2 held");
+        assert_eq!(claude["recent"].as_array().unwrap().len(), 3);
         let gemini = status["guards"].as_array().unwrap().iter().find(|g| g["name"] == "gemini").unwrap();
-        assert_eq!(gemini["blocked"].as_u64(), Some(0));
+        assert_eq!((gemini["blocked"].as_u64(), gemini["held"].as_u64()), (Some(1), Some(0)), "not mixed up with the guard that moved");
     }
 
     #[test]
@@ -2362,6 +2371,23 @@ mod tests {
         for c in all { crate::live::unregister(c.id); }
         assert_eq!(split_target("[2001:db8::1]:443"), ("2001:db8::1".into(), 443));
         assert_eq!(split_target("a.example:80"), ("a.example".into(), 80));
+    }
+
+    /// VM round 14: after a reload the monitor read “无法查看其他程序” until the next sweep.
+    #[test]
+    fn what_the_sweep_could_see_survives_a_reload() {
+        let config = || { let mut c = GuardConfig::default(); c.set(r#"telegram = ips="91.108.4.0/22", policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c };
+        let old = Guard::new(config());
+        let body = r#"{"flows":[{"udp":false,"local":"192.168.1.5:51000","remote":"91.108.4.10:443","pid":77,"path":"/Applications/T.app/Contents/MacOS/T"},{"udp":false,"local":"192.168.1.5:51001","remote":"1.1.1.1:443","pid":78,"path":"/usr/bin/x"}]}"#;
+        let t0 = Instant::now();
+        old.sweep_fed(body, t0).unwrap();
+        old.note_own_view(30, t0);
+        let before: serde_json::Value = serde_json::from_str(&old.monitor_json()).unwrap();
+        let new = Guard::new(config());
+        new.inherit(&old, &|_| true);
+        let after: serde_json::Value = serde_json::from_str(&new.monitor_json()).unwrap();
+        for key in ["processes", "sees_all", "own_processes", "fed"] { assert_eq!(after[key], before[key], "{key}"); }
+        assert!(after["processes"].as_u64().unwrap_or(0) > 1 || after["own_processes"].as_u64() == Some(30));
     }
 
     #[test]

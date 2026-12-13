@@ -123,22 +123,21 @@ enum DS {
     static let warnFill = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 208 / 255, green: 138 / 255, blue: 30 / 255, alpha: 1) })
     /// Problem: red.
     static let fail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 240 / 255, green: 128 / 255, blue: 128 / 255, alpha: 1) : NSColor(srgbRed: 187 / 255, green: 63 / 255, blue: 68 / 255, alpha: 1) })
-    /// Below this share left (percent) a quota turns red.
-    static let quotaLow = 40.0
+    /// Below this share left (percent) a quota turns red: the one line `SubscriptionHealth.lowRemaining`.
+    static let quotaLow = SubscriptionHealth.lowRemaining * 100
 
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
     static let quotaTrack = Color.primary.opacity(0.08)
 
-    /// The quota scale, by what is left: the accent blue from 40%, below it the released 2.1.8's
-    /// muted red (the verdict red, #BB3F44 / #F08687), darkening slightly as the quota runs out;
-    /// the system red read too loud on a bar (user, 2026-12-09). The one place a quota threshold is
-    /// set (docs/design-system.md 6.4). Subscription traffic uses the same line (red once less than
-    /// 40% of the plan is left, i.e. more than 60% used).
+    /// The quota scale, by what is left: the accent blue from 20% (`quotaLow`, the one line
+    /// `SubscriptionHealth.lowRemaining`, user 2026-12-13), below it the released 2.1.8's muted red
+    /// (the verdict red, #BB3F44 / #F08687), darkening slightly as the quota runs out; the system
+    /// red read too loud on a bar (user, 2026-12-09). The health word warns from the same line.
     static func quotaTint(remaining: Double) -> Color {
         let percent = min(100, max(0, remaining))
-        guard percent < quotaLow else { return accent }
+        guard SubscriptionHealth.isLow(remaining: percent / 100) else { return accent }
         let brightness = 0.94 + 0.06 * percent / quotaLow
         func shade(_ component: CGFloat) -> CGFloat {
             let linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)

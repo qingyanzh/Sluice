@@ -551,6 +551,11 @@ enum NoticeCatalog {
 
 private extension AppNotice {
     mutating func set(_ level: AppEventLevel, _ title: String, _ reason: String?, _ action: NoticeAction?) {
-        self.level = level; self.title = title; self.reason = reason; self.action = action
+        // A headline: English starts with a capital even when it starts with its subject
+        // (“Subscription “Gamma”…”; VM round 14 saw footers and the event list start lowercase).
+        // Node references read as names (`readableNodeReferences`) in every notice the catalog
+        // words, the core's problems included (VM round 14: “@六十/日本%2001” in a problem line).
+        self.level = level; self.title = Localization.sentence(readableNodeReferences(in: title))
+        self.reason = reason.map { readableNodeReferences(in: $0) }; self.action = action
     }
 }

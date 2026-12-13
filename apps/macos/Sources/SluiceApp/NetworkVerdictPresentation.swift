@@ -240,7 +240,9 @@ struct NetworkVerdictPresentation: Equatable {
             }
             // Without the node's name the sentence names the exit's node instead.
             guard let node else { return L(key.replacingOccurrences(of: "节点 %@ ", with: "出口节点").replacingOccurrences(of: "节点 %@", with: "出口节点")) }
-            return String(format: L(key), node)
+            // The node by its name for people, never the core's reference (VM round 14: “节点
+            // @六十/日本%2001 拒绝连接” as the activity headline).
+            return String(format: L(key), subscriptionNodeLabel(node))
         }
     }
 
@@ -316,7 +318,7 @@ struct NetworkVerdictPresentation: Equatable {
     /// “外网：异常 · 公网地址没有回应（直连检测）”, “出口：异常 · HK 01 · 连接超时（经出口的连接）”.
     static func evidenceText(_ report: CoreNetworkPath.Report) -> String {
         var text = layerName(report.layer) + "：" + stateName(report.state)
-        let detail = [report.node, report.code.map(reasonText)].compactMap { $0 }
+        let detail = [report.node.map(subscriptionNodeLabel), report.code.map(reasonText)].compactMap { $0 }
         if !detail.isEmpty { text += " · " + detail.joined(separator: " · ") }
         if let source = report.source { text += "（" + sourceName(source) + "）" }
         return text

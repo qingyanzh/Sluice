@@ -345,7 +345,14 @@ fn private_host(host: &str) -> String {
     if MASKED.get_or_init(|| Regex::new(r"^host-[0-9a-f]{8}\.[a-z]+$").unwrap()).is_match(host) {
         return host.to_string();
     }
-    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    // One host, one placeholder (VM round 14: a subscription's error showed two for one host):
+    // the same name written as a URL's host (lower case, IDNA) or as the error text writes it
+    // (any case, a trailing dot, Unicode) hashes the same.
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
+    let host = match url::Host::parse(&host) {
+        Ok(url::Host::Domain(domain)) => domain,
+        _ => host,
+    };
     let hash = hex::encode(Sha256::digest(host.as_bytes()));
     if host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.') {
         format!("host-{}.invalid", &hash[..8])
@@ -761,6 +768,15 @@ mod tests {
         for keep in ["encrypt-method=aes-256-gcm", "skip-cert-verify=true", "ws-path=/ray", "flow=xtls-rprx-vision", "port-hopping=443;20000-50000"] {
             assert!(out.contains(keep), "{keep:?} lost in:\n{out}");
         }
+    }
+
+    #[test]
+    fn one_host_masks_to_one_placeholder() {
+        let url = redact("download https://Sub.Example.com/link failed");
+        let masked = private_host("sub.example.com");
+        assert!(url.contains(&masked), "{url}");
+        for spelling in ["SUB.EXAMPLE.COM", "sub.example.com.", "[sub.example.com]"] { assert_eq!(private_host(spelling), masked, "{spelling}"); }
+        assert_eq!(private_host("例子.cn"), private_host("xn--fsqu00a.cn"), "Unicode and IDNA forms");
     }
 
     #[test]

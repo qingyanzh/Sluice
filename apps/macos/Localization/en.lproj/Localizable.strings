@@ -4323,3 +4323,6 @@
 "其他配置" = "Other profiles";
 "用于配置：%@" = "Used by profiles: %@";
 "其他配置 %@ 个" = "%@ in other profiles";
+"监测未生效" = "Not in effect";
+"无法查看其他程序" = "other programs can't be seen";
+"1 个规则集" = "1 rule set";
