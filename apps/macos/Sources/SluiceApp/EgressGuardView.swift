@@ -553,6 +553,7 @@ struct BlockFeed: View {
     var network: NetworkVerdictPresentation = .allFine
     private var waiting: String? { network.networkDown ? network.waitingTitle : nil }
     private var networkUnavailable: Bool { waiting != nil }
+    @PrivacySetting private var privacy
     @State private var showConnectivityHistory = false
     @State private var open: String?
     private var shownBlocks: [GuardStatus.Block] {
@@ -640,7 +641,7 @@ struct BlockFeed: View {
         var text = Text(verbatim: block.appName ?? L("未知来源")).foregroundStyle(DS.ink2)
         if let node = block.node {
             text = Text("\(text)\(Text(verbatim: " · " + L("经 \(subscriptionShortLabel(node))")).foregroundStyle(DS.ink3))" as LocalizedStringKey)
-            if let ip = block.ips.first { text = Text("\(text)\(Text(verbatim: " · " + L("出口 ")).foregroundStyle(DS.ink3))\(Text(verbatim: ip).foregroundStyle(DS.ink2))" as LocalizedStringKey) }
+            if let ip = block.ips.first { text = Text("\(text)\(Text(verbatim: " · " + L("出口 ")).foregroundStyle(DS.ink3))\(Text(verbatim: privacy.exitIP(ip)).foregroundStyle(DS.ink2))" as LocalizedStringKey) }
         } else {
             text = Text("\(text)\(Text(verbatim: " · " + L(block.short)).foregroundStyle(DS.ink3))" as LocalizedStringKey)
         }
@@ -655,6 +656,9 @@ struct BlockDetail: View {
     let count: Int
     @Environment(Core.self) private var core
     @Environment(\.openWindow) private var openWindow
+    @PrivacySetting private var privacy
+    /// The exits as shown and copied: masked while 出口 IP is hidden (`PrivacyDisplay`).
+    private var exits: String { block.ips.map(privacy.exitIP).joined(separator: ", ") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -677,7 +681,7 @@ struct BlockDetail: View {
                 row("目标", block.target, code: true)
                 if let network = block.network { row("协议", network) }
                 row("节点", block.node.map(subscriptionNodeLabel) ?? "—")
-                row("出口 IP", block.ips.isEmpty ? "—" : block.ips.joined(separator: ", "), code: true)
+                row("出口 IP", block.ips.isEmpty ? "—" : exits, code: true)
             }
             .padding(.horizontal, 12).padding(.vertical, 4)
             .quietPanel(in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
@@ -699,7 +703,7 @@ struct BlockDetail: View {
         [L("时间：\(DisplayFormat.dateTime(block.date))"), L("应用：\(block.appName ?? "—")"),
          L("进程：\(block.process ?? "—")\(block.pid.map { " (PID \($0))" } ?? "")"), L("路径：\(block.processPath ?? "—")"),
          L("目标：\(block.target)"), L("协议：\(block.network ?? "—")"), L("节点：\(block.node.map(subscriptionNodeLabel) ?? "—")"),
-         L("出口 IP：\(block.ips.joined(separator: ", "))"), L("原因：\(ConnectionNote.guardText(block.reason))")].joined(separator: "\n")
+         L("出口 IP：\(exits)"), L("原因：\(ConnectionNote.guardText(block.reason))")].joined(separator: "\n")
     }
 
     private func row(_ label: String, _ value: String, code: Bool = false, tone: Color? = nil) -> some View {

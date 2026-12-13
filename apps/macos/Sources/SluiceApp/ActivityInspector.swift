@@ -216,6 +216,7 @@ struct ThisMacInspector: View {
 /// An exit's addresses with where they are and whose network: IPv4, IPv6, place, provider,
 /// when checked, and 重新检测 in the header.
 struct PublicExitSection: View {
+    @PrivacySetting private var privacy
     let title: String
     let v4: PublicIPInfo?
     let v6: PublicIPInfo?
@@ -281,9 +282,12 @@ struct PublicExitSection: View {
         LabeledContent {
             if let ip {
                 HStack(spacing: 4) {
-                    Text(verbatim: ip).font(DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    // Masked while 出口 IP is hidden; the copy then is off and says so (`PrivacyDisplay`).
+                    let hidden = privacy.isHidden(.exitIP)
+                    Text(verbatim: privacy.exitIP(ip)).font(DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Button { copyText(ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote) }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("拷贝", detail: ip)
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hidden)
+                        .actionHelp("拷贝", detail: hidden ? PrivacyDisplay.Kind.exitIP.hiddenNote : ip)
                 }
             } else {
                 // A failed check is no reading ("—"), its reason under the name, not "无".
@@ -304,6 +308,7 @@ struct PublicExitSection: View {
 
 struct ExitInspector: View {
     @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
     @ObservedObject private var guardState = EgressGuardState.shared
     @ObservedObject private var quality = NodeTestHistory.shared
     @State private var lookups = ExitLookups.shared
@@ -465,7 +470,7 @@ struct ExitInspector: View {
             if let node {
                 if let server = node.server {
                     LabeledContent(L("服务器")) {
-                        Text(verbatim: server + (node.port.map { ":\($0)" } ?? "")).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
+                        Text(verbatim: privacy.server(server + (node.port.map { ":\($0)" } ?? ""))).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
                     }
                 }
                 if let kind = node.kind { LabeledContent(L("协议"), value: NodeProtocolName.display(kind)) }
@@ -480,7 +485,7 @@ struct ExitInspector: View {
             if let test { NodeTestRow(test: test) }
             if node == nil, let manual {
                 LabeledContent(L("服务器")) {
-                    Text(verbatim: manual.endpoint).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
+                    Text(verbatim: privacy.server(manual.endpoint)).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
                 }
                 LabeledContent(L("协议"), value: NodeProtocolName.display(manual.kind))
                 LabeledContent(L("来源"), value: manual.inLibrary ? L("节点库") : L("手动添加"))
@@ -584,7 +589,10 @@ struct ExitInspector: View {
                         .menuStyle(.button).fixedSize()
                     }
                 }
-                if let ip { Button(L("拷贝出口 IP")) { copyText(ip) } }
+                if let ip {
+                    Button(L("拷贝出口 IP")) { copyText(ip) }
+                        .disabled(privacy.isHidden(.exitIP)).appHelp(privacy.isHidden(.exitIP) ? PrivacyDisplay.Kind.exitIP.hiddenNote : "")
+                }
                 if isNode { Button(L("在策略页打开")) { pane = .policy } }
             }
             .controlSize(.small)

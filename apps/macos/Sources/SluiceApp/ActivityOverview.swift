@@ -322,13 +322,14 @@ extension Core {
             .compactMap { $0 }.joined(separator: " · ")
     }
 
-    func activityFacts(problems: [AppEvent]) -> ActivitySummary.Facts {
+    /// `privacy` masks the problems' words as drawn (`PrivacyDisplay.redact`).
+    func activityFacts(problems: [AppEvent], privacy: PrivacyDisplay = .init()) -> ActivitySummary.Facts {
         ActivitySummary.Facts(
             state: state, proxyWithoutCore: proxyWithoutCore,
             takingOver: displayedSystemProxyOn || displayedEnhancedModeOn, takeoverTitle: takeoverDescription.title,
             hasNodes: hasNodes, network: networkVerdict,
-            problems: problems.map { ($0.title, $0.level != .warning) },
-            problemReason: problems.first.flatMap { $0.hint ?? $0.detail },
+            problems: problems.map { ($0.title(privacy), $0.level != .warning) },
+            problemReason: problems.first.flatMap { $0.hint(privacy) ?? $0.detail(privacy) },
             hiddenProblems: events.hiddenProblemCount,
             mode: OutboundMode(rawValue: mode)?.title ?? mode, exit: activityExit,
             profile: URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent,
@@ -362,10 +363,11 @@ struct ActivityConclusion: View {
     @AppStorage(GettingStartedStep.hiddenKey) private var setupHidden = false
     @AppStorage(GettingStartedStep.customKey) private var customChosen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @PrivacySetting private var privacy
 
     var body: some View {
         let problems = events.standingProblems
-        let summary = ActivitySummary.make(core.activityFacts(problems: problems))
+        let summary = ActivitySummary.make(core.activityFacts(problems: problems, privacy: privacy))
         let steps = GettingStartedStep.current(core, customChosen: customChosen)
         let setup = !setupHidden && steps.contains { !$0.done }
         if part == .card {
@@ -536,8 +538,8 @@ struct ActivityConclusion: View {
             Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle((error ? Verdict.problem : Verdict.attention).color).accessibilityHidden(true)
             // The hint is the title's help, not the row's: the buttons have their own.
-            Text(Localization.sentence(problem.title)).font(DS.body).lineLimit(2)
-                .help(problem.hint ?? "")
+            Text(Localization.sentence(problem.title(privacy))).font(DS.body).lineLimit(2)
+                .help(problem.hint(privacy) ?? "")
             Spacer(minLength: 8)
             problemButton(problem)
             // A row can be closed (not a critical one); the conclusion still counts it.

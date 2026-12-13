@@ -70,8 +70,10 @@ struct RouteTrace: Decodable, Equatable {
         case decidedBy = "decided_by"; case guardName = "guard"
     }
 
-    /// The steps in order, as (title, value, detail) rows.
-    var steps: [(String, String, String)] {
+    /// The steps in order, as (title, value, detail) rows; a proxy's server masked while 节点服务器
+    /// is hidden (`PrivacyDisplay`; a direct exit's server is the target itself).
+    var steps: [(String, String, String)] { steps(PrivacyDisplay()) }
+    func steps(_ privacy: PrivacyDisplay) -> [(String, String, String)] {
         var out: [(String, String, String)] = []
         out.append((L("出站模式"), L(mode == "rule" ? "规则" : mode == "global" ? "全局代理" : "直接连接"),
                     decidedBy == "outbound-mode" ? L("由出站模式决定，未使用规则") : ""))
@@ -80,7 +82,7 @@ struct RouteTrace: Decodable, Equatable {
                     decidedBy == "rule" ? position : String(format: L("规则列表匹配 %@（策略 %@），但未使用"), rule.listPicks, rule.listPolicy)))
         if let guardName { out.append((L("出口守护"), guardName, L("此请求由出口守护判定或复核"))) }
         out.append((L("策略链"), path.joined(separator: " → "), ""))
-        out.append((L("出口"), outbound, server.map { L("服务器 ") + $0 } ?? ""))
+        out.append((L("出口"), outbound, server.map { L("服务器 ") + (Outbound.isDirect(outbound) ? $0 : privacy.server($0)) } ?? ""))
         if let transport {
             out.append((L("UDP 与 HTTP/3"), transport.udpText,
                         transport.udpMode == "block" ? L("拦截 UDP，使用 TCP") : transport.udpMode == "quic" ? L("仅 QUIC（HTTP/3）") : ""))
@@ -132,6 +134,7 @@ extension APIClient {
 
 struct RouteTraceView: View {
     @Environment(Core.self) var core
+    @PrivacySetting private var privacy
     let query: RouteTraceQuery
     @State private var trace: RouteTrace?
     @State private var error: String?
@@ -148,7 +151,7 @@ struct RouteTraceView: View {
             if let trace {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(trace.steps.enumerated()), id: \.offset) { _, step in
+                        ForEach(Array(trace.steps(privacy).enumerated()), id: \.offset) { _, step in
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
                                 Text(step.0).font(DS.body).foregroundStyle(DS.ink2).frame(width: 90, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {

@@ -335,7 +335,7 @@ struct PolicyView: View {
         TableColumnFit(columns: [
             .init(id: "name", ideal: nameWidth),
             .init(id: "current", ideal: currentWidth),
-            .init(id: "latency", ideal: 88),
+            .init(id: "latency", ideal: max(88, LatencyCell.minimumColumnWidth)),
         ])
     }
 
@@ -414,7 +414,8 @@ struct PolicyView: View {
                         LatencyCell(milliseconds: row.latency, testing: row.testing, absence: absence)
                     }
                 }
-                .width(min: 76, ideal: 88, max: 120).alignment(.trailing)
+                // Never narrower than its widest reading (`LatencyCell.minimumColumnWidth`).
+                .width(min: LatencyCell.minimumColumnWidth, ideal: max(88, LatencyCell.minimumColumnWidth), max: max(120, LatencyCell.minimumColumnWidth)).alignment(.trailing)
                 .customizationID("latency").disabledCustomizationBehavior(.visibility)
             } rows: {
                 ForEach(used) { row in

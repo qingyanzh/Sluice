@@ -89,7 +89,7 @@ extension AppCommand {
     static let setGlobalExit = AppCommand(id: "nodes.setGlobalExit", title: "设为全局出口", icon: "globe")
     static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "仅显示此订阅的节点", icon: "line.3.horizontal.decrease")
     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
-    static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新订阅", icon: "arrow.down.circle")
+    static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新此订阅", icon: "arrow.down.circle")
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
     /// A policy group's member on the nodes page, its one home: the row selected there, its
     /// details in that page's inspector (design-system.md 5: the policy page does not repeat them).

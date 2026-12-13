@@ -63,5 +63,13 @@ import XCTest
         XCTAssertEqual(overall(.exitFailed).tone, DS.warn)
         XCTAssertEqual(overall(.confirming(.internet)).title, "检测失败", "no network conclusion while confirming")
         XCTAssertFalse(overall(.confirming(.internet)).subline.contains("未验证的连接继续暂停"))
+        // A check in progress: the card's word is the guard's own (VM round 16: 正在检测出口 on
+        // the desktop card beside 检测中 on the activity card).
+        let checking = heldJSON().replacingOccurrences(of: #""state":"failed","allowed":false,"dual_stack":false,"checking":false"#,
+                                                       with: #""allowed":false,"dual_stack":false,"checking":true"#)
+        state.status = try JSONDecoder().decode(GuardStatus.self, from: Data(#"{"strict":true,"recheck":60,"real":[],"guards":[\#(checking)]}"#.utf8))
+        let word = core.guardState(state.status?.status(of: "chatgpt"), entry: settings.entries[0], guards: state, network: verdict(.normal)).word
+        XCTAssertEqual(overall(.normal).title, word)
+        XCTAssertEqual(word, "检测中")
     }
 }

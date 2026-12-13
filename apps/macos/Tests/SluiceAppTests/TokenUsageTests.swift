@@ -1,5 +1,6 @@
 import XCTest
 @testable import SluiceApp
+import SluiceMenuKit
 
 final class TokenUsageTests: XCTestCase {
     func testExtremeUsageCountersCannotOverflowParsingLedgerOrReports() {
@@ -364,6 +365,12 @@ final class TokenUsageTests: XCTestCase {
         XCTAssertEqual(months.last?.breakdown.models.first?.name, "gpt-a")
         XCTAssertEqual(TokenReport.label(days[days.count - 4].start, scale: .day, latest: false, calendar: calendar), "11/13")
         XCTAssertEqual(TokenReport.title(weeks[weeks.count - 2].start, scale: .week, calendar: calendar), "11/9 – 11/15")
+        // Days and months as every page writes them (DisplayFormat; VM round 16 saw "12 月 13 日").
+        let (locale, zone) = (DisplayFormat.locale, DisplayFormat.timeZone)
+        defer { DisplayFormat.locale = locale; DisplayFormat.timeZone = zone }
+        DisplayFormat.locale = Locale(identifier: "zh-Hans"); DisplayFormat.timeZone = calendar.timeZone
+        XCTAssertEqual(TokenReport.title(days[days.count - 4].start, scale: .day, calendar: calendar), "11月13日")
+        XCTAssertEqual(TokenReport.title(months[months.count - 1].start, scale: .month, calendar: calendar), "2026年11月")
     }
 
     func testMillionsAndSourceNames() {

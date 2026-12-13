@@ -35,6 +35,13 @@ struct NodeRecord: Identifiable {
     /// Only a real server is copied: not a chain's hops, a direct node's interface or a
     /// subscription's host (an empty endpoint means the node has no server of its own).
     var copyableEndpoint: String? { isSubscription || isChain || external != nil || endpoint.isEmpty ? nil : endpoint }
+    /// The endpoint as shown (`PrivacyDisplay`): a subscription's host while 订阅地址 is hidden, a
+    /// server while 节点服务器 is; an external program's local port is not sensitive.
+    func shownEndpoint(_ privacy: PrivacyDisplay) -> String {
+        guard !endpoint.isEmpty, external == nil else { return endpoint }
+        if isSubscription { return privacy.subscriptionHost(endpoint) }
+        return privacy.server(endpoint)
+    }
 
     init(line: String, id: String, section: String? = nil) {
         if let program = ExternalNode(line: line) {
@@ -106,8 +113,10 @@ struct NodeRecord: Identifiable {
         filter = ""; interval = ""; isSubscription = false; section = "Heading"
     }
 
-    func matches(_ query: String) -> Bool {
-        query.isEmpty || ([name, displayName, subscriptionNodeLabel(reference), kind, endpoint, transport, source ?? ""] + hops).contains { $0.localizedCaseInsensitiveContains(query) }
+    /// The search reads the server as shown: while it is hidden a query matches only the mask,
+    /// so the list never tells which row holds a hidden server (`PrivacyDisplay`).
+    func matches(_ query: String, privacy: PrivacyDisplay = .init()) -> Bool {
+        query.isEmpty || ([name, displayName, subscriptionNodeLabel(reference), kind, shownEndpoint(privacy), transport, source ?? ""] + hops).contains { $0.localizedCaseInsensitiveContains(query) }
     }
 }
 
@@ -188,6 +197,7 @@ enum NodesSheet: Identifiable {
 
 struct NodesView: View {
     @Environment(Core.self) var core
+    @PrivacySetting private var privacy
     @Binding var intent: NodesIntent?
     /// The one sheet the page shows (one `.sheet(item:)`, as the policy page's `PolicySheet`).
     @State private var sheet: NodesSheet?
@@ -379,7 +389,7 @@ struct NodesView: View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
         let source = NodeSource(key: sourceKey)
-        let inSource = allRecords.filter { $0.matches(query) && source.contains($0) }
+        let inSource = allRecords.filter { $0.matches(query, privacy: privacy) && source.contains($0) }
         let regions = NodeRegionFilter.regions(of: inSource)
         // A region that is no longer among the nodes shown stops narrowing the list.
         let activeRegion = regions.contains { $0.code == region } ? region : nil
@@ -560,7 +570,7 @@ struct NodesView: View {
         func widest(_ texts: [String]) -> CGFloat { texts.lazy.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0 }
         let availability = sections.map(NodeSourceAvailability.text).compactMap { $0 }
         return ColumnWidths(name: longestName(rows),
-                            latency: max(88, (widest(availability + [L("正在测试…")]) + 16).rounded(.up)),
+                            latency: max(88, LatencyCell.minimumColumnWidth, (widest(availability + [L("正在测试…")]) + 16).rounded(.up)),
                             region: min(200, max(64, (widest(rows.map(\.region)) + 16).rounded(.up))))
     }
 
@@ -630,8 +640,9 @@ struct NodesView: View {
                 // A host keeps its domain (the end); a node without a server of its own (a chain,
                 // a direct node) reads "—" (6.7 #2): its hops or interface are in the inspector.
                 if node.heading == nil {
-                    Text(verbatim: node.server.isEmpty ? DisplayFormat.none : node.server).cellForeground(node.server.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1)
-                        .truncationMode(.head).appHelp(node.server)
+                    let shown = node.record.shownEndpoint(privacy)
+                    Text(verbatim: node.server.isEmpty ? DisplayFormat.none : shown).cellForeground(node.server.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1)
+                        .truncationMode(.head).appHelp(shown)
                 }
             }
             .width(min: 120, ideal: 220, max: 320).customizationID("server")
@@ -883,7 +894,7 @@ struct NodesView: View {
     static let rowMenu: [CommandEntry] = [.command(.edit), .command(.showDetails), .command(.testLatency), .separator,
                                           .command(.useInGroup), .command(.setGlobalExit), .separator,
                                           .command(.copyName), .command(.copyServer), .separator, .command(.rename), .command(.delete)]
-    static let sourceMenu: [CommandEntry] = [.command(.updateSubscriptions), .command(.testLatency), .command(.showSourceOnly), .separator,
+    static let sourceMenu: [CommandEntry] = [.command(.updateSubscription), .command(.testLatency), .command(.showSourceOnly), .separator,
                                              .command(.addNode), .command(.newChain),
                                              .command(.edit), .command(.rename), .command(.copyAddress), .separator, .command(.delete)]
 
@@ -928,7 +939,7 @@ struct NodesView: View {
         } else {
             set.set(.rename, enabled: false, title: node.source != nil ? L("重命名（订阅中的节点随订阅更新）") : L("重命名（在配置文本中修改）")) {}
         }
-        if let endpoint = node.copyableEndpoint { set.set(.copyServer) { copyText(endpoint) } }
+        if let endpoint = node.copyableEndpoint { set.copyServer(endpoint, privacy) }
         else { set.set(.copyServer, enabled: false, title: L("拷贝服务器（此节点没有自己的服务器）")) {} }
         // The manual groups that list the node, the one it is chosen in checked (12.5's choice).
         let groups = core.groups.filter { $0.isSelectable && $0.options.contains { $0.name == node.reference } }
@@ -993,17 +1004,18 @@ struct NodesView: View {
             else { set.set(.addNode) { sheet = .addNode } }
             return set
         }
-        // The core updates every subscription at once; one alone is not yet possible.
-        set.set(.updateSubscriptions, enabled: core.state == .running && !core.updatingSubscriptions) {
-            Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) }; refresh() }
+        // This subscription alone (`POST /v1/subscriptions/update?name=`; VM round 16: the
+        // inspector offered 更新全部订阅 on one subscription).
+        set.set(.updateSubscription, enabled: core.state == .running && !core.updatingSubscriptions) {
+            Task { if let error = await core.updateSubscriptions(only: name) { core.fail(L("更新订阅"), message: error) }; refresh() }
         }
         if let source = NodeLibrary.contents(of: core.nodeLibrary.read()).subscriptions.first(where: { $0.name == name }) {
             set.set(.edit, enabled: core.canChangeProfile) { sheet = .subscription(source) }
             set.set(.rename, enabled: core.canChangeProfile) { sheet = .rename(.subscription(name)) }
-            set.set(.copyAddress) { copyText(source.url) }
+            set.copyAddress(source.url, privacy)
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除订阅"), confirm: .sheet) { sheet = .removal(LibraryRemoval(item: .subscription(name), core: core)) }
         } else if let own = SubscriptionSource.all(in: core.readConfig(), statuses: core.subscriptions).first(where: { $0.name == name }) {
-            set.set(.copyAddress) { copyText(own.url) }
+            set.copyAddress(own.url, privacy)
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除订阅"),
                     confirm: .alert(.init(title: String(format: L("删除订阅「%@」"), subscriptionNodeLabel(name)),
                                           message: L("将从当前配置中移除此订阅及其节点。可通过“编辑 > 撤销”恢复"), button: L("删除")))) {
@@ -1136,13 +1148,11 @@ struct NodeSourceCell: View {
                     .layoutValue(key: PriorityRow.Rank.self, value: 800)
             }
             ForEach(Array(figures.enumerated()), id: \.offset) { index, part in
-                Text(verbatim: index == 0 ? part : "· " + part).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
-                    .lineLimit(1).fixedSize()
+                PriorityRow.Piece(text: part, separated: index > 0)
                     .layoutValue(key: PriorityRow.Rank.self, value: 100 - index)
             }
             if let expiry {
-                Text(verbatim: figures.isEmpty ? expiry : "· " + expiry).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
-                    .lineLimit(1).fixedSize()
+                PriorityRow.Piece(text: expiry, separated: !figures.isEmpty)
                     .layoutValue(key: PriorityRow.Rank.self, value: 700)
             }
         }
@@ -1402,6 +1412,7 @@ enum NodeProtocolName {
 /// short line, this the whole of it.
 struct SubscriptionInspector: View {
     @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
     let section: NodeTableSection
     let commands: CommandSet
 
@@ -1415,7 +1426,11 @@ struct SubscriptionInspector: View {
                     NodeSourceIcon(section: section, header: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.display).foregroundStyle(DS.ink).lineLimit(1)
-                        Text(verbatim: status.map { L("订阅 · \($0.host)") } ?? L("订阅")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                        // The host masked while 订阅地址 is hidden, the eye beside it (`PrivacyDisplay`).
+                        HStack(spacing: 4) {
+                            Text(verbatim: status.map { L("订阅 · \(privacy.subscriptionHost($0.host))") } ?? L("订阅")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                            if status != nil { PrivacyEyeButton(kind: .subscription).font(DS.footnote) }
+                        }
                     }
                 }
                 .padding(.vertical, 4)
@@ -1474,8 +1489,8 @@ struct SubscriptionInspector: View {
                         Button(L("编辑…")) { edit.perform() }.disabled(!edit.enabled)
                     }
                     Spacer()
-                    if let update = commands[.updateSubscriptions] {
-                        Button(L(update.title ?? AppCommand.updateSubscriptions.title)) { update.perform() }.disabled(!update.enabled)
+                    if let update = commands[.updateSubscription] {
+                        Button(L(update.title ?? AppCommand.updateSubscription.title)) { update.perform() }.disabled(!update.enabled)
                     }
                 }
             }
@@ -1614,6 +1629,7 @@ struct NodeCountRow: View {
 /// link to the policy page. Everything the details sheet had is here; the sheet is gone (9.1).
 struct NodeInspector: View {
     @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
     @ObservedObject private var history = NodeTestHistory.shared
     let node: NodeRecord
     let latency: Int?
@@ -1692,7 +1708,13 @@ struct NodeInspector: View {
                     // A chain has no server of its own: the nodes it goes through.
                     LabeledContent("经过") { Text(verbatim: node.hops.joined(separator: " → ")).lineLimit(3).truncationMode(.tail) }
                 } else if !node.endpoint.isEmpty {
-                    LabeledContent("服务器") { Text(verbatim: node.endpoint).font(DS.code).textSelection(.enabled).lineLimit(1).truncationMode(.head) }
+                    // Masked while 节点服务器 is hidden; the eye beside it shows or hides it everywhere.
+                    LabeledContent("服务器") {
+                        HStack(spacing: 4) {
+                            Text(verbatim: node.shownEndpoint(privacy)).font(DS.code).textSelection(.enabled).lineLimit(1).truncationMode(.head)
+                            PrivacyEyeButton(kind: node.isSubscription ? .subscription : .server).font(DS.footnote)
+                        }
+                    }
                 }
                 LabeledContent("来源") { Text(verbatim: Self.source(of: node)) }
                     .appHelp(Self.ownership(of: node))

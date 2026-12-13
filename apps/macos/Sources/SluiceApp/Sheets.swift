@@ -140,10 +140,16 @@ struct SheetField: View {
     let prompt: String
     @Binding var text: String
     var multiline = false
+    /// The text as the system's secure field draws it (a hidden subscription address, `PrivacyDisplay`):
+    /// still pasted and edited, never shown.
+    var secure = false
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SheetLabel(label)
-            if multiline {
+            if secure {
+                SecureField(L(label), text: $text, prompt: Text(L(prompt)))
+                    .textFieldStyle(.sheet)
+            } else if multiline {
                 TextField(L(label), text: $text, prompt: Text(L(prompt)), axis: .vertical)
                     .lineLimit(4...8).textFieldStyle(.sheetCode)
             } else {

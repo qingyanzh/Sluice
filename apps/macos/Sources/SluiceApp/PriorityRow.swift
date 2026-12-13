@@ -80,3 +80,21 @@ struct PriorityRow: Layout {
         }
     }
 }
+
+extension PriorityRow {
+    /// A figure after another, “· 2027年1月到期”: the dot with the row's own spacing on both
+    /// sides (VM round 16: a space after the dot and the row's 8 pt before it read “3 个节点 ·2027…”),
+    /// dot and words one piece, so neither is shown without the other.
+    struct Piece: View {
+        let text: String
+        var separated = true
+        var body: some View {
+            HStack(spacing: DS.inline) {
+                if separated { Text(verbatim: "·") }
+                Text(verbatim: text)
+            }
+            .font(DS.body).monospacedDigit().cellForeground(DS.ink2)
+            .lineLimit(1).fixedSize()
+        }
+    }
+}

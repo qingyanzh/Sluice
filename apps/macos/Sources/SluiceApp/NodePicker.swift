@@ -294,6 +294,8 @@ struct ExitFinder: View {
 
 /// Results share address selection across nodes with the same exit.
 struct ExitFinderResults: View {
+    /// Exits masked while 出口 IP is hidden (`PrivacyDisplay`); the allowed range keeps the real one.
+    @PrivacySetting private var privacy
     let results: [ExitMeasurement.Result]
     @Binding var chosen: Set<String>
     let allowed: [String]
@@ -362,7 +364,7 @@ struct ExitFinderResults: View {
         } label: {
             HStack(spacing: 8) {
                 Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
-                Text(verbatim: ip).font(DS.codeStrong).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle).appHelp(ip)
+                Text(verbatim: privacy.exitIP(ip)).font(DS.codeStrong).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle).appHelp(privacy.exitIP(ip))
                 if actual { Text("实际出口").font(DS.footnote).foregroundStyle(DS.ink3) }
                 Spacer(minLength: 8)
                 if known {

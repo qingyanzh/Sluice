@@ -1744,9 +1744,9 @@
         [
           "async",
           "renameSheet",
-          "Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }",
+          "Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: label)) }",
           1,
-          "008316e5a461c562a87472e3ca8ff7ceae49111f39807478d1f6353463b9d70a"
+          "ab33df448178a4ed142130955f8256dada930b6356168e6290409b528987a6b5"
         ]
       ]
     },
@@ -2552,9 +2552,9 @@
         [
           "async",
           "sourceCommands",
-          "Task { if let error = await core.updateSubscriptions() { core.fail(L(\"更新订阅\"), message: error) }; refresh() }",
+          "Task { if let error = await core.updateSubscriptions(only: name) { core.fail(L(\"更新订阅\"), message: error) }; refresh() }",
           1,
-          "1aeeb1ac919de1813e46fd7124af4c6b72cc7fae5ab488bd560d41fec8f193b1"
+          "3f2590b4657e5aa84003feb60c6723c94f14bec86421566771036b5c4d3625fd"
         ],
         [
           "async",

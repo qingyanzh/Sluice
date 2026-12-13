@@ -169,6 +169,7 @@ struct SavedAccountCard: View {
     let activate: () -> Void
 
     @Environment(\.savedAccountColumns) private var columns
+    @PrivacySetting private var privacy
     @State private var showingResetCards = false
     @State private var refreshing = false
     @State private var refreshResult: String?
@@ -205,8 +206,10 @@ struct SavedAccountCard: View {
 
     private var account: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // Emails masked when 账号 is hidden (`PrivacyDisplay`), the help too: hover never reveals.
+            let label = privacy.account(self.label)
             Text(label).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle).appHelp(label)
-            let second = [detail, plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? ""].filter { !$0.isEmpty }
+            let second = [privacy.account(detail), plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? ""].filter { !$0.isEmpty }
             if !second.isEmpty {
                 Text(second.joined(separator: " · ")).font(DS.footnote).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(second.joined(separator: " · "))

@@ -353,10 +353,15 @@ impl Reloader {
     }
 
     /// Downloads every subscription now, ignoring cache age, and reloads.
-    pub async fn update_subscriptions(&self) -> Result<String> {
+    /// `only`: one subscription by name; the others keep their cache.
+    pub async fn update_subscriptions(&self, only: Option<&str>) -> Result<String> {
         let _one_build = self.builds.lock().await;
         let path = self.path();
-        ruleset::as_requested(subscription::with_refresh(true, self.reload_from(&path, "subscription update requested"))).await
+        let build = self.reload_from(&path, "subscription update requested");
+        match only {
+            Some(name) => ruleset::as_requested(subscription::with_refresh_of(name, build)).await,
+            None => ruleset::as_requested(subscription::with_refresh(true, build)).await,
+        }
     }
 
     /// Downloads every remote rule set of the running profile now; each keeps what it had
@@ -1202,7 +1207,7 @@ mod tests {
         assert_eq!(main.selected, "DIRECT");
         // Subscription nodes carry their source in the option name.
         let old = main.options.iter().map(|o| o.name.clone()).find(|n| n.contains("Old")).expect("cached node");
-        let update = { let core = core.clone(); tokio::spawn(async move { core.update_subscriptions().await }) };
+        let update = { let core = core.clone(); tokio::spawn(async move { core.update_subscriptions(None).await }) };
         tokio::time::timeout(Duration::from_secs(2), request_rx).await.unwrap().unwrap();
         // The download is in flight and will not finish until released.
         tokio::time::timeout(Duration::from_millis(500), core.select("Main", &old)).await

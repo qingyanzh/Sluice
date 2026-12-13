@@ -56,9 +56,11 @@ struct ExtensionsView: View {
     @ObservedObject var manager: CodexExtensionManager
     @ObservedObject private var tokens: TokenUsageStore
     @State private var switching: CodexAccount?
+    @PrivacySetting private var privacy
     @State private var removing: CodexAccount?
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
+    @State private var noteDraft = AccountNoteDraft(note: "", privacy: .init())
     @State private var page = ExtensionPage.chatGPT
     /// The extension this view is.
     var part: ExtensionPart = .accounts
@@ -98,7 +100,7 @@ struct ExtensionsView: View {
         }
         // The token logs, kept current while the token page is open.
         .task(id: part) { if part == .tokens { await tokens.keepFresh() } }
-        .alert(String(format: L("切换到 %@"), switching?.label ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
+        .alert(String(format: L("切换到 %@"), privacy.account(switching?.label ?? "")), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
                 if let account = switching { Task { await manager.perform(CodexExtensionRequest(.activate, accountID: account.id)) } }
@@ -150,7 +152,7 @@ struct ExtensionsView: View {
             if manager.installed && manager.enabled, !manager.waitingForDesktopLogin,
                let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) {
                 Section {
-                    QuotaAlertNotice(advice: advice, label: { CodexQuotaAdvisor.label($0, in: manager.snapshot) })
+                    QuotaAlertNotice(advice: advice, label: { privacy.account(CodexQuotaAdvisor.label($0, in: manager.snapshot)) })
                 }
             }
             if manager.installed && manager.enabled { accountsSection }
@@ -207,7 +209,7 @@ struct ExtensionsView: View {
                 }
             }
         } header: {
-            Text("已保存账号")
+            HStack(spacing: DS.inline) { Text("已保存账号"); Spacer(minLength: DS.inline); PrivacyEyeButton(kind: .account) }
         }
         .disabled(manager.blocksInput)
     }
@@ -239,7 +241,7 @@ struct ExtensionsView: View {
                                 }, resetCardCount: account.resetCredits?.availableCount,
                                 tone: .green,
                                 refresh: { try await manager.refreshUsage(for: account.id) },
-                                rename: { newLabel = account.label; renaming = account },
+                                rename: { noteDraft = AccountNoteDraft(note: account.label, privacy: privacy); newLabel = noteDraft.text; renaming = account },
                                 remove: { removing = account },
                                 activate: { switching = account })
     }
@@ -247,11 +249,14 @@ struct ExtensionsView: View {
     private func renameSheet(_ account: CodexAccount) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
-            SheetField(label: "账号备注", prompt: "例如 工作", text: $newLabel)
-            SheetFooter(error: nil, primary: "保存", enabled: !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            SheetField(label: "账号备注", prompt: noteDraft.prompt, text: $newLabel)
+            SheetFooter(error: nil, primary: "保存", enabled: noteDraft.keepsOnEmpty || !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         cancel: { renaming = nil }) {
                 renaming = nil
-                Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: newLabel)) }
+                // An empty field over a masked note keeps the note (`AccountNoteDraft`).
+                let label = noteDraft.saved(newLabel)
+                guard label != account.label else { return }
+                Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: label)) }
             }
         }.fittedSheet(width: 440)
     }

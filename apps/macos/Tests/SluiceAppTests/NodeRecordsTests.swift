@@ -41,7 +41,10 @@ final class NodeRecordsTests: XCTestCase {
         func group(_ name: String, _ options: [String]) -> PolicyGroup {
             PolicyGroup(group: name, type: "select", selected: options[0], options: options.map { GroupOption(name: $0, latencyMs: nil) })
         }
-        XCTAssertEqual(PolicyGroupContext.problem(group("失效订阅", ["REJECT"]), definition: definitions["失效订阅"], subscriptions: statuses)?.title, "订阅更新失败")
+        // One word for the group's state on every page (VM round 16): the failing subscription is the detail.
+        let failing = PolicyGroupContext.problem(group("失效订阅", ["REJECT"]), definition: definitions["失效订阅"], subscriptions: statuses)
+        XCTAssertEqual(failing?.title, "无可用节点")
+        XCTAssertTrue(failing?.detail.contains("Delta") == true)
         XCTAssertEqual(PolicyGroupContext.problem(group("法国", ["REJECT"]), definition: definitions["法国"], subscriptions: statuses)?.title, "无可用节点")
         XCTAssertNil(PolicyGroupContext.problem(group("拒绝", ["REJECT"]), definition: definitions["拒绝"], subscriptions: statuses), "REJECT on purpose is no problem")
         XCTAssertNil(PolicyGroupContext.problem(group("香港", ["香港 01", "香港 02"]), definition: definitions["香港"], subscriptions: statuses))

@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 
 enum SettingsSection: String, CaseIterable, Hashable {
-    case account, network, general, appearance, entry, desktop, menuBar, diagnostics, features
+    case account, network, general, appearance, entry, desktop, menuBar, diagnostics, features, privacy
     var title: String {
         switch self {
         case .features: "扩展"
@@ -17,6 +17,7 @@ enum SettingsSection: String, CaseIterable, Hashable {
         case .desktop: "桌面卡片"
         case .menuBar: "菜单栏"
         case .diagnostics: "诊断"
+        case .privacy: "隐私"
         }
     }
     var icon: String {
@@ -30,6 +31,7 @@ enum SettingsSection: String, CaseIterable, Hashable {
         case .desktop: "rectangle.on.rectangle"
         case .menuBar: "menubar.rectangle"
         case .diagnostics: "wrench.and.screwdriver"
+        case .privacy: "hand.raised"
         }
     }
 }
@@ -317,6 +319,8 @@ struct SettingsSectionContent: View {
             SettingsGroup(title: "菜单栏") {
                         MenuBarSettingsCard()
                     }
+        case .privacy:
+            PrivacySettingsGroup()
         case .diagnostics:
             SettingsGroup(title: titled ? "诊断" : "") {
                         DiagnosticsSettingsCard()
@@ -407,7 +411,7 @@ struct SettingsWindow: View {
 /// The settings window's subjects: what Sluice takes over, how it starts and looks, where it
 /// shows up, the account, and help when something goes wrong.
 enum SettingsWindowPane: String, CaseIterable {
-    case general, network, appearance, places, features, account, diagnostics
+    case general, network, appearance, places, features, privacy, account, diagnostics
 
     /// The settings window reopens on the section last viewed (`settings.pane`). A link that
     /// opens settings for a reason names its section first, or it lands wherever the user last
@@ -416,7 +420,7 @@ enum SettingsWindowPane: String, CaseIterable {
     func select() { UserDefaults.standard.set(rawValue, forKey: Self.storageKey) }
 
     /// Sidebar blocks, as System Settings separates its subjects.
-    static let groups: [[SettingsWindowPane]] = [[.general, .network], [.appearance, .places, .features], [.account, .diagnostics]]
+    static let groups: [[SettingsWindowPane]] = [[.general, .network], [.appearance, .places, .features], [.privacy, .account, .diagnostics]]
 
     var title: String {
         switch self {
@@ -425,6 +429,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .appearance: "外观"
         case .places: "菜单栏与桌面"
         case .features: "扩展"
+        case .privacy: "隐私"
         case .account: "账户"
         case .diagnostics: "诊断与反馈"
         }
@@ -436,6 +441,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .appearance: "外观与界面语言"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
         case .features: "Token 用量与账号切换：开启后显示在主窗口侧栏"
+        case .privacy: "隐藏账号、出口 IP、订阅地址与节点服务器"
         case .account: "Sluice 账户与授权"
         case .diagnostics: "导出诊断信息、崩溃报告与问题反馈"
         }
@@ -447,6 +453,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .appearance: "circle.lefthalf.filled"
         case .places: "menubar.rectangle"
         case .features: "puzzlepiece.extension"
+        case .privacy: "hand.raised"
         case .account: "person.crop.circle"
         case .diagnostics: "stethoscope"
         }
@@ -459,6 +466,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .appearance: ["深色", "浅色", "主题", "dark", "light", "theme"]
         case .places: ["菜单栏", "Dock", "桌面卡片", "图标", "menu"]
         case .features: ["账号切换", "Token", "ChatGPT", "Claude", "Codex", "扩展", "额度"]
+        case .privacy: ["隐藏", "邮箱", "账号", "IP", "订阅", "服务器", "privacy", "hide"]
         case .account: ["授权", "许可证", "登录", "license"]
         case .diagnostics: ["日志", "崩溃", "反馈", "报告", "诊断", "crash"]
         }
@@ -473,6 +481,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .appearance: [.appearance]
         case .places: [.entry, .menuBar, .desktop]
         case .features: [.features]
+        case .privacy: [.privacy]
         case .account: [.account]
         case .diagnostics: [.diagnostics]
         }

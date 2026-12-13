@@ -26,6 +26,7 @@ struct ClaudeAccountsView: View {
 
     @AppStorage("claudeDesktop.profiles") private var storedProfiles = Data()
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
+    @PrivacySetting private var privacy
     private var enabled: Bool { extensionManager.enabled }
     /// The default account's label as stored until people rename it (a value, not interface text).
     static let storedDefaultLabel = "默认账号"
@@ -41,6 +42,7 @@ struct ClaudeAccountsView: View {
     @State private var switching: Destination?
     @State private var renamingDefault = false
     @State private var label = ""
+    @State private var noteDraft = AccountNoteDraft(note: "", privacy: .init())
     @State private var pendingLogin: UUID?
     @ObservedObject private var tokens = TokenUsageStore.shared
     @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
@@ -114,16 +116,16 @@ struct ClaudeAccountsView: View {
         }
         .sheet(item: $editing) { profile in nameSheet(profile) }
         .sheet(isPresented: $renamingDefault) {
-            let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = noteDraft.saved(label)
             VStack(alignment: .leading, spacing: 16) {
                 SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
-                SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
+                SheetField(label: "账号备注", prompt: noteDraft.prompt, text: $label)
                 SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
                     defaultLabel = name.isEmpty ? Self.storedDefaultLabel : name; renamingDefault = false
                 }
             }.fittedSheet(width: 440)
         }
-        .alert(String(format: L("切换到 %@"), switching.map(displayLabel) ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
+        .alert(String(format: L("切换到 %@"), switching.map { privacy.account(displayLabel($0)) } ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
                 guard let destination = switching else { return }
@@ -165,7 +167,7 @@ struct ClaudeAccountsView: View {
             }
             if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
                 Section {
-                    ClaudeQuotaNotice(advice: advice, label: { displayLabel(destination(forKey: $0)) })
+                    ClaudeQuotaNotice(advice: advice, label: { privacy.account(displayLabel(destination(forKey: $0))) })
                 }
             }
             if pendingLogin != nil {
@@ -202,7 +204,7 @@ struct ClaudeAccountsView: View {
                         }
                     }
                 } header: {
-                    Text("已保存账号")
+                    HStack(spacing: DS.inline) { Text("已保存账号"); Spacer(minLength: DS.inline); PrivacyEyeButton(kind: .account) }
                 }
                 .disabled(pendingLogin != nil || extensionManager.blocksInput)
             }
@@ -288,7 +290,10 @@ struct ClaudeAccountsView: View {
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {
                                     if let profile { edit(profile) }
-                                    else { self.label = defaultLabel == Self.storedDefaultLabel ? L("默认账号") : defaultLabel; renamingDefault = true }
+                                    else {
+                                        noteDraft = AccountNoteDraft(note: defaultLabel == Self.storedDefaultLabel ? L("默认账号") : defaultLabel, privacy: privacy)
+                                        self.label = noteDraft.text; renamingDefault = true
+                                    }
                                 },
                                 remove: { removing = destination },
                                 activate: { switching = destination })
@@ -344,7 +349,8 @@ struct ClaudeAccountsView: View {
     }
 
     private func edit(_ profile: Profile) {
-        label = profile.label
+        noteDraft = AccountNoteDraft(note: profile.label, privacy: privacy)
+        label = noteDraft.text
         editing = profile
     }
 
@@ -378,10 +384,11 @@ struct ClaudeAccountsView: View {
     }
 
     private func nameSheet(_ profile: Profile) -> some View {
-        let name = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An empty field over a masked note keeps the note (`AccountNoteDraft`).
+        let name = noteDraft.saved(label)
         return VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
-            SheetField(label: "账号备注", prompt: "例如 工作", text: $label)
+            SheetField(label: "账号备注", prompt: noteDraft.prompt, text: $label)
             SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { editing = nil }) {
                 var updated = profiles
                 guard let index = updated.firstIndex(where: { $0.id == profile.id }) else { return }

@@ -932,6 +932,7 @@ struct AccountsDesktopCard: View {
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
     @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账号"
     @AppStorage("claudeDesktop.directUsage") private var storedUsage = Data()
+    @PrivacySetting private var privacy
     /// The Claude account open now ("default" or a profile id), nil when Claude isn't running.
     @State private var claudeCurrent: String?
     @State private var claudeOpening = false
@@ -1082,10 +1083,10 @@ struct AccountsDesktopCard: View {
             ?? snapshot?.credentialWarning.map { .init(L($0), .attention) }
         return AccountSummary(
             tool: .chatGPT, name: "ChatGPT",
-            account: current?.label ?? L(snapshot == nil ? "正在读取…" : "当前账号未保存"),
+            account: current.map { privacy.account($0.label) } ?? L(snapshot == nil ? "正在读取…" : "当前账号未保存"),
             detail: current?.plan, quotas: current.map(codexQuotas) ?? [], status: status, busy: codex.blocksInput,
             choices: (snapshot?.accounts ?? []).map { account in
-                .init(id: account.id, label: account.label,
+                .init(id: account.id, label: privacy.account(account.label),
                       enabled: account.id != snapshot?.currentID && !codex.blocksInput
                         && (snapshot.map { CodexAccountSwitching.canSwitch(to: account.id, in: $0) } ?? false),
                       plan: account.plan, quotas: codexQuotas(account), current: account.id == snapshot?.currentID)
@@ -1103,7 +1104,7 @@ struct AccountsDesktopCard: View {
     }
 
     private func switchCodex(to account: CodexAccount) {
-        guard confirmDesktopSwitch(to: account.label, message: "先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件") else { return }
+        guard confirmDesktopSwitch(to: privacy.account(account.label), message: "先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件") else { return }
         Task { await codex.perform(CodexExtensionRequest(.activate, accountID: account.id)) }
     }
 
@@ -1119,7 +1120,9 @@ struct AccountsDesktopCard: View {
     private var claudeSummary: AccountSummary {
         let profiles = profiles, usage = usage
         let keys = (defaultLabel.isEmpty ? [] : ["default"]) + profiles.map(\.id.uuidString)
-        func label(_ key: String) -> String {
+        // Emails masked while 账号 is hidden (`PrivacyDisplay`), in the card and its switch dialog.
+        func label(_ key: String) -> String { privacy.account(unmasked(key)) }
+        func unmasked(_ key: String) -> String {
             let entry = usage[key]
             if entry?.usesCodeLogin != true, let email = entry?.email, !email.isEmpty { return email }
             if entry?.authentication == "apiKey" { return "API Key" }

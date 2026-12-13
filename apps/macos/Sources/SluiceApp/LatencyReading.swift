@@ -97,6 +97,20 @@ struct LatencyCell: View {
         .appHelp(Self.help(reading, absence: absence))
     }
 
+    /// The narrowest a latency column may be: its widest reading ("正在测试…", "• 失败", "• 9999 ms")
+    /// in the table's font, the dot and the cell's own room, and the column title with its sort
+    /// arrow. A table that shrinks its columns (the inspector opened) must never cut it below this
+    /// (VM round 16: the policy page at 1180 pt read "●失" under a cut header).
+    static var minimumColumnWidth: CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let digits = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        func width(_ text: String, _ font: NSFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        let dot: CGFloat = 7 + 4
+        let readings = [width(L("正在测试…"), font), dot + width(L("失败"), font), dot + width(DisplayFormat.latency(milliseconds: 9999), digits)]
+        let title = width(L("延迟"), font) + 18
+        return (max(readings.max() ?? 0, title) + 16).rounded(.up)
+    }
+
     /// "—" says why it has no figure: the core is not running (or starting), else not tested yet.
     static func help(_ reading: LatencyReading, absence: String?) -> String {
         if reading.state == .noRoundTrip { return L("测试通过，但测试地址不保持连接，没有往返延迟") }

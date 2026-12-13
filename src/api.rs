@@ -1,7 +1,7 @@
 //! Minimal control API.
 //!
 //!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change (full URLs need the token)
-//!   POST /v1/subscriptions/update           download every subscription now and reload
+//!   POST /v1/subscriptions/update[?name=<n>] download every subscription (or the one named) now and reload
 //!   GET  /v1/scripts                        global switch, script sources/hashes and latest execution
 //!   GET  /v1/scripts/notifications          most recent 50 buffered script notifications
 //!   POST /v1/scripts/<name>/run             run one enabled cron script
@@ -670,7 +670,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             }
             .to_string(),
         ),
-        ("POST", "/v1/subscriptions/update") => match reloader.update_subscriptions().await {
+        ("POST", "/v1/subscriptions/update") => match reloader.update_subscriptions(query_param(query, "name").as_deref()).await {
             Ok(summary) => ("200 OK", serde_json::json!({ "ok": true, "summary": summary }).to_string()),
             Err(e) => ("400 Bad Request", error_json(&e).to_string()),
         },

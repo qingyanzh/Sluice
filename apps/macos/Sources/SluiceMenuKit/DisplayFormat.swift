@@ -40,6 +40,11 @@ public enum DisplayFormat {
         return date.formatted(style(sameYear ? .dateTime.month().day() : .dateTime.year().month().day()))
     }
 
+    /// A month of a year: "2026年11月" / "Nov 2026".
+    public static func month(_ date: Date) -> String {
+        date.formatted(style(.dateTime.year().month()))
+    }
+
     /// A day and its time: "11月20日 14:58" / "Nov 20 at 2:58 PM".
     public static func dateTime(_ date: Date, now: Date = Date()) -> String {
         let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)
