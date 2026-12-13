@@ -286,9 +286,9 @@
         [
           "callback",
           "viewDidMoveToWindow",
-          "DispatchQueue.main.async { [weak window] in",
+          "DispatchQueue.main.async { [weak window, weak target] in",
           1,
-          "77a9a54ffe9eb4ae6ac67ecfc972347c4f3c3e67aba45ab9fa64940a4c65b621"
+          "98d57672e29b9a7738331b276594e28fd03ef8186bf0ae570c3d16cd4419639a"
         ]
       ]
     },

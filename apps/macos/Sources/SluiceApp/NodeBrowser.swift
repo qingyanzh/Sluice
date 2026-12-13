@@ -1118,26 +1118,35 @@ struct NodeSourceCell: View {
     var body: some View {
         let health = SubscriptionHealth(section.status)
         let flagged = section.subscription != nil && (health.verdict == .attention || health.verdict == .problem)
-        let details = Self.details(section)
+        let figures = SubscriptionHealth.summaryParts(section.status, nodes: section.rows.count, expiry: false)
         let expiry = SubscriptionHealth.expiryPart(section.status)
-        HStack(spacing: DS.inline) {
-            NodeSourceIcon(section: section)
-            // What gives way, in order (VM rounds 13–14, the narrowest window): the plan's figures
-            // first, then the name; the health word (“1 天后到期”) and the expiry never.
+        // What stays, in order (VM rounds 13–15, long English at 1180 pt and Chinese at 992 pt):
+        // the name (cut in the middle, never below `PriorityRow.nameMinimum`), the health word, the
+        // expiry, then the plan's figures from the first; a piece that does not fit is left out
+        // whole, never cut (“2” for “2 nodes”, a lone “·”).
+        PriorityRow(spacing: DS.inline) {
+            NodeSourceIcon(section: section).layoutValue(key: PriorityRow.Rank.self, value: 1_000)
             Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.groupTitle).cellForeground(DS.ink)
-                .lineLimit(1).layoutPriority(1)
+                .lineLimit(1).truncationMode(.middle)
+                .layoutValue(key: PriorityRow.Rank.self, value: 900).layoutValue(key: PriorityRow.Shrinks.self, value: true)
+                .layoutValue(key: PriorityRow.Grows.self, value: 500)
             if flagged {
                 Label(health.word, systemImage: health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                    .font(DS.body.weight(.medium)).foregroundStyle(health.verdict.color).lineLimit(1)
-                    .fixedSize().layoutPriority(3)
+                    .font(DS.body.weight(.medium)).foregroundStyle(health.verdict.color).lineLimit(1).fixedSize()
+                    .layoutValue(key: PriorityRow.Rank.self, value: 800)
             }
-            Text(verbatim: details).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
-                .lineLimit(1).truncationMode(.tail)
+            ForEach(Array(figures.enumerated()), id: \.offset) { index, part in
+                Text(verbatim: index == 0 ? part : "· " + part).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
+                    .lineLimit(1).fixedSize()
+                    .layoutValue(key: PriorityRow.Rank.self, value: 100 - index)
+            }
             if let expiry {
-                Text(verbatim: "· " + expiry).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
-                    .lineLimit(1).fixedSize().layoutPriority(2)
+                Text(verbatim: figures.isEmpty ? expiry : "· " + expiry).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
+                    .lineLimit(1).fixedSize()
+                    .layoutValue(key: PriorityRow.Rank.self, value: 700)
             }
         }
+        .clipped()
         // A source's row is `DS.tableGroupRowHeight`, a step above its nodes'.
         .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
         .appHelp([subscriptionNodeLabel(section.title), flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil,
@@ -1156,10 +1165,6 @@ struct NodeSourceCell: View {
         }
     }
 
-    /// The line after the name (`SubscriptionHealth.summary`, the status menu's too).
-    static func details(_ section: NodeTableSection) -> String {
-        SubscriptionHealth.summary(section.status, nodes: section.rows.count, expiry: false)
-    }
 }
 
 /// A source's icon (`NodeSourceCell.symbol`), as the sidebar draws its own: a monochrome system

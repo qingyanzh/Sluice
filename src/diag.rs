@@ -349,6 +349,10 @@ fn private_host(host: &str) -> String {
     // the same name written as a URL's host (lower case, IDNA) or as the error text writes it
     // (any case, a trailing dot, Unicode) hashes the same.
     let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
+    // This Mac's own addresses are no one's secret and stay readable, in a URL and in the error
+    // text alike, so the two always agree (VM round 15: “http://host-12ca17b4.invalid:1/…
+    // to 127.0.0.1:1”).
+    if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) { return host; }
     let host = match url::Host::parse(&host) {
         Ok(url::Host::Domain(domain)) => domain,
         _ => host,
@@ -361,11 +365,14 @@ fn private_host(host: &str) -> String {
     }
 }
 
+/// A `server:` field counts only as a key: at a line's start (YAML), after `{` or `,` (JSON, flow
+/// maps). The core's own words “download server: tcp connect error …” once made “tcp” a server
+/// and gave it a placeholder of its own (VM round 15: two placeholders for one host).
 fn proxy_servers(text: &str) -> Vec<String> {
     static RE: OnceLock<Regex> = OnceLock::new();
     // INI lines and YAML/JSON server fields, even in incomplete configs.
     let re = RE.get_or_init(|| Regex::new(
-        r#"(?im)^\s*[^\n=]+?=\s*(?:ss|ssr|shadowsocksr|trojan|vmess|vless|hysteria|hysteria2|hy2|anytls|tuic|tuic-v5|juicity|mieru|wireguard|snell|ssh|masque|trust-tunnel|trusttunnel|socks5|socks5-tls|http|https|http2)\s*,\s*([^,\s]+)|["']?\bserver["']?\s*:\s*["']?([^\s,"'}]+)"#
+        r#"(?im)^\s*[^\n=]+?=\s*(?:ss|ssr|shadowsocksr|trojan|vmess|vless|hysteria|hysteria2|hy2|anytls|tuic|tuic-v5|juicity|mieru|wireguard|snell|ssh|masque|trust-tunnel|trusttunnel|socks5|socks5-tls|http|https|http2)\s*,\s*([^,\s]+)|(?:^\s*|[{,]\s*)["']?server["']?\s*:\s*["']?([^\s,"'}]+)"#
     ).unwrap());
     re.captures_iter(text).filter_map(|c| c.get(1).or_else(|| c.get(2))).map(|m| m.as_str().to_string()).collect()
 }
@@ -451,6 +458,17 @@ fn redact_bundle(root: &Path, servers: &[String]) -> Result<()> {
 
 /// Masks secrets in config text, logs and command output.
 pub fn redact(text: &str) -> String {
+    // Every host a URL names is masked wherever else the text names it too, with the URL's
+    // placeholder: one host, one placeholder (VM round 15: an error chain repeats the server
+    // bare, “… to 203.0.113.9:1”, after the URL).
+    let mut url_hosts: Vec<String> = Vec::new();
+    for c in url_re().captures_iter(text) {
+        let rest = &c[2];
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        if let Ok(u) = url::Url::parse(&format!("{}://{authority}/", &c[1])) {
+            if let Some(host) = u.host_str() { url_hosts.push(host.trim_matches(['[', ']']).to_string()); }
+        }
+    }
     let t = url_re().replace_all(text, |c: &Captures| redact_url(&c[1], &c[2]));
     let t = header_rewrite_re().replace_all(&t, |c: &Captures| {
         let quoted = c[2].starts_with('"');
@@ -470,7 +488,9 @@ pub fn redact(text: &str) -> String {
         }
     });
     let t = uuid_re().replace_all(&t, "[REDACTED-UUID]");
-    redact_servers(&t, &proxy_servers(text))
+    let mut servers = proxy_servers(text);
+    servers.extend(url_hosts);
+    redact_servers(&t, &servers)
 }
 
 // MARK: export
@@ -768,6 +788,24 @@ mod tests {
         for keep in ["encrypt-method=aes-256-gcm", "skip-cert-verify=true", "ws-path=/ray", "flow=xtls-rprx-vision", "port-hopping=443;20000-50000"] {
             assert!(out.contains(keep), "{keep:?} lost in:\n{out}");
         }
+    }
+
+    #[test]
+    fn one_host_masks_to_one_placeholder_in_every_layer() {
+        // The shape the VM showed: the URL, then the error chain naming the server bare.
+        let shape = "subscription \"Gamma\": download failed: download http://203.0.113.9:1/sub/token: connect download server: tcp connect error to 203.0.113.9:1";
+        let out = redact(shape);
+        let masked = private_host("203.0.113.9");
+        assert_eq!(out.matches(&masked).count(), 2, "{out}");
+        assert!(!out.contains("203.0.113.9"), "{out}");
+        // This Mac's own address stays readable, the same in the URL and the text.
+        let local = redact("download http://127.0.0.1:1/sub: connect download server: tcp connect error to 127.0.0.1:1");
+        assert!(local.contains("http://127.0.0.1:1/") && local.contains("to 127.0.0.1:1"), "{local}");
+        assert!(!local.contains("host-"), "{local}");
+        assert!(local.contains("tcp connect error"), "the core's words are not a server name: {local}");
+        // A YAML or JSON server field still is.
+        assert!(!redact("proxies:\n  - name: a\n    server: node.example.org\n").contains("node.example.org"));
+        assert!(!redact(r#"{"type":"ss","server":"node.example.org"}"#).contains("node.example.org"));
     }
 
     #[test]

@@ -178,6 +178,23 @@ impl Failure {
     }
 }
 
+/// The failure to report for a source after an attempt (`fetched`: whether the content came from
+/// the server this time). A failure the network caused (`NetworkNotReady`: the attempt never
+/// reached the server) does not replace the last real one, nor does a cached copy used
+/// meanwhile: the server's own reason stays as it was (VM round 15: a server refusing
+/// connections read “待联网后更新” once the network went down). Only a source with no real
+/// failure on record reads as waiting for the network.
+pub fn settled_failure(source: &str, failure: Option<Failure>, fetched: bool) -> Option<Failure> {
+    static REAL: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, Failure>>> = std::sync::OnceLock::new();
+    let mut real = REAL.get_or_init(Default::default).lock();
+    match failure {
+        None if fetched => { real.remove(source); None }
+        None => real.get(source).cloned(),
+        Some(f) if f.code == Code::NetworkNotReady => Some(real.get(source).cloned().unwrap_or(f)),
+        Some(f) => { real.insert(source.to_string(), f.clone()); Some(f) }
+    }
+}
+
 impl fmt::Display for Failure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.raw) }
 }
@@ -430,6 +447,19 @@ pub fn of_rule_sets(sets: &[std::sync::Arc<crate::ruleset::RuleSet>]) -> Vec<Pro
 mod tests {
     use super::*;
     use anyhow::Context;
+
+    /// VM round 15: the network going down must not rewrite a real failure as “waiting”.
+    #[test]
+    fn a_network_wait_keeps_the_last_real_failure() {
+        let source = "http://settled.test/sub";
+        let refused = Failure::of(&anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)).context("connect download server"));
+        let waiting = Failure { code: Code::NetworkNotReady, status: None, line: None, other: None, port: None, raw: "the network is not ready".into() };
+        assert_eq!(settled_failure(source, Some(refused.clone()), false), Some(refused.clone()));
+        assert_eq!(settled_failure(source, Some(waiting.clone()), false), Some(refused.clone()), "the server's reason stays");
+        assert_eq!(settled_failure(source, None, false), Some(refused.clone()), "a cached copy meanwhile keeps it too");
+        assert_eq!(settled_failure(source, None, true), None, "a download clears it");
+        assert_eq!(settled_failure(source, Some(waiting.clone()), false), Some(waiting), "nothing real on record: waiting for the network");
+    }
 
     #[test]
     fn every_code_is_listed_for_the_app_catalog() {

@@ -91,7 +91,8 @@ final class SameSourceTests: XCTestCase {
         XCTAssertEqual(node(nil).verdict.kind, .unchecked)
         XCTAssertEqual(node("failed", checking: true).verdict.kind, .checking, "a check running again is not 检测失败")
 
-        XCTAssertTrue(ExitFlowCard.exceptions(exit(recheck)).isEmpty, "not an exception on the activity page either")
+        XCTAssertEqual(ExitFlowCard.exceptions(exit(recheck)).map(\.1), [.neutral], "said, but not as a problem")
+        XCTAssertTrue(ExitFlowCard.exceptions(exit(passed)).isEmpty, "verified says nothing on line 3")
         XCTAssertEqual(ExitFlowCard.exceptions(exit(node("mismatch").verdict)).map(\.1), [.problem])
         // The tag: one word per state, the same as the inspector's; neutral unless an exception.
         let tag = ExitFlowCard.tag(exit(passed))
@@ -374,5 +375,33 @@ final class SameSourceTests: XCTestCase {
         XCTAssertFalse(SubscriptionHealth.isLow(remaining: fine.remainingFraction ?? 1))
         XCTAssertEqual(DS.quotaTint(remaining: (fine.remainingFraction ?? 1) * 100).resolve(in: environment), accent, "and is not red")
         XCTAssertEqual(DS.quotaLow, SubscriptionHealth.lowRemaining * 100)
+    }
+
+    /// The nodes page's source row (VM rounds 13–15): the name never vanishes, then the health
+    /// word, then the expiry, then the figures from the first; pieces are dropped whole.
+    func testASourceRowKeepsItsPiecesByRank() {
+        // icon · name · word · count · usage · left · expiry, as written.
+        let ideals: [CGFloat] = [16, 300, 150, 60, 160, 70, 150]
+        let ranks = [1_000, 900, 800, 100, 99, 98, 700]
+        let shrinks = [false, true, false, false, false, false, false]
+        let grows = [0, 500, 0, 0, 0, 0, 0]
+        func plan(_ width: CGFloat) -> [CGFloat?] { PriorityRow.plan(ideals: ideals, ranks: ranks, shrinks: shrinks, grows: grows, width: width, spacing: 8) }
+        let wide = plan(2000)
+        XCTAssertEqual(wide, ideals.map { $0 }, "room for everything: everything whole")
+        // Long English at a narrow column: name at its minimum, word and expiry whole, no figures.
+        let narrow = plan(16 + 8 + 120 + 8 + 150 + 8 + 150 + 30)
+        XCTAssertEqual(narrow[2], 150); XCTAssertEqual(narrow[6], 150)
+        XCTAssertNil(narrow[3], "a count is never cut off its unit")
+        XCTAssertNil(narrow[4]); XCTAssertNil(narrow[5])
+        XCTAssertEqual(narrow[1] ?? 0, 150, accuracy: 0.5, "the name takes what is left")
+        // Narrower than everything: the name stays at its minimum, the rest drop in rank order.
+        let tight = plan(200)
+        XCTAssertGreaterThanOrEqual(tight[1] ?? 0, PriorityRow.nameMinimum)
+        XCTAssertNil(tight[2]); XCTAssertNil(tight[6])
+        // The name takes its whole width before any figure; a later figure never stands without
+        // an earlier one.
+        let middle = plan(16 + 8 + 300 + 8 + 150 + 8 + 150 + 8 + 60 + 8 + 70)
+        XCTAssertEqual(middle[1], 300, "the whole name before the figures")
+        XCTAssertNotNil(middle[3]); XCTAssertNil(middle[4]); XCTAssertNil(middle[5], "left out once usage was")
     }
 }

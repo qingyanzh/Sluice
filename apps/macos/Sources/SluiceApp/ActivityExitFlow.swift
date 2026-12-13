@@ -726,7 +726,10 @@ struct ExitFlowCard: View {
     static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] {
         var out: [(String, Verdict)] = []
         if let problem = exit.problem { out.append((problem, .problem)) }
-        if let state = exit.guardWord, state.verdict == .problem || state.verdict == .attention {
+        // The guard's state whenever it is not verified, neutral words in grey (7.4: “守护 · 检测中”
+        // before the first check): VM round 15 saw 本次拦截 4 次 alone while the desktop card
+        // read 正在检测出口 from the same `Core.guardState`.
+        if let state = exit.guardWord, state.verdict != .ok {
             out.append((state.word, state.verdict))
         }
         if let refusals = refusals(exit) { out.append((refusals, .problem)) }
