@@ -51,10 +51,10 @@ final class CodexExtensionTests: XCTestCase {
 
     func testLegacyWorkerMessagesUseChatGPTDesktopNameAndKeepCodexCLIName() {
         XCTAssertEqual(
-            ChatGPTAccountCopy.workerMessage("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号"),
-            "请先退出 ChatGPT 并结束独立的 Codex CLI 任务，再切换账号"
+            ChatGPTAccountCopy.workerMessage("先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号"),
+            "先退出 ChatGPT 并结束独立的 Codex CLI 任务，再切换账号"
         )
-        let configurationError = "无法读取 Codex 配置，请检查文件权限"
+        let configurationError = "无法读取 Codex 配置，检查文件权限"
         XCTAssertEqual(ChatGPTAccountCopy.workerMessage(configurationError), configurationError)
     }
 
@@ -184,7 +184,7 @@ final class CodexExtensionTests: XCTestCase {
                              refresh: {}, rename: {}, remove: {}, activate: {})
         }
         XCTAssertEqual(height(accountCard(error: nil), width: 460),
-                       height(accountCard(error: "无法刷新用量，请检查授权和网络后重试"), width: 460))
+                       height(accountCard(error: "无法刷新用量，检查授权和网络后重试"), width: 460))
     }
 
     @MainActor func testRenderExtensionCenter() async throws {
@@ -288,7 +288,7 @@ final class CodexWorkerPipeTests: XCTestCase {
                 }
                 XCTFail("a silent worker must time out")
             } catch {
-                XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，请重试")
+                XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，可重试")
                 XCTAssertLessThan(started.duration(to: .now), .seconds(4))
             }
         }
@@ -301,7 +301,7 @@ final class CodexWorkerPipeTests: XCTestCase {
                 let _: Int = try await CodexWorkerSession().stream(binary: binary, request: ["status": true], timeout: 0) { (_: [String: Int]) in nil }
                 XCTFail("an expired deadline must fail")
             } catch {
-                XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，请重试")
+                XCTAssertEqual((error as? CodexFailure)?.message, "扩展已退出或超时，可重试")
                 XCTAssertLessThan(started.duration(to: .now), .seconds(4))
             }
         }

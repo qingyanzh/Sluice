@@ -13,7 +13,7 @@ enum ClaudeExtensionMain {
                 guard input.count <= 65_536 else { throw ClaudeUsage.Failure(message: "扩展请求过大") }
             }
             let request = try JSONDecoder().decode(ClaudeExtensionRequest.self, from: input)
-            guard request.protocolVersion == 1 else { throw ClaudeUsage.Failure(message: "扩展协议不兼容，请更新扩展") }
+            guard request.protocolVersion == 1 else { throw ClaudeUsage.Failure(message: "扩展协议不兼容，更新扩展") }
             switch request.action {
             case .status:
                 reply = ClaudeExtensionReply(capabilities: ClaudeExtensionReply.requiredCapabilities)
@@ -42,9 +42,9 @@ enum ClaudeExtensionMain {
                 reply = ClaudeExtensionReply(source: source)
             }
         } catch is DecodingError {
-            reply = ClaudeExtensionReply(error: "请求与 Claude 扩展不兼容，请更新扩展")
+            reply = ClaudeExtensionReply(error: "请求与 Claude 扩展不兼容，更新扩展")
         } catch {
-            reply = ClaudeExtensionReply(error: (error as? ClaudeUsage.Failure)?.message ?? "扩展操作失败，请检查授权或网络后重试")
+            reply = ClaudeExtensionReply(error: (error as? ClaudeUsage.Failure)?.message ?? "扩展操作失败，检查授权或网络后重试")
         }
         do {
             var data = try JSONEncoder().encode(reply)

@@ -145,10 +145,10 @@ struct HTTPExchange: Decodable, Equatable {
             if let data = body.wireData, let text = String(data: data, encoding: .utf8), body.text != nil {
                 parts.append("--data-raw \(shellQuote(text))")
             } else {
-                parts.append("--data-binary @-  # 请求正文\(body.truncated ? "只记录了开头" : "不是文本")，请自行提供")
+                parts.append("--data-binary @-  # 请求正文\(body.truncated ? "只记录了开头" : "不是文本")，需自行提供")
             }
         } else if requestBody == nil, !canReplay {
-            parts.append("--data-binary @-  # 请求正文未记录，请自行提供")
+            parts.append("--data-binary @-  # 请求正文未记录，需自行提供")
         }
         return parts.joined(separator: " \\\n  ")
     }

@@ -16,7 +16,7 @@ enum CodexUsageRefresh {
                 let credential = Result {
                     let value = try current.flatMap { $0.id == account.id ? $0 : nil }
                         ?? CodexCredential(store.vault.read(account.id))
-                    guard value.id == account.id else { throw CodexFailure("账号凭据与记录不一致，请重新保存账号") }
+                    guard value.id == account.id else { throw CodexFailure("账号凭据与记录不一致，重新保存账号") }
                     return value
                 }
                 return (index, account, credential)
@@ -37,7 +37,7 @@ enum CodexUsageRefresh {
                         account.checkedAt = .now; account.usageError = nil
                     }
                 } catch {
-                    account.usageError = (error as? CodexFailure)?.message ?? "无法刷新用量，请检查授权和网络后重试"
+                    account.usageError = (error as? CodexFailure)?.message ?? "无法刷新用量，检查授权和网络后重试"
                 }
                 results.withLock { [account] in $0[index] = account }
             }

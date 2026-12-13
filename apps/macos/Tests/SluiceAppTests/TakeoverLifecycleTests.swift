@@ -16,7 +16,7 @@ final class TakeoverLifecycleTests: XCTestCase {
                                     set: { _, _, _ in XCTFail("Must not modify network settings") },
                                     status: { _, _, _ in .init(isAvailable: false) })
         let error = await core.changeTakeover(to: .enhanced, system: system)
-        XCTAssertEqual(error, "无法读取系统代理状态，请稍后重试")
+        XCTAssertEqual(error, "无法读取系统代理状态，稍后重试")
         XCTAssertFalse(core.isActive)
         XCTAssertFalse(core.takeoverBusy)
     }

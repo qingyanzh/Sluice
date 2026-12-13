@@ -43,7 +43,7 @@ struct UpdateSettingsCard: View {
             } else {
                 Text("尚未检查更新")
             }
-            if updater.sessionInProgress { Text("软件更新正在进行，请查看更新窗口") }
+            if updater.sessionInProgress { Text("软件更新正在进行，查看更新窗口") }
         }
         .font(DS.footnote).foregroundStyle(DS.ink3)
     }
@@ -56,14 +56,14 @@ struct HelperSettingsCard: View {
     var body: some View {
         let blocked = helper.busy || core.takeoverBusy || core.isActive
         SettingsRow(title: "代理辅助程序",
-                    detail: core.isActive ? "维护前请先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
+                    detail: core.isActive ? "维护前先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
                     status: (helper.status.title, tone)) {
             HStack(spacing: 8) {
                 // The one thing to do, prominent only while it is needed and possible.
                 Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
                     .glassButton(prominent: helper.status != .ready && !blocked)
                     .disabled(blocked)
-                    .appHelp(core.isActive ? "维护辅助程序前，请先关闭系统代理和增强模式" : helper.status.detail)
+                    .appHelp(core.isActive ? "维护辅助程序前，先关闭系统代理和增强模式" : helper.status.detail)
                 Menu {
                     Button("卸载辅助程序…", role: .destructive) { helper.uninstall() }
                         .disabled(blocked || !helper.canUninstall)
@@ -98,7 +98,7 @@ struct DiagnosticsSettingsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsRow(title: "诊断信息",
-                        detail: "收集日志、崩溃报告、已脱敏的配置与网络快照，保存为本地 ZIP 文件，分享前请检查文件内容") {
+                        detail: "收集日志、崩溃报告、已脱敏的配置与网络快照，保存为本地 ZIP 文件，分享前检查文件内容") {
                 exportButton
             }
             Group {

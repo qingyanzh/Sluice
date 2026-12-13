@@ -124,11 +124,13 @@ struct ActivitySummary: Equatable {
             return .init(title: L("暂无代理节点"), basis: L("所有流量直连"), verdict: .attention, action: .addSubscription,
                          next: L("订阅可批量导入节点"))
         }
+        // Problems people closed still hold: said in every conclusion below, never “all fine” in silence.
+        let hidden = f.hiddenProblems > 0 ? " · " + String(format: L("另有 %lld 个已隐藏的问题"), f.hiddenProblems) : ""
         if f.state != .running || !f.takingOver {
             // The ports are the 本机网络 card's (7.4 一个事实只出现一次).
             let basis = f.state == .running && !f.listening.isEmpty
                 ? L("系统代理与增强模式均未开启，应用可手动设置代理") : f.profile
-            return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
+            return .init(title: L("未接管流量"), basis: basis + hidden, verdict: .neutral, action: .turnOnProxy,
                          next: L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流"))
         }
         // 9.4: while the core is still proving the network there is no conclusion to state, so
@@ -140,13 +142,9 @@ struct ActivitySummary: Equatable {
         let basis = f.network.basis
         if let first = f.attention.first {
             let title = f.attention.count == 1 ? L("运行正常，1 项需要注意") : String(format: L("运行正常，%d 项需要注意"), f.attention.count)
-            return .init(title: title, basis: basis, verdict: .attention, action: .showSubscriptions, next: first)
+            return .init(title: title, basis: basis + hidden, verdict: .attention, action: .showSubscriptions, next: first)
         }
-        // Problems people closed still hold: said in the basis, never “all fine” in silence.
-        if f.hiddenProblems > 0 {
-            return .init(title: L("运行正常"), basis: basis + " · " + String(format: L("另有 %lld 个已隐藏的问题"), f.hiddenProblems),
-                         verdict: .attention, action: nil)
-        }
+        if !hidden.isEmpty { return .init(title: L("运行正常"), basis: basis + hidden, verdict: .attention, action: nil) }
         return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
     }
 }
@@ -536,13 +534,14 @@ struct ActivityConclusion: View {
         HStack(spacing: 8) {
             Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle((error ? Verdict.problem : Verdict.attention).color).accessibilityHidden(true)
+            // The hint is the title's help, not the row's: the buttons have their own.
             Text(Localization.sentence(problem.title)).font(DS.body).lineLimit(2)
+                .help(problem.hint ?? "")
             Spacer(minLength: 8)
             problemButton(problem)
             // A row can be closed (not a critical one); the conclusion still counts it.
             if events.canClose(problem) { closeButton(problem) }
         }
-        .help(problem.hint ?? "")
     }
 
     /// Closes a problem: it leaves the page and the list until it clears (`AppEvents.remove`).

@@ -35,14 +35,14 @@ enum ClaudeDesktopSession {
     static func open(profile id: UUID?, replacingCurrent: Bool) async throws {
         try Task.checkCancellation()
         guard let url = AccountTool.claude.applicationURL else {
-            throw Failure(message: "请先安装 Claude 桌面端")
+            throw Failure(message: "未安装 Claude 桌面端")
         }
         if replacingCurrent { try await quitAndWait() }
         try Task.checkCancellation()
         let layout = try layout()
         if !applications.isEmpty {
             // Already open on this account: bring it forward. Another account needs Claude closed.
-            guard layout.current == id else { throw Failure(message: "Claude 仍在运行，请退出后重试") }
+            guard layout.current == id else { throw Failure(message: "Claude 仍在运行，退出后重试") }
             _ = focusRunningApplication()
             return
         }
@@ -76,12 +76,12 @@ enum ClaudeDesktopSession {
         do {
             app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         } catch {
-            throw Failure(message: "启动失败，请从「应用程序」打开 Claude")
+            throw Failure(message: "启动失败，从「应用程序」打开 Claude")
         }
         // The storage lock shows which folder Claude really opened.
         guard try await usesProfile(app, directory: layout.directory(id).resolvingSymlinksInPath()) else {
             if !app.isTerminated { _ = app.terminate() }
-            throw Failure(message: "无法确认 Claude 已打开目标账号，请重试")
+            throw Failure(message: "无法确认 Claude 已打开目标账号，可重试")
         }
         try Task.checkCancellation()
         _ = app.activate()
@@ -181,13 +181,13 @@ enum ClaudeDesktopSession {
     private static func quitAndWait() async throws {
         try Task.checkCancellation()
         for app in applications where !app.terminate() && !app.isTerminated {
-            throw Failure(message: "Claude 未退出，请保存工作后重试")
+            throw Failure(message: "Claude 未退出，保存工作后重试")
         }
         let deadline = ContinuousClock.now + .seconds(30)
         while !applications.isEmpty {
             try Task.checkCancellation()
             guard ContinuousClock.now < deadline else {
-                throw Failure(message: "仍在等待 Claude 退出，请检查确认窗口")
+                throw Failure(message: "仍在等待 Claude 退出，检查确认窗口")
             }
             try await Task.sleep(for: .milliseconds(200))
         }

@@ -182,12 +182,19 @@ enum RequestMenu {
             out.append(.action(AppCommand.filterApplication.title, enabled: true, .filterApplication(facts.application)))
         }
         let rules = ruleEntries(for: facts, policies: policies, enabled: canEditRules)
-        // A guard's rule has no row on the rules page: the entry is for profile rules only (its
-        // title is the command's, which the main menu matches it by); the inspector's chain opens
-        // the guard page for a guard's rule.
-        if !facts.rule.isEmpty, RuleReading.origin(of: facts.rule) == .profile {
+        // A profile rule's entry carries the command's title, which the main menu matches it by.
+        // A guard's rule has its own entry, to the guard page with the service selected
+        // (`.showRule` routes by origin); the request is not offered to the guard it is already in.
+        var guards = guards
+        switch facts.rule.isEmpty ? nil : RuleReading.origin(of: facts.rule) {
+        case .profile:
             out.append(.separator)
             out.append(.action(AppCommand.showRule.title, enabled: true, .showRule(facts.rule)))
+        case .guarded(let service):
+            out.append(.separator)
+            out.append(.action(L("在出口守护页查看"), enabled: true, .showRule(facts.rule)))
+            guards.removeAll { $0.name == service }
+        case nil: break
         }
         out.append(.action(AppCommand.trace.title, enabled: canEditRules, .trace(RouteTraceQuery(facts))))
         if !rules.isEmpty {

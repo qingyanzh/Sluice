@@ -546,8 +546,8 @@ extension Core {
 
     /// Edit the source and all namespace references as one validated config save.
     func editSubscription(_ source: SubscriptionSource, url: String, filter: String, userAgent: String, intervalHours: Int, name: String? = nil, expectedPath: String? = nil) async -> String? {
-        guard canChangeProfile else { return "内核正在应用配置，请稍后重试" }
-        guard expectedPath == nil || expectedPath == configPath else { return "当前配置已切换，请关闭表单并重新打开" }
+        guard canChangeProfile else { return "内核正在应用配置，稍后重试" }
+        guard expectedPath == nil || expectedPath == configPath else { return "当前配置已切换，关闭表单并重新打开" }
         let url = url.trimmingCharacters(in: .whitespaces)
         let filter = filter.trimmingCharacters(in: .whitespaces)
         let userAgent = userAgent.trimmingCharacters(in: .whitespaces)
@@ -567,7 +567,7 @@ extension Core {
                   let line = ConfigText.lines(of: section, in: text).first(where: { $0.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) } == source.name }),
                   let equal = line.firstIndex(of: "="),
                   var definition = StructuredConfig.Group(line: "\(source.name) = select," + line[line.index(after: equal)...]) else {
-                return "订阅已被修改，请关闭表单并重新打开"
+                return "订阅已被修改，关闭表单并重新打开"
             }
             if url != source.url { definition.setParameter("policy-path", to: "\"\(url)\"") }
             if filter != source.filter { definition.setParameter("policy-regex-filter", to: filter.isEmpty ? "" : "\"\(filter)\"") }
@@ -582,7 +582,7 @@ extension Core {
                 ? await saveSubscriptionRename(from: source.name, to: name, expected: text)
                 : await saveConfig(updated, expected: text)
             if let error = saveError { return Core.explain(error, as: "订阅未保存") }
-            guard configPath == path else { return "当前配置已切换，请检查订阅名称" }
+            guard configPath == path else { return "当前配置已切换，检查订阅名称" }
             if name != source.name {
                 renameSubscriptionTraffic(from: source.name, to: name)
                 let map = { (value: String) in SubscriptionChanges.reference(value, from: source.name, to: name) }

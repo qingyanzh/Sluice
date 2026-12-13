@@ -109,7 +109,7 @@ final class CodexExtensionManager: ObservableObject {
         let url = directory.appendingPathComponent("installed.json")
         try rejectSymlinks(url)
         let receipt = try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: url))
-        guard Self.validDigest(receipt.sha256) else { throw CodexFailure("安装记录损坏，请重新安装") }
+        guard Self.validDigest(receipt.sha256) else { throw CodexFailure("安装记录损坏，重新安装") }
         return receipt
     }
     private func executable(_ receipt: Receipt, in directory: URL? = nil) -> URL {
@@ -148,7 +148,7 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     func changeInstallationDirectory(to parent: URL) throws {
-        guard !busy else { throw CodexFailure("正在执行其他操作，请稍后重试") }
+        guard !busy else { throw CodexFailure("正在执行其他操作，稍后重试") }
         busy = true; error = nil; feedback = nil
         progressMessage = "更改安装位置…"
         defer { busy = false; progressMessage = "正在处理…" }
@@ -166,7 +166,7 @@ final class CodexExtensionManager: ObservableObject {
 
     private func relocate(to target: URL) throws {
         let source = root
-        guard target.isFileURL else { throw CodexFailure("请选择本地文件夹") }
+        guard target.isFileURL else { throw CodexFailure("目标非本地文件夹") }
         try rejectSymlinks(source); try rejectSymlinks(target)
         let sourcePath = source.resolvingSymlinksInPath().path
         let targetPath = target.resolvingSymlinksInPath().path
@@ -179,7 +179,7 @@ final class CodexExtensionManager: ObservableObject {
         if existed {
             guard (try target.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true,
                   try fm.contentsOfDirectory(atPath: target.path).isEmpty else {
-                throw CodexFailure("目标目录非空，请选择其他位置")
+                throw CodexFailure("目标目录非空，改选其他位置")
             }
         }
         let record = installed ? try receipt() : nil
@@ -268,7 +268,7 @@ final class CodexExtensionManager: ObservableObject {
                 throw CodexFailure("扩展清单不兼容或来源不可信")
             }
             let data = try await fetch(artifact.url, limit: artifact.size)
-            guard data.count == artifact.size, Self.digest(data) == artifact.sha256 else { throw CodexFailure("文件校验失败，请重新下载") }
+            guard data.count == artifact.size, Self.digest(data) == artifact.sha256 else { throw CodexFailure("文件校验失败，重新下载") }
             try install(data: data, version: manifest.version)
             feedback = "扩展已安装"
         } catch {
@@ -317,7 +317,7 @@ final class CodexExtensionManager: ObservableObject {
     func install(data: Data, version: String) throws {
         guard data.count >= 4, data.count <= 104_857_600,
               [Data([0xcf, 0xfa, 0xed, 0xfe]), Data([0xce, 0xfa, 0xed, 0xfe]), Data([0xca, 0xfe, 0xba, 0xbe]), Data([0xca, 0xfe, 0xba, 0xbf])].contains(Data(data.prefix(4))) else {
-            throw CodexFailure("请选择 macOS 扩展文件")
+            throw CodexFailure("不是 macOS 扩展文件")
         }
         try rejectSymlinks(root)
         let fm = FileManager.default
@@ -362,7 +362,7 @@ final class CodexExtensionManager: ObservableObject {
                    target == systemAlias || "/" + target == systemAlias {
                     path.deleteLastPathComponent(); continue
                 }
-                throw CodexFailure("安装路径含符号链接，请选择其他位置")
+                throw CodexFailure("安装路径含符号链接，改选其他位置")
             }
             path.deleteLastPathComponent()
         }
@@ -384,18 +384,18 @@ final class CodexExtensionManager: ObservableObject {
         try rejectSymlinks(binary)
         let attrs = try FileManager.default.attributesOfItem(atPath: binary.path)
         guard (attrs[.size] as? NSNumber)?.intValue == receipt.size,
-              Self.digest(try Data(contentsOf: binary)) == receipt.sha256 else { throw CodexFailure("扩展文件已更改，请重新安装") }
+              Self.digest(try Data(contentsOf: binary)) == receipt.sha256 else { throw CodexFailure("扩展文件已更改，重新安装") }
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(binary as CFURL, [], &code) == errSecSuccess,
               let code, SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSCheckAllArchitectures), nil) == errSecSuccess else {
-            throw CodexFailure("签名校验失败，请使用官方扩展")
+            throw CodexFailure("签名校验失败，改用官方扩展")
         }
         if kind == .claude {
             var info: CFDictionary?
             guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
                   let identifier = (info as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String,
                   identifier == kind.executableName || identifier.hasPrefix(kind.executableName + "-") else {
-                throw CodexFailure("扩展类型不匹配，请选择 Claude 账号扩展")
+                throw CodexFailure("扩展类型不匹配，改选 Claude 账号扩展")
             }
         }
         var host: SecCode?
@@ -428,7 +428,7 @@ final class CodexExtensionManager: ObservableObject {
                 if !hadSnapshot { error = nil }
             }
             catch {
-                if snapshot == nil { self.error = (error as? CodexFailure)?.message ?? "刷新状态失败，请重试" }
+                if snapshot == nil { self.error = (error as? CodexFailure)?.message ?? "刷新状态失败，可重试" }
             }
             return
         }
@@ -442,7 +442,7 @@ final class CodexExtensionManager: ObservableObject {
             case .remove: feedback = "已移除保存的账号"
             default: break
             }
-        } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "操作失败，请重试") }
+        } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "操作失败，可重试") }
     }
 
     func refreshStatus() async throws {
@@ -452,7 +452,7 @@ final class CodexExtensionManager: ObservableObject {
         let reply = try await executeReply(.init(.status, refreshUsage: true)) { updated in
             self.snapshot = updated
         }
-        guard let status = reply.snapshot else { throw CodexFailure("扩展未返回账号状态，请重试") }
+        guard let status = reply.snapshot else { throw CodexFailure("扩展未返回账号状态，可重试") }
         snapshot = status
         if !hadSnapshot { error = nil }
         let subscriptions = status.accounts.filter { !$0.usesAPIKey }
@@ -471,7 +471,7 @@ final class CodexExtensionManager: ObservableObject {
                     snapshot = updated
                 } catch {
                     try Task.checkCancellation()
-                    let message = (error as? CodexFailure)?.message ?? "无法刷新用量，请重试"
+                    let message = (error as? CodexFailure)?.message ?? "无法刷新用量，可重试"
                     failures[account.id] = message
                     if let index = snapshot?.accounts.firstIndex(where: { $0.id == account.id }) {
                         snapshot?.accounts[index].usageError = message
@@ -503,7 +503,7 @@ final class CodexExtensionManager: ObservableObject {
 
     private func beginRefresh() throws {
         guard kind == .codex, installed, enabled, !busy, !previewMode else {
-            throw CodexFailure("正在执行其他操作，请稍后重试")
+            throw CodexFailure("正在执行其他操作，稍后重试")
         }
         isRefreshing = true
         cancelRequested = false
@@ -554,13 +554,13 @@ final class CodexExtensionManager: ObservableObject {
                     case .waiting:
                         self.switchPhase = nil
                         self.waitingForDesktopLogin = true
-                        self.progressMessage = "请在 ChatGPT 中登录新账号"
+                        self.progressMessage = "在 ChatGPT 中登录新账号"
                     }
                 })
             feedback = "账号已保存"
         } catch {
             self.error = cancelRequested || error is CancellationError ? "已取消" :
-                ((error as? CodexFailure)?.message ?? "登录未完成，请重试")
+                ((error as? CodexFailure)?.message ?? "登录未完成，可重试")
         }
     }
 
@@ -583,15 +583,15 @@ final class CodexExtensionManager: ObservableObject {
                 })
             snapshot = result.snapshot
             if result.requiresManualOpen {
-                error = "账号已切换，请手动打开 ChatGPT"
+                error = "账号已切换，手动打开 ChatGPT"
             } else {
                 feedback = result.alreadyCurrent ? "已是当前账号" : "账号已切换，ChatGPT 已打开"
             }
-        } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "切换未完成，请重试") }
+        } catch { self.error = cancelRequested ? "已取消" : ((error as? CodexFailure)?.message ?? "切换未完成，可重试") }
     }
 
     private func execute(_ request: CodexExtensionRequest) async throws -> CodexSnapshot {
-        guard let snapshot = try await executeReply(request).snapshot else { throw CodexFailure("扩展未返回账号状态，请重试") }
+        guard let snapshot = try await executeReply(request).snapshot else { throw CodexFailure("扩展未返回账号状态，可重试") }
         return snapshot
     }
 
@@ -612,11 +612,11 @@ final class CodexExtensionManager: ObservableObject {
 
     func executeClaude(_ requested: ClaudeExtensionRequest) async throws -> ClaudeExtensionReply {
         guard kind == .claude, installed, enabled else {
-            throw ClaudeUsage.Failure(message: "请先安装并启用 Claude 账号扩展")
+            throw ClaudeUsage.Failure(message: "Claude 账号扩展未安装或未启用")
         }
         let backgroundRead = requested.action == .desktopStatus || requested.action == .desktopUsage
         if !backgroundRead { await preemptRefresh() }
-        guard !busy else { throw ClaudeUsage.Failure(message: "正在执行其他操作，请稍后重试") }
+        guard !busy else { throw ClaudeUsage.Failure(message: "正在执行其他操作，稍后重试") }
         let queriesNetwork = [.desktopUsage, .codeUsage, .resolveSource].contains(requested.action)
         let desktopPID = queriesNetwork ? ClaudeDesktopSession.runningPID : nil
         if queriesNetwork && desktopPID == nil { throw ClaudeUsage.Failure.desktopNotRunning }
@@ -653,7 +653,7 @@ final class CodexExtensionManager: ObservableObject {
                 if request.action != .status && compatibleClaudeDigest != record.sha256 {
                     let hello = try await Task.detached { try await session.runClaude(binary: binary, request: .init(.status)) }.value
                     guard hello.supportsDesktopAccounts else {
-                        throw ClaudeUsage.Failure(message: "Claude 扩展较旧，请从本次 DMG 的“扩展”文件夹重新安装")
+                        throw ClaudeUsage.Failure(message: "Claude 扩展较旧，从本次 DMG 的“扩展”文件夹重新安装")
                     }
                     compatibleClaudeDigest = record.sha256
                 }
@@ -664,7 +664,7 @@ final class CodexExtensionManager: ObservableObject {
             if Task.isCancelled { throw CancellationError() }
             if let desktopPID, desktopPID != ClaudeDesktopSession.runningPID { throw ClaudeUsage.Failure.desktopNotRunning }
             throw ClaudeUsage.Failure(message: cancelRequested ? "已取消" : (error as? ClaudeUsage.Failure)?.message
-                                     ?? (error as? CodexFailure)?.message ?? "扩展操作失败，请检查授权或网络后重试")
+                                     ?? (error as? CodexFailure)?.message ?? "扩展操作失败，检查授权或网络后重试")
         }
     }
 
@@ -685,7 +685,7 @@ final class CodexExtensionManager: ObservableObject {
             installed = false; enabled = false; version = nil; snapshot = nil
             defaults.removeObject(forKey: enabledKey)
             feedback = eraseAccounts ? "扩展与保存的账号已删除" : "扩展已卸载，账号已保留"
-        } catch { self.error = (error as? CodexFailure)?.message ?? "卸载未完成，请重试" }
+        } catch { self.error = (error as? CodexFailure)?.message ?? "卸载未完成，可重试" }
     }
 
     func openDesktop() {
@@ -693,7 +693,7 @@ final class CodexExtensionManager: ObservableObject {
             self.error = nil
             self.feedback = nil
             do { try await desktop.open() }
-            catch { self.error = (error as? CodexFailure)?.message ?? "无法打开 ChatGPT，请手动打开" }
+            catch { self.error = (error as? CodexFailure)?.message ?? "无法打开 ChatGPT，手动打开" }
         }
     }
 
@@ -762,7 +762,7 @@ final class CodexWorkerSession: @unchecked Sendable {
     private static func nonblocking(_ file: FileHandle) throws {
         let flags = fcntl(file.fileDescriptor, F_GETFL)
         guard flags >= 0, fcntl(file.fileDescriptor, F_SETFL, flags | O_NONBLOCK) == 0 else {
-            throw CodexFailure("无法连接扩展，请重试")
+            throw CodexFailure("无法连接扩展，可重试")
         }
     }
     private func launch(_ value: Process) throws {
@@ -774,7 +774,7 @@ final class CodexWorkerSession: @unchecked Sendable {
              onProgress: (@MainActor @Sendable (CodexSnapshot) -> Void)?) async throws -> CodexExtensionReply {
         try await stream(binary: binary, request: request, timeout: request.action == .login ? 270 : 70,
                          renewTimeoutOnProgress: request.refreshUsage == true) { (reply: CodexExtensionReply) in
-            guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，请更新") }
+            guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，需更新") }
             if let error = reply.error { throw CodexFailure(ChatGPTAccountCopy.workerMessage(error)) }
             if let url = reply.loginURL {
                 guard url.scheme == "https", url.user == nil, url.password == nil,
@@ -798,7 +798,7 @@ final class CodexWorkerSession: @unchecked Sendable {
 
     func runClaude(binary: URL, request: ClaudeExtensionRequest) async throws -> ClaudeExtensionReply {
         try await stream(binary: binary, request: request, timeout: 90) { (reply: ClaudeExtensionReply) in
-            guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，请更新") }
+            guard reply.protocolVersion == 1 else { throw CodexFailure("扩展不兼容，需更新") }
             if let error = reply.error { throw ClaudeUsage.Failure(message: error) }
             return reply
         }
@@ -822,13 +822,13 @@ final class CodexWorkerSession: @unchecked Sendable {
         }
         try Self.nonblocking(input.fileHandleForWriting)
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
-            throw CodexFailure("无法连接扩展，请重试")
+            throw CodexFailure("无法连接扩展，可重试")
         }
         try Self.nonblocking(output.fileHandleForReading)
         var deadline = ContinuousClock.now + .seconds(timeout)
         func checkDeadline() throws {
             try checkCancellation()
-            guard ContinuousClock.now < deadline else { throw CodexFailure("扩展已退出或超时，请重试") }
+            guard ContinuousClock.now < deadline else { throw CodexFailure("扩展已退出或超时，可重试") }
         }
         let encoded = try JSONEncoder().encode(request)
         guard encoded.count <= 4_194_304 else { throw CodexFailure("扩展请求超出大小限制") }
@@ -840,7 +840,7 @@ final class CodexWorkerSession: @unchecked Sendable {
             }
             if count > 0 { sent += count }
             else if count < 0 && [EAGAIN, EWOULDBLOCK, EINTR].contains(errno) { try await Task.sleep(for: .milliseconds(10)) }
-            else { throw CodexFailure("扩展已退出或超时，请重试") }
+            else { throw CodexFailure("扩展已退出或超时，可重试") }
         }
         try input.fileHandleForWriting.close()
         var buffer = Data()
@@ -858,7 +858,7 @@ final class CodexWorkerSession: @unchecked Sendable {
                 try await Task.sleep(for: .milliseconds(10))
                 continue
             }
-            guard count > 0, buffer.count + count <= 4_194_304 else { throw CodexFailure("扩展已退出或超时，请重试") }
+            guard count > 0, buffer.count + count <= 4_194_304 else { throw CodexFailure("扩展已退出或超时，可重试") }
             buffer.append(contentsOf: chunk.prefix(count))
         }
     }

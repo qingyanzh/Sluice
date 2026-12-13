@@ -255,7 +255,7 @@ enum PolicyChanges {
         for rule in rules where rule.type.uppercased() == "FINAL" {
             guard let source = rule.source, sources.contains(source) else { continue }
             guard let id = rule.sourceID, let updated = ManagedRules.setSkipped(id, source: source, true, in: text) else {
-                throw APIError(message: "无法识别模板的默认规则，请刷新后重试")
+                throw APIError(message: "无法识别模板的默认规则，刷新后重试")
             }
             text = updated
         }
@@ -300,7 +300,7 @@ enum PolicyChanges {
     /// The profile without the group `name`, or an error saying what still uses it.
     static func removing(_ name: String, in text: String) throws -> String {
         var document = StructuredConfig(text)
-        guard let entry = document.groups.first(where: { $0.value.name == name }) else { throw APIError(message: L("策略组已被删除，请刷新后重试")) }
+        guard let entry = document.groups.first(where: { $0.value.name == name }) else { throw APIError(message: L("策略组已被删除，刷新后重试")) }
         if let blocker = removalBlocker(name, in: text) { throw APIError(message: String(format: L("「%@」未删除：%@"), name, blocker)) }
         document.delete(entry.id, in: "Proxy Group")
         return document.serialise()
@@ -314,7 +314,7 @@ enum PolicyChanges {
         if let failure = group.strategyValidationError { throw APIError(message: failure) }
         var document = StructuredConfig(text)
         let original = originalName.flatMap { name in document.groups.first { $0.value.name == name } }
-        if originalName != nil && original == nil { throw APIError(message: "原策略组已被删除，请刷新后重试") }
+        if originalName != nil && original == nil { throw APIError(message: "原策略组已被删除，刷新后重试") }
         let renamed = originalName.flatMap { $0 != group.name ? $0 : nil }
         // A local version of a source group ("在本地修改此组") takes that group's own reference
         // on purpose: the name is "used" by the imported group, which it is meant to override.
@@ -427,7 +427,7 @@ enum PolicyChanges {
                 continue
             }
             guard let children = members[next.name], !finished.contains(next.name) else { continue }
-            guard visiting.insert(next.name).inserted else { throw APIError(message: "策略组存在循环引用，请调整成员关系") }
+            guard visiting.insert(next.name).inserted else { throw APIError(message: "策略组存在循环引用，调整成员关系") }
             pending.append((next.name, true))
             pending.append(contentsOf: children.reversed().map { ($0, false) })
         }

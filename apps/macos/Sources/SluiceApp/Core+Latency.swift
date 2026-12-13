@@ -80,7 +80,7 @@ extension Core {
                         (self.configPath == path && self.groupTestTokens[group] == token, self.canTestNodes, self.testingNodes.isEmpty)
                     }
                     guard readiness.0 else { return }
-                    guard readiness.1 else { throw APIError(message: "配置正在更新，测试已中止，请重试") }
+                    guard readiness.1 else { throw APIError(message: "配置正在更新，测试已中止，可重试") }
                     if readiness.2 { break }
                     try await Task.sleep(for: .milliseconds(50))
                 }

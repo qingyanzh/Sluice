@@ -609,7 +609,7 @@ struct GroupConfigSheet: View {
         group.setParameter("latency-metric", to: group.type.lowercased() == "url-test" ? group.latencyMetric : "")
         if let failure = group.strategyValidationError { error = failure; return }
         if group.type.lowercased() == "smart", group.members.contains(where: { localGroups.contains($0) || chains.contains($0) }) {
-            error = L("智能策略仅能包含代理节点，请移除策略组和链路节点"); return
+            error = L("智能策略仅能包含代理节点，移除策略组和链路节点"); return
         }
         if !group.nodeFilter.isEmpty, (try? NSRegularExpression(pattern: group.nodeFilter)) == nil {
             error = "节点过滤不是有效的正则表达式"; return

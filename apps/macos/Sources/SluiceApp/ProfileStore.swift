@@ -15,9 +15,9 @@ final class ProfileStore {
         var errorDescription: String? {
             switch self {
             case .invalidName: "名称不能为空，不能以点开头或结尾，不能包含路径或特殊字符，不能以 .conf 结尾（扩展名自动添加）"
-            case .duplicateName: "已存在同名配置，请使用其他名称"
-            case .missingProfile: "找不到这个配置文件，请刷新列表"
-            case .activeProfile: "不能删除当前使用的配置，请先切换到其他配置"
+            case .duplicateName: "已存在同名配置，改用其他名称"
+            case .missingProfile: "找不到此配置文件，刷新列表"
+            case .activeProfile: "不能删除当前使用的配置，先切换到其他配置"
             }
         }
     }
@@ -124,7 +124,7 @@ final class ProfileStore {
     func replace(_ name: String, contents: String, expected: String) throws {
         let destination = try existingURL(name)
         guard try String(contentsOf: destination, encoding: .utf8) == expected else {
-            throw APIError(message: "目标配置已被其他操作修改，未覆盖，请刷新后重试")
+            throw APIError(message: "目标配置已被其他操作修改，未覆盖，刷新后重试")
         }
         ProfileHistory.record(previous: expected, of: destination)
         try contents.write(to: destination, atomically: true, encoding: .utf8)
@@ -281,7 +281,7 @@ enum ProfileFileEdits {
                 catch { failures.append(change.url.lastPathComponent + ": " + error.localizedDescription) }
             }
             if !failures.isEmpty {
-                throw APIError(message: error.localizedDescription + "\n" + L("部分文件无法恢复，请从迁移备份恢复：") + failures.joined(separator: "；"))
+                throw APIError(message: error.localizedDescription + "\n" + L("部分文件无法恢复，从迁移备份恢复：") + failures.joined(separator: "；"))
             }
             throw error
         }

@@ -46,15 +46,15 @@ public enum ClaudeUsage {
         public let message: String
 
         public static let missing = Failure(message: "未找到 Claude Code 登录")
-        public static let credentialsMissing = Failure(message: "仅有账号缓存，请先在 Claude Code 中登录，或选择已登录的配置目录")
-        public static let invalidCredentials = Failure(message: "Claude Code 登录格式无法识别，请重新登录")
-        public static let expired = Failure(message: "Claude Code 登录已过期，请重新登录")
-        public static let changed = Failure(message: "Claude Code 账号已更换，请重新关联")
+        public static let credentialsMissing = Failure(message: "仅有账号缓存，先在 Claude Code 中登录，或选择已登录的配置目录")
+        public static let invalidCredentials = Failure(message: "Claude Code 登录格式无法识别，重新登录")
+        public static let expired = Failure(message: "Claude Code 登录已过期，重新登录")
+        public static let changed = Failure(message: "Claude Code 账号已更换，重新关联")
         public static let invalidResponse = Failure(message: "未能读取 Claude 额度")
-        public static let desktopLoginPending = Failure(message: "未找到此 Claude 桌面账号的登录信息，请在 Claude 中登录后重试")
-        public static let desktopNotRunning = Failure(message: "请先打开此 Claude 账号")
-        public static let desktopExpired = Failure(message: "Claude 桌面登录已过期，请重新登录")
-        public static let desktopAPIExpired = Failure(message: "Claude API 登录已过期，请在桌面端重新登录")
+        public static let desktopLoginPending = Failure(message: "未找到此 Claude 桌面账号的登录信息，在 Claude 中登录后重试")
+        public static let desktopNotRunning = Failure(message: "先打开此 Claude 账号")
+        public static let desktopExpired = Failure(message: "Claude 桌面登录已过期，重新登录")
+        public static let desktopAPIExpired = Failure(message: "Claude API 登录已过期，在桌面端重新登录")
     }
 
     public static var defaultDirectory: URL {

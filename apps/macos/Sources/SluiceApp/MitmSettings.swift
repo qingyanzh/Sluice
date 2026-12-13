@@ -214,7 +214,7 @@ extension Core {
 
     /// Rewrites `[MITM]` with `change` and applies it. Returns an error to show, or nil.
     func updateMitm(_ change: (inout MitmSettings) -> Void) async -> String? {
-        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在启动或应用配置，稍后重试") }
         let original = readConfig()
         var settings = MitmSettings(original)
         change(&settings)
@@ -225,7 +225,7 @@ extension Core {
 
     /// Runs `sluice mitm gen-ca`, which writes the CA without trusting it.
     func generateMitmCertificate() async -> String? {
-        guard let binary = coreBinary else { return L("找不到 Sluice 内核，请重新安装完整的 Sluice.app") }
+        guard let binary = coreBinary else { return L("找不到 Sluice 内核，重新安装完整的 Sluice.app") }
         let (status, output) = await runTool(binary.path, ["mitm", "gen-ca"], timeout: 30)
         return status == 0 ? nil : output.trimmingCharacters(in: .whitespacesAndNewlines)
     }

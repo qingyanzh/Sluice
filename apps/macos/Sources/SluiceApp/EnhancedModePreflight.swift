@@ -4,7 +4,7 @@ import Foundation
 enum EnhancedModePreflight {
     static func check(_ text: String) async throws {
         let (status, output) = await runTool("/sbin/ifconfig", ["-a"], timeout: 3)
-        guard status == 0 else { throw APIError(message: "无法检查增强模式地址，请稍后重试") }
+        guard status == 0 else { throw APIError(message: "无法检查增强模式地址，稍后重试") }
         if let (ip, name) = conflictingInterface(config: text, interfaces: output) {
             let message = conflictMessage(ip: ip, name: name)
             throw APIError(message: message, problem: CoreProblem(code: NoticeCode.tunConflict.rawValue, other: name, raw: message))

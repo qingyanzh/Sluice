@@ -126,7 +126,7 @@ struct RuleView: View {
             RuleConfigSheet(rule: edit.rule, isNew: edit.line == nil, policies: document.policies,
                             groups: document.groups.map(\.value.name),
                             hasFinal: document.rules.contains { $0.value.isFinal }) { rule, atTop in
-                guard core.readConfig() == edit.snapshot else { return L("配置已被修改，请关闭后重新打开") }
+                guard core.readConfig() == edit.snapshot else { return L("配置已被修改，关闭后重新打开") }
                 var updated = document
                 if atTop { updated.prependRule(rule) }
                 else if let before = edit.before { updated.insertRule(rule, before: before) }

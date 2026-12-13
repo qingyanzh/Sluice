@@ -253,7 +253,7 @@ final class AccountUsageRefresh: ObservableObject {
 
     private func inspectClaude(_ key: String, activeProfile: String?, allowInteraction: Bool = false) async throws -> ClaudeDesktopLoginStatus {
         try Task.checkCancellation()
-        guard claudeAvailable() else { throw ClaudeUsage.Failure(message: "正在执行其他操作，请稍后重试") }
+        guard claudeAvailable() else { throw ClaudeUsage.Failure(message: "正在执行其他操作，稍后重试") }
         guard activeProfile == key else {
             markInactive(key)
             return .init(loggedIn: false)
@@ -261,11 +261,11 @@ final class AccountUsageRefresh: ObservableObject {
         do {
             let reply = try await claudeRequest(.init(.desktopStatus, directory: directory(key), allowInteraction: allowInteraction))
             try Task.checkCancellation()
-            guard let status = reply.desktopStatus else { throw ClaudeUsage.Failure(message: "请更新 Claude 账号扩展") }
+            guard let status = reply.desktopStatus else { throw ClaudeUsage.Failure(message: "Claude 账号扩展需更新") }
             var gate = gates[key] ?? .init(); gate.update(status); gates[key] = gate
-            if !status.loggedIn { errors[key] = "未登录，请先在 Claude 中登录" }
+            if !status.loggedIn { errors[key] = "未登录，先在 Claude 中登录" }
             else if gate.canRefresh || status.apiBilling {
-                if ["请先打开此 Claude 账号", "未登录，请先在 Claude 中登录", ClaudeUsage.Failure.desktopExpired.message,
+                if ["先打开此 Claude 账号", "未登录，先在 Claude 中登录", ClaudeUsage.Failure.desktopExpired.message,
                     ClaudeUsage.Failure.desktopLoginPending.message].contains(errors[key] ?? "") {
                     errors.removeValue(forKey: key)
                 }
@@ -282,7 +282,7 @@ final class AccountUsageRefresh: ObservableObject {
 
     @discardableResult func refreshClaude(_ key: String, now: Date = .now, allowInteraction: Bool = true) async throws -> ClaudeDesktopUsageResult {
         guard !isRefreshingSavedClaude, refreshing.isEmpty, claudeAvailable() else {
-            throw ClaudeUsage.Failure(message: "正在执行其他操作，请稍后重试")
+            throw ClaudeUsage.Failure(message: "正在执行其他操作，稍后重试")
         }
         refreshing.insert(key)
         defer { refreshing.remove(key) }
@@ -300,7 +300,7 @@ final class AccountUsageRefresh: ObservableObject {
 
     func refreshSavedClaude() async throws -> AccountRefreshResult {
         guard !isRefreshingSavedClaude, refreshing.isEmpty, claudeAvailable() else {
-            throw ClaudeUsage.Failure(message: "正在执行其他操作，请稍后重试")
+            throw ClaudeUsage.Failure(message: "正在执行其他操作，稍后重试")
         }
         isRefreshingSavedClaude = true
         defer { isRefreshingSavedClaude = false }

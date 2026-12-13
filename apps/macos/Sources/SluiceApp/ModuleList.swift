@@ -178,7 +178,7 @@ struct ModulePreview: Decodable {
 extension Core {
     /// Saves the profile with `entries` as its `[Module]` section, checked by the core.
     func saveModules(_ entries: [ModuleEntry]) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         if let problem = entries.compactMap(\.problem).first { return problem }
         let text = readConfig()
         let updated = ModuleConfig.setting(entries, in: text)

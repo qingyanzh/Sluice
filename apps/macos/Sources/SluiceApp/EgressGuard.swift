@@ -1072,7 +1072,7 @@ extension Core {
     }
 
     func updateGuard(_ change: (inout EgressGuardSettings) -> Void) async -> String? {
-        guard canChangeProfile else { return L("内核正在启动或应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在启动或应用配置，稍后重试") }
         let original = readConfig()
         var settings = EgressGuardSettings(original)
         change(&settings)
@@ -1350,7 +1350,7 @@ extension Core {
         // the owner; otherwise its maintenance timer would turn protection back on.
         do {
             try await disable(tunnelSource)
-            guard try await readStatus() == false else { throw APIError(message: L("系统断网保护仍在生效，请重试")) }
+            guard try await readStatus() == false else { throw APIError(message: L("系统断网保护仍在生效，可重试")) }
             EgressGuardState.shared.killSwitchOn = false; EgressGuardState.shared.killSwitchError = nil
             AppEvents.shared.remove([.killSwitchConflict, .killSwitchFailed, .killSwitchHeld])
             appendLog(level: "APP", message: "egress guard kill switch off")

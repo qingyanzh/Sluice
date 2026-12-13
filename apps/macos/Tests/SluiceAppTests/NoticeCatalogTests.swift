@@ -107,7 +107,7 @@ final class NoticeCatalogTests: XCTestCase {
     }
 
     func testARestoreThatDidNotFinishIsCritical() {
-        let error = APIError(helperReply: "write failed" + "；恢复原网络设置失败，已保留代理备份，请检查系统网络设置")
+        let error = APIError(helperReply: "write failed" + "；恢复原网络设置失败，已保留代理备份，检查系统网络设置")
         XCTAssertEqual(NoticeCatalog.actionFailed("切换代理模式", error).level, .critical)
         XCTAssertNil(APIError(helperReply: "write failed").problem)
     }

@@ -18,7 +18,7 @@ enum CompatibilityHelper {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
               SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), nil) == errSecSuccess else {
-            throw APIError(message: "辅助程序安装文件签名无效，请重新安装 Sluice")
+            throw APIError(message: "辅助程序安装文件签名无效，重新安装 Sluice")
         }
         var information: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
@@ -160,7 +160,7 @@ enum CompatibilityHelper {
     @MainActor static func install() async throws {
         let bundle = Bundle.main.bundleURL.resolvingSymlinksInPath()
         guard bundle.deletingLastPathComponent().path == "/Applications" else {
-            throw APIError(message: "请先将新版 Sluice 安装到「应用程序」文件夹，再安装兼容辅助程序")
+            throw APIError(message: "先将新版 Sluice 安装到「应用程序」文件夹，再安装兼容辅助程序")
         }
         // Signature verification of the app, helper and embedded core can be slow.
         // Finish that file work off the main actor before asking for authorization.

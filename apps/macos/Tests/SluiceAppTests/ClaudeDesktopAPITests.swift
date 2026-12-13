@@ -76,7 +76,7 @@ final class ClaudeDesktopAPITests: XCTestCase {
         let result = try ClaudeDesktopAPI.read(in: profile, now: now, decrypt: decode)
         XCTAssertEqual(result?.email, "person@example.test"); XCTAssertEqual(result?.authentication, "console")
         XCTAssertThrowsError(try ClaudeDesktopAPI.read(in: profile, now: now.addingTimeInterval(7200), decrypt: decode)) { error in
-            XCTAssertEqual((error as? ClaudeUsage.Failure)?.message, "Claude API 登录已过期，请在桌面端重新登录")
+            XCTAssertEqual((error as? ClaudeUsage.Failure)?.message, "Claude API 登录已过期，在桌面端重新登录")
         }
     }
 

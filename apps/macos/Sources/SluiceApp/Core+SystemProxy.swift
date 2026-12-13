@@ -316,10 +316,10 @@ extension Core {
             try await Task.sleep(for: .milliseconds(100))
             confirmed = await system.status(config.httpListen, config.socksListen, state == .running)
         }
-        guard confirmed.isAvailable else { throw APIError(message: "无法确认系统代理状态，请检查系统网络设置") }
+        guard confirmed.isAvailable else { throw APIError(message: "无法确认系统代理状态，检查系统网络设置") }
         systemProxyOn = confirmed.hasSluiceProxy
         otherSystemProxy = confirmed.otherProxy
-        guard on ? confirmed.isSluice : !confirmed.hasSluiceProxy else { throw APIError(message: "系统代理状态与请求不一致，请检查系统网络设置") }
+        guard on ? confirmed.isSluice : !confirmed.hasSluiceProxy else { throw APIError(message: "系统代理状态与请求不一致，检查系统网络设置") }
     }
 
 

@@ -99,7 +99,7 @@ enum ClaudeQuotaAdvisor {
         let manager = CodexExtensionManager.claude
         guard manager.installed, manager.enabled, !manager.busy, !inProgress else { return }
         let running = ClaudeDesktopSession.runningPID != nil
-        if running, !confirmDesktopSwitch(to: ClaudeAccountNames.label(key), message: "请先保存工作，Sluice 将退出并重新打开 Claude") { return }
+        if running, !confirmDesktopSwitch(to: ClaudeAccountNames.label(key), message: "先保存工作，Sluice 将退出并重新打开 Claude") { return }
         let refresher = AccountUsageRefresh.shared
         refresher.claudeSuspended = true
         Task {

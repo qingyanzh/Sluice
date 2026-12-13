@@ -8,7 +8,7 @@ enum FeedbackAttachments {
     static func payload(diagnostics: URL, attachments: [URL]) async throws -> Data {
         try await Task.detached(priority: .utility) {
             guard attachments.count <= maxCount else { throw APIError(message: L("最多添加 5 个附件")) }
-            let diagnosticData = try readFile(diagnostics, limit: maxUploadBytes, limitError: L("诊断信息超过 8 MB，请先导出为文件再通过邮件发送"))
+            let diagnosticData = try readFile(diagnostics, limit: maxUploadBytes, limitError: L("诊断信息超过 8 MB，先导出为文件再通过邮件发送"))
             guard !attachments.isEmpty else { return diagnosticData }
 
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("Sluice-feedback-\(UUID())", isDirectory: true)
@@ -19,7 +19,7 @@ enum FeedbackAttachments {
             let folder = bundle.appendingPathComponent("Attachments", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try diagnosticData.write(to: bundle.appendingPathComponent("Sluice-diag.zip"))
-            let limitError = L("诊断包和附件打包后须在 8 MB 以内，请移除部分附件后重试")
+            let limitError = L("诊断包和附件打包后须在 8 MB 以内，移除部分附件后重试")
             var remaining = maxUploadBytes
             for (index, url) in attachments.enumerated() {
                 let hasAccess = url.startAccessingSecurityScopedResource()
@@ -39,7 +39,7 @@ enum FeedbackAttachments {
             process.standardError = FileHandle.nullDevice
             try process.run()
             process.waitUntilExit()
-            guard process.terminationStatus == 0 else { throw APIError(message: L("无法打包反馈附件，请重试")) }
+            guard process.terminationStatus == 0 else { throw APIError(message: L("无法打包反馈附件，可重试")) }
             return try readFile(archive, limit: maxUploadBytes, limitError: limitError)
         }.value
     }

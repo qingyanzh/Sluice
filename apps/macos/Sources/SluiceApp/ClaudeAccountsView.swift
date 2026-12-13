@@ -130,7 +130,7 @@ struct ClaudeAccountsView: View {
                 switching = nil
                 Task { await openDesktop(destination, replacingCurrent: true) }
             }
-        } message: { Text("请先保存工作，Sluice 将退出并重新打开 Claude") }
+        } message: { Text("先保存工作，Sluice 将退出并重新打开 Claude") }
         .alert("移除已保存账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { destination in
             Button("取消", role: .cancel) {}
@@ -170,7 +170,7 @@ struct ClaudeAccountsView: View {
             }
             if pendingLogin != nil {
                 Section {
-                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("请在 Claude 中完成登录"),
+                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("在 Claude 中完成登录"),
                                detail: L("登录后自动读取邮箱、套餐和额度")) {
                         Button("取消等待") { pendingLogin = nil }
                     }
@@ -178,7 +178,7 @@ struct ClaudeAccountsView: View {
             }
             if enabled && extensionManager.installed {
                 Section {
-                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号将重新打开 Claude，请先保存工作"),
+                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号将重新打开 Claude，先保存工作"),
                                         refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
                                         capture: { Task { await captureAccount() } },
                                         add: { Task { await addAccount() } },
@@ -280,7 +280,7 @@ struct ClaudeAccountsView: View {
                                 usageError: refresher.errors[destination.storageKey], checkedAt: snapshot?.checkedAt,
                                 canSwitch: current != destination,
                                 canRefresh: refresher.gates[destination.storageKey]?.canRefresh == true,
-                                refreshUnavailableHelp: "请打开此账号并完成登录",
+                                refreshUnavailableHelp: "打开此账号并完成登录",
                                 resetCards: entry?.resetCredits?.cards.map {
                                     .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
                                 }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0.addingReportingOverflow($1.count).overflow ? Int.max : $0 + $1.count }),
@@ -311,7 +311,7 @@ struct ClaudeAccountsView: View {
         feedback = nil
         current = await detectCurrent()
         guard let current else {
-            launchError = "请先打开 Claude，再保存当前账号"
+            launchError = "先打开 Claude，再保存当前账号"
             return
         }
         if current == .standard && defaultLabel.isEmpty { defaultLabel = Self.storedDefaultLabel }
@@ -338,7 +338,7 @@ struct ClaudeAccountsView: View {
 
     @MainActor private func refreshUsage(_ destination: Destination) async throws {
         guard enabled && extensionManager.installed && !opening && !extensionManager.busy else {
-            throw ClaudeUsage.Failure(message: "正在执行其他操作，请稍后重试")
+            throw ClaudeUsage.Failure(message: "正在执行其他操作，稍后重试")
         }
         try await refresher.refreshClaude(destination.storageKey)
     }
@@ -373,7 +373,7 @@ struct ClaudeAccountsView: View {
         } catch is CancellationError {
         } catch {
             guard pendingLogin == id else { return }
-            launchError = (error as? ClaudeUsage.Failure)?.message ?? "未能读取登录信息，请点按刷新状态"
+            launchError = (error as? ClaudeUsage.Failure)?.message ?? "未能读取登录信息，点按刷新状态"
         }
     }
 
@@ -413,7 +413,7 @@ struct ClaudeAccountsView: View {
             current = destination.id == nil ? await detectCurrent() : destination
         } catch {
             current = await detectCurrent()
-            launchError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，请检查权限"
+            launchError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，检查权限"
         }
     }
 }

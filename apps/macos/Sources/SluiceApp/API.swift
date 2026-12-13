@@ -336,7 +336,7 @@ struct PolicyGroup: Decodable, Identifiable, Hashable {
         switch note {
         case "regions-unavailable"?:
             let names = options.map { subscriptionShortLabel($0.name) }.joined(separator: L("、"))
-            return String(format: L("订阅中无本组可用地区的节点，当前仅能经由 %@。AI 服务通常不向中国大陆和香港提供，可能无法使用。请添加含其他地区节点的订阅，或在“节点”页确认出口地区"), names)
+            return String(format: L("订阅中无本组可用地区的节点，当前仅能经由 %@。AI 服务通常不向中国大陆和香港提供，可能无法使用。添加含其他地区节点的订阅，或在“节点”页确认出口地区"), names)
         default: return nil
         }
     }
@@ -623,7 +623,7 @@ struct APIClient {
     }
 
     private var authorizationError: APIError {
-        APIError(message: "无法验证内核控制凭据，请关闭并重新开启代理后重试", status: 401)
+        APIError(message: "无法验证内核控制凭据，关闭并重新开启代理后重试", status: 401)
     }
 
     /// An authorized request for extensions of the client in other files.
@@ -733,7 +733,7 @@ struct APIClient {
             try await receive(event)
             if case .complete(let result) = event { return result }
         }
-        throw APIError(message: "延迟测试未完成，请重试")
+        throw APIError(message: "延迟测试未完成，可重试")
     }
 
     /// Who asked for a test, for the core's record of it (`/v1/nodes/history`): a person, or the

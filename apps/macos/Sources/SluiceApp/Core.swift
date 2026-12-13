@@ -323,7 +323,7 @@ final class Core {
                             }
                         } else { return try await Self.directIPInfo(binary: binary, family: family, language: language) }
                         }
-                        guard family.matches(info.ip) else { throw APIError(message: "返回的 IP 地址类型不匹配，请重启新版代理服务后重试") }
+                        guard family.matches(info.ip) else { throw APIError(message: "返回的 IP 地址类型不匹配，重启新版代理服务后重试") }
                         return (family, info, nil)
                     } catch { return (family, nil, error.localizedDescription) }
                 }

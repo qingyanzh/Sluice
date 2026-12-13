@@ -162,11 +162,17 @@ struct AppEvent: Identifiable {
             present.insert(key)
             // Closed by people while it still holds at that level: not posted again.
             if dismissed.contains(Self.dismissKey(key, notice.level)) { continue }
+            // 0 is "not known" (a problem read before the core's board timed it), never 1970.
+            let known = problem.sinceMs.flatMap { $0 > 0 ? Date(timeIntervalSince1970: Double($0) / 1000) : nil }
             if let index = items.firstIndex(where: { $0.key == key && $0.resolvedAt == nil }) {
                 items[index].notice = notice
+                // The core's time, once it has one, replaces the first sighting's.
+                if let known, known < items[index].date {
+                    var event = items.remove(at: index); event.date = known; insert(event)
+                }
                 continue
             }
-            let since = problem.sinceMs.map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? now
+            let since = known ?? now
             var event = AppEvent(id: UUID(), key: key, date: min(since, now), notice: notice)
             // The one rule for the bell, for the core's problems too (`NoticeCatalog.interrupts`).
             event.unread = NoticeCatalog.interrupts(notice)
@@ -226,6 +232,8 @@ struct AppEventsView: View {
     let showLogs: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var contentHeight: CGFloat = 340
+    /// Events whose details are open (the word opens them too, not only the arrow).
+    @State private var expanded: Set<UUID> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -235,6 +243,8 @@ struct AppEventsView: View {
                 // A working control reads as one: quiet ink, not hint grey (design-system.md 6.2).
                 Button("全部清除") { events.clear() }
                     .font(DS.bodyStrong).inlineLink(faint: true).disabled(events.items.isEmpty)
+                    // Opening the list focuses nothing: no ring on the first control.
+                    .focusEffectDisabled()
             }
             ForEach(standing) { item in
                 VStack(alignment: .leading, spacing: 8) {
@@ -249,7 +259,8 @@ struct AppEventsView: View {
                         Text(hint).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                     if let action = item.action {
-                        Button(L(action.title), action: action.perform).font(DS.bodyStrong)
+                        // The same button as the activity page's problem rows (10.8).
+                        Button(L(action.title), action: action.perform).glassButton()
                     }
                 }
                 .textSelection(.enabled)
@@ -295,15 +306,21 @@ struct AppEventsView: View {
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if let detail = event.detail {
-                                    DisclosureGroup("详情") {
-                                        Text(detail).font(DS.codeStrong).foregroundStyle(DS.ink2)
+                                    DisclosureGroup(isExpanded: Binding(
+                                        get: { expanded.contains(event.id) },
+                                        set: { if $0 { expanded.insert(event.id) } else { expanded.remove(event.id) } })) {
+                                        // Prose, not code: details are sentences ("变化：新增 1 个节点").
+                                        Text(detail).font(DS.body).foregroundStyle(DS.ink2)
                                             .textSelection(.enabled)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .fixedSize(horizontal: false, vertical: true)
+                                    } label: {
+                                        Text("详情").contentShape(Rectangle())
+                                            .onTapGesture { expanded.formSymmetricDifference([event.id]) }
                                     }.font(DS.body).tint(DS.ink3)
                                 }
                                 if let action = events.action(of: event) {
-                                    Button(action.title, action: action.perform).font(DS.bodyStrong)
+                                    Button(action.title, action: action.perform).glassButton()
                                 }
                             }
                             .textSelection(.enabled)

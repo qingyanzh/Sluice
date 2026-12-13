@@ -213,7 +213,7 @@ struct ProxyServicePage: View {
 extension Core {
     /// Writes the LAN keys and any changed listen addresses in one save of the current profile.
     func saveProxyService(_ settings: LanSettings, listens: [(String, String)]) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         if let problem = settings.problem { return problem }
         let text = readConfig()
         var updated = settings.writing(into: text)

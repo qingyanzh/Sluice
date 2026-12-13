@@ -22,7 +22,7 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
     func prepare() async throws {
         guard Bundle.main.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions/\(Self.identifier).systemextension").isFileURL,
               FileManager.default.fileExists(atPath: Bundle.main.bundlePath + "/Contents/Library/SystemExtensions/\(Self.identifier).systemextension") else {
-            throw APIError(message: "应用内缺少 Network Extension，请使用包含系统扩展的构建")
+            throw APIError(message: "应用内缺少 Network Extension，改用包含系统扩展的构建")
         }
         try await withCheckedThrowingContinuation { continuation in
             activation = continuation

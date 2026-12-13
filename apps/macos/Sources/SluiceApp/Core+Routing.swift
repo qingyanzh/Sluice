@@ -187,7 +187,7 @@ extension Core {
                 return await group.reduce(into: [(String, String?)]()) { $0.append($1) }
             }
             guard !Task.isCancelled, state == .running, configPath == path, monitoringID == generation else {
-                return L("代理或配置已改变，请重新确认出口地区")
+                return L("代理或配置已改变，重新确认出口地区")
             }
             for (identity, code) in results {
                 if let code, code.count == 2 { regions[identity] = code.uppercased(); confirmed += 1 } else { failed += 1 }

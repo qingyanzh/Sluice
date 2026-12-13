@@ -105,7 +105,7 @@ struct ExtensionsView: View {
                 switching = nil
             }
         } message: {
-            Text("请先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件")
+            Text("先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件")
         }
         .alert("移除已保存账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("取消", role: .cancel) { removing = nil }
@@ -141,7 +141,7 @@ struct ExtensionsView: View {
             }
             if manager.waitingForDesktopLogin {
                 Section {
-                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("请在 ChatGPT 中登录新账号"),
+                    FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("在 ChatGPT 中登录新账号"),
                                detail: L("可选择 ChatGPT 或 API Key，登录后自动保存")) {
                         Button("取消等待") { manager.cancel() }
                     }
@@ -184,7 +184,7 @@ struct ExtensionsView: View {
 
     @ViewBuilder private var accountsSection: some View {
         Section {
-            SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号将重新打开 ChatGPT，请先保存工作"),
+            SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号将重新打开 ChatGPT，先保存工作"),
                                 refreshHelp: L("检查登录并刷新已保存账号的额度和重置卡"),
                                 capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
                                 add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },

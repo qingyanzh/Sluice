@@ -109,7 +109,7 @@ final class CodexAccountServer {
         for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "CODEX_HOME"] { env.removeValue(forKey: key) }
         env["CODEX_HOME"] = home.path
         do { try process.run(binary: binary, arguments: arguments, environment: env, home: home,
-                             input: input.fileHandleForReading, output: output.fileHandleForWriting) } catch { throw CodexFailure("无法启动 Codex 的账号接口，请更新 Codex 后重试") }
+                             input: input.fileHandleForReading, output: output.fileHandleForWriting) } catch { throw CodexFailure("无法启动 Codex 的账号接口，更新 Codex 后重试") }
         try? input.fileHandleForReading.close()
         try? output.fileHandleForWriting.close()
         let timer = DispatchSource.makeTimerSource(queue: .global())
@@ -152,17 +152,17 @@ final class CodexAccountServer {
                 let line = buffer[..<end]; buffer.removeSubrange(...end)
                 if line.isEmpty { continue }
                 guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-                    throw CodexFailure("Codex 账号接口返回了不兼容的数据，请更新扩展")
+                    throw CodexFailure("Codex 账号接口返回了不兼容的数据，更新扩展")
                 }
                 if message["method"] as? String == "account/chatgptAuthTokens/refresh" {
                     if let id = message["id"] { try send(["id": id, "error": ["code": -32000, "message": "Reauthentication required"]]) }
-                    throw CodexFailure("账号授权已过期，请重新登录；当前桌面登录信息保持不变")
+                    throw CodexFailure("账号授权已过期，重新登录；当前桌面登录信息保持不变")
                 }
                 return message
             }
             let chunk = output.fileHandleForReading.availableData
             guard !chunk.isEmpty, buffer.count + chunk.count <= 8_388_608 else {
-                throw CodexFailure("Codex 账号接口已退出或超时，请稍后重试")
+                throw CodexFailure("Codex 账号接口已退出或超时，稍后重试")
             }
             buffer.append(chunk)
         }
@@ -176,7 +176,7 @@ final class CodexAccountServer {
             let message = try receive()
             guard message["id"] as? Int == id else { continue }
             guard message["error"] == nil, let result = message["result"] as? [String: Any] else {
-                throw CodexFailure("Codex 无法完成账号请求，请检查授权、网络和客户端版本")
+                throw CodexFailure("Codex 无法完成账号请求，检查授权、网络和客户端版本")
             }
             return result
         }
@@ -192,7 +192,7 @@ final class CodexAccountServer {
         while true {
             let message = try receive()
             guard message["method"] as? String == "account/login/completed", let params = message["params"] as? [String: Any] else { continue }
-            guard params["success"] as? Bool == true else { throw CodexFailure("登录未完成，请重试") }
+            guard params["success"] as? Bool == true else { throw CodexFailure("登录未完成，可重试") }
             return
         }
     }
@@ -254,7 +254,7 @@ enum CodexDesktop {
                 if FileManager.default.isExecutableFile(atPath: path.path) { return path }
             }
         }
-        throw CodexFailure("未找到 Codex 桌面应用内的命令行组件，请先安装或更新 Codex")
+        throw CodexFailure("未找到 Codex 桌面应用内的命令行组件，先安装或更新 Codex")
     }
     static func isRunning() -> Bool {
         if !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").isEmpty { return true }

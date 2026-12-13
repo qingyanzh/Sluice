@@ -498,7 +498,7 @@ private struct ConfigPageProfileList: View {
         })) {
             Section {
                 if core.profileNames.isEmpty {
-                    Text("暂无可用的本地配置，请检查配置文件夹后刷新列表")
+                    Text("暂无可用的本地配置，检查配置文件夹后刷新列表")
                         .font(DS.body).foregroundStyle(DS.ink2).selectionDisabled()
                 }
                 ForEach(core.profileNames, id: \.self) { name in

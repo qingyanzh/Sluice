@@ -252,7 +252,10 @@ public struct MenuSystemRowMetrics: Equatable {
     public var badgeRect: NSRect? {
         guard let latency else { return nil }
         let size = MenuLatencyBadge.size(latency.text)
-        return NSRect(x: valueMaxX - size.width, y: floor(bounds.midY - size.height / 2), width: size.width, height: size.height)
+        // A filled pill ends where the ink of the arrows above ends, not where a shortcut's text
+        // box does (that box keeps about 2 pt of side bearing: VM round 12).
+        let right = item?.submenu == nil ? min(valueMaxX, arrowRect.maxX) : valueMaxX
+        return NSRect(x: right - size.width, y: floor(bounds.midY - size.height / 2), width: size.width, height: size.height)
     }
     public var nameRect: NSRect {
         let right = badgeRect.map { $0.minX - Self.columnGap } ?? (detail == nil ? valueMaxX : detailRect.minX - Self.columnGap)

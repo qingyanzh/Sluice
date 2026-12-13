@@ -22,10 +22,10 @@ struct NodeLibrary {
     /// Validation may suspend. Keep the destination and compare the original again before
     /// publishing, so another edit cannot be silently replaced by an older operation.
     @MainActor func writeValidated(_ text: String, expected: String, validate: () async throws -> Void) async throws {
-        guard read() == expected else { throw APIError(message: L("节点库已被其他操作修改，请刷新后重试")) }
+        guard read() == expected else { throw APIError(message: L("节点库已被其他操作修改，刷新后重试")) }
         try await validate()
         try Task.checkCancellation()
-        guard read() == expected else { throw APIError(message: L("节点库已被其他操作修改，请刷新后重试")) }
+        guard read() == expected else { throw APIError(message: L("节点库已被其他操作修改，刷新后重试")) }
         try write(text)
     }
 
@@ -414,7 +414,7 @@ extension Core {
     /// `activeText`: what the active profile is about to become, when the same change
     /// rewrites it too (it is checked as it will be, not as it is).
     func writeLibrary(_ text: String, activeText: String? = nil, expected: String? = nil) async -> String? {
-        guard let binary = coreBinary else { return L("找不到 Sluice 内核，请重新安装应用") }
+        guard let binary = coreBinary else { return L("找不到 Sluice 内核，重新安装应用") }
         let path = configPath
         let library = nodeLibrary
         let original = expected ?? library.read()
@@ -431,7 +431,7 @@ extension Core {
                     throw APIError(message: L("节点库未保存：") + out.replacingOccurrences(of: "error: ", with: "").trimmingCharacters(in: .whitespacesAndNewlines))
                 }
                 guard configPath == path, readConfig() == profileText else {
-                    throw APIError(message: L("当前配置已切换或修改，请刷新后重试"))
+                    throw APIError(message: L("当前配置已切换或修改，刷新后重试"))
                 }
             }
         } catch { return error.localizedDescription }
@@ -444,7 +444,7 @@ extension Core {
     func saveLibraryChain(_ group: StructuredConfig.Group, originalName: String?, expected: String? = nil) async -> String? {
         do { try ProxyChainChanges.validate(group) } catch { return error.localizedDescription }
         let text = nodeLibrary.read()
-        guard expected == nil || text == expected else { return L("节点库已被其他操作修改，请刷新后重试") }
+        guard expected == nil || text == expected else { return L("节点库已被其他操作修改，刷新后重试") }
         if let problem = NodeLibrary.nameProblem(group.name, library: text, profiles: profileTexts(), except: originalName) { return problem }
         let contents = NodeLibrary.contents(of: text)
         let own = originalName ?? group.name
@@ -458,7 +458,7 @@ extension Core {
         chain.type = "relay"
         if let originalName {
             chain.name = originalName
-            guard let updated = ConfigText.replace(originalName, in: "Proxy Group", with: chain.serialised, of: text) else { return L("链路已被删除，请刷新后重试") }
+            guard let updated = ConfigText.replace(originalName, in: "Proxy Group", with: chain.serialised, of: text) else { return L("链路已被删除，刷新后重试") }
             if let error = await writeLibrary(updated, expected: text) { return error }
             if group.name != originalName, let error = await renameLibraryItem(.chain(originalName), to: group.name) { return error }
         } else {
@@ -633,7 +633,7 @@ extension Core {
 
     /// Sets a smart profile's node scope (nil: every node).
     func setNodeScope(_ scope: NodeScope?, profile: String) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         do {
             let text = try profiles().read(profile)
             let updated = NodeScope.write(scope, in: text)
@@ -653,7 +653,7 @@ extension Core {
     /// node choices following. All or nothing: a profile that cannot be saved puts every
     /// file back as it was.
     func renameLibraryItem(_ item: NodeLibrary.Item, to new: String) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         let new = new.trimmingCharacters(in: .whitespaces)
         guard new != item.name else { return nil }
         let library = nodeLibrary
@@ -703,12 +703,12 @@ extension Core {
     /// Removes a library item and every reference to it. Refused while a rule, a network
     /// policy or a chain goes through it, since those are changed by hand.
     func removeLibraryItem(_ item: NodeLibrary.Item) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         let (impacts, chains) = libraryImpact(ofRemoving: item)
-        if !chains.isEmpty { return String(format: L("链路「%@」经过此项，请先修改这些链路"), chains.joined(separator: L("、"))) }
+        if !chains.isEmpty { return String(format: L("链路「%@」经过此项，先修改这些链路"), chains.joined(separator: L("、"))) }
         if let blocked = impacts.first(where: \.blocks) {
             let what = (blocked.rules + blocked.networkPolicies).prefix(3).joined(separator: L("；"))
-            return String(format: L("配置「%@」的规则或网络策略直接引用此项（%@），请先修改"), blocked.profile, what)
+            return String(format: L("配置「%@」的规则或网络策略直接引用此项（%@），先修改"), blocked.profile, what)
         }
         let library = nodeLibrary
         let original = library.read()
@@ -738,7 +738,7 @@ extension Core {
     /// Undoes `removeLibraryItem`: the library first, so the profiles' references resolve
     /// again, then each profile, each only if nothing changed it after the removal.
     private func restoreLibraryRemoval(library: (before: String, after: String), profiles: [(String, String, String)]) async -> String? {
-        guard canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
+        guard canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         if let error = await writeLibrary(library.before, expected: library.after) { return error }
         var failed: [String] = []
         for (profile, before, after) in profiles {

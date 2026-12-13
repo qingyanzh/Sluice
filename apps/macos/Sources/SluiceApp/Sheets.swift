@@ -95,7 +95,7 @@ struct SheetPicker<Value: Hashable>: View {
     var label: String? = nil
     @Binding var selection: Value
     let choices: [SheetChoice<Value>]
-    var placeholder = "请选择"
+    var placeholder = "未选择"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

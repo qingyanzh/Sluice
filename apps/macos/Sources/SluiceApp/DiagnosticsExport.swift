@@ -85,7 +85,7 @@ final class DiagnosticsExporter: ObservableObject {
             file = try await exportWithCLI(binary: binary, configPath: configPath, output: output)
         }
         guard FileManager.default.isReadableFile(atPath: file.path) else {
-            throw APIError(message: "导出完成，但无法读取诊断文件，请重试")
+            throw APIError(message: "导出完成，但无法读取诊断文件，可重试")
         }
         return file
     }
@@ -123,7 +123,7 @@ final class DiagnosticsExporter: ObservableObject {
     }
 
     private nonisolated static func exportWithCLI(binary: URL?, configPath: String, output: URL) async throws -> URL {
-        guard let binary else { throw APIError(message: "找不到 Sluice 内核，请重新安装完整的 Sluice.app") }
+        guard let binary else { throw APIError(message: "找不到 Sluice 内核，重新安装完整的 Sluice.app") }
         return try await Task.detached {
             let process = Process()
             process.executableURL = binary

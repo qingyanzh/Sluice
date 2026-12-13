@@ -89,6 +89,20 @@ final class AdvancedPagesTests: XCTestCase {
 
     /// Records go in the list without lighting the bell; a closed problem of the core's stays
     /// closed while it holds and is news again after it clears.
+    /// A problem known before the core timed it (since 0) is dated when first seen, and moves to
+    /// the core's time once it has one; never 1 January 1970 at the bottom of the list (VM round 12).
+    @MainActor func testAProblemWithoutATimeIsNotDated1970() {
+        let events = AppEvents(journal: nil)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var problem = CoreProblem(code: "fetch.not_found", subject: .init(kind: "subscription", name: "A"))
+        problem.sinceMs = 0
+        events.sync(problems: [problem], now: now)
+        XCTAssertEqual(events.standingProblems.first?.date, now)
+        problem.sinceMs = Int(now.timeIntervalSince1970 * 1000) - 60_000
+        events.sync(problems: [problem], now: now)
+        XCTAssertEqual(events.standingProblems.first?.date, now.addingTimeInterval(-60))
+    }
+
     @MainActor func testRecordsAreQuietAndClosedProblemsStayClosed() {
         XCTAssertFalse(NoticeCatalog.interrupts(NoticeCatalog.ruleExists("DOMAIN,a.com", policy: "Proxy")))
         let events = AppEvents(journal: nil)

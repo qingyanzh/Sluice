@@ -113,7 +113,7 @@ struct NewProfileSheet: View {
             }
 
             if libraryEmpty {
-                FormSection("订阅", note: "节点库为空，请先添加一个订阅，之后可在“节点”页继续添加") {
+                FormSection("订阅", note: "节点库为空，先添加一个订阅，之后可在“节点”页继续添加") {
                     QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…"))
                         .textFieldStyle(.plain).font(DS.code)
                         .padding(.horizontal, 12).frame(height: 36)

@@ -1100,7 +1100,7 @@ struct AccountsDesktopCard: View {
     }
 
     private func switchCodex(to account: CodexAccount) {
-        guard confirmDesktopSwitch(to: account.label, message: "请先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件") else { return }
+        guard confirmDesktopSwitch(to: account.label, message: "先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件") else { return }
         Task { await codex.perform(CodexExtensionRequest(.activate, accountID: account.id)) }
     }
 
@@ -1159,7 +1159,7 @@ struct AccountsDesktopCard: View {
 
     private func switchClaude(to key: String, label: String) {
         let running = claudeCurrent != nil
-        if running { guard confirmDesktopSwitch(to: label, message: "请先保存工作，Sluice 将退出并重新打开 Claude") else { return } }
+        if running { guard confirmDesktopSwitch(to: label, message: "先保存工作，Sluice 将退出并重新打开 Claude") else { return } }
         claudeError = nil
         claudeOpening = true
         claudeGeneration &+= 1
@@ -1169,7 +1169,7 @@ struct AccountsDesktopCard: View {
                 try await ClaudeDesktopSwitch.shared.open(key, replacingCurrent: running)
                 claudeCurrent = key
             } catch {
-                claudeError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，请检查权限"
+                claudeError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，检查权限"
                 await detectClaude()
             }
         }
