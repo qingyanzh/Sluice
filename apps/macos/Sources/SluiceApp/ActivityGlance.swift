@@ -79,14 +79,9 @@ struct ActivityGlanceRow: View {
     // MARK: Subscriptions
 
     @ViewBuilder private var subscriptions: some View {
-        // Problems first, then what needs attention, then by use: a subscription with no nodes
-        // was hidden in “另有 N 个” behind quota warnings (VM 12-12).
-        let rank = { (s: SubscriptionStatus) -> Int in
-            switch SubscriptionHealth(s).verdict { case .problem: 0; case .attention: 1; default: 2 }
-        }
-        let list = core.realSubscriptions.sorted { a, b in
-            rank(a) != rank(b) ? rank(a) < rank(b) : (a.usedFraction ?? 0) > (b.usedFraction ?? 0)
-        }
+        // Most urgent first (`SubscriptionHealth.byUrgency`): one ending tomorrow was hidden in
+        // “另有 N 个” behind a larger plan (VM round 13).
+        let list = SubscriptionHealth.byUrgency(core.realSubscriptions)
         if list.isEmpty {
             Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink3)
         }
@@ -226,7 +221,7 @@ struct GlanceSubscription: View {
                 if health.verdict != .ok {
                     Text(verbatim: health.word).font(DS.footnote).foregroundStyle(health.verdict.color)
                 } else if let date = status.expiryDate {
-                    Text(String(format: L("%@ 到期"), DisplayFormat.date(date))).font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text(verbatim: SubscriptionHealth.expiryText(date)).font(DS.footnote).foregroundStyle(DS.ink3)
                 }
             }
             if let remaining {

@@ -1186,6 +1186,22 @@ impl Guard {
             if let Some(index) = by_name(*index) { visits.insert((path.clone(), index), *at); }
         }
         self.teams.lock().extend(old.teams.lock().iter().map(|(k, v)| (k.clone(), v.clone())));
+        // The refusal counts and the latest refusals are "since the core started", not since the
+        // last reload: a reload (a guard edit, a profile save) reset them and the app's count
+        // fell from 2 to nothing while the requests were still being refused (VM round 13).
+        let mut recent = self.recent.lock();
+        for (old_index, queue) in old.recent.lock().iter().enumerate() {
+            let Some(index) = by_name(old_index) else { continue };
+            let ordering = std::sync::atomic::Ordering::Relaxed;
+            self.blocked[index].fetch_add(old.blocked[old_index].load(ordering), ordering);
+            self.held[index].fetch_add(old.held[old_index].load(ordering), ordering);
+            if let Some(mine) = recent.get_mut(index) {
+                let mut merged = queue.clone();
+                merged.extend(mine.drain(..));
+                *mine = merged;
+            }
+        }
+        drop(recent);
         let old_monitor = old.monitor.lock();
         let mut monitor = self.monitor.lock();
         monitor.audited = old_monitor.audited;
@@ -1740,6 +1756,25 @@ mod tests {
         for _ in 0..100 { g.record_block(0, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS"); }
         let status: serde_json::Value = serde_json::from_str(&g.status_json(&|_| Vec::new())).unwrap();
         assert_eq!(status["guards"][0]["recent"].as_array().unwrap().len(), 2 * RECENT_BLOCKS);
+    }
+
+    /// VM round 13: three refused requests read 已拦截 2, then nothing, after a reload.
+    #[test]
+    fn refusal_counts_survive_a_reload() {
+        let config = |extra: &str| { let mut c = GuardConfig::default(); c.set(extra).unwrap(); c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c };
+        let old = Guard::new(config(r#"chatgpt = domains=chatgpt.com, policy=P, expect-ip=203.0.113.0/28"#));
+        let target = Target::new("claude.ai", 443);
+        old.record_block(1, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS");
+        old.record_block(1, &target, Some("N"), "the exit of N is not checked yet", None, "HTTPS");
+        // Reloaded with another guard first: counts follow the guard by name, not by place.
+        let new = Guard::new(config(r#"gemini = domains=gemini.google.com, policy=P, expect-ip=203.0.113.0/28"#));
+        new.inherit(&old, &|_| true);
+        let status: serde_json::Value = serde_json::from_str(&new.status_json(&|_| Vec::new())).unwrap();
+        let claude = status["guards"].as_array().unwrap().iter().find(|g| g["name"] == "claude").unwrap();
+        assert_eq!((claude["blocked"].as_u64(), claude["held"].as_u64()), (Some(1), Some(1)));
+        assert_eq!(claude["recent"].as_array().unwrap().len(), 2);
+        let gemini = status["guards"].as_array().unwrap().iter().find(|g| g["name"] == "gemini").unwrap();
+        assert_eq!(gemini["blocked"].as_u64(), Some(0));
     }
 
     #[test]

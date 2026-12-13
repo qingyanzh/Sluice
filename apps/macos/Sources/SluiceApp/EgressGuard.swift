@@ -638,15 +638,17 @@ struct GuardStatus: Decodable, Equatable {
 extension GuardStatus.Node {
     /// What the state means, for people.
     var stateText: String {
-        if checking { return L("正在检测") }
+        if checking { return L("检测中") }   // the guard state's word for a running check
         if let dual = dualStackExit { return dual.state }
         return switch state {
-        case "verified": allowed ? L("出口已验证") : L("待重新验证")
-        case "mismatch": L("出口不在允许范围内")
+        // The guard state's words (`GuardNodeVerdict.short`): one word per state on every page;
+        // unstable and leak keep their own, more exact, words in the node rows.
+        case "verified": allowed ? L("已核实") : L("待重新验证")
+        case "mismatch": L("出口不符")
         case "unstable": L("出口不固定")
         case "leak": L("出口为本机公网 IP")
         case "failed": L("检测失败")
-        default: L("未检测")
+        default: L("检测中")
         }
     }
     var isProblem: Bool { EgressGuardState.problemStates.contains(state ?? "") }

@@ -23,6 +23,8 @@ struct ExitFlowModel: Equatable {
         var recent: [Block] = []
         /// Requests refused or held since the core started (`blocked` + `held`): only grows.
         var total: UInt64 = 0
+        /// The guard's state as every page says it (`Core.guardState`).
+        var state: EgressGuardPresentation.State? = nil
 
         /// The guard an exit is drawn for: the one whose group uses it now, else one that has
         /// checked it, else one that refused through it or lists it. The core lists every node of
@@ -88,6 +90,15 @@ struct ExitFlowModel: Equatable {
         /// the node's verdict, as the tag is, so a check running again is not also “检测失败”.
         var checkFailed: Bool { if case .guarded(_, let verdict?) = kind { verdict.kind == .failed } else { false } }
         var checkError: String?
+        /// The guard's own state word (`Core.guardState`), on the exit its group uses now.
+        var guardState: EgressGuardPresentation.State?
+        /// What the card's tag, its exceptions and help, and the inspector say about the guard's
+        /// check of this exit: the guard's state on the exit in use, else this node's verdict.
+        var guardWord: EgressGuardPresentation.State? {
+            guard case .guarded(_, let verdict) = kind else { return nil }
+            return guardState ?? verdict.map { .init(word: $0.short, verdict: $0.verdict, consequence: $0.consequence) }
+                ?? .init(word: L("检测中"), verdict: .neutral, consequence: L("出口守护正在检测此出口"))
+        }
         /// Why the exit does not forward, when the core's exit layer says so ("连接超时").
         var problem: String?
         /// The guard's refusals since the core started, on the exit its group uses now.
@@ -587,7 +598,7 @@ struct ExitFlowTracker {
                 e = .init(id: id, node: id, group: g.policy, kind: .guarded(name: g.name, verdict: g.verdicts[id]),
                           ip: g.exitIPs[id]?.first ?? (id == input.defaultNode ? input.defaultIP : nil), isDefault: id == input.defaultNode)
                 e.checkError = g.failed[id] ?? nil
-                if id == g.currentNode || g.currentNode == nil { e.blockedTotal = g.total }
+                if id == g.currentNode || g.currentNode == nil { e.blockedTotal = g.total; e.guardState = g.state }
             } else if id == Self.direct {
                 e = .init(id: id, node: id, group: nil, kind: .direct, ip: input.defaultNode == Self.direct ? input.defaultIP : nil,
                           isDefault: input.defaultNode == Self.direct)

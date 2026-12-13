@@ -427,10 +427,11 @@ struct ExitInspector: View {
                     Text(verbatim: exit.checkError.map { String(format: L("检测失败：%@"), CoreErrorSummary.text($0)) } ?? L("检测失败"))
                         .foregroundStyle(Verdict.attention.color).help(exit.checkError ?? "")
                 } else {
-                    // The header tag's word for the state and its colour (`GuardNodeVerdict`).
-                    Text(verbatim: verdict?.short ?? L("检测中"))
-                        .foregroundStyle(verdict?.ink ?? DS.ink2)
-                        .appHelp(verdict?.consequence ?? "")
+                    // The header tag's word for the state and its colour (`Exit.guardWord`).
+                    let state = exit.guardWord
+                    Text(verbatim: state?.word ?? L("检测中"))
+                        .foregroundStyle(state.map { $0.verdict == .problem || $0.verdict == .attention ? $0.verdict.color : DS.ink2 } ?? DS.ink2)
+                        .appHelp(state?.consequence ?? "")
                 }
             }
             LabeledContent(L("允许的出口")) {

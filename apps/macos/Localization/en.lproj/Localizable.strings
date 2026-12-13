@@ -3879,9 +3879,9 @@
 "仅显示守护的应用" = "Guarded apps only";
 "守护 %lld 个应用" = "%lld guarded apps";
 "守护 · %@" = "Guarded · %@";
-"已核实" = "verified";
-"出口不符" = "exit mismatch";
-"检测中" = "checking";
+"已核实" = "Verified";
+"出口不符" = "Exit mismatch";
+"检测中" = "Checking";
 "出口检测已过期，待重新验证" = "The exit check expired and is due again";
 "守护与流量最大的应用" = "Guarded and busiest apps";
 "守护的应用始终显示" = "Guarded apps are always shown";
@@ -4317,5 +4317,9 @@
 "订阅“%@”无可用节点" = "Subscription “%@” has no usable nodes";
 "订阅“%@”无可用节点，%@ 个节点不受支持" = "Subscription “%@” has no usable nodes; unsupported entries: %@";
 "订阅“%@”1 天后到期" = "Subscription “%@” expires in 1 day";
-"剩余 1 天" = "1 day left";
 "已过期 1 天" = "Expired 1 day ago";
+"1 天后到期" = "Expires in 1 day";
+"%@ 天后到期" = "Expires in %@ days";
+"其他配置" = "Other profiles";
+"用于配置：%@" = "Used by profiles: %@";
+"其他配置 %@ 个" = "%@ in other profiles";

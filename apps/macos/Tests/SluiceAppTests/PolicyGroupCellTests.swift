@@ -96,7 +96,7 @@ final class PolicyGroupCellTests: XCTestCase {
         XCTAssertEqual(context.facts(relay).current, "A → B")
         XCTAssertEqual(context.facts(none).current, "—")
         XCTAssertEqual(context.facts(direct).current, L("仅直连"))
-        XCTAssertEqual(context.facts(reject).current, L("拒绝连接"))
+        XCTAssertEqual(context.facts(reject).current, Outbound.title("REJECT"), "the one word for REJECT (VM round 13)")
         let lbTimedOut = PolicyGroupContext(lookup: PolicyLatencyLookup(groups: [lb], measurements: ["A": -1, "B": -1])).facts(lb)
         XCTAssertFalse(lbTimedOut.timesOut, "a group that spreads has no one node to time out")
     }

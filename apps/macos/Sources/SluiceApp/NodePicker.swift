@@ -36,7 +36,7 @@ extension Core {
         if !policyGroups.isEmpty {
             let names = Set(policyGroups.map(\.group))
             let context = groupContext()
-            let groups = strategyGroups.map { g in
+            let groups = realStrategyGroups.map { g in
                 NodeCatalog.Group(name: g.group, type: g.type,
                                   nodes: g.options.map(\.name).filter { !Outbound.isBuiltIn($0) && !names.contains($0) },
                                   current: g.selected.isEmpty ? nil : context.facts(g).current,

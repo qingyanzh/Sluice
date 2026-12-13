@@ -502,7 +502,8 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(extra > 0 ? 3 : 4))
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], alignment: .leading, spacing: 8) {
             ForEach(shown) { entry in
-                let (text, verdict) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
+                let guarded = core.guardState(state.status?.status(of: entry.name), entry: entry, guards: state)
+                let (text, verdict) = (guarded.word, guarded.verdict)
                 chip {
                     GuardIcon(entry: entry, size: 14)
                     Text(verbatim: L(entry.title)).font(DS.body).heroPrimary().lineLimit(1)
@@ -545,7 +546,8 @@ struct GuardDesktopCard: View {
         let shown = Array(entries.prefix(entries.count > 5 ? 4 : 5))
         return VStack(spacing: 0) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
-                let (text, verdict) = EgressGuardPresentation.badge(state.status?.status(of: entry.name), running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
+                let guarded = core.guardState(state.status?.status(of: entry.name), entry: entry, guards: state)
+                let (text, verdict) = (guarded.word, guarded.verdict)
                 HStack(spacing: 8) {
                     GuardIcon(entry: entry, size: 16)
                     Text(verbatim: L(entry.title)).font(DS.body).lineLimit(1)

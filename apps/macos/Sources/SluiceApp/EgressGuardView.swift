@@ -405,7 +405,7 @@ struct EgressGuardView: View {
             Text("全机监测")
             Text(monitor.map { m in
                 L("每 4 秒复核 \(m.carried ?? 0) 条连接，断开 \(m.violationTotal ?? 0) 条")
-                    + "，" + (others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice"))
+                    + L("，") + (others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice"))
                     + (!m.seesOthers ? L("（无法查看其他程序，监测未生效）") : m.seesAll ? "" : L("（仅当前用户的程序）"))
             } ?? L("复核连接是否合规，并检查本机是否有程序绕过 Sluice"))
         }

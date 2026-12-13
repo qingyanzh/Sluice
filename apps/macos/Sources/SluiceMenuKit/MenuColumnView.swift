@@ -235,6 +235,45 @@ public struct MenuSystemRowMetrics: Equatable {
         }
         return NSRect(x: bounds.maxX - 21, y: bounds.midY - 6, width: 9, height: 12)
     }
+    /// The arrow's ink: its image box keeps transparent margins, so a badge ending at the box's
+    /// right edge stood past the chevron's tip (VM round 13, 2×: badge edge at 3527 px, tip at
+    /// 3523 px, so 2 pt). Read from the arrow image's opaque pixels; without the system image
+    /// (the drawn fallback) the measured 2 pt inset stands in.
+    public var arrowInkRect: NSRect {
+        let box = arrowRect
+        guard let image = metrics?.arrowImage, let ink = Self.inkSpan(of: image) else {
+            return NSRect(x: box.minX, y: box.minY, width: max(0, box.width - Self.measuredArrowInset), height: box.height)
+        }
+        return NSRect(x: box.minX + ink.lowerBound * box.width, y: box.minY,
+                      width: (ink.upperBound - ink.lowerBound) * box.width, height: box.height)
+    }
+    /// The 2 pt between the arrow's box and its ink measured in the VM (round 13).
+    public static let measuredArrowInset: CGFloat = 2
+
+    /// The horizontal span of an image's opaque pixels as fractions of its width (0…1); nil for an
+    /// image with none. Cached per image: the arrow is the same for every row.
+    public static func inkSpan(of image: NSImage) -> ClosedRange<CGFloat>? {
+        let key = ObjectIdentifier(image)
+        if let cached = inkSpans[key] { return cached }
+        let scale: CGFloat = 4
+        let width = max(1, Int((image.size.width * scale).rounded())), height = max(1, Int((image.size.height * scale).rounded()))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        var columns: [Int] = []
+        for x in 0..<width where (0..<height).contains(where: { (rep.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.1 }) { columns.append(x) }
+        guard let first = columns.first, let last = columns.last else { inkSpans[key] = nil; return nil }
+        let span = CGFloat(first) / CGFloat(width)...CGFloat(last + 1) / CGFloat(width)
+        inkSpans[key] = span
+        return span
+    }
+    @MainActor private static var inkSpans: [ObjectIdentifier: ClosedRange<CGFloat>] = [:]
+
     /// Where the value's text ends, read from the system rows (macOS 27 VM, a 216 pt menu): on a
     /// row with a submenu, at the left edge of the arrow's field (184 pt), where a system badge's
     /// text ends; on a row without one, where a system shortcut's text ends (about 201 pt; a lone
@@ -252,9 +291,9 @@ public struct MenuSystemRowMetrics: Equatable {
     public var badgeRect: NSRect? {
         guard let latency else { return nil }
         let size = MenuLatencyBadge.size(latency.text)
-        // A filled pill ends where the ink of the arrows above ends, not where a shortcut's text
-        // box does (that box keeps about 2 pt of side bearing: VM round 12).
-        let right = item?.submenu == nil ? min(valueMaxX, arrowRect.maxX) : valueMaxX
+        // A filled pill ends where the ink of the arrows above ends (`arrowInkRect`), not where a
+        // shortcut's text box or the arrow's image box does (VM rounds 12 and 13).
+        let right = item?.submenu == nil ? min(valueMaxX, arrowInkRect.maxX) : valueMaxX
         return NSRect(x: right - size.width, y: floor(bounds.midY - size.height / 2), width: size.width, height: size.height)
     }
     public var nameRect: NSRect {

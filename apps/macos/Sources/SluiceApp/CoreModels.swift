@@ -170,7 +170,9 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         if let m = match("exit (.+) of (.+) is outside (.+)") { return L("出口守护拦截：\(node(m[1])) 的出口 \(m[0]) 不在允许范围 \(m[2]) 内") }
         if let m = match("(.+) rotates its exit \\((.+)\\)") { return L("出口守护拦截：\(node(m[0])) 的出口不固定（\(m[1])）") }
         if let m = match("(.+) exits from this machine's own address") { return L("出口守护拦截：\(node(m[0])) 的出口为本机公网 IP") }
-        if let m = match("could not check the exit of ([^:]+): (.*)") { return L("出口守护拦截：无法检测 \(node(m[0])) 的出口：\(m[1])") }
+        // The check's own error classified as the activity page does (`CoreErrorSummary`): the raw
+        // English is the step's help, never the line (VM round 13: “received corrupt message…”).
+        if let m = match("could not check the exit of ([^:]+): (.*)") { return L("出口守护拦截：无法检测 \(node(m[0])) 的出口：\(CoreErrorSummary.text(m[1]))") }
         if let m = match("the exit of (.+) is not checked yet") { return L("出口守护拦截：\(node(m[0])) 的出口未检测") }
         if let m = match("the check of (.+) expired") { return L("出口守护拦截：\(node(m[0])) 的检测已过期") }
         if detail.hasPrefix("guarded UDP is blocked") { return L("出口守护已拦截 UDP，应用将改用 TCP") }

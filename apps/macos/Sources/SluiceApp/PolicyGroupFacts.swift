@@ -32,7 +32,7 @@ struct PolicyGroupFacts: Equatable {
     let options: [String]
     /// The member it uses now; "" when none.
     let selected: String
-    /// What it uses now, in words: a node's name, “直连”, “仅直连”, “拒绝连接”, a chain
+    /// What it uses now, in words: a node's name, “直连”, “仅直连”, “拒绝”, a chain
     /// “A → B”, “按连接分配” for a load-balance group, “—” when nothing is chosen.
     let current: String
     /// The same, shortened where the group's members share a long prefix (a narrow column).
@@ -164,7 +164,9 @@ struct PolicyGroupContext {
         if group.type == "load-balance" { return L("按连接分配") }
         if group.type == "relay" { return group.options.map { subscriptionShortLabel($0.name) }.joined(separator: " → ") }
         if group.selected.isEmpty { return DisplayFormat.none }
-        if lookup.leaf(group.group).map(Outbound.isReject) == true { return L("拒绝连接") }
+        // REJECT in the one word every page uses (`Outbound.title`; VM round 13: the menu wrote
+        // 拒绝连接 beside the rules page's 拒绝).
+        if lookup.leaf(group.group).map(Outbound.isReject) == true { return Outbound.title(Outbound.reject) }
         if lookup.onlyDirect(group.group) { return L("仅直连") }
         return Outbound.title(group.selected)
     }

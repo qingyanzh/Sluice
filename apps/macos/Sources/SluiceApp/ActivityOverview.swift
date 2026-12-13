@@ -62,7 +62,7 @@ struct ActivitySummary: Equatable {
         var profile = ""
         var listening = ""
         /// What needs an eye but is no problem yet, each one sentence (a subscription near its
-        /// end, by `SubscriptionStatus.urgency`).
+        /// end, `SubscriptionHealth.attentionLine`).
         var attention: [String] = []
 
         static func == (a: Facts, b: Facts) -> Bool {
@@ -92,6 +92,17 @@ struct ActivitySummary: Equatable {
     /// nothing, no network (layers 1–3), a broken exit, the core's problems, then the ordinary
     /// states. A network still being confirmed is no conclusion: only the basis says so.
     static func make(_ f: Facts) -> ActivitySummary {
+        var summary = conclusion(f)
+        // Problems people closed still hold: said once in every conclusion, never “all fine” in
+        // silence (VM round 13: the waiting and problem conclusions returned before the note).
+        guard f.hiddenProblems > 0 else { return summary }
+        let hidden = String(format: L("另有 %lld 个已隐藏的问题"), f.hiddenProblems)
+        summary.basis = summary.basis.isEmpty ? hidden : summary.basis + " · " + hidden
+        if summary.verdict == .ok { summary.verdict = .attention }
+        return summary
+    }
+
+    private static func conclusion(_ f: Facts) -> ActivitySummary {
         if case .failed(let why) = f.state {
             return .init(title: L("内核出错"), basis: why, verdict: .problem, action: .startCore, next: L("详细原因见日志页"))
         }
@@ -124,13 +135,11 @@ struct ActivitySummary: Equatable {
             return .init(title: L("暂无代理节点"), basis: L("所有流量直连"), verdict: .attention, action: .addSubscription,
                          next: L("订阅可批量导入节点"))
         }
-        // Problems people closed still hold: said in every conclusion below, never “all fine” in silence.
-        let hidden = f.hiddenProblems > 0 ? " · " + String(format: L("另有 %lld 个已隐藏的问题"), f.hiddenProblems) : ""
         if f.state != .running || !f.takingOver {
             // The ports are the 本机网络 card's (7.4 一个事实只出现一次).
             let basis = f.state == .running && !f.listening.isEmpty
                 ? L("系统代理与增强模式均未开启，应用可手动设置代理") : f.profile
-            return .init(title: L("未接管流量"), basis: basis + hidden, verdict: .neutral, action: .turnOnProxy,
+            return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
                          next: L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流"))
         }
         // 9.4: while the core is still proving the network there is no conclusion to state, so
@@ -142,9 +151,8 @@ struct ActivitySummary: Equatable {
         let basis = f.network.basis
         if let first = f.attention.first {
             let title = f.attention.count == 1 ? L("运行正常，1 项需要注意") : String(format: L("运行正常，%d 项需要注意"), f.attention.count)
-            return .init(title: title, basis: basis + hidden, verdict: .attention, action: .showSubscriptions, next: first)
+            return .init(title: title, basis: basis, verdict: .attention, action: .showSubscriptions, next: first)
         }
-        if !hidden.isEmpty { return .init(title: L("运行正常"), basis: basis + hidden, verdict: .attention, action: nil) }
         return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
     }
 }
