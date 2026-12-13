@@ -15,6 +15,8 @@ struct ProblemNoticeView: View {
     let dismiss: () -> Void
     let showLogs: () -> Void
     @State private var copied = false
+    /// The words masked by the choice made now (`PrivacyDisplay.redact`); the copy carries the mask.
+    @PrivacySetting private var privacy
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -22,7 +24,7 @@ struct ProblemNoticeView: View {
             remedy
             // The raw error takes the room the window has: no blank band under a short one, and a
             // long one scrolls inside its card down to the smallest window.
-            if let detail = notice.notice.detail { details(detail) } else { Spacer(minLength: 0) }
+            if let detail = privacy.redact(notice.notice.detail) { details(detail) } else { Spacer(minLength: 0) }
             HStack(spacing: 8) {
                 Button("查看日志", systemImage: "doc.text.magnifyingglass", action: showLogs).glassButton()
                 Spacer()
@@ -38,7 +40,7 @@ struct ProblemNoticeView: View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: Verdict.attention.color)
             VStack(alignment: .leading, spacing: 4) {
-                Text(notice.notice.title).font(DS.toolbarTitle).fixedSize(horizontal: false, vertical: true)
+                Text(privacy.redact(notice.notice.title)).font(DS.toolbarTitle).fixedSize(horizontal: false, vertical: true)
                 Text("Sluice 未能完成此步骤，网络可能仍处于接管状态").font(DS.body).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -52,7 +54,7 @@ struct ProblemNoticeView: View {
                 // An ordinary symbol, in the text's ink: the header's symbol already says how
                 // serious it is (design-system.md 6.5).
                 Image(systemName: "wrench.and.screwdriver").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
-                Text(notice.notice.reason ?? L("具体原因见错误详情与日志"))
+                Text(privacy.redact(notice.notice.reason) ?? L("具体原因见错误详情与日志"))
                     .font(DS.body).foregroundStyle(DS.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)

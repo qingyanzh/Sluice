@@ -1278,12 +1278,28 @@ fn describe(id: &str, name: &str, source: &str, def: &ProxyDef) -> Result<Subscr
     Ok(SubscriptionNode { id: id.into(), name: name.into(), source: source.into(), kind: parts[0].into(), server, port, udp: def.udp_enabled() })
 }
 
-tokio::task_local! { static FORCE_REFRESH: bool; }
+/// Which subscriptions a manual update downloads now: every one, or one by name (the nodes
+/// inspector's 更新此订阅); the rest keep their cache until their own interval.
+#[derive(Clone, Debug)]
+enum Refresh { All, Only(String) }
+
+impl Refresh {
+    fn covers(&self, name: &str) -> bool {
+        match self { Refresh::All => true, Refresh::Only(only) => only == name }
+    }
+}
+
+tokio::task_local! { static FORCE_REFRESH: Option<Refresh>; }
 
 /// A manual update owns its force-download policy; concurrent background builds
 /// must neither consume that request nor inherit it.
 pub async fn with_refresh<T>(force: bool, future: impl std::future::Future<Output = T>) -> T {
-    FORCE_REFRESH.scope(force, future).await
+    FORCE_REFRESH.scope(force.then_some(Refresh::All), future).await
+}
+
+/// As `with_refresh`, for one subscription: it is downloaded now, the others are not.
+pub async fn with_refresh_of<T>(name: &str, future: impl std::future::Future<Output = T>) -> T {
+    FORCE_REFRESH.scope(Some(Refresh::Only(name.to_string())), future).await
 }
 
 fn validate_download(text: &str, source: &str) -> Result<()> {
@@ -1336,8 +1352,8 @@ pub(crate) fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &st
 }
 
 pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
-    let refresh_now = FORCE_REFRESH.try_with(|force| *force).unwrap_or(false);
-    let max_age = |secs: u64| if refresh_now { Duration::ZERO } else { Duration::from_secs(secs) };
+    let refresh = FORCE_REFRESH.try_with(Clone::clone).ok().flatten();
+    let max_age = |name: &str, secs: u64| if refresh.as_ref().is_some_and(|r| r.covers(name)) { Duration::ZERO } else { Duration::from_secs(secs) };
     let mut source_names = HashSet::new();
     for name in cfg.providers.iter().map(|p| &p.name) {
         if !source_names.insert(name.clone()) { bail!("duplicate subscription source {name:?}"); }
@@ -1358,7 +1374,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
             bail!("subscription {:?}: a template must be a Sluice template (sluice:template/…)", provider.name);
         }
         let interval = if provider.template { provider.update_interval_secs.min(TEMPLATE_CHECK_SECS) } else { provider.update_interval_secs };
-        let result = fetch_validated(&provider.path, base, max_age(interval), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
+        let result = fetch_validated(&provider.path, base, max_age(&provider.name, interval), provider.user_agent.as_deref(), |text| validate_download(text, &provider.path)).await;
         let mut template = None;
         let (text, metadata, last_error) = match result {
             Ok(r) => {
@@ -1396,7 +1412,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         if !provider.template && crate::yaml_nodes::looks_like(&text) {
             // A full config is still only nodes here: its providers' nodes count under this
             // subscription, and `dialer-proxy` becomes a chain inside it.
-            let mut extra = provider_nodes(cfg, &provider, &text, base, &max_age).await?;
+            let mut extra = provider_nodes(cfg, &provider, &text, base, &|secs| max_age(&provider.name, secs)).await?;
             let doc = crate::yaml_nodes::load(&text).ok();
             if let Some(doc) = &doc { extra.extend(apply_dialers(cfg, &provider.name, doc)?); }
             if let Some(info) = cfg.subscriptions.last_mut() {
@@ -2053,6 +2069,16 @@ mod tests {
         }
     }
     use super::*;
+
+    #[tokio::test]
+    async fn one_subscription_refresh_covers_only_that_subscription() {
+        let covers = |name: &'static str| async move { FORCE_REFRESH.try_with(|r| r.as_ref().is_some_and(|r| r.covers(name))).unwrap_or(false) };
+        assert!(with_refresh_of("Delta", covers("Delta")).await);
+        assert!(!with_refresh_of("Delta", covers("Gamma")).await);
+        assert!(with_refresh(true, covers("Gamma")).await);
+        assert!(!with_refresh(false, covers("Gamma")).await);
+        assert!(!covers("Gamma").await, "no scope, no forced download");
+    }
     use crate::config::parse_proxy;
 
     fn library_dir(library: &str) -> crate::util::TestPath {

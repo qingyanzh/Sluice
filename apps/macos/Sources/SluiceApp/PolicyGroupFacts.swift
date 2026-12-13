@@ -185,7 +185,11 @@ struct PolicyGroupContext {
             .filter { $0.lastError != nil || $0.nodeCount == 0 }
         if let failing = failed.first(where: { $0.lastError != nil }) {
             let reason = failure(failing.group) ?? failing.lastError.map(NoticeCatalog.shortReason) ?? ""
-            return .init(title: L("订阅更新失败"), detail: String(format: L("订阅“%@”更新失败：%@，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group), reason), verdict: .problem)
+            // The group's state in the core's word for it (“策略组「X」无可用节点”, the activity
+            // page's problem row); the subscription's reason is the detail, worded by its owner
+            // (`Core.subscriptionFailureReason`). VM round 16: DE read 订阅更新失败 here and
+            // 无可用节点 on the activity page.
+            return .init(title: L("无可用节点"), detail: String(format: L("订阅“%@”更新失败：%@，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group), reason), verdict: .problem)
         }
         if let empty = failed.first {
             return .init(title: L("无可用节点"), detail: String(format: L("订阅“%@”中无节点，本组请求将被拒绝"), subscriptionShortLabel(empty.group)), verdict: .problem)

@@ -444,6 +444,7 @@ enum Keychain {
 
 struct AccountSettingsCard: View {
     @ObservedObject private var license = LicenseManager.shared
+    @PrivacySetting private var privacy
     @State private var confirmDeactivate = false
     @State private var working = false
     @State private var actionError: String?
@@ -482,8 +483,11 @@ struct AccountSettingsCard: View {
 
     @ViewBuilder private var signedIn: some View {
         let c = license.claims
-        SettingsRow(title: c?.email ?? "Sluice", detail: statusLine) {
+        // The Sluice account's email is an account too: masked while 账号 is hidden, the eye
+        // beside it (`PrivacyDisplay`); the row offers no copy.
+        SettingsRow(title: c.map { privacy.account($0.email) } ?? "Sluice", detail: statusLine) {
             AdaptiveToolbar(spacing: 12) {
+                if c != nil { PrivacyEyeButton(kind: .account) }
                 StatusBadge(text: badge.0, tone: badge.1).fixedSize()
                 Button { Task { await license.refresh() } } label: {
                     Label {

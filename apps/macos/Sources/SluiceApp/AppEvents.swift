@@ -48,6 +48,14 @@ struct AppEvent: Identifiable {
     var detail: String? { notice.detail }
 }
 
+extension AppEvent {
+    /// The words as drawn: masked by the choice made now (`PrivacyDisplay.redact`), so a toggle
+    /// reaches events already listed; the stored notice keeps its own words.
+    func title(_ privacy: PrivacyDisplay) -> String { privacy.redact(title) }
+    func hint(_ privacy: PrivacyDisplay) -> String? { privacy.redact(hint) }
+    func detail(_ privacy: PrivacyDisplay) -> String? { privacy.redact(detail) }
+}
+
 /// Low-frequency application events, independent of request and traffic updates. Every event
 /// is a `Notice` from `NoticeCatalog`; the core's problems arrive whole through `sync`.
 @MainActor final class AppEvents: ObservableObject {
@@ -239,6 +247,7 @@ struct AppEvent: Identifiable {
 
 struct AppEventsView: View {
     @ObservedObject var events: AppEvents
+    @PrivacySetting private var privacy
     /// Conditions that hold now (no network, another app's system proxy), above the events: the
     /// toolbar bell shows only their badge, so the list is where they are read.
     var standing: [NoticeStrip.Item] = []
@@ -247,6 +256,52 @@ struct AppEventsView: View {
     @State private var contentHeight: CGFloat = 340
     /// Events whose details are open (the word opens them too, not only the arrow).
     @State private var expanded: Set<UUID> = []
+    /// The control with the keyboard focus. Tab follows reading order (VM round 16: the first Tab
+    /// landed on the first ×, 全部清除 and 详情 were never reached, and the list did not scroll to
+    /// events below the fold): 全部清除, the standing conditions' buttons, each event's 详情, its
+    /// action and its ×, then 查看日志. SwiftUI's own order on macOS follows the layout's rows (the
+    /// × sits in an event's top row) and skipped the 详情 button, which was `.focusable(false)`.
+    @FocusState private var focus: Stop?
+
+    enum Stop: Hashable {
+        case clearAll, standing(String), detail(UUID), action(UUID), close(UUID), logs
+        var event: UUID? {
+            switch self {
+            case .detail(let id), .action(let id), .close(let id): id
+            default: nil
+            }
+        }
+    }
+
+    private var listed: [AppEvent] { AppEvents.ordered(events.items.filter { !NoticeStrip.covered($0, by: standing) }) }
+
+    /// Every stop in reading order; a disabled 全部清除 is no stop.
+    private var stops: [Stop] {
+        Self.readingOrder(clearAll: !events.items.isEmpty, standing: standing.filter { $0.action != nil }.map(\.id),
+                          events: listed.map { ($0.id, $0.detail != nil, events.action(of: $0) != nil, events.canClose($0)) })
+    }
+
+    static func readingOrder(clearAll: Bool, standing: [String],
+                             events: [(id: UUID, detail: Bool, action: Bool, close: Bool)]) -> [Stop] {
+        var out: [Stop] = clearAll ? [.clearAll] : []
+        out += standing.map { .standing($0) }
+        for event in events {
+            if event.detail { out.append(.detail(event.id)) }
+            if event.action { out.append(.action(event.id)) }
+            if event.close { out.append(.close(event.id)) }
+        }
+        return out + [.logs]
+    }
+
+    private func move(by step: Int) {
+        let all = stops
+        guard !all.isEmpty else { return }
+        guard let current = focus, let index = all.firstIndex(of: current) else {
+            focus = step > 0 ? all.first : all.last
+            return
+        }
+        focus = all[(index + step + all.count) % all.count]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -256,6 +311,7 @@ struct AppEventsView: View {
                 // A working control reads as one: quiet ink, not hint grey (design-system.md 6.2).
                 Button("全部清除") { events.clear() }
                     .font(DS.bodyStrong).inlineLink(faint: true).disabled(events.items.isEmpty)
+                    .focusable().focused($focus, equals: .clearAll)
 
             }
             ForEach(standing) { item in
@@ -266,13 +322,14 @@ struct AppEventsView: View {
                         Text("·").foregroundStyle(DS.ink3)
                         Text("当前").foregroundStyle(DS.ink3)
                     }.font(DS.footnote)
-                    Text(item.title).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
-                    if let hint = item.hint {
+                    Text(privacy.redact(item.title)).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                    if let hint = privacy.redact(item.hint) {
                         Text(hint).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                     if let action = item.action {
                         // The same button as the activity page's problem rows (10.8).
                         Button(L(action.title), action: action.perform).glassButton()
+                            .focusable().focused($focus, equals: .standing(item.id))
                     }
                 }
                 .textSelection(.enabled)
@@ -282,9 +339,10 @@ struct AppEventsView: View {
                 Text("暂无事件").font(DS.body).foregroundStyle(DS.ink3)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        ForEach(AppEvents.ordered(events.items.filter { !NoticeStrip.covered($0, by: standing) })) { event in
+                        ForEach(listed) { event in
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 4) {
                                     Circle().fill(event.level.color).frame(width: 6, height: 6)
@@ -308,16 +366,17 @@ struct AppEventsView: View {
                                             Image(systemName: "xmark").font(DS.footnote).fontWeight(.semibold)
                                         }
                                         .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+                                        .focusable().focused($focus, equals: .close(event.id))
                                         .actionHelp("关闭", detail: event.key.hasPrefix("core.") && event.resolvedAt == nil ? "问题解决前不再显示" : "")
                                     }
                                 }.font(DS.footnote)
-                                Text(verbatim: Localization.sentence(event.title)).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
+                                Text(verbatim: Localization.sentence(event.title(privacy))).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
-                                if let hint = event.hint {
+                                if let hint = event.hint(privacy) {
                                     Text(hint).font(DS.body).foregroundStyle(DS.ink2)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
-                                if let detail = event.detail {
+                                if let detail = event.detail(privacy) {
                                     // One button, the arrow and the word: a DisclosureGroup's label
                                     // swallowed the tap on the word (VM round 13).
                                     let open = expanded.contains(event.id)
@@ -329,7 +388,8 @@ struct AppEventsView: View {
                                         }
                                         .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain).font(DS.body).foregroundStyle(DS.ink2).focusable(false)
+                                    .buttonStyle(.plain).font(DS.body).foregroundStyle(DS.ink2)
+                                    .focusable().focused($focus, equals: .detail(event.id))
                                     .accessibilityValue(open ? L("已展开") : L("已收起"))
                                     if open {
                                         // Prose, not code: details are sentences ("变化：新增 1 个节点").
@@ -341,9 +401,11 @@ struct AppEventsView: View {
                                 }
                                 if let action = events.action(of: event) {
                                     Button(action.title, action: action.perform).glassButton()
+                                        .focusable().focused($focus, equals: .action(event.id))
                                 }
                             }
                             .textSelection(.enabled)
+                            .id(event.id)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
@@ -351,8 +413,22 @@ struct AppEventsView: View {
                 // Overflow shows: a scroller is always drawn when the list is taller than the popover
                 // (not `nestedScroll`, which hides it: VM round 14 saw none).
                 .scrollIndicators(contentHeight > 340 ? .visible : .automatic)
+                // The focused control's event scrolled into view (the scroll view did not follow
+                // the focus into its content, VM round 16).
+                .onChange(of: focus) { _, stop in
+                    guard let id = stop?.event else { return }
+                    withAnimation(reduceMotion ? nil : DS.spring) { proxy.scrollTo(id) }
+                }
+                }
             }
             Button("查看日志", action: showLogs).font(DS.body).inlineLink(faint: true)
+                .focusable().focused($focus, equals: .logs)
+        }
+        // Tab and Shift-Tab walk `stops` in reading order once a control has the focus; the first
+        // Tab from nothing goes to the first stop.
+        .onKeyPress(keys: [.tab], phases: .down) { press in
+            move(by: press.modifiers.contains(.shift) ? -1 : 1)
+            return .handled
         }
         // The content is 448 wide inside the padding, so nothing runs past the popover's edge
         // (VM round 14: 全部清除 was clipped on the right).
@@ -378,6 +454,7 @@ struct NoticeStrip: View {
     /// serious one (a warning or failure amber or red). The words are in the tooltip and the list.
     var toolbarButton = false
     @Environment(\.windowToolbarID) private var window
+    @PrivacySetting private var privacy
     private var shown: Bool { events.listShown(in: window) }
     private var shownBinding: Binding<Bool> {
         Binding(get: { events.listShown(in: window) }, set: { if $0 || events.listWindow == window { events.listShown = $0 } })
@@ -402,7 +479,13 @@ struct NoticeStrip: View {
         event.resolvedAt == nil && standing.contains { $0.covers == event.notice.code }
     }
 
-    private var items: [Item] { Self.items(core: core, events: events) }
+    /// The words masked by the choice made now (`PrivacyDisplay.redact`).
+    private var items: [Item] {
+        Self.items(core: core, events: events).map { item in
+            Item(id: item.id, level: item.level, title: privacy.redact(item.title), hint: privacy.redact(item.hint), action: item.action,
+                 standing: item.standing, eventID: item.eventID, covers: item.covers)
+        }
+    }
 
     @MainActor static func items(core: Core, events: AppEvents) -> [Item] {
         // Newest first: the strip shows the latest message, and a condition that has been true

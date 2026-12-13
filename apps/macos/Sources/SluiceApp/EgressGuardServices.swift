@@ -150,6 +150,7 @@ struct GuardServiceDetail: View {
     let edit: (EgressGuardSettings.Entry) -> Void
     let remove: (EgressGuardSettings.Entry) -> Void
     @ObservedObject private var state = EgressGuardState.shared
+    @PrivacySetting private var privacy
     @State private var allExits = false
     @State private var allNodes = false
 
@@ -268,7 +269,7 @@ struct GuardServiceDetail: View {
         LabeledContent {
             VStack(alignment: .trailing, spacing: 2) {
                 if !node.ips.isEmpty {
-                    Text(node.ips.joined(separator: "  ")).font(DS.code).monospacedDigit().textSelection(.enabled)
+                    Text(verbatim: node.ips.map(privacy.exitIP).joined(separator: "  ")).font(DS.code).monospacedDigit().textSelection(.enabled)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Text(node.checking ? node.verdict.word : node.error.map { node.verdict.word + " · " + L($0) } ?? node.verdict.word)
@@ -297,7 +298,7 @@ struct GuardServiceDetail: View {
 
     /// A node whose server left over the address family not allowed: why, and the two fixes.
     private func dualStackNotice(node: String, dual: DualStackExit) -> some View {
-        FormNotice(verdict: .attention, icon: "network", title: dual.title(node), detail: dual.detail) {
+        FormNotice(verdict: .attention, icon: "network", title: dual.title(node), detail: dual.detail(privacy)) {
             Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }
                 .disabled(!core.canChangeProfile)
                 .appHelp(L("经节点解析目标域名，仅以该版本的 IP 交由节点连接"))

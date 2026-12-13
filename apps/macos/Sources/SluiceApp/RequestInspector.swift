@@ -203,6 +203,7 @@ struct RequestInspector: View {
     }
 
     @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
     let row: DashboardRequest
     let active: Bool
     var filter: ((RequestIntent) -> Void)?
@@ -365,7 +366,8 @@ struct RequestInspector: View {
         }
         if decision.ending != .reject {
             steps.append(RouteStep(label: decision.ending == .direct ? L("目标服务器") : L("节点服务器"),
-                                   value: decision.server ?? "—",
+                                   // A node's server masked while 节点服务器 is hidden; the direct target is the request's own.
+                                   value: decision.server.map { decision.ending == .direct ? $0 : privacy.server($0) } ?? "—",
                                    detail: decision.server == nil ? (row.id.hasPrefix("active:") ? L("可在“最近”中查看") : nil) : decision.place,
                                    icon: "mappin.and.ellipse"))
         }

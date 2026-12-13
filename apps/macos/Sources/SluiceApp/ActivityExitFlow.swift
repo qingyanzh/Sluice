@@ -35,6 +35,7 @@ struct ActivityExitFlowSection: View {
                 }
                 .pickerStyle(.menu).tint(nil).labelsHidden().controlSize(.small).fixedSize()
                 .help(L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
+                PrivacyEyeButton(kind: .exitIP)
                 if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
                     Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }.controlSize(.small)
                         .help(L("清除“始终显示”和“不再显示”设置"))
@@ -145,6 +146,7 @@ struct ActivityExitFlowSection: View {
 /// The lines are drawn once per refresh; only the moving dots are drawn per frame.
 struct ExitFlowDiagram: View {
     @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
     let model: ExitFlowModel
     @Binding var selection: ActivitySelection?
     let active: Bool
@@ -309,8 +311,10 @@ struct ExitFlowDiagram: View {
     }
 
     @ViewBuilder private func exitMenu(_ exit: ExitFlowModel.Exit) -> some View {
+        // One copy rule (`PrivacyDisplay`): a hidden kind is not copied, the item says why.
         if let ip = exit.ip {
-            Button(L("拷贝出口 IP")) { copyText(ip) }
+            if privacy.isHidden(.exitIP) { Button(L("拷贝出口 IP（出口 IP 已隐藏）")) {}.disabled(true) }
+            else { Button(L("拷贝出口 IP")) { copyText(ip) } }
         }
         // The default exit is the page's own lookup; any other one is looked up through its node.
         if exit.isDefault {
@@ -614,6 +618,7 @@ struct ExitFlowCard: View {
     let exit: ExitFlowModel.Exit
     var selected = false
     var activeWindow = true
+    @PrivacySetting private var privacy
 
     private var titleText: some View { Text(verbatim: Self.title(exit)).font(DS.bodyStrong).foregroundStyle(DS.ink) }
     private func routeText(_ route: String) -> some View { Text(verbatim: route).font(DS.footnote).foregroundStyle(DS.ink3) }
@@ -708,8 +713,9 @@ struct ExitFlowCard: View {
             .overlay(Capsule().strokeBorder(DS.ink3, lineWidth: 1))
     }
 
-    /// Line 2: “策略组 › 节点 · 出口 IP” as one line, cut in the middle when it does not fit.
-    static func place(_ exit: ExitFlowModel.Exit) -> String? {
+    /// Line 2: “策略组 › 节点 · 出口 IP” as one line, cut in the middle when it does not fit; the
+    /// address masked while 出口 IP is hidden (`PrivacyDisplay`).
+    static func place(_ exit: ExitFlowModel.Exit, privacy: PrivacyDisplay = .init()) -> String? {
         let route: String? = switch exit.kind {
         case .direct: nil
         case .folded: L("流量较小的出口")
@@ -718,7 +724,7 @@ struct ExitFlowCard: View {
                 : [exit.group.map(subscriptionShortLabel), nodeName(exit)].compactMap { $0 }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
                     .joined(separator: " › ")
         }
-        let line = [route, exit.ip].compactMap { $0 }.joined(separator: " · ")
+        let line = [route, exit.ip.map(privacy.exitIP)].compactMap { $0 }.joined(separator: " · ")
         return line.isEmpty ? nil : line
     }
     /// Line 3, only when something is out of the ordinary: the exit layer's reason, a guard check
@@ -766,7 +772,7 @@ struct ExitFlowCard: View {
                 }
             }
             // ② the route and the checked address, one line.
-            if let place = Self.place(exit) {
+            if let place = Self.place(exit, privacy: privacy) {
                 Text(verbatim: place).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                     .help(place)
             }
@@ -795,7 +801,7 @@ struct ExitFlowCard: View {
         }
         .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([Self.title(exit), Self.role(exit), Self.place(exit), flowReading(exit.rateDown, exit.rateUp)]
+        .accessibilityLabel(([Self.title(exit), Self.role(exit), Self.place(exit, privacy: privacy), flowReading(exit.rateDown, exit.rateUp)]
                              + Self.exceptions(exit).map(\.0)).compactMap { $0 }.joined(separator: "，"))
     }
 

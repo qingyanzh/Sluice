@@ -878,8 +878,13 @@ struct APIClient {
         try JSONDecoder().decode([SubscriptionStatus].self, from: await request("GET", "/v1/subscriptions"))
     }
 
-    func updateSubscriptions() async throws {
-        _ = try await request("POST", "/v1/subscriptions/update", timeout: 120)
+    /// `name`: only that subscription is downloaded now; nil, every one.
+    func updateSubscriptions(name: String? = nil) async throws {
+        var path = "/v1/subscriptions/update"
+        if let name, let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&=+?#"))) {
+            path += "?name=" + encoded
+        }
+        _ = try await request("POST", path, timeout: 120)
     }
 
     /// Asks the running core for a diagnostics bundle. The core chooses the path itself

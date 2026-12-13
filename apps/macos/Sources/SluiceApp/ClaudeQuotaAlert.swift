@@ -123,9 +123,15 @@ enum ClaudeQuotaAdvisor {
     return alert.runModal() == .alertFirstButtonReturn
 }
 
-/// What a saved Claude account is called outside its page: the email, else the note.
+/// What a saved Claude account is called outside its page: the email, else the note; the email
+/// masked while 账号 is hidden (`PrivacyDisplay`), as the notifications and dialogs show it.
 enum ClaudeAccountNames {
     static func label(_ key: String, defaults: UserDefaults = .standard) -> String {
+        PrivacyDisplay.current(defaults).account(unmasked(key, defaults: defaults))
+    }
+
+    /// The name itself, for words stored as events (masked when drawn, `PrivacyDisplay.redact`).
+    static func unmasked(_ key: String, defaults: UserDefaults = .standard) -> String {
         let usage = defaults.data(forKey: "claudeDesktop.directUsage").flatMap {
             try? JSONDecoder().decode([String: ClaudeAccountUsageEntry].self, from: $0)
         }?[key]
@@ -174,7 +180,10 @@ enum ClaudeAccountNames {
             return
         }
         guard QuotaAlertRecord(defaults: defaults, key: seenKey).firstTime(advice.general) else { return }
-        let text = Self.text(advice) { ClaudeAccountNames.label($0, defaults: defaults) }
+        // The event keeps the real name (the list masks it as drawn); the system notification,
+        // delivered once, is masked now (`PrivacyDisplay`).
+        let text = Self.text(advice) { ClaudeAccountNames.unmasked($0, defaults: defaults) }
+        let privacy = PrivacyDisplay.current(defaults)
         AppEvents.shared.remove([.claudeQuota])
         AppEvents.shared.post(NoticeCatalog.claudeQuota(title: text.title, reason: text.hint, exhausted: advice.exhausted, key: advice.identity),
                               action: advice.target.map { target in
@@ -182,7 +191,7 @@ enum ClaudeAccountNames {
                                       ClaudeDesktopSwitch.shared.confirmAndSwitch(to: target)
                                   }
                               })
-        deliver(text.title, text.hint, advice.target)
+        deliver(privacy.redact(text.title), privacy.redact(text.hint), advice.target)
     }
 }
 

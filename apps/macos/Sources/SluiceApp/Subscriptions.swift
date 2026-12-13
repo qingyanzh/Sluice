@@ -461,6 +461,7 @@ private struct SubscriptionNoticeBanner: View {
 
 private struct SubscriptionCard: View {
     @Environment(Core.self) var core
+    @PrivacySetting private var privacy
     let source: SubscriptionSource
     let edit: () -> Void
     let rename: () -> Void
@@ -488,7 +489,11 @@ private struct SubscriptionCard: View {
                                 .appHelp("此配置自带的订阅，升级迁移时将移入节点库，之后由所有配置共用")
                         }
                     }
-                    Text(source.host).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                    // The host masked while 订阅地址 is hidden, the eye beside it (`PrivacyDisplay`).
+                    HStack(spacing: 4) {
+                        Text(verbatim: privacy.subscriptionHost(source.host)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        PrivacyEyeButton(kind: .subscription).font(DS.footnote)
+                    }
                 }
                 Spacer(minLength: 12)
                 Button("编辑", action: edit).glassButton()
@@ -536,7 +541,7 @@ private struct SubscriptionCard: View {
         var set = CommandSet()
         set.set(.rename, enabled: core.canChangeProfile, rename)
         set.set(.edit, edit)
-        set.set(.copyAddress) { copyText(source.url) }
+        set.copyAddress(source.url, privacy)
         set.set(.delete, title: L("删除订阅"),
                 confirm: source.inLibrary ? .sheet : .alert(.init(title: String(format: L("删除订阅「%@」"), source.name),
                                                                   message: L("将从当前配置中移除此订阅及其节点。可通过“编辑 > 撤销”恢复"), button: L("删除"))), delete)
@@ -616,6 +621,7 @@ struct SubscriptionIntervalPicker: View {
 
 private struct SubscriptionEditSheet: View {
     @Environment(Core.self) var core
+    @PrivacySetting private var privacy
     @Environment(\.dismiss) private var dismiss
     let source: SubscriptionSource
     @State private var name = ""
@@ -630,7 +636,7 @@ private struct SubscriptionEditSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "link", title: source.name, detail: L("修改后会立即重新下载订阅"))
             SheetField(label: "订阅名称", prompt: "例如 工作、旅行", text: $name)
-            SheetField(label: "订阅地址", prompt: "https://…", text: $url)
+            SheetField(label: "订阅地址", prompt: "https://…", text: $url, secure: privacy.isHidden(.subscription))
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "节点过滤（正则，可选）", prompt: "例如 香港|HK", text: $filter)
                 SubscriptionIntervalPicker(hours: $hours)
@@ -863,6 +869,7 @@ struct IdentifiedItem: Identifiable {
 /// Editing a library subscription's source for every profile that uses it.
 struct LibrarySubscriptionEditSheet: View {
     @Environment(Core.self) var core
+    @PrivacySetting private var privacy
     @Environment(\.dismiss) private var dismiss
     let source: SubscriptionSource
     @State private var url = ""
@@ -875,7 +882,7 @@ struct LibrarySubscriptionEditSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "link", title: source.name, detail: "节点库中的订阅，修改对所有配置生效，保存后重新下载")
-            SheetField(label: "订阅地址", prompt: "https://…", text: $url)
+            SheetField(label: "订阅地址", prompt: "https://…", text: $url, secure: privacy.isHidden(.subscription))
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "排除节点（正则，可选）", prompt: "例如 到期|官网|倍率", text: $exclude)
                 SubscriptionIntervalPicker(hours: $hours)

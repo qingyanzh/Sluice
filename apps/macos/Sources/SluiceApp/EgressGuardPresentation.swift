@@ -36,7 +36,10 @@ import SwiftUI
             : problem ? ("出口异常", .problem, "exclamationmark.shield.fill")
             : waiting != nil ? (waiting ?? "", .attention, "wifi.exclamationmark")
             : unverified.map { ($0.word, .attention, "exclamationmark.shield") }
-            ?? (checking ? ("正在检测出口", .neutral, "arrow.clockwise")
+            // A check in progress says the guards' own word (`state`, “检测中”), as the guard rows,
+            // the activity card and its inspector do (VM round 16: the desktop card read
+            // 正在检测出口 beside the activity card's 检测中 for one state).
+            ?? (checking ? (guards.first(where: \.checking)?.word ?? L("检测中"), .neutral, "arrow.clockwise")
             : core.guardCoverageGap != nil ? ("部分生效", .attention, "lock.shield")
             : ("守护中", .ok, "lock.shield.fill"))
         let killSwitch = state.killSwitchOn ? "断网保护已开启"

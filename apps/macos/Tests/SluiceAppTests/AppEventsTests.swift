@@ -150,4 +150,17 @@ extension AppEventsTests {
         events.post(NoticeCatalog.coreMissing)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("events.1.log").path))
     }
+
+    /// Tab walks the event list in reading order (VM round 16: the first Tab landed on the first
+    /// ×; 全部清除 and 详情 were never reached): 全部清除, the standing conditions, each event's
+    /// 详情, action and ×, then 查看日志.
+    func testTabFollowsReadingOrder() {
+        let (a, b) = (UUID(), UUID())
+        let order = AppEventsView.readingOrder(clearAll: true, standing: ["network-health"],
+                                               events: [(a, true, true, true), (b, false, true, true)])
+        XCTAssertEqual(order, [.clearAll, .standing("network-health"), .detail(a), .action(a), .close(a), .action(b), .close(b), .logs])
+        XCTAssertEqual(AppEventsView.readingOrder(clearAll: false, standing: [], events: []), [.logs])
+        XCTAssertEqual(AppEventsView.Stop.close(b).event, b, "a focused × scrolls its event into view")
+        XCTAssertNil(AppEventsView.Stop.logs.event)
+    }
 }

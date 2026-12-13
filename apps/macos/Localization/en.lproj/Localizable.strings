@@ -4326,3 +4326,29 @@
 "监测未生效" = "Not in effect";
 "无法查看其他程序" = "other programs can't be seen";
 "1 个规则集" = "1 rule set";
+
+/* Privacy display (PrivacyDisplay) */
+"隐私" = "Privacy";
+"隐藏账号、出口 IP、订阅地址与节点服务器" = "Hide accounts, exit IPs, subscription URLs and node servers";
+"Sluice 账户与 Claude、ChatGPT 账号的邮箱，隐藏后显示为 a•••@example.com" = "The Sluice account and Claude and ChatGPT account emails; hidden, they read a•••@example.com";
+"公网出口 IP，隐藏后仅显示末两段" = "Public exit IPs; hidden, only the last two parts show";
+"订阅的地址与域名，隐藏后仅显示顶级域名" = "Subscription URLs and hosts; hidden, only the top-level domain shows";
+"节点的服务器地址，隐藏后仅显示最后一段与端口" = "Node server addresses; hidden, only the last label and the port show";
+"账号已隐藏" = "Accounts are hidden";
+"出口 IP 已隐藏" = "Exit IPs are hidden";
+"订阅地址已隐藏" = "Subscription URLs are hidden";
+"节点服务器已隐藏" = "Node servers are hidden";
+"显示账号" = "Show Accounts";
+"显示出口 IP" = "Show Exit IPs";
+"显示订阅地址" = "Show Subscription URLs";
+"显示节点服务器" = "Show Node Servers";
+"隐藏账号" = "Hide Accounts";
+"隐藏出口 IP" = "Hide Exit IPs";
+"隐藏订阅地址" = "Hide Subscription URLs";
+"隐藏节点服务器" = "Hide Node Servers";
+"与设置中的“隐私”同步，影响所有页面、菜单和通知" = "Same as Privacy in Settings; applies to every page, menu and notification";
+"页面旁的眼睛按钮与此处同步。隐藏后不在悬停时显示全文，拷贝按钮不可用；事件列表随开关即时遮盖，已送达的系统通知不变；诊断导出另行脱敏，不受此设置影响" = "The eye buttons beside each section change the same setting. Hidden values are not revealed on hover and cannot be copied. The event list follows the switch at once; system notifications already delivered stay as they are. The diagnostics export has its own redaction and is not affected";
+"拷贝出口 IP（出口 IP 已隐藏）" = "Copy Exit IP (Exit IPs Are Hidden)";
+"拷贝订阅地址（订阅地址已隐藏）" = "Copy Subscription URL (Subscription URLs Are Hidden)";
+"拷贝服务器（节点服务器已隐藏）" = "Copy Server (Node Servers Are Hidden)";
+"更新此订阅" = "Update This Subscription";

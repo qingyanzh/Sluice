@@ -61,8 +61,8 @@ enum CodexQuotaAdvisor {
         }
     }
 
-    static func text(_ advice: QuotaAdvice, snapshot: CodexSnapshot?, now: Date = .now) -> (title: String, hint: String) {
-        QuotaAlertText.text(advice, service: "ChatGPT", label: { CodexQuotaAdvisor.label($0, in: snapshot) }, now: now)
+    static func text(_ advice: QuotaAdvice, snapshot: CodexSnapshot?, privacy: PrivacyDisplay = .init(), now: Date = .now) -> (title: String, hint: String) {
+        QuotaAlertText.text(advice, service: "ChatGPT", label: { privacy.account(CodexQuotaAdvisor.label($0, in: snapshot)) }, now: now)
     }
 
     func evaluate(_ snapshot: CodexSnapshot?, accountsOn: Bool = OptionalFeature.accounts.isOn(), now: Date = .now) {
@@ -76,12 +76,15 @@ enum CodexQuotaAdvisor {
             AppEvents.shared.remove([.codexQuota])
         }
         guard QuotaAlertRecord(defaults: defaults, key: "codexQuota.alerted").firstTime(advice) else { return }
+        // The event keeps the real name (the list masks it as drawn); the system notification,
+        // delivered once, is masked now (`PrivacyDisplay`).
         let text = Self.text(advice, snapshot: snapshot, now: now)
+        let privacy = PrivacyDisplay.current(defaults)
         AppEvents.shared.post(NoticeCatalog.codexQuota(title: text.title, reason: text.hint, exhausted: advice.exhausted, key: advice.identity),
                               action: advice.target.map { target in
                                   AppEventAction(title: L("切换账号")) { CodexDesktopSwitch.confirmAndSwitch(to: target) }
                               })
-        deliver(text.title, text.hint, advice.target)
+        deliver(privacy.redact(text.title), privacy.redact(text.hint), advice.target)
     }
 }
 
@@ -92,7 +95,7 @@ enum CodexQuotaAdvisor {
         let manager = manager ?? .shared
         guard manager.installed, manager.enabled, !manager.busy, let snapshot = manager.snapshot,
               CodexAccountSwitching.canSwitch(to: id, in: snapshot) else { return }
-        guard confirmDesktopSwitch(to: CodexQuotaAdvisor.label(id, in: snapshot),
+        guard confirmDesktopSwitch(to: PrivacyDisplay.current().account(CodexQuotaAdvisor.label(id, in: snapshot)),
                                    message: "先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件") else { return }
         Task { await manager.perform(CodexExtensionRequest(.activate, accountID: id)) }
     }

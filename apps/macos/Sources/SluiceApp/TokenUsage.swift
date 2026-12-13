@@ -695,19 +695,21 @@ struct TokenReport: Equatable, Sendable {
         }
     }
 
-    /// The full name of a bucket, above its total: "11 月 17 日", "11/10 – 11/16", "2026 年 11 月".
+    /// The full name of a bucket, above its total: "11月17日", "11/10 – 11/16", "2026年11月"; days
+    /// and months as every page writes them (`DisplayFormat`, 6.7; VM round 16 saw "12 月 13 日").
     static func title(_ start: Date, scale: Scale, calendar base: Calendar = .current) -> String {
         let calendar = calendar(base)
         let parts = calendar.dateComponents([.year, .month, .day], from: start)
         switch scale {
         case .day:
-            return L("\(parts.month ?? 0) 月 \(parts.day ?? 0) 日")
+            // The year left out, as the bars are this year's or the last few weeks.
+            return DisplayFormat.date(start, now: start)
         case .week:
             let last = calendar.date(byAdding: .day, value: 6, to: start) ?? start
             let end = calendar.dateComponents([.month, .day], from: last)
             return "\(parts.month ?? 0)/\(parts.day ?? 0) – \(end.month ?? 0)/\(end.day ?? 0)"
         case .month:
-            return L("\(parts.year ?? 0) 年 \(parts.month ?? 0) 月")
+            return DisplayFormat.month(start)
         }
     }
 

@@ -153,6 +153,7 @@ struct TokenUsageSection: View {
     /// The section's own title: off on the Token 用量 page, whose title is the window's.
     var titled = true
     @State private var scale = TokenReport.Scale.day
+    @PrivacySetting private var privacy
     /// The chosen bar; nil is the latest (today, this week, this month).
     @State private var chosen: Date?
     /// Layout tests: the bar (counted from the latest) shown as chosen.
@@ -331,7 +332,9 @@ struct TokenUsageSection: View {
                 HStack(spacing: DS.inline) {
                     if let colours { Circle().fill(colours[line.name] ?? DS.ink3).frame(width: 8, height: 8) }
                     // Source names are ours (“ChatGPT 应用”) and translate; model names stay as they are.
-                    Text(verbatim: L(line.name)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(line.name)
+                    // An account's email masked while 账号 is hidden (`PrivacyDisplay`).
+                    let name = privacy.account(L(line.name))
+                    Text(verbatim: name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(privacy.account(line.name))
                     Spacer(minLength: DS.inline)
                     TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.body)
                     Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)

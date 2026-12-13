@@ -977,9 +977,9 @@ extension Core {
 
     // MARK: subscriptions
 
-    /// Downloads every subscription now: through the running core, or with the
-    /// catalog tool when the core is stopped.
-    func updateSubscriptions() async -> String? {
+    /// Downloads every subscription now (or the one named, `only`): through the running core,
+    /// or with the catalog tool when the core is stopped (which refreshes all of them).
+    func updateSubscriptions(only: String? = nil) async -> String? {
         guard !updatingSubscriptions else { return nil }
         updatingSubscriptions = true
         defer { updatingSubscriptions = false }
@@ -988,7 +988,7 @@ extension Core {
             // The statuses are read again whether or not the update landed: a refused update
             // still has failures to show (VM 12-12: the old statuses stayed after an error).
             var failure: String?
-            do { try await api.updateSubscriptions() } catch { failure = error.localizedDescription }
+            do { try await api.updateSubscriptions(name: only) } catch { failure = error.localizedDescription }
             if let fresh = try? await api.subscriptions(), acceptsControlReply(path: path, generation: generation) {
                 receiveSubscriptions(fresh)
                 _ = await refreshPolicies(api)

@@ -754,8 +754,10 @@ struct DualStackExit: Equatable {
     func title(_ node: String) -> String {
         seen.map { L("\(subscriptionNodeLabel(node)) 以 \($0) 出站") } ?? L("\(subscriptionNodeLabel(node)) 出站 IP 版本不固定")
     }
-    var detail: String {
-        L("该节点为双栈（同时具备 IPv4 与 IPv6 出口），连接目标服务时使用 \(ips.joined(separator: "、"))，不在允许的出口内，请求已拦截。本机地址未暴露")
+    /// The addresses masked while 出口 IP is hidden (`PrivacyDisplay`).
+    func detail(_ privacy: PrivacyDisplay = .init()) -> String {
+        let exits = ips.map(privacy.exitIP).joined(separator: "、")
+        return L("该节点为双栈（同时具备 IPv4 与 IPv6 出口），连接目标服务时使用 \(exits)，不在允许的出口内，请求已拦截。本机地址未暴露")
     }
     /// The address to allow instead, as a range: the exit it used in the other family.
     var other: String? { (seen == "IPv6" ? v6.first.map { "\($0)/128" } : seen == "IPv4" ? v4.first.map { "\($0)/32" } : nil) }
@@ -1042,21 +1044,23 @@ extension HelperClient {
                 guard announced[key] != state else { continue }
                 announced[key] = state
                 let title = EgressGuardSettings.Entry(name: g.name).title
+                // The events keep the real addresses; the list masks them as drawn (`PrivacyDisplay.redact`).
+                let exits = node.ips.joined(separator: ", ")
                 if node.isProblem, let dual = node.dualStackExit {
                     troubled.insert(key)
                     let guardName = g.name
-                    AppEvents.shared.post(NoticeCatalog.guardExitFamily(guard: title, title: L("\(dual.title(node.node))，请求已拦截"), detail: dual.detail),
+                    AppEvents.shared.post(NoticeCatalog.guardExitFamily(guard: title, title: L("\(dual.title(node.node))，请求已拦截"), detail: dual.detail()),
                                           action: AppEventAction(title: dual.forceLabel) { [weak self] in
                                               Task { await self?.core?.forceExitFamily(guard: guardName, family: dual.wanted) }
                                           })
                 } else if node.isProblem {
                     troubled.insert(key)
                     AppEvents.shared.post(NoticeCatalog.guardExitBlocked(guard: title, node: subscriptionNodeLabel(node.node),
-                                                                         state: "\(node.stateText) \(node.ips.joined(separator: ", "))", leak: state == "leak"))
+                                                                         state: "\(node.stateText) \(exits)", leak: state == "leak"))
                 } else if state == "verified", troubled.remove(key) != nil {
                     // Only after a problem: a check that starts over (a restart, a reload, a new
                     // network) passes through no state at all and is not a recovery.
-                    AppEvents.shared.post(NoticeCatalog.guardExitRestored(guard: title, node: "\(subscriptionNodeLabel(node.node))：\(node.ips.joined(separator: ", "))"))
+                    AppEvents.shared.post(NoticeCatalog.guardExitRestored(guard: title, node: "\(subscriptionNodeLabel(node.node))：\(exits)"))
                 }
             }
         }

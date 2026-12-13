@@ -194,6 +194,7 @@ struct LocalIPAddress: Identifiable, Equatable {
 /// and what the takeover covers. One 重新检测 for the whole page; nothing folded away.
 struct ExitRouteCard: View {
     @Environment(\.pageActive) private var pageActive
+    @PrivacySetting private var privacy
     @Environment(Core.self) var core
     @Binding var pane: Pane?
     @State private var local: [LocalIPAddress] = []
@@ -377,9 +378,12 @@ struct ExitRouteCard: View {
             HStack(spacing: 8) {
                 if let info {
                     // An old reading while a new one is taken: the hint colour, not transparency (6.2).
-                    Text(info.ip).font(DS.code).foregroundStyle(checking ? DS.ink3 : DS.ink).textSelection(.enabled)
+                    // Masked while 出口 IP is hidden; the copy then is off and says so (`PrivacyDisplay`).
+                    let hidden = privacy.isHidden(.exitIP)
+                    Text(verbatim: privacy.exitIP(info.ip)).font(DS.code).foregroundStyle(checking ? DS.ink3 : DS.ink).textSelection(.enabled)
                     Button { copyText(info.ip) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("拷贝", detail: info.ip)
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).disabled(hidden)
+                        .actionHelp("拷贝", detail: hidden ? PrivacyDisplay.Kind.exitIP.hiddenNote : info.ip)
                 } else {
                     Text(verbatim: "—").font(DS.body).foregroundStyle(DS.ink2)
                 }
