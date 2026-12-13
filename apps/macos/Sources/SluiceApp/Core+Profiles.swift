@@ -566,7 +566,8 @@ extension Core {
             guard status.group == old else { return status }
             return SubscriptionStatus(group: new, url: status.url, upload: status.upload, download: status.download,
                                       total: status.total, expire: status.expire, lastFetch: status.lastFetch,
-                                      lastError: status.lastError, nodeCount: status.nodeCount, change: status.change)
+                                      lastError: status.lastError, nodeCount: status.nodeCount, change: status.change,
+                                      skippedEntries: status.skippedEntries, template: status.template, filtered: status.filtered)
         }
         saveSubscriptionTraffic()
     }
@@ -1039,6 +1040,9 @@ extension Core {
     /// The first sighting of a source only records its last change, so launching
     /// the app does not replay old notices.
     func receiveSubscriptions(_ fresh: [SubscriptionStatus]) {
+        // Which sources filter their nodes, from their lines (`SubscriptionStatus.filtered`).
+        let filtered = SubscriptionSource.filtered(library: nodeLibrary.read(), profile: readConfig())
+        let fresh = fresh.map { status in var status = status; status.filtered = filtered.contains(status.group); return status }
         if subscriptions != fresh { subscriptions = fresh }
         followTemplateRenames(fresh)
         var seen = preferences.dictionary(forKey: "subscriptions.seenChanges.v1") as? [String: UInt64] ?? [:]

@@ -4,10 +4,12 @@ import XCTest
 /// The rules, rule sets and scripts pages' own decisions (12-12 rework).
 final class AdvancedPagesTests: XCTestCase {
     /// “查看命中的请求” finds the requests of rules the core reports with more after their text:
-    /// a rule set's download route, an IP rule's no-resolve, the final rule.
+    /// a rule set's download route, a GeoIP database's country, the final rule.
     func testARuleFindsTheRequestsItDecided() {
         XCTAssertTrue(RuleView.decided(reported: "GEOIP,CN", key: "GEOIP,CN"))
-        XCTAssertTrue(RuleView.decided(reported: "GEOIP,CN,no-resolve", key: "GEOIP,CN"))
+        XCTAssertTrue(RuleView.decided(reported: "GEOIP-DAT,https://x/geoip.dat|CN", key: "GEOIP-DAT,https://x/geoip.dat"))
+        // The core never writes options after a rule (src/rule.rs `Display for Matcher`).
+        XCTAssertFalse(RuleView.decided(reported: "GEOIP,CN,no-resolve", key: "GEOIP,CN"))
         XCTAssertTrue(RuleView.decided(reported: "RULE-SET,https://x/a.list|DIRECT", key: "RULE-SET,https://x/a.list"))
         XCTAssertTrue(RuleView.decided(reported: "FINAL", key: "FINAL"))
         XCTAssertTrue(RuleView.decided(reported: "DOMAIN-SUFFIX, apple.com", key: "DOMAIN-SUFFIX,apple.com"))

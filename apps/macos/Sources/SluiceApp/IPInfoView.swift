@@ -202,7 +202,7 @@ struct ExitRouteCard: View {
         _pane = pane
     }
 
-    private var direct: Bool { core.state != .running || core.currentPolicyReference == "DIRECT" }
+    private var direct: Bool { core.state != .running || Outbound.isDirect(core.currentPolicyReference) }
     /// The exit lookup leaves without a node: Sluice not running, or the route ending in DIRECT
     /// (a group set to it, too), so a failure is the direct path's and is worded so.
     private var exitDirect: Bool { direct || core.defaultRouteEndsDirect }

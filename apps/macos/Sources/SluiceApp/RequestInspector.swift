@@ -40,7 +40,7 @@ struct RequestDecision: Equatable {
             groups.append(Group(name: name, type: group?.type ?? "", took: took, nowSelected: now,
                                 choices: group?.isSelectable == true ? group!.options.map(\.name) : []))
         }
-        let ending: Ending = outbound == "REJECT" || outbound.hasPrefix("REJECT") ? .reject : outbound == "DIRECT" ? .direct : .node(outbound)
+        let ending: Ending = Outbound.isReject(outbound) ? .reject : Outbound.isDirect(outbound) ? .direct : .node(outbound)
         var place: String?
         if let code = row.country, code.count == 2 {
             let flag = code.uppercased().unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }.map(String.init).joined()
@@ -72,7 +72,7 @@ struct RequestDecision: Equatable {
     }
 
     static func verdict(_ row: DashboardRequest, httpStatus: Int?, httpFailed: Bool) -> Verdict {
-        if row.outbound == "REJECT" || row.outbound.hasPrefix("REJECT") { return .refused }
+        if Outbound.isReject(row.outbound) { return .refused }
         if httpFailed || row.notes.contains(where: { $0.tone == "fail" }) { return .failed }
         if let httpStatus, httpStatus >= 400 { return .httpError(httpStatus) }
         return row.open ? .open : .done
@@ -91,6 +91,10 @@ struct RuleReading: Equatable {
     let detail: String?
     /// The rule as the core reported it.
     let raw: String
+    /// The rule's type keyword where the title is only its value (“DOMAIN-SUFFIX” beside
+    /// “chatgpt.com”), as the rules page's type column writes it (7.2); nil where the title
+    /// already says what it is (“GEOIP CN”, “规则集 geoip.dat”, “最终规则”).
+    let tag: String?
     /// Where the rule lives: the profile's [Rule] list, or the core's own routing that no profile
     /// line holds (the egress guard's `GUARD,<service>`). Only a profile rule can be missing from
     /// the profile (12-12, user: a guarded app's rule read “已不在当前配置中”).
@@ -111,6 +115,7 @@ struct RuleReading: Equatable {
         // Kept on one line (“第 7 条” never splits): the chain wraps between parts only.
         let place = position.map { unbroken(String(format: L("第 %@ 条"), DisplayFormat.count($0))) }
         origin = Self.origin(of: rule)
+        tag = Self.titleIsValue(type) && !value.isEmpty ? type : nil
         func joined(_ items: String?...) -> String? {
             let kept = items.compactMap { $0 }.filter { !$0.isEmpty }
             return kept.isEmpty ? nil : kept.joined(separator: " · ")
@@ -144,6 +149,12 @@ struct RuleReading: Equatable {
         }
     }
 
+    /// The types whose title is the bare value (the `default` reading above).
+    private static func titleIsValue(_ type: String) -> Bool {
+        !["GUARD", "FINAL", "MATCH", "GEOIP-DAT", "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET",
+          "GEOIP", "SRC-GEOIP", "GEOSITE", "IP-ASN", "AND", "OR", "NOT"].contains(type)
+    }
+
     /// Where a rule the core reported lives (`Origin`), without reading it for people.
     static func origin(of rule: String) -> Origin {
         let parts = rule.split(separator: ",", maxSplits: 1).map(String.init)
@@ -171,7 +182,7 @@ struct RuleReading: Equatable {
 
     /// The rule's place in `rules` (the rule page's list), nil when it is not there.
     static func position(of rule: String, in rules: [RuleRow]) -> Int? {
-        rules.firstIndex { RuleView.same(rule, $0.matchKey) }.map { $0 + 1 }
+        rules.firstIndex { RuleView.decided(reported: rule, key: $0.matchKey) }.map { $0 + 1 }
     }
 }
 
@@ -325,14 +336,15 @@ struct RequestInspector: View {
             let gone = facts == nil
             let kind = facts?.kind ?? L("已不在当前配置中")
             let detail = facts.flatMap { facts in group.nowSelected.map { _ in String(format: L("%@ · 当前选择 %@"), kind, facts.current) } } ?? kind
-            var step = RouteStep(label: L("策略组"), value: subscriptionNodeLabel(group.name), detail: detail,
+            // The group's name as the policy page and the activity page write it (`facts.title`).
+            var step = RouteStep(label: L("策略组"), value: facts?.title ?? subscriptionShortLabel(group.name), detail: detail,
                                  icon: gone ? "square.stack" : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
             // A group the profile no longer has: noticed, not greyed out (attention, 6.4).
             if gone { step.verdict = .attention }
             if !group.choices.isEmpty, core.state == .running {
                 step.choices = group.choices
                 step.chosen = group.nowSelected ?? group.took
-                step.choiceLabel = subscriptionNodeLabel
+                step.choiceLabel = PolicyGroupFacts.optionLabel
                 step.choose = { core.select(group: group.name, option: $0) }
             }
             steps.append(step)
@@ -341,11 +353,11 @@ struct RequestInspector: View {
         case .node(let name):
             steps.append(RouteStep(label: L("节点"), value: subscriptionNodeLabel(name), icon: "server.rack") { AppWindows.showPane?(.nodes) })
         case .direct:
-            steps.append(RouteStep(label: L("出站"), value: L("直接连接"), icon: "arrow.right"))
+            steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.direct), icon: "arrow.right"))
         case .reject:
             // Refused by a guard: its reason (the core notes it on the request), not just the fact.
             let refusal = row.notes.first { $0.kind == "guard" && $0.node == nil }
-            var step = RouteStep(label: L("出站"), value: L("拒绝"), detail: refusal?.text ?? L("未建立连接"), icon: "nosign")
+            var step = RouteStep(label: L("出站"), value: Outbound.title(Outbound.reject), detail: refusal?.text ?? L("未建立连接"), icon: "nosign")
             if refusal != nil { step.verdict = .problem }
             steps.append(step)
         }

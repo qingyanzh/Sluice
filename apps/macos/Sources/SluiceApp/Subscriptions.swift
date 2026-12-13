@@ -27,32 +27,55 @@ struct SubscriptionNotice: Identifiable, Hashable {
     }
 }
 
-/// A `[Subscription]` line joined with its fetch status.
-/// How a subscription is doing, the one judgement the nodes page and the subscription card read
-/// (design-system.md 4.8, 6.4): an update failure or a plan run out or expired is a problem;
-/// a plan nearly used up (over 90%) or ending within 7 days needs attention.
+/// How a subscription is doing, the one judgement every page reads (design-system.md 4.8, 6.4,
+/// 6.9 同源: the nodes page's row and inspector, the subscription card, the activity page's card
+/// and attention lines, the status menu): an update failure or a plan run out or expired is a
+/// problem, a failure with the last nodes still in use, a plan nearly used up (over 90%), ending
+/// within 7 days or a filter that leaves no node needs attention.
 struct SubscriptionHealth: Equatable {
+    enum Kind: Equatable {
+        case waiting, updateIncomplete, noNodes, filteredEmpty, noUsableNodes, expired, depleted, expiring, nearlyDepleted, ok
+    }
+    let kind: Kind
     let word: String
     let verdict: Verdict
 
-    /// `nodes`: how many nodes the subscription yields after its filter, when known; a fetched
-    /// subscription that yields none needs attention, so it never reads as healthy (nodes page,
-    /// 2026-12-11).
-    init(_ status: SubscriptionStatus?, nodes: Int? = nil, now: Date = Date()) {
-        guard let status else { word = L("等待更新"); verdict = .neutral; return }
+    /// The node count is the core's (`SubscriptionStatus.nodeCount`: the nodes the subscription
+    /// yields after its own filter, `src/subscription.rs`), never a page's rows: a catalog not
+    /// read yet is not a filter that left nothing (nodes page, 2026-12-11).
+    init(_ status: SubscriptionStatus?, now: Date = Date()) {
+        guard let status else { self.init(.waiting); return }
         let expiry = Self.expiry(status.expiryDate, now: now)
+        let quota = Self.quota(status)
         // A failed update with the last fetched nodes still in use is attention; with nothing
         // fetched yet it is a problem (the rule sets page's words and colours, 6.4; 12-12).
         if status.lastError != nil {
-            if status.lastFetchDate != nil || status.nodeCount > 0 { word = L("更新未完成"); verdict = .attention }
-            else { word = L("尚无可用节点"); verdict = .problem }
+            self.init(status.lastFetchDate != nil || status.nodeCount > 0 ? .updateIncomplete : .noNodes)
         }
-        else if nodes == 0, status.lastFetchDate != nil { word = L("筛选后无节点"); verdict = .attention }
-        else if expiry == .problem { word = L("已过期"); verdict = .problem }
-        else if let fraction = status.usedFraction, fraction >= 1 { word = L("流量已用完"); verdict = .problem }
-        else if expiry == .attention { word = L("即将到期"); verdict = .attention }
-        else if let fraction = status.usedFraction, fraction > 0.9 { word = L("流量即将用完"); verdict = .attention }
-        else { word = L("正常"); verdict = .ok }
+        // Fetched and empty: the source's own filter left none, or there was nothing usable (an
+        // empty file, or every entry one the core cannot use, `skipped`; src/subscription.rs).
+        else if status.nodeCount == 0, status.lastFetchDate != nil { self.init(status.filtered ? .filteredEmpty : .noUsableNodes) }
+        else if expiry == .problem { self.init(.expired) }
+        else if quota == .problem { self.init(.depleted) }
+        else if expiry == .attention { self.init(.expiring) }
+        else if quota == .attention { self.init(.nearlyDepleted) }
+        else { self.init(.ok) }
+    }
+
+    private init(_ kind: Kind) {
+        self.kind = kind
+        (word, verdict) = switch kind {
+        case .waiting: (L("等待更新"), .neutral)
+        case .updateIncomplete: (L("更新未完成"), .attention)
+        case .noNodes: (L("尚无可用节点"), .problem)
+        case .filteredEmpty: (L("筛选后无节点"), .attention)
+        case .noUsableNodes: (L("无可用节点"), .attention)
+        case .expired: (L("已过期"), .problem)
+        case .depleted: (L("流量已用完"), .problem)
+        case .expiring: (L("即将到期"), .attention)
+        case .nearlyDepleted: (L("流量即将用完"), .attention)
+        case .ok: (L("正常"), .ok)
+        }
     }
 
     /// The expiry date alone, judged by the same lines: past is a problem, within 7 days needs
@@ -62,19 +85,85 @@ struct SubscriptionHealth: Equatable {
         if date < now { return .problem }
         return date.timeIntervalSince(now) < 7 * 86400 ? .attention : nil
     }
+
+    /// The plan's use alone: used up is a problem, over 90% used needs attention, nil when it is
+    /// fine or not reported. The bar's colour is the quota scale's (`DS.quotaTint`, 6.4).
+    static func quota(_ status: SubscriptionStatus) -> Verdict? {
+        guard let used = status.usedFraction else { return nil }
+        return used >= 1 ? .problem : used > 0.9 ? .attention : nil
+    }
+
+    /// Calendar days from today to the expiry day: 0 on the day, negative once past. Every page
+    /// counts days this way (the card, the activity page, the details sheet).
+    static func daysLeft(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> Int {
+        calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+    }
+
+    /// “剩余 31 天”, “今天到期”, “已过期 2 天”.
+    static func expiryNote(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let days = daysLeft(date, now: now, calendar: calendar)
+        // One day has its own words (“1 day”, not “1 days”).
+        return days == -1 ? L("已过期 1 天") : days < 0 ? String(format: L("已过期 %@ 天"), DisplayFormat.count(-days))
+            : days == 0 ? L("今天到期") : days == 1 ? L("剩余 1 天") : String(format: L("剩余 %@ 天"), DisplayFormat.count(days))
+    }
+
+    /// The activity page's attention line for a subscription, nil unless it needs attention the
+    /// core does not report itself (an update failure, a plan run out or expired are its problems).
+    static func attentionLine(_ status: SubscriptionStatus, now: Date = Date()) -> String? {
+        let name = subscriptionShortLabel(status.group)
+        switch SubscriptionHealth(status, now: now).kind {
+        case .expiring:
+            guard let date = status.expiryDate else { return nil }
+            let days = daysLeft(date, now: now)
+            return days <= 0 ? String(format: L("订阅“%@”今天到期"), name)
+                : days == 1 ? String(format: L("订阅“%@”1 天后到期"), name) : String(format: L("订阅“%@”%d 天后到期"), name, days)
+        case .nearlyDepleted:
+            return String(format: L("订阅“%@”已用 %@"), name, status.usedPercent)
+        case .filteredEmpty:
+            return String(format: L("订阅“%@”筛选后无节点"), name)
+        case .noUsableNodes:
+            return status.skipped.isEmpty ? String(format: L("订阅“%@”无可用节点"), name)
+                : String(format: L("订阅“%@”无可用节点，%@ 个节点不受支持"), name, DisplayFormat.count(status.skipped.count))
+        default:
+            return nil
+        }
+    }
 }
 
+extension SubscriptionStatus {
+    /// A Sluice template (`sluice:` URL): rules, not a subscription; no page lists it as one.
+    var isTemplate: Bool { url.hasPrefix("sluice:") }
+    /// 0…1 of the plan left, when the provider reports a total.
+    var remainingFraction: Double? { usedFraction.map { max(0, 1 - $0) } }
+    /// “93%”: used rounds up, so it never reads 100% before it is (`DisplayFormat.percent`).
+    var usedPercent: String { DisplayFormat.percent(usedFraction, rounding: .up) }
+    /// “7%”: what is left rounds down.
+    var remainingPercent: String { DisplayFormat.percent(remainingFraction, rounding: .down) }
+}
+
+/// A `[Subscription]` line joined with its fetch status.
 struct SubscriptionSource: Identifiable {
     let name: String
     let url: String
     let filter: String
     let userAgent: String
     let intervalSeconds: Int
+    /// `policy-regex-exclude` (the node library's subscriptions write their filter here).
+    var exclude = ""
     /// In the node library: every profile's, edited there.
     var inLibrary = false
     var status: SubscriptionStatus?
     var id: String { name }
     var host: String { URL(string: url)?.host ?? "本地文件" }
+    /// A Sluice template: rules, not a subscription (`SubscriptionStatus.isTemplate`).
+    var isTemplate: Bool { url.hasPrefix("sluice:") }
+    /// It filters its nodes, so “筛选后无节点” can be true of it.
+    var hasFilter: Bool { !filter.isEmpty || !exclude.isEmpty }
+
+    /// The names of the sources that filter their nodes, in the node library and the profile.
+    static func filtered(library: String, profile: String) -> Set<String> {
+        Set((NodeLibrary.contents(of: library).subscriptions + all(in: profile, statuses: [])).filter(\.hasFilter).map(\.name))
+    }
 
     static func intervalSeconds(hours: Int) -> Int {
         min(max(1, hours), Int.max / 3600) * 3600
@@ -106,7 +195,8 @@ struct SubscriptionSource: Identifiable {
         guard let url = values["policy-path"], !name.isEmpty else { return nil }
         return SubscriptionSource(name: name, url: url, filter: values["policy-regex-filter"] ?? "",
                                   userAgent: values["user-agent"] ?? "",
-                                  intervalSeconds: Int(values["update-interval"] ?? "") ?? 86400)
+                                  intervalSeconds: Int(values["update-interval"] ?? "") ?? 86400,
+                                  exclude: values["policy-regex-exclude"] ?? "")
     }
 }
 
@@ -117,12 +207,9 @@ enum SubscriptionFormat {
         DisplayFormat.bytes(unsigned: value)
     }
 
-    /// "12月1日 · 剩余 31 天", "已过期".
+    /// "12月1日 · 剩余 31 天" (`SubscriptionHealth.expiryNote`).
     static func expiry(_ date: Date, now: Date = Date()) -> String {
-        let day = DisplayFormat.date(date, now: now)
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: now), to: Calendar.current.startOfDay(for: date)).day ?? 0
-        if days < 0 { return "\(day) · 已过期" }
-        return days == 0 ? "\(day) · 今天到期" : "\(day) · 剩余 \(days) 天"
+        DisplayFormat.date(date, now: now) + " · " + SubscriptionHealth.expiryNote(date, now: now)
     }
 
     /// A moment in the past (last updated): "14:58" today, "昨天 14:58", then the day and time.
@@ -159,7 +246,7 @@ struct SubscriptionsView: View {
             source.status = core.subscriptions.first { $0.group == entry.name }
             return source
         }
-        let own = SubscriptionSource.all(in: text, statuses: core.subscriptions).filter { !$0.url.hasPrefix("sluice:") }
+        let own = SubscriptionSource.all(in: text, statuses: core.subscriptions).filter { !$0.isTemplate }
         return library + own
     }
 
@@ -355,8 +442,7 @@ private struct SubscriptionCard: View {
             if let skipped = status?.skipped, !skipped.isEmpty {
                 SkippedNodesRow(skipped: skipped)
             }
-            if let raw = status?.lastError {
-                let notice = core.problem(forSubscription: source.name) ?? NoticeCatalog.explain(raw)
+            if let raw = status?.lastError, let notice = core.subscriptionFailure(source.name) {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level.verdict.color)
                     VStack(alignment: .leading, spacing: 2) {
@@ -399,15 +485,10 @@ private struct SubscriptionCard: View {
             .actionHelp("更多操作", detail: "修改订阅名称、拷贝地址或删除订阅")
     }
 
-    private func daysLeft(_ date: Date) -> String {
-        let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date()), to: Calendar.current.startOfDay(for: date)).day ?? 0
-        return days < 0 ? "已过期 \(-days) 天" : days == 0 ? "今天到期" : "剩余 \(days) 天"
-    }
-
     @ViewBuilder private func detailTiles(_ status: SubscriptionStatus?) -> some View {
         Divider().frame(height: 36)
         tile("到期时间", value: status?.expiryDate.map { DisplayFormat.date($0) } ?? "未提供",
-             note: status?.expiryDate.map(daysLeft) ?? "", tone: SubscriptionHealth.expiry(status?.expiryDate)?.color ?? .primary)
+             note: status?.expiryDate.map { SubscriptionHealth.expiryNote($0) } ?? "", tone: SubscriptionHealth.expiry(status?.expiryDate)?.color ?? .primary)
         Divider().frame(height: 36)
         tile("节点", value: status.map { "\($0.nodeCount) 个" } ?? "—", note: source.filter.isEmpty ? "未设置过滤" : "按「\(source.filter)」过滤")
         Divider().frame(height: 36)
@@ -415,9 +496,8 @@ private struct SubscriptionCard: View {
     }
 
     private func trafficTile(_ status: SubscriptionStatus?) -> some View {
-        let fraction = status?.usedFraction
         // The same scale as account quotas: by what is left, not by what was used.
-        let remaining = fraction.map { max(0, min(100, (1 - $0) * 100)) }
+        let remaining = status?.remainingFraction.map { $0 * 100 }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("已用流量").font(DS.footnote).foregroundStyle(DS.ink2)
@@ -426,7 +506,7 @@ private struct SubscriptionCard: View {
                     Text(used >= total ? "已用完" : "剩余 \(SubscriptionFormat.bytes(total - used))")
                         .font(DS.footnote.monospacedDigit()).foregroundStyle((used >= total ? Verdict.problem : .neutral).color).lineLimit(1)
                 }
-                if let fraction { Text("\(Int((fraction * 100).rounded()))%").font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink) }
+                if let status, status.usedFraction != nil { Text(verbatim: status.usedPercent).font(DS.captionStrong.monospacedDigit()).foregroundStyle(DS.ink) }
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(status?.used.map(SubscriptionFormat.bytes) ?? "未提供").font(DS.heading.monospacedDigit()).lineLimit(1).fixedSize()

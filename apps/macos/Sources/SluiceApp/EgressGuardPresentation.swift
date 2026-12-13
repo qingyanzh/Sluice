@@ -23,7 +23,7 @@ import SwiftUI
                         network: NetworkVerdictPresentation) -> Overall {
         let waiting = network.networkDown ? network.waitingTitle : nil
         let guards = state.status?.guards ?? []
-        let blocked = state.status?.totalBlocked ?? 0
+        let blocked = state.status?.totalRefusals ?? 0
         let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || ($0.state == "failed" && waiting == nil) } }
         let checking = guards.contains { $0.nodes.contains(where: \.checking) } || state.checking
         let (title, verdict, icon): (String, Verdict, String) =

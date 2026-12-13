@@ -84,7 +84,7 @@ struct ActivityGlanceRow: View {
         let rank = { (s: SubscriptionStatus) -> Int in
             switch SubscriptionHealth(s).verdict { case .problem: 0; case .attention: 1; default: 2 }
         }
-        let list = core.subscriptions.sorted { a, b in
+        let list = core.realSubscriptions.sorted { a, b in
             rank(a) != rank(b) ? rank(a) < rank(b) : (a.usedFraction ?? 0) > (b.usedFraction ?? 0)
         }
         if list.isEmpty {
@@ -135,9 +135,9 @@ struct TrafficSourceShare: Identifiable, Equatable {
         var manual: UInt64 = 0
         var chained: UInt64 = 0
         var direct: UInt64 = 0
-        for node in stats.nodes where node.name != "REJECT" {
+        for node in stats.nodes where !Outbound.isReject(node.name) {
             let bytes = ByteCount.adding(node.up, node.down)
-            if node.name == "DIRECT" { direct = ByteCount.adding(direct, bytes); continue }
+            if Outbound.isDirect(node.name) { direct = ByteCount.adding(direct, bytes); continue }
             if let source = sources[node.name] { bySource[source] = ByteCount.adding(bySource[source] ?? 0, bytes) }
             else if chains.contains(node.name) { chained = ByteCount.adding(chained, bytes) }
             else { manual = ByteCount.adding(manual, bytes) }
@@ -215,7 +215,7 @@ struct GlanceSubscription: View {
     var titled = true
     var body: some View {
         let health = SubscriptionHealth(status)
-        let remaining = status.usedFraction.map { max(0, 1 - $0) }
+        let remaining = status.remainingFraction
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 if titled {
@@ -234,7 +234,7 @@ struct GlanceSubscription: View {
                 HStack {
                     Text(verbatim: DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0))
                     Spacer()
-                    Text(String(format: L("剩余 %@"), DisplayFormat.percent(remaining, rounding: .down)))
+                    Text(String(format: L("剩余 %@"), status.remainingPercent))
                 }
                 .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
             } else {

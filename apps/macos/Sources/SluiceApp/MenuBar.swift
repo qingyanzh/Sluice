@@ -375,19 +375,22 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         // G2: new subscription notices as the system's "new items" badge.
         let subscriptions = submenu(in: menu, title: "订阅")
         if !core.subscriptionNotices.isEmpty { (menu.items.last as? MenuRowItem)?.rowBadge = .newItems(core.subscriptionNotices.count) }
-        if core.subscriptions.isEmpty {
+        let real = core.realSubscriptions
+        if real.isEmpty {
             subscriptions.addItem(info("暂无订阅"))
         }
-        for status in core.subscriptions {
+        for status in real {
             let used = status.used.map { DisplayFormat.bytes(unsigned: $0) }
             let total = status.total.flatMap { $0 > 0 ? DisplayFormat.bytes(unsigned: $0) : nil }
             let traffic = used.map { u in total.map { "\(u) / \($0)" } ?? "已用 \(u)" } ?? "流量未提供"
             let expiry = status.expiryDate.map { "到期 " + DisplayFormat.date($0) }
             subscriptions.addItem(.sectionHeader(title: status.group))
             subscriptions.addItem(readableInfo([traffic, expiry, "\(DisplayFormat.count(status.nodeCount)) 个节点"].compactMap { $0 }.joined(separator: " · ")))
-            if let raw = status.lastError {
-                let notice = core.problem(forSubscription: status.group) ?? NoticeCatalog.explain(raw)
-                subscriptions.addItem(readableInfo([notice.title, notice.reason].compactMap { $0 }.joined(separator: L("，")), color: NSColor(Verdict.problem.color)))
+            // The failure's words (`Core.subscriptionFailure`) in the health's colour: old nodes
+            // still in use are attention, not a problem (`SubscriptionHealth`).
+            if let notice = core.subscriptionFailure(status.group) {
+                subscriptions.addItem(readableInfo([notice.title, notice.reason].compactMap { $0 }.joined(separator: L("，")),
+                                                   color: NSColor(SubscriptionHealth(status).verdict.color)))
             }
         }
         for notice in core.subscriptionNotices.prefix(3) {

@@ -42,9 +42,8 @@ struct GuardServicesList: View {
         let isSelected = selected == entry.name
         let route = Text(entry.route ? L("指定出口") : L("遵循规则")).foregroundStyle(DS.ink2).lineLimit(1)
         let exit = Self.exit(entry, core: core)
-        // Refused and held both count: the row says how many requests the guard stopped, the
-        // inspector splits them (共 N 次 · 等待验证 M 次).
-        let stopped = status.map { Int(clamping: $0.blocked &+ $0.held) } ?? 0
+        // Refused and held both count (`GuardStatus.Guard.refusals`); the help says how many were held.
+        let stopped = status.map { Int(clamping: $0.refusals) } ?? 0
         return RowColumns(columns: columns) {
             HStack(spacing: DS.inline) {
                 GuardIcon(entry: entry, size: 20)
@@ -59,11 +58,11 @@ struct GuardServicesList: View {
                 Text(exit.name).lineLimit(1).truncationMode(.tail).foregroundStyle(exit.known ? DS.ink : DS.ink3)
                 if let more = exit.more { Text(more).foregroundStyle(DS.ink2).fixedSize() }
             }
-            .appHelp(Self.routeHelp(entry))
+            .appHelp(Self.routeHelp(entry, core: core))
             Text(stopped > 0 ? DisplayFormat.count(stopped) : DisplayFormat.none)
                 .monospacedDigit().foregroundStyle(DS.ink2)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .appHelp(status.map { $0.held > 0 ? L("其中 \($0.held) 次等待验证出口") : "" } ?? "")
+                .appHelp(status.flatMap { GuardStatus.heldDetail($0.held) } ?? "")
             GuardServiceDetail.badge(status, core: core, state: state)
         }
         .padding(.vertical, 2)
@@ -104,13 +103,15 @@ struct GuardServicesList: View {
             return (subscriptionShortLabel(first), entry.nodes.count > 1 ? L("等 \(entry.nodes.count) 个") : nil, true)
         }
         guard let facts = core.groupFacts(named: entry.policy), !facts.selected.isEmpty else {
-            return (entry.policy.isEmpty ? DisplayFormat.none : entry.policy, nil, false)
+            return (entry.policy.isEmpty ? DisplayFormat.none : subscriptionShortLabel(entry.policy), nil, false)
         }
         return (facts.current, L("· 当前"), true)
     }
 
-    static func routeHelp(_ entry: EgressGuardSettings.Entry) -> String {
-        entry.route ? entry.nodes.map(subscriptionNodeLabel).joined(separator: "\n") : (entry.policy.isEmpty ? "" : L("策略组 \(entry.policy)"))
+    /// The group by the policy page's name (`PolicyGroupFacts.title`), never its reference.
+    static func routeHelp(_ entry: EgressGuardSettings.Entry, core: Core) -> String {
+        entry.route ? entry.nodes.map(subscriptionNodeLabel).joined(separator: "\n")
+            : (entry.policy.isEmpty ? "" : L("策略组 \(core.groupFacts(named: entry.policy)?.title ?? subscriptionShortLabel(entry.policy))"))
     }
 }
 
@@ -217,12 +218,12 @@ struct GuardServiceDetail: View {
             let recent = status?.recent ?? []
             LabeledContent("最近拦截") {
                 Text(core.state != .running ? L("内核运行后显示")
-                     : recent.isEmpty && (status?.blocked ?? 0) == 0 && (status?.held ?? 0) == 0 ? L("暂无被拦截的请求")
-                     : L("共 \(status?.blocked ?? 0) 次"))
+                     : recent.isEmpty && (status?.refusals ?? 0) == 0 ? L("暂无被拦截的请求")
+                     : String(format: L("共 %@ 次"), DisplayFormat.count(Int(clamping: status?.refusals ?? 0))))
                     .monospacedDigit()
             }
-            if core.state == .running, let held = status?.held, held > 0 {
-                LabeledContent("等待验证出口") { Text(L("\(held) 个请求")).monospacedDigit() }
+            if core.state == .running, let held = status.flatMap({ GuardStatus.heldDetail($0.held) }) {
+                Text(held).font(DS.footnote).foregroundStyle(DS.ink2)
             }
             if !recent.isEmpty || core.networkVerdict.networkDown {
                 BlockFeed(blocks: recent, running: core.state == .running, network: core.networkVerdict)
@@ -270,9 +271,9 @@ struct GuardServiceDetail: View {
                     Text(node.ips.joined(separator: "  ")).font(DS.code).monospacedDigit().textSelection(.enabled)
                         .lineLimit(1).truncationMode(.middle)
                 }
-                Text(node.checking ? L(node.stateText) : node.error.map { L(node.stateText) + " · " + L($0) } ?? L(node.stateText))
+                Text(node.checking ? node.verdict.word : node.error.map { node.verdict.word + " · " + L($0) } ?? node.verdict.word)
                     .font(DS.footnote)
-                    .foregroundStyle(node.isProblem ? Verdict.problem.color : node.state == "failed" ? Verdict.attention.color : DS.ink2)
+                    .foregroundStyle(node.verdict.ink)
                     .lineLimit(1).truncationMode(.tail).appHelp(node.error.map { L($0) } ?? "")
             }
         } label: {

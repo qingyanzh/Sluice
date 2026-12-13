@@ -32,7 +32,7 @@ struct AppTraffic: Identifiable, Equatable {
     /// Whose traffic it was, as the table writes it: the subscription the node came from,
     /// 链路 for a chain, 直连 for DIRECT, 手动添加 for a node of no subscription.
     static func source(exit: String, sources: [String: String], chains: Set<String>) -> String {
-        if exit == "DIRECT" { return L("直连") }
+        if Outbound.isDirect(exit) { return Outbound.title(exit) }
         if let source = sources[exit] { return subscriptionShortLabel(source) }
         // The core names a subscription's node “@source/name” (VM 12-12: read as 手动添加).
         if exit.hasPrefix("@"), let slash = exit.firstIndex(of: "/") {
@@ -48,7 +48,7 @@ struct AppTraffic: Identifiable, Equatable {
     static func make(totals: [AppTrafficTotal]?, requests: [Connection], sources: [String: String], chains: Set<String> = []) -> [AppTraffic] {
         struct Sum { var policy: [String: Int] = [:]; var up: UInt64 = 0; var down: UInt64 = 0; var connections = 0; var rateUp: UInt64 = 0; var rateDown: UInt64 = 0 }
         var byApp: [String?: [String: Sum]] = [:]
-        for request in requests where request.outbound != "REJECT" {
+        for request in requests where !Outbound.isReject(request.outbound) {
             var sum = byApp[request.process, default: [:]][request.outbound, default: Sum()]
             sum.connections += 1
             sum.policy[request.policy, default: 0] += 1
@@ -56,7 +56,7 @@ struct AppTraffic: Identifiable, Equatable {
             if totals == nil { sum.up = ByteCount.adding(sum.up, request.up ?? 0); sum.down = ByteCount.adding(sum.down, request.down ?? 0) }
             byApp[request.process, default: [:]][request.outbound] = sum
         }
-        for total in totals ?? [] where total.outbound != "REJECT" && (total.up > 0 || total.down > 0) {
+        for total in totals ?? [] where !Outbound.isReject(total.outbound) && (total.up > 0 || total.down > 0) {
             let app = total.process.flatMap { AppNames.client(name: $0, path: nil, ownRequest: false) }
             var sum = byApp[app, default: [:]][total.outbound, default: Sum()]
             sum.up = ByteCount.adding(sum.up, total.up)

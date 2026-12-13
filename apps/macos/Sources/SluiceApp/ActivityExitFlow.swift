@@ -376,7 +376,7 @@ struct ExitFlowLayout {
         guard size.width > 0 else { lines = []; return }
         let appIndex = Dictionary(uniqueKeysWithValues: model.apps.enumerated().map { ($1.id, $0) })
         let exitIndex = Dictionary(uniqueKeysWithValues: model.exits.enumerated().map { ($1.id, $0) })
-        let mismatched = Set(model.exits.filter { $0.kind == .guarded(name: Self.name($0), verified: false) }.map(\.id))
+        let mismatched = Set(model.exits.filter { if case .guarded(_, let verdict?) = $0.kind { verdict.isMismatch } else { false } }.map(\.id))
         // From a little past the rates to the card's edge: no line touches the text or hangs in the air.
         let x0 = columns.app + 12, x1 = size.width - columns.exit
         func stack(_ list: [ExitFlowModel.Flow], center: CGFloat, gap: CGFloat) -> [String: CGFloat] {
@@ -646,9 +646,11 @@ struct ExitFlowCard: View {
     /// The card's tag, also the inspector header's: the guard's verdict, or 默认.
     static func tag(_ exit: ExitFlowModel.Exit) -> (String, Color)? {
         switch exit.kind {
-        case .guarded where exit.checkFailed: (L("守护 · 检测失败"), Verdict.attention.color)
-        case .guarded(_, let verified?): verified ? (L("守护 · 已核实"), DS.accent) : (L("守护 · 出口不符"), Verdict.problem.color)
-        case .guarded: (L("守护 · 检测中"), DS.ink3)
+        // The node's check in the words the inspector uses (`GuardNodeVerdict.short`): only an
+        // exception takes its verdict colour; 已核实 is neutral like the role tags (6.4, 7.4).
+        case .guarded(_, let verdict):
+            (String(format: L("守护 · %@"), verdict?.short ?? L("检测中")),
+             verdict.map { $0.verdict == .problem || $0.verdict == .attention ? $0.verdict.color : DS.ink3 } ?? DS.ink3)
         case .default: (L("默认"), DS.ink3)
         case .direct: exit.isDefault ? (L("默认"), DS.ink3) : nil
         case .policy, .folded: nil
@@ -679,9 +681,8 @@ struct ExitFlowCard: View {
         if case .folded = exit.kind {
             lines.append(exit.foldedIDs.prefix(8).map { subscriptionShortLabel($0) }.joined(separator: L("、")))
         }
-        if case .guarded(_, let verified) = exit.kind {
-            lines.append(exit.checkFailed ? L("出口守护未能检测此出口，守护的请求暂不放行")
-                         : verified == true ? L("出口已通过出口守护核实") : verified == false ? L("出口不在允许范围内：经此出口的守护请求将被拦截") : L("出口守护正在检测此出口"))
+        if case .guarded(_, let verdict) = exit.kind {
+            lines.append(verdict?.consequence ?? L("出口守护正在检测此出口"))
         }
         if exit.blockedTotal > 0 { lines.append(String(format: L("本次拦截 %lld 次，原因与记录见检查器"), Int(clamping: exit.blockedTotal))) }
         lines.append(L("点按在检查器中查看详情"))
@@ -725,9 +726,8 @@ struct ExitFlowCard: View {
     static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] {
         var out: [(String, Verdict)] = []
         if let problem = exit.problem { out.append((problem, .problem)) }
-        if case .guarded(_, let verified) = exit.kind {
-            if exit.checkFailed { out.append((L("检测失败"), .attention)) }
-            else if verified == false { out.append((L("出口不符"), .problem)) }
+        if case .guarded(_, let verdict?) = exit.kind, verdict.verdict == .problem || verdict.verdict == .attention {
+            out.append((verdict.short, verdict.verdict))
         }
         if let refusals = refusals(exit) { out.append((refusals, .problem)) }
         return out
@@ -838,14 +838,10 @@ extension ExitFlowTracker.Input {
                   exitIPs: Dictionary(g.nodes.map { ($0.node, $0.ips) }, uniquingKeysWith: { a, _ in a }),
                   // Judged only once checked: the core reports a node not checked yet as not allowed,
                   // which read as "出口不符" before the first check finished.
-                  verified: Dictionary(g.nodes.compactMap { n -> (String, Bool)? in
-                      if n.checking { return nil }
-                      if n.state == "verified" { return (n.node, n.allowed) }
-                      return EgressGuardState.problemStates.contains(n.state ?? "") ? (n.node, false) : nil
-                  }, uniquingKeysWith: { a, _ in a }),
-                  failed: Dictionary(g.nodes.filter { $0.state == "failed" }.map { ($0.node, $0.error) }, uniquingKeysWith: { a, _ in a }),
+                  verdicts: Dictionary(g.nodes.map { ($0.node, $0.verdict) }, uniquingKeysWith: { a, _ in a }),
+                  failed: Dictionary(g.nodes.filter { $0.verdict.kind == .failed }.map { ($0.node, $0.error) }, uniquingKeysWith: { a, _ in a }),
                   recent: g.recent.map { .init(app: $0.process, node: $0.node, time: $0.date, reason: $0.reason) },
-                  total: g.blocked &+ g.held)
+                  total: g.refusals)
         }
         // The core's exit layer, when it failed: on which node and why, in a few words.
         let verdict = core.networkVerdict

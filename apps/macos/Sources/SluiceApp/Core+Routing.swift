@@ -72,7 +72,7 @@ extension Core {
         let text = readConfig()
         let names = ConfigText.lines(of: "Proxy", in: text).compactMap { line in
             line.firstIndex(of: "=").map { String(line[..<$0]).trimmingCharacters(in: .whitespaces) }
-        }.filter { !$0.isEmpty && $0 != "REJECT" }
+        }.filter { !$0.isEmpty && !Outbound.isReject($0) }
         localProxyNamesCache = LocalProxyNames(stamp: stamp, names: names, scope: NodeScope.read(text))
         return names
     }

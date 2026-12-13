@@ -11,7 +11,7 @@ enum SubscriptionChanges {
 
     static func validateName(_ name: String) throws {
         guard !name.isEmpty, name == name.trimmingCharacters(in: .whitespacesAndNewlines),
-              !["DIRECT", "REJECT"].contains(name), !["@", "#", ";", "//", "["].contains(where: name.hasPrefix),
+              !Outbound.isBuiltIn(name), !["@", "#", ";", "//", "["].contains(where: name.hasPrefix),
               !name.contains(where: { $0.isNewline || "|,=\"\r\n".contains($0) }) else { throw APIError(message: "订阅名称不能为空，不能包含 |、逗号、等号或换行") }
     }
 

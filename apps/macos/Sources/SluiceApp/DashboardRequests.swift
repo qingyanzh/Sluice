@@ -70,7 +70,7 @@ final class DashboardRequest: Identifiable, Equatable {
         up = request.up ?? 0; down = request.down ?? 0
         startMs = request.startMs; endMs = request.endMs; pid = request.pid; url = request.url
         httpID = request.hasHTTP ? request.id : nil; remote = request.remote; country = request.country; asn = request.asn
-        open = request.endMs == nil && request.outbound != "REJECT"
+        open = request.endMs == nil && !Outbound.isReject(request.outbound)
         rateUp = open ? request.rateUp ?? 0 : 0; rateDown = open ? request.rateDown ?? 0 : 0
         peakUp = request.peakUp; peakDown = request.peakDown; ruleMs = request.ruleMs; connectMs = request.connectMs; notes = request.notes
         keys()
@@ -97,7 +97,9 @@ final class DashboardRequest: Identifiable, Equatable {
     private func keys() {
         application = ApplicationRequestFilter.key(clientIdentity)
         host = Self.host(of: target)
-        searchText = [target, application, process ?? "", policy, rule, outbound, source, url ?? ""].joined(separator: "\u{0}")
+        // What the table shows is searchable too: the rule's reading and 直连 / 拒绝 (`Outbound.title`).
+        searchText = [target, application, process ?? "", policy, rule, outbound, source, url ?? "",
+                      RuleReading(rule: rule, position: nil).title, Outbound.title(outbound), Outbound.title(policy)].joined(separator: "\u{0}")
     }
 
     func matches(_ query: String) -> Bool {
@@ -230,26 +232,29 @@ struct FigureText: View {
     var body: some View { Text(text).monospacedDigit().cellForeground(DS.ink2, soft: true) }
 }
 
-/// A rule as "TYPE value": the type in a small tag, the value as plain text.
+/// A matched rule in a table cell, as people read it everywhere (`RuleReading`): its title
+/// (“GEOIP CN”, “规则集 geoip.dat”, “出口守护 · ChatGPT”, “最终规则”), and beside a bare value
+/// the type keyword as the rules page writes it; the raw rule text in the help.
 struct RuleCell: View {
-    let type: String
-    let value: String
+    let reading: RuleReading
     var body: some View {
-        // On the value's baseline, and always a full text line tall: a type alone (FINAL) would
-        // otherwise make a shorter cell that sits above the row's other columns. The value names
-        // the rule and the type only qualifies it, so in a narrow column the type gives way first
-        // (it stays in the tooltip) instead of squeezing the value to a few letters.
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            // The egress guard's own rule reads as the guard's, never its internal keyword.
-            RuleTypeTag(type: type.uppercased() == "GUARD" ? L("出口守护") : type, compact: true)
-            valueText.layoutPriority(1)
+        // On the title's baseline, and always a full text line tall. The title names the rule and
+        // the type only qualifies it, so in a narrow column the type gives way first (it stays in
+        // the tooltip) instead of squeezing the title to a few letters.
+        // The tag is fixed size, so it is dropped whole when tag and title do not both fit: the
+        // title wins the column (the type stays in the help).
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let tag = reading.tag { RuleTypeTag(type: tag) }
+                title
+            }
+            title
         }
-        .appHelp(value.isEmpty ? type : "\(type),\(value)")
+        .appHelp(reading.raw)
     }
 
-    private var valueText: some View {
-        let shown = RuleCell.displayValue(type: type, value: value)
-        return Text(shown.isEmpty ? "\u{200B}" : shown).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
+    private var title: some View {
+        Text(reading.title.isEmpty ? "\u{200B}" : reading.title).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
     }
 }
 
@@ -261,9 +266,6 @@ extension RuleCell {
     /// Display only: the rule text itself, used to find and edit the rule, is unchanged.
     static func displayValue(type: String, value: String) -> String {
         switch type.uppercased() {
-        case "GUARD":
-            // The service by the guard page's name (the cache the guard page and inspector fill).
-            return MainActor.assumeIsolated { (GuardSettingsCache.value?.entries ?? []).first { $0.name == value }.map { L($0.title) } } ?? value
         case "GEOIP", "SRC-GEOIP": return value.uppercased()
         case "GEOSITE":
             var out = "", segment = ""

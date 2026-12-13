@@ -20,7 +20,7 @@ enum ActivityFacts {
                                minimum: Int = 2, limit: Int = 3) -> [FailingTarget] {
         let since = Int64((now.timeIntervalSince1970 - window) * 1000)
         var counts: [String: Int] = [:], timeouts: [String: Int] = [:], exits: [String: [String: Int]] = [:]
-        for connection in connections where !connection.outbound.uppercased().hasPrefix("REJECT") {
+        for connection in connections where !Outbound.isReject(connection.outbound) {
             guard (connection.endMs ?? connection.startMs) >= since,
                   connection.notes.contains(where: { $0.kind == "failed" || $0.kind == "timeout" }) else { continue }
             let host = DashboardRequest.host(of: connection.target)
@@ -57,10 +57,9 @@ enum ActivityFacts {
         var rate: [String: Double] = [:]
         var proxied: Set<String> = [], direct: Set<String> = []
         for flow in flows {
-            let outbound = flow.outbound.uppercased()
-            if outbound.hasPrefix("REJECT") { continue }
+            if Outbound.isReject(flow.outbound) { continue }
             rate[flow.app, default: 0] += max(0, flow.rate)
-            if outbound == "DIRECT" { direct.insert(flow.app) } else { proxied.insert(flow.app) }
+            if Outbound.isDirect(flow.outbound) { direct.insert(flow.app) } else { proxied.insert(flow.app) }
         }
         return rate.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(limit).map { app, rate in

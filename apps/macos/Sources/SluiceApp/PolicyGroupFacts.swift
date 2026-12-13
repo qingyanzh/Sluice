@@ -74,7 +74,7 @@ struct PolicyGroupFacts: Equatable {
     /// A member as a choice: its name, DIRECT with its meaning (the status menu's wording).
     static func optionLabel(_ name: String) -> String {
         // DIRECT in the words the policy page's 当前 uses (“DIRECT · Direct” read twice in English).
-        name == "DIRECT" ? L("直连") : subscriptionShortLabel(name)
+        Outbound.title(name)
     }
 
     /// A member as an item of a picker that has no badge column: its label and its reading
@@ -96,6 +96,9 @@ struct PolicyGroupContext {
     var lookup: PolicyLatencyLookup
     var definitions: [String: StructuredConfig.Group] = [:]
     var subscriptions: [SubscriptionStatus] = []
+    /// Why a failed subscription failed, in a few words (`Core.subscriptionFailureReason`), asked
+    /// only for a group that lost its nodes to it.
+    var subscriptionFailure: (String) -> String? = { _ in nil }
     var organization: PolicyOrganization?
     var testingGroups: Set<String> = []
     var testingNodes: Set<String> = []
@@ -136,7 +139,7 @@ struct PolicyGroupContext {
         let names = group.options.map(\.name)
         let current = Self.current(group, lookup: lookup)
         let plainNode = !spreads && group.type != "relay" && !group.selected.isEmpty && current == subscriptionShortLabel(group.selected)
-        let problem = Self.problem(group, definition: definitions[group.group], subscriptions: subscriptions)
+        let problem = Self.problem(group, definition: definitions[group.group], subscriptions: subscriptions, failure: subscriptionFailure)
         let isEmpty = problem != nil && group.noteText == nil
         let members = NodeVerdicts(names.filter(PolicyRows.isMeasurable).map { lookup.latency($0) })
         var exceptions: [PolicyGroupFacts.Exception] = []
@@ -161,23 +164,26 @@ struct PolicyGroupContext {
         if group.type == "load-balance" { return L("按连接分配") }
         if group.type == "relay" { return group.options.map { subscriptionShortLabel($0.name) }.joined(separator: " → ") }
         if group.selected.isEmpty { return DisplayFormat.none }
-        if lookup.leaf(group.group) == "REJECT" { return L("拒绝连接") }
+        if lookup.leaf(group.group).map(Outbound.isReject) == true { return L("拒绝连接") }
         if lookup.onlyDirect(group.group) { return L("仅直连") }
-        return group.selected == "DIRECT" ? L("直连") : subscriptionShortLabel(group.selected)
+        return Outbound.title(group.selected)
     }
 
     /// What is wrong with the group, for its row (a few words) and its inspector (the reason): the
     /// core's own note, or a group that was to take nodes from sources or by a filter and was left
     /// with none (the core then gives it REJECT alone and says nothing; it read as a normal group
     /// of one). `definition`: the profile's own line for the group.
-    static func problem(_ group: PolicyGroup, definition: StructuredConfig.Group?, subscriptions: [SubscriptionStatus]) -> PolicyGroupFacts.Problem? {
+    /// `failure`: a failed subscription's reason as every page words it (`Core.subscriptionFailureReason`).
+    static func problem(_ group: PolicyGroup, definition: StructuredConfig.Group?, subscriptions: [SubscriptionStatus],
+                        failure: (String) -> String? = { _ in nil }) -> PolicyGroupFacts.Problem? {
         if let note = group.noteText { return .init(title: L("缺少可用地区"), detail: note, verdict: .attention) }
-        guard group.options.count == 1, group.options[0].name == "REJECT", let definition, !definition.members.contains("REJECT"),
+        guard group.options.count == 1, Outbound.isReject(group.options[0].name), let definition, !definition.members.contains(where: Outbound.isReject),
               !definition.sources.isEmpty || !definition.nodeFilter.isEmpty else { return nil }
         let failed = definition.sources.compactMap { source in subscriptions.first { $0.group == source } }
             .filter { $0.lastError != nil || $0.nodeCount == 0 }
         if let failing = failed.first(where: { $0.lastError != nil }) {
-            return .init(title: L("订阅更新失败"), detail: String(format: L("订阅“%@”更新失败，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group)), verdict: .problem)
+            let reason = failure(failing.group) ?? failing.lastError.map(NoticeCatalog.shortReason) ?? ""
+            return .init(title: L("订阅更新失败"), detail: String(format: L("订阅“%@”更新失败：%@，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group), reason), verdict: .problem)
         }
         if let empty = failed.first {
             return .init(title: L("无可用节点"), detail: String(format: L("订阅“%@”中无节点，本组请求将被拒绝"), subscriptionShortLabel(empty.group)), verdict: .problem)
@@ -190,6 +196,7 @@ extension Core {
     /// The context every place builds its groups' facts from; pass one for a whole table or menu.
     func groupContext(organization: PolicyOrganization? = nil) -> PolicyGroupContext {
         PolicyGroupContext(lookup: latencyLookup, definitions: groupDefinitions, subscriptions: subscriptions,
+                           subscriptionFailure: { [weak self] in self?.subscriptionFailureReason($0) },
                            organization: organization, testingGroups: testingGroups, testingNodes: testingNodes,
                            pendingOptions: groupPendingOptions)
     }

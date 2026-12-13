@@ -510,6 +510,10 @@ struct GuardStatus: Decodable, Equatable {
         /// `exit-family`: "ipv4", "ipv6" or "any".
         var exitFamily = "any"
         var id: String { name }
+        /// Every request the guard refused since the core started: exits checked and wrong
+        /// (`blocked`) and requests held back because the exit could not be verified (`held`).
+        /// To the user both were refused; every page counts this one figure (6.9 同源).
+        var refusals: UInt64 { ByteCount.adding(blocked, held) }
         enum CodingKeys: String, CodingKey { case name, policy, expect, blocked, held, nodes, recent, exitFamily = "exit_family" }
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -618,8 +622,15 @@ struct GuardStatus: Decodable, Equatable {
         }
     }
 
-    var totalBlocked: UInt64 { guards.reduce(0) { ByteCount.adding($0, $1.blocked) } }
+    /// All guards' refusals (`Guard.refusals`) and, of them, the ones held for an unverified exit.
+    var totalRefusals: UInt64 { guards.reduce(0) { ByteCount.adding($0, $1.refusals) } }
     var totalHeld: UInt64 { guards.reduce(0) { ByteCount.adding($0, $1.held) } }
+
+    /// Where the detail is shown, the part of the refusals held for an unverified exit
+    /// (“其中 3 次因出口未验证而暂停”); nil when none was.
+    static func heldDetail(_ held: UInt64) -> String? {
+        held > 0 ? String(format: L("其中 %@ 次因出口未验证而暂停"), DisplayFormat.count(Int(clamping: held))) : nil
+    }
 
     func status(of name: String) -> Guard? { guards.first { $0.name == name } }
 }
@@ -640,9 +651,75 @@ extension GuardStatus.Node {
     }
     var isProblem: Bool { EgressGuardState.problemStates.contains(state ?? "") }
 
+    /// The node's verdict, for every page that shows a guarded exit (`GuardNodeVerdict`).
+    var verdict: GuardNodeVerdict {
+        let kind: GuardNodeVerdict.Kind = checking ? .checking
+            : isProblem ? .mismatch
+            : state == "verified" ? (allowed ? .passed : .recheck)
+            : state == "failed" ? .failed
+            : .unchecked
+        return GuardNodeVerdict(kind: kind, word: stateText)
+    }
+
     /// A node whose server has both an IPv4 and an IPv6 address and left over the one not
     /// allowed: what to say, and the two ways out (`DualStackExit`). Nil for any other state.
     var dualStackExit: DualStackExit? { dualStack ? DualStackExit(ips: ips) : nil }
+}
+
+/// One guarded node's check, read once (`docs/design-system.md` 6.9 同源): the guard page's node
+/// rows, the activity page's exit card, its help and the exit inspector all read it, so a node
+/// whose check expired (“待重新验证”) is never “出口不符” on one page and neutral on another.
+struct GuardNodeVerdict: Equatable {
+    enum Kind: Equatable {
+        case unchecked, checking
+        /// Checked and allowed: guarded requests go out.
+        case passed
+        /// Checked once but due again (`verified` and not allowed): not a wrong exit.
+        case recheck
+        /// Checked and wrong (`mismatch`, `unstable`, `leak`): guarded requests are refused.
+        case mismatch
+        /// The check itself failed: no address was read, so nothing says the exit is wrong.
+        case failed
+    }
+    let kind: Kind
+    /// The guard page's words for the state (`GuardStatus.Node.stateText`).
+    let word: String
+
+    /// The judgement and so the colour (6.4): a wrong exit is a problem, a check that could not
+    /// run needs attention, the rest are not exceptions.
+    var verdict: Verdict {
+        switch kind {
+        case .mismatch: .problem
+        case .failed: .attention
+        case .passed: .ok
+        case .unchecked, .checking, .recheck: .neutral
+        }
+    }
+    var isMismatch: Bool { kind == .mismatch }
+    /// The word's colour where it is written out: only an exception is coloured (6.4).
+    var ink: Color { verdict == .problem || verdict == .attention ? verdict.color : DS.ink2 }
+
+    /// The activity page's short tag words (7.4: 守护 · 已核实 / 出口不符 / 检测失败 / 检测中).
+    var short: String {
+        switch kind {
+        case .passed: L("已核实")
+        case .mismatch: L("出口不符")
+        case .failed: L("检测失败")
+        case .recheck: L("待重新验证")
+        case .unchecked, .checking: L("检测中")
+        }
+    }
+
+    /// What it means for the guarded requests, for help text and the inspector.
+    var consequence: String {
+        switch kind {
+        case .passed: L("出口已通过出口守护核实")
+        case .mismatch: L("出口不在允许范围内：经此出口的守护请求将被拦截")
+        case .failed: L("出口守护未能检测此出口，守护的请求暂不放行")
+        case .recheck: L("出口检测已过期，待重新验证")
+        case .unchecked, .checking: L("出口守护正在检测此出口")
+        }
+    }
 }
 
 /// The words and fixes for a dual-stack node (`GuardStatus.Node.dualStackExit`).

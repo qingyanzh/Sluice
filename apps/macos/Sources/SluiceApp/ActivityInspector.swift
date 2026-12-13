@@ -220,6 +220,10 @@ struct PublicExitSection: View {
     let v4: PublicIPInfo?
     let v6: PublicIPInfo?
     var fallback: [String] = []
+    /// Where `fallback` came from (“出口守护的检测”) and when it was checked, said in the 来源 and
+    /// 检测于 rows for the family it stands in for.
+    var fallbackSource: String? = nil
+    var fallbackAt: Date? = nil
     /// Why nothing was looked up ("节点不可达，未检测"): said under each address instead of an error.
     var unchecked: String?
     let v4Error: String?
@@ -235,13 +239,18 @@ struct PublicExitSection: View {
         Section {
             address("IPv4", v4Address, error: v4Error)
             address("IPv6", v6Address, error: v6Error)
+            // Two checks can read an exit (12-12 同源 audit): which one each family's address is.
+            let told = Self.provenance(looked: (v4 != nil, v6 != nil),
+                                       fell: (v4 == nil && v4Address != nil, v6 == nil && v6Address != nil),
+                                       fallbackSource: fallbackSource, at: at, fallbackAt: fallbackAt)
+            if let source = told.source { LabeledContent(L("来源"), value: source) }
             if let info {
                 let place = [info.flag, info.location].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
                 if !place.isEmpty { LabeledContent(L("位置"), value: place) }
                 if let isp = info.isp, !isp.isEmpty { LabeledContent(L("运营商"), value: isp) }
             }
             LabeledContent(L("检测于")) {
-                Text(verbatim: loading ? L("正在检测") : at.map { DisplayFormat.moment($0) } ?? DisplayFormat.none).monospacedDigit()
+                Text(verbatim: loading ? L("正在检测") : told.checked ?? DisplayFormat.none).monospacedDigit()
             }
         } header: {
             HStack {
@@ -250,6 +259,22 @@ struct PublicExitSection: View {
                 Button(L("重新检测"), action: refresh).controlSize(.small).disabled(loading)
             }
         }
+    }
+
+    /// Where the addresses came from and when they were checked, decided per family: this
+    /// section's own exit check (“出口检测”, 7.4) or the check that stands in for it (`fallback`,
+    /// its own time). One source reads once; two read “IPv4 出口检测 · IPv6 出口守护的检测”.
+    static func provenance(looked: (v4: Bool, v6: Bool), fell: (v4: Bool, v6: Bool), fallbackSource: String?,
+                           at: Date?, fallbackAt: Date?) -> (source: String?, checked: String?) {
+        func family(_ looked: Bool, _ fell: Bool) -> (source: String, at: Date?)? {
+            looked ? (L("出口检测"), at) : fell ? fallbackSource.map { ($0, fallbackAt) } : nil
+        }
+        let told = [("IPv4", family(looked.v4, fell.v4)), ("IPv6", family(looked.v6, fell.v6))]
+            .compactMap { name, read in read.map { (name: name, source: $0.source, at: $0.at) } }
+        guard let first = told.first else { return (nil, at.map { DisplayFormat.moment($0) }) }
+        if told.allSatisfy({ $0.source == first.source }) { return (first.source, first.at.map { DisplayFormat.moment($0) }) }
+        return (told.map { "\($0.name) \($0.source)" }.joined(separator: " · "),
+                told.map { "\($0.name) \($0.at.map { DisplayFormat.moment($0) } ?? DisplayFormat.none)" }.joined(separator: " · "))
     }
 
     @ViewBuilder private func address(_ name: String, _ ip: String?, error: String?) -> some View {
@@ -366,9 +391,15 @@ struct ExitInspector: View {
     /// when selected. The guard's checked addresses stand in until then.
     @ViewBuilder private var exitAddresses: some View {
         let lookupPolicy = exit.id == ExitFlowModel.directID ? "DIRECT" : exit.node
-        let fallback = guarded?.nodes.first { $0.node == exit.node }?.ips ?? exit.ip.map { [$0] } ?? []
+        // The guard's checked addresses stand in until the lookup answers (the card shows those).
+        let guardNode = guarded?.nodes.first { $0.node == exit.node }
+        let checked = guardNode?.ips
+        let fallback = checked ?? exit.ip.map { [$0] } ?? []
+        let fallbackSource = checked?.isEmpty == false ? L("出口守护的检测") : nil
+        let fallbackAt = checked?.isEmpty == false ? guardNode?.checkedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil
         if exit.isDefault {
             PublicExitSection(title: L("出口"), v4: core.publicIPAddresses[.ipv4], v6: core.publicIPAddresses[.ipv6], fallback: fallback,
+                              fallbackSource: fallbackSource, fallbackAt: fallbackAt,
                               unchecked: exit.problem != nil ? L("节点不可达，未检测") : nil,
                               v4Error: core.ipInfoErrors[.ipv4], v6Error: core.ipInfoErrors[.ipv6],
                               at: core.ipInfoLoadedAt[.ipv4], loading: core.loadingIPInfo) {
@@ -376,7 +407,7 @@ struct ExitInspector: View {
             }
         } else {
             let entry = lookups.entries[lookupPolicy]
-            PublicExitSection(title: L("出口"), v4: entry?.v4, v6: entry?.v6, fallback: fallback,
+            PublicExitSection(title: L("出口"), v4: entry?.v4, v6: entry?.v6, fallback: fallback, fallbackSource: fallbackSource, fallbackAt: fallbackAt,
                               unchecked: exit.problem != nil ? L("节点不可达，未检测") : nil, v4Error: entry?.v4Error, v6Error: entry?.v6Error,
                               at: entry?.at, loading: entry?.loading ?? false) {
                 Task { await lookups.load(lookupPolicy, core: core, force: true) }
@@ -388,7 +419,7 @@ struct ExitInspector: View {
     @ViewBuilder private func guardSection(_ guarded: GuardStatus.Guard) -> some View {
         let checked = guarded.nodes.first { $0.node == exit.node }
         let entry = core.guardSettings.entries.first { $0.name == guarded.name }
-        let verified: Bool? = if case .guarded(_, let v) = exit.kind { v } else { nil }
+        let verdict: GuardNodeVerdict? = if case .guarded(_, let v) = exit.kind { v } else { nil }
         Section(L("出口守护")) {
             LabeledContent(L("状态")) {
                 if exit.checkFailed {
@@ -396,8 +427,10 @@ struct ExitInspector: View {
                     Text(verbatim: exit.checkError.map { String(format: L("检测失败：%@"), CoreErrorSummary.text($0)) } ?? L("检测失败"))
                         .foregroundStyle(Verdict.attention.color).help(exit.checkError ?? "")
                 } else {
-                    Text(verified == true ? L("已核实，出口在允许范围内") : verified == false ? L("出口不符，守护的请求被拦截") : L("正在检测"))
-                        .foregroundStyle(verified == false ? Verdict.problem.color : DS.ink2)
+                    // The header tag's word for the state and its colour (`GuardNodeVerdict`).
+                    Text(verbatim: verdict?.short ?? L("检测中"))
+                        .foregroundStyle(verdict?.ink ?? DS.ink2)
+                        .appHelp(verdict?.consequence ?? "")
                 }
             }
             LabeledContent(L("允许的出口")) {
@@ -411,7 +444,8 @@ struct ExitInspector: View {
                 LabeledContent(L("检测于"), value: DisplayFormat.moment(Date(timeIntervalSince1970: Double(at) / 1000)))
             }
             // Refused and held since the core started: the card's figure, the same count.
-            LabeledContent(L("本次拦截")) { Text(String(format: L("%lld 次"), Int(clamping: guarded.blocked &+ guarded.held))).monospacedDigit() }
+            LabeledContent(L("本次拦截")) { Text(String(format: L("%lld 次"), Int(clamping: guarded.refusals))).monospacedDigit() }
+                .appHelp(GuardStatus.heldDetail(guarded.held) ?? "")
             ForEach(guarded.recent.prefix(3)) { block in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: block.host).font(DS.code).lineLimit(1).truncationMode(.middle)
@@ -475,7 +509,7 @@ struct ExitInspector: View {
             }
             if let first = hits.first {
                 LabeledContent(L("命中的规则")) {
-                    let title = RuleReading(rule: first.matchKey, position: nil).title
+                    let title = RuleReading(rule: first.matchKey, position: nil, guardTitles: RuleReading.guardTitles(core)).title
                     Text(verbatim: hits.count > 1 ? String(format: L("%@ 等 %lld 条"), title, hits.count) : title)
                         .lineLimit(1).truncationMode(.middle)
                 }
@@ -606,7 +640,7 @@ struct AppInspector: View {
         // Its exits from the tracker (every exit it used lately, folded on the page or not, short
         // connections included, at the rates the diagram draws); the open connections only for
         // what they alone know (rules, targets, path).
-        let mine = connections.filter { ($0.process ?? ExitFlowModel.unknownApp) == id && $0.outbound != "REJECT" }
+        let mine = connections.filter { ($0.process ?? ExitFlowModel.unknownApp) == id && !Outbound.isReject($0.outbound) }
         let tracked = Self.trackedShares(id, in: model)
         let shares = tracked.isEmpty ? ActivityInspectorContent.byExit(mine) : tracked
         header(mine, shares)

@@ -15,7 +15,7 @@ enum ProxyChainChanges {
     }
     static func validate(_ group: StructuredConfig.Group) throws {
         guard group.isRelay, (2...16).contains(group.members.count), group.sources.isEmpty,
-              !group.members.contains(where: { $0.isEmpty || ["DIRECT", "REJECT"].contains($0) }),
+              !group.members.contains(where: { $0.isEmpty || Outbound.isBuiltIn($0) }),
               Set(group.members).count == group.members.count else { throw APIError(message: "需选择 2–16 个不同的代理节点") }
     }
     static func uniqueName(in text: String) -> String {
@@ -227,7 +227,7 @@ struct ProxyChainEditor: View {
         let kinds: [String: String]
         do { kinds = try ProxyChainChanges.localNodeKinds(in: snapshot) }
         catch { self.error = error.localizedDescription; return }
-        var result = document.policies.filter { !groupNames.contains($0) && !["DIRECT", "REJECT"].contains($0) }
+        var result = document.policies.filter { !groupNames.contains($0) && !Outbound.isBuiltIn($0) }
             .map { ChainNodeChoice(id: $0, title: $0, source: L("本地节点"), protocolName: kinds[$0] ?? "") }
         do {
             let catalog = try await core.subscriptionCatalog(in: snapshot)

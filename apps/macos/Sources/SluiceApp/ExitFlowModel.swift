@@ -15,14 +15,24 @@ struct ExitFlowModel: Equatable {
         var policy: String
         /// The node the guard's policy group uses now: its exit is drawn even with no traffic.
         var currentNode: String?
-        /// Checked exit addresses by node, and whether each node's exit passed the check.
+        /// Checked exit addresses by node, and each node's check (`GuardStatus.Node.verdict`).
         var exitIPs: [String: [String]] = [:]
-        var verified: [String: Bool] = [:]
+        var verdicts: [String: GuardNodeVerdict] = [:]
         /// Nodes whose exit check itself failed (no address read): not the same as a wrong exit.
         var failed: [String: String?] = [:]
         var recent: [Block] = []
         /// Requests refused or held since the core started (`blocked` + `held`): only grows.
         var total: UInt64 = 0
+
+        /// The guard an exit is drawn for: the one whose group uses it now, else one that has
+        /// checked it, else one that refused through it or lists it. The core lists every node of
+        /// a guard's group (`src/guard.rs` status), so a guard that never checked the node must
+        /// not lend it its “检测中” over another guard's verdict.
+        static func owner(of exit: String, in guards: [Guard]) -> Guard? {
+            guards.first { $0.currentNode == exit }
+                ?? guards.first { g in g.verdicts[exit].map { ![.unchecked, .checking].contains($0.kind) } ?? false }
+                ?? guards.first { $0.recent.contains { $0.node == exit } || $0.verdicts[exit] != nil }
+        }
     }
 
     enum Mode: String, CaseIterable, Equatable {
@@ -49,7 +59,8 @@ struct ExitFlowModel: Equatable {
     }
 
     enum ExitKind: Equatable {
-        case guarded(name: String, verified: Bool?)
+        /// `verdict`: the node's check as the guard page reads it; nil when the guard has not reported the node.
+        case guarded(name: String, verdict: GuardNodeVerdict?)
         case `default`
         case direct
         case policy(String)
@@ -73,8 +84,9 @@ struct ExitFlowModel: Equatable {
         var isDefault = false
         /// The node's own name, as the policy page writes it (not the core's reference).
         var name = ""
-        /// The guard's check of this exit failed: no address was read (not a wrong exit).
-        var checkFailed = false
+        /// The guard's check of this exit failed: no address was read (not a wrong exit). Read from
+        /// the node's verdict, as the tag is, so a check running again is not also “检测失败”.
+        var checkFailed: Bool { if case .guarded(_, let verdict?) = kind { verdict.kind == .failed } else { false } }
         var checkError: String?
         /// Why the exit does not forward, when the core's exit layer says so ("连接超时").
         var problem: String?
@@ -343,7 +355,7 @@ struct ExitFlowTracker {
         //    connection's totals grew by, and each closed one's last bytes (once).
         var moved: [String: [String: (down: Double, up: Double, guarded: Bool)]] = [:]
         func add(_ c: Connection, down: UInt64, up: UInt64) {
-            guard c.outbound != "REJECT" else { return }
+            guard !Outbound.isReject(c.outbound) else { return }
             let app = Self.key(c.app)
             let guarded = guardFor(policy: c.policy, chain: c.chain) != nil
             var entry = moved[app, default: [:]][c.outbound] ?? (0, 0, false)
@@ -566,18 +578,14 @@ struct ExitFlowTracker {
     // MARK: The model
 
     private func model(_ input: Input, now: Date, limit: Int, refusals: [String: [String: Int]]) -> ExitFlowModel {
-        func guardOf(_ exit: String) -> ExitFlowModel.Guard? {
-            input.guards.first { $0.currentNode == exit } ?? input.guards.first { $0.recent.contains { $0.node == exit } || $0.verified[exit] != nil }
-        }
+        func guardOf(_ exit: String) -> ExitFlowModel.Guard? { ExitFlowModel.Guard.owner(of: exit, in: input.guards) }
         let guardedExits = Set(appStates.values.flatMap { $0.exits.filter { $0.value.guarded }.map(\.key) } + refusals.values.flatMap(\.keys))
             .union(input.guards.compactMap(\.currentNode))
         func exit(_ id: String) -> ExitFlowModel.Exit {
             var e: ExitFlowModel.Exit
             if guardedExits.contains(id), let g = guardOf(id) {
-                let failed = g.failed.keys.contains(id)
-                e = .init(id: id, node: id, group: g.policy, kind: .guarded(name: g.name, verified: failed ? nil : g.verified[id]),
+                e = .init(id: id, node: id, group: g.policy, kind: .guarded(name: g.name, verdict: g.verdicts[id]),
                           ip: g.exitIPs[id]?.first ?? (id == input.defaultNode ? input.defaultIP : nil), isDefault: id == input.defaultNode)
-                e.checkFailed = failed
                 e.checkError = g.failed[id] ?? nil
                 if id == g.currentNode || g.currentNode == nil { e.blockedTotal = g.total }
             } else if id == Self.direct {

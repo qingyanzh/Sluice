@@ -157,6 +157,9 @@ struct NodeTableSection: Identifiable {
     var subscription: String?
     var status: SubscriptionStatus?
     let rows: [NodeRow]
+    /// Why its last update failed, in a few words (`Core.subscriptionFailureReason`); the cell
+    /// takes no core of its own (6.9 崩溃).
+    var failure: String? = nil
 }
 
 /// The one sheet the nodes page shows.
@@ -247,7 +250,7 @@ struct NodesView: View {
 
     // MARK: toolbar
 
-    private var subscriptionNames: [String] { NodeLibrary.contents(of: core.nodeLibrary.read()).subscriptions.map(\.name) }
+    private var subscriptionNames: [String] { NodeLibrary.contents(of: core.nodeLibrary.read()).subscriptions.filter { !$0.isTemplate }.map(\.name) }
 
     private var sourceName: String {
         switch NodeSource(key: sourceKey) {
@@ -834,20 +837,30 @@ struct NodesView: View {
         .padding(.horizontal, finderStyle ? DS.gutter : 12).frame(height: DashboardRequestsView.edgeHeight)
     }
 
+    /// Every subscription a section is made for, also one with no node: the library's in its
+    /// order, then the profile's own the core reports. Templates are rules, not subscriptions.
+    static func subscriptionOrder(library: [String], statuses: [SubscriptionStatus]) -> [String] {
+        library + statuses.filter { !$0.isTemplate }.map(\.group).filter { !library.contains($0) }
+    }
+
     /// The sections: every subscription (those with no nodes too, so a failed one shows), then
     /// nodes added by hand, chains and a profile's own; one source alone has no header unless it
     /// is a subscription, whose header carries its plan.
     private func tableSections(_ rows: [NodeRow], source: NodeSource, filtered: Bool) -> [NodeTableSection] {
         func status(_ name: String) -> SubscriptionStatus? { core.subscriptions.first { $0.group == name } }
+        func section(_ name: String, rows: [NodeRow]) -> NodeTableSection {
+            NodeTableSection(id: "sub:" + name, title: name, subscription: name, status: status(name), rows: rows,
+                             failure: core.subscriptionFailureReason(name))
+        }
         switch source {
         case .manual, .chains:
             return rows.isEmpty ? [] : [NodeTableSection(id: source.key, title: "", rows: rows)]
         case .subscription(let name):
-            return [NodeTableSection(id: "sub:" + name, title: name, subscription: name, status: status(name), rows: rows)]
+            return [section(name, rows: rows)]
         case .all, .subscriptions:
             // Every subscription, also one with no node (a failed or filtered-out one must show):
             // the node library's and the profile's own, as the core reports them.
-            var order = filtered ? [] : subscriptionNames + core.subscriptions.map(\.group).filter { !subscriptionNames.contains($0) }
+            var order = filtered ? [] : Self.subscriptionOrder(library: subscriptionNames, statuses: core.subscriptions)
             var bySource: [String: [NodeRow]] = [:]
             for row in rows where !row.record.canDelete {
                 let source = row.record.source ?? ""
@@ -857,7 +870,7 @@ struct NodesView: View {
             let local = rows.filter { $0.record.canDelete && !$0.record.isChain && $0.record.inLibrary }
             let chains = rows.filter { $0.record.isChain && $0.record.inLibrary }
             let own = rows.filter { $0.record.canDelete && !$0.record.inLibrary }
-            return order.map { NodeTableSection(id: "sub:" + $0, title: $0, subscription: $0, status: status($0), rows: bySource[$0] ?? []) }
+            return order.map { section($0, rows: bySource[$0] ?? []) }
                 + (local.isEmpty ? [] : [NodeTableSection(id: "manual", title: L("手动添加"), rows: local)])
                 + (chains.isEmpty ? [] : [NodeTableSection(id: "chains", title: L("链路"), rows: chains)])
                 + (own.isEmpty ? [] : [NodeTableSection(id: "own", title: L("仅此配置"), rows: own)])
@@ -1103,7 +1116,7 @@ struct NodeSourceCell: View {
     let section: NodeTableSection
 
     var body: some View {
-        let health = SubscriptionHealth(section.status, nodes: section.status == nil ? nil : section.rows.count)
+        let health = SubscriptionHealth(section.status)
         let flagged = section.subscription != nil && (health.verdict == .attention || health.verdict == .problem)
         let details = Self.details(section)
         HStack(spacing: DS.inline) {
@@ -1120,7 +1133,7 @@ struct NodeSourceCell: View {
         }
         // A source's row is `DS.tableGroupRowHeight`, a step above its nodes'.
         .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
-        .appHelp([subscriptionNodeLabel(section.title), flagged ? (section.status?.lastError ?? health.word) : nil, details]
+        .appHelp([subscriptionNodeLabel(section.title), flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil, details]
             .compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
@@ -1135,9 +1148,10 @@ struct NodeSourceCell: View {
         }
     }
 
-    /// "28 个节点 · 已用 223 GB / 378 GB · 剩余 40% · 12月28日到期".
+    /// "28 个节点 · 已用 223 GB / 378 GB · 剩余 40% · 12月28日到期". A subscription's count is the
+    /// core's (`SubscriptionStatus.nodeCount`), the same on its card, the activity page and the menu.
     static func details(_ section: NodeTableSection) -> String {
-        var parts = [L("\(DisplayFormat.count(section.rows.count)) 个节点")]
+        var parts = [L("\(DisplayFormat.count(section.status?.nodeCount ?? section.rows.count)) 个节点")]
         if let status = section.status {
             if let used = status.used, let total = status.total, total > 0 {
                 parts.append(L("已用 \(DisplayFormat.bytes(unsigned: used)) / \(DisplayFormat.bytes(unsigned: total))"))
@@ -1151,7 +1165,7 @@ struct NodeSourceCell: View {
     static func planParts(_ status: SubscriptionStatus?) -> [String] {
         guard let status else { return [] }
         var parts: [String] = []
-        if let used = status.usedFraction { parts.append(L("剩余 \(DisplayFormat.percent(1 - used, rounding: .down))")) }
+        if status.usedFraction != nil { parts.append(L("剩余 \(status.remainingPercent)")) }
         if let date = status.expiryDate { parts.append(L("\(DisplayFormat.date(date))到期")) }
         return parts
     }
@@ -1397,7 +1411,7 @@ struct SubscriptionInspector: View {
 
     var body: some View {
         let status = section.status
-        let health = SubscriptionHealth(status, nodes: status == nil ? nil : section.rows.count)
+        let health = SubscriptionHealth(status)
         let verdicts = NodeVerdicts(section.rows.map(\.latency))
         Form {
             Section {
@@ -1412,10 +1426,11 @@ struct SubscriptionInspector: View {
                 // The verdict only when it asks for attention (6.4: a list stresses exceptions): a
                 // failed update says why and what is still in use, as the conclusion does.
                 if health.verdict == .attention || health.verdict == .problem {
-                    let failure = status?.lastError.map { core.problem(forSubscription: section.subscription ?? "")?.title ?? core.catalogFailureText($0) }
+                    let failure = core.subscriptionFailure(section.subscription ?? "")?.title
+                    let count = status?.nodeCount ?? section.rows.count
                     Label {
                         Text(verbatim: failure.map { reason in
-                            [reason, status?.lastFetchDate.flatMap { section.rows.isEmpty ? nil : L("仍在用 \(DisplayFormat.date($0)) 获取的 \(DisplayFormat.count(section.rows.count)) 个节点") }]
+                            [reason, status?.lastFetchDate.flatMap { count == 0 ? nil : L("仍在用 \(DisplayFormat.date($0)) 获取的 \(DisplayFormat.count(count)) 个节点") }]
                                 .compactMap { $0 }.joined(separator: L("，"))
                         } ?? health.word)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1432,7 +1447,7 @@ struct SubscriptionInspector: View {
                             Text(verbatim: DisplayFormat.bytes(unsigned: used)).font(DS.display).monospacedDigit().foregroundStyle(DS.ink)
                             Text(verbatim: L("共 \(DisplayFormat.bytes(unsigned: total))")).font(DS.body).foregroundStyle(DS.ink2)
                             Spacer()
-                            Text(verbatim: L("剩余 \(DisplayFormat.percent(1 - fraction, rounding: .down))")).font(DS.body).monospacedDigit()
+                            Text(verbatim: L("剩余 \(status.remainingPercent)")).font(DS.body).monospacedDigit()
                                 .foregroundStyle((1 - fraction) * 100 < DS.quotaLow ? Verdict.problem.color : DS.ink2)
                         }
                         QuotaBar(remaining: (1 - fraction) * 100, fillsUsed: true)
@@ -1441,7 +1456,7 @@ struct SubscriptionInspector: View {
                 }
             }
             Section("节点") {
-                LabeledContent("总数", value: L("\(DisplayFormat.count(section.rows.count)) 个"))
+                LabeledContent("总数", value: L("\(DisplayFormat.count(status?.nodeCount ?? section.rows.count)) 个"))
                 // Whether they answer, the status line's terms; only a timeout is marked (6.4).
                 if verdicts.available > 0 { NodeCountRow(title: "可用", count: verdicts.available, verdict: nil) }
                 if verdicts.failed > 0 { NodeCountRow(title: "失败", count: verdicts.failed, verdict: .problem) }

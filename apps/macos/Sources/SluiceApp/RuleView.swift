@@ -61,26 +61,30 @@ struct RuleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
-    static func same(_ reported: String, _ key: String) -> Bool {
+    private static func same(_ reported: String, _ key: String) -> Bool {
         let tidy = { (s: String) in s.replacingOccurrences(of: " ", with: "").uppercased() }
         return tidy(reported) == tidy(key) || (tidy(reported).hasPrefix("FINAL") && tidy(key) == "FINAL")
     }
 
     /// Whether a request's reported rule is the rule `key` (`RuleRow.matchKey`): the same text, or
-    /// the same text followed by what the core adds after it (a rule set's “|download via”, an IP
-    /// rule's “,no-resolve”).
+    /// the same text followed by what the core adds after a rule set (“|download via” or a GeoIP
+    /// database's “|country”, `src/rule.rs` `Display for Matcher`; options such as `no-resolve`
+    /// are never written). The one matcher: the requests table, the rules page and the request
+    /// inspector's position all read it.
     static func decided(reported: String, key: String) -> Bool {
         if same(reported, key) { return true }
         let tidy = { (s: String) in s.replacingOccurrences(of: " ", with: "").uppercased() }
         let (r, k) = (tidy(reported), tidy(key))
         guard r.count > k.count, r.hasPrefix(k) else { return false }
-        return [",", "|"].contains(r[r.index(r.startIndex, offsetBy: k.count)])
+        return r[r.index(r.startIndex, offsetBy: k.count)] == "|"
     }
 
     /// The rules the search leaves.
     private var shownRules: [RuleRow] {
         filter.isEmpty ? rules : rules.filter {
             $0.value.localizedCaseInsensitiveContains(filter) || $0.policy.localizedCaseInsensitiveContains(filter)
+                // The 出站策略 column reads 直连 / 拒绝 (`OutboundTag`): those words find the rules too.
+                || Outbound.title($0.policy).localizedCaseInsensitiveContains(filter)
                 || $0.type.localizedCaseInsensitiveContains(filter) || ($0.source?.localizedCaseInsensitiveContains(filter) ?? false)
         }
     }

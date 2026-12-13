@@ -231,8 +231,8 @@ struct RuleSetsView: View {
         var line = searching && shown != all.count
             ? String(format: L("显示 %@ / %@ 个规则集"), DisplayFormat.count(shown), DisplayFormat.count(all.count))
             : String(format: L("%@ 个规则集"), DisplayFormat.count(all.count))
-        let failed = all.filter { $0.failure != nil }.count
-        if failed > 0 { line += " · " + String(format: L("%@ 个更新未完成"), DisplayFormat.count(failed)) }
+        // Counted by the rows' own words (`FetchHealth`): a set never downloaded is not “更新未完成”.
+        if let failed = FetchHealth.counts(all.map(\.health)) { line += " · " + failed }
         return line
     }
 
@@ -314,13 +314,13 @@ struct RuleSetsView: View {
             }
             .width(min: 48, ideal: Self.ideal("hits"), max: 100).alignment(.trailing).customizationID("hits")
             TableColumn("更新") { row in
-                if let failure = row.failure {
+                if let word = row.health.word {
                     // The old content still in use is attention; none at all is a problem (6.4).
                     HStack(spacing: 4) {
-                        Circle().fill((row.hasContent ? Verdict.attention : Verdict.problem).color).frame(width: 7, height: 7)
-                        Text(row.hasContent ? L("更新未完成") : L("尚无可用内容")).cellForeground(DS.ink).lineLimit(1)
+                        Circle().fill(row.health.verdict.color).frame(width: 7, height: 7)
+                        Text(word).cellForeground(DS.ink).lineLimit(1)
                     }
-                    .appHelp(NoticeCatalog.shortReason(failure))
+                    .appHelp(row.health.reason ?? "")
                 } else {
                     Text(row.updated ?? DisplayFormat.none).cellForeground(DS.ink2, soft: true).lineLimit(1)
                 }
@@ -425,6 +425,8 @@ struct RuleSetRowModel: Identifiable, Hashable {
     var shown = true
     /// A copy was loaded once, so a failed update still leaves content in use.
     var hasContent = true
+    /// The last update as every page words it (`FetchHealth`).
+    var health: FetchHealth { FetchHealth(failure: failure, hasContent: hasContent) }
 }
 
 enum RuleSetLabel {
@@ -516,15 +518,13 @@ struct RuleSetsInspectorPane: View {
                     }
                 }
                 .padding(.vertical, 4)
-                if let failure = row.failure {
+                if let failure = row.failure, let word = row.health.word {
                     // The catalogue's short reason (8.1); the core's raw text (an HTML error page
                     // at times) only on hover.
-                    let reason = NoticeCatalog.shortReason(failure)
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(row.hasContent ? L("更新未完成") : L("尚无可用内容"),
-                              systemImage: row.hasContent ? "exclamationmark.triangle.fill" : "xmark.octagon.fill")
-                            .font(DS.bodyStrong).foregroundStyle((row.hasContent ? Verdict.attention : Verdict.problem).color)
-                        Text(verbatim: [row.hasContent ? L("仍在使用上次的内容") : nil, reason].compactMap { $0 }.joined(separator: L("。")))
+                        Label(word, systemImage: row.health.symbol)
+                            .font(DS.bodyStrong).foregroundStyle(row.health.verdict.color)
+                        Text(verbatim: [row.health.kind == .incomplete ? L("仍在使用上次的内容") : nil, row.health.reason].compactMap { $0 }.joined(separator: L("。")))
                             .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                             .appHelp(failure)
                         Button(L("全部更新"), action: model.update).disabled(model.updating || core.state != .running)
