@@ -358,6 +358,8 @@ struct RequestInspector: View {
             // Refused by a guard: its reason (the core notes it on the request), not just the fact.
             let refusal = row.notes.first { $0.kind == "guard" && $0.node == nil }
             var step = RouteStep(label: L("出站"), value: Outbound.title(Outbound.reject), detail: refusal?.text ?? L("未建立连接"), icon: "nosign")
+            // The core's own words in full on hover; the line itself is classified and two lines at most.
+            step.help = refusal?.detail
             if refusal != nil { step.verdict = .problem }
             steps.append(step)
         }

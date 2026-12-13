@@ -253,7 +253,7 @@ struct GuardServiceDetail: View {
     /// The node the service's traffic takes now, when following the rules (its group's choice).
     private var currentNode: String? {
         guard !entry.route else { return nil }
-        return core.groupFacts(named: entry.policy)?.selected
+        return core.guardCurrentNode(policy: entry.policy)
     }
 
     /// Problems first, then the node in use, then the rest in the core's order.
@@ -286,7 +286,7 @@ struct GuardServiceDetail: View {
     private func exitRow(_ range: String, nodes: [GuardStatus.Node]) -> some View {
         let matching = nodes.filter { node in node.allowed && node.ips.contains { EgressGuardSettings.range(range, contains: $0) } }
         return LabeledContent {
-            Text(matching.isEmpty ? L(core.state != .running ? "内核运行后检测" : state.statusError != nil ? "状态读取失败" : state.checking || nodes.contains(where: \.checking) ? "正在检测" : "暂无已验证节点")
+            Text(matching.isEmpty ? L(core.state != .running ? "内核运行后检测" : state.statusError != nil ? "状态读取失败" : state.checking || nodes.contains(where: \.checking) ? "检测中" : "暂无已验证节点")
                  : matching.map { subscriptionShortLabel($0.node) }.joined(separator: "、"))
                 .font(DS.footnote).foregroundStyle(matching.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1).truncationMode(.tail)
                 .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
@@ -316,13 +316,14 @@ struct GuardServiceDetail: View {
 
     /// The service's state in words, its colour on the dot only (6.4).
     @MainActor static func badge(_ status: GuardStatus.Guard?, core: Core, state: EgressGuardState) -> some View {
-        let (text, verdict) = EgressGuardPresentation.badge(status, running: core.state == .running, checking: state.checking, error: state.statusError, network: core.networkVerdict)
+        let guarded = core.guardState(status, guards: state)
         return HStack(spacing: 4) {
-            if verdict == .attention || verdict == .problem {
-                Circle().fill(verdict.color).frame(width: 7, height: 7)
+            if guarded.verdict == .attention || guarded.verdict == .problem {
+                Circle().fill(guarded.verdict.color).frame(width: 7, height: 7)
             }
-            Text(L(text)).foregroundStyle(DS.ink2).lineLimit(1)
+            Text(verbatim: guarded.word).foregroundStyle(DS.ink2).lineLimit(1)
         }
-        .appHelp(status?.nodes.compactMap { node in node.error.map { "\(subscriptionShortLabel(node.node)) · \($0)" } }.joined(separator: "\n") ?? "")
+        .appHelp(([guarded.consequence] + (status?.nodes.compactMap { node in node.error.map { "\(subscriptionShortLabel(node.node)) · \($0)" } } ?? []))
+            .compactMap { $0 }.joined(separator: "\n"))
     }
 }

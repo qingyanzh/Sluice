@@ -217,6 +217,19 @@ struct AppEvent: Identifiable {
         items.removeAll(where: matches)
     }
 
+    /// The list's order (VM round 13: an error sat fourth, under newer records): warnings and
+    /// errors that still hold first, the most severe first and then the newest; then everything
+    /// else, newest first.
+    static func ordered(_ items: [AppEvent]) -> [AppEvent] {
+        func rank(_ level: AppEventLevel) -> Int {
+            switch level { case .critical: 0; case .error: 1; case .warning: 2; default: 3 }
+        }
+        return items.sorted { a, b in
+            let (ra, rb) = (rank(a.level), rank(b.level))
+            return ra != rb ? ra < rb : a.date > b.date
+        }
+    }
+
     func markRead(_ id: UUID) {
         guard let i = items.firstIndex(where: { $0.id == id }), items[i].unread else { return }
         items[i].unread = false
@@ -243,8 +256,9 @@ struct AppEventsView: View {
                 // A working control reads as one: quiet ink, not hint grey (design-system.md 6.2).
                 Button("全部清除") { events.clear() }
                     .font(DS.bodyStrong).inlineLink(faint: true).disabled(events.items.isEmpty)
-                    // Opening the list focuses nothing: no ring on the first control.
-                    .focusEffectDisabled()
+                    // Opening the list focuses nothing: the popover gave its first focusable
+                    // control the focus and its ring (`focusEffectDisabled` alone kept the focus).
+                    .focusable(false)
             }
             ForEach(standing) { item in
                 VStack(alignment: .leading, spacing: 8) {
@@ -272,7 +286,7 @@ struct AppEventsView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        ForEach(events.items.filter { !NoticeStrip.covered($0, by: standing) }) { event in
+                        ForEach(AppEvents.ordered(events.items.filter { !NoticeStrip.covered($0, by: standing) })) { event in
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 4) {
                                     Circle().fill(event.level.color).frame(width: 6, height: 6)
@@ -299,25 +313,33 @@ struct AppEventsView: View {
                                         .actionHelp("关闭", detail: event.key.hasPrefix("core.") && event.resolvedAt == nil ? "问题解决前不再显示" : "")
                                     }
                                 }.font(DS.footnote)
-                                Text(event.title).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
+                                Text(verbatim: Localization.sentence(event.title)).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if let hint = event.hint {
                                     Text(hint).font(DS.body).foregroundStyle(DS.ink2)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if let detail = event.detail {
-                                    DisclosureGroup(isExpanded: Binding(
-                                        get: { expanded.contains(event.id) },
-                                        set: { if $0 { expanded.insert(event.id) } else { expanded.remove(event.id) } })) {
+                                    // One button, the arrow and the word: a DisclosureGroup's label
+                                    // swallowed the tap on the word (VM round 13).
+                                    let open = expanded.contains(event.id)
+                                    Button { expanded.formSymmetricDifference([event.id]) } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold)
+                                                .rotationEffect(.degrees(open ? 90 : 0))
+                                            Text("详情")
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain).font(DS.body).foregroundStyle(DS.ink2).focusable(false)
+                                    .accessibilityValue(open ? L("已展开") : L("已收起"))
+                                    if open {
                                         // Prose, not code: details are sentences ("变化：新增 1 个节点").
                                         Text(detail).font(DS.body).foregroundStyle(DS.ink2)
                                             .textSelection(.enabled)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .fixedSize(horizontal: false, vertical: true)
-                                    } label: {
-                                        Text("详情").contentShape(Rectangle())
-                                            .onTapGesture { expanded.formSymmetricDifference([event.id]) }
-                                    }.font(DS.body).tint(DS.ink3)
+                                    }
                                 }
                                 if let action = events.action(of: event) {
                                     Button(action.title, action: action.perform).glassButton()
@@ -328,6 +350,8 @@ struct AppEventsView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }.frame(height: min(contentHeight, 340))
+                // Overflow shows: a scroller is always drawn when the list is taller than the popover.
+                .scrollIndicators(contentHeight > 340 ? .visible : .automatic)
                 .nestedScroll()
             }
             Button("查看日志", action: showLogs).font(DS.body).inlineLink(faint: true)

@@ -22,19 +22,23 @@ import SwiftUI
     static func overall(_ settings: EgressGuardSettings, core: Core, state: EgressGuardState,
                         network: NetworkVerdictPresentation) -> Overall {
         let waiting = network.networkDown ? network.waitingTitle : nil
-        let guards = state.status?.guards ?? []
         let blocked = state.status?.totalRefusals ?? 0
-        let problem = guards.contains { g in !g.nodes.contains(where: \.allowed) && g.nodes.contains { $0.isProblem || ($0.state == "failed" && waiting == nil) } }
-        let checking = guards.contains { $0.nodes.contains(where: \.checking) } || state.checking
+        // The page's word sums each guard's own (`Core.guardState`, what its row says): a wrong
+        // exit anywhere is 出口异常, a check that could not run is that guard's word.
+        let guards = settings.entries.map { core.guardState(state.status?.status(of: $0.name), entry: $0, guards: state, network: network) }
+        let problem = guards.contains { $0.verdict == .problem }
+        let unverified = guards.first { $0.verdict == .attention && !$0.waiting }
+        let checking = guards.contains(where: \.checking) && !guards.contains { $0.verdict == .ok }
         let (title, verdict, icon): (String, Verdict, String) =
             settings.entries.isEmpty ? ("未设置守护", .neutral, "lock.shield")
             : core.state != .running ? ("未运行", .neutral, "lock.shield")
             : state.statusError != nil ? ("状态读取失败", .attention, "exclamationmark.shield")
             : problem ? ("出口异常", .problem, "exclamationmark.shield.fill")
             : waiting != nil ? (waiting ?? "", .attention, "wifi.exclamationmark")
-            : checking && !guards.contains(where: { $0.nodes.contains(where: \.allowed) }) ? ("正在检测出口", .neutral, "arrow.clockwise")
+            : unverified.map { ($0.word, .attention, "exclamationmark.shield") }
+            ?? (checking ? ("正在检测出口", .neutral, "arrow.clockwise")
             : core.guardCoverageGap != nil ? ("部分生效", .attention, "lock.shield")
-            : ("守护中", .ok, "lock.shield.fill")
+            : ("守护中", .ok, "lock.shield.fill"))
         let killSwitch = state.killSwitchOn ? "断网保护已开启"
             : !settings.strict || !settings.killSwitch ? "断网保护已关闭"
             : core.summary.networkExtension && core.summary.enhancedMode ? "断网保护由系统隧道提供"
@@ -55,28 +59,68 @@ import SwiftUI
         String(format: L("%@，未验证的连接继续暂停"), waiting)
     }
 
-    /// `network` is the owner's verdict; only layers 1–3 hold unverified connections.
-    static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date(), network: NetworkVerdictPresentation = .allFine) -> (String, Verdict) {
-        let waiting = network.networkDown ? network.waitingTitle : nil
-        let networkUnavailable = waiting != nil
+    /// A guard's state in one word, the one owner every page reads (6.9 同源: the guard page's
+    /// header and service table, the desktop card, the activity exit card's tag and its
+    /// inspector; VM round 13 saw 外网不可达, 正在检测, 正在拦截 and 请求已拦截 for one guard while
+    /// the activity page said 检测失败). It is the state of the exit check, never an event: how
+    /// many requests were refused is the count beside it (`GuardStatus.Guard.refusals`).
+    /// The word is the node's (`GuardNodeVerdict.short`) for the node the guard's group uses now
+    /// (`current`), or the best any node reached when there is none; only layers 1–3 of the
+    /// owner's network verdict hold unverified connections, and a wrong exit says so through it.
+    struct State: Equatable {
+        let word: String
+        let verdict: Verdict
+        /// What it means for the guarded requests, for help text.
+        var consequence: String? = nil
+        /// The network holds the guard (layers 1–3), or its check is still running.
+        var waiting = false
+        var checking = false
+    }
+
+    static func state(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil,
+                      network: NetworkVerdictPresentation = .allFine, current: String? = nil) -> State {
+        guard running else { return State(word: L("未运行"), verdict: .neutral) }
+        if error != nil { return State(word: L("状态读取失败"), verdict: .attention) }
         let nodes = status?.nodes ?? []
-        let nowMs = now.timeIntervalSince1970 * 1000
-        let latest = status?.recent.first(where: { !networkUnavailable || !$0.heldForConnectivity })
-        // A request refused only because the first exit check was still running (just after a
-        // launch, or a new network) is not a block once the exit is verified: it is not
-        // "正在拦截". The refusal stays in the recent list, where it happened.
-        let waitedForCheck = latest?.waitedForCheck == true && nodes.contains(where: \.allowed)
-        let refusing: Bool = !waitedForCheck && (latest.map { (0..<60_000).contains(nowMs - Double($0.timeMs)) } ?? false)
-        let (title, verdict): (String, Verdict) = !running ? ("未运行", .neutral)
-            : error != nil ? ("状态读取失败", .attention)
-            : networkUnavailable && !nodes.contains(where: \.isProblem)
-                && !refusing ? (waiting ?? "", .attention)
-            : checking || nodes.contains(where: \.checking) ? ("正在检测", .neutral)
-            : refusing ? ("正在拦截", .attention)
-            : nodes.contains(where: \.allowed) ? ("出口已验证", .ok)
-            : nodes.contains(where: { $0.isProblem || $0.state == "failed" }) ? ("请求已拦截", .problem)
-            : status != nil && nodes.isEmpty ? ("暂无可检测节点", .attention)
-            : ("等待检测", .neutral)
-        return (title, verdict)
+        if status != nil, nodes.isEmpty { return State(word: L("暂无可检测节点"), verdict: .attention) }
+        let node = current.flatMap { name in nodes.first { $0.node == name } }?.verdict ?? best(nodes.map(\.verdict))
+        if network.networkDown, let waiting = network.waitingTitle, node?.isMismatch != true {
+            return State(word: waiting, verdict: .attention, consequence: L("未验证的连接继续暂停"), waiting: true)
+        }
+        if checking, node?.kind != .passed { return State(word: L("检测中"), verdict: .neutral, checking: true) }
+        guard let node else { return State(word: L("检测中"), verdict: .neutral, checking: true) }
+        return State(word: node.short, verdict: node.verdict, consequence: node.consequence,
+                     checking: [.checking, .unchecked].contains(node.kind))
+    }
+
+    /// The guard's state across its nodes when none is in use: passed by any, else the worst.
+    private static func best(_ verdicts: [GuardNodeVerdict]) -> GuardNodeVerdict? {
+        let order: [GuardNodeVerdict.Kind] = [.passed, .mismatch, .checking, .failed, .recheck, .unchecked]
+        return order.lazy.compactMap { kind in verdicts.first { $0.kind == kind } }.first
+    }
+
+    /// `state` as (word, verdict), for the places that only colour a dot.
+    static func badge(_ status: GuardStatus.Guard?, running: Bool, checking: Bool = false, error: String? = nil, now: Date = Date(),
+                      network: NetworkVerdictPresentation = .allFine, current: String? = nil) -> (String, Verdict) {
+        let state = state(status, running: running, checking: checking, error: error, network: network, current: current)
+        return (state.word, state.verdict)
+    }
+}
+
+extension Core {
+    /// The node a guard's group uses now, through nested groups (the activity card's exit and the
+    /// guard page's “当前”); nil for a guard with its own nodes or a group not resolved yet.
+    func guardCurrentNode(policy: String) -> String? {
+        guard !policy.isEmpty, let leaf = latencyLookup.leaf(policy), leaf != policy else { return nil }
+        return leaf
+    }
+
+    /// A guard's state as every page says it (`EgressGuardPresentation.state`), with the core's
+    /// running state, the guard page's read, the network verdict and the node in use filled in.
+    func guardState(_ status: GuardStatus.Guard?, entry: EgressGuardSettings.Entry? = nil, guards: EgressGuardState,
+                    network: NetworkVerdictPresentation? = nil) -> EgressGuardPresentation.State {
+        let policy = entry.map { $0.route ? "" : $0.policy } ?? status?.policy ?? ""
+        return EgressGuardPresentation.state(status, running: state == .running, checking: guards.checking, error: guards.statusError,
+                                             network: network ?? networkVerdict, current: guardCurrentNode(policy: policy))
     }
 }

@@ -379,18 +379,16 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         if real.isEmpty {
             subscriptions.addItem(info("暂无订阅"))
         }
+        // The card's and the nodes page's owners (VM round 13: the menu wrote its own words): the
+        // summary line, then the health word in its colour with the failure's cause, which does
+        // not repeat the name the heading already gives.
         for status in real {
-            let used = status.used.map { DisplayFormat.bytes(unsigned: $0) }
-            let total = status.total.flatMap { $0 > 0 ? DisplayFormat.bytes(unsigned: $0) : nil }
-            let traffic = used.map { u in total.map { "\(u) / \($0)" } ?? "已用 \(u)" } ?? "流量未提供"
-            let expiry = status.expiryDate.map { "到期 " + DisplayFormat.date($0) }
-            subscriptions.addItem(.sectionHeader(title: status.group))
-            subscriptions.addItem(readableInfo([traffic, expiry, "\(DisplayFormat.count(status.nodeCount)) 个节点"].compactMap { $0 }.joined(separator: " · ")))
-            // The failure's words (`Core.subscriptionFailure`) in the health's colour: old nodes
-            // still in use are attention, not a problem (`SubscriptionHealth`).
-            if let notice = core.subscriptionFailure(status.group) {
-                subscriptions.addItem(readableInfo([notice.title, notice.reason].compactMap { $0 }.joined(separator: L("，")),
-                                                   color: NSColor(SubscriptionHealth(status).verdict.color)))
+            let health = SubscriptionHealth(status)
+            subscriptions.addItem(.sectionHeader(title: subscriptionShortLabel(status.group)))
+            subscriptions.addItem(readableInfo(SubscriptionHealth.summary(status)))
+            if health.verdict == .attention || health.verdict == .problem {
+                let line = core.subscriptionFailureReason(status.group).map { String(format: L("%@：%@"), health.word, $0) } ?? health.word
+                subscriptions.addItem(readableInfo(line, color: NSColor(health.verdict.color)))
             }
         }
         for notice in core.subscriptionNotices.prefix(3) {

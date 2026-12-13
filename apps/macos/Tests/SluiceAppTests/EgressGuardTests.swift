@@ -128,7 +128,7 @@ final class EgressGuardTests: XCTestCase {
         let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
         let entry = try XCTUnwrap(status.guards.first)
         XCTAssertTrue(entry.nodes[0].checking)
-        XCTAssertEqual(EgressGuardPresentation.badge(entry, running: true).0, "正在检测")
+        XCTAssertEqual(EgressGuardPresentation.badge(entry, running: true).0, "检测中")
         XCTAssertEqual(EgressGuardPresentation.badge(entry, running: true, error: "无法读取").0, "状态读取失败")
         XCTAssertEqual(EgressGuardPresentation.badge(entry, running: false).0, "未运行")
         let empty = try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(#"{"name":"empty","policy":"","expect":[],"blocked":0,"nodes":[]}"#.utf8))
@@ -142,9 +142,10 @@ final class EgressGuardTests: XCTestCase {
             let json = #"{"name":"chatgpt","policy":"","expect":["203.0.113.7/32"],"blocked":1,"nodes":[{"node":"Node","state":"verified","allowed":true,"dual_stack":false,"checking":false,"ips":["203.0.113.7"],"checked_ms":1,"error":null}],"recent":[{"time_ms":\#(ms),"target":"chatgpt.com:443","node":"Node","ips":[],"reason":"\#(reason)"}]}"#
             return try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(json.utf8))
         }
-        XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "the exit of Node is not checked yet"), running: true, now: now).0, "出口已验证",
+        XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "the exit of Node is not checked yet"), running: true, now: now).0, "已核实",
                        "waiting for the first check after a launch is not a block once the exit is verified")
-        XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "exit 198.51.100.4 of Node is outside 203.0.113.7/32"), running: true, now: now).0, "正在拦截")
+        // The word is the check's state, never an event (VM round 13): refusals are the count.
+        XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "exit 198.51.100.4 of Node is outside 203.0.113.7/32"), running: true, now: now).0, "已核实")
     }
 
     @MainActor func testDisablingProtectionConfirmsSystemRulesAreGoneAndReportsFailure() async throws {
@@ -225,7 +226,8 @@ final class EgressGuardTests: XCTestCase {
                        "出口守护拦截：HK 01 的出口 198.51.100.4 不在允许范围 203.0.113.0/28 内")
         XCTAssertEqual(ConnectionNote.guardText("JP rotates its exit (203.0.113.1, 203.0.113.2)"), "出口守护拦截：JP 的出口不固定（203.0.113.1, 203.0.113.2）")
         XCTAssertEqual(ConnectionNote.guardText("JP exits from this machine's own address"), "出口守护拦截：JP 的出口为本机公网 IP")
-        XCTAssertEqual(ConnectionNote.guardText("could not check the exit of JP: probe timed out"), "出口守护拦截：无法检测 JP 的出口：probe timed out")
+        XCTAssertEqual(ConnectionNote.guardText("could not check the exit of JP: probe timed out"), "出口守护拦截：无法检测 JP 的出口：连接超时")
+        XCTAssertEqual(ConnectionNote.guardText("could not check the exit of JP: received corrupt message of type InvalidContentType"), "出口守护拦截：无法检测 JP 的出口：TLS 握手失败")
         XCTAssertEqual(ConnectionNote.guardText("guarded UDP is blocked; the app falls back to TCP"), "出口守护已拦截 UDP，应用将改用 TCP")
         let verified = ConnectionNote(kind: "guard", node: "Good", ms: nil, detail: "exit 203.0.113.7 verified")
         let blocked = ConnectionNote(kind: "guard", node: nil, ms: nil, detail: "the exit of Good is not checked yet")
@@ -244,7 +246,7 @@ final class EgressGuardTests: XCTestCase {
         let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
         let g = try XCTUnwrap(status.status(of: "chatgpt"))
         XCTAssertEqual(g.blocked, 3)
-        XCTAssertEqual(g.nodes.map(\.stateText), ["出口已验证", "出口不在允许范围内", "未检测"])
+        XCTAssertEqual(g.nodes.map(\.stateText), ["已核实", "出口不符", "检测中"])
         XCTAssertEqual(g.nodes.map(\.isProblem), [false, true, false])
         XCTAssertEqual(status.real, ["192.0.2.50"])
     }

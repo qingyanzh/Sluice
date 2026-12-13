@@ -57,8 +57,34 @@ struct AppNotice: Equatable {
     var key: String { "\(code.rawValue)|\(subject ?? "")" }
     /// The detail block: the fields, then the raw error.
     var detail: String? {
-        let lines = fields.map { "\($0.label)：\($0.value)" } + (raw.map { [L("原始错误") + "：" + $0] } ?? [])
+        let lines = fields.map { "\($0.label)：\($0.value)" } + (raw.map { [L("原始错误") + "：" + Self.collapsed($0)] } ?? [])
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    /// The core's error chain with each address written once: every layer of a download names
+    /// the same (redacted) URL again, so the masked host read three times in a row (VM round 13).
+    /// A later mention of an address already given reads “…”; a line that only repeats one is
+    /// dropped.
+    static func collapsed(_ raw: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"[a-zA-Z][a-zA-Z0-9+.-]*://[^\s)\"']*[^\s)\"':,;.]|\bhost-[0-9a-f]{8}\.[a-z]+\b"#) else { return raw }
+        var seen: Set<String> = []
+        var kept: [String] = []
+        for line in raw.components(separatedBy: "\n") {
+            var out = "", cursor = line.startIndex
+            for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                guard let range = Range(match.range, in: line) else { continue }
+                let token = String(line[range])
+                out += line[cursor..<range.lowerBound]
+                out += seen.contains(token) ? "…" : token
+                seen.insert(token)
+                // A URL gives its host too: a later bare mention of the host is the same address.
+                if let host = URL(string: token)?.host { seen.insert(host) }
+                cursor = range.upperBound
+            }
+            out += line[cursor...]
+            if !kept.contains(out) { kept.append(out) }
+        }
+        return kept.joined(separator: "\n")
     }
 }
 

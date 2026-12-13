@@ -1121,12 +1121,18 @@ struct NodeSourceCell: View {
         let details = Self.details(section)
         HStack(spacing: DS.inline) {
             NodeSourceIcon(section: section)
+            // The name keeps its room first (VM round 13 cut “Beta” beside its health word); the
+            // word gives way to its symbol alone, whose help still says it.
             Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.groupTitle).cellForeground(DS.ink)
-                .lineLimit(1).layoutPriority(2)
+                .lineLimit(1).layoutPriority(3)
             if flagged {
-                Label(health.word, systemImage: health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                    .font(DS.body.weight(.medium)).foregroundStyle(health.verdict.color).lineLimit(1)
-                    .fixedSize().layoutPriority(1)
+                let symbol = health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill"
+                ViewThatFits(in: .horizontal) {
+                    Label(health.word, systemImage: symbol).fixedSize()
+                    Image(systemName: symbol)
+                }
+                .font(DS.body.weight(.medium)).foregroundStyle(health.verdict.color).lineLimit(1)
+                .layoutPriority(2)
             }
             Text(verbatim: details).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
                 .lineLimit(1).truncationMode(.tail)
@@ -1148,26 +1154,9 @@ struct NodeSourceCell: View {
         }
     }
 
-    /// "28 个节点 · 已用 223 GB / 378 GB · 剩余 40% · 12月28日到期". A subscription's count is the
-    /// core's (`SubscriptionStatus.nodeCount`), the same on its card, the activity page and the menu.
+    /// The line after the name (`SubscriptionHealth.summary`, the status menu's too).
     static func details(_ section: NodeTableSection) -> String {
-        var parts = [L("\(DisplayFormat.count(section.status?.nodeCount ?? section.rows.count)) 个节点")]
-        if let status = section.status {
-            if let used = status.used, let total = status.total, total > 0 {
-                parts.append(L("已用 \(DisplayFormat.bytes(unsigned: used)) / \(DisplayFormat.bytes(unsigned: total))"))
-            }
-            parts += planParts(status)
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    /// "剩余 38%", "12月27日到期" (DisplayFormat: what is left rounds down).
-    static func planParts(_ status: SubscriptionStatus?) -> [String] {
-        guard let status else { return [] }
-        var parts: [String] = []
-        if status.usedFraction != nil { parts.append(L("剩余 \(status.remainingPercent)")) }
-        if let date = status.expiryDate { parts.append(L("\(DisplayFormat.date(date))到期")) }
-        return parts
+        SubscriptionHealth.summary(section.status, nodes: section.rows.count)
     }
 }
 

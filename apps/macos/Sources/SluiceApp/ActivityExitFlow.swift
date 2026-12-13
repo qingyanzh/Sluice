@@ -646,11 +646,13 @@ struct ExitFlowCard: View {
     /// The card's tag, also the inspector header's: the guard's verdict, or 默认.
     static func tag(_ exit: ExitFlowModel.Exit) -> (String, Color)? {
         switch exit.kind {
-        // The node's check in the words the inspector uses (`GuardNodeVerdict.short`): only an
-        // exception takes its verdict colour; 已核实 is neutral like the role tags (6.4, 7.4).
-        case .guarded(_, let verdict):
-            (String(format: L("守护 · %@"), verdict?.short ?? L("检测中")),
-             verdict.map { $0.verdict == .problem || $0.verdict == .attention ? $0.verdict.color : DS.ink3 } ?? DS.ink3)
+        // The guard's state in the words every page uses (`Exit.guardWord`): only an exception
+        // takes its verdict colour; 已核实 is neutral like the role tags (6.4, 7.4).
+        case .guarded:
+            exit.guardWord.map { state in
+                (String(format: L("守护 · %@"), state.word),
+                 state.verdict == .problem || state.verdict == .attention ? state.verdict.color : DS.ink3)
+            }
         case .default: (L("默认"), DS.ink3)
         case .direct: exit.isDefault ? (L("默认"), DS.ink3) : nil
         case .policy, .folded: nil
@@ -681,9 +683,7 @@ struct ExitFlowCard: View {
         if case .folded = exit.kind {
             lines.append(exit.foldedIDs.prefix(8).map { subscriptionShortLabel($0) }.joined(separator: L("、")))
         }
-        if case .guarded(_, let verdict) = exit.kind {
-            lines.append(verdict?.consequence ?? L("出口守护正在检测此出口"))
-        }
+        if let consequence = exit.guardWord?.consequence { lines.append(consequence) }
         if exit.blockedTotal > 0 { lines.append(String(format: L("本次拦截 %lld 次，原因与记录见检查器"), Int(clamping: exit.blockedTotal))) }
         lines.append(L("点按在检查器中查看详情"))
         return lines.joined(separator: "\n")
@@ -726,8 +726,8 @@ struct ExitFlowCard: View {
     static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] {
         var out: [(String, Verdict)] = []
         if let problem = exit.problem { out.append((problem, .problem)) }
-        if case .guarded(_, let verdict?) = exit.kind, verdict.verdict == .problem || verdict.verdict == .attention {
-            out.append((verdict.short, verdict.verdict))
+        if let state = exit.guardWord, state.verdict == .problem || state.verdict == .attention {
+            out.append((state.word, state.verdict))
         }
         if let refusals = refusals(exit) { out.append((refusals, .problem)) }
         return out
@@ -841,7 +841,8 @@ extension ExitFlowTracker.Input {
                   verdicts: Dictionary(g.nodes.map { ($0.node, $0.verdict) }, uniquingKeysWith: { a, _ in a }),
                   failed: Dictionary(g.nodes.filter { $0.verdict.kind == .failed }.map { ($0.node, $0.error) }, uniquingKeysWith: { a, _ in a }),
                   recent: g.recent.map { .init(app: $0.process, node: $0.node, time: $0.date, reason: $0.reason) },
-                  total: g.refusals)
+                  total: g.refusals,
+                  state: core.guardState(g, guards: EgressGuardState.shared))
         }
         // The core's exit layer, when it failed: on which node and why, in a few words.
         let verdict = core.networkVerdict

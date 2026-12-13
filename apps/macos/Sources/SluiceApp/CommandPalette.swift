@@ -189,7 +189,7 @@ struct CommandPalette: View {
             canTakeOver: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
             canTest: core.canTestNodes && !core.isMeasuringLatency,
             busy: core.reloading || core.restarting || core.takeoverBusy || core.updatingSubscriptions,
-            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups.map(core.groupContext().facts),
+            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.realStrategyGroups.map(core.groupContext().facts),
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
             hasSubscriptions: !core.realSubscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,

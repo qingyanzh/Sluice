@@ -227,10 +227,15 @@ struct RuleSetsView: View {
     }
 
     /// “12 个规则集 · 1 个更新未完成”; while searching “显示 3 / 12 个规则集”.
+    /// The current profile's sets are the count; those only other profiles name are counted apart
+    /// (VM round 13: “4 个规则集” for a profile with one).
     static func statusLine(shown: Int, all: [RuleSetRowModel], searching: Bool) -> String {
+        let mine = all.filter { !$0.otherProfiles }
+        let others = all.count - mine.count
         var line = searching && shown != all.count
             ? String(format: L("显示 %@ / %@ 个规则集"), DisplayFormat.count(shown), DisplayFormat.count(all.count))
-            : String(format: L("%@ 个规则集"), DisplayFormat.count(all.count))
+            : String(format: L("%@ 个规则集"), DisplayFormat.count(mine.count))
+        if !searching || shown == all.count, others > 0 { line += " · " + String(format: L("其他配置 %@ 个"), DisplayFormat.count(others)) }
         // Counted by the rows' own words (`FetchHealth`): a set never downloaded is not “更新未完成”.
         if let failed = FetchHealth.counts(all.map(\.health)) { line += " · " + failed }
         return line
@@ -294,9 +299,12 @@ struct RuleSetsView: View {
             TableColumn("规则集") { row in
                 HStack(spacing: 8) {
                     RuleTypeTag(type: row.kind)
-                    Text(RuleSetLabel.file(row.source)).cellForeground(DS.ink).lineLimit(1).truncationMode(.middle)
+                    Text(RuleSetLabel.file(row.source)).cellForeground(row.otherProfiles ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
+                    // A set only other profiles use says whose it is in the column that never
+                    // hides (VM round 13: it read “—” with no label once 配置 gave way).
+                    if row.otherProfiles { RuleTypeTag(type: L("其他配置")) }
                 }
-                .appHelp(row.source)
+                .appHelp(row.otherProfiles ? [row.source, String(format: L("用于配置：%@"), row.profiles)].joined(separator: "\n") : row.source)
             }
             .width(min: 180, ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth))
             .customizationID("name").disabledCustomizationBehavior(.visibility)
@@ -423,6 +431,8 @@ struct RuleSetRowModel: Identifiable, Hashable {
     var profiles: String
     /// Whether the search leaves it.
     var shown = true
+    /// Only other profiles name it: it is not in effect here (no numbers), and the page says so.
+    var otherProfiles: Bool { id.hasPrefix("o|") }
     /// A copy was loaded once, so a failed update still leaves content in use.
     var hasContent = true
     /// The last update as every page words it (`FetchHealth`).

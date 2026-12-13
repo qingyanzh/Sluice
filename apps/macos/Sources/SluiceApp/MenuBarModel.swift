@@ -31,7 +31,7 @@ struct MenuBarState: Equatable {
         otherSystemProxy = core.otherSystemProxy
         isActive = core.isActive
         mode = OutboundMode(rawValue: core.mode) ?? .rule
-        groups = core.strategyGroups
+        groups = core.realStrategyGroups
         globalRoute = core.menuGlobalRoute
         testingGroups = core.testingGroups
         systemProxyOn = core.displayedSystemProxyOn

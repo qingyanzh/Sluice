@@ -28,9 +28,10 @@ import XCTest
         XCTAssertEqual(badge(.captive), "需要网页认证")
         XCTAssertEqual(badge(.internetDown), "外网不可达")
         // Not a network problem: the failed exit check is the guard's own result.
-        XCTAssertEqual(badge(.exitFailed), "正在拦截")
-        XCTAssertEqual(badge(.confirming(nil)), "正在拦截", "a verdict being confirmed is no network conclusion")
-        XCTAssertEqual(badge(.normal), "正在拦截")
+        // The guard's own check failed: its state, the activity tag's word (VM round 13).
+        XCTAssertEqual(badge(.exitFailed), "检测失败")
+        XCTAssertEqual(badge(.confirming(nil)), "检测失败", "a verdict being confirmed is no network conclusion")
+        XCTAssertEqual(badge(.normal), "检测失败")
     }
 
     func testOverallNamesTheVerdictOnlyForLayersOneToThree() throws {
@@ -56,10 +57,11 @@ import XCTest
             XCTAssertEqual(overall(c).tone, DS.warn)
             XCTAssertTrue(overall(c).subline.hasPrefix("未验证的连接继续暂停"), overall(c).subline)
         }
-        // A failed exit layer is not a wait: the guard's failed exits are shown as its problem.
-        XCTAssertEqual(overall(.exitFailed).title, "出口异常")
-        XCTAssertEqual(overall(.exitFailed).tone, DS.fail)
-        XCTAssertEqual(overall(.confirming(.internet)).title, "出口异常", "no network conclusion while confirming")
+        // A failed exit layer is not a wait: the guard's failed check is said in its own word and
+        // colour, the same as its row and the activity tag (attention, not a wrong exit).
+        XCTAssertEqual(overall(.exitFailed).title, "检测失败")
+        XCTAssertEqual(overall(.exitFailed).tone, DS.warn)
+        XCTAssertEqual(overall(.confirming(.internet)).title, "检测失败", "no network conclusion while confirming")
         XCTAssertFalse(overall(.confirming(.internet)).subline.contains("未验证的连接继续暂停"))
     }
 }

@@ -96,6 +96,27 @@ final class MenuColumnLayoutTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(metrics.arrow).maxX, 201 - MenuSystemRowMetrics.trailingPadding(arrow), accuracy: 1, "the arrow in the system's place")
     }
 
+    /// 网络质量's badge ends at the chevron's tip, not at the right edge of the arrow's image box,
+    /// which keeps transparent margins (VM round 13: 2 pt past the tip at 2×).
+    @MainActor func testTheLatencyBadgeEndsAtTheArrowsInk() throws {
+        // A 9 pt box whose ink stops 2 pt short of its right edge, like the system chevron.
+        let image = NSImage(size: NSSize(width: 9, height: 12), flipped: false) { _ in
+            NSColor.black.setFill(); NSRect(x: 3, y: 2, width: 4, height: 8).fill(); return true
+        }
+        let span = try XCTUnwrap(MenuColumnView.inkSpan(of: image))
+        XCTAssertEqual(span.lowerBound * 9, 3, accuracy: 0.3)
+        XCTAssertEqual(span.upperBound * 9, 7, accuracy: 0.3)
+        XCTAssertNil(MenuColumnView.inkSpan(of: NSImage(size: NSSize(width: 9, height: 12), flipped: false) { _ in true }), "no ink, no span")
+
+        // Without the system image the measured inset stands in.
+        let quality = MenuRowItem(title: "网络质量", action: nil, keyEquivalent: "")
+        let row = MenuColumnView(item: quality, name: "网络质量", latency: .latency("162 ms", 162))
+        row.setFrameSize(NSSize(width: 300, height: 24)); row.layout()
+        let badge = try XCTUnwrap(row.badgeRect)
+        XCTAssertEqual(row.arrowInkRect.maxX, row.arrowRect.maxX - MenuColumnView.measuredArrowInset, accuracy: 0.01)
+        XCTAssertEqual(badge.maxX, row.arrowInkRect.maxX, accuracy: 0.01, "the pill ends at the chevron's tip")
+    }
+
     @MainActor func testRatesAreWrittenOneWay() {
         XCTAssertEqual(DisplayFormat.rate(3.1 * 1024 * 1024), "3.1 MB/s")
         XCTAssertEqual(DisplayFormat.rate(86 * 1024), "86 KB/s")

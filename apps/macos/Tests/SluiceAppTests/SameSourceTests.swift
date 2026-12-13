@@ -79,7 +79,8 @@ final class SameSourceTests: XCTestCase {
     func testAGuardedNodeReadsTheSameOnEveryPage() {
         let passed = node("verified", allowed: true).verdict
         XCTAssertEqual(passed.kind, .passed)
-        XCTAssertEqual(passed.word, L("出口已验证"))
+        XCTAssertEqual(passed.word, passed.short, "the guard page and the activity tag say one word")
+        XCTAssertEqual(passed.short, L("已核实"))
         // Checked but due again: “待重新验证”, never “出口不符”.
         let recheck = node("verified").verdict
         XCTAssertEqual(recheck.kind, .recheck)
@@ -161,7 +162,7 @@ final class SameSourceTests: XCTestCase {
         XCTAssertEqual(SubscriptionHealth.daysLeft(late.addingTimeInterval(-3600), now: late, calendar: calendar), 0, "earlier today")
         XCTAssertEqual(SubscriptionHealth.daysLeft(late.addingTimeInterval(86400 + 60), now: late, calendar: calendar), 2)
         XCTAssertEqual(SubscriptionHealth.daysLeft(late.addingTimeInterval(-86400), now: late, calendar: calendar), -1)
-        XCTAssertEqual(SubscriptionHealth.expiryNote(late.addingTimeInterval(120), now: late, calendar: calendar), L("剩余 1 天"))
+        XCTAssertEqual(SubscriptionHealth.expiryNote(late.addingTimeInterval(120), now: late, calendar: calendar), L("1 天后到期"))
         XCTAssertEqual(SubscriptionHealth.expiryNote(late.addingTimeInterval(-3 * 86400), now: late, calendar: calendar), String(format: L("已过期 %@ 天"), "3"))
         XCTAssertEqual(SubscriptionHealth.expiryNote(late.addingTimeInterval(-3600), now: late, calendar: calendar), L("今天到期"))
     }
@@ -245,5 +246,117 @@ final class SameSourceTests: XCTestCase {
         XCTAssertTrue(row.matches(L("直连")))
         XCTAssertTrue(row.matches("GEOIP CN"))
         XCTAssertFalse(row.matches(L("拒绝")))
+    }
+
+    // MARK: VM round 13
+
+    private func guardJSON(_ nodes: String, blocked: Int = 0) throws -> GuardStatus.Guard {
+        try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(#"{"name":"claude","policy":"AI","expect":["203.0.113.7/32"],"blocked":\#(blocked),"nodes":[\#(nodes)]}"#.utf8))
+    }
+    private func down(_ c: NetworkVerdictPresentation.Conclusion) -> NetworkVerdictPresentation {
+        .init(conclusion: c, origin: .core, evidence: [], exitNode: nil, exitReason: nil)
+    }
+
+    /// A guard's word is its exit check, not an event: a failed check with nothing refused read
+    /// “请求已拦截” on the guard page while the activity tag said 检测失败.
+    func testAGuardsStateIsItsCheckNotAnEvent() throws {
+        let failed = try guardJSON(#"{"node":"A","state":"failed","allowed":false,"ips":[],"error":"timed out"}"#)
+        let state = EgressGuardPresentation.state(failed, running: true)
+        XCTAssertEqual(state.word, L("检测失败"))
+        XCTAssertEqual(state.verdict, .attention)
+        XCTAssertEqual(state.consequence, node("failed").verdict.consequence)
+        // The node the group uses now decides, not any node.
+        let two = try guardJSON(#"{"node":"A","state":"failed","allowed":false,"ips":[]},{"node":"B","state":"verified","allowed":true,"ips":[]}"#)
+        XCTAssertEqual(EgressGuardPresentation.state(two, running: true, current: "A").word, L("检测失败"))
+        XCTAssertEqual(EgressGuardPresentation.state(two, running: true, current: "B").word, L("已核实"))
+        XCTAssertEqual(EgressGuardPresentation.state(two, running: true).word, L("已核实"), "no node in use: the best any reached")
+        // Layers 1–3 hold it in the verdict's words; a wrong exit still says so.
+        XCTAssertEqual(EgressGuardPresentation.state(failed, running: true, network: down(.internetDown)).word, L("外网不可达"))
+        let wrong = try guardJSON(#"{"node":"A","state":"mismatch","allowed":false,"ips":[]}"#)
+        XCTAssertEqual(EgressGuardPresentation.state(wrong, running: true, network: down(.internetDown)).word, L("出口不符"))
+        // The activity card reads the same state for the exit the group uses now.
+        var exit = exit(node("verified", allowed: true).verdict)
+        exit.guardState = EgressGuardPresentation.state(failed, running: true)
+        XCTAssertEqual(ExitFlowCard.tag(exit)?.0, String(format: L("守护 · %@"), L("检测失败")))
+        XCTAssertEqual(ExitFlowCard.exceptions(exit).map(\.0), [L("检测失败")])
+    }
+
+    func testTemplateGroupsAndNodesAreNotListedAsTheProfiles() {
+        let templates: Set<String> = ["Sluice 模板"]
+        XCTAssertTrue(Core.isTemplateReference("@Sluice%20模板/group/香港", templates: templates))
+        XCTAssertTrue(Core.isTemplateReference("@Sluice 模板/香港 01", templates: templates))
+        XCTAssertFalse(Core.isTemplateReference("@Beta/香港 01", templates: templates))
+        XCTAssertFalse(Core.isTemplateReference("香港", templates: templates))
+        // A template group the profile routes through stays (smart profiles), with every option;
+        // one nothing reaches is not listed as the profile's.
+        let group = { (name: String, options: [String]) in
+            PolicyGroup(group: name, type: "select", selected: options.first ?? "", options: options.map { GroupOption(name: $0, latencyMs: nil) })
+        }
+        let used = "@Sluice 模板/group/AI", unused = "@Sluice 模板/group/香港"
+        let groups = [group("Proxy", [used, "DIRECT"]), group(used, ["@Sluice 模板/美国 01"]), group(unused, ["@Sluice 模板/香港 01"])]
+        let listed = Core.reachable(groups, templates: templates)
+        XCTAssertEqual(listed.map(\.group), ["Proxy", used])
+        XCTAssertEqual(listed[0].options.map(\.name), [used, "DIRECT"])
+    }
+
+    func testTheMenuAndTheNodesRowWriteASubscriptionOneWay() {
+        let calendar = Calendar.current
+        let tomorrow = calendar.date(byAdding: .hour, value: 1, to: calendar.startOfDay(for: now.addingTimeInterval(86400)))!
+        var beta = SubscriptionStatus(group: "Beta", url: "https://b.test", download: 95, total: 100, lastFetch: 1, nodeCount: 3)
+        beta.expire = UInt64(tomorrow.timeIntervalSince1970)
+        let health = SubscriptionHealth(beta, now: now)
+        XCTAssertEqual(health.kind, .expiring)
+        XCTAssertEqual(health.word, L("1 天后到期"), "how soon, not 即将到期")
+        XCTAssertEqual(SubscriptionHealth.summary(beta, now: now),
+                       [Localization.count("%lld 个节点", 3), String(format: L("已用 %@ / %@"), DisplayFormat.bytes(unsigned: 95), DisplayFormat.bytes(unsigned: 100)),
+                        String(format: L("剩余 %@"), "5%")].joined(separator: " · "), "the expiry is the health word already")
+        let far = Date(timeIntervalSince1970: 1_810_000_000)
+        XCTAssertEqual(SubscriptionHealth.expiryText(far, now: now), String(format: L("%@到期"), DisplayFormat.date(far, now: now)))
+        // The most urgent first: Beta ending tomorrow before a larger plan nearly used up.
+        let huge = SubscriptionStatus(group: "Huge", url: "https://h.test", download: 99, total: 100, lastFetch: 1, nodeCount: 9)
+        let fine = SubscriptionStatus(group: "Fine", url: "https://f.test", lastFetch: 1, nodeCount: 9)
+        XCTAssertEqual(SubscriptionHealth.byUrgency([fine, huge, beta], now: now).map(\.group), ["Beta", "Huge", "Fine"])
+    }
+
+    func testEveryConclusionMentionsClosedProblemsOnce() {
+        var facts = ActivitySummary.Facts(state: .running, takingOver: true)
+        facts.hiddenProblems = 2
+        let note = String(format: L("另有 %lld 个已隐藏的问题"), 2)
+        facts.network = down(.internetDown)
+        XCTAssertTrue(ActivitySummary.make(facts).basis.hasSuffix(note), "the network-waiting conclusion")
+        facts.network = .allFine
+        facts.problems = [(title: "A", error: true), (title: "B", error: false)]
+        XCTAssertTrue(ActivitySummary.make(facts).basis.hasSuffix(note), "the problems conclusion")
+        facts.problems = []
+        let fine = ActivitySummary.make(facts)
+        XCTAssertTrue(fine.basis.hasSuffix(note))
+        XCTAssertEqual(fine.verdict, .attention, "never 运行正常 in green while problems are hidden")
+        XCTAssertEqual(fine.basis.components(separatedBy: note).count, 2, "once")
+    }
+
+    func testTheEventListPutsWhatStillHoldsFirst() {
+        func event(_ level: AppEventLevel, _ minutes: Double, resolved: Bool = false) -> AppEvent {
+            var event = AppEvent(id: UUID(), key: "\(level)\(minutes)", date: now.addingTimeInterval(minutes * 60),
+                                 notice: AppNotice(code: .failed, level: level, title: "\(level)"))
+            if resolved { event.resolvedAt = now }
+            return event
+        }
+        let items = [event(.info, 5), event(.warning, 1), event(.error, 0), event(.error, 3, resolved: true), event(.critical, -10), event(.warning, 4)]
+        XCTAssertEqual(AppEvents.ordered(items).map(\.key), [items[4].key, items[2].key, items[5].key, items[1].key, items[0].key, items[3].key])
+    }
+
+    func testTheRuleSetFooterCountsThisProfile() {
+        let rows = [RuleSetRowModel(id: "c|a", kind: "RULE-SET", source: "a", origin: "", profiles: ""),
+                    RuleSetRowModel(id: "o|RULE-SET|b", kind: "RULE-SET", source: "b", origin: "", profiles: "Work"),
+                    RuleSetRowModel(id: "o|RULE-SET|c", kind: "RULE-SET", source: "c", origin: "", profiles: "Work")]
+        XCTAssertTrue(rows[1].otherProfiles)
+        XCTAssertEqual(RuleSetsView.statusLine(shown: 3, all: rows, searching: false),
+                       String(format: L("%@ 个规则集"), "1") + " · " + String(format: L("其他配置 %@ 个"), "2"))
+    }
+
+    func testAnErrorChainNamesEachAddressOnce() {
+        let raw = "Gamma: download https://host-1a2b3c4d.com/[REDACTED]: connect https://host-1a2b3c4d.com/[REDACTED]: host-1a2b3c4d.com refused"
+        XCTAssertEqual(AppNotice.collapsed(raw), "Gamma: download https://host-1a2b3c4d.com/[REDACTED]: connect …: … refused")
+        XCTAssertEqual(AppNotice.collapsed("a\na\nb"), "a\nb", "a repeated line once")
     }
 }

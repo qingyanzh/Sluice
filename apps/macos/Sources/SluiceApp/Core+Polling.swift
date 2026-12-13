@@ -219,6 +219,36 @@ extension Core {
     /// The subscriptions people see: a Sluice template (`sluice:`) is rules, not a subscription.
     var realSubscriptions: [SubscriptionStatus] { subscriptions.filter { !$0.isTemplate } }
 
+    /// A reference into a template (`@<template>/group/香港`, `@<template>/node`): the template's
+    /// own groups and nodes, never listed as the profile's (VM round 13: ⌘K offered “Sluice 模板 /
+    /// 香港 · 策略组” as a node and the status menu showed two groups named AI).
+    func isTemplateReference(_ name: String) -> Bool {
+        Self.isTemplateReference(name, templates: Set(subscriptions.filter(\.isTemplate).map(\.group)))
+    }
+    static func isTemplateReference(_ name: String, templates: Set<String>) -> Bool {
+        PolicyOrganization.importedSource(of: name).map(templates.contains) ?? false
+    }
+
+    /// The selectable groups people choose from (⌘K, the status menu): `strategyGroups` without a
+    /// template's groups that nothing of the profile's own reaches. A template group the profile
+    /// routes through (an option of its own groups, directly or through another) stays, and so do
+    /// every group's options: hiding them would take real choices away (smart profiles).
+    var realStrategyGroups: [PolicyGroup] {
+        Self.reachable(strategyGroups, templates: Set(subscriptions.filter(\.isTemplate).map(\.group)))
+    }
+    static func reachable(_ groups: [PolicyGroup], templates: Set<String>) -> [PolicyGroup] {
+        guard !templates.isEmpty else { return groups }
+        let byName = Dictionary(groups.map { ($0.group, $0) }, uniquingKeysWith: { a, _ in a })
+        var reached = Set(groups.map(\.group).filter { !isTemplateReference($0, templates: templates) })
+        var queue = Array(reached)
+        while let name = queue.popLast() {
+            for option in byName[name]?.options ?? [] where byName[option.name] != nil && reached.insert(option.name).inserted {
+                queue.append(option.name)
+            }
+        }
+        return groups.filter { reached.contains($0.group) }
+    }
+
     private func followEvents(_ api: APIClient) async {
         var backoff: Double = 1
         let generation = monitoringID
