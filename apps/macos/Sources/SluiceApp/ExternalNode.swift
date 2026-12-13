@@ -122,7 +122,7 @@ extension Core {
         if let originalName {
             var kept = node
             kept.name = originalName
-            guard let updated = ConfigText.replace(originalName, in: "Proxy", with: kept.line, of: text) else { return L("节点已被删除，请刷新后重试") }
+            guard let updated = ConfigText.replace(originalName, in: "Proxy", with: kept.line, of: text) else { return L("节点已被删除，刷新后重试") }
             if let error = await writeLibrary(updated, expected: text) { return error }
             if name != originalName, let error = await renameLibraryItem(.node(originalName), to: name) { return error }
         } else {

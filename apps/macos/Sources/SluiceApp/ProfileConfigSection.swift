@@ -67,7 +67,7 @@ struct ProfileConfigSection: View {
     }
     private func request(_ id: Int?) -> ProfilePageEdit { .init(section: section, line: id, snapshot: text, path: core.configPath) }
     private func save(_ line: String?, request: ProfilePageEdit) async -> String? {
-        guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { return L("配置已切换、更新或正在应用，请关闭后重新编辑") }
+        guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { return L("配置已切换、更新或正在应用，关闭后重新编辑") }
         let updated = ProfilePageConfig(text: request.snapshot).setting(line, at: request.line, in: section)
         let result = await core.saveConfig(updated, expected: request.snapshot)
         if core.configPath == request.path { reloaded() }

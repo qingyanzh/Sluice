@@ -129,7 +129,7 @@ struct EgressGuardView: View {
                     // the change: ask to reopen instead.
                     let current = EgressGuardSettings(core.readConfig()).entries.first { $0.name == entry.name }
                     if let current, current != entry {
-                        error = L("此守护已自动更新，请重新打开后修改")
+                        error = L("此守护已自动更新，重新打开后修改")
                         return
                     }
                     error = await core.updateGuard { s in
@@ -398,6 +398,8 @@ struct EgressGuardView: View {
                     Text(leaks > 0 ? L("\(leaks) 处泄漏") : recentViolations > 0 ? L("已断开 \(recentViolations) 条") : L("未发现泄漏"))
                         .foregroundStyle(DS.ink2)
                 }
+                // The verdict stays on one line; the label's detail wraps instead.
+                .fixedSize()
             }
         } label: {
             Text("全机监测")
@@ -1385,7 +1387,7 @@ struct EgressGuardEditor: View {
         if let probe = r.probe, !probe.hasPrefix("https://") { return L("检测地址须为 HTTPS URL") }
         let portItems = portsText.split(whereSeparator: { $0 == "," || $0 == " " })
         if portItems.contains(where: { Int($0).map { !(1...65535).contains($0) } ?? true }) { return L("端口须为 1–65535 的数字") }
-        if !r.ports.isEmpty, r.apps.isEmpty { return L("端口仅对应用生效，请先添加应用") }
+        if !r.ports.isEmpty, r.apps.isEmpty { return L("端口仅对应用生效，先添加应用") }
         return nil
     }
 

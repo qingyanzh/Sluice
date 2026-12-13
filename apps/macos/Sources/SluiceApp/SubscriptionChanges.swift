@@ -19,14 +19,14 @@ enum SubscriptionChanges {
         try validateName(new)
         guard old != new else { return text }
         guard SubscriptionSource.all(in: text, statuses: []).contains(where: { $0.name == old }) else {
-            throw APIError(message: "订阅已被修改，请刷新后重试")
+            throw APIError(message: "订阅已被修改，刷新后重试")
         }
         guard !ConfigText.names(in: text).contains(new) else { throw APIError(message: "名称「\(new)」已被使用") }
         let section = "Subscription"
         guard let line = ConfigText.lines(of: section, in: text).first(where: { $0.split(separator: "=", maxSplits: 1).first.map { StructuredConfig.trim(String($0)) } == old }),
               let equal = line.firstIndex(of: "="),
               let renamed = ConfigText.replace(old, in: section, with: new + " " + line[equal...], of: text) else {
-            throw APIError(message: "找不到这个订阅，请刷新后重试")
+            throw APIError(message: "找不到此订阅，刷新后重试")
         }
         var document = StructuredConfig(renamed)
         for entry in document.groups {

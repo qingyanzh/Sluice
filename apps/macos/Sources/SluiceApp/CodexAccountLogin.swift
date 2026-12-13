@@ -33,12 +33,12 @@ enum CodexAccountLogin {
                 if !latest.desktopRunning { originalID = latest.currentID; settled = true; break }
                 if attempt < 12 { try await pause() }
             }
-            guard settled else { throw CodexFailure("Codex CLI 或后台进程仍在运行，请先结束任务") }
+            guard settled else { throw CodexFailure("Codex CLI 或后台进程仍在运行，先结束任务") }
             guard !cancelled() else { throw CancellationError() }
             phase(.preparing)
             let signedOut = try await prepare()
             prepared = true
-            guard signedOut.currentID == nil else { throw CodexFailure("未进入桌面登录页，请更新账号扩展后重试") }
+            guard signedOut.currentID == nil else { throw CodexFailure("未进入桌面登录页，更新账号扩展后重试") }
             guard !cancelled() else { throw CancellationError() }
             phase(.opening)
             try await desktop.open()
@@ -61,7 +61,7 @@ enum CodexAccountLogin {
             guard !cancelled() else { throw CancellationError() }
             if let id = updated.currentID {
                 let saved = try await capture(id)
-                guard saved.currentID == id else { throw CodexFailure("登录信息已变化，请刷新后重试") }
+                guard saved.currentID == id else { throw CodexFailure("登录信息已变化，刷新后重试") }
                 return saved
             }
             try await pause()

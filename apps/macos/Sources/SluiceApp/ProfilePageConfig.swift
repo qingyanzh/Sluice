@@ -294,7 +294,7 @@ struct RewriteEntry: Equatable {
             if dataType == "file" && data.isEmpty { return L("文件路径或地址不能为空") }
             return nil
         }
-        return fields.allSatisfy(RewriteTokens.representable) ? nil : L("内容包含无法保存的换行或引号组合，请调整后重试")
+        return fields.allSatisfy(RewriteTokens.representable) ? nil : L("内容包含无法保存的换行或引号组合，调整后重试")
     }
 }
 

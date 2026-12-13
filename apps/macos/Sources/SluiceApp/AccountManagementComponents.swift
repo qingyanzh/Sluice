@@ -158,7 +158,7 @@ struct SavedAccountCard: View {
     var checkedAt: Date? = nil
     var canSwitch = true
     var canRefresh = true
-    var refreshUnavailableHelp = "请先确认账号已登录"
+    var refreshUnavailableHelp = "账号登录后可刷新"
     var resetCards: [SavedResetCard]? = nil
     var resetCardCount: Int? = nil
     var tokenNote: String? = nil

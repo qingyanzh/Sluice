@@ -100,7 +100,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "www.google.com", examples: ["www.google.com", "api.openai.com"]),
         .init(id: "DOMAIN-KEYWORD", category: .domain, title: "域名关键词",
               summary: "域名包含此文本",
-              detail: "google 匹配 google.com、googleapis.com，也可能误匹配其他包含该文本的域名，范围最宽，请谨慎使用",
+              detail: "google 匹配 google.com、googleapis.com，也可能误匹配其他包含该文本的域名，范围最宽，谨慎使用",
               placeholder: "google", examples: ["google", "github", "ads"]),
         .init(id: "DOMAIN-REGEX", category: .domain, title: "域名正则",
               summary: "按正则表达式匹配域名", detail: "表达式匹配域名，可用 ^ 和 $ 限制开头和结尾",
@@ -115,7 +115,7 @@ struct RuleKind: Identifiable, Equatable {
               examples: ["cn", "geolocation-!cn", "category-ads-all", "openai", "google", "apple", "telegram", "netflix"]),
         .init(id: "URL-REGEX", category: .domain, title: "URL 正则",
               summary: "完整 URL 符合此正则表达式",
-              detail: "仅对可获取完整 URL 的请求生效：明文 HTTP，或已启用 MITM 解密的 HTTPS。普通 HTTPS 仅能获取域名，请使用域名类规则",
+              detail: "仅对可获取完整 URL 的请求生效：明文 HTTP，或已启用 MITM 解密的 HTTPS。普通 HTTPS 仅能获取域名，改用域名类规则",
               placeholder: "^https?://ads\\.example\\.com/", examples: ["^http://ad\\.", "\\.(jpg|png)$"]),
         .init(id: "SCRIPT", category: .logic, title: "脚本",
               summary: "由 [Script] 中的 rule 脚本判断是否命中",
@@ -131,7 +131,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "fc00::/7", examples: ["fc00::/7", "fe80::/10", "::1/128"], resolves: true),
         .init(id: "GEOIP", category: .address, title: "国家或地区",
               summary: "目标 IP 属于该国家或地区",
-              detail: "使用两位国家或地区代码，如 CN、HK、US。需要 IP 数据库（已内置）。局域网地址不属于任何国家或地区，请使用 IPv4 网段",
+              detail: "使用两位国家或地区代码，如 CN、HK、US。需要 IP 数据库（已内置）。局域网地址不属于任何国家或地区，改用 IPv4 网段",
               placeholder: "CN", examples: ["CN", "HK", "TW", "JP", "SG", "US", "KR", "GB", "DE"], resolves: true),
         .init(id: "GEOIP-DAT", category: .address, title: "外部 IP 地区库",
               summary: "按外部 geoip.dat 匹配目标地区", detail: "填写数据库地址、竖线和地区代码",
@@ -170,7 +170,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "com.openai.chat", examples: [], input: .app),
         .init(id: "PROCESS-NAME", category: .source, title: "进程名",
               summary: "可执行文件名相同的进程",
-              detail: "不区分大小写，如 curl、Telegram。仅匹配该进程本身，如需包括应用的全部进程，请使用“应用”",
+              detail: "不区分大小写，如 curl、Telegram。仅匹配该进程本身，如需包括应用的全部进程，改用“应用”",
               placeholder: "curl", examples: ["curl", "git", "ssh"]),
         .init(id: "PROCESS-NAME-REGEX", category: .source, title: "进程名正则",
               summary: "可执行文件名符合此正则表达式", detail: "区分大小写，例如 ^(curl|wget)$",
@@ -298,7 +298,7 @@ struct RuleKind: Identifiable, Equatable {
     }
 
     private static func logicalProblem(_ kind: String, _ value: String) -> String? {
-        guard let parts = conditions(value) else { return "条件格式无法识别，请在文本中修改" }
+        guard let parts = conditions(value) else { return "条件格式无法识别，在文本中修改" }
         if parts.isEmpty { return "至少添加一个条件" }
         if kind == "NOT" && parts.count != 1 { return "“不满足”只能有一个条件" }
         for (index, part) in parts.enumerated() {

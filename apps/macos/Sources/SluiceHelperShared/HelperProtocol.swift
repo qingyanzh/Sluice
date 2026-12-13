@@ -45,7 +45,7 @@ public enum HelperLogStream: String, CaseIterable, Sendable {
 /// The helper could not begin a proxy transaction. It made no preference or journal writes.
 public struct SystemProxyPreferencesBusy: LocalizedError {
     // A distinct reply on the existing string-based RPC. Older clients can display it.
-    public static let reply = "macOS 正在更新网络设置，请稍后重试"
+    public static let reply = "macOS 正在更新网络设置，稍后重试"
 
     public init() {}
     public var errorDescription: String? { Self.reply }
@@ -55,7 +55,7 @@ public struct SystemProxyPreferencesBusy: LocalizedError {
 /// them; the helper writes them only through these constants and the app reads them only
 /// through `leavesNetworkChanged`, so the two sides cannot drift apart.
 public enum HelperReply {
-    public static let restoreFailed = "；恢复原网络设置失败，已保留代理备份，请检查系统网络设置"
+    public static let restoreFailed = "；恢复原网络设置失败，已保留代理备份，检查系统网络设置"
     /// The helper refused to turn the system proxy on without a port (it changed nothing).
     public static let noProxyPort = "无可用的代理监听端口"
     public static func coreNotExited(_ pid: Int32) -> String { "core \(pid) did not exit after SIGKILL" }

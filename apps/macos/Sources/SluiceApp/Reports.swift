@@ -347,7 +347,7 @@ final class ReportCenter: ObservableObject {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         guard (200..<300).contains(status), let id = json["id"] as? String else {
-            throw APIError(message: json["message"] as? String ?? L("发送失败，请稍后重试"))
+            throw APIError(message: json["message"] as? String ?? L("发送失败，稍后重试"))
         }
         return id
     }
@@ -380,7 +380,7 @@ struct ReportsSettingsCard: View {
             .sheet(isPresented: $composing) { SendDiagnosticsSheet().environment(core) }
             switch reports.diagnostics {
             case .sent(let id):
-                Label("已发送，编号 \(id)，后续邮件中请附上此编号", systemImage: "checkmark.circle.fill")
+                Label("已发送，编号 \(id)，后续邮件中附上此编号", systemImage: "checkmark.circle.fill")
                     .font(DS.body).foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             case .failed(let message):
                 Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
@@ -448,7 +448,7 @@ struct SendDiagnosticsSheet: View {
                     }
                     .font(DS.body).disabled(sending)
                 }
-                Text("最多 5 个图片或文件，附件按原样发送，发送前请遮盖敏感信息，附件原始大小与最终报告均不超过 8 MB")
+                Text("最多 5 个图片或文件，附件按原样发送，发送前遮盖敏感信息，附件原始大小与最终报告均不超过 8 MB")
                     .font(DS.body).foregroundStyle(DS.ink3)
             }
             SheetFooter(error: formError, primary: sending ? "正在发送…" : "发送", enabled: !sending && contactValid,

@@ -19,23 +19,23 @@ struct LocalCodexDesktopSession: CodexDesktopSession {
     func quitAndWait(cancelled: @escaping @MainActor () -> Bool) async throws {
         guard !cancelled() else { throw CodexFailure("已取消") }
         for app in applications {
-            guard app.terminate() else { throw CodexFailure("ChatGPT 未退出，请保存工作后重试") }
+            guard app.terminate() else { throw CodexFailure("ChatGPT 未退出，保存工作后重试") }
         }
         let deadline = ContinuousClock.now + .seconds(30)
         while isRunning {
             guard !cancelled() else { throw CodexFailure("已取消") }
-            guard ContinuousClock.now < deadline else { throw CodexFailure("仍在等待 ChatGPT 退出，请检查确认窗口") }
+            guard ContinuousClock.now < deadline else { throw CodexFailure("仍在等待 ChatGPT 退出，检查确认窗口") }
             try await Task.sleep(for: .milliseconds(200))
         }
     }
     func open() async throws {
         guard let url = AccountTool.chatGPT.applicationURL else {
-            throw CodexFailure("请先安装 ChatGPT 桌面端")
+            throw CodexFailure("未安装 ChatGPT 桌面端")
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             NSWorkspace.shared.openApplication(at: url, configuration: .init()) { app, _ in
                 if app != nil { continuation.resume() }
-                else { continuation.resume(throwing: CodexFailure("无法打开 ChatGPT，请手动打开")) }
+                else { continuation.resume(throwing: CodexFailure("无法打开 ChatGPT，手动打开")) }
             }
         }
     }
@@ -79,14 +79,14 @@ enum CodexAccountSwitching {
                     if !(try await status()).desktopRunning { settled = true; break }
                     if attempt < 12 { try await pause() }
                 }
-                guard settled else { throw CodexFailure("Codex CLI 或后台进程仍在运行，请先结束任务") }
+                guard settled else { throw CodexFailure("Codex CLI 或后台进程仍在运行，先结束任务") }
             } else if current.desktopRunning {
-                throw CodexFailure("Codex CLI 或后台进程仍在运行，请先结束任务")
+                throw CodexFailure("Codex CLI 或后台进程仍在运行，先结束任务")
             }
             guard !cancelled() else { throw CodexFailure("已取消") }
             phase(.activating)
             var updated = try await activate(id)
-            guard updated.currentID == id else { throw CodexFailure("账号未切换，请刷新状态后重试") }
+            guard updated.currentID == id else { throw CodexFailure("账号未切换，刷新状态后重试") }
             phase(.opening)
             do { try await desktop.open() }
             catch { return Outcome(snapshot: updated, requiresManualOpen: true) }

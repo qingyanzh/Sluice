@@ -35,7 +35,7 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             p.waitUntilExit()
             if cancellation.cancelled { return (130, "操作已取消") }
-            if expiry.expired { return (124, "配置检查超时，已停止，请确认订阅和规则集可访问后重试") }
+            if expiry.expired { return (124, "配置检查超时，已停止，确认订阅和规则集可访问后重试") }
             return (p.terminationStatus, String(decoding: data, as: UTF8.self))
         } catch {
             if cancellation.cancelled { return (130, "操作已取消") }
@@ -82,7 +82,7 @@ private final class ToolExpiry: @unchecked Sendable {
 
 enum ConfigValidation {
     static func check(binary: URL?, path: String) async -> String? {
-        guard let binary else { return "找不到 Sluice 内核，请重新安装应用" }
+        guard let binary else { return "找不到 Sluice 内核，重新安装应用" }
         let (status, output) = await runTool(binary.path, ["check", path], timeout: 30)
         guard status != 0 else { return nil }
         let detail = output.trimmingCharacters(in: .whitespacesAndNewlines)

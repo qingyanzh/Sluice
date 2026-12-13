@@ -442,7 +442,7 @@ final class PageSnapshotTests: XCTestCase {
                 }
             }
             Section {
-                FormNotice(verdict: .neutral, icon: "person.crop.circle", title: "请在 Claude 中完成登录", detail: "登录后自动读取邮箱、套餐和额度") {
+                FormNotice(verdict: .neutral, icon: "person.crop.circle", title: "在 Claude 中完成登录", detail: "登录后自动读取邮箱、套餐和额度") {
                     Button("取消等待") {}
                 }
             }

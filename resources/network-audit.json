@@ -517,7 +517,7 @@
           "openDesktop",
           "Task {",
           1,
-          "39981168b83dcc2d2a601e335d3ad784b7044ac89260391e0e1801d615d2392b"
+          "29fac0abcd6586588ce458b7a8c907f6ba26f61351abf7a1f3c095a332fe60ef"
         ],
         [
           "async",
@@ -845,7 +845,7 @@
           "test",
           "groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in",
           1,
-          "22cb51dd98c50243c24d9c25b7cbfd104074849ef1461bfdfc8dad015dd371d4"
+          "6ae235a56976fa33a2da0ac1c7a626e414c00fd893f080794aebbd954936f2af"
         ]
       ]
     },
@@ -1346,7 +1346,7 @@
           "switchClaude",
           "Task {",
           1,
-          "9d92cb21ca279d78ca07506b1a8865237f628a29aacb87b4137a1ba543fcaeda"
+          "9cbaca163a4eadf2825ea90a3efa4ce4c762028d094ef553a9eddcfb23a89376"
         ],
         [
           "async",
@@ -1656,7 +1656,7 @@
           "file",
           "Task {",
           1,
-          "bdc20bcd94c7c6a83652ad73701d1386fff088c7ef25d08a09308ceab6c18bcd"
+          "e3c239edccff5b9c91f358d98865cecc72c79265c386467aa28adebb5a0e3713"
         ],
         [
           "async",
@@ -1765,7 +1765,7 @@
           "payload",
           "try await Task.detached(priority: .utility) {",
           1,
-          "0a9606ed0becd9105272b679031b00fd82348b9b56dbd69e9944990ca50a2ce3"
+          "78fd280636d2edd35102d7c9ad90de28000643063bb15a19c87bcf8be7ff43cd"
         ],
         [
           "process",
@@ -1934,7 +1934,7 @@
           "install",
           "Task { @MainActor in",
           1,
-          "b9999b82500d00be4c1390ff78dc1b35e23d113697070cc9a1a0cc8a555082de"
+          "f70e6944bc5ef0bc8196ae7f51121e8dd5404e1ae17b07ce25ed56173bd667e1"
         ],
         [
           "async",
@@ -2959,7 +2959,7 @@
           "save",
           "Task {",
           1,
-          "64b0ee65239581d8ec08346448311bc6066e62f676c8464e7883713f686d0cc1"
+          "bd6a2137cacb2aac216e92a1e63bc2cd10945578e237837e9dfff461b4c36392"
         ]
       ]
     },
@@ -3676,7 +3676,7 @@
           "runTool",
           "let worker = Task.detached(priority: .utility) { () -> (Int32, String) in",
           1,
-          "68ca8cefbfc52aa8910347b9def77d734ca4284b4bab918d2ea0c85d676e86d5"
+          "36aed36c16f5e0a0f69fa7f1916b87b7b56eecccf1d2a863049d978475072dad"
         ],
         [
           "network-read",

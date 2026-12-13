@@ -45,8 +45,8 @@ extension ClaudeUsage {
         switch response.statusCode {
         case 200: break
         case 401: throw Failure.expired
-        case 403: throw Failure(message: "Claude 拒绝查询额度，请在 Claude Code 中重新登录")
-        case 429: throw Failure(message: "查询过于频繁，请稍后重试")
+        case 403: throw Failure(message: "Claude 拒绝查询额度，在 Claude Code 中重新登录")
+        case 429: throw Failure(message: "查询过于频繁，稍后重试")
         default: throw Failure.invalidResponse
         }
         let snapshot = try decodeResponse(data)
@@ -157,7 +157,7 @@ extension ClaudeUsage {
             }
             return data
         default:
-            throw Failure(message: "无法读取 Claude Code 钥匙串，请检查授权")
+            throw Failure(message: "无法读取 Claude Code 钥匙串，检查授权")
         }
     }
 

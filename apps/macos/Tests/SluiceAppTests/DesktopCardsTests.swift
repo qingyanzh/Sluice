@@ -109,7 +109,7 @@ import XCTest
                                  ("accounts-claude", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [accounts[1]]))),
                                  ("accounts-failed", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [
                                     AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "someone@example.com", detail: "Plus", quotas: [],
-                                                   status: .init("额度暂时无法读取，请稍后刷新", .problem), busy: false, choices: [], choose: { _ in })
+                                                   status: .init("额度暂时无法读取，稍后刷新", .problem), busy: false, choices: [], choose: { _ in })
                                  ])))] {
                 let inner = size.content
                 let view = card.environment(core)

@@ -35,10 +35,10 @@ final class HelperPromptTests: XCTestCase {
 
     func testHelperFailuresAreRecognisedWhateverTheirWording() {
         for message in ["helper: timed out", "helper: The connection to service named dev.sluice.helper was invalidated",
-                        "后台辅助程序版本过旧，请在系统设置中关闭再开启 Sluice 后台项，然后重试",
-                        "辅助程序未以管理员权限运行，请重新安装辅助程序",
+                        "后台辅助程序版本过旧，在系统设置中关闭再开启 Sluice 后台项，然后重试",
+                        "辅助程序未以管理员权限运行，重新安装辅助程序",
                         "辅助程序未安装或不可用，可在“设置 > 代理辅助程序”中修复",
-                        "请在系统设置 › 通用 › 登录项与扩展中批准 Sluice 辅助程序，然后重试",
+                        "在系统设置 › 通用 › 登录项与扩展中批准 Sluice 辅助程序，然后重试",
                         "SMAppService status requiresApproval"] {
             XCTAssertTrue(HelperUnavailable.isHelperMessage(message), message)
         }

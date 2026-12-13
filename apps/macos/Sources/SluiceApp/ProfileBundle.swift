@@ -167,7 +167,7 @@ enum ProfileBundle {
               let manifest = try? decoder.decode(Manifest.self, from: data) else {
             throw Failure(errorDescription: L("此文件不是 Sluice 配置包"))
         }
-        guard manifest.format == 1 || manifest.format == 2 else { throw Failure(errorDescription: L("配置包来自更新版本的 Sluice，请先更新")) }
+        guard manifest.format == 1 || manifest.format == 2 else { throw Failure(errorDescription: L("配置包来自更新版本的 Sluice，先更新")) }
         // Every bundled file is one the manifest names, and every named file is there.
         guard Set(bundledFiles) == Set((manifest.localFiles ?? [:]).values), Set(bundledFiles).count == bundledFiles.count else {
             throw Failure(errorDescription: L("配置包中的订阅文件与清单不符"))
@@ -303,7 +303,7 @@ extension ProfileBundle {
         // A file name is a machine format (ISO 8601, design-system.md 6.7), not DisplayFormat's.
         let day = Date().formatted(.iso8601.year().month().day())
         panel.nameFieldStringValue = "Sluice 配置包 \(day).zip"
-        panel.message = L("包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。文件包含节点密码，请妥善保管")
+        panel.message = L("包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。文件包含节点密码，须妥善保管")
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         do {
             try await export(try core.profiles(), active: core.activeProfileName, to: url)
@@ -320,7 +320,7 @@ extension ProfileBundle {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         guard let binary = core.coreBinary else { return L("找不到 Sluice 内核") }
-        guard core.canChangeProfile else { return L("内核正在应用配置，请稍后重试") }
+        guard core.canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         do {
             let bundle = try await open(url)
             defer { try? FileManager.default.removeItem(at: bundle.folder) }

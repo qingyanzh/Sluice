@@ -302,12 +302,13 @@ import Foundation
         guard next != entry else { return nil }
         let removed = (counts.0 - next.apps.count) + (counts.1 - next.domains.count) + (counts.2 - next.companions.count) + retiredIPs + retiredTeams
         var parts: [String] = []
-        if !apps.isEmpty { parts.append(L("新增 \(apps.count) 个应用")) }
-        if !domains.isEmpty || !companions.isEmpty { parts.append(L("新增 \(domains.count + companions.count) 个域名")) }
-        if !ips.isEmpty { parts.append(L("新增 \(ips.count) 个地址段")) }
-        if !teams.isEmpty { parts.append(L("新增 \(teams.count) 个开发者签名")) }
-        if removed > 0 { parts.append(L("移除 \(removed) 个已废弃项")) }
-        return (next, L(preset.title) + " " + parts.joined(separator: "、"))
+        // Counts through `Localization.count` (singular in English); parts joined as a list.
+        if !apps.isEmpty { parts.append(Localization.count("新增 %lld 个应用", apps.count)) }
+        if !domains.isEmpty || !companions.isEmpty { parts.append(Localization.count("新增 %lld 个域名", domains.count + companions.count)) }
+        if !ips.isEmpty { parts.append(Localization.count("新增 %lld 个地址段", ips.count)) }
+        if !teams.isEmpty { parts.append(Localization.count("新增 %lld 个开发者签名", teams.count)) }
+        if removed > 0 { parts.append(Localization.count("移除 %lld 个已废弃项", removed)) }
+        return (next, L(preset.title) + (Localization.isEnglish ? ": " : " ") + parts.joined(separator: Localization.isEnglish ? ", " : "、"))
     }
 
     /// Brings guards made from a preset in line with it, and says what changed.

@@ -9,7 +9,7 @@ enum ProxyChainChanges {
             if kinds.updateValue(node.kind, forKey: node.name) != nil { duplicates.insert(node.name) }
         }
         guard duplicates.isEmpty else {
-            throw APIError(message: "本地节点名称重复，请先修改配置：\(duplicates.sorted().joined(separator: "、"))")
+            throw APIError(message: "本地节点名称重复，先修改配置：\(duplicates.sorted().joined(separator: "、"))")
         }
         return kinds
     }

@@ -570,7 +570,8 @@ struct PolicyView: View {
         var shown = rows.count == total || filter.isEmpty ? L("\(DisplayFormat.count(total)) 个策略组")
             : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个策略组")
         let failing = all.filter { $0.facts?.timesOut == true }.count
-        if failing > 0 { shown += " · " + L("\(DisplayFormat.count(failing)) 个组当前节点测试失败") }
+        // Singular for one in English (`Localization.count`).
+        if failing > 0 { shown += " · " + Localization.count("%lld 个组当前节点测试失败", failing) }
         return HStack(spacing: DS.inline) {
             if !core.testingGroups.isEmpty || !core.testingNodes.isEmpty {
                 ProgressView().controlSize(.mini)

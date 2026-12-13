@@ -205,7 +205,7 @@ final class LicenseManager: ObservableObject {
         let reply = try await request("POST", "/v1/auth/session", body: body, token: nil)
         try Task.checkCancellation()
         guard authenticationGeneration == generation else { throw CancellationError() }
-        guard let token = reply["token"] as? String else { throw LicenseError.message(L("服务暂时不可用，请稍后重试")) }
+        guard let token = reply["token"] as? String else { throw LicenseError.message(L("服务暂时不可用，稍后重试")) }
         try credentials.write(token)
         await refresh()
         try Task.checkCancellation()
@@ -239,7 +239,7 @@ final class LicenseManager: ObservableObject {
             let reply = try await request("GET", "/v1/license", body: nil, token: token)
             guard isCurrent() else { return }
             guard let signed = reply["token"] as? String, verify(signed) != nil else {
-                throw LicenseError.message(L("授权信息无法验证，请稍后重试"))
+                throw LicenseError.message(L("授权信息无法验证，稍后重试"))
             }
             defaults.set(signed, forKey: "license.token")
             used = reply["used"] as? Int
@@ -253,7 +253,7 @@ final class LicenseManager: ObservableObject {
             switch error {
             case LicenseError.unauthorized:
                 clear()
-                syncError = L("这台 Mac 已退出登录，请重新登录")
+                syncError = L("这台 Mac 已退出登录，重新登录")
             case LicenseError.disabled(let message):
                 clear()
                 syncError = message
@@ -325,7 +325,7 @@ final class LicenseManager: ObservableObject {
         case message(String)
         var text: String {
             switch self {
-            case .unauthorized: L("登录已过期，请重新登录")
+            case .unauthorized: L("登录已过期，重新登录")
             case .disabled(let m), .message(let m): m
             }
         }
@@ -350,16 +350,16 @@ final class LicenseManager: ObservableObject {
         do {
             (data, response) = try await session.data(for: req)
         } catch {
-            throw LicenseError.message(L("无法连接授权服务器，请检查网络"))
+            throw LicenseError.message(L("无法连接授权服务器，检查网络"))
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         if status == 401, token != nil { throw LicenseError.unauthorized }
         if status == 403, json["error"] as? String == "account_disabled" {
-            throw LicenseError.disabled(json["message"] as? String ?? L("此账户已停用，请联系技术支持"))
+            throw LicenseError.disabled(json["message"] as? String ?? L("此账户已停用，联系技术支持"))
         }
         guard (200..<300).contains(status) else {
-            throw LicenseError.message(json["message"] as? String ?? L("服务暂时不可用，请稍后重试"))
+            throw LicenseError.message(json["message"] as? String ?? L("服务暂时不可用，稍后重试"))
         }
         return json
     }

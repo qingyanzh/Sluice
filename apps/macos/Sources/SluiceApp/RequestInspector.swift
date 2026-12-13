@@ -343,7 +343,11 @@ struct RequestInspector: View {
         case .direct:
             steps.append(RouteStep(label: L("出站"), value: L("直接连接"), icon: "arrow.right"))
         case .reject:
-            steps.append(RouteStep(label: L("出站"), value: L("拒绝"), detail: L("未建立连接"), icon: "nosign"))
+            // Refused by a guard: its reason (the core notes it on the request), not just the fact.
+            let refusal = row.notes.first { $0.kind == "guard" && $0.node == nil }
+            var step = RouteStep(label: L("出站"), value: L("拒绝"), detail: refusal?.text ?? L("未建立连接"), icon: "nosign")
+            if refusal != nil { step.verdict = .problem }
+            steps.append(step)
         }
         if decision.ending != .reject {
             steps.append(RouteStep(label: decision.ending == .direct ? L("目标服务器") : L("节点服务器"),

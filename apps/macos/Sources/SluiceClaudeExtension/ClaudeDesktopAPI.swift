@@ -70,7 +70,7 @@ enum ClaudeDesktopAPI {
     }
 
     private static var invalid: ClaudeUsage.Failure {
-        .init(message: "无法识别 Claude API 登录，请在桌面端重新登录")
+        .init(message: "无法识别 Claude API 登录，在桌面端重新登录")
     }
 
     private static func object(_ url: URL) throws -> [String: Any]? {

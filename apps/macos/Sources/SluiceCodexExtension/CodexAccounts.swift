@@ -17,11 +17,11 @@ struct CodexCredential: Sendable {
     init(_ data: Data) throws {
         guard data.count <= 1_048_576,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw CodexFailure("无法识别桌面登录，请重新登录后重试")
+            throw CodexFailure("无法识别桌面登录，重新登录后重试")
         }
         if let key = root["OPENAI_API_KEY"] as? String, !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard root["auth_mode"] == nil || root["auth_mode"] as? String == "apikey" else {
-                throw CodexFailure("登录类型与凭据不一致，请重新登录")
+                throw CodexFailure("登录类型与凭据不一致，重新登录")
             }
             self.data = data
             id = SHA256.hash(data: Data(("apiKey:" + key).utf8)).map { String(format: "%02x", $0) }.joined()
@@ -34,7 +34,7 @@ struct CodexCredential: Sendable {
               let access = tokens["access_token"] as? String, !access.isEmpty,
               let idToken = tokens["id_token"] as? String,
               let claims = Self.claims(idToken), let subject = claims["sub"] as? String, !subject.isEmpty else {
-            throw CodexFailure("无法识别桌面登录，请重新登录后重试")
+            throw CodexFailure("无法识别桌面登录，重新登录后重试")
         }
         self.data = data; self.accountID = accountID; accessToken = access
         usesAPIKey = false
@@ -69,7 +69,7 @@ struct CodexKeychainVault: CodexCredentialVault {
         var q = query(id); q[kSecReturnData as String] = true
         var result: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
-            throw CodexFailure("无法读取账号凭据，请允许钥匙串访问或重新添加账号")
+            throw CodexFailure("无法读取账号凭据，允许钥匙串访问或重新添加账号")
         }
         return data
     }
@@ -86,7 +86,7 @@ struct CodexKeychainVault: CodexCredentialVault {
     }
     func delete(_ id: String) throws {
         let result = SecItemDelete(query(id) as CFDictionary)
-        guard result == errSecSuccess || result == errSecItemNotFound else { throw CodexFailure("无法删除钥匙串中的账号凭据，请稍后重试") }
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw CodexFailure("无法删除钥匙串中的账号凭据，稍后重试") }
     }
 }
 
@@ -111,7 +111,7 @@ final class CodexAccountStore {
         let fd = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw CodexFailure("无法锁定账号存储") }
         defer { close(fd) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CodexFailure("另一个账号操作正在进行，请稍后重试") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw CodexFailure("另一个账号操作正在进行，稍后重试") }
         defer { flock(fd, LOCK_UN) }
         try load()
         return try body()
@@ -140,7 +140,7 @@ final class CodexAccountStore {
 
     func credentialWarning() -> String? {
         do { try validateFileMode(); return nil } catch let error as CodexFailure { return error.message }
-        catch { return "无法读取 Codex 配置，请检查文件权限" }
+        catch { return "无法读取 Codex 配置，检查文件权限" }
     }
 
     func validateFileMode() throws {
@@ -148,7 +148,7 @@ final class CodexAccountStore {
         try Self.rejectSymlinks(config)
         let text = fm.fileExists(atPath: config.path) ? try String(contentsOf: config, encoding: .utf8) : ""
         if let store = Self.rootString("cli_auth_credentials_store", in: text), store != "file" {
-            throw CodexFailure("请在 Codex 配置中设置 cli_auth_credentials_store = \"file\"；此版本不切换系统钥匙串或临时凭据")
+            throw CodexFailure("须在 Codex 配置中设置 cli_auth_credentials_store = \"file\"；此版本不切换系统钥匙串或临时凭据")
         }
         // System/MDM policies are still enforced by Codex on launch; never rewrite them.
     }
@@ -196,7 +196,7 @@ final class CodexAccountStore {
 
     func activate(_ id: String) throws {
         try validateFileMode()
-        guard !running() else { throw CodexFailure("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号") }
+        guard !running() else { throw CodexFailure("先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号") }
         guard accounts.contains(where: { $0.id == id }) else { throw CodexFailure("找不到此账号") }
         let target = try CodexCredential(vault.read(id))
         guard target.id == id else { throw CodexFailure("账号凭据与记录不一致，已取消切换") }
@@ -214,22 +214,22 @@ final class CodexAccountStore {
         if let original { try capture(original) }
         guard !running() else { throw CodexFailure("Codex 已重新启动，已取消切换") }
         let latest = try currentCredential()
-        guard latest?.data == original?.data else { throw CodexFailure("登录信息已变化，请刷新后重试") }
+        guard latest?.data == original?.data else { throw CodexFailure("登录信息已变化，刷新后重试") }
         // Same-account activation must not overwrite refreshed tokens with a stale snapshot.
         if original?.id == id { return }
-        guard fm.fileExists(atPath: codexHome.path) else { throw CodexFailure("未找到 Codex 数据目录，请先启动并登录 Codex") }
+        guard fm.fileExists(atPath: codexHome.path) else { throw CodexFailure("未找到 Codex 数据目录，先启动并登录 Codex") }
         try Self.privateWrite(target.data, to: authFile)
     }
 
     /// Only signed-out state is prepared here; the desktop owns the official login UI.
     func beginDesktopLogin() throws {
         try validateFileMode()
-        guard !running() else { throw CodexFailure("请先退出 Codex 桌面应用和正在运行的 Codex CLI，再添加账号") }
+        guard !running() else { throw CodexFailure("先退出 Codex 桌面应用和正在运行的 Codex CLI，再添加账号") }
         let original = try currentCredential()
         if let original { try capture(original) }
         guard !running() else { throw CodexFailure("Codex 已重新启动，已取消添加账号") }
         guard try currentCredential()?.data == original?.data else {
-            throw CodexFailure("登录信息已变化，请刷新后重试")
+            throw CodexFailure("登录信息已变化，刷新后重试")
         }
         if original != nil { try fm.removeItem(at: authFile) }
     }

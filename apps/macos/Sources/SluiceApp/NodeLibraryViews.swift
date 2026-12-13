@@ -66,7 +66,7 @@ struct LibraryRemovalSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !removal.chains.isEmpty {
-                            block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下链路经过此项，请先修改链路"), lines: removal.chains)
+                            block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下链路经过此项，先修改链路"), lines: removal.chains)
                                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             if !removal.impacts.isEmpty { Divider().padding(.leading, 12) }
                         }
@@ -74,7 +74,7 @@ struct LibraryRemovalSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(String(format: L("配置「%@」"), impact.profile)).font(DS.bodyStrong)
                                 if !impact.rules.isEmpty || !impact.networkPolicies.isEmpty {
-                                    block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下规则或网络策略直接引用此项，请先修改"), lines: impact.rules + impact.networkPolicies)
+                                    block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下规则或网络策略直接引用此项，先修改"), lines: impact.rules + impact.networkPolicies)
                                 }
                                 let changed = impact.groups.filter { !impact.emptied.contains($0) }
                                 if !changed.isEmpty { block(icon: "minus.circle", verdict: nil, title: L("从这些策略组中移除"), lines: changed) }

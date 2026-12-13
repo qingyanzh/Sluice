@@ -155,17 +155,17 @@ struct StructuredConfig {
         var strategyValidationError: String? {
             if isSubnet {
                 guard !defaultPolicy.isEmpty else { return "网络环境策略需要设置默认出口" }
-                guard members.isEmpty, sources.isEmpty else { return "网络环境策略请使用条件出口，不支持普通成员或订阅来源" }
+                guard members.isEmpty, sources.isEmpty else { return "网络环境策略须使用条件出口，不支持普通成员或订阅来源" }
                 for mapping in networkMappings {
                     guard !mapping.pattern.isEmpty, !mapping.policy.isEmpty,
                           !mapping.pattern.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }),
-                          !mapping.policy.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }) else { return "请填写有效的网络条件和出口" }
+                          !mapping.policy.contains(where: { $0.isNewline || ",=\r\n\"".contains($0) }) else { return "网络条件或出口无效" }
                     if mapping.kind == "TYPE", !["WIFI", "WIRED", "CELLULAR"].contains(mapping.pattern.uppercased()) { return "网络类型只能是 WIFI、WIRED 或 CELLULAR" }
                 }
                 if referencedPolicies.contains(name) { return "网络环境策略不能引用自身" }
             }
             if type.lowercased() == "smart" {
-                if members.contains(where: { ["DIRECT", "REJECT"].contains($0) }) { return L("智能策略仅能包含代理节点，请移除 DIRECT 和 REJECT") }
+                if members.contains(where: { ["DIRECT", "REJECT"].contains($0) }) { return L("智能策略仅能包含代理节点，移除 DIRECT 和 REJECT") }
                 if let priority = parameter("policy-priority"), !priority.isEmpty {
                     for item in priority.split(separator: ";", omittingEmptySubsequences: false) {
                         guard let colon = item.lastIndex(of: ":"), colon != item.startIndex,

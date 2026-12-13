@@ -90,7 +90,7 @@ enum GroupProbeStream {
             var bytes = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
                 try child.check(); try Task.checkCancellation()
-                guard ContinuousClock.now < deadline else { throw APIError(message: "延迟测试超时，请重试") }
+                guard ContinuousClock.now < deadline else { throw APIError(message: "延迟测试超时，可重试") }
                 let errorCount = read(errors.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
                 if errorCount > 0 { stderr.append(contentsOf: bytes.prefix(min(errorCount, max(0, 64 * 1024 - stderr.count)))) }
                 let count = read(output.fileHandleForReading.fileDescriptor, &bytes, bytes.count)
@@ -111,7 +111,7 @@ enum GroupProbeStream {
                 if case .complete(let result) = event { return result }
             }
             let message = String(decoding: stderr, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw APIError(message: message.isEmpty ? "延迟测试未完成，请重试" : message)
+            throw APIError(message: message.isEmpty ? "延迟测试未完成，可重试" : message)
         } onCancel: { child.cancel() }
     }
 }
