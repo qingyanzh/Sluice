@@ -234,7 +234,7 @@ struct RuleSetsView: View {
         let others = all.count - mine.count
         var line = searching && shown != all.count
             ? String(format: L("显示 %@ / %@ 个规则集"), DisplayFormat.count(shown), DisplayFormat.count(all.count))
-            : String(format: L("%@ 个规则集"), DisplayFormat.count(mine.count))
+            : Localization.count("%lld 个规则集", mine.count)
         if !searching || shown == all.count, others > 0 { line += " · " + String(format: L("其他配置 %@ 个"), DisplayFormat.count(others)) }
         // Counted by the rows' own words (`FetchHealth`): a set never downloaded is not “更新未完成”.
         if let failed = FetchHealth.counts(all.map(\.health)) { line += " · " + failed }

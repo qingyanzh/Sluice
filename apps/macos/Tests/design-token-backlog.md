@@ -29,7 +29,7 @@
 | 百分比 | `QuotaAlert.swift` | 5 | 额度提醒：5 处是人设的整数阈值（“额度提醒 90%”、可设范围），不经取整；剩余已改用 `DisplayFormat.percent`（12-12）。阈值保持整数写法。 |
 | 本机 | `RequestInspector.swift` | 1 | 请求检查器“来源”里的本机地址（发起请求的本机端口），确指这台电脑。不退出。 |
 | 百分比 | `ActivityGlance.swift` | 1 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 |
-| 百分比 | `NodeBrowser.swift` | 2 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 属节点页。 |
+| 百分比 | `NodeBrowser.swift` | 1 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 属节点页。 |
 | 百分比 | `Subscriptions.swift` | 1 | 给 `QuotaBar` 的 0–100 剩余值，算出来给控件，不是给人看的文字（已用百分比已改读 `SubscriptionStatus.usedPercent`）。退出条件：`QuotaBar` 改收 0–1 的比例。 |
 
 ### 提示里的“请”（存量）

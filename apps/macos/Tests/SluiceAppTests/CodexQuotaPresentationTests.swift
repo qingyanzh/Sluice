@@ -31,19 +31,19 @@ final class CodexQuotaPresentationTests: XCTestCase {
                 SavedAccountQuota(title: "", remaining: remaining).tint.resolve(in: environment)
             }
 
-            // Blue from 40% left, red below; no green.
+            // Blue from 20% left, red below; no green (user, 2026-12-13).
             let blue = DS.accent.resolve(in: environment)
-            for remaining in [40.0, 50, 75, 100] {
+            for remaining in [20.0, 21, 40, 75, 100] {
                 XCTAssertEqual(tint(remaining), blue)
             }
-            // Below 40% the released 2.1.8's muted red (#BB3F44 light, #F08687 dark), a little
+            // Below 20% the released 2.1.8's muted red (#BB3F44 light, #F08687 dark), a little
             // deeper as the quota runs out (design-system.md 6.4, 2026-12-09).
             let base: (Float, Float, Float) = scheme == .dark ? (0xF0 / 255, 0x86 / 255, 0x87 / 255) : (0xBB / 255, 0x3F / 255, 0x44 / 255)
-            let edge = tint(39.99)
+            let edge = tint(19.99)
             XCTAssertEqual(edge.red, base.0, accuracy: 0.01)
             XCTAssertEqual(edge.green, base.1, accuracy: 0.01)
             XCTAssertEqual(edge.blue, base.2, accuracy: 0.01)
-            for (more, less) in [(39.99, 20.0), (20, 0)] {
+            for (more, less) in [(19.99, 10.0), (10, 0)] {
                 XCTAssertLessThan(tint(less).red, tint(more).red, "deeper as less is left")
                 XCTAssertGreaterThan(tint(less).red, tint(less).green, "still red")
             }

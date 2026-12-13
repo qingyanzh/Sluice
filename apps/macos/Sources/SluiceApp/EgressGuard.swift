@@ -596,6 +596,23 @@ struct GuardStatus: Decodable, Equatable {
         var ownProcesses: Int? = nil
         /// The sweep could see other programs at all (not in a sandbox that hides them).
         var seesOthers: Bool { (processes ?? 2) > 1 }
+
+        /// The whole-Mac monitor in one reading (word, verdict, detail): one sentence that never
+        /// contradicts the word. Blind to other programs, it is not in effect and claims no
+        /// absence (VM round 14: “无程序绕过 Sluice（无法查看其他程序…）” beside a green 未发现泄漏).
+        func reading(leaks: Int, recentViolations: Int) -> (word: String, verdict: Verdict, detail: String) {
+            let checked = L("每 4 秒复核 \(carried ?? 0) 条连接，断开 \(violationTotal ?? 0) 条")
+            if leaks > 0 {
+                return (L("\(leaks) 处泄漏"), .problem, checked)
+            }
+            guard seesOthers else {
+                return (L("监测未生效"), .attention, checked + L("，") + L("无法查看其他程序"))
+            }
+            let bypass = others.isEmpty ? L("无程序绕过 Sluice") : L("\(others.count) 个无关程序未经 Sluice")
+            let detail = checked + L("，") + bypass + (seesAll ? "" : L("（仅当前用户的程序）"))
+            if recentViolations > 0 { return (L("已断开 \(recentViolations) 条"), .attention, detail) }
+            return (L("未发现泄漏"), .ok, detail)
+        }
         enum CodingKeys: String, CodingKey {
             case sweeps, leaks, others, audited, carried, violations, processes, fed, seesAll = "sees_all", violationTotal = "violation_total", ownProcesses = "own_processes"
         }

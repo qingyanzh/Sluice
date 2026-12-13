@@ -458,7 +458,7 @@ struct SavedResetCard {
 
 /// One quota: name and what is left, a bar in the quota's colour, and when it resets.
 /// The one quota bar: account quotas and subscription traffic alike. The system's linear progress
-/// bar, tinted in the quota scale (`DS.quotaTint`: the theme blue from 40% left, the released
+/// bar, tinted in the quota scale (`DS.quotaTint`: the theme blue from 20% left, the released
 /// 2.1.8's muted red below), so the same share left looks the same everywhere. A tint on a
 /// `ProgressView` holds on macOS 26 (checked in a front window, 2026-12-09) unless the application
 /// itself is given an appearance (`ThemeRoot` sets it per window for that reason) or the colour

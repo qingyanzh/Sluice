@@ -1119,27 +1119,29 @@ struct NodeSourceCell: View {
         let health = SubscriptionHealth(section.status)
         let flagged = section.subscription != nil && (health.verdict == .attention || health.verdict == .problem)
         let details = Self.details(section)
+        let expiry = SubscriptionHealth.expiryPart(section.status)
         HStack(spacing: DS.inline) {
             NodeSourceIcon(section: section)
-            // The name keeps its room first (VM round 13 cut “Beta” beside its health word); the
-            // word gives way to its symbol alone, whose help still says it.
+            // What gives way, in order (VM rounds 13–14, the narrowest window): the plan's figures
+            // first, then the name; the health word (“1 天后到期”) and the expiry never.
             Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.groupTitle).cellForeground(DS.ink)
-                .lineLimit(1).layoutPriority(3)
+                .lineLimit(1).layoutPriority(1)
             if flagged {
-                let symbol = health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill"
-                ViewThatFits(in: .horizontal) {
-                    Label(health.word, systemImage: symbol).fixedSize()
-                    Image(systemName: symbol)
-                }
-                .font(DS.body.weight(.medium)).foregroundStyle(health.verdict.color).lineLimit(1)
-                .layoutPriority(2)
+                Label(health.word, systemImage: health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    .font(DS.body.weight(.medium)).foregroundStyle(health.verdict.color).lineLimit(1)
+                    .fixedSize().layoutPriority(3)
             }
             Text(verbatim: details).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
                 .lineLimit(1).truncationMode(.tail)
+            if let expiry {
+                Text(verbatim: "· " + expiry).font(DS.body).monospacedDigit().cellForeground(DS.ink2)
+                    .lineLimit(1).fixedSize().layoutPriority(2)
+            }
         }
         // A source's row is `DS.tableGroupRowHeight`, a step above its nodes'.
         .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
-        .appHelp([subscriptionNodeLabel(section.title), flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil, details]
+        .appHelp([subscriptionNodeLabel(section.title), flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil,
+                  SubscriptionHealth.summary(section.status, nodes: section.rows.count)]
             .compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
@@ -1156,7 +1158,7 @@ struct NodeSourceCell: View {
 
     /// The line after the name (`SubscriptionHealth.summary`, the status menu's too).
     static func details(_ section: NodeTableSection) -> String {
-        SubscriptionHealth.summary(section.status, nodes: section.rows.count)
+        SubscriptionHealth.summary(section.status, nodes: section.rows.count, expiry: false)
     }
 }
 
@@ -1437,7 +1439,7 @@ struct SubscriptionInspector: View {
                             Text(verbatim: L("共 \(DisplayFormat.bytes(unsigned: total))")).font(DS.body).foregroundStyle(DS.ink2)
                             Spacer()
                             Text(verbatim: L("剩余 \(status.remainingPercent)")).font(DS.body).monospacedDigit()
-                                .foregroundStyle((1 - fraction) * 100 < DS.quotaLow ? Verdict.problem.color : DS.ink2)
+                                .foregroundStyle(SubscriptionHealth.isLow(remaining: 1 - fraction) ? Verdict.problem.color : DS.ink2)
                         }
                         QuotaBar(remaining: (1 - fraction) * 100, fillsUsed: true)
                     }

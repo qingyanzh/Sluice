@@ -256,9 +256,7 @@ struct AppEventsView: View {
                 // A working control reads as one: quiet ink, not hint grey (design-system.md 6.2).
                 Button("全部清除") { events.clear() }
                     .font(DS.bodyStrong).inlineLink(faint: true).disabled(events.items.isEmpty)
-                    // Opening the list focuses nothing: the popover gave its first focusable
-                    // control the focus and its ring (`focusEffectDisabled` alone kept the focus).
-                    .focusable(false)
+
             }
             ForEach(standing) { item in
                 VStack(alignment: .leading, spacing: 8) {
@@ -350,13 +348,18 @@ struct AppEventsView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }.frame(height: min(contentHeight, 340))
-                // Overflow shows: a scroller is always drawn when the list is taller than the popover.
+                // Overflow shows: a scroller is always drawn when the list is taller than the popover
+                // (not `nestedScroll`, which hides it: VM round 14 saw none).
                 .scrollIndicators(contentHeight > 340 ? .visible : .automatic)
-                .nestedScroll()
             }
             Button("查看日志", action: showLogs).font(DS.body).inlineLink(faint: true)
         }
-        .padding(16).frame(width: 480)
+        // The content is 448 wide inside the padding, so nothing runs past the popover's edge
+        // (VM round 14: 全部清除 was clipped on the right).
+        .frame(width: 448, alignment: .leading).padding(16)
+        // Opened by the mouse, nothing has the focus or its ring; Tab still moves to the first
+        // control and shows it (`InitialFocusNone`).
+        .background(InitialFocusNone())
         .onAppear { events.markRead() }
         .onChange(of: events.unreadCount) { _, _ in events.markRead() }
     }
@@ -582,5 +585,26 @@ struct NoticeStrip: View {
 private struct OwnCapsuleBefore26: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         content
+    }
+}
+
+/// Leaves a popover or window with no focused control when it opens: AppKit gives the first
+/// key view the focus, and SwiftUI draws its ring even when the popover was opened with the mouse
+/// (VM rounds 13–14: 全部清除, then 重新检测 and the first ×). The window itself becomes first
+/// responder, so nothing shows a ring and Tab still starts the key view loop.
+struct InitialFocusNone: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            // After SwiftUI has made its own choice for the new window.
+            DispatchQueue.main.async { [weak window] in
+                guard let window, window.firstResponder !== window else { return }
+                if NSApp.currentEvent?.type != .keyDown { window.makeFirstResponder(nil) }
+            }
+        }
     }
 }
