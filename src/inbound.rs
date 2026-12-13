@@ -201,7 +201,7 @@ fn known_destination(router: &Router, raw: &Target) -> Option<Target> {
 async fn open(router: &Router, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
     let r = router.dispatch_with(target, ctx).await;
     if let Err(e) = &r {
-        crate::util::warn_failed_connection(&target.to_string(), &format!("{e:#}"));
+        crate::util::warn_failed_connection(&target.to_string(), &crate::connection_failure::chain_text(e));
     }
     r
 }

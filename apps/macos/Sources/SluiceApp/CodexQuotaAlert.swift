@@ -61,7 +61,7 @@ enum CodexQuotaAdvisor {
         }
     }
 
-    static func text(_ advice: QuotaAdvice, snapshot: CodexSnapshot?, privacy: PrivacyDisplay = .init(), now: Date = .now) -> (title: String, hint: String) {
+    static func text(_ advice: QuotaAdvice, snapshot: CodexSnapshot?, privacy: PrivacyDisplay, now: Date = .now) -> (title: String, hint: String) {
         QuotaAlertText.text(advice, service: "ChatGPT", label: { privacy.account(CodexQuotaAdvisor.label($0, in: snapshot)) }, now: now)
     }
 
@@ -78,7 +78,7 @@ enum CodexQuotaAdvisor {
         guard QuotaAlertRecord(defaults: defaults, key: "codexQuota.alerted").firstTime(advice) else { return }
         // The event keeps the real name (the list masks it as drawn); the system notification,
         // delivered once, is masked now (`PrivacyDisplay`).
-        let text = Self.text(advice, snapshot: snapshot, now: now)
+        let text = Self.text(advice, snapshot: snapshot, privacy: PrivacyDisplay(), now: now)
         let privacy = PrivacyDisplay.current(defaults)
         AppEvents.shared.post(NoticeCatalog.codexQuota(title: text.title, reason: text.hint, exhausted: advice.exhausted, key: advice.identity),
                               action: advice.target.map { target in

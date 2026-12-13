@@ -755,7 +755,7 @@ struct DualStackExit: Equatable {
         seen.map { L("\(subscriptionNodeLabel(node)) 以 \($0) 出站") } ?? L("\(subscriptionNodeLabel(node)) 出站 IP 版本不固定")
     }
     /// The addresses masked while 出口 IP is hidden (`PrivacyDisplay`).
-    func detail(_ privacy: PrivacyDisplay = .init()) -> String {
+    func detail(_ privacy: PrivacyDisplay) -> String {
         let exits = ips.map(privacy.exitIP).joined(separator: "、")
         return L("该节点为双栈（同时具备 IPv4 与 IPv6 出口），连接目标服务时使用 \(exits)，不在允许的出口内，请求已拦截。本机地址未暴露")
     }
@@ -1049,7 +1049,7 @@ extension HelperClient {
                 if node.isProblem, let dual = node.dualStackExit {
                     troubled.insert(key)
                     let guardName = g.name
-                    AppEvents.shared.post(NoticeCatalog.guardExitFamily(guard: title, title: L("\(dual.title(node.node))，请求已拦截"), detail: dual.detail()),
+                    AppEvents.shared.post(NoticeCatalog.guardExitFamily(guard: title, title: L("\(dual.title(node.node))，请求已拦截"), detail: dual.detail(PrivacyDisplay())),
                                           action: AppEventAction(title: dual.forceLabel) { [weak self] in
                                               Task { await self?.core?.forceExitFamily(guard: guardName, family: dual.wanted) }
                                           })

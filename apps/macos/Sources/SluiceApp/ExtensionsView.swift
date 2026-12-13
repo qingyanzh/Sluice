@@ -249,12 +249,20 @@ struct ExtensionsView: View {
     private func renameSheet(_ account: CodexAccount) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
-            SheetField(label: "账号备注", prompt: noteDraft.prompt, text: $newLabel)
+            SheetField(label: "账号备注", prompt: noteDraft.prompt(privacy), text: $newLabel)
+            // Clearing is its own action: an empty field keeps a hidden note (`AccountNoteDraft`).
+            // A cleared ChatGPT note goes back to the extension's default, the account's email.
+            Button("清除备注") {
+                renaming = nil
+                guard account.label != account.email else { return }
+                Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: account.email)) }
+            }
+            .inlineLink().disabled(account.label == account.email)
             SheetFooter(error: nil, primary: "保存", enabled: noteDraft.keepsOnEmpty || !newLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                         cancel: { renaming = nil }) {
                 renaming = nil
-                // An empty field over a masked note keeps the note (`AccountNoteDraft`).
-                let label = noteDraft.saved(newLabel)
+                // An empty field over a masked note keeps the note; the choice read now.
+                let label = noteDraft.saved(newLabel, privacy: privacy)
                 guard label != account.label else { return }
                 Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: label)) }
             }

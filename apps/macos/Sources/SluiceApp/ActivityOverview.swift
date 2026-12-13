@@ -323,7 +323,7 @@ extension Core {
     }
 
     /// `privacy` masks the problems' words as drawn (`PrivacyDisplay.redact`).
-    func activityFacts(problems: [AppEvent], privacy: PrivacyDisplay = .init()) -> ActivitySummary.Facts {
+    func activityFacts(problems: [AppEvent], privacy: PrivacyDisplay) -> ActivitySummary.Facts {
         ActivitySummary.Facts(
             state: state, proxyWithoutCore: proxyWithoutCore,
             takingOver: displayedSystemProxyOn || displayedEnhancedModeOn, takeoverTitle: takeoverDescription.title,

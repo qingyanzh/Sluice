@@ -116,10 +116,13 @@ struct ClaudeAccountsView: View {
         }
         .sheet(item: $editing) { profile in nameSheet(profile) }
         .sheet(isPresented: $renamingDefault) {
-            let name = noteDraft.saved(label)
+            // The choice read when the sheet is drawn and saved (`AccountNoteDraft`).
+            let name = noteDraft.saved(label, privacy: privacy)
             VStack(alignment: .leading, spacing: 16) {
                 SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
-                SheetField(label: "账号备注", prompt: noteDraft.prompt, text: $label)
+                SheetField(label: "账号备注", prompt: noteDraft.prompt(privacy), text: $label)
+                Button("清除备注") { defaultLabel = Self.storedDefaultLabel; renamingDefault = false }
+                    .inlineLink().disabled(defaultLabel == Self.storedDefaultLabel)
                 SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
                     defaultLabel = name.isEmpty ? Self.storedDefaultLabel : name; renamingDefault = false
                 }
@@ -384,11 +387,20 @@ struct ClaudeAccountsView: View {
     }
 
     private func nameSheet(_ profile: Profile) -> some View {
-        // An empty field over a masked note keeps the note (`AccountNoteDraft`).
-        let name = noteDraft.saved(label)
+        // An empty field over a masked note keeps the note; the choice read now (`AccountNoteDraft`).
+        let name = noteDraft.saved(label, privacy: privacy)
         return VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
-            SheetField(label: "账号备注", prompt: noteDraft.prompt, text: $label)
+            SheetField(label: "账号备注", prompt: noteDraft.prompt(privacy), text: $label)
+            // Clearing is its own action: the row then reads the account's email.
+            Button("清除备注") {
+                var updated = profiles
+                guard let index = updated.firstIndex(where: { $0.id == profile.id }) else { return }
+                updated[index].label = ""
+                save(updated)
+                editing = nil
+            }
+            .inlineLink().disabled(profile.label.isEmpty)
             SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { editing = nil }) {
                 var updated = profiles
                 guard let index = updated.firstIndex(where: { $0.id == profile.id }) else { return }

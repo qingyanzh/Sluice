@@ -745,7 +745,7 @@ impl Session {
                 Ok(result) => result,
                 Err(error) => {
                     if let Some(abort)=error.downcast_ref::<scripts::ScriptAbort>() {exchange.scripts.push(abort.run.clone());}
-                    exchange.error = Some(format!("{error:#}"));
+                    exchange.error = Some(crate::connection_failure::chain_text(&error));
                     crate::conns::attach_http(d.record, exchange);
                     return Err(error);
                 }
@@ -782,7 +782,7 @@ impl Session {
                     return Ok(simple(StatusCode::FORBIDDEN, None));
                 }
                 Err(error) => {
-                    exchange.error = Some(format!("{error:#}"));
+                    exchange.error = Some(crate::connection_failure::chain_text(&error));
                     crate::conns::attach_http(d.record, exchange);
                     return Err(error);
                 }

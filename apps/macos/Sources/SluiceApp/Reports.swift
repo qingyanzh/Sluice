@@ -398,7 +398,10 @@ struct SendDiagnosticsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var reports = ReportCenter.shared
     @State private var text = ""
-    @State private var contact = LicenseManager.shared.claims?.email ?? ""
+    /// The Sluice account's email prefills only while emails are shown; hidden, a button fills
+    /// it on the person's click (`PrivacyDisplay`).
+    @State private var contact = PrivacyDisplay.current().isHidden(.account) ? "" : LicenseManager.shared.claims?.email ?? ""
+    @PrivacySetting private var privacy
     @State private var attachments: [URL] = []
     @State private var choosingAttachments = false
     @State private var attachmentError: String?
@@ -426,8 +429,12 @@ struct SendDiagnosticsSheet: View {
                 Text("例如：开始时间、执行的操作、受影响的网站或应用").font(DS.body).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: 8) {
-                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
+                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact, secure: privacy.isHidden(.account) && !contact.isEmpty)
                     .sheetInvalid(!contactValid).disabled(sending)
+                if privacy.isHidden(.account), contact.isEmpty, let email = LicenseManager.shared.claims?.email {
+                    Button("使用账户邮箱") { contact = email }.inlineLink().disabled(sending)
+                        .appHelp(privacy.account(email))
+                }
                 Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.body)
                     .foregroundStyle(contactValid ? DS.ink3 : Verdict.problem.color)
             }

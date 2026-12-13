@@ -115,7 +115,7 @@ struct NodeRecord: Identifiable {
 
     /// The search reads the server as shown: while it is hidden a query matches only the mask,
     /// so the list never tells which row holds a hidden server (`PrivacyDisplay`).
-    func matches(_ query: String, privacy: PrivacyDisplay = .init()) -> Bool {
+    func matches(_ query: String, privacy: PrivacyDisplay) -> Bool {
         query.isEmpty || ([name, displayName, subscriptionNodeLabel(reference), kind, shownEndpoint(privacy), transport, source ?? ""] + hops).contains { $0.localizedCaseInsensitiveContains(query) }
     }
 }
@@ -307,6 +307,10 @@ struct NodesView: View {
                 ForEach(NodeSort.menu, id: \.rawValue) { Text(L($0.title)).tag($0.rawValue) }
             }
             .pickerStyle(.inline)
+            // The 服务器 column's eye: a system table's column title holds no button, so the
+            // page's view options carry it, with the eye's symbol and words (`PrivacyEyeButton`).
+            Divider()
+            PrivacyEyeMenuItem(kind: .server)
         } label: {
             // A filter in use shows as the filled symbol, as the system's own filter buttons.
             Label("筛选", systemImage: "line.3.horizontal.decrease.circle")
@@ -771,7 +775,7 @@ struct NodesView: View {
             ContentUnavailableView {
                 Label(loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"), systemImage: "exclamationmark.triangle")
             } description: {
-                Text(verbatim: core.catalogFailureText(failure))
+                Text(verbatim: privacy.redact(core.catalogFailureText(failure)))
             } actions: {
                 Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }
             }
@@ -831,7 +835,7 @@ struct NodesView: View {
             } else if let failure = loadError ?? core.catalogError {
                 // Always visible here, also when the empty view leads with adding nodes.
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.color)
-                Text(verbatim: core.catalogFailureText(failure)).lineLimit(1).appHelp(failure)
+                Text(verbatim: privacy.redact(core.catalogFailureText(failure))).lineLimit(1).appHelp(failure)
             } else if let absence = core.coreAbsence {
                 CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
             }
@@ -1126,6 +1130,7 @@ struct NodeNameCell: View {
 /// help; selecting a subscription opens its details in the inspector (`SubscriptionInspector`).
 struct NodeSourceCell: View {
     let section: NodeTableSection
+    @PrivacySetting private var privacy
 
     var body: some View {
         let health = SubscriptionHealth(section.status)
@@ -1138,7 +1143,8 @@ struct NodeSourceCell: View {
         // whole, never cut (“2” for “2 nodes”, a lone “·”).
         PriorityRow(spacing: DS.inline) {
             NodeSourceIcon(section: section).layoutValue(key: PriorityRow.Rank.self, value: 1_000)
-            Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.groupTitle).cellForeground(DS.ink)
+            // A subscription named after its address's host reads as the host does (`PrivacyDisplay`).
+            Text(verbatim: privacy.subscriptionName(subscriptionNodeLabel(section.title), url: section.status?.url ?? "")).font(DS.groupTitle).cellForeground(DS.ink)
                 .lineLimit(1).truncationMode(.middle)
                 .layoutValue(key: PriorityRow.Rank.self, value: 900).layoutValue(key: PriorityRow.Shrinks.self, value: true)
                 .layoutValue(key: PriorityRow.Grows.self, value: 500)
@@ -1159,7 +1165,7 @@ struct NodeSourceCell: View {
         .clipped()
         // A source's row is `DS.tableGroupRowHeight`, a step above its nodes'.
         .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
-        .appHelp([subscriptionNodeLabel(section.title), flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil,
+        .appHelp([privacy.subscriptionName(subscriptionNodeLabel(section.title), url: section.status?.url ?? ""), flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil,
                   SubscriptionHealth.summary(section.status, nodes: section.rows.count)]
             .compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
@@ -1318,9 +1324,11 @@ enum NodeRegionFilter {
     }
 }
 
+/// Copies `value`. What the person hid is never copied (`PrivacyDisplay`): a copy control of a
+/// hidden kind is off, and any other copy (details, a summary, a raw error) carries the mask.
 func copyText(_ value: String) {
     NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(value, forType: .string)
+    NSPasteboard.general.setString(PrivacyDisplay.current().redact(value), forType: .string)
 }
 
 /// "24 小时", "30 分钟", "45 秒".
@@ -1425,7 +1433,7 @@ struct SubscriptionInspector: View {
                 HStack(spacing: DS.gap) {
                     NodeSourceIcon(section: section, header: true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: subscriptionNodeLabel(section.title)).font(DS.display).foregroundStyle(DS.ink).lineLimit(1)
+                        Text(verbatim: privacy.subscriptionName(subscriptionNodeLabel(section.title), url: section.status?.url ?? "")).font(DS.display).foregroundStyle(DS.ink).lineLimit(1)
                         // The host masked while 订阅地址 is hidden, the eye beside it (`PrivacyDisplay`).
                         HStack(spacing: 4) {
                             Text(verbatim: status.map { L("订阅 · \(privacy.subscriptionHost($0.host))") } ?? L("订阅")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
@@ -1727,11 +1735,12 @@ struct NodeInspector: View {
                 }
             }
             NodePolicyGroupsSection(reference: node.reference)
-            if commands[.copyServer]?.enabled == true || commands[.testLatency] != nil {
+            if node.copyableEndpoint != nil || commands[.testLatency] != nil {
                 Section {
                     HStack {
-                        if let copy = commands[.copyServer], copy.enabled {
-                            Button(L("拷贝服务器")) { copy.perform() }
+                        // Disabled with its note while 节点服务器 is hidden (`PrivacyCopyControl`).
+                        if let endpoint = node.copyableEndpoint {
+                            PrivacyCopyControl(kind: .server, value: endpoint) { Text(L("拷贝服务器")) }
                         }
                         Spacer()
                         if let test = commands[.testLatency] {

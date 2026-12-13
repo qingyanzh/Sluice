@@ -72,7 +72,6 @@ struct RouteTrace: Decodable, Equatable {
 
     /// The steps in order, as (title, value, detail) rows; a proxy's server masked while 节点服务器
     /// is hidden (`PrivacyDisplay`; a direct exit's server is the target itself).
-    var steps: [(String, String, String)] { steps(PrivacyDisplay()) }
     func steps(_ privacy: PrivacyDisplay) -> [(String, String, String)] {
         var out: [(String, String, String)] = []
         out.append((L("出站模式"), L(mode == "rule" ? "规则" : mode == "global" ? "全局代理" : "直接连接"),

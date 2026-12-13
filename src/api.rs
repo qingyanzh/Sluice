@@ -931,7 +931,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 ctx.sniffed_domain = query_param(query, "sniffed").filter(|s| !s.is_empty());
                 match router.trace(&t, &ctx, query_param(query, "url").as_deref()).await {
                     Ok(trace) => ("200 OK", trace.to_string()),
-                    Err(e) => ("500 Internal Server Error", serde_json::json!({ "error": format!("{e:#}") }).to_string()),
+                    Err(e) => ("500 Internal Server Error", serde_json::json!({ "error": crate::connection_failure::chain_text(&e) }).to_string()),
                 }
             }
             _ => ("400 Bad Request", "{\"error\":\"missing or bad ?target=\"}".to_string()),

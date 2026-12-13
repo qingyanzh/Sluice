@@ -1744,6 +1744,13 @@
         [
           "async",
           "renameSheet",
+          "Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: account.email)) }",
+          1,
+          "a2c23627200e10e90c93b431fe475bccf911f2d42f302daf8fc974831b2f9805"
+        ],
+        [
+          "async",
+          "renameSheet",
           "Task { await manager.perform(CodexExtensionRequest(.rename, accountID: account.id, label: label)) }",
           1,
           "ab33df448178a4ed142130955f8256dada930b6356168e6290409b528987a6b5"

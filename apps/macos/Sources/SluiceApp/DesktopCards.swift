@@ -861,6 +861,7 @@ struct AccountList: View {
                 Text(verbatim: summary.name).font(DS.bodyStrong)
                 Text(L("\(summary.choices.count) 个账号")).font(DS.footnote).heroSecondary(DS.ink3)
                 Spacer()
+                PrivacyEyeButton(kind: .account)
             }
             .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 8)
             if summary.choices.isEmpty {

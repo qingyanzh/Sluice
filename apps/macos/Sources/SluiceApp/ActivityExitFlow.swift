@@ -715,7 +715,7 @@ struct ExitFlowCard: View {
 
     /// Line 2: “策略组 › 节点 · 出口 IP” as one line, cut in the middle when it does not fit; the
     /// address masked while 出口 IP is hidden (`PrivacyDisplay`).
-    static func place(_ exit: ExitFlowModel.Exit, privacy: PrivacyDisplay = .init()) -> String? {
+    static func place(_ exit: ExitFlowModel.Exit, privacy: PrivacyDisplay) -> String? {
         let route: String? = switch exit.kind {
         case .direct: nil
         case .folded: L("流量较小的出口")

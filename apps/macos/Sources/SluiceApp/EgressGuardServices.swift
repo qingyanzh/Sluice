@@ -195,6 +195,7 @@ struct GuardServiceDetail: View {
                 Spacer()
                 let passed = nodes.filter(\.allowed).count
                 if !nodes.isEmpty { Text(L("\(passed) / \(nodes.count) 已验证")).monospacedDigit().foregroundStyle(DS.ink3) }
+                PrivacyEyeButton(kind: .exitIP)
             }
         }
         Section {
@@ -292,7 +293,8 @@ struct GuardServiceDetail: View {
                 .font(DS.footnote).foregroundStyle(matching.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1).truncationMode(.tail)
                 .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
         } label: {
-            Text(range).font(DS.code).monospacedDigit().textSelection(.enabled)
+            // A single address (what the exit finder adds) is an exit IP: masked while hidden.
+            Text(verbatim: privacy.exitRange(range)).font(DS.code).monospacedDigit().textSelection(.enabled)
         }
     }
 
@@ -305,7 +307,7 @@ struct GuardServiceDetail: View {
             if let label = dual.allowLabel, let range = dual.other, !entry.expect.contains(range) {
                 Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }
                     .disabled(!core.canChangeProfile)
-                    .appHelp(L("将 \(range) 加入允许的出口，目标服务将看到该地址"))
+                    .appHelp(L("将 \(privacy.exitIP(range)) 加入允许的出口，目标服务将看到该地址"))
             }
         }
     }

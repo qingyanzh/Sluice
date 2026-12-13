@@ -716,6 +716,8 @@ final class Core {
         events = attachment == nil && discoverExisting ? .shared : AppEvents()
         let defaults = attachment?.preferences() ?? defaults
         self.defaults = defaults
+        // The app's own model: what is hidden is read from its store, the windows' too.
+        if discoverExisting { PrivacyDisplay.store = defaults }
         if let data = defaults.data(forKey: "subscriptionTraffic.v1"),
            let ledger = try? JSONDecoder().decode(SubscriptionTrafficLedger.self, from: data) { subscriptionTraffic = ledger }
         configPath = defaults.string(forKey: "configPath") ?? Core.defaultConfigPath

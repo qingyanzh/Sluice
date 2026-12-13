@@ -441,7 +441,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .appearance: "外观与界面语言"
         case .places: "菜单栏图标、Dock 图标与桌面卡片"
         case .features: "Token 用量与账号切换：开启后显示在主窗口侧栏"
-        case .privacy: "隐藏账号、出口 IP、订阅地址与节点服务器"
+        case .privacy: "隐藏邮箱、出口 IP、订阅地址与节点服务器"
         case .account: "Sluice 账户与授权"
         case .diagnostics: "导出诊断信息、崩溃报告与问题反馈"
         }

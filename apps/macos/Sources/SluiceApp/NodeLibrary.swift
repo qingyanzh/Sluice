@@ -568,6 +568,11 @@ extension Core {
         return nil
     }
 
+    /// The first free “订阅 N”.
+    nonisolated static func unnamedSubscription(taken: Set<String>) -> String {
+        (1...).lazy.map { String(format: L("订阅 %lld"), $0) }.first { !taken.contains($0) } ?? L("订阅")
+    }
+
     /// Adds a subscription to the library (or finds it, for an address already there).
     /// Returns the name it has there, or why it was not added. A local file is added as a copy in
     /// Sluice's folder (`importingSubscriptionFile`).
@@ -582,11 +587,14 @@ extension Core {
         let library = nodeLibrary
         let text = library.read()
         let profiles = profileTexts()
-        let base = name.trimmingCharacters(in: .whitespaces).isEmpty ? (URL(string: url)?.host ?? L("订阅")) : name.trimmingCharacters(in: .whitespaces)
+        let taken = NodeLibrary.takenNames(library: text, profiles: profiles)
+        // An unnamed subscription is “订阅 N”, not its address's host: a name is shown
+        // everywhere, and the host is what 订阅地址 hides (`PrivacyDisplay`).
+        let base = name.trimmingCharacters(in: .whitespaces).isEmpty ? Self.unnamedSubscription(taken: Set(taken.keys)) : name.trimmingCharacters(in: .whitespaces)
         // A taken name gets a number below; only an unusable one is refused.
         do { try SubscriptionChanges.validateName(base) } catch { return (nil, L("名称不能为空，不能以 @、#、; 开头，也不能包含 |、逗号、等号、双引号或换行")) }
         let added = NodeLibrary.addingSubscription(name: base, url: url, filter: filter, userAgent: userAgent, intervalSeconds: SubscriptionSource.intervalSeconds(hours: intervalHours),
-                                                   to: text, taken: NodeLibrary.takenNames(library: text, profiles: profiles))
+                                                   to: text, taken: taken)
         if !added.existed {
             if let error = await writeLibrary(added.text, expected: text) { return (nil, error) }
             libraryChanged()

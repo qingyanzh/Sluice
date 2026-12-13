@@ -938,6 +938,8 @@ extension Core {
             catalogNodes = catalog.nodes; catalogGroups = catalog.groups
             let profileText = readConfig()
             nodeRecords = Self.nodeRecords(subscription: catalog.nodes, profile: profileText, library: nodeLibrary.read())
+            // The servers a raw error may name, for `PrivacyDisplay.redact`.
+            KnownServers.set(nodeRecords.values.filter { $0.external == nil && !$0.isSubscription }.map(\.endpoint))
             groupDefinitions = Dictionary(StructuredConfig(profileText).groups.map { ($0.value.name, $0.value) }, uniquingKeysWith: { a, _ in a })
             scopeMissing = catalog.node_scope_missing ?? 0
             if state != .running || moduleStatus.isEmpty { moduleStatus = catalog.modules ?? [] }
@@ -988,7 +990,12 @@ extension Core {
             // The statuses are read again whether or not the update landed: a refused update
             // still has failures to show (VM 12-12: the old statuses stayed after an error).
             var failure: String?
-            do { try await api.updateSubscriptions(name: only) } catch { failure = error.localizedDescription }
+            do { try await api.updateSubscriptions(name: only) } catch {
+                // The core refuses a name it does not know (the list changed since the inspector
+                // was drawn): said in the app's words, not the core's English.
+                failure = only != nil && error.localizedDescription.hasPrefix("unknown subscription")
+                    ? L("未找到此订阅，订阅列表已变化") : error.localizedDescription
+            }
             if let fresh = try? await api.subscriptions(), acceptsControlReply(path: path, generation: generation) {
                 receiveSubscriptions(fresh)
                 _ = await refreshPolicies(api)

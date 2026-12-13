@@ -137,7 +137,7 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
             }
         }
         Ok(None) => {}
-        Err(e) => crate::util::warn_failed_connection(&target.to_string(), &format!("{e:#}")),
+        Err(e) => crate::util::warn_failed_connection(&target.to_string(), &crate::connection_failure::chain_text(&e)),
     }
 }
 

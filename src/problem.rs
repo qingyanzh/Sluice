@@ -174,7 +174,7 @@ impl Failure {
     pub fn of(error: &anyhow::Error) -> Failure {
         let cause = error.chain().filter_map(|e| e.downcast_ref::<Cause>()).last();
         let (code, status, line) = classify(error);
-        Failure { code, status, line, other: cause.and_then(|c| c.other.clone()), port: cause.and_then(|c| c.port), raw: crate::diag::redact(&format!("{error:#}")) }
+        Failure { code, status, line, other: cause.and_then(|c| c.other.clone()), port: cause.and_then(|c| c.port), raw: crate::diag::redact(&crate::connection_failure::chain_text(error)) }
     }
 }
 

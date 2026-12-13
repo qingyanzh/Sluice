@@ -669,7 +669,11 @@ struct BlockDetail: View {
                     Image(systemName: "app.dashed").font(DS.toolbarTitle).foregroundStyle(DS.ink3).frame(width: 32, height: 32)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(block.host).font(DS.heading).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    HStack(spacing: DS.inline) {
+                        Text(block.host).font(DS.heading).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        Spacer(minLength: DS.inline)
+                        PrivacyEyeButton(kind: .exitIP)
+                    }
                     Text(ConnectionNote.guardText(block.reason)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -720,6 +724,7 @@ struct BlockDetail: View {
 /// Adds or edits one guard: what it covers, the exits it allows, and where its traffic goes.
 struct EgressGuardEditor: View {
     @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
     @State var entry: EgressGuardSettings.Entry
     let isNew: Bool
     let existing: [String]
@@ -849,7 +854,8 @@ struct EgressGuardEditor: View {
                         ForEach(entry.expect, id: \.self) { range in
                             HStack(spacing: 12) {
                                 Image(systemName: "checkmark.shield").foregroundStyle(DS.ink2).font(DS.footnote).fontWeight(.semibold)
-                                Text(range).font(DS.code).textSelection(.enabled)
+                                // A single address is an exit IP: masked while hidden (`PrivacyDisplay.exitRange`).
+                                Text(verbatim: privacy.exitRange(range)).font(DS.code).textSelection(.enabled)
                                 Spacer()
                                 Button { entry.expect.removeAll { $0 == range } } label: { Image(systemName: "minus.circle.fill") }
                                     .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")

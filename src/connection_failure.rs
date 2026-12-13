@@ -136,29 +136,27 @@ impl fmt::Display for Cause {
     }
 }
 impl Error for Cause {
-    /// The wrapped error, less its top link when that link only says what this cause already
-    /// says: `message` is the wrapped error's own top message, so a plain message or context
-    /// link repeated it in every `{:#}` chain (VM round 16: "connect to 127.0.0.1:1: connect to
-    /// 127.0.0.1:1: Connection refused"). A typed link stays, since callers find it in the chain
-    /// (`annotated`, `typed_code`, `problem::classify`, the io kinds `netstate` reads).
     fn source(&self) -> Option<&(dyn Error + 'static)> {
-        let top: &(dyn Error + 'static) = self.source.as_ref();
-        match top.source() {
-            Some(below) if !typed(top) => Some(below),
-            _ => Some(top),
-        }
+        Some(self.source.as_ref())
     }
 }
 
-/// An error whose type, not only its words, matters to someone reading the chain.
-fn typed(error: &(dyn Error + 'static)) -> bool {
-    // Not this `Cause`: an outer one carries the failure it found (`Failure::of`), so a cause
-    // tagged again says its message once.
-    error.is::<crate::problem::Cause>()
-        || error.is::<io::Error>()
-        || error.is::<rustls::Error>()
-        || error.is::<tokio::time::error::Elapsed>()
-        || error.is::<quinn::ConnectionError>()
+/// An error's causes as `{:#}` joins them, each said once: a link whose text is the previous
+/// link's is left out. A `Cause` repeats the top message of the error it wraps (so `to_string`
+/// reads as before), and `Failure::error("X")` wraps a message "X"; joined plainly they read
+/// "connect to 127.0.0.1:1: connect to 127.0.0.1:1: Connection refused" (VM round 16). Every
+/// link stays in the chain for whoever looks for its type; only the words are deduplicated.
+pub fn chain_text(error: &anyhow::Error) -> String {
+    let mut out = String::new();
+    let mut last: Option<String> = None;
+    for link in error.chain() {
+        let text = link.to_string();
+        if last.as_deref() == Some(text.as_str()) { continue; }
+        if !out.is_empty() { out.push_str(": "); }
+        out.push_str(&text);
+        last = Some(text);
+    }
+    out
 }
 
 fn annotated(error: &(dyn Error + 'static)) -> Option<Failure> {
@@ -231,23 +229,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_tagged_context_is_said_once_and_keeps_its_io_error() {
-        let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
-        let error = tag(anyhow::Error::new(refused).context("connect to 127.0.0.1:1"), Stage::Target, Code::Connect);
-        let text = format!("{error:#}");
-        assert_eq!(text.matches("connect to 127.0.0.1:1").count(), 1, "{text}");
+    fn chain_text_says_each_link_once() {
+        let refused = || io::Error::from(io::ErrorKind::ConnectionRefused);
+        // A tagged context: the cause repeats the context's words.
+        let error = tag(anyhow::Error::new(refused()).context("connect to 127.0.0.1:1"), Stage::Target, Code::Connect);
+        assert_eq!(chain_text(&error), "connect to 127.0.0.1:1: connection refused");
         assert_eq!(error.to_string(), "connect to 127.0.0.1:1");
-        assert!(error.chain().any(|e| e.downcast_ref::<io::Error>().is_some_and(|io| io.kind() == io::ErrorKind::ConnectionRefused)));
-        assert_eq!(Failure::of(&error, Stage::Node, Code::Failed).stage, Stage::Target);
         // Tagged twice, still once.
         let again = tag(error, Stage::Node, Code::Handshake);
-        assert_eq!(format!("{again:#}").matches("connect to 127.0.0.1:1").count(), 1, "{again:#}");
+        assert_eq!(chain_text(&again), "connect to 127.0.0.1:1: connection refused");
+        // `Failure::error("X")` and a wrap without context.
+        assert_eq!(chain_text(&Failure::new(Code::Dns, Stage::Target).error("x.example: no addresses")), "x.example: no addresses");
+        assert_eq!(chain_text(&Failure::new(Code::Refused, Stage::Target).wrap(refused())), "connection refused");
+        // Different words are all kept.
+        assert_eq!(chain_text(&anyhow::anyhow!("inner").context("outer")), "outer: inner");
     }
 
     #[test]
-    fn a_typed_leaf_stays_in_the_chain() {
-        let error = Failure::new(Code::Timeout, Stage::Target).wrap(io::Error::from(io::ErrorKind::TimedOut));
-        assert!(error.chain().any(|e| e.is::<io::Error>()));
+    fn every_link_keeps_its_type() {
+        #[derive(Debug)]
+        struct Custom;
+        impl std::fmt::Display for Custom { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("custom") } }
+        impl Error for Custom {}
+        // Any error type, the core's own included (`ScriptAbort`, `hyper::Error`): no allowlist.
+        let wrapped = Failure::new(Code::Failed, Stage::Target).wrap(anyhow::Error::new(Custom).context("custom step"));
+        assert!(wrapped.chain().any(|e| e.is::<Custom>()));
+        let leaf = Failure::new(Code::Handshake, Stage::Node).wrap(russh::Error::Disconnect);
+        assert!(leaf.chain().any(|e| e.is::<russh::Error>()));
+        let io = tag(io::Error::from(io::ErrorKind::TimedOut), Stage::Target, Code::Timeout);
+        assert!(io.chain().any(|e| e.is::<io::Error>()));
     }
 
     #[test]

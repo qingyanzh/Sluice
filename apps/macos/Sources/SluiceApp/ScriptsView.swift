@@ -328,6 +328,8 @@ struct ScriptsInspectorKey: Equatable {
 /// The scripts page's inspector: one script (when it runs, its file and source, its hash, a load
 /// error apart from a run's, its last run), several (how many, on and off), or what to do.
 struct ScriptsInspectorPane: View {
+    /// A script's failure names hosts and addresses: masked as everywhere (`PrivacyDisplay.redact`).
+    @PrivacySetting private var privacy
     @Environment(Core.self) private var core
     let model: ScriptsInspection
 
@@ -385,7 +387,7 @@ struct ScriptsInspectorPane: View {
                         Text(verbatim: run.outcomeLabel).foregroundStyle(run.error != nil ? Verdict.problem.color : DS.ink2)
                     }
                     if let failure = run.error {
-                        Text(verbatim: failure).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled)
+                        Text(verbatim: privacy.redact(failure)).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     ForEach(Array(run.notes.enumerated()), id: \.offset) { _, note in

@@ -57,8 +57,8 @@ final class InterfaceStateTests: XCTestCase {
         XCTAssertTrue(node.isSubscription)
         XCTAssertEqual(node.endpoint, "example.com")
         XCTAssertEqual(node.filter, "HK")
-        XCTAssertFalse(node.matches("secret"))
-        XCTAssertFalse(node.matches("hidden"))
+        XCTAssertFalse(node.matches("secret", privacy: PrivacyDisplay()))
+        XCTAssertFalse(node.matches("hidden", privacy: PrivacyDisplay()))
         XCTAssertNil(node.copyableEndpoint)
     }
 
@@ -96,7 +96,7 @@ final class InterfaceStateTests: XCTestCase {
         XCTAssertEqual(node.endpoint, "[2001:db8::1]:443")
         XCTAssertEqual(node.copyableEndpoint, "[2001:db8::1]:443")
         XCTAssertEqual(node.transport, "WebSocket / TLS")
-        XCTAssertTrue(node.matches("vLeSs"))
+        XCTAssertTrue(node.matches("vLeSs", privacy: PrivacyDisplay()))
         let hy2 = NodeRecord(line: "HY = hysteria2, example.com, 443, password=private", id: "2")
         XCTAssertEqual(hy2.transport, "QUIC / TLS")
     }

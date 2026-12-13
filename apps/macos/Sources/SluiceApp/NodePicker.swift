@@ -237,6 +237,7 @@ struct ExitFinder: View {
                     if failed > 0 { Text(L("\(failed) 个失败")).foregroundStyle(Verdict.problem.color) }
                 }
                 .font(DS.footnote).foregroundStyle(DS.ink3)
+                PrivacyEyeButton(kind: .exitIP)
                 Spacer()
                 Button("重新选择") { run.phase = .choosing }.glassButton().disabled(run.phase == .measuring)
                 Button(run.chosen.isEmpty ? L("完成") : L("加入 \(run.chosen.count) 个")) { done(Array(run.chosen).sorted()) }
@@ -322,7 +323,7 @@ struct ExitFinderResults: View {
                     if result.running {
                         Text("正在检测").font(DS.footnote).foregroundStyle(DS.ink3)
                     } else if !result.reached {
-                        Text(verbatim: result.error ?? L("未能获取出口")).font(DS.footnote).foregroundStyle(Verdict.problem.color).lineLimit(1).appHelp(result.error ?? "")
+                        Text(verbatim: privacy.redact(result.error) ?? L("未能获取出口")).font(DS.footnote).foregroundStyle(Verdict.problem.color).lineLimit(1).appHelp(result.error ?? "")
                     }
                 }
                 Spacer(minLength: 8)
