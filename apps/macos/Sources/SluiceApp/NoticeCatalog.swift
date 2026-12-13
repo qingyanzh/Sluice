@@ -134,10 +134,11 @@ enum NoticeCatalog {
             } else {
                 notice.set(.error, L("找不到\(thing)的文件"), L("文件已被移动或删除"), fix)
             }
+        // The health's own words (`SubscriptionHealth`: 流量已用完, 已过期), as every page says them.
         case .subscriptionDepleted:
-            notice.set(.warning, L("订阅「\(name)」流量已用尽"), L("其节点可能无法连接"), .showSubscriptions)
+            notice.set(.warning, L("订阅「\(name)」流量已用完"), L("其节点可能无法连接"), .showSubscriptions)
         case .subscriptionExpired:
-            notice.set(.warning, L("订阅「\(name)」已到期"), L("其节点可能无法连接"), .showSubscriptions)
+            notice.set(.warning, L("订阅「\(name)」已过期"), L("其节点可能无法连接"), .showSubscriptions)
         case .groupEmpty:
             notice.set(.warning, L("策略组「\(name)」无可用节点"), L("经该组的连接将被拒绝"), .editGroup(name))
         case .scopeMissing:
@@ -265,6 +266,8 @@ enum NoticeCatalog {
     /// when it knows the error, else the raw text's first readable line without markup (an
     /// HTML error page at times), never the bare “操作未完成”.
     static func shortReason(_ raw: String) -> String {
+        // A classified failure by its cause alone: the caller names the object.
+        if let cause = raw.split(separator: "\n").lazy.compactMap({ CoreProblem.fatal(fromLine: String($0)) }).first.flatMap(Self.cause) { return cause }
         let known = explain(raw)
         if known.code != .failed { return known.title }
         // A download's usual failures, worded as the catalogue words them (VM 12-12: a module's
@@ -282,6 +285,26 @@ enum NoticeCatalog {
             .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? raw
         let line = plain.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         return line.count > 120 ? String(line.prefix(119)) + "…" : line
+    }
+
+    /// A download's or file's failure as its cause, without the object it happened to (“连接超时”,
+    /// “地址不存在（HTTP 404）”): for a line that already names the object. Nil for other codes.
+    static func cause(_ problem: CoreProblem) -> String? {
+        switch NoticeCode(rawValue: problem.code) ?? .failed {
+        case .fetchNoNodes: L("未返回可用节点")
+        case .fetchTimeout: L("连接超时")
+        case .fetchDns: L("无法解析服务器地址")
+        case .fetchUnreachable: L("无法连接服务器")
+        case .fetchTls: L("安全连接失败")
+        case .fetchDenied: String(format: L("服务器拒绝访问（HTTP %lld）"), problem.status ?? 403)
+        case .fetchNotFound: String(format: L("地址不存在（HTTP %lld）"), problem.status ?? 404)
+        case .fetchRateLimited: L("更新过于频繁（HTTP 429）")
+        case .fetchServerError: String(format: L("服务器异常（HTTP %lld）"), problem.status ?? 500)
+        case .fetchInvalid: L("内容无法解析")
+        case .fileProtected: L("文件位于受隐私保护的文件夹")
+        case .fileMissing: L("文件已被移动或删除")
+        default: nil
+        }
     }
 
     static func explain(_ raw: String) -> AppNotice {

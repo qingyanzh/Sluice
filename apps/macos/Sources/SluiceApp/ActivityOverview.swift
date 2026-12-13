@@ -304,7 +304,7 @@ extension Core {
     /// rule's policy resolving to DIRECT (a group set to it, too). The one place this is
     /// decided: the route's last link and the exit lookups' wording both read it.
     var defaultRouteEndsDirect: Bool {
-        mode == "direct" || currentOutboundReference.uppercased() == "DIRECT"
+        mode == "direct" || Outbound.isDirect(currentOutboundReference)
     }
 
     /// The listeners an app can be pointed at by hand.
@@ -327,18 +327,11 @@ extension Core {
             listening: activityListening, attention: subscriptionAttention())
     }
 
-    /// Subscriptions near their end (`SubscriptionStatus.urgency` 1: within a week, or over 90%
-    /// used), one sentence each. Expired and used-up ones are the core's problems already.
+    /// Subscriptions that need attention the core does not report itself, one sentence each
+    /// (`SubscriptionHealth.attentionLine`). Failed updates, expired and used-up plans are the
+    /// core's problems already.
     func subscriptionAttention(now: Date = Date()) -> [String] {
-        subscriptions.filter { !$0.url.hasPrefix("sluice:") && $0.urgency(now: now) == 1 }.map { item in
-            let name = subscriptionShortLabel(item.group)
-            if let date = item.expiryDate, date.timeIntervalSince(now) < 7 * 86400 {
-                let days = max(1, Int(ceil(date.timeIntervalSince(now) / 86400)))
-                return String(format: L("订阅“%@”%d 天后到期"), name, days)
-            }
-            // Used rounds up (6.7): 99.6% used is not yet "100%", and 0.4% is "<1%", not "0%".
-            return String(format: L("订阅“%@”已用 %@"), name, DisplayFormat.percent(item.usedFraction ?? 0, rounding: .up))
-        }
+        realSubscriptions.compactMap { SubscriptionHealth.attentionLine($0, now: now) }
     }
 }
 
@@ -524,7 +517,7 @@ struct ActivityConclusion: View {
 
     /// "5 次失败 · 连接超时 · 经 香港 01" (7.4): the reason, not a verdict word.
     static func failingDetail(_ target: ActivityFacts.FailingTarget) -> String {
-        let via = target.outbound.map { $0 == "DIRECT" ? L("直连") : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel($0))) }
+        let via = target.outbound.map { Outbound.isDirect($0) ? Outbound.title($0) : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel($0))) }
         return [String(format: L("%lld 次失败"), target.count), target.timedOut ? L("连接超时") : L("连接失败"), via].compactMap { $0 }.joined(separator: " · ")
     }
 

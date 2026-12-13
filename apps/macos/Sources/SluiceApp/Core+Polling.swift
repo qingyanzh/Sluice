@@ -175,19 +175,49 @@ extension Core {
     /// The same, as a notice: its `code` says whether the failure was classified at all
     /// (`.failed` is the generic one), so a page never compares the wording.
     func catalogFailureNotice(_ failure: String) -> AppNotice {
-        let named = catalogProblems.first { problem in
+        catalogProblem(failure).map { NoticeCatalog.notice(for: $0) } ?? NoticeCatalog.explain(failure)
+    }
+
+    /// The catalog read's classified problem for the subscription a warning names.
+    private func catalogProblem(_ failure: String) -> CoreProblem? {
+        catalogProblems.first { problem in
             guard let subject = problem.subject, ["subscription", "template"].contains(subject.kind),
                   problem.code.hasPrefix("fetch.") || problem.code.hasPrefix("file.") else { return false }
             return failure.split(separator: "\n").contains { $0.hasPrefix(subject.name + ": ") }
         }
-        return named.map { NoticeCatalog.notice(for: $0) } ?? NoticeCatalog.explain(failure)
     }
 
     /// What is wrong with a subscription (or template) by name, worded by the catalog.
     func problem(forSubscription name: String) -> AppNotice? {
-        let mine = coreProblems.filter { ["subscription", "template"].contains($0.subject?.kind) && $0.subject?.name == name }
-        return (mine.first { $0.code.hasPrefix("fetch.") || $0.code.hasPrefix("file.") } ?? mine.first).map(NoticeCatalog.notice(for:))
+        subscriptionProblem(name).map(NoticeCatalog.notice(for:))
     }
+
+    /// The running core's problem for a subscription (or template), a download's first.
+    private func subscriptionProblem(_ name: String) -> CoreProblem? {
+        let mine = coreProblems.filter { ["subscription", "template"].contains($0.subject?.kind) && $0.subject?.name == name }
+        return mine.first { $0.code.hasPrefix("fetch.") || $0.code.hasPrefix("file.") } ?? mine.first
+    }
+
+    /// Why a subscription's last update failed, worded once for every page (6.9 失败, 同源): the
+    /// core's classified problem for it, else the catalog's reading of the raw error. Nil when its
+    /// last update did not fail. The subscription card, the status menu, the nodes page's row and
+    /// inspector and the policy group that lost its nodes all read it.
+    func subscriptionFailure(_ name: String) -> AppNotice? {
+        guard let raw = subscriptions.first(where: { $0.group == name })?.lastError else { return nil }
+        return problem(forSubscription: name) ?? catalogFailureNotice(raw)
+    }
+
+    /// The same failure as its cause in a few words, without naming the subscription (the
+    /// caller already does: “订阅“A”更新失败：连接超时”), for a row, a help line or a group's
+    /// detail; the raw error stays in the detail. The core's classification first
+    /// (`NoticeCatalog.cause`), else the catalog's reading of the raw text (`shortReason`).
+    func subscriptionFailureReason(_ name: String) -> String? {
+        guard let raw = subscriptions.first(where: { $0.group == name })?.lastError else { return nil }
+        return (subscriptionProblem(name) ?? catalogProblem(raw)).flatMap(NoticeCatalog.cause) ?? NoticeCatalog.shortReason(raw)
+    }
+
+    /// The subscriptions people see: a Sluice template (`sluice:`) is rules, not a subscription.
+    var realSubscriptions: [SubscriptionStatus] { subscriptions.filter { !$0.isTemplate } }
 
     private func followEvents(_ api: APIClient) async {
         var backoff: Double = 1
@@ -249,7 +279,7 @@ extension Core {
                         traffic: Traffic(up: event.totalUp, down: event.totalDown, active: event.active),
                         at: time, statsSample: TrafficStatsSample(timeMs: event.timeMs, up: event.up,
                                                                 down: event.down, policies: event.policies))
-            if !recentRateObservers.isEmpty, connections.contains(where: { $0.endMs == nil && $0.outbound != "REJECT" }) {
+            if !recentRateObservers.isEmpty, connections.contains(where: { $0.endMs == nil && !Outbound.isReject($0.outbound) }) {
                 requestsDirty = true
             }
             refreshEventSnapshots(api)

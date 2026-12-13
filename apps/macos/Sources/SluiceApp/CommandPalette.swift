@@ -192,7 +192,7 @@ struct CommandPalette: View {
             systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.strategyGroups.map(core.groupContext().facts),
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
-            hasSubscriptions: !core.subscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,
+            hasSubscriptions: !core.realSubscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,
             guardCardShown: DesktopCards.isEnabled(.guardStatus), accountCardShown: DesktopCards.isEnabled(.accounts),
             accountsFeature: OptionalFeature.accounts.isOn())
     }

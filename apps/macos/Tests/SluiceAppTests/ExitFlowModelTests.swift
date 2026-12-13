@@ -14,7 +14,8 @@ final class ExitFlowModelTests: XCTestCase {
         T.Connection(id: 0, app: app, policy: policy, chain: [policy], outbound: exit, up: up, down: down)
     }
     var ai: M.Guard {
-        M.Guard(name: "chatgpt", policy: "AI", currentNode: "美国 02", exitIPs: ["美国 02": ["198.51.100.24"]], verified: ["美国 02": true])
+        M.Guard(name: "chatgpt", policy: "AI", currentNode: "美国 02", exitIPs: ["美国 02": ["198.51.100.24"]],
+                verdicts: ["美国 02": GuardStatus.Node(node: "美国 02", state: "verified", allowed: true, ips: ["198.51.100.24"], checkedMs: nil, error: nil).verdict])
     }
 
     /// Open connections by what they are, with their id and byte totals so far.
@@ -224,11 +225,13 @@ final class ExitFlowModelTests: XCTestCase {
     func testAFailedCheckIsNotAWrongExit() {
         var t = T()
         var g = ai
-        g.verified = ["美国 02": false]
-        g.failed = ["美国 02": "probe HTTPS handshake: received corrupt message"]
+        let failed = GuardStatus.Node(node: "美国 02", state: "failed", allowed: false, ips: [], checkedMs: nil, error: "probe HTTPS handshake: received corrupt message")
+        g.verdicts = ["美国 02": failed.verdict]
+        g.failed = ["美国 02": failed.error]
         let us = run(&t, from: 0, seconds: 1, [], guards: [g]).exits.first { $0.id == "美国 02" }
         XCTAssertEqual(us?.checkFailed, true)
-        XCTAssertEqual(us?.kind, .guarded(name: "chatgpt", verified: nil))
+        XCTAssertEqual(us?.kind, .guarded(name: "chatgpt", verdict: failed.verdict))
+        XCTAssertEqual(us.map(ExitFlowCard.exceptions)?.map(\.0), [L("检测失败")])
     }
 
     func testNamesAndTheExitLayersProblem() {

@@ -426,7 +426,9 @@ struct DashboardRequestsView: View {
     }
 
     private func table(_ rows: [DashboardRequest]) -> some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
+        // Read here, outside the cells (6.9 崩溃): the guard page's name for each guarded service.
+        let guardTitles = RuleReading.guardTitles(core)
+        return Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
             // Who, where, why, how, how much: the destination comes right after the client
             // so it stays in view at the narrowest window; figures sit together at the end.
             // A failed connection's dot leads the time; arrival order (the request number) sorts
@@ -442,7 +444,7 @@ struct DashboardRequestsView: View {
                 .width(min: 80, ideal: Self.ideal("client")).customizationID("client").disabledCustomizationBehavior(.visibility)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
                 .width(min: 120, ideal: fittedColumns.filling("url", in: fit, width: tableWidth)).customizationID("url").disabledCustomizationBehavior(.visibility)
-            TableColumn("规则", value: \.rule) { RuleCell(type: $0.ruleType, value: $0.ruleValue) }
+            TableColumn("规则", value: \.rule) { RuleCell(reading: RuleReading(rule: $0.rule, position: nil, guardTitles: guardTitles)) }
                 .width(min: 96, ideal: Self.ideal("rule")).customizationID("rule")
             TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }
                 .width(min: 72, ideal: Self.ideal("policy")).customizationID("policy")

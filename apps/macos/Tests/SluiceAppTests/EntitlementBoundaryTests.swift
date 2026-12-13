@@ -8,7 +8,7 @@ final class EntitlementBoundaryTests: XCTestCase {
         let status = try JSONDecoder().decode(SubscriptionStatus.self, from: data)
         XCTAssertEqual(status.used, .max)
         XCTAssertEqual(status.usedFraction, 1)
-        XCTAssertEqual(status.urgency(), 0)
+        XCTAssertEqual(SubscriptionHealth(status).kind, .depleted)
         var normal = status
         normal.upload = 3; normal.download = 4
         XCTAssertEqual(normal.used, 7)

@@ -43,7 +43,7 @@ private final class GuardMemoryDefaults: UserDefaults, @unchecked Sendable {
         let guardJSON = #"{"name":"test","policy":"P","expect":[],"blocked":18446744073709551615,"nodes":[],"recent":[{"time_ms":-9223372036854775808,"target":"test:443","ips":[],"reason":"blocked"}]}"#
         let json = "{\"strict\":false,\"recheck\":60,\"real\":[],\"guards\":[\(guardJSON),\(guardJSON)]}"
         let status = try JSONDecoder().decode(GuardStatus.self, from: Data(json.utf8))
-        XCTAssertEqual(status.totalBlocked, .max)
+        XCTAssertEqual(status.totalRefusals, .max)
         XCTAssertEqual(EgressGuardPresentation.badge(status.guards[0], running: true).0, "暂无可检测节点")
     }
     func testInvalidRangesNeverMatchAnExit() {

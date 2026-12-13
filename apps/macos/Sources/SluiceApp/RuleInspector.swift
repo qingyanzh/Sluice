@@ -142,13 +142,11 @@ private struct RuleInspector: View {
     /// The rule set this rule reads: its entries and last update from the running core, a link to
     /// its row on the rule sets page; “—” while the core is not running.
     @ViewBuilder private var ruleSetRows: some View {
-        if let failure = ruleSet?.error {
+        let health = FetchHealth(failure: ruleSet?.error, hasContent: ruleSet?.updated_at != nil)
+        if let word = health.word {
             // The rule set page's own words for a failed update (6.4 一个词一种颜色).
-            let kept = ruleSet?.updated_at != nil
-            LabeledContent(L("状态")) {
-                Text(kept ? L("更新未完成") : L("尚无可用内容")).foregroundStyle((kept ? Verdict.attention : Verdict.problem).color)
-            }
-            .appHelp(NoticeCatalog.shortReason(failure))
+            LabeledContent(L("状态")) { Text(word).foregroundStyle(health.verdict.color) }
+                .appHelp(health.reason ?? "")
         }
         LabeledContent("条目", value: ruleSet.map { L("\(DisplayFormat.count($0.entries)) 条") } ?? DisplayFormat.none)
             .appHelp(core.state == .running ? "" : L("内核运行后读取规则集"))
@@ -181,21 +179,12 @@ private struct RuleInspector: View {
                     LatencyReadingRow(reading: LatencyReading(milliseconds: facts.latency, testing: facts.testing))
                 }
             } else {
-                LabeledContent("策略", value: Self.builtIn(rule.policy) ?? subscriptionShortLabel(rule.policy))
-                if Self.builtIn(rule.policy) == nil || rule.policy.uppercased() == "DIRECT" {
+                LabeledContent("策略", value: Outbound.title(rule.policy))
+                if !Outbound.isReject(rule.policy) {
                     LatencyReadingRow(reading: LatencyReading(milliseconds: core.nodeLatency(rule.policy),
                                                               testing: core.isTesting(node: rule.policy)))
                 }
             }
-        }
-    }
-
-    /// The core's own outbounds in words (8): 直连, 拒绝 (the panel's outbound filter words).
-    static func builtIn(_ policy: String) -> String? {
-        switch policy.uppercased() {
-        case "DIRECT": L("直连")
-        case "REJECT", "REJECT-DROP", "REJECT-TINYGIF": L("拒绝")
-        default: nil
         }
     }
 
@@ -217,7 +206,7 @@ private struct RulesSelectionInspector: View {
     let commands: CommandSet
 
     var body: some View {
-        let policies = Self.counted(rules.map { RuleInspector.builtIn($0.policy) ?? subscriptionShortLabel($0.policy) })
+        let policies = Self.counted(rules.map { Outbound.title($0.policy) })
         let sources = Self.counted(rules.map { RuleOrigin(rule: $0, local: local.contains($0.id)).short })
         Form {
             Section {

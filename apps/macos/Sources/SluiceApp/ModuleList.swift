@@ -392,10 +392,12 @@ private struct ModuleCard: View {
                 Text(arguments.compactMap { $0.count == 3 ? "\($0[0]) = \($0[2])" : nil }.joined(separator: L("，")))
                     .font(DS.codeSmall).foregroundStyle(DS.ink2).lineLimit(2)
             }
+            // A stale download keeps the last version (`FetchHealth`, the rule sets' words).
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
+                let health = FetchHealth(failure: stale, hasContent: true)
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
-                    Text(L("更新未完成，仍在使用上次下载的版本：") + NoticeCatalog.shortReason(stale)).font(DS.body).foregroundStyle(DS.ink2)
+                    Image(systemName: health.symbol).foregroundStyle(health.verdict.color)
+                    Text(String(format: L("%@，仍在使用上次下载的版本：%@"), health.word ?? "", health.reason ?? "")).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true).appHelp(stale)
                 }
             }

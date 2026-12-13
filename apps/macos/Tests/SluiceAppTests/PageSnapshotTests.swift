@@ -199,8 +199,6 @@ final class PageSnapshotTests: XCTestCase {
             ("settings-appearance", AnyView(SettingsPaneContent(pane: .appearance).frame(width: 720, height: 620))),
             ("settings-places", AnyView(SettingsPaneContent(pane: .places).frame(width: 720, height: 620))),
             ("group-types", AnyView(SheetPicker(label: "类型", selection: .constant("url-test"), choices: GroupConfigSheet.typeChoices).padding(20).frame(width: 380).background(DS.sheet))),
-            ("traffic-1", AnyView(Self.traffic(1))), ("traffic-2", AnyView(Self.traffic(2))), ("traffic-3", AnyView(Self.traffic(3))),
-            ("traffic-4", AnyView(Self.traffic(4))), ("traffic-6", AnyView(Self.traffic(6))),
             ("profile-history", AnyView(ProfileHistorySheet())),
             ("new-profile", AnyView(NewProfileSheet())),
             ("node-scope", AnyView(NodeScopeSheet(profile: "base"))),
@@ -537,21 +535,6 @@ final class PageSnapshotTests: XCTestCase {
 
     static func tokenReport() -> TokenReport {
         TokenReport.make(tokenEvents(), tool: .codex, now: tokenNow, calendar: .current) { _ in nil }
-    }
-
-    /// The subscription traffic card's content for `count` subscriptions, at the card's size.
-    static func traffic(_ count: Int) -> some View {
-        let names = ["RESIP", "测试", "魔戒", "工作", "备用", "家里"]
-        let items = (0..<count).map { index -> SubscriptionTrafficLayout.Item in
-            let json = #"{"group":"\#(names[index])","url":"x","download":\#(UInt64(index + 1) * 60_000_000_000),"total":200000000000,"node_count":3}"#
-            let status = try? JSONDecoder().decode(SubscriptionStatus.self, from: Data(json.utf8))
-            return .init(name: names[index], status: index == 2 ? nil : status, today: UInt64(index + 1) * 170_000_000,
-                         week: [1, 3, 2, 5, 4, 6, 7].map { UInt64($0) * 40_000_000 })
-        }
-        return DashboardCard(title: "订阅流量", icon: "chart.bar.xaxis", tint: DS.violet, note: "今日 · 1 GB") {
-            SubscriptionTrafficLayout(items: items)
-        }
-        .frame(width: 520, height: DS.dashboardCardHeight).padding(20)
     }
 
     static func flow() -> PolicyFlowLayout {

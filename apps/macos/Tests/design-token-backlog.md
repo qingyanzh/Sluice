@@ -4,7 +4,7 @@
 
 | 检查 | 文件 | 处数 | 保留理由 |
 | --- | --- | --- | --- |
-| 强调色 | `ActivityExitFlow.swift` | 3 | 活动页分流图里出口守护的线与“已核实”，以及选中应用或出口的边（6.4、7.4）。 |
+| 强调色 | `ActivityExitFlow.swift` | 2 | 活动页分流图里出口守护的线，以及选中应用或出口的边（6.4、7.4）。 |
 | 强调色 | `AppEvents.swift` | 2 | 通知的未读标记（6.4）。 |
 | 强调色 | `Components.swift` | 5 | 文字链接 `inlineLink` 写明主题蓝（窗口根部的中性 tint 让系统链接变成黑或白字，12-12 虚拟机）；开关与选中项的“开”（6.4；自绘分段已删，用系统分段）；活动页工具栏系统代理、增强模式开启时的文字与圆点写明 `DS.accent`（工具栏里 `.tint` 取到的是系统强调色，12-12 用户指出）。 |
 | 强调色 | `AccountManagementComponents.swift` | 1 | `ShareBar` 的填充：比例条由 `ThemeBar` 自绘，系统线性进度条会丢掉主题色退回系统蓝（12-12）。 |
@@ -30,8 +30,7 @@
 | 本机 | `RequestInspector.swift` | 1 | 请求检查器“来源”里的本机地址（发起请求的本机端口），确指这台电脑。不退出。 |
 | 百分比 | `ActivityGlance.swift` | 1 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 |
 | 百分比 | `NodeBrowser.swift` | 2 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 属节点页。 |
-| 百分比 | `SubscriptionTraffic.swift` | 3 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 |
-| 百分比 | `Subscriptions.swift` | 2 | 订阅卡片的已用百分比手写 `Int(x * 100)`，另一处是给 `QuotaBar` 的 0–100 剩余值。属节点页（订阅视图），另一会话正在重做。退出条件：节点页整改合并后改用 `DisplayFormat.percent(_:rounding: .up)`。 |
+| 百分比 | `Subscriptions.swift` | 1 | 给 `QuotaBar` 的 0–100 剩余值，算出来给控件，不是给人看的文字（已用百分比已改读 `SubscriptionStatus.usedPercent`）。退出条件：`QuotaBar` 改收 0–1 的比例。 |
 
 ### 提示里的“请”（存量）
 

@@ -121,32 +121,23 @@ final class SubscriptionTrafficTests: XCTestCase {
 }
 
 final class SubscriptionTrafficOrderTests: XCTestCase {
-    func testProfileSwitchShowsOnlyActiveSubscriptionsAndKeepsPersistedHistory() throws {
+    func testHistorySurvivesBeingStored() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let yesterday = now.addingTimeInterval(-86400)
         var ledger = SubscriptionTrafficLedger()
         ledger.days = [SubscriptionTrafficLedger.day(now): ["A": 50, "B": 10],
                        SubscriptionTrafficLedger.day(yesterday): ["A": 100, "Old": 99]]
-        let firstProfile = [SubscriptionStatus(group: "A", url: "https://a.test/sub")]
-        let secondProfile = ["Empty", "B", "Another"].map { SubscriptionStatus(group: $0, url: "https://b.test/sub") }
-        XCTAssertEqual(ledger.sources(for: firstProfile, now: now), ["A"])
-        // Historical sources must not leave empty rings in the new profile.
-        // Active sources with no traffic still appear, after the busiest source.
-        XCTAssertEqual(ledger.sources(for: secondProfile, now: now), ["B", "Another", "Empty"])
-        XCTAssertTrue(ledger.sources(for: [], now: now).isEmpty)
-
         ledger = try JSONDecoder().decode(SubscriptionTrafficLedger.self, from: JSONEncoder().encode(ledger))
-        XCTAssertEqual(ledger.sources(for: firstProfile, now: now), ["A"])
         XCTAssertEqual(ledger.recent("A", count: 2, now: now), [100, 50])
+        XCTAssertEqual(ledger.recent("Old", count: 2, now: now), [99, 0])
     }
 
-    func testRenameAliasesDoNotReplaceActiveProfileSubscriptionNames() {
+    func testRenameMovesTheHistoryToTheNewName() {
         var ledger = SubscriptionTrafficLedger()
         ledger.days[SubscriptionTrafficLedger.day()] = ["A": 42]
         ledger.rename("A", to: "Work")
-        XCTAssertEqual(ledger.sources(for: [SubscriptionStatus(group: "Work", url: "")]), ["Work"])
-        // A different profile can still have a subscription named A.
-        XCTAssertEqual(ledger.sources(for: [SubscriptionStatus(group: "A", url: "")]), ["A"])
+        XCTAssertEqual(ledger.today("Work"), 42)
+        XCTAssertEqual(ledger.today("A"), 0, "a later subscription named A starts from nothing")
     }
 
     func testSourcesAreBusiestTodayFirstThenByName() {
@@ -157,17 +148,5 @@ final class SubscriptionTrafficOrderTests: XCTestCase {
         XCTAssertEqual(ledger.sources(), ["C", "A", "B", "D"], "busiest today first; ties by name; seen this week but not today last")
         XCTAssertEqual(ledger.today("C"), 50)
         XCTAssertEqual(ledger.recent("D", count: 2), [99, 0])
-    }
-
-    func testTheHomeCardListsEverySubscriptionUrgentOnesFirst() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let decode = { (json: String) in try JSONDecoder().decode(SubscriptionStatus.self, from: Data(json.utf8)) }
-        let busy = try decode(#"{"group":"Busy","url":"https://a","node_count":1,"notices":[],"change":null}"#)
-        let expired = try decode(#"{"group":"Expired","url":"https://b","node_count":1,"notices":[],"change":null,"expire":1700000000}"#)
-        let soon = try decode(#"{"group":"Soon","url":"https://c","node_count":1,"notices":[],"change":null,"expire":1800100000}"#)
-        let template = try decode(#"{"group":"Sluice 模板","url":"sluice:template/smart-cn","node_count":0,"notices":[],"change":null}"#)
-        var ledger = SubscriptionTrafficLedger()
-        ledger.days[SubscriptionTrafficLedger.day(now)] = ["Busy": 500, "Soon": 1]
-        XCTAssertEqual(ledger.sources(for: [busy, soon, template, expired], now: now), ["Expired", "Soon", "Busy"])
     }
 }

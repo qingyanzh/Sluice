@@ -461,18 +461,19 @@ struct GuardDesktopCard: View {
     }
 
     // Saturating sum, clamped into Int: counters come from the core and must not trap here.
-    private var blocked: Int { Int(clamping: state.status?.totalBlocked ?? 0) }
+    private var blocked: Int { Int(clamping: state.status?.totalRefusals ?? 0) }
     private var held: Int { Int(clamping: state.status?.totalHeld ?? 0) }
 
     /// The line where the newest refusal would be, when there is none. While layers 1–3 fail
     /// it names the network's state in the verdict's own short words (the sidebar's line,
     /// `NetworkVerdictPresentation.waitingTitle`) and what the guard does meanwhile. A failed
-    /// exit is not a network outage: the requests it held are counted instead.
+    /// exit is not a network outage: the held part of the refusals is said instead
+    /// (`GuardStatus.heldDetail`, the same words as the guard page).
     static func quietLine(_ verdict: NetworkVerdictPresentation, held: Int) -> String {
         if verdict.networkDown, let waiting = verdict.waitingTitle {
             return EgressGuardPresentation.pausedLine(waiting)
         }
-        return held > 0 ? String(format: L("%lld 次因无法验证出口暂停，未放行"), held) : L("近期无拦截")
+        return GuardStatus.heldDetail(UInt64(max(0, held))) ?? L("近期无拦截")
     }
 
     private func header(_ overall: EgressGuardPresentation.Overall, settings: EgressGuardSettings) -> some View {
@@ -534,7 +535,7 @@ struct GuardDesktopCard: View {
             }
         } else if !core.networkVerdict.networkDown, held > 0 {
             Text(Self.quietLine(core.networkVerdict, held: held)).font(DS.footnote).heroSecondary(DS.ink3)
-                .appHelp("节点或网络无法完成出口检测时，受守护的请求将等待且不放行，此情况不属于出口不符的拦截")
+                .appHelp("节点或网络无法完成出口检测时，受守护的请求将暂停且不放行，计入拦截次数")
         } else {
             Text(Self.quietLine(core.networkVerdict, held: held)).font(DS.footnote).heroSecondary(DS.ink3)
         }

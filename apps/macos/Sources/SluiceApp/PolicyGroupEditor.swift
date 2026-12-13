@@ -197,8 +197,8 @@ struct GroupConfigSheet: View {
     }
 
     private var candidates: [Candidate] {
-        let builtIn = ["DIRECT", "REJECT"].map { Candidate(id: $0, title: $0 == "DIRECT" ? "直接连接" : "拒绝", detail: $0, symbol: $0 == "DIRECT" ? "arrow.right" : "nosign") }
-        let local = policies.filter { !["DIRECT", "REJECT"].contains($0) && $0 != group.name }.map {
+        let builtIn = [Outbound.direct, Outbound.reject].map { Candidate(id: $0, title: Outbound.title($0), detail: $0, symbol: Outbound.isDirect($0) ? "arrow.right" : "nosign") }
+        let local = policies.filter { !Outbound.isBuiltIn($0) && $0 != group.name }.map {
             Candidate(id: $0, title: $0, detail: chains.contains($0) ? "链路节点" : localGroups.contains($0) ? "策略组" : "本地节点", symbol: chains.contains($0) ? "link" : localGroups.contains($0) ? "square.stack.3d.up" : "server.rack")
         }
         let remote = nodes.map { Candidate(id: $0.id, title: $0.name, detail: $0.source, symbol: "globe") }
@@ -213,7 +213,7 @@ struct GroupConfigSheet: View {
     private var visibleCandidates: [Candidate] {
         let query = search.trimmingCharacters(in: .whitespaces)
         return candidates.filter { candidate in
-            let allowed = group.type.lowercased() != "smart" || !(["DIRECT", "REJECT"].contains(candidate.id) || localGroups.contains(candidate.id) || chains.contains(candidate.id))
+            let allowed = group.type.lowercased() != "smart" || !(Outbound.isBuiltIn(candidate.id) || localGroups.contains(candidate.id) || chains.contains(candidate.id))
             return allowed && (query.isEmpty || candidate.title.localizedCaseInsensitiveContains(query) || candidate.detail.localizedCaseInsensitiveContains(query))
         }
     }
@@ -315,7 +315,7 @@ struct GroupConfigSheet: View {
             group.defaultPolicy = ""
         }
         if type == "smart" {
-            group.members.removeAll { ["DIRECT", "REJECT"].contains($0) || localGroups.contains($0) || chains.contains($0) }
+            group.members.removeAll { Outbound.isBuiltIn($0) || localGroups.contains($0) || chains.contains($0) }
         }
     }
 
@@ -520,9 +520,9 @@ struct GroupConfigSheet: View {
             Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20, alignment: .trailing)
             Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
             VStack(alignment: .leading, spacing: 2) {
-                Text(node?.name ?? (member == "DIRECT" ? "直接连接" : member == "REJECT" ? "拒绝" : subscriptionNodeLabel(member)))
+                Text(node?.name ?? (Outbound.isBuiltIn(member) ? Outbound.title(member) : subscriptionNodeLabel(member)))
                     .lineLimit(2).truncationMode(.middle)
-                Text(node?.source ?? (chains.contains(member) ? "链路节点" : localGroups.contains(member) ? "策略组" : ["DIRECT", "REJECT"].contains(member) ? "内置" : "本地节点"))
+                Text(node?.source ?? (chains.contains(member) ? "链路节点" : localGroups.contains(member) ? "策略组" : Outbound.isBuiltIn(member) ? "内置" : "本地节点"))
                     .font(DS.footnote).foregroundStyle(DS.ink3)
             }
             Spacer(minLength: 6)
@@ -564,7 +564,7 @@ struct GroupConfigSheet: View {
     }
 
     static func subscriptionSources(in catalog: SubscriptionCatalog) -> [String] {
-        let explicit = (catalog.subscriptions ?? []).filter { !$0.url.hasPrefix("sluice:") }.map(\.group)
+        let explicit = (catalog.subscriptions ?? []).filter { !$0.isTemplate }.map(\.group)
         return Array(Set(explicit + catalog.nodes.map(\.source))).sorted()
     }
 

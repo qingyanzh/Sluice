@@ -118,14 +118,13 @@ struct PolicyFlowLayout {
         var order: [String] = []
         func add(_ box: Box) { if boxes[box.id] == nil { boxes[box.id] = box; order.append(box.id) } }
         func exitID(_ name: String) -> String {
-            let upper = name.uppercased()
-            return upper == "DIRECT" ? "exit:DIRECT" : upper.hasPrefix("REJECT") ? "exit:REJECT" : "node:" + name
+            Outbound.isDirect(name) ? "exit:DIRECT" : Outbound.isReject(name) ? "exit:REJECT" : "node:" + name
         }
         func addExit(_ name: String) -> String {
             let id = exitID(name)
             switch id {
-            case "exit:DIRECT": add(Box(id: id, title: L("直连"), detail: "DIRECT", kind: .direct, column: -1, names: ["DIRECT"]))
-            case "exit:REJECT": add(Box(id: id, title: L("拒绝"), detail: "REJECT", kind: .reject, column: -1, names: ["REJECT"]))
+            case "exit:DIRECT": add(Box(id: id, title: Outbound.title(Outbound.direct), detail: "DIRECT", kind: .direct, column: -1, names: ["DIRECT"]))
+            case "exit:REJECT": add(Box(id: id, title: Outbound.title(Outbound.reject), detail: "REJECT", kind: .reject, column: -1, names: ["REJECT"]))
             default: add(Box(id: id, title: subscriptionShortLabel(name), detail: Self.source(of: name) ?? L("节点"), kind: .node, column: -1, names: [name]))
             }
             return id
@@ -158,7 +157,7 @@ struct PolicyFlowLayout {
         for name in reached {
             guard let group = byName[name] else { continue }
             let leaves = group.members.filter { byName[$0] == nil }
-            let nodes = leaves.filter { !["DIRECT"].contains($0.uppercased()) && !$0.uppercased().hasPrefix("REJECT") }
+            let nodes = leaves.filter { !Outbound.isBuiltIn($0) }
             // As the policy table writes a group: its way and how many members (all of them).
             // The count and its unit kept together: a wrap put "个" alone on a line (12-11).
             let detail = L(PolicyGroupKind.label(group.type)) + " · " + L("\(DisplayFormat.count(group.members.count)) 个").replacingOccurrences(of: " ", with: "\u{00A0}")

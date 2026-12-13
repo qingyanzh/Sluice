@@ -33,27 +33,26 @@ extension Core {
     /// Strategy groups and nodes: the core's live list while it runs (subscription members
     /// included), the profile's otherwise. Nested groups and built-ins are left out of members.
     var nodeCatalog: NodeCatalog {
-        let builtIns: Set<String> = ["DIRECT", "REJECT"]
         if !policyGroups.isEmpty {
             let names = Set(policyGroups.map(\.group))
             let context = groupContext()
             let groups = strategyGroups.map { g in
                 NodeCatalog.Group(name: g.group, type: g.type,
-                                  nodes: g.options.map(\.name).filter { !builtIns.contains($0) && !names.contains($0) },
+                                  nodes: g.options.map(\.name).filter { !Outbound.isBuiltIn($0) && !names.contains($0) },
                                   current: g.selected.isEmpty ? nil : context.facts(g).current,
-                                  hasDirect: g.options.contains { $0.name == "DIRECT" })
+                                  hasDirect: g.options.contains { Outbound.isDirect($0.name) })
             }.filter { !$0.nodes.isEmpty }
             let grouped = Set(groups.flatMap(\.nodes))
             var seen = Set<String>()
             let loose = policyGroups.flatMap { $0.options.map(\.name) }
-                .filter { !builtIns.contains($0) && !names.contains($0) && !grouped.contains($0) && seen.insert($0).inserted }
+                .filter { !Outbound.isBuiltIn($0) && !names.contains($0) && !grouped.contains($0) && seen.insert($0).inserted }
             return NodeCatalog(groups: groups, loose: loose)
         }
         let configured = StructuredConfig(readConfig()).strategyGroups.map(\.value)
         let names = Set(configured.map(\.name))
         return NodeCatalog(groups: configured.map { g in
-            NodeCatalog.Group(name: g.name, type: g.type, nodes: g.members.filter { !builtIns.contains($0) && !names.contains($0) },
-                              hasDirect: g.members.contains("DIRECT"))
+            NodeCatalog.Group(name: g.name, type: g.type, nodes: g.members.filter { !Outbound.isBuiltIn($0) && !names.contains($0) },
+                              hasDirect: g.members.contains(where: Outbound.isDirect))
         }.filter { !$0.nodes.isEmpty })
     }
 }
@@ -280,8 +279,8 @@ struct ExitFinder: View {
         do {
             let outbound = try await lookup()
             guard !Task.isCancelled, generation == request else { return }
-            if ["DIRECT", "REJECT"].contains(outbound) {
-                note = L(outbound == "DIRECT" ? "\(domain) 按规则直连，无可检测的节点" : "\(domain) 按规则被拒绝，无可检测的节点")
+            if Outbound.isBuiltIn(outbound) {
+                note = L(Outbound.isDirect(outbound) ? "\(domain) 按规则直连，无可检测的节点" : "\(domain) 按规则被拒绝，无可检测的节点")
             } else {
                 selected = [outbound]
                 note = L("已选中 \(domain) 按规则使用的节点：\(subscriptionNodeLabel(outbound))")

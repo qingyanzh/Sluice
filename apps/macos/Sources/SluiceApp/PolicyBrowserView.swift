@@ -40,7 +40,7 @@ enum PolicyRows {
     /// REJECT goes nowhere: it has no latency to measure, so it is neither 未测试 nor 失败 in a
     /// group's counts (a group of DIRECT and REJECT read "未测试 2 个"). DIRECT is measured like
     /// any node and shows its real result.
-    static func isMeasurable(_ name: String) -> Bool { name != "REJECT" }
+    static func isMeasurable(_ name: String) -> Bool { !Outbound.isReject(name) }
 
     /// The reading of a member or group: the shared node lookup (`PolicyLatencyLookup.latency`),
     /// the same figure the nodes page and the status menu show.
@@ -313,7 +313,7 @@ struct PolicyView: View {
                     Text(verbatim: subscriptionShortLabel(step)).foregroundStyle(DS.ink).lineLimit(1)
                         .appHelp(subscriptionNodeLabel(step))
                 }
-                if index == shown.count - 1, !groups.contains(step), step != "DIRECT" {
+                if index == shown.count - 1, !groups.contains(step), !Outbound.isDirect(step) {
                     LatencyCell(milliseconds: PolicyRows.latency(of: step, lookup: core.latencyLookup),
                                 testing: core.isTesting(node: step), absence: core.coreAbsence)
                 }
@@ -998,7 +998,7 @@ private struct PolicyMemberCell: View {
                 } else if let flag {
                     Text(verbatim: flag).accessibilityHidden(true)
                 } else {
-                    Image(systemName: name == "DIRECT" ? "arrow.left.and.right" : name == "REJECT" ? "nosign" : "globe")
+                    Image(systemName: Outbound.isDirect(name) ? "arrow.left.and.right" : Outbound.isReject(name) ? "nosign" : "globe")
                         .cellForeground(DS.ink3).accessibilityHidden(true)
                 }
             }

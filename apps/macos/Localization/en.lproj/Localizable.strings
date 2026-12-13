@@ -2794,8 +2794,7 @@
 "本机与局域网设备连接 Sluice 的方式" = "How this Mac and LAN devices connect to Sluice";
 "未能打开上次使用的 Claude 账号" = "Couldn't Open the Last Claude Account";
 "在「账号切换」中重新打开" = "Open it again from Accounts";
-"%lld 次因无法验证出口暂停，未放行" = "%lld held while the exit couldn't be verified, none let through";
-"节点或网络无法完成出口检测时，受守护的请求将等待且不放行，此情况不属于出口不符的拦截" = "When the node or network can't finish an exit check, guarded requests wait instead of going out. These are not refusals of a wrong exit.";
+"节点或网络无法完成出口检测时，受守护的请求将暂停且不放行，计入拦截次数" = "When the node or network can't finish an exit check, guarded requests are held and not let through; they count as refusals.";
 "另有 %lld 次等待验证出口" = "%lld more held for an exit check";
 "选择要守护的服务" = "Choose Services to Guard";
 "暂无守护的服务，点按服务以设置允许的出口 IP" = "Nothing is guarded yet. Click a service to set the exit IPs it may use";
@@ -3085,8 +3084,8 @@
 "受保护的文件夹" = "a protected folder";
 "找不到%@的文件" = "The file of %@ is missing";
 "文件已被移动或删除" = "The file was moved or deleted";
-"订阅「%@」流量已用尽" = "Subscription “%@” has used all its traffic";
-"订阅「%@」已到期" = "Subscription “%@” has expired";
+"订阅「%@」流量已用完" = "Subscription “%@” has used all its traffic";
+"订阅「%@」已过期" = "Subscription “%@” has expired";
 "其节点可能无法连接" = "Its nodes may not connect";
 "策略组「%@」无可用节点" = "Group “%@” has no usable nodes";
 "经该组的连接将被拒绝" = "Connections through this group are rejected";
@@ -3532,6 +3531,8 @@
 "运行正常，1 项需要注意" = "Running normally, 1 item needs attention";
 "运行正常，%d 项需要注意" = "Running normally, %d items need attention";
 "订阅“%@”%d 天后到期" = "Subscription “%@” expires in %d days";
+"订阅“%@”今天到期" = "Subscription “%@” expires today";
+"订阅“%@”筛选后无节点" = "Subscription “%@” has no nodes left after its filter";
 "订阅“%@”已用 %@" = "Subscription “%@” is %@ used";
 "策略速率与累计流量 · 自内核启动" = "Rates and totals by policy · since the core started";
 "流量与连接" = "Traffic and connections";
@@ -3877,9 +3878,11 @@
 "取消始终显示" = "Stop Always Showing";
 "仅显示守护的应用" = "Guarded apps only";
 "守护 %lld 个应用" = "%lld guarded apps";
-"守护 · 出口不符" = "Guarded · exit mismatch";
-"守护 · 已核实" = "Guarded · verified";
-"守护 · 检测中" = "Guarded · checking";
+"守护 · %@" = "Guarded · %@";
+"已核实" = "verified";
+"出口不符" = "exit mismatch";
+"检测中" = "checking";
+"出口检测已过期，待重新验证" = "The exit check expired and is due again";
 "守护与流量最大的应用" = "Guarded and busiest apps";
 "守护的应用始终显示" = "Guarded apps are always shown";
 "已拦截" = "Blocked";
@@ -3914,7 +3917,6 @@
 "%@ 到期" = "Expires %@";
 "代理端口" = "Proxy Ports";
 "出口不在允许范围内：经此出口的守护请求将被拦截" = "Exit outside the allowed range: guarded requests through it are blocked";
-"出口不符，守护的请求被拦截" = "Exit mismatch: guarded requests are blocked";
 "出口守护已拦截其请求：出口未通过核实。详情见检查器" = "Egress Guard blocked its requests: the exit wasn't verified. Details in the inspector";
 "出口守护正在检测此出口" = "Egress Guard is checking this exit";
 "出口已通过出口守护核实" = "Exit verified by Egress Guard";
@@ -3925,7 +3927,6 @@
 "在节点页查看" = "View in Nodes";
 "在面板中查看" = "View in Panel";
 "在面板中查看连接" = "View Connections in Panel";
-"已核实，出口在允许范围内" = "Verified, exit within the allowed range";
 "拷贝出口 IP" = "Copy Exit IP";
 "接口" = "Interface";
 "无流量" = "No traffic";
@@ -3990,7 +3991,6 @@
 "本次运行以来" = "Since the core started";
 
 /* Activity page, 2026-12-10 */
-"守护 · 检测失败" = "Guarded · check failed";
 "出口守护未能检测此出口，守护的请求暂不放行" = "Egress guard could not check this exit; guarded requests are held until it can";
 "本次拦截 %lld 次" = "%lld refused this run";
 "本次拦截 %lld 次，原因与记录见检查器" = "%lld refused this run; reasons and records are in the inspector";
@@ -4005,7 +4005,7 @@
 "1 个出口" = "1 exit";
 "检测失败：%@" = "Check failed: %@";
 "连接数" = "Connections";
-"订阅“%@”更新失败，本组无可用节点，请求将被拒绝" = "Subscription “%@” failed to update; this group has no usable nodes and its requests are refused";
+"订阅“%@”更新失败：%@，本组无可用节点，请求将被拒绝" = "Subscription “%@” failed to update: %@. This group has no usable nodes and its requests are refused";
 "订阅“%@”中无节点，本组请求将被拒绝" = "Subscription “%@” has no nodes; this group's requests are refused";
 "无符合筛选条件的节点，本组请求将被拒绝" = "No nodes match the filter; this group's requests are refused";
 "优先级为正数，数值越小越优先，可用正则匹配节点名称" = "Priorities are positive numbers, smaller is preferred; node names may be matched by regex";
@@ -4171,9 +4171,8 @@
 "拦截" = "Interception";
 "监测与共享" = "Monitoring and Sharing";
 "拷贝允许的出口" = "Copy Allowed Exits";
-"其中 %@ 次等待验证出口" = "%@ of them held until the exit is verified";
+"其中 %@ 次因出口未验证而暂停" = "%@ of them held because the exit was not verified";
 "等 %@ 个" = "and %@ more";
-"等待验证出口" = "Held for Exit Check";
 "· 当前" = "· Current";
 "%@ 个已安装应用 · %@ 个域名" = "%@ Installed Apps · %@ Domains";
 
@@ -4191,7 +4190,7 @@
 "移除模块…" = "Remove Module…";
 "正在应用" = "Applying";
 "内核运行后应用" = "Applies when the core runs";
-"更新未完成，仍在使用上次下载的版本：" = "Update didn’t finish; still using the last downloaded version: ";
+"%@，仍在使用上次下载的版本：%@" = "%@; still using the last downloaded version: %@";
 "内核运行后可修改" = "Editable when the core runs";
 "仅显示规则 %@ 命中的请求" = "Showing only requests matched by %@";
 "仅解密下面列出的主机，客户端须信任证书" = "Decrypts only the hosts below; clients must trust the certificate";
@@ -4204,6 +4203,7 @@
 "显示 %@ / %@ 个规则集" = "Showing %@ of %@ rule sets";
 "%@ 个规则集" = "%@ rule sets";
 "%@ 个更新未完成" = "%@ not updated";
+"%@ 个尚无可用内容" = "%@ with no content yet";
 "仍在使用上次的内容。%@" = "Still using the previous content. %@";
 "暂无匹配的规则集" = "No Matching Rule Sets";
 "内核运行时才能更新规则集" = "Rule sets update while the core runs";
@@ -4306,3 +4306,16 @@
 "新增 1 个地址段" = "1 address range added";
 "新增 1 个开发者签名" = "1 developer signature added";
 "移除 1 个已废弃项" = "1 retired item removed";
+"出口守护的检测" = "Egress guard check";
+"未返回可用节点" = "No usable nodes returned";
+"服务器拒绝访问（HTTP %lld）" = "Refused by the server (HTTP %lld)";
+"地址不存在（HTTP %lld）" = "Address not found (HTTP %lld)";
+"更新过于频繁（HTTP 429）" = "Updated too often (HTTP 429)";
+"服务器异常（HTTP %lld）" = "Server error (HTTP %lld)";
+"内容无法解析" = "Content can't be parsed";
+"文件位于受隐私保护的文件夹" = "The file is in a privacy-protected folder";
+"订阅“%@”无可用节点" = "Subscription “%@” has no usable nodes";
+"订阅“%@”无可用节点，%@ 个节点不受支持" = "Subscription “%@” has no usable nodes; unsupported entries: %@";
+"订阅“%@”1 天后到期" = "Subscription “%@” expires in 1 day";
+"剩余 1 天" = "1 day left";
+"已过期 1 天" = "Expired 1 day ago";
