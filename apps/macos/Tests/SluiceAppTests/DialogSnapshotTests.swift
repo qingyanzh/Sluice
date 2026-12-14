@@ -39,7 +39,7 @@ final class DialogSnapshotTests: XCTestCase {
                 let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host
-                SnapshotBaseline.settle(host)
+                SnapshotBaseline.settle(host, fixture: "\(name)\(dark ? "-dark" : "")")
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 try SnapshotBaseline.check(bitmap, name: "dialog-\(name)\(dark ? "-dark" : "")")

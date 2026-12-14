@@ -273,6 +273,15 @@ impl HealthCheck {
     }
 }
 
+/// How far a group test has come when an option finishes: `done` of the `total` options the
+/// test probes (one for a relay or subnet group, which is tested as a whole). The one count of
+/// a group test's progress; the app shows it and does not count options itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
 pub struct OptionStatus {
     pub name: String,
     /// Not yet tested: `None`.

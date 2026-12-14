@@ -549,6 +549,7 @@ private struct RowHighlight<S: InsettableShape>: ViewModifier {
     let shape: S
     @Environment(\.onCard) private var onCard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appearsActive) private var appearsActive
     func body(content: Content) -> some View {
         let motion = reduceMotion ? nil : DS.highlight
         content.background {
@@ -558,7 +559,8 @@ private struct RowHighlight<S: InsettableShape>: ViewModifier {
                 .animation(motion, value: selected || hovering)
         }
         .overlay {
-            shape.strokeBorder(AccentRole.selection.color.opacity(0.45), lineWidth: 1)
+            // The system's selection colour, as a table's selected row (design-system.md 3.1).
+            shape.strokeBorder(SystemMark.selection(activeWindow: appearsActive).opacity(0.45), lineWidth: 1)
                 .opacity(selected ? 1 : 0)
                 .animation(motion, value: selected)
                 .allowsHitTesting(false)

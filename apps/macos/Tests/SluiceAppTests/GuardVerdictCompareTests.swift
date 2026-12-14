@@ -61,7 +61,7 @@ final class GuardVerdictCompareTests: XCTestCase {
                 let window = SnapshotBaseline.window(width: 1000, height: 760)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host
-                SnapshotBaseline.settle(host)
+                SnapshotBaseline.settle(host, fixture: "egress-guard\(dark ? "-dark" : "")")
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))

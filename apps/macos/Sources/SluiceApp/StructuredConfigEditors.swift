@@ -326,7 +326,20 @@ struct RuleConfigSheet: View {
     @State private var conditions: [RuleKind.Condition] = []
     @State private var atTop = false
     @State private var typeQuery = ""
+    /// The rule as it opened, in the form it would be written (`written`): save waits for a change.
+    @State private var opened: String?
     var title: String { isNew ? "添加规则" : "编辑规则" }
+
+    /// The line a rule is written as: aliases by their name in the type list, combined conditions
+    /// as the editor rebuilds them, fields trimmed. Only a difference here is a change: opening a
+    /// rule and settling it into the form is not.
+    static func written(_ rule: StructuredConfig.Rule) -> String {
+        var rule = rule
+        if let alias = RuleKind.aliases[rule.type.uppercased()] { rule.type = alias }
+        if RuleKind.kind(rule.type)?.input == .logical, let conditions = RuleKind.conditions(rule.value) { rule.value = RuleKind.serialise(conditions) }
+        rule.normalise()
+        return rule.serialised
+    }
 
     private var kind: RuleKind? { RuleKind.kind(rule.type) }
     private var optionList: [String] { rule.options.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
@@ -363,7 +376,8 @@ struct RuleConfigSheet: View {
                     form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 12)
                 }.scrollBarRoom()
             }
-            SheetFooter(error: error, primary: isNew ? "添加规则" : "保存", enabled: problem == nil && !rule.policy.isEmpty,
+            SheetFooter(error: error, primary: isNew ? "添加规则" : "保存",
+                        enabled: EditedForm.canSave(Self.written(rule), opened: opened, isNew: isNew, valid: problem == nil && !rule.policy.isEmpty),
                         cancel: { dismiss() }, action: save)
                 .padding(.horizontal, DS.sheetInset).padding(.top, 8).padding(.bottom, DS.sheetInset)
         }
@@ -371,6 +385,7 @@ struct RuleConfigSheet: View {
         // list and footer lay out their own `DS.sheetInset` edges.
         .resizableSheet(width: 900, minWidth: 760, minHeight: 560, idealHeight: 720, inset: false)
         .onAppear {
+            opened = Self.written(rule)
             startedFinal = rule.isFinal
             if let alias = RuleKind.aliases[rule.type.uppercased()] { rule.type = alias }
             if kind?.input == .logical { conditions = RuleKind.conditions(rule.value) ?? [] }

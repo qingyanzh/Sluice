@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Which of a table's columns fit its width (`docs/design-system.md` 6.3, table pages).
@@ -12,6 +13,13 @@ import SwiftUI
 /// from it stays shown at any width (it is marked `.visible`). Only columns left `.automatic`
 /// give way, least important first, while the window is narrow, and come back when it widens.
 struct TableColumnFit: Equatable {
+    /// The width a column of a few fixed values needs to show the widest of them whole, in the
+    /// language the interface is in ("Warning" is wider than "警告"): each value as drawn, plus
+    /// what the cell adds around it. A fixed width cut "Warning" to "Warnir" (VM round 19).
+    static func width(fitting values: [NSAttributedString], extra: CGFloat) -> CGFloat {
+        ceil(values.map { $0.size().width }.max() ?? 0) + extra
+    }
+
     struct Column: Equatable {
         let id: String
         /// The width the table first gives the column.

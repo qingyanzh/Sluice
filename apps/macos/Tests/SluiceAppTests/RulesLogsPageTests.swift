@@ -60,9 +60,59 @@ final class RulesLogsPageTests: XCTestCase {
         print(String(format: "RULE_PAGE: 10,002 rows first parse %.2f ms, cached revisit %.2f ms (background actor)", first * 1000, cachedTime * 1000))
     }
 
+    /// The level column is as wide as its widest word in the interface's language, so a word
+    /// such as "Warning" is never cut (VM round 19: "Warnir" at a fixed 64 pt).
+    func testTheLevelColumnFitsItsWidestWord() {
+        let long = NSAttributedString(string: "Warning", attributes: [.font: NSFont.systemFont(ofSize: 13)]) // TODO(type): system text style
+        let short = NSAttributedString(string: "Info", attributes: [.font: NSFont.systemFont(ofSize: 13)]) // TODO(type): system text style
+        XCTAssertEqual(TableColumnFit.width(fitting: [short, long], extra: 20), ceil(long.size().width) + 20)
+        XCTAssertGreaterThan(TableColumnFit.width(fitting: [short, long], extra: 0), ceil(short.size().width), "the widest word decides")
+    }
+
+    /// A column hidden from the header's menu stays hidden when the table is built again (the
+    /// saved columns were applied before the columns existed).
+    @MainActor func testAHiddenLogColumnStaysHiddenWhenTheTableIsRebuilt() async throws {
+        let name = "SluiceLogsTest.\(UUID().uuidString)"
+        defer {
+            for key in UserDefaults.standard.dictionaryRepresentation().keys where key.hasPrefix("NSTableView ") && key.hasSuffix(name) {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        func build() async throws -> (NSTableView, NSPanel) {
+            let controller = NSHostingController(rootView: NativeLogTable(lines: [], follow: false, autosaveName: name))
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+            panel.isReleasedWhenClosed = false
+            panel.contentView = controller.view
+            controller.view.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+            func table(in view: NSView) -> NSTableView? {
+                if let table = view as? NSTableView { return table }
+                for child in view.subviews { if let found = table(in: child) { return found } }
+                return nil
+            }
+            return (try XCTUnwrap(table(in: controller.view)), panel)
+        }
+        let (first, firstPanel) = try await build()
+        let level = try XCTUnwrap(first.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("level")))
+        XCTAssertFalse(level.isHidden)
+        for word in LogLevel.allCases {
+            XCTAssertGreaterThanOrEqual(level.width, NativeLogTable.levelText(word, tint: nil, dot: true).size().width + LogHeaderCell.inset, word.label)
+        }
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        item.representedObject = "level"
+        try XCTUnwrap(first.dataSource as? NativeLogTable.Coordinator).toggleColumn(item)
+        XCTAssertTrue(level.isHidden)
+        firstPanel.close()
+
+        let (second, secondPanel) = try await build()
+        defer { secondPanel.close() }
+        XCTAssertEqual(second.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("level"))?.isHidden, true,
+                       "the hidden column is still hidden after the table is built again")
+    }
+
     @MainActor func testNativeLogsReuseVisibleCellsAndKeepSelectionAndCompleteCopy() async throws {
         let lines = (0..<2000).map { LogLine(id: $0, time: "12:00:00", level: "INFO", message: "Record \($0) " + String(repeating: "x", count: 200)) }
-        let controller = NSHostingController(rootView: NativeLogTable(lines: lines, follow: true, wrap: false))
+        let controller = NSHostingController(rootView: NativeLogTable(lines: lines, follow: true, wrap: false, autosaveName: nil))
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
         panel.isReleasedWhenClosed = false
         defer { panel.close() }

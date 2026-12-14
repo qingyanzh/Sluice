@@ -125,15 +125,35 @@ struct ProfileConfigEntrySheet: View {
     @State private var rewrite: RewriteEntry
     @State private var error: String?
     @State private var busy = false
+    /// The entry as it opened, as it would be written (`written`): save waits for a change.
+    private let opened: String
 
     init(request: ProfilePageEdit, title: String, save: @escaping (String) async -> String?) {
         self.request = request; self.title = title; self.save = save
         let line = ProfilePageConfig(text: request.snapshot).entries(in: request.section).first { $0.id == request.line }?.value ?? ""
-        _host = State(initialValue: DNSHostEntry(line: line) ?? DNSHostEntry())
-        _rule = State(initialValue: DNSRuleEntry(line: line) ?? DNSRuleEntry())
+        let host = DNSHostEntry(line: line) ?? DNSHostEntry(), rule = DNSRuleEntry(line: line) ?? DNSRuleEntry()
         let kind = RewriteEntry.Kind(rawValue: request.section) ?? .url
-        _rewrite = State(initialValue: RewriteEntry(kind: kind, line: line) ?? RewriteEntry(kind: kind))
+        let rewrite = RewriteEntry(kind: kind, line: line) ?? RewriteEntry(kind: kind)
+        _host = State(initialValue: host); _rule = State(initialValue: rule); _rewrite = State(initialValue: rewrite)
+        opened = Self.written(section: request.section, host: host, rule: rule, rewrite: rewrite).line
     }
+
+    /// The line the entry is written as, and what is wrong with it: host and DNS rule fields
+    /// trimmed first, as `submit` writes them. Only a difference in the line is a change.
+    static func written(section: String, host: DNSHostEntry, rule: DNSRuleEntry, rewrite: RewriteEntry) -> (line: String, problem: String?) {
+        switch section {
+        case "Host":
+            var host = host
+            host.domain = StructuredConfig.trim(host.domain); host.address = StructuredConfig.trim(host.address)
+            return (host.line, host.problem)
+        case "DNS Rule":
+            var rule = rule
+            rule.value = StructuredConfig.trim(rule.value); rule.outbound = StructuredConfig.trim(rule.outbound)
+            return (rule.line, rule.problem)
+        default: return (rewrite.line, rewrite.problem)
+        }
+    }
+    private var entry: (line: String, problem: String?) { Self.written(section: request.section, host: host, rule: rule, rewrite: rewrite) }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "slider.horizontal.3", title: title, detail: "检查通过后保存到当前配置，运行中的内核将重新加载")
@@ -144,7 +164,8 @@ struct ProfileConfigEntrySheet: View {
                     else { rewriteFields }
                 }.padding(.vertical, 2)
             }
-            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"), enabled: !busy && core.canChangeProfile,
+            SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
+                        enabled: !busy && EditedForm.canSave(entry.line, opened: opened, isNew: request.line == nil, valid: core.canChangeProfile),
                         cancelEnabled: !busy, cancel: { dismiss() }, action: submit)
         }.resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 640).interactiveDismissDisabled(busy)
     }
@@ -208,16 +229,8 @@ struct ProfileConfigEntrySheet: View {
     }
     private func submit() {
         guard !busy else { return }
-        let line: String
-        if request.section == "Host" {
-            host.domain = StructuredConfig.trim(host.domain); host.address = StructuredConfig.trim(host.address)
-            if let problem = host.problem { error = problem; return }; line = host.line
-        } else if request.section == "DNS Rule" {
-            rule.value = StructuredConfig.trim(rule.value); rule.outbound = StructuredConfig.trim(rule.outbound)
-            if let problem = rule.problem { error = problem; return }; line = rule.line
-        } else {
-            if let problem = rewrite.problem { error = problem; return }; line = rewrite.line
-        }
+        let (line, problem) = entry
+        if let problem { error = problem; return }
         busy = true; error = nil
         Task { error = await save(line); busy = false; if error == nil { dismiss() } }
     }

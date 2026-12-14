@@ -552,8 +552,9 @@ final class DesignTokenLintTests: XCTestCase {
             why: "take the colour from Verdict(...).color (design-system.md 6.4)")
     }
 
-    /// The accent marks selection, a switch that is on, a link and input focus, and nothing
-    /// else: not a label ("默认出口"), an ordinary icon (a group's document icon), a capsule
+    /// The accent marks a switch or choice that is on, a link, progress and the unread mark (the
+    /// roles of `AccentRole`), and nothing else: not a list's selection or keyboard focus (the
+    /// system's colours, `SystemMark`), not a label ("默认出口"), an ordinary icon (a group's document icon), a capsule
     /// (the chain's last "HK"), a count or a chart series. System controls take it through
     /// `.tint(DS.accent)`; the shared styles own the rest.
     func testAccentStaysOnSelectionSwitchesAndLinks() throws {
@@ -562,6 +563,43 @@ final class DesignTokenLintTests: XCTestCase {
             owners: [("SystemGlass.swift", ""), ("DesignSystem.swift", "enum Hue")],
             exempt: #"\.tint\(DS\.accent\)"#,
             why: "the accent is for selection, switches and links only (design-system.md 6.4)")
+    }
+
+    /// Each accent role is used only in the files reviewed for it (design-system.md 6.4): the
+    /// roles name the allowed uses, but a role can still be reached for anywhere, so a new file
+    /// that takes one, or a file that takes it more often, fails here until it is reviewed and
+    /// its count written below. A count that drops must come down too.
+    func testAccentRolesAreUsedOnlyWhereReviewed() throws {
+        let reviewed: [String: [String: Int]] = [
+            // Words that open something.
+            "link": ["Components.swift": 1, "NodeBrowser.swift": 1],
+            // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
+            "on": ["ActivityExitFlow.swift": 1, "Components.swift": 4, "DesktopCards.swift": 1, "EgressGuardView.swift": 3,
+                   "NodePicker.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1],
+            // The notifications' unread mark.
+            "unread": ["AppEvents.swift": 2],
+            // The filled part of a share or progress bar.
+            "progress": ["AccountManagementComponents.swift": 1],
+            // The activity page's exit-guard line.
+            "guarded": ["ActivityExitFlow.swift": 1],
+        ]
+        let use = try NSRegularExpression(pattern: #"AccentRole\.(\w+)"#)
+        var found: [String: [String: Int]] = [:]
+        for (name, lines) in try SpecLint.sources() where name != "SystemGlass.swift" {
+            for line in lines where !SpecLint.isComment(line) {
+                for match in use.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+                    found[(line as NSString).substring(with: match.range(at: 1)), default: [:]][name, default: 0] += 1
+                }
+            }
+        }
+        var problems: [String] = []
+        for role in Set(found.keys).union(reviewed.keys).sorted() {
+            let files = found[role, default: [:]], allowed = reviewed[role, default: [:]]
+            for name in Set(files.keys).union(allowed.keys).sorted() where files[name, default: 0] != allowed[name, default: 0] {
+                problems.append("AccentRole.\(role) in \(name): \(files[name, default: 0]) uses, \(allowed[name, default: 0]) reviewed")
+            }
+        }
+        XCTAssertEqual(problems, [], "an accent use outside the reviewed files: check it against design-system.md 6.4, then update the count here")
     }
 
     /// Dates, durations, bytes, percentages and big numbers are written one way across the

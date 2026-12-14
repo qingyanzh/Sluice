@@ -1,6 +1,7 @@
 import Combine
 import AppKit
 import Foundation
+import SluiceMenuKit
 import NetworkExtension
 import ServiceManagement
 import SwiftUI
@@ -69,6 +70,7 @@ extension Core {
         let optionCount = options.count
         groupTestTokens[group] = token
         groupPendingOptions[group] = Set(options)
+        groupTestCounts[group] = nil
         lastActionError = nil
         testingGroups.insert(group)
         testingTotal += 1
@@ -87,7 +89,7 @@ extension Core {
                 let receive: @Sendable (GroupTestEvent) async throws -> Void = { event in
                     let valid = await InteractiveMainActor.run {
                         guard self.configPath == path, self.groupTestTokens[group] == token else { return false }
-                        if case .result(let option, let url) = event { self.receiveGroupProgress(option, url: url, group: group) }
+                        if case .result(let option, let url, let count) = event { self.receiveGroupProgress(option, url: url, count: count, group: group) }
                         return true
                     }
                     if !valid { throw CancellationError() }
@@ -139,16 +141,27 @@ extension Core {
         groupTestTasks.removeValue(forKey: group)
         testingGroups.remove(group); groupTestTokens.removeValue(forKey: group)
         groupPendingOptions.removeValue(forKey: group)
+        groupTestCounts.removeValue(forKey: group)
         if testingGroups.isEmpty { testingTotal = 0 }
     }
 
-    private func receiveGroupProgress(_ option: GroupOption, url: String?, group: String) {
+    private func receiveGroupProgress(_ option: GroupOption, url: String?, count: LatencyTestProgress?, group: String) {
+        // The core's count, whether or not this option is one the app listed (a subnet group is
+        // tested as a whole; the app's option list can be older than the running core's).
+        if let count { groupTestCounts[group] = count }
         guard groupPendingOptions[group]?.contains(option.name) == true else { return }
         recordMeasurement(NodeTestResult(option, testURL: url), for: option.name)
         groupPendingOptions[group]?.remove(option.name)
         latencyRevision += 1
         updateGroups(groups, preferTestResults: true)
         updateCatalogMeasurements()
+    }
+
+    /// How far a running test of this group has come ("正在测试… 12/60"), as the core counts it;
+    /// nil when the group is not being tested, before the first result, or for one option alone.
+    func groupTestProgress(_ group: String) -> LatencyTestProgress? {
+        guard testingGroups.contains(group), let count = groupTestCounts[group] else { return nil }
+        return LatencyTestProgress.shown(done: count.done, total: count.total)
     }
 
     func isTesting(group: String, option: String) -> Bool {
@@ -389,9 +402,15 @@ extension Core {
     /// How far a test the person started has come ("正在测试 9/24"): a batch of nodes, or 测试全部
     /// (the automatic run started by hand); nil when none is running or it is one node alone.
     var nodeTestProgress: (done: Int, total: Int)? {
-        if !batchPendingNodes.isEmpty, batchTotal > 1 { return (batchTotal - batchPendingNodes.count, batchTotal) }
+        if let batch = batchTestProgress { return (batch.done, batch.total) }
         if automaticLatencyUserStarted, automaticLatencyTotal > 1 { return (automaticLatencyTotal - automaticLatencyRemaining, automaticLatencyTotal) }
         return nil
+    }
+
+    /// How far a batch of nodes has come (the global exit's test in the status menu, a multi-node
+    /// selection): nil when no batch of more than one node runs.
+    var batchTestProgress: LatencyTestProgress? {
+        batchPendingNodes.isEmpty ? nil : LatencyTestProgress.shown(done: batchTotal - batchPendingNodes.count, total: batchTotal)
     }
 
     /// A test of several nodes the person started and can stop (the nodes page's 停止测试).

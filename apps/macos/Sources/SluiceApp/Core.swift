@@ -1,6 +1,7 @@
 import Combine
 import AppKit
 import Foundation
+import SluiceMenuKit
 import NetworkExtension
 import ServiceManagement
 import SwiftUI
@@ -232,6 +233,8 @@ final class Core {
     var groupTestTasks: [String: Task<Void, Never>] = [:]
     var groupTestTokens: [String: UUID] = [:]
     var groupPendingOptions: [String: Set<String>] = [:]
+    /// Each running group test's count as the core last reported it (`GroupTestEvent.result`).
+    var groupTestCounts: [String: LatencyTestProgress] = [:]
     /// Nodes of a batch test not started yet, last one first; started as earlier tests finish.
     var batchQueue: [String] = []
     var batchPath = ""
@@ -721,6 +724,8 @@ final class Core {
         self.defaults = defaults
         // The app's own model: what is hidden is read from its store, the windows' too.
         if discoverExisting { PrivacyDisplay.store = defaults }
+        // Before any view reads the default Claude account's two keys.
+        if discoverExisting { ClaudeDefaultAccount.migrate(defaults) }
         if let data = defaults.data(forKey: "subscriptionTraffic.v1"),
            let ledger = try? JSONDecoder().decode(SubscriptionTrafficLedger.self, from: data) { subscriptionTraffic = ledger }
         configPath = defaults.string(forKey: "configPath") ?? Core.defaultConfigPath

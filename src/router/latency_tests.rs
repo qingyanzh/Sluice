@@ -230,7 +230,7 @@ async fn a_url_test_group_selects_by_its_parameter() {
             queue.push_back(("DIRECT".to_string(), Box::new(client) as BoxStream));
         }
         *r.test_streams.lock() = Some(queue);
-        let results = r.check_group_progress("Auto", 1, Source::Manual, |_, _| {}).await.unwrap();
+        let results = r.check_group_progress("Auto", 1, Source::Manual, |_, _, _| {}).await.unwrap();
         let quick = results[0].1.readings.clone().unwrap();
         assert_eq!((quick.connect_ms, quick.first_response_ms, quick.rtt_ms), (10, 100, Some(90)));
         let group = r.groups().into_iter().find(|g| g.name == "Auto").unwrap();

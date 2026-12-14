@@ -42,26 +42,69 @@ enum ActivityFacts {
     /// for `hold` seconds, and a newcomer waits while all `limit` rows are taken. Read fresh each
     /// second over a sliding ten minutes, the list crossed its threshold of two back and forth
     /// and reordered by count: each time a row came or went the page below moved by one row.
+    /// The targets waiting are counted on one line under the rows ("另有 N 个正在失败的目标"),
+    /// so a busy newcomer behind three quieter rows is never hidden, and held the same way.
+    /// Timed on a monotonic clock (`ProcessInfo.systemUptime`): a wall clock set back would
+    /// have kept the rows for good.
     struct FailingHold {
         static let hold: TimeInterval = 60
-        private(set) var shown: [FailingTarget] = []
-        private var lastSeen: [String: Date] = [:]
+
+        /// A row, and whether its target is failing now: a held row that no longer is reads as
+        /// recent, not live.
+        struct Row: Equatable {
+            var target: FailingTarget
+            var live = true
+            var host: String { target.host }
+        }
+
+        /// What the band draws: the rows, and the targets failing besides them (0: no line).
+        struct Shown: Equatable {
+            var rows: [Row] = []
+            /// Held like a row: the last count for `hold` seconds after none is waiting.
+            var more = 0
+            var isEmpty: Bool { rows.isEmpty && more == 0 }
+        }
+
+        private(set) var shown = Shown()
+        /// When each target was last failing, in seconds of the monotonic clock.
+        private var lastSeen: [String: TimeInterval] = [:]
+        private var moreSeen: TimeInterval?
+
+        private static func held(since seen: TimeInterval?, now: TimeInterval) -> Bool {
+            guard let seen else { return false }
+            let elapsed = now - seen
+            return elapsed >= 0 && elapsed < hold
+        }
+
+        /// Forgets everything at once (the core stopped, restarted or changed state).
+        mutating func reset() { shown = Shown(); lastSeen = [:]; moreSeen = nil }
 
         /// `current` from `failingTargets` (any length), or nil while the core is not running:
-        /// nothing can be failing then, and the rows go at once.
-        mutating func update(_ current: [FailingTarget]?, now: Date, limit: Int = 3) -> [FailingTarget] {
-            guard let current else { shown = []; lastSeen = [:]; return shown }
+        /// nothing can be failing then, and the rows go at once. `uptime`: the monotonic clock.
+        mutating func update(_ current: [FailingTarget]?, uptime: TimeInterval, limit: Int = 3) -> Shown {
+            guard let current else { reset(); return shown }
             let byHost = Dictionary(current.map { ($0.host, $0) }, uniquingKeysWith: { a, _ in a })
-            for target in current { lastSeen[target.host] = now }
-            shown = shown.compactMap { row in
-                if let fresh = byHost[row.host] { return fresh }
-                return now.timeIntervalSince(lastSeen[row.host] ?? .distantPast) < Self.hold ? row : nil
+            for target in current { lastSeen[target.host] = uptime }
+            var rows: [Row] = shown.rows.compactMap { row in
+                if let fresh = byHost[row.host] { return Row(target: fresh, live: true) }
+                return Self.held(since: lastSeen[row.host], now: uptime) ? Row(target: row.target, live: false) : nil
             }
-            for target in current where shown.count < limit && !shown.contains(where: { $0.host == target.host }) {
-                shown.append(target)
+            for target in current where rows.count < limit && !rows.contains(where: { $0.host == target.host }) {
+                rows.append(Row(target: target))
             }
-            let kept = Set(shown.map(\.host))
+            let kept = Set(rows.map(\.host))
             lastSeen = lastSeen.filter { kept.contains($0.key) || byHost[$0.key] != nil }
+            let waiting = current.filter { !kept.contains($0.host) }.count
+            var next = Shown(rows: rows)
+            if waiting > 0 {
+                next.more = waiting
+                moreSeen = uptime
+            } else if Self.held(since: moreSeen, now: uptime) {
+                next.more = shown.more
+            } else {
+                moreSeen = nil
+            }
+            shown = next
             return shown
         }
     }

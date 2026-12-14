@@ -1978,6 +1978,8 @@
 "输出" = "Output";
 "按来源" = "By Source";
 "另有 %lld 项" = "%lld more";
+"另有 %lld 个正在失败的目标" = "%lld more failing targets";
+"另有 1 个正在失败的目标" = "1 more failing target";
 "近 7 天 Token" = "Tokens, last 7 days";
 "统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话" = "Codex sessions on this Mac (the ChatGPT app and the codex command); ordinary chats excluded";
 "统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话" = "Claude Code sessions on this Mac (the Claude app and the claude command); ordinary chats excluded";
@@ -2672,7 +2674,6 @@
 "智能策略仅能包含代理节点，移除 DIRECT 和 REJECT" = "Smart groups take proxy nodes only; remove DIRECT and REJECT";
 "服务商未提供套餐用量" = "The provider doesn't report plan usage";
 "未提供套餐用量" = "No plan usage";
-"本机" = "This Mac";
 "条件格式无法识别，在文本中修改" = "The condition can't be read; edit it as text";
 "条件类型" = "Condition Type";
 "来源与应用" = "Source and App";
@@ -3625,6 +3626,7 @@
 "在面板的 DNS 视图中查看和清空内核的 DNS 缓存" = "View and clear the core's DNS cache in the dashboard's DNS view";
 "DNS 设置属于当前配置，检查通过后保存并应用。解析缓存可在面板的“DNS”视图中查看" = "DNS settings belong to the current profile and are saved and applied once checked. The resolver cache is in the dashboard's DNS view";
 "在面板中列出此主机被拒绝或失败的请求" = "List this host's refused or failed requests in the dashboard";
+"在面板中列出被拒绝或失败的请求" = "List refused or failed requests in the dashboard";
 "仅显示被拒绝或失败的请求" = "Only refused or failed requests";
 "在单独的窗口中查看请求、DNS、客户端、流量与日志  ⌥⌘R" = "Requests, DNS, clients, traffic and the log in a window of their own  ⌥⌘R";
 "最近的请求、仍打开的连接、DNS 缓存、按来源的客户端、按应用的流量或内核日志" = "Recent requests, open connections, the DNS cache, clients by source, traffic by app, or the core's log";
@@ -3872,11 +3874,13 @@
 "全部应用" = "All apps";
 "其他 %lld 个" = "%lld others";
 "其他 %lld 个出口" = "%lld other exits";
+"其他 1 个出口" = "1 other exit";
 "内核运行后显示应用" = "Apps appear once the core runs";
 "内核运行后显示应用及其出口" = "Apps and their exits appear once the core runs";
 "取消始终显示" = "Stop Always Showing";
 "仅显示守护的应用" = "Guarded apps only";
 "守护 %lld 个应用" = "%lld guarded apps";
+"守护 1 个应用" = "1 guarded app";
 "守护 · %@" = "Guarded · %@";
 "已核实" = "Verified";
 "出口不符" = "Exit mismatch";

@@ -124,10 +124,10 @@ final class ActivityVerdictCompareTests: XCTestCase {
                     let window = SnapshotBaseline.window(width: width, height: 620)
                     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                     window.contentView = host
-                    SnapshotBaseline.settle(host)
+                    SnapshotBaseline.settle(host, fixture: "\(item.name)-\(label)\(dark ? "-dark" : "")")
                     // The exit lookups run in the page's task: let them land.
                     try await Task.sleep(for: .seconds(1))
-                    SnapshotBaseline.settle(host)
+                    SnapshotBaseline.settle(host, fixture: "\(item.name)-\(label)\(dark ? "-dark" : "")")
                     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                     host.cacheDisplay(in: host.bounds, to: bitmap)
                     let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))

@@ -120,7 +120,8 @@
 //! same fields for the last result (`ok` null and readings null when never tested) and each group
 //! its `latency_metric` (url-test: `rtt` or `first-response`, the reading it compares and its
 //! `tolerance` is in; null for other types).
-//! `?stream=1` returns NDJSON: `kind=result` frames in completion order, followed
+//! `?stream=1` returns NDJSON: `kind=result` frames in completion order, each with `done` and
+//! `total` (options finished so far, of the options this test probes; 1/1 for a relay group), followed
 //! by one `kind=complete` frame with the ordered results and final selection.
 //! Manual streamed checks use at most 16 workers; regular health checks use four.
 //! `/v1/nodes/<name>/test` takes `url=` (http:// or https://, default the group default test
@@ -288,8 +289,9 @@ async fn node_history_json(router: &crate::router::Router, query: &str) -> Resul
         "records": span.records, "hours": span.hours}).to_string())
 }
 
-pub fn group_progress_json(name: &str, result: &crate::router::HealthCheck, url: &str) -> String {
-    format!("{{\"kind\":\"result\",\"test_url\":{},{}", json_str(url), &health_result_json(name, result)[1..])
+/// One `kind=result` frame: the option's result and how many of the group's options are done.
+pub fn group_progress_json(name: &str, result: &crate::router::HealthCheck, progress: crate::router::GroupProgress, url: &str) -> String {
+    format!("{{\"kind\":\"result\",\"done\":{},\"total\":{},\"test_url\":{},{}", progress.done, progress.total, json_str(url), &health_result_json(name, result)[1..])
 }
 
 pub fn group_complete_json(router: &crate::router::Router, group: &str, results: &[(String, crate::router::HealthCheck)]) -> String {
@@ -307,18 +309,18 @@ async fn group_test_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unp
     }
     sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let check = router.check_group_progress(group, 16, source, move |name, result| { let _ = tx.send((name.to_string(), result.clone())); });
+    let check = router.check_group_progress(group, 16, source, move |name, result, progress| { let _ = tx.send((name.to_string(), result.clone(), progress)); });
     tokio::pin!(check);
     let results = loop {
         tokio::select! {
             result = &mut check => break result.unwrap_or_default(),
-            Some((name, result)) = rx.recv() => {
-                sock.write_all(format!("{}\n", group_progress_json(&name, &result, router.test_url(group))).as_bytes()).await?;
+            Some((name, result, progress)) = rx.recv() => {
+                sock.write_all(format!("{}\n", group_progress_json(&name, &result, progress, router.test_url(group))).as_bytes()).await?;
             }
         }
     };
-    while let Ok((name, result)) = rx.try_recv() {
-        sock.write_all(format!("{}\n", group_progress_json(&name, &result, router.test_url(group))).as_bytes()).await?;
+    while let Ok((name, result, progress)) = rx.try_recv() {
+        sock.write_all(format!("{}\n", group_progress_json(&name, &result, progress, router.test_url(group))).as_bytes()).await?;
     }
     sock.write_all(format!("{}\n", group_complete_json(&router, group, &results)).as_bytes()).await?;
     Ok(())
@@ -1211,12 +1213,14 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line)).await.unwrap().unwrap();
         let first: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert_eq!(first["kind"], "result"); assert_eq!(first["name"], "REJECT");
+        assert_eq!((first["done"].as_u64(), first["total"].as_u64()), (Some(1), Some(2)), "Each frame says how far the group is");
         assert_eq!(first["error"], "rejected");
         assert!(!server.is_finished(), "The response must stream before the group is complete");
         release.send(()).unwrap();
         let mut remaining = String::new(); reader.read_to_string(&mut remaining).await.unwrap();
         let frames = remaining.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>();
         assert_eq!(frames[0]["name"], "DIRECT");
+        assert_eq!((frames[0]["done"].as_u64(), frames[0]["total"].as_u64()), (Some(2), Some(2)));
         assert_eq!(frames[1]["kind"], "complete"); assert_eq!(frames[1]["results"].as_array().unwrap().len(), 2);
         responder.await.unwrap(); server.await.unwrap();
     }

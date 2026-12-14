@@ -53,7 +53,7 @@ final class GroupTestHTTPStreamTests: XCTestCase {
             do {
                 let result = try await APIClient(port: port).testGroupStream("Proxy", optionCount: 2) { event in
                     await InteractiveMainActor.run {
-                        if case .result(let option, _) = event { receipt.names.append(option.name) }
+                        if case .result(let option, _, _) = event { receipt.names.append(option.name) }
                     }
                 }
                 await InteractiveMainActor.run { receipt.result = result }

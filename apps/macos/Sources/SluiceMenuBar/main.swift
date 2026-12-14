@@ -185,6 +185,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let view = MenuLatencyTestView(
                     isTesting: { [weak self] in self?.tests[id]?.testing ?? false },
                     failure: { [weak self] in self?.tests[id]?.failed ?? false },
+                    progress: { [weak self] in self?.tests[id]?.progress },
                     action: { [weak self] in self?.perform(id, generation: generation) })
                 item.view = view
             }

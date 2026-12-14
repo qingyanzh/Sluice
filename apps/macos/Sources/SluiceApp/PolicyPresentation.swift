@@ -93,15 +93,18 @@ enum ApplicationRequestFilter {
     /// The group of requests the core named no process for: empty, a fact, not the words shown
     /// for it (`title`), so no decision compares display text (design-system.md 6.9 数据).
     static let unidentified = ""
-    static func key(_ process: String?) -> String {
+    /// The group a process is listed under: its display name, or its own name when that comes
+    /// out empty, so a process the core named never joins the unidentified group.
+    static func key(_ process: String?, display: (String) -> String = { AppNames.display($0) }) -> String {
         let name = process?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? unidentified : AppNames.display(name)
+        guard !name.isEmpty else { return unidentified }
+        return AppNames.named(display(name), process: name)
     }
     /// What a group is called: the app's name, or 未识别的应用.
     static func title(_ key: String) -> String { key == unidentified ? L("未识别的应用") : key }
     static func admits(_ process: String?, selected: String?) -> Bool { selected == nil || key(process) == selected }
     static func counts(_ processes: [String?]) -> [ApplicationRequestCount] {
-        Dictionary(grouping: processes, by: key).map { ApplicationRequestCount(id: $0.key, count: $0.value.count) }
+        Dictionary(grouping: processes, by: { key($0) }).map { ApplicationRequestCount(id: $0.key, count: $0.value.count) }
             .sorted { $0.count == $1.count ? title($0.id).localizedStandardCompare(title($1.id)) == .orderedAscending : $0.count > $1.count }
     }
 }

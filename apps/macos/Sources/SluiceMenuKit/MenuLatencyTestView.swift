@@ -1,5 +1,19 @@
 import AppKit
 
+/// How far a test started from the menu has come: `done` of the group's `total` options, as the
+/// core counts them (`/v1/policies/<group>/test?stream=1` frames). The menu shows the value only.
+public struct LatencyTestProgress: Codable, Equatable, Sendable {
+    public var done: Int
+    public var total: Int
+    public init(done: Int, total: Int) { self.done = done; self.total = total }
+    /// A count worth showing: more than one option, within range. One option alone has nothing
+    /// to count ("正在测试…" says it), as on the nodes page (`Core.nodeTestProgress`).
+    public static func shown(done: Int, total: Int) -> LatencyTestProgress? {
+        guard total > 1, (0...total).contains(done) else { return nil }
+        return LatencyTestProgress(done: done, total: total)
+    }
+}
+
 /// A real control handles clicks without dismissing native menu tracking. Its
 /// icon/text share the same columns as the node rows, including hover selection.
 @MainActor public final class MenuLatencyTestView: NSView {
@@ -8,11 +22,13 @@ import AppKit
     let titleLabel = MenuRowLabel(labelWithString: "")
     private let isTesting: () -> Bool
     private let failure: () -> Bool
+    private let progress: () -> LatencyTestProgress?
     private let action: () -> Void
     public var refreshResults: (() -> Void)?
     /// The values the view shows, read for the menu bar helper.
     public var isTestingNow: Bool { isTesting() }
     public var failedNow: Bool { failure() }
+    public var progressNow: LatencyTestProgress? { isTesting() ? progress() : nil }
     private let selectionBackground = MenuSelectionMaterial()
     private var tracking: NSTrackingArea?
     private var timer: Timer?
@@ -33,8 +49,9 @@ import AppKit
         return NSRect(x: floor((titleLeadingInset - size) / 2), y: bounds.midY - size / 2, width: size, height: size)
     }
 
-    public init(isTesting: @escaping () -> Bool, failure: @escaping () -> Bool, action: @escaping () -> Void) {
-        self.isTesting = isTesting; self.failure = failure; self.action = action
+    public init(isTesting: @escaping () -> Bool, failure: @escaping () -> Bool,
+                progress: @escaping () -> LatencyTestProgress? = { nil }, action: @escaping () -> Void) {
+        self.isTesting = isTesting; self.failure = failure; self.progress = progress; self.action = action
         super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.rowHeight))
         autoresizingMask = [.width]
         // The row's own highlight says where the keyboard is; the button's focus ring drew a
@@ -88,7 +105,7 @@ import AppKit
     }
 
     private func updateTitle() {
-        titleLabel.stringValue = MenuKitText.translate(button.title)
+        titleLabel.stringValue = button.title
         titleLabel.textColor = hovered ? .selectedMenuItemTextColor : button.isEnabled ? .labelColor : .secondaryLabelColor
     }
     public override func viewDidMoveToWindow() {
@@ -110,6 +127,13 @@ import AppKit
         refreshResults?()
         refresh()
     }
+    /// The row's words, translated: "正在测试… 12/60" while a test with a count runs.
+    nonisolated public static func title(testing: Bool, progress: LatencyTestProgress?, failed: Bool, finished: Bool,
+                             translate: (String) -> String = MenuKitText.translate) -> String {
+        if testing { return translate("正在测试…") + (progress.map { " \($0.done)/\($0.total)" } ?? "") }
+        return translate(failed ? "测试失败 · 点按重试" : finished ? "测试完成 · 重新测试" : "测试延迟")
+    }
+
     /// Lines the title (and the row's height) up with the menu's system rows: the first title
     /// AppKit drew in this menu window that is not ours gives both.
     public func alignWithSystemRows() {
@@ -146,8 +170,9 @@ import AppKit
         let testing = isTesting()
         if testing { sawTesting = true }
         button.isEnabled = !testing
-        button.title = testing ? "正在测试…" : failure() ? "测试失败 · 点按重试" : sawTesting ? "测试完成 · 重新测试" : "测试延迟"
-        button.setAccessibilityLabel(MenuKitText.translate(button.title))
+        // Only the words change in place: the row keeps its size, the menu does not move (9.5).
+        button.title = Self.title(testing: testing, progress: testing ? progress() : nil, failed: failure(), finished: sawTesting)
+        button.setAccessibilityLabel(button.title)
         button.needsDisplay = true
         updateTitle()
         if sawTesting && !testing && !resultRefreshed { resultRefreshed = true; refreshResults?() }

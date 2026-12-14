@@ -252,9 +252,15 @@ enum AppNames {
         }
         lock.lock(); defer { lock.unlock() }
         if let hit = cache[process] { return hit }
-        let name = resolve(process) ?? (process.hasPrefix("/") ? URL(fileURLWithPath: process).lastPathComponent : process)
+        let name = named(resolve(process) ?? (process.hasPrefix("/") ? URL(fileURLWithPath: process).lastPathComponent : process), process: process)
         cache[process] = name
         return name
+    }
+
+    /// A name that came out empty (a bundle with a blank name) is the process's own: an app the
+    /// core named is never listed as unidentified.
+    static func named(_ resolved: String, process: String) -> String {
+        resolved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? process : resolved
     }
 
     /// The executable path the core reported for `process`, if any.

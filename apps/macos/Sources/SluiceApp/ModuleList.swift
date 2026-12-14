@@ -517,6 +517,23 @@ struct ModuleArgumentsSheet: View {
     @State private var hours = 24
 
     private var declared: [[String]] { status?.arguments.filter { !$0.isEmpty } ?? [] }
+    /// The entry as it opened, as it would be saved (`updated`): save waits for a change.
+    @State private var opened: ModuleEntry?
+
+    /// The entry as saving writes it: declared arguments from the fields (empty ones left out),
+    /// undeclared ones kept, and the update interval.
+    static func updated(_ entry: ModuleEntry, declared: [[String]], values: [String: String], hours: Int) -> ModuleEntry {
+        var updated = entry
+        let known = Set(declared.compactMap(\.first))
+        let kept = entry.arguments.filter { !known.contains($0.0) }
+        updated.arguments = kept + declared.compactMap { argument in
+            guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
+            return (key, value)
+        }
+        updated.updateInterval = SubscriptionSource.intervalSeconds(hours: hours)
+        return updated
+    }
+    private var edited: ModuleEntry { Self.updated(entry, declared: declared, values: values, hours: hours) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -529,16 +546,9 @@ struct ModuleArgumentsSheet: View {
                            text: Binding(get: { values[argument[0]] ?? "" }, set: { values[argument[0]] = $0 }))
             }
             if entry.isRemote { SubscriptionIntervalPicker(hours: $hours) }
-            SheetFooter(error: nil, primary: L("保存"), enabled: true, cancel: { dismiss() }) {
-                var updated = entry
-                let known = Set(declared.compactMap(\.first))
-                let kept = entry.arguments.filter { !known.contains($0.0) }
-                updated.arguments = kept + declared.compactMap { argument in
-                    guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
-                    return (key, value)
-                }
-                updated.updateInterval = SubscriptionSource.intervalSeconds(hours: hours)
-                save(updated)
+            SheetFooter(error: nil, primary: L("保存"), enabled: EditedForm.canSave(edited, opened: opened, isNew: false, valid: true),
+                        cancel: { dismiss() }) {
+                save(edited)
                 dismiss()
             }
         }
@@ -546,6 +556,7 @@ struct ModuleArgumentsSheet: View {
         .onAppear {
             values = Dictionary(entry.arguments, uniquingKeysWith: { first, _ in first })
             hours = max(1, entry.updateInterval / 3600)
+            opened = Self.updated(entry, declared: declared, values: values, hours: hours)
         }
     }
 }

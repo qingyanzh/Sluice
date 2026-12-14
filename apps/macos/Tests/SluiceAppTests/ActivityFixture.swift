@@ -13,6 +13,8 @@ enum ActivityFixture {
                                       failing: [ActivityFacts.FailingTarget]? = [.init(host: "api.example.com", count: 3, timedOut: true, outbound: "HK")])
         -> ActivityInspection {
         let inspection = ActivityInspection()
+        var clock: TimeInterval = 0
+        inspection.uptime = { clock }
         for second in 0..<seconds {
             let moved = UInt64(second + 1)
             let at = start.addingTimeInterval(Double(second))
@@ -23,6 +25,7 @@ enum ActivityFixture {
             ]
             let input = ExitFlowTracker.Input(now: at, measuredAt: at, connections: connections, guards: guards,
                                               defaultNode: "HK", defaultIP: "203.0.113.8", defaultGroup: "Proxy", names: ["HK": "🇭🇰 香港 01"])
+            clock = Double(second)
             inspection.update(input, failing: failing, animated: false)
         }
         return inspection

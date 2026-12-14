@@ -38,6 +38,21 @@ struct FormSaveRow: View {
     }
 }
 
+/// Whether an edit can be saved: the one rule for every form and editing sheet. A change is the
+/// value as it would be written differing from what was opened, as the in-place pages decide it
+/// (an edited setting back at its saved value is no change: `Core.formDrafts` drops it and
+/// `FormSaveRow` goes away); save is offered only for a change that checks. A new entry has
+/// nothing to differ from, so it can be added once it checks (a prefilled one too).
+enum EditedForm {
+    /// `opened` is what the editor opened with, as it would be written; nil until it is known.
+    static func isChanged<Value: Equatable>(_ edited: Value, opened: Value?, isNew: Bool) -> Bool {
+        isNew || opened.map { $0 != edited } == true
+    }
+    static func canSave<Value: Equatable>(_ edited: Value, opened: Value?, isNew: Bool, valid: Bool) -> Bool {
+        valid && isChanged(edited, opened: opened, isNew: isNew)
+    }
+}
+
 extension Core {
     /// A page's unsaved settings for the current profile, kept while people visit other pages
     /// (9.2: a page left and come back to keeps what was typed). Nil when nothing is changed.

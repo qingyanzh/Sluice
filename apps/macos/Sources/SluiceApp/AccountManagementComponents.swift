@@ -485,15 +485,23 @@ struct QuotaBar: View {
         self.init(remaining: remainingPercent.map { $0 / 100 }, label: label)
     }
 
+    /// The share left, clamped to 0–1.
+    private var left: Double? { remaining.map { min(1, max(0, $0)) } }
+    /// The bar's colour off the hero: it follows what is left (`DS.quotaTint`).
+    var tint: Color { DS.quotaTint(remaining: left ?? 1) }
+    /// What a screen reader says for the bar.
+    var spokenValue: String {
+        left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %@"), DisplayFormat.percent($0, rounding: .down)) } ?? L("未获取")
+    }
+
     var body: some View {
-        let left = remaining.map { min(1, max(0, $0)) }
         let shown = left.map { $0 <= 0 ? 0 : fillsUsed ? 1 - $0 : $0 } ?? 0
         // Drawn here in the theme's colours: the system's linear bar fell back to the system
         // accent in places (user, 12-12: “订阅条的蓝色也不是主题蓝”).
-        ThemeBar(fraction: shown, fill: onHero ? Color.white : DS.quotaTint(remaining: left ?? 1))
+        ThemeBar(fraction: shown, fill: onHero ? Color.white : tint)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
-            .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %@"), DisplayFormat.percent($0, rounding: .down)) } ?? L("未获取"))
+            .accessibilityValue(spokenValue)
     }
 }
 

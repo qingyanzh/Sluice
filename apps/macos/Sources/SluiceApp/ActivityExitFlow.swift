@@ -73,8 +73,9 @@ struct ActivityExitFlowSection: View {
                 if width > 0, width < ExitFlowDiagram.minWidth, !compact { compact = true } else if width > ExitFlowDiagram.minWidth + 40, compact { compact = false }
             }
             // Without a guard, say what one is for: a setting, shown with or without traffic. Read
-            // with the flow (the same second's guards), so the two never disagree.
-            if !inspection.guarded {
+            // with the flow (the same second's guards), so the two never disagree; not before the
+            // first read, so it never flashes on a page that has a guard.
+            if inspection.guarded == false {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield").foregroundStyle(DS.ink3).accessibilityHidden(true)
                     Text(L("设置出口守护，固定 AI 等服务的出口")).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -133,7 +134,7 @@ struct ActivityExitFlowSection: View {
     private func summary(_ model: ExitFlowModel) -> String {
         let guarded = model.apps.filter(\.guarded).count
         var parts = [Localization.count("%lld 个出口", model.exits.count)]
-        if guarded > 0 { parts.append(String(format: L("守护 %lld 个应用"), guarded)) }
+        if guarded > 0 { parts.append(Localization.count("守护 %lld 个应用", guarded)) }
         return parts.joined(separator: " · ")
     }
 
@@ -159,7 +160,8 @@ struct ExitFlowDiagram: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.colorScheme) private var colorScheme
-    @State private var hover: ExitFlowLayout.Focus?
+    @Environment(\.overlayShown) private var overlayShown
+    @State private var emphasis = ExitFlowEmphasis()
     @State private var appY: [String: CGFloat] = [:]
     @State private var exitY: [String: CGFloat] = [:]
     @State private var size: CGSize = .zero
@@ -185,7 +187,7 @@ struct ExitFlowDiagram: View {
     /// Hover, or with nothing under the pointer the selection: what stays at full strength. An
     /// app selected and then folded into "其他 N 个" is that row's.
     private var focus: ExitFlowLayout.Focus? {
-        hover ?? selection.map { switch $0 { case .app(let id): .app(drawnRow(id)); case .exit(let id): .exit(id) } }
+        emphasis.focus(selected: selection.map { switch $0 { case .app(let id): .app(drawnRow(id)); case .exit(let id): .exit(id) } })
     }
     private func drawnRow(_ id: String) -> String {
         if model.apps.contains(where: { $0.id == id }) { return id }
@@ -226,6 +228,13 @@ struct ExitFlowDiagram: View {
             .accessibilityHidden(true)
         }
         .onScrollVisibilityChange(threshold: 0.05) { onScreen = $0 }
+        // The pointer's mark is only good while the pointer reports it: a row gets no "left"
+        // when the selection changes from the keyboard (Esc), the inspector or a refresh and the
+        // rows move under a still pointer, or when ⌘K covers the page. Kept, it went on fading
+        // every card it did not touch after the selection was gone (VM round 19).
+        .onChange(of: selection) { emphasis.reset() }
+        .onChange(of: overlayShown) { emphasis.reset() }
+        .onChange(of: active) { emphasis.reset() }
         // Rows and cards move only when the structure changes (`ActivityInspection.update`
         // animates that one change). Measured places are kept when a row goes: one that comes
         // back where it was reports no new place, and without the old one its line was not drawn.
@@ -268,10 +277,8 @@ struct ExitFlowDiagram: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    /// Leaving one row clears the hover only when it is still that row's: the next row's enter
-    /// may come first (otherwise the lines flash back to full strength between rows).
     private func onHover(_ item: ExitFlowLayout.Focus, _ inside: Bool) {
-        if inside { hover = item } else if hover == item { hover = nil }
+        emphasis.pointer(item, inside: inside)
     }
 
     /// Clicking what is selected again clears the selection: the inspector shows the default exit.
@@ -332,6 +339,24 @@ struct ExitFlowDiagram: View {
             Button(L("在策略页打开")) { core.requestedPane = .policy }
         }
     }
+}
+
+/// What the exit flow draws at full strength (the rest fades): the row or card under the
+/// pointer, else the selection. The one owner of the pointer's part, which is transient: any
+/// change of selection, an overlay over the page or the page leaving view resets it, so a
+/// selection cleared by Esc leaves nothing faded.
+struct ExitFlowEmphasis: Equatable {
+    private(set) var hover: ExitFlowLayout.Focus?
+
+    /// Leaving one row clears the hover only when it is still that row's: the next row's enter
+    /// may come first (otherwise the lines flash back to full strength between rows).
+    mutating func pointer(_ item: ExitFlowLayout.Focus, inside: Bool) {
+        if inside { hover = item } else if hover == item { hover = nil }
+    }
+
+    mutating func reset() { hover = nil }
+
+    func focus(selected: ExitFlowLayout.Focus?) -> ExitFlowLayout.Focus? { hover ?? selected }
 }
 
 /// The lines, from where the rows and cards sit (measured), worked out once per refresh.
@@ -612,12 +637,13 @@ func unbroken(_ text: String) -> String { text.replacingOccurrences(of: " ", wit
 /// Readings joined by " · ", each kept whole: a narrow column breaks only at the dots.
 func readingLine(_ parts: [String?]) -> String { parts.compactMap { $0 }.map(unbroken).joined(separator: " · ") }
 
-/// The selected row or card: the selection colour as an edge, grey while the window is not in front.
+/// The chosen row or card: the accent's "on" as an edge (a hand-drawn choice, design-system.md
+/// 6.4), grey while the window is not in front.
 struct ExitFlowSelection: View {
     let activeWindow: Bool
     var body: some View {
         RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-            .strokeBorder(activeWindow ? AnyShapeStyle(AccentRole.selection.color) : AnyShapeStyle(.secondary), lineWidth: 2)
+            .strokeBorder(activeWindow ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(.secondary), lineWidth: 2)
     }
 }
 
@@ -645,7 +671,7 @@ struct ExitFlowCard: View {
     static func title(_ exit: ExitFlowModel.Exit) -> String {
         switch exit.kind {
         case .direct: L("直连")
-        case .folded(let n): String(format: L("其他 %lld 个出口"), n)
+        case .folded(let n): Localization.count("其他 %lld 个出口", n)
         default: region(exit).map(NodeRegionFilter.name) ?? nodeName(exit)
         }
     }
@@ -922,6 +948,12 @@ struct EscapeKey: NSViewRepresentable {
         keyCode == 53 && active && sameWindow && !sheetShown && !editingText
     }
 
+    /// Whether a page's Esc is armed: something is selected, the page is the one showing (kept-
+    /// alive pages stay in the window while hidden), and no overlay (the command palette) is up.
+    static func armed(selected: Bool, pageActive: Bool, overlayShown: Bool) -> Bool {
+        selected && pageActive && !overlayShown
+    }
+
     func makeNSView(context: Context) -> Monitor { Monitor() }
     func updateNSView(_ view: Monitor, context: Context) { view.active = active; view.action = action }
 }
@@ -934,7 +966,7 @@ private struct EscapeClearsSelection: ViewModifier {
     @Environment(\.pageActive) private var pageActive
     @Environment(\.overlayShown) private var overlayShown
     func body(content: Content) -> some View {
-        content.background(EscapeKey(active: selected && pageActive && !overlayShown, action: clear))
+        content.background(EscapeKey(active: EscapeKey.armed(selected: selected, pageActive: pageActive, overlayShown: overlayShown), action: clear))
     }
 }
 

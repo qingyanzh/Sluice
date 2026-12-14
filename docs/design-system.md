@@ -314,7 +314,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 - **一屏的颜色**：除系统控件自己的强调色外，只有需要处理的例外着判定色，正常不着色；唯一的例外是表格里的延迟列（上表），正常也有绿点，方便整列扫读。
 - **例外只计判定**：被规则拒绝是策略动作，不计、不标；连接失败才是异常。
 - **一个词一种颜色**：颜色跟着词的含义，不跟着数量。“N 个失败”永远是异常红，部分成员失败和全部失败同色（12-11 前策略组行按“部分 / 全部”分琥珀与红，同一表格里同一个词两种颜色）；同一行里组自身的提示另按它的判定着色（缺少可用地区是注意）。`PolicyGroupCellTests` 守住。
-- **检查**：`DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testSelectedRowsKeepTheSystemColour`、`testTextColoursGoThroughTheSelectionAwareStyle`。选中行的文字颜色默认就对：应用里 `foregroundStyle` 收到的每个 `Color` 都经 `SelectionInk`，行被选中时换成系统的选中文字色（`SemanticColorsTests.testColoursGiveWayToTheSelectedRowColour`），页面不用另外处理；层级样式（`.secondary`）在 `Table` 单元格里选中时仍是深色，行内文字用 `DS.ink` 墨色；视图取强调色只经 `AccentRole`（`SystemGlass.swift`，选中、焦点、链接、开、未读、进度、出口守护线各一个用途），系统控件经根部 `.tint(DS.accent)`；尚未整改的登记在 `apps/macos/Tests/design-token-backlog.md`，逐文件核对处数。
+- **检查**：`DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testAccentRolesAreUsedOnlyWhereReviewed`、`testSelectedRowsKeepTheSystemColour`、`testTextColoursGoThroughTheSelectionAwareStyle`。选中行的文字颜色默认就对：应用里 `foregroundStyle` 收到的每个 `Color` 都经 `SelectionInk`，行被选中时换成系统的选中文字色（`SemanticColorsTests.testColoursGiveWayToTheSelectedRowColour`），页面不用另外处理；层级样式（`.secondary`）在 `Table` 单元格里选中时仍是深色，行内文字用 `DS.ink` 墨色；视图取强调色只经 `AccentRole`（`SystemGlass.swift`，链接、开、未读、进度、出口守护线各一个用途；手绘的单选、勾选和选中卡片算“开”），`testAccentRolesAreUsedOnlyWhereReviewed` 逐用途登记用到它的文件与处数，新文件用到要先复核；手绘列表的选中行用系统选中色、键盘焦点与插入线用系统焦点色（`SystemMark`，12-14），不用强调色；系统控件经根部 `.tint(DS.accent)`；尚未整改的登记在 `apps/macos/Tests/design-token-backlog.md`，逐文件核对处数。
 
 ### 6.5 图标
 
@@ -485,7 +485,7 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 - **一种拷贝规则**：隐藏的类，其拷贝控件禁用，旁边可见地写“…已隐藏”（`PrivacyCopyControl`；菜单项写进标题，如“拷贝服务器（节点服务器已隐藏）”），不只靠悬停说明，禁用控件的悬停可能不出现。其余拷贝（详情、摘要、原始错误）都经 `copyText`，拷贝遮盖后的文字。
 - **原文的文字在显示、悬停与拷贝时遮盖**：`PrivacyDisplay.redact(text:hidden:)` 是唯一写法。邮箱隐藏遮邮箱；节点服务器隐藏遮所有公网 `主机:端口`、`[IPv6]:端口`，以及节点目录里已知服务器的端点与主机，不论地址在哪个段（`KnownServers`：回环、私有地址上的节点服务器同样遮；内核原始错误写“connect to {host}:{port}”“resolve {host}”；虚拟机第 17 轮）；不是节点的回环、私有端点（内核自己的监听）不遮；订阅地址隐藏遮当前配置的订阅地址：主机与端口是某个订阅的 URL（不论路径，内核已脱敏的 `/[REDACTED]` 也算）按订阅卡片的写法遮成 `http://•••`、`https://•••.net`，这样的 `主机:端口` 遮成主机的写法（`KnownServers.setSubscriptions`；同一主机的其他端口不是订阅，不遮；虚拟机第 18 轮）；出口 IP 隐藏遮公网 IPv4、IPv6 字面量。回环、私有、链路本地、共享（100.64/10）、文档、测速（198.18/15）、组播与保留地址段不遮，它们不是出口。地址须独立成词：不在更长的数字或单词里（`1234.5.6.7`），IPv6 至少两个非空组（`std::io::Error` 不算）。用于：事件列表、活动页问题行、提示条、问题对话框、错误文字（`ErrorText`）、请求备注、节点测试原因、目录读取失败、脚本错误、日志页、所有悬停说明（`appHelp` 在打开时遮盖）与所有 `copyText`。事件本身存原文，开关即时作用于已列出的事件。
 - 系统通知送达后无法改写，在发出时按当时的选择遮盖。诊断导出有自己的脱敏，不读它。
-- **有意不覆盖**：配置文本编辑器（显示原文，遮住后无法编辑；设置 › 隐私的说明写明）；本机局域网地址（私有地址段，不能定位人，且接管与局域网共享要靠它排查）；出口守护中用户自己填写的地址段（`/24` 等范围是设置值，遮住后无法核对与编辑；单个地址按出口 IP 遮）；直连请求的目标服务器（是请求的目标而不是用户的节点，各页按请求显示）；本机回环地址（不离开这台 Mac）。
+- **有意不覆盖**：配置文本编辑器（显示原文，遮住后无法编辑；设置 › 隐私的说明写明）；本机局域网地址（私有地址段，不能定位人，且接管与局域网共享要靠它排查）；出口守护中用户自己填写的地址段（比单个地址宽的范围，如 `198.51.100.0/28`、`/24`，IPv4 短于 `/32`、IPv6 短于 `/128`，有意明文显示：是设置值，遮住后无法核对与编辑；单个地址 `/32`、`/128` 按出口 IP 遮）；直连请求的目标服务器（是请求的目标而不是用户的节点，各页按请求显示）；本机回环地址（不离开这台 Mac）。
 
 ## 7. 逐页方案
 
@@ -567,7 +567,7 @@ Sluice 是给专业代理用户的（第 1 节、`architecture.md` 第 0 节）�
 | --- | --- | --- | --- |
 | 结论 | 总是 | 判定符号（`checkmark.circle.fill` 绿 / `exclamationmark.triangle.fill` 橙 / `xmark.octagon.fill` 红 / `circle.dashed` 灰）+ 结论（`display`，6.6 的“结论句”，全页唯一最重的字）+ 依据（`footnote` 次要色）。正常：“运行正常”，依据“已联网，没有待处理的问题”——这句只在内核的五层裁决全部正常时写；旧内核或系统报告时写来源（出站模式只在线路里，接管方式只在“接管范围”，这里不重复）。网络的结论、依据、颜色都取 `NetworkVerdictPresentation`（入口 `Core.networkVerdict`），页面不自己判断网络；确认中、第 1–3 层失败与出口异常的写法见下面“各状态”，依据的措辞见“依据用语”，层名与检测来源只在悬停提示和读屏 | `ActivitySummary` |
 | 问题 | 问题板非空 | 每条一行：图标 + 标题（`NoticeCatalog`）+ 一个标准按钮（处理动作的名称，如“更新订阅”“查看日志”）；错误在前，最多 3 行，再多一行“另有 N 项”打开通知 | 问题板 |
-| 正在失败的目标 | 最近 10 分钟同一主机失败 ≥2 次 | 每个一行，最多 3 个：注意符号 + 主机（`code`）+“5 次失败 · 连接超时 · 经 香港 01”+“查看”（标准按钮，与问题行同一种）（打开面板“最近”视图，按主机与失败筛选）。**按规则拒绝的不算失败**：去广告、拦截跟踪的 REJECT 是用户的意图，显示出来全是噪音 | 应用侧纯函数（按 `RequestDecision.verdict` 与 K4 的失败代码统计） |
+| 正在失败的目标 | 最近 10 分钟同一主机失败 ≥2 次 | 每个一行，最多 3 个：注意符号 + 主机（`code`）+“5 次失败 · 连接超时 · 经 香港 01”+“查看”（标准按钮，与问题行同一种）（打开面板“最近”视图，按主机与失败筛选）。行是结构：新目标排在末尾、不按次数换位，离开名单满 60 秒（按单调时钟计）才去掉，期间主机与读数改用提示灰（最近、不是正在）；三行占满时其余目标不挤进来，计在行下固定的一行“另有 N 个正在失败的目标”（与问题列表的“另有 N 项”同一种，点开“最近”并只看失败；N 为 0 满 60 秒才去掉）；内核启停或重启时立即清空。**按规则拒绝的不算失败**：去广告、拦截跟踪的 REJECT 是用户的意图，显示出来全是噪音 | 应用侧纯函数（按 `RequestDecision.verdict` 与 K4 的失败代码统计） |
 | 开始使用 | 未完成且未关闭 | 紧跟状态组单独成一组（标题“开始使用”只命名这三行；放在状态组标题上会把结论命名为“开始使用”）：已完成（勾，次要色）、下一步（带“打开引导”）、之后（提示色），组标题行右侧“不再显示”。显示时结论不再重复“开启系统代理”的下一步 | `GettingStartedStep.current` |
 
 不进结论的：本机网卡（只在断网、换网时由结论说）；接管方式（状态条右侧的“接管”读数）。

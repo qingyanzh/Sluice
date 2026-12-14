@@ -28,9 +28,10 @@ struct ClaudeAccountsView: View {
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
     @PrivacySetting private var privacy
     private var enabled: Bool { extensionManager.enabled }
-    /// The default account's label as stored until people rename it (a value, not interface text).
-    static let storedDefaultLabel = "默认账号"
-    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = ClaudeAccountsView.storedDefaultLabel
+    /// Whether the default account is listed, and the note people gave it ("" shows the
+    /// interface's own words, `ClaudeDefaultAccount`).
+    @AppStorage(ClaudeDefaultAccount.savedKey) private var defaultSaved = true
+    @AppStorage(ClaudeDefaultAccount.noteKey) private var defaultNote = ""
     @AppStorage("claudeDesktop.directUsage") private var storedUsage = Data()
     @AppStorage(ClaudeQuotaAdvisor.thresholdKey) private var quotaThreshold = ClaudeQuotaAdvisor.defaultThreshold
     @State private var current: Destination?
@@ -53,7 +54,7 @@ struct ClaudeAccountsView: View {
 
     /// The saved account's key when there is exactly one ("default" or a profile id).
     private var soleAccountKey: String? {
-        let keys = (defaultLabel.isEmpty ? [] : ["default"]) + profiles.map { $0.id.uuidString }
+        let keys = (defaultSaved ? ["default"] : []) + profiles.map { $0.id.uuidString }
         return keys.count == 1 ? keys[0] : nil
     }
 
@@ -65,7 +66,7 @@ struct ClaudeAccountsView: View {
     /// again only when it (or the token logs) changes, not on every redraw of this page.
     private var attributionKey: String {
         var hasher = Hasher()
-        hasher.combine(storedProfiles); hasher.combine(storedUsage); hasher.combine(defaultLabel)
+        hasher.combine(storedProfiles); hasher.combine(storedUsage); hasher.combine(defaultSaved); hasher.combine(defaultNote)
         hasher.combine(UserDefaults.standard.data(forKey: ClaudeAccountTimeline.key))
         return String(hasher.finalize())
     }
@@ -120,11 +121,12 @@ struct ClaudeAccountsView: View {
             let name = noteDraft.saved(label, privacy: privacy)
             VStack(alignment: .leading, spacing: 16) {
                 SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
-                SheetField(label: "账号备注", prompt: noteDraft.prompt(privacy), text: $label)
-                Button("清除备注") { defaultLabel = Self.storedDefaultLabel; renamingDefault = false }
-                    .inlineLink().disabled(defaultLabel == Self.storedDefaultLabel)
+                // No note: the field starts empty and its prompt is the label shown in its place.
+                SheetField(label: "账号备注", prompt: defaultNote.isEmpty ? "默认账号" : noteDraft.prompt(privacy), text: $label)
+                Button("清除备注") { defaultNote = ""; renamingDefault = false }
+                    .inlineLink().disabled(defaultNote.isEmpty)
                 SheetFooter(error: nil, primary: "保存", enabled: true, cancel: { renamingDefault = false }) {
-                    defaultLabel = name.isEmpty ? Self.storedDefaultLabel : name; renamingDefault = false
+                    defaultNote = name; renamingDefault = false
                 }
             }.fittedSheet(width: 440)
         }
@@ -141,7 +143,7 @@ struct ClaudeAccountsView: View {
             Button("取消", role: .cancel) {}
             Button("移除账号", role: .destructive) {
                 if let id = destination.id { save(profiles.filter { $0.id != id }) }
-                else { defaultLabel = "" }
+                else { defaultSaved = false; defaultNote = "" }
                 var cached = usage
                 cached.removeValue(forKey: destination.storageKey)
                 if let data = try? JSONEncoder().encode(cached) { storedUsage = data }
@@ -190,7 +192,7 @@ struct ClaudeAccountsView: View {
                                         refresh: { try await refreshStatus() },
                                         open: { openClaude() },
                                         extra: AnyView(quotaMenu))
-                    if defaultLabel.isEmpty && profiles.isEmpty {
+                    if !defaultSaved && profiles.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("暂无已保存账号")
                             Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
@@ -198,7 +200,7 @@ struct ClaudeAccountsView: View {
                     } else {
                         // The accounts as one list in the same group, under shared column titles.
                         SavedAccountsGrid {
-                            if !defaultLabel.isEmpty {
+                            if defaultSaved {
                                 accountCard(destination: .standard, profile: nil)
                             }
                             ForEach(profiles) { profile in
@@ -235,7 +237,7 @@ struct ClaudeAccountsView: View {
     /// The account open now is past the alert line (from the cached readings).
     private var quotaAdvice: ClaudeQuotaAdvice? {
         guard let active = current?.storageKey ?? previewActive else { return nil }
-        let keys = (defaultLabel.isEmpty ? [] : ["default"]) + profiles.map { $0.id.uuidString }
+        let keys = (defaultSaved ? ["default"] : []) + profiles.map { $0.id.uuidString }
         return ClaudeQuotaAdvisor.advice(active: active, keys: keys, usage: usage, threshold: quotaThreshold)
     }
 
@@ -272,9 +274,9 @@ struct ClaudeAccountsView: View {
         let entry = usage[destination.storageKey].flatMap { $0.usesCodeLogin == true ? nil : $0 }
         let snapshot = entry?.snapshot
         let email = displayLabel(destination)
-        // A remark people gave: none while the default account keeps its stored default label
-        // (`storedDefaultLabel`, a value, not the words shown), none that repeats the address.
-        let remark = profile?.label ?? (defaultLabel == Self.storedDefaultLabel ? "" : defaultLabel)
+        // A remark people gave (none for the default account without a note), none that repeats
+        // the address.
+        let remark = profile?.label ?? defaultNote
         let detail = remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? (entry?.usesAPIBilling == true ? nil : L("未获取套餐")),
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : nil,
@@ -295,7 +297,7 @@ struct ClaudeAccountsView: View {
                                 rename: {
                                     if let profile { edit(profile) }
                                     else {
-                                        noteDraft = AccountNoteDraft(note: defaultLabel == Self.storedDefaultLabel ? L("默认账号") : defaultLabel, privacy: privacy)
+                                        noteDraft = AccountNoteDraft(note: defaultNote, privacy: privacy)
                                         self.label = noteDraft.text; renamingDefault = true
                                     }
                                 },
@@ -323,7 +325,7 @@ struct ClaudeAccountsView: View {
             launchError = "先打开 Claude，再保存当前账号"
             return
         }
-        if current == .standard && defaultLabel.isEmpty { defaultLabel = Self.storedDefaultLabel }
+        if current == .standard && !defaultSaved { defaultSaved = true; defaultNote = "" }
         lastOpened = current.storageKey
         feedback = "已保存当前账号"
         opening = false
@@ -435,5 +437,56 @@ struct ClaudeAccountsView: View {
             current = await detectCurrent()
             launchError = (error as? ClaudeDesktopSession.Failure)?.message ?? "无法打开 Claude 账号目录，检查权限"
         }
+    }
+}
+
+/// The default Claude account's entry in the saved list: whether it is listed, and the note
+/// people gave it. No note is an empty note, shown as the interface's own words (`label`), so
+/// the label is never stored as words that a save in another language would turn into a note
+/// ("Default Account" kept as a remark, review 12-14).
+struct ClaudeDefaultAccount: Equatable {
+    static let savedKey = "claudeDesktop.defaultSaved"
+    static let noteKey = "claudeDesktop.defaultNote"
+    /// Before 12-14 one string: "" for removed, and for no note the stored words "默认账号", or
+    /// "Default Account" when the English field was saved unedited.
+    static let legacyKey = "claudeDesktop.defaultLabel"
+    static let legacyDefaultWords: Set<String> = ["默认账号", "Default Account"]
+
+    var saved = true
+    var note = ""
+
+    init(saved: Bool = true, note: String = "") {
+        self.saved = saved
+        self.note = note
+    }
+
+    /// The stored entry, read through the old string while it has not been moved yet.
+    init(_ defaults: UserDefaults) {
+        if defaults.object(forKey: Self.savedKey) == nil, let legacy = defaults.string(forKey: Self.legacyKey) {
+            self = Self(legacy: legacy)
+            return
+        }
+        saved = defaults.object(forKey: Self.savedKey) as? Bool ?? true
+        note = defaults.string(forKey: Self.noteKey) ?? ""
+    }
+
+    init(legacy: String) {
+        let text = legacy.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.init(saved: !text.isEmpty, note: Self.legacyDefaultWords.contains(text) ? "" : text)
+    }
+
+    /// What the account is called where no email is known.
+    var label: String { note.isEmpty ? L("默认账号") : note }
+
+    func save(to defaults: UserDefaults) {
+        defaults.set(saved, forKey: Self.savedKey)
+        defaults.set(note, forKey: Self.noteKey)
+    }
+
+    /// Moves the old string to the two keys (at launch, before any view reads them).
+    static func migrate(_ defaults: UserDefaults) {
+        guard defaults.object(forKey: legacyKey) != nil else { return }
+        Self(defaults).save(to: defaults)
+        defaults.removeObject(forKey: legacyKey)
     }
 }

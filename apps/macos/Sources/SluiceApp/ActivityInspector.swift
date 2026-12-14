@@ -11,10 +11,13 @@ import SwiftUI
     private(set) var known: [String: ExitFlowModel.Exit] = [:]
     /// The status band's failing targets, held as rows (`ActivityFacts.FailingHold`), read on
     /// the same second as the flow.
-    private(set) var failing: [ActivityFacts.FailingTarget] = []
+    private(set) var failing = ActivityFacts.FailingHold.Shown()
     /// Whether any exit guard is set up, from the same read as the flow: the hint under the flow
-    /// shows without one.
-    private(set) var guarded = false
+    /// shows without one. Nil until the first read (or the guard's state given at creation), so
+    /// the hint never shows for a moment on a page that has a guard.
+    private(set) var guarded: Bool?
+    /// The monotonic clock the failing rows are held on (tests give their own).
+    @ObservationIgnored var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     @ObservationIgnored private var tracker = ExitFlowTracker()
     @ObservationIgnored private var failingHold = ActivityFacts.FailingHold()
     /// What the person chose to show. Kept here, not read from the page's view: the loop that
@@ -22,15 +25,25 @@ import SwiftUI
     /// appeared, and read the choices of that moment (a new choice lasted one second).
     @ObservationIgnored var display = (mode: ExitFlowModel.Mode.automatic, pinned: Set<String>(), hidden: Set<String>())
 
+    /// `guarded`: whether a guard is set up, when known as the page is made (the guard's state).
+    init(guarded: Bool? = nil) { self.guarded = guarded }
+
     /// The page went out of sight (see `ExitFlowTracker.pause`).
     func pause() { tracker.pause() }
+
+    /// The core started, stopped or restarted: the failing rows are of the run that was, and go
+    /// at once, between the once-a-second reads and while the page is hidden too.
+    func coreStateChanged() {
+        failingHold.reset()
+        if !failing.isEmpty { failing = failingHold.shown }
+    }
 
     /// One second's input. A change of structure (a row or card comes, goes or moves) is the one
     /// thing animated; readings change in place.
     /// `failing`: the targets failing now (`ActivityFacts.failingTargets`), nil while the core
     /// is not running.
     func update(_ input: ExitFlowTracker.Input, failing current: [ActivityFacts.FailingTarget]? = nil, animated: Bool) {
-        let rows = failingHold.update(current, now: input.now)
+        let rows = failingHold.update(current, uptime: uptime())
         if rows != failing { failing = rows }
         if guarded != !input.guards.isEmpty { guarded = !input.guards.isEmpty }
         let next = tracker.update(input)

@@ -140,10 +140,10 @@ final class PanelRequestsCompareTests: XCTestCase {
                     let window = SnapshotBaseline.window(width: width, height: 640)
                     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                     window.contentView = host
-                    SnapshotBaseline.settle(host)
+                    SnapshotBaseline.settle(host, fixture: "\(item.name)-\(Int(width))\(dark ? "-dark" : "")")
                     // The inspector's rule position and the column fit land a turn later.
                     try await Task.sleep(for: .milliseconds(1500))
-                    SnapshotBaseline.settle(host)
+                    SnapshotBaseline.settle(host, fixture: "\(item.name)-\(Int(width))\(dark ? "-dark" : "")")
                     // The table's own geometry, read only to check the fit: no column runs past
                     // the visible width (no horizontal scrolling), and the spacing it adds.
                     if let table = Self.tables(in: host).first, let clip = table.enclosingScrollView?.contentView {
@@ -162,9 +162,9 @@ final class PanelRequestsCompareTests: XCTestCase {
                     if item.name == "1-data", width == 1500, !dark {
                         for next in [CGFloat(1220), 980, 820, 700, 900, 1300, 1500] {
                             window.setContentSize(NSSize(width: next, height: 640))
-                            SnapshotBaseline.settle(host)
+                            SnapshotBaseline.settle(host, fixture: "\(item.name)-\(Int(width))\(dark ? "-dark" : "")")
                             try await Task.sleep(for: .milliseconds(1500))
-                            SnapshotBaseline.settle(host)
+                            SnapshotBaseline.settle(host, fixture: "\(item.name)-\(Int(width))\(dark ? "-dark" : "")")
                             if let table = Self.tables(in: host).first, let clip = table.enclosingScrollView?.contentView {
                                 let visible = clip.bounds.width - clip.contentInsets.left - clip.contentInsets.right
                                 print("PANEL-DRAG \(Int(next)) columns=\(table.tableColumns.filter { !$0.isHidden }.count) table=\(Int(table.frame.width)) clip=\(Int(clip.bounds.width)) visible=\(Int(visible)) insets=\(clip.contentInsets) scrollInsets=\(table.enclosingScrollView!.contentInsets)")

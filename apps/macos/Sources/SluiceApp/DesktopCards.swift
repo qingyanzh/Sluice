@@ -931,7 +931,8 @@ struct AccountsDesktopCard: View {
     @ObservedObject private var refresher = AccountUsageRefresh.shared
     @AppStorage("claudeDesktop.profiles") private var storedProfiles = Data()
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
-    @AppStorage("claudeDesktop.defaultLabel") private var defaultLabel = "默认账号"
+    @AppStorage(ClaudeDefaultAccount.savedKey) private var defaultSaved = true
+    @AppStorage(ClaudeDefaultAccount.noteKey) private var defaultNote = ""
     @AppStorage("claudeDesktop.directUsage") private var storedUsage = Data()
     @PrivacySetting private var privacy
     /// The Claude account open now ("default" or a profile id), nil when Claude isn't running.
@@ -1120,7 +1121,7 @@ struct AccountsDesktopCard: View {
 
     private var claudeSummary: AccountSummary {
         let profiles = profiles, usage = usage
-        let keys = (defaultLabel.isEmpty ? [] : ["default"]) + profiles.map(\.id.uuidString)
+        let keys = (defaultSaved ? ["default"] : []) + profiles.map(\.id.uuidString)
         // Emails masked while 账号 is hidden (`PrivacyDisplay`), in the card and its switch dialog.
         func label(_ key: String) -> String { privacy.account(unmasked(key)) }
         func unmasked(_ key: String) -> String {
@@ -1128,7 +1129,7 @@ struct AccountsDesktopCard: View {
             if entry?.usesCodeLogin != true, let email = entry?.email, !email.isEmpty { return email }
             if entry?.authentication == "apiKey" { return "API Key" }
             if entry?.authentication == "console" { return "Claude API" }
-            if key == "default" { return defaultLabel.isEmpty ? L("默认账号") : L(defaultLabel) }
+            if key == "default" { return ClaudeDefaultAccount(saved: defaultSaved, note: defaultNote).label }
             return profiles.first { $0.id.uuidString == key }?.label ?? L("未获取邮箱")
         }
         func quotas(_ key: String) -> [SavedAccountQuota] {

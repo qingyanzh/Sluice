@@ -137,8 +137,7 @@ enum ClaudeAccountNames {
         }?[key]
         if let email = usage?.email, !email.isEmpty, usage?.usesCodeLogin != true { return email }
         if key == "default" {
-            let label = defaults.string(forKey: "claudeDesktop.defaultLabel") ?? ""
-            return label.isEmpty ? L("默认账号") : L(label)
+            return ClaudeDefaultAccount(defaults).label
         }
         let profiles = defaults.data(forKey: "claudeDesktop.profiles").flatMap {
             try? JSONDecoder().decode([ClaudeAccountProfile].self, from: $0)

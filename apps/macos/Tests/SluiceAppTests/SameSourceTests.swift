@@ -376,6 +376,18 @@ final class SameSourceTests: XCTestCase {
         XCTAssertEqual(DS.quotaTint(remaining: fine.remainingFraction ?? 1).resolve(in: environment), accent, "and is not red")
     }
 
+    /// An account quota given as percent left and the same share given as a fraction draw one
+    /// bar: the same colour and the same spoken value.
+    func testAQuotaInPercentAndAsAFractionReadTheSame() {
+        var environment = EnvironmentValues()
+        environment.colorScheme = .light
+        let percent = QuotaBar(remainingPercent: 15), fraction = QuotaBar(remaining: 0.15)
+        XCTAssertEqual(percent.tint.resolve(in: environment), fraction.tint.resolve(in: environment))
+        XCTAssertNotEqual(percent.tint.resolve(in: environment), DS.accent.resolve(in: environment), "15% left is under the 20% line")
+        XCTAssertEqual(percent.spokenValue, fraction.spokenValue)
+        XCTAssertEqual(percent.spokenValue, String(format: L("剩余 %@"), DisplayFormat.percent(0.15, rounding: .down)))
+    }
+
     /// The nodes page's source row (VM rounds 13–15): the name never vanishes, then the health
     /// word, then the expiry, then the figures from the first; pieces are dropped whole.
     func testASourceRowKeepsItsPiecesByRank() {

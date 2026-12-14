@@ -29,7 +29,7 @@ final class RichPageSnapshotTests: XCTestCase {
                                       styleMask: [.titled], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host
-                SnapshotBaseline.settle(host)
+                SnapshotBaseline.settle(host, fixture: "\(name)\(dark ? "-dark" : "")")
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 try SnapshotBaseline.check(bitmap, name: "page-\(name)-width-\(Int(width))\(dark ? "-dark" : "")", compare: false)

@@ -12,7 +12,7 @@ final class GroupTestStreamTests: XCTestCase {
         var parser = GroupTestStreamParser()
         var names: [String] = []
         for byte in frames.utf8 {
-            if let event = try parser.append(byte), case .result(let option, _) = event { names.append(option.name) }
+            if let event = try parser.append(byte), case .result(let option, _, _) = event { names.append(option.name) }
         }
         XCTAssertEqual(names, ["日本", "香港"])
         guard case .complete(let result) = try parser.finish() else { return XCTFail("The last frame must complete the group") }
@@ -24,7 +24,7 @@ final class GroupTestStreamTests: XCTestCase {
     func testInvalidResultFrameIsNotReportedAsSuccessfulCompletion() throws {
         var parser = GroupTestStreamParser()
         for byte in #"{"kind":"result","name":"HK","latency_ms":17}"#.utf8 { _ = try parser.append(byte) }
-        guard case .result(let value, _) = try parser.finish() else { return XCTFail("Expected an individual result") }
+        guard case .result(let value, _, _) = try parser.finish() else { return XCTFail("Expected an individual result") }
         XCTAssertEqual(value.latencyMs, 17)
         var invalid = GroupTestStreamParser()
         for byte in #"{"kind":"unknown"}"#.utf8 { _ = try invalid.append(byte) }

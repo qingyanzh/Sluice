@@ -16,7 +16,7 @@ impl Router {
             maintenance.run(async move {
                 let _pending = pending;
                 crate::netstate::wait_ready().await;
-                _pending.router.check_group_inner(&_pending.group, 4, |_, _| {}, crate::stats::node_tests::Source::Script).await;
+                _pending.router.check_group_inner(&_pending.group, 4, |_, _, _| {}, crate::stats::node_tests::Source::Script).await;
             }).await;
         });
         true
@@ -164,33 +164,37 @@ impl Router {
     /// Probes every option of a group, updates an automatic group's selection, and
     /// returns each option's readings and error, or `None` for no such group.
     pub async fn check_group(self: &Arc<Self>, name: &str, source: crate::stats::node_tests::Source) -> Option<Vec<(String, HealthCheck)>> {
-        self.check_group_progress(name, 4, source, |_, _| {}).await
+        self.check_group_progress(name, 4, source, |_, _, _| {}).await
     }
 
     /// Manual checks use a bounded worker pool and publish each completed option
-    /// immediately. Automatic selection is still evaluated from the full result set.
+    /// immediately, with how many of the group's options are done (`GroupProgress`).
+    /// Automatic selection is still evaluated from the full result set.
     pub async fn check_group_progress<F>(self: &Arc<Self>, name: &str, concurrency: usize, source: crate::stats::node_tests::Source, progress: F) -> Option<Vec<(String, HealthCheck)>>
-    where F: FnMut(&str, &HealthCheck) + Send {
+    where F: FnMut(&str, &HealthCheck, GroupProgress) + Send {
         self.check_group_inner(name, concurrency, progress, source).await
     }
 
     pub(super) async fn check_group_inner<F>(self: &Arc<Self>, name: &str, concurrency: usize, mut progress: F, source: crate::stats::node_tests::Source) -> Option<Vec<(String, HealthCheck)>>
-    where F: FnMut(&str, &HealthCheck) + Send {
+    where F: FnMut(&str, &HealthCheck, GroupProgress) + Send {
         use crate::stats::node_tests::Source;
         let background = matches!(source, Source::Background | Source::Script);
         let g = self.group(name).cloned()?;
         if matches!(g.kind, GroupKind::Relay | GroupKind::Subnet { .. }) {
             let result = self.probe(name, &g.url, source).await;
-            progress(name, &result);
+            progress(name, &result, GroupProgress { done: 1, total: 1 });
             return Some(vec![(name.to_string(), result)]);
         }
         let mut set = tokio::task::JoinSet::<(usize, HealthCheck)>::new();
         let mut results = vec![HealthCheck::from_result(Err(anyhow!("health check task did not complete"))); g.options.len()];
+        let total = g.options.len();
+        let mut done = 0;
         for (i, o) in g.options.iter().enumerate() {
             if set.len() >= concurrency.clamp(1, 16) {
                 match set.join_next().await {
                     Some(Ok((i, result))) => {
-                        progress(&g.options[i], &result);
+                        done += 1;
+                        progress(&g.options[i], &result, GroupProgress { done, total });
                         results[i] = result;
                     },
                     Some(Err(error)) => warn!("health check {name}: task failed: {error}"),
@@ -211,7 +215,8 @@ impl Router {
         while let Some(joined) = set.join_next().await {
             match joined {
                 Ok((i, r)) => {
-                    progress(&g.options[i], &r);
+                    done += 1;
+                    progress(&g.options[i], &r, GroupProgress { done, total });
                     results[i] = r;
                 },
                 Err(e) => warn!("health check {name}: task failed: {e}"),
@@ -431,7 +436,7 @@ impl Router {
                     let maintenance = router.maintenance.clone();
                     checked.insert(name.clone(), Instant::now()); running.insert(name.clone());
                     tasks.spawn(async move {
-                        maintenance.run(owner.check_group_inner(&name, 4, |_, _| {}, crate::stats::node_tests::Source::Background)).await;
+                        maintenance.run(owner.check_group_inner(&name, 4, |_, _, _| {}, crate::stats::node_tests::Source::Background)).await;
                         name
                     });
                 }
