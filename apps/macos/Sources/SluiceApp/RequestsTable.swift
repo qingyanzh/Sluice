@@ -246,7 +246,9 @@ struct DashboardRequestsView: View {
     /// that filter and the search; names keep a fixed order so live updates never reshuffle them.
     private func applicationSidebar(groups: [String: [DashboardRequest]], total: Int) -> some View {
         let byApp = filters.grouping == .application
-        let name = { (key: String) in byApp ? AppNames.display(groups[key]?.first?.process) : key }
+        let name = { (key: String) in
+            byApp ? (key == ApplicationRequestFilter.unidentified ? ApplicationRequestFilter.title(key) : AppNames.display(groups[key]?.first?.process)) : key
+        }
         return VStack(spacing: 0) {
             GlassSegmented(options: [(Grouping.application, L("应用"), nil), (.host, L("主机"), nil)],
                            selection: Binding(get: { filters.grouping }, set: { filters.grouping = $0; filters.selectedGroup = nil; selection = nil }))
@@ -267,7 +269,7 @@ struct DashboardRequestsView: View {
                     .tag(SourceSelection.all)
                 ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
                     let rows = groups[key] ?? []
-                    sourceRow(key == "未识别的应用" ? L(key) : name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
+                    sourceRow(name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
                               count: rows.count, exception: rows.contains(where: Self.isFailure), cut: byApp ? .tail : .head)
                         .tag(SourceSelection.group(key))
                 }
@@ -440,7 +442,7 @@ struct DashboardRequestsView: View {
                 }
                 .appHelp(L("请求 #\(row.number)"))
             }.width(min: 76, ideal: Self.ideal("time")).customizationID("time").disabledCustomizationBehavior(.visibility)
-            TableColumn("客户端", value: \.application) { ClientCell(process: $0.clientIdentity) }
+            TableColumn("客户端", value: \.applicationTitle) { ClientCell(process: $0.clientIdentity) }
                 .width(min: 80, ideal: Self.ideal("client")).customizationID("client").disabledCustomizationBehavior(.visibility)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
                 .width(min: 120, ideal: fittedColumns.filling("url", in: fit, width: tableWidth)).customizationID("url").disabledCustomizationBehavior(.visibility)

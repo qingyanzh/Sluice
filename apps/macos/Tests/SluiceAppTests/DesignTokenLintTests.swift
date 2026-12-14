@@ -567,12 +567,13 @@ final class DesignTokenLintTests: XCTestCase {
     /// Dates, durations, bytes, percentages and big numbers are written one way across the
     /// app, by `DisplayFormat` in the interface language (design-system.md 6.7). A view that
     /// formats on its own picks the system region instead ("更新于：11/20, 2:58 PM" on a Chinese
-    /// page) or its own digits ("0.00 M" for no tokens).
+    /// page) or its own digits ("0.00 M" for no tokens). Formats a machine reads (file names,
+    /// ledger keys, other programs' log stamps) have their one place too, `MachineFormat`.
     func testNumbersAndDatesAreFormattedInOnePlace() throws {
         try assertOnlyRegistered(
             check: "格式",
             pattern: #"(?<![A-Za-z0-9])DateFormatter\(\)|RelativeDateTimeFormatter|ByteCountFormatter|NumberFormatter|DateComponentsFormatter|MeasurementFormatter|\.formatted\(|Text\(.*,\s*(format|style):|String\(format:.*%[0-9]*\.?[0-9]*f|\\\([^"]*\) ms\b"#,
-            owners: [("DisplayFormat.swift", ""), ("RateUnitFormatter.swift", "")],
+            owners: [("DisplayFormat.swift", ""), ("RateUnitFormatter.swift", ""), ("MachineFormat.swift", "")],
             folders: ["SluiceApp", "SluiceMenuKit", "SluiceMenuBar"],
             why: "format numbers and dates with DisplayFormat (design-system.md 6.7)")
     }

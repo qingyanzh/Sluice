@@ -329,7 +329,7 @@ struct DesktopCardRoot: View {
             if hovering || floating {
                 Button { floating.toggle() } label: {
                     Image(systemName: floating ? "pin.fill" : "pin")
-                        .foregroundStyle(floating ? DS.accent : DS.ink2)
+                        .foregroundStyle(floating ? AccentRole.on.color : DS.ink2)
                         .rotationEffect(.degrees(45))
                 }
                 // The system's round glass button, as every icon-only control.

@@ -389,7 +389,7 @@ struct GroupConfigSheet: View {
                         // Whether the candidate is in the group: the "on" state of the row's
                         // add/remove toggle, the accent's own use (6.4).
                         Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
-                            .foregroundStyle(added ? DS.accent : DS.ink3)
+                            .foregroundStyle(added ? AccentRole.on.color : DS.ink3)
                             .contentTransition(.symbolEffect(.replace))
                     }
                         .contentShape(Rectangle())

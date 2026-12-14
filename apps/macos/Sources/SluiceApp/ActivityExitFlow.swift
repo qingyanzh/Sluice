@@ -442,7 +442,7 @@ struct ExitFlowLayout {
 
     private static func ink(_ tone: Tone) -> Color {
         switch tone {
-        case .guarded: DS.accent
+        case .guarded: AccentRole.guarded.color
         case .mismatch, .blocked: Verdict.problem.color
         case .plain: DS.ink3
         }
@@ -617,7 +617,7 @@ struct ExitFlowSelection: View {
     let activeWindow: Bool
     var body: some View {
         RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)
-            .strokeBorder(activeWindow ? AnyShapeStyle(DS.accent) : AnyShapeStyle(.secondary), lineWidth: 2)
+            .strokeBorder(activeWindow ? AnyShapeStyle(AccentRole.selection.color) : AnyShapeStyle(.secondary), lineWidth: 2)
     }
 }
 

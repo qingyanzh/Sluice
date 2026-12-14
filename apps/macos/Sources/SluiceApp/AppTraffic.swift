@@ -25,7 +25,7 @@ struct AppTraffic: Identifiable, Equatable {
     var id: String { (app ?? "") + "\u{1F}" + (exit ?? "*") }
     var total: UInt64 { ByteCount.adding(up, down) }
     /// Sort keys for the table (a parent with several exits sorts by its exit count).
-    var appKey: String { app.map { ApplicationRequestFilter.key($0) } ?? "" }
+    var appKey: String { app.map { ApplicationRequestFilter.title(ApplicationRequestFilter.key($0)) } ?? "" }
     var exitKey: String { exit.map(subscriptionShortLabel) ?? "" }
     var sourceKey: String { source ?? "" }
 

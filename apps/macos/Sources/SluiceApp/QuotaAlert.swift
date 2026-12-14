@@ -45,6 +45,9 @@ enum QuotaAlertLine {
         return clamped(defaults.integer(forKey: key))
     }
 
+    /// A line people set, a whole percent, written as every percentage is (`DisplayFormat.percent`).
+    static func percent(_ line: Int) -> String { DisplayFormat.percent(Double(line) / 100, rounding: .down) }
+
     static func clamped(_ value: Int) -> Int {
         value <= 0 ? 0 : min(range.upperBound, max(range.lowerBound, value))
     }
@@ -119,7 +122,7 @@ struct QuotaAlertNotice: View {
                         .lineLimit(1).truncationMode(.middle)
                 }
                 HStack(spacing: 12) {
-                    QuotaBar(remaining: left, label: L(quota.title)).frame(width: 150)
+                    QuotaBar(remainingPercent: left, label: L(quota.title)).frame(width: 150)
                     Text(String(format: L("剩余 %@"), DisplayFormat.percent(left / 100, rounding: .down)))
                         .font(DS.bodyStrong.monospacedDigit()).foregroundStyle(tone)
                     if let reset = quota.resetText(at: now) {
@@ -145,7 +148,7 @@ struct QuotaAlertMenu: View {
     var body: some View {
         let line = QuotaAlertLine.clamped(threshold)
         Button { shown.toggle() } label: {
-            Text(line > 0 ? String(format: L("额度提醒 %lld%%"), line) : L("额度提醒已关闭")).monospacedDigit()
+            Text(line > 0 ? String(format: L("额度提醒 %@"), QuotaAlertLine.percent(line)) : L("额度提醒已关闭")).monospacedDigit()
         }
         .fixedSize()
         .appHelp("设置当前账号额度用量的提醒阈值")
@@ -195,7 +198,7 @@ struct QuotaAlertEditor: View {
                     Text("时提醒").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     Spacer(minLength: 8)
                     // A setting, not a reading: no verdict colour (design-system.md 6.4).
-                    Text(String(format: L("剩余不足 %lld%%"), 100 - line))
+                    Text(String(format: L("剩余不足 %@"), QuotaAlertLine.percent(100 - line)))
                         .font(DS.body.monospacedDigit()).foregroundStyle(on ? DS.ink2 : DS.ink3)
                 }
                 IntegerSlider(value: Binding(get: { line }, set: { draft = $0 }), range: QuotaAlertLine.range,
@@ -205,12 +208,12 @@ struct QuotaAlertEditor: View {
                     Text("常用").font(DS.footnote).foregroundStyle(DS.ink3).padding(.trailing, 2)
                     Picker(L("常用"), selection: Binding(get: { line }, set: { commit($0) })) {
                         ForEach(QuotaAlertLine.choices, id: \.self) { choice in
-                            Text(String(format: L("%lld%%"), choice)).tag(choice)
+                            Text(verbatim: QuotaAlertLine.percent(choice)).tag(choice)
                         }
                     }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     Spacer(minLength: 8)
-                    Text(String(format: L("可设 %lld%%–%lld%%"), QuotaAlertLine.range.lowerBound, QuotaAlertLine.range.upperBound))
+                    Text(String(format: L("可设 %@–%@"), QuotaAlertLine.percent(QuotaAlertLine.range.lowerBound), QuotaAlertLine.percent(QuotaAlertLine.range.upperBound)))
                         .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
                 }
             }

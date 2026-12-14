@@ -1469,7 +1469,7 @@ struct SubscriptionInspector: View {
                             Text(verbatim: L("剩余 \(status.remainingPercent)")).font(DS.body).monospacedDigit()
                                 .foregroundStyle(SubscriptionHealth.isLow(remaining: 1 - fraction) ? Verdict.problem.color : DS.ink2)
                         }
-                        QuotaBar(remaining: (1 - fraction) * 100, fillsUsed: true)
+                        QuotaBar(remaining: 1 - fraction, fillsUsed: true)
                     }
                     .padding(.vertical, 4)
                 }
@@ -1837,7 +1837,7 @@ struct InspectorLink: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { Text(verbatim: title).foregroundStyle(DS.accent) }
+        Button(action: action) { Text(verbatim: title).foregroundStyle(AccentRole.link.color) }
             .buttonStyle(.link)
             .pointerStyle(.link)
             .appHelp(help)

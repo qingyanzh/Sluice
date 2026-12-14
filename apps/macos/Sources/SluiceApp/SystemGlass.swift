@@ -285,3 +285,30 @@ extension View {
     /// a sheet. Not for the window toolbar, which keeps the system's glass items.
     func themeButtons() -> some View { buttonStyle(ThemeButtonStyle()) }
 }
+
+/// The theme blue's roles (design-system.md 6.4): the only ways a view outside the shared styles
+/// takes the accent, each named for what it marks, as `Verdict` names the judgement colours.
+/// System controls take it through `.tint(DS.accent)` at the window root; links through
+/// `inlineLink()` or `InspectorLink`; buttons through `ThemeButtonStyle`. Labels, counts, ordinary
+/// icons, capsules and badges have no role here: they are ink (6.2).
+enum AccentRole {
+    /// A chosen option drawn by hand: its check, radio dot or edge, the open step, the selected
+    /// card. Not a table's, list's or sidebar's selected row, which is the system's (3.1).
+    case selection
+    /// Where input or a drop lands: a field's focus, the insertion line, the guide's ring.
+    case focus
+    /// Words that open something, where the system link would lose the colour.
+    case link
+    /// A switch or state drawn by hand that is on: a pinned card's pin, the toolbar's system
+    /// proxy and enhanced mode, a page state button (in the toolbar `.tint` resolves to the
+    /// system accent, so these name the theme blue, 12-12).
+    case on
+    /// The notifications' unread mark.
+    case unread
+    /// The filled part of a share or progress bar (`ThemeBar`).
+    case progress
+    /// The activity page's exit-guard line in the exit flow (7.4).
+    case guarded
+
+    var color: Color { DS.accent }
+}

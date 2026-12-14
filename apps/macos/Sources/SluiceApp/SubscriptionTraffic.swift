@@ -33,16 +33,9 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         }
     }
 
-    /// One formatter for every day key. Building a `DateFormatter` per call (the card's sort
-    /// and its seven-day bars asked for dozens on every redraw) kept the main thread busy.
-    /// A key a machine reads (design-system.md 6.7, ISO date in `en_US_POSIX`), never shown:
-    /// a day people read is `DisplayFormat.date`.
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
-
-    static func day(_ date: Date = Date()) -> String { dayFormatter.string(from: date) }
+    /// A day key a machine reads (`MachineFormat.dayKey`), never shown: a day people read is
+    /// `DisplayFormat.date`.
+    static func day(_ date: Date = Date()) -> String { MachineFormat.dayKey(date) }
 
     /// Adds the growth in `nodes` since the last sample. A new core run starts from zero.
     mutating func record(nodes: [TrafficTotal], run: String, now: Date = Date()) {

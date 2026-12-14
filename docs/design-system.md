@@ -314,7 +314,7 @@ Sluice 的用户是专业代理用户：自己写规则和策略组，同时管�
 - **一屏的颜色**：除系统控件自己的强调色外，只有需要处理的例外着判定色，正常不着色；唯一的例外是表格里的延迟列（上表），正常也有绿点，方便整列扫读。
 - **例外只计判定**：被规则拒绝是策略动作，不计、不标；连接失败才是异常。
 - **一个词一种颜色**：颜色跟着词的含义，不跟着数量。“N 个失败”永远是异常红，部分成员失败和全部失败同色（12-11 前策略组行按“部分 / 全部”分琥珀与红，同一表格里同一个词两种颜色）；同一行里组自身的提示另按它的判定着色（缺少可用地区是注意）。`PolicyGroupCellTests` 守住。
-- **检查**：`DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testSelectedRowsKeepTheSystemColour`、`testTextColoursGoThroughTheSelectionAwareStyle`。选中行的文字颜色默认就对：应用里 `foregroundStyle` 收到的每个 `Color` 都经 `SelectionInk`，行被选中时换成系统的选中文字色（`SemanticColorsTests.testColoursGiveWayToTheSelectedRowColour`），页面不用另外处理；层级样式（`.secondary`）在 `Table` 单元格里选中时仍是深色，行内文字用 `DS.ink` 墨色；合法强调色与机器格式的例外登记在 `apps/macos/Tests/design-token-backlog.md`，逐文件核对处数。
+- **检查**：`DesignTokenLintTests` 的 `testVerdictColorsComeFromVerdict`、`testAccentStaysOnSelectionSwitchesAndLinks`、`testSelectedRowsKeepTheSystemColour`、`testTextColoursGoThroughTheSelectionAwareStyle`。选中行的文字颜色默认就对：应用里 `foregroundStyle` 收到的每个 `Color` 都经 `SelectionInk`，行被选中时换成系统的选中文字色（`SemanticColorsTests.testColoursGiveWayToTheSelectedRowColour`），页面不用另外处理；层级样式（`.secondary`）在 `Table` 单元格里选中时仍是深色，行内文字用 `DS.ink` 墨色；视图取强调色只经 `AccentRole`（`SystemGlass.swift`，选中、焦点、链接、开、未读、进度、出口守护线各一个用途），系统控件经根部 `.tint(DS.accent)`；尚未整改的登记在 `apps/macos/Tests/design-token-backlog.md`，逐文件核对处数。
 
 ### 6.5 图标
 
@@ -402,8 +402,8 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 | 版本号 | 2.1.8 | 2.1.8 | `CFBundleShortVersionString` | 构建号只放悬停说明；不在应用包里运行时写“开发版本”；不显示更新通道的内部状态（如“未配置”） |
 
 - 没有读数与真为零按 6.7 第 2 条，所有类别相同。
-- 机器读的格式（文件名、日志与账本里的时间戳、ISO 8601）不归本表，固定 `en_US_POSIX`，不给人看。
-- **检查**：`DesignTokenLintTests.testNumbersAndDatesAreFormattedInOnePlace`：`DateFormatter`、`RelativeDateTimeFormatter`、`ByteCountFormatter`、`NumberFormatter`、`.formatted(`、`Text(…, format:/style:)`、带小数的 `String(format:)` 和手写的“ ms”只许出现在 `DisplayFormat.swift` 与 `RateUnitFormatter.swift`；机器格式的例外登记在 `apps/macos/Tests/design-token-backlog.md`，逐文件核对处数。
+- 机器读的格式（文件名、日志与账本里的时间戳、ISO 8601）不归本表，只在 `MachineFormat`（`SluiceApp/MachineFormat.swift`），固定 `en_US_POSIX`，不给人看。
+- **检查**：`DesignTokenLintTests.testNumbersAndDatesAreFormattedInOnePlace`：`DateFormatter`、`RelativeDateTimeFormatter`、`ByteCountFormatter`、`NumberFormatter`、`.formatted(`、`Text(…, format:/style:)`、带小数的 `String(format:)` 和手写的“ ms”只许出现在 `DisplayFormat.swift`、`RateUnitFormatter.swift` 与 `MachineFormat.swift`。
 
 ### 6.8 挡掉系统效果的写法
 

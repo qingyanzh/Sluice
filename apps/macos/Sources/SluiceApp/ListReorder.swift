@@ -66,9 +66,9 @@ enum ReorderSlot {
 struct InsertionMarker: View {
     var body: some View {
         HStack(spacing: 0) {
-            Circle().strokeBorder(DS.accent, lineWidth: 2).background(Circle().fill(DS.surface))
+            Circle().strokeBorder(AccentRole.focus.color, lineWidth: 2).background(Circle().fill(DS.surface))
                 .frame(width: 8, height: 8)
-            Capsule().fill(DS.accent).frame(height: 2)
+            Capsule().fill(AccentRole.focus.color).frame(height: 2)
         }
         .padding(.horizontal, 8)
         .frame(height: ReorderSlot.height)

@@ -2335,7 +2335,7 @@
 "可切换到 %@（剩余 %@）" = "Switch to %@ (%@ left)";
 "其他已保存账号的额度也不足" = "The other saved accounts are low on quota too";
 "额度提醒" = "Quota alert";
-"额度提醒 %lld%%" = "Quota alert %lld%%";
+"额度提醒 %@" = "Quota alert %@";
 "额度提醒已关闭" = "Quota alert off";
 "%@ %@已用完" = "%@ %@ used up";
 "%@ %@即将用完" = "%@ %@ almost used up";
@@ -3340,13 +3340,12 @@
 "点按查看更新内容" = "Click to see what's new";
 "额度提醒线" = "Quota alert line";
 "常用" = "Common";
-"可设 %lld%%–%lld%%" = "Any of %lld%%–%lld%%";
-"剩余不足 %lld%%" = "Under %lld%% left";
+"可设 %@–%@" = "Any of %@–%@";
+"剩余不足 %@" = "Under %@ left";
 "用量达到" = "Alert when usage reaches";
 "时提醒" = "used";
 "设置当前账号额度用量的提醒阈值" = "Set the usage level that triggers an alert for the current account";
 "当前账号任一额度达到提醒线时提醒，并推荐剩余额度最多的账号" = "Alert when any quota of the account in use reaches this line, and suggest the account with the most left";
-"%lld%%" = "%lld%%";
 "删除所选 %lld 条规则" = "Delete %lld Selected Rules";
 "已删除 %lld 条规则" = "Deleted %lld rules";
 "条件 %lld" = "Condition %lld";

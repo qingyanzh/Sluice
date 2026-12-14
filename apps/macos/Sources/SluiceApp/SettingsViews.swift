@@ -525,7 +525,7 @@ struct AppearancePicker: View {
                             .frame(width: 128, height: 84)
                             .clipShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-                                .strokeBorder(on ? DS.accent : DS.hairline, lineWidth: on ? 2.5 : 0.75))
+                                .strokeBorder(on ? AccentRole.selection.color : DS.hairline, lineWidth: on ? 2.5 : 0.75))
                             .shadow(color: .black.opacity(on ? 0.12 : 0.05), radius: on ? 6 : 3, y: 2)
                         Text(L(item.title)).font(on ? DS.bodyStrong : DS.body).foregroundStyle(on ? DS.ink : DS.ink2)
                     }

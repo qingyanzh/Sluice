@@ -139,7 +139,7 @@ struct SubscriptionHealth: Equatable {
 
     /// The one quota line (user, 2026-12-13: “统一用 20%，健康也按剩余 20% 提醒”): below this share
     /// left a quota needs attention and every bar, ring and “剩余 x%” turns red (`DS.quotaTint`
-    /// and `DS.quotaLow` read it). Accounts and subscriptions alike.
+    /// reads it). Accounts and subscriptions alike.
     static let lowRemaining = 0.20
     /// Less than `lowRemaining` is left.
     static func isLow(remaining fraction: Double) -> Bool { fraction < lowRemaining - 1e-9 }
@@ -566,7 +566,7 @@ private struct SubscriptionCard: View {
 
     private func trafficTile(_ status: SubscriptionStatus?) -> some View {
         // The same scale as account quotas: by what is left, not by what was used.
-        let remaining = status?.remainingFraction.map { $0 * 100 }
+        let remaining = status?.remainingFraction
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("已用流量").font(DS.footnote).foregroundStyle(DS.ink2)
