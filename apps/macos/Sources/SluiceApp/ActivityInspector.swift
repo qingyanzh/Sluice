@@ -506,7 +506,7 @@ struct ExitInspector: View {
             if facts.isSelectable && core.state == .running {
                 let lookup = core.latencyLookup
                 Picker(L("当前"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
-                    ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup)).tag($0.name) }
+                    ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup, labels: core.groupLabels)).tag($0.name) }
                 }
                 // One look for every group: the system pop-up (long lists fell back to another style).
                 .pickerStyle(.menu)
@@ -583,7 +583,7 @@ struct ExitInspector: View {
                     if let policy, policy.isSelectable, core.state == .running {
                         Menu(L("切换节点…")) {
                             ForEach(policy.options, id: \.name) { option in
-                                Button(subscriptionShortLabel(option.name)) { core.select(group: policy.group, option: option.name) }
+                                Button(PolicyGroupFacts.optionLabel(option.name, labels: core.groupLabels)) { core.select(group: policy.group, option: option.name) }
                             }
                         }
                         .menuStyle(.button).fixedSize()

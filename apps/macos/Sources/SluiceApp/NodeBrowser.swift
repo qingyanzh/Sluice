@@ -1703,9 +1703,10 @@ struct NodeInspector: View {
                     }
                     if let outbound = result.outbound, outbound != node.reference, outbound != node.name { LabeledContent("实际出站") { OutboundTag(name: outbound) } }
                     if let status = result.status { LabeledContent("HTTP 状态", value: String(status)) }
-                    // Cut at its start, never the middle: a middle cut (“https://www…/…”) read as a mask
-                    // (VM round 17); the end says what is tested.
-                    if let url = result.testURL { LabeledContent("测试地址") { Text(verbatim: url).lineLimit(2).truncationMode(.head).appHelp(url) } }
+                    // One line, cut at its start, never the middle: a middle cut (“https://www…/…”) read
+                    // as a mask (VM round 17), and two lines let it wrap whole instead of cutting
+                    // (round 18). The end says what is tested; the whole address is in the help.
+                    if let url = result.testURL { LabeledContent("测试地址") { Text(verbatim: url).lineLimit(1).truncationMode(.head).appHelp(url) } }
                     // Why it did not answer is the 延迟 group's 原因 row (one fact once).
                 }
             }

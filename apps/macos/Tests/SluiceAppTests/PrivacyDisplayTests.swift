@@ -247,4 +247,30 @@ final class PrivacyDisplayTests: XCTestCase {
         XCTAssertEqual(ClaudeAccountNames.label("default", defaults: defaults), "a•••e@•••.com")
         XCTAssertEqual(ClaudeAccountNames.unmasked("default", defaults: defaults), "alice@example.com", "an event keeps the name")
     }
+
+    /// VM round 18: with 订阅地址 hidden, the core's lines kept the subscriptions' addresses
+    /// (“1 nodes from http://127.0.0.1:8096/mid.txt”, “download http://127.0.0.1:1/[REDACTED]”),
+    /// and searching “127.0.0.1” found them.
+    func testLogsMaskSubscriptionAddresses() {
+        KnownServers.setSubscriptions(["http://127.0.0.1:8096/mid.txt", "http://127.0.0.1:1/sub?token=x", "https://sub.provider.net/api?t=1", "sluice:template/smart"])
+        defer { KnownServers.setSubscriptions([]) }
+        let hidden: Set<PrivacyDisplay.Kind> = [.subscription]
+        XCTAssertEqual(PrivacyDisplay.redact(text: "group Mid30: 1 nodes from http://127.0.0.1:8096/mid.txt", hidden: hidden),
+                       "group Mid30: 1 nodes from http://•••")
+        XCTAssertEqual(PrivacyDisplay.redact(text: "download http://127.0.0.1:1/[REDACTED]: connect to 127.0.0.1:1: refused", hidden: hidden),
+                       "download http://•••: connect to •••: refused")
+        XCTAssertEqual(PrivacyDisplay.redact(text: "fetch https://sub.provider.net/other/path failed, sub.provider.net:443 down.", hidden: hidden),
+                       "fetch https://•••.net failed, •••.net down.")
+        // Another port on the same host is no subscription (the core's own API); shown, nothing changes.
+        XCTAssertEqual(PrivacyDisplay.redact(text: "api http://127.0.0.1:6170/v1 and 127.0.0.1:6170", hidden: hidden), "api http://127.0.0.1:6170/v1 and 127.0.0.1:6170")
+        XCTAssertEqual(PrivacyDisplay.redact(text: "from http://127.0.0.1:8096/mid.txt", hidden: []), "from http://127.0.0.1:8096/mid.txt")
+        // The log page shows and searches the masked lines.
+        let logs = [LogLine(id: 1, time: "10:00:00", level: "INFO", message: "group Mid30: 1 nodes from http://127.0.0.1:8096/mid.txt"),
+                    LogLine(id: 2, time: "10:00:01", level: "WARN", message: "download http://127.0.0.1:1/[REDACTED]: refused"),
+                    LogLine(id: 3, time: "10:00:02", level: "INFO", message: "api 127.0.0.1:6170 ready")]
+        let privacy = PrivacyDisplay(hidden: [.subscription])
+        XCTAssertEqual(LogsView.shown(logs, privacy: privacy, filter: "127.0.0.1").map(\.id), [3], "a search never finds a hidden address")
+        XCTAssertEqual(LogsView.shown(logs, privacy: privacy, filter: "8096").map(\.id), [])
+        XCTAssertEqual(LogsView.shown(logs, privacy: PrivacyDisplay(), filter: "127.0.0.1").map(\.id), [1, 2, 3])
+    }
 }

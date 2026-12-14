@@ -56,6 +56,8 @@ enum CommandPaletteModel {
         var mode = "rule"
         /// The groups' facts (`PolicyGroupFacts`), as the policy page and the status menu read them.
         var groups: [PolicyGroupFacts] = []
+        /// Every group's title (`PolicyGroupContext.labels`), for a group listed as a choice.
+        var groupLabels: [String: String] = [:]
         var profiles: [String] = []
         var activeProfile = ""
         var hasSubscriptions = false
@@ -143,7 +145,7 @@ enum CommandPaletteModel {
             for group in s.groups where group.isSelectable {
                 for option in group.options where option != group.selected {
                     out.append(PaletteCommand(id: "select.\(group.name).\(option)", section: .node,
-                                              title: subscriptionNodeLabel(option), subtitle: "\(group.title) · 当前 \(group.current)",
+                                              title: s.groupLabels[option] ?? subscriptionNodeLabel(option), subtitle: "\(group.title) · 当前 \(group.current)",
                                               icon: "arrow.triangle.swap", keywords: option + " " + group.name,
                                               action: .select(group: group.name, option: option)))
                 }
@@ -189,7 +191,7 @@ struct CommandPalette: View {
             canTakeOver: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
             canTest: core.canTestNodes && !core.isMeasuringLatency,
             busy: core.reloading || core.restarting || core.takeoverBusy || core.updatingSubscriptions,
-            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.realStrategyGroups.map(core.groupContext().facts),
+            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.realStrategyGroups.map(core.groupContext().facts), groupLabels: core.groupLabels,
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
             hasSubscriptions: !core.realSubscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,

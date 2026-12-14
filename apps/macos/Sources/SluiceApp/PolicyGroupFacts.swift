@@ -71,16 +71,18 @@ struct PolicyGroupFacts: Equatable {
     /// Its node does not answer: a group that spreads has no one node to time out.
     var timesOut: Bool { !spreads && LatencyClassification(milliseconds: latency) == .timeout }
 
-    /// A member as a choice: its name, DIRECT with its meaning (the status menu's wording).
-    static func optionLabel(_ name: String) -> String {
+    /// A member as a choice: its name, DIRECT with its meaning (the status menu's wording), a
+    /// group by its title (`PolicyGroupContext.labels`: VM round 18, ⌘K read “AI · Proxy” for a
+    /// template's AI the policy page calls “AI · Sluice 模板”).
+    static func optionLabel(_ name: String, labels: [String: String]) -> String {
         // DIRECT in the words the policy page's 当前 uses (“DIRECT · Direct” read twice in English).
-        Outbound.title(name)
+        Outbound.isDirect(name) || Outbound.isReject(name) ? Outbound.title(name) : labels[name] ?? Outbound.title(name)
     }
 
     /// A member as an item of a picker that has no badge column: its label and its reading
     /// (“香港 01 · 42 ms”); the status menu shows the same reading as a badge.
-    static func choice(_ name: String, lookup: PolicyLatencyLookup) -> String {
-        var label = optionLabel(name)
+    static func choice(_ name: String, lookup: PolicyLatencyLookup, labels: [String: String]) -> String {
+        var label = optionLabel(name, labels: labels)
         // The region's flag where the name has none, as the activity page's exit cards show it
         // (todo 26: some members of the 当前 menu had a flag and some did not).
         if let flag = NodeRegion.flag(for: label), !label.hasPrefix(flag) { label = flag + " " + label }
@@ -154,7 +156,7 @@ struct PolicyGroupContext {
     func facts(_ group: PolicyGroup) -> PolicyGroupFacts {
         let spreads = group.type == "load-balance"
         let names = group.options.map(\.name)
-        let current = Self.current(group, lookup: lookup)
+        let current = Self.current(group, lookup: lookup, labels: labels)
         let plainNode = !spreads && group.type != "relay" && !group.selected.isEmpty && current == subscriptionShortLabel(group.selected)
         let problem = Self.problem(group, definition: definitions[group.group], subscriptions: subscriptions, failure: subscriptionFailure)
         let isEmpty = problem != nil && group.noteText == nil
@@ -177,7 +179,7 @@ struct PolicyGroupContext {
     }
 
     /// What the group uses now, in words (the status menu's 2.1.8 wording, now everywhere).
-    static func current(_ group: PolicyGroup, lookup: PolicyLatencyLookup) -> String {
+    static func current(_ group: PolicyGroup, lookup: PolicyLatencyLookup, labels: [String: String]) -> String {
         if group.type == "load-balance" { return L("按连接分配") }
         if group.type == "relay" { return group.options.map { subscriptionShortLabel($0.name) }.joined(separator: " → ") }
         if group.selected.isEmpty { return DisplayFormat.none }
@@ -185,7 +187,7 @@ struct PolicyGroupContext {
         // 拒绝连接 beside the rules page's 拒绝).
         if lookup.leaf(group.group).map(Outbound.isReject) == true { return Outbound.title(Outbound.reject) }
         if lookup.onlyDirect(group.group) { return L("仅直连") }
-        return Outbound.title(group.selected)
+        return PolicyGroupFacts.optionLabel(group.selected, labels: labels)
     }
 
     /// What is wrong with the group, for its row (a few words) and its inspector (the reason): the
