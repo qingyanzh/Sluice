@@ -107,7 +107,10 @@ struct PrivacyDisplay: Equatable, Sendable {
     /// A subscription's host alone (the cards and the nodes page show the host); the words for a
     /// local file (“本地文件”) are no address and stay.
     func subscriptionHost(_ host: String) -> String {
-        isHidden(.subscription) && (host.contains(".") || host.contains(":")) ? Self.maskHost(host) : host
+        guard isHidden(.subscription), host.contains(".") || host.contains(":") else { return host }
+        // An address as host keeps nothing (`maskURL`'s shape): its last octet is no domain
+        // (VM round 17 read “订阅 · •••.1”).
+        return Self.isAddress(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) ? Self.dots : Self.maskHost(host)
     }
     /// A subscription's name: one that is its address's host (older subscriptions were named
     /// after it) reads as the host does.
@@ -128,7 +131,7 @@ struct PrivacyDisplay: Equatable, Sendable {
     ///   (“connect to hk1.example.com:443”);
     /// - 出口 IP: every public IPv4 and IPv6 literal; loopback, private, link-local, shared,
     ///   documentation, benchmarking, multicast and reserved ranges are no exit and stay.
-    static func redact(text: String, hidden: Set<Kind>, servers: [String] = KnownServers.current) -> String {
+    static func redact(text: String, hidden: Set<Kind>, servers: KnownServers.Known = KnownServers.current) -> String {
         var out = text
         if hidden.contains(.account) { out = maskEmails(in: out) }
         if hidden.contains(.server) { out = maskServers(in: out, known: servers) }
@@ -192,7 +195,7 @@ struct PrivacyDisplay: Equatable, Sendable {
     /// its last label, no path or query; a local file is `file://•••`.
     static func maskURL(_ text: String) -> String {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)), let scheme = url.scheme else { return dots }
-        guard let host = url.host, !host.isEmpty else { return "\(scheme)://\(dots)" }
+        guard let host = url.host, !host.isEmpty, !isAddress(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) else { return "\(scheme)://\(dots)" }
         return "\(scheme)://\(maskHost(host))"
     }
 
@@ -231,17 +234,24 @@ struct PrivacyDisplay: Equatable, Sendable {
         }
     }
     private static let addressPattern = try! NSRegularExpression(pattern:
-        #"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d|:(?!\d{1,5}(?![\w.:])))"# + "|" +
+        #"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d|:(?!\d{1,5}(?!\w|[.:]\w)))"# + "|" +
         #"(?<![\w.:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?<=:)(?:\d{1,3}\.){3}\d{1,3})?(?![\w:]|\.\d)"#)
 
-    /// `host:port`, `[v6]:port` and the known servers' bare hosts, masked.
-    static func maskServers(in text: String, known: [String]) -> String {
+    /// `host:port`, `[v6]:port` and the known servers' bare hosts, masked. A node server is
+    /// sensitive wherever it lives (VM round 17: a SOCKS node on `127.0.0.1:1088` and one on
+    /// `203.0.113.20:1080` stayed in the logs while the nodes table masked them): a known
+    /// server's endpoint is masked whatever its address; any other loopback or private
+    /// endpoint (the core's own listeners) is no node server and stays.
+    static func maskServers(in text: String, known: KnownServers.Known) -> String {
         var out = replacing(endpointPattern, in: text) { token in
             let host = token.hasPrefix("[") ? String(token.dropFirst().prefix { $0 != "]" }) : String(token[..<(token.lastIndex(of: ":") ?? token.endIndex)])
-            if host.lowercased() == "localhost" || isAddress(host) && !isPublic(host) { return nil }
+            let local = host.lowercased() == "localhost" || isAddress(host) && !isPublic(host)
+            if local && !known.endpoints.contains(KnownServers.normalized(token)) { return nil }
             return maskEndpoint(token)
         }
-        for host in known where out.contains(host) {
+        // Bare mentions (“resolve hk1.example.com”): every known host but a loopback one, whose
+        // bare address is as often the core's own listener.
+        for host in known.hosts where out.contains(host) {
             let pattern = try? NSRegularExpression(pattern: "(?<![\\w.-])" + NSRegularExpression.escapedPattern(for: host) + "(?![\\w-]|\\.\\w)")
             if let pattern { out = replacing(pattern, in: out) { maskHost($0) } }
         }
@@ -249,7 +259,7 @@ struct PrivacyDisplay: Equatable, Sendable {
     }
     private static let endpointPattern = try! NSRegularExpression(pattern:
         #"\[[0-9A-Fa-f:.]+\]:\d{1,5}(?![\w.])"# + "|" +
-        #"(?<![\w.@-])(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3}):\d{1,5}(?![\w.:])"#)
+        #"(?<![\w.@-])(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3}):\d{1,5}(?![\w]|[.:]\w)"#)
 
     static func isAddress(_ text: String) -> Bool { ipv4Bytes(text) != nil || ipv6Groups(text) != nil }
 
@@ -292,24 +302,42 @@ struct PrivacyDisplay: Equatable, Sendable {
 /// a server alone (“lookup hk1.example.com”) as often as with its port. Set by `Core` with the
 /// node records; read from any thread.
 enum KnownServers {
+    /// The catalog's servers: their endpoints exactly (`host:port`, `[v6]:port`), and the hosts
+    /// a bare mention is masked by, longest first so a host is masked before a shorter one
+    /// inside it.
+    struct Known: Equatable, Sendable {
+        var hosts: [String] = []
+        var endpoints: Set<String> = []
+    }
+
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var hosts: [String] = []
+    nonisolated(unsafe) private static var known = Known()
 
-    static var current: [String] { lock.withLock { hosts } }
+    static var current: Known { lock.withLock { known } }
 
-    /// The hosts of `endpoints` (`host:port`, `[v6]:port`), longest first so a host is masked
-    /// before a shorter one inside it; loopback and private addresses left out.
-    static func set(_ endpoints: [String]) {
-        var found = Set<String>()
+    static func set(_ endpoints: [String]) { lock.withLock { known = of(endpoints) } }
+
+    /// Every server counts, loopback and private ones included: a node server is sensitive
+    /// wherever it lives. Only a loopback host is left out of the bare mentions (its endpoint
+    /// still counts), and so is `localhost`.
+    static func of(_ endpoints: [String]) -> Known {
+        var hosts = Set<String>(), exact = Set<String>()
         for endpoint in endpoints {
             var host = endpoint
             if host.hasPrefix("["), let close = host.firstIndex(of: "]") { host = String(host[host.index(after: host.startIndex)..<close]) }
             else if let colon = host.lastIndex(of: ":"), !PrivacyDisplay.isAddress(host) { host = String(host[..<colon]) }
-            guard host.count > 3, host.lowercased() != "localhost", !(PrivacyDisplay.isAddress(host) && !PrivacyDisplay.isPublic(host)) else { continue }
-            found.insert(host)
+            guard !host.isEmpty, host.lowercased() != "localhost" else { continue }
+            if host != endpoint { exact.insert(normalized(endpoint)) }
+            if host.count > 3, !loopback(host) { hosts.insert(host) }
         }
-        let sorted = found.sorted { $0.count > $1.count }
-        lock.withLock { hosts = sorted }
+        return Known(hosts: hosts.sorted { $0.count > $1.count }, endpoints: exact)
+    }
+
+    /// One spelling of an endpoint for comparing: lowercase.
+    static func normalized(_ endpoint: String) -> String { endpoint.lowercased() }
+
+    private static func loopback(_ host: String) -> Bool {
+        host.hasPrefix("127.") && PrivacyDisplay.isAddress(host) || host == "::1"
     }
 }
 

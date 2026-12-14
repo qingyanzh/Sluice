@@ -401,6 +401,10 @@ struct SendDiagnosticsSheet: View {
     /// The Sluice account's email prefills only while emails are shown; hidden, a button fills
     /// it on the person's click (`PrivacyDisplay`).
     @State private var contact = PrivacyDisplay.current().isHidden(.account) ? "" : LicenseManager.shared.claims?.email ?? ""
+    /// Hidden, the account's email is used without being written into the field: the line says
+    /// it masked, the field stays for another address the person types (and needs no hiding).
+    @State private var useAccountEmail = false
+    private var accountEmail: String? { LicenseManager.shared.claims?.email }
     @PrivacySetting private var privacy
     @State private var attachments: [URL] = []
     @State private var choosingAttachments = false
@@ -412,6 +416,7 @@ struct SendDiagnosticsSheet: View {
         return nil
     }
     private var contactValid: Bool {
+        if useAccountEmail { return true }
         let c = contact.trimmingCharacters(in: .whitespaces)
         return c.isEmpty || (c.contains("@") && !c.contains(" ") && c.count <= 254)
     }
@@ -429,11 +434,19 @@ struct SendDiagnosticsSheet: View {
                 Text("例如：开始时间、执行的操作、受影响的网站或应用").font(DS.body).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: 8) {
-                SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact, secure: privacy.isHidden(.account) && !contact.isEmpty)
-                    .sheetInvalid(!contactValid).disabled(sending)
-                if privacy.isHidden(.account), contact.isEmpty, let email = LicenseManager.shared.claims?.email {
-                    Button("使用账户邮箱") { contact = email }.inlineLink().disabled(sending)
-                        .appHelp(privacy.account(email))
+                if useAccountEmail, let email = accountEmail {
+                    SheetLabel("联系邮箱")
+                    HStack(spacing: DS.inline) {
+                        Text(verbatim: privacy.account(email)).font(DS.body)
+                        Spacer(minLength: DS.inline)
+                        Button("改用其他邮箱") { useAccountEmail = false }.inlineLink().disabled(sending)
+                    }
+                } else {
+                    SheetField(label: "联系邮箱", prompt: "name@example.com", text: $contact)
+                        .sheetInvalid(!contactValid).disabled(sending)
+                    if privacy.isHidden(.account), contact.isEmpty, accountEmail != nil {
+                        Button("使用账户邮箱") { useAccountEmail = true }.inlineLink().disabled(sending)
+                    }
                 }
                 Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.body)
                     .foregroundStyle(contactValid ? DS.ink3 : Verdict.problem.color)
@@ -461,7 +474,7 @@ struct SendDiagnosticsSheet: View {
             SheetFooter(error: formError, primary: sending ? "正在发送…" : "发送", enabled: !sending && contactValid,
                         cancelEnabled: !sending, cancel: { dismiss() }) {
                 let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let email = contact.trimmingCharacters(in: .whitespaces).lowercased()
+                let email = (useAccountEmail ? accountEmail ?? "" : contact).trimmingCharacters(in: .whitespaces).lowercased()
                 let selected = attachments
                 attachmentError = nil
                 Task {

@@ -262,6 +262,11 @@ struct AppEventsView: View {
     /// action and its ×, then 查看日志. SwiftUI's own order on macOS follows the layout's rows (the
     /// × sits in an event's top row) and skipped the 详情 button, which was `.focusable(false)`.
     @FocusState private var focus: Stop?
+    /// Whether the keyboard has moved the focus since the list opened. Opened with the mouse,
+    /// nothing has the focus or its ring (VM round 17: SwiftUI handed the first `.focused`
+    /// control, 全部清除, the focus as the popover appeared, and drew its ring at once, whatever
+    /// `InitialFocusNone` did for AppKit); the first Tab goes to 全部清除 and shows it.
+    @State private var keyboard = false
 
     enum Stop: Hashable {
         case clearAll, standing(String), detail(UUID), action(UUID), close(UUID), logs
@@ -427,9 +432,24 @@ struct AppEventsView: View {
         // Tab and Shift-Tab walk `stops` in reading order once a control has the focus; the first
         // Tab from nothing goes to the first stop.
         .onKeyPress(keys: [.tab], phases: .down) { press in
-            move(by: press.modifiers.contains(.shift) ? -1 : 1)
+            if keyboard { move(by: press.modifiers.contains(.shift) ? -1 : 1) }
+            else { keyboard = true; focus = press.modifiers.contains(.shift) ? stops.last : stops.first }
             return .handled
         }
+        // Focus that arrives without a key press (SwiftUI's own pick as the list appears) is
+        // dropped; the first Tab from nothing (no SwiftUI control focused yet, so no
+        // `onKeyPress`) lands on the first stop and from then on rings show.
+        .onChange(of: focus) { _, stop in
+            guard stop != nil, !keyboard else { return }
+            if NSApp.currentEvent?.type == .keyDown {
+                keyboard = true
+                if stop != stops.first { focus = stops.first }
+            } else {
+                focus = nil
+            }
+        }
+        .onAppear { keyboard = false; focus = nil }
+        .focusEffectDisabled(!keyboard)
         // The content is 448 wide inside the padding, so nothing runs past the popover's edge
         // (VM round 14: 全部清除 was clipped on the right).
         .frame(width: 448, alignment: .leading).padding(16)

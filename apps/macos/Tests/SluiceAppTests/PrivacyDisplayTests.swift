@@ -44,6 +44,7 @@ final class PrivacyDisplayTests: XCTestCase {
         XCTAssertEqual(mask("出口 1.2.3.4。"), "出口 •••.•••.•••.4。")
         XCTAssertEqual(mask("exit 1.2.3.4."), "exit •••.•••.•••.4.", "a full stop after an address")
         XCTAssertEqual(mask("1.2.3.4:443"), "•••.•••.•••.4:443", "a port after an address")
+        XCTAssertEqual(mask("connect to 1.2.3.4:443: refused"), "connect to •••.•••.•••.4:443: refused", "and a colon after the port")
         XCTAssertEqual(mask("::ffff:1.2.3.4 and 64:ff9b::1.2.3.4"), "•••.•••.•••.4 and •••.•••.•••.4", "the dotted tail")
         // Not addresses: inside a longer number or word, a time, a path of names.
         XCTAssertEqual(mask("1234.5.6.7"), "1234.5.6.7")
@@ -88,6 +89,9 @@ final class PrivacyDisplayTests: XCTestCase {
         XCTAssertEqual(hidden.subscription("https://a.b.net/x"), "https://•••.net")
         XCTAssertEqual(hidden.subscriptionHost("a.b.net"), "•••.net")
         XCTAssertEqual(hidden.subscriptionHost("本地文件"), "本地文件")
+        // An address as host keeps nothing (VM round 17 read “订阅 · •••.1”).
+        XCTAssertEqual(hidden.subscriptionHost("10.0.0.1"), "•••")
+        XCTAssertEqual(hidden.subscription("http://203.0.115.1:8080/sub?token=1"), "http://•••")
         XCTAssertEqual(hidden.server("hk.example.com:443"), "•••.com:443")
         // An allowed exit: a single address is an exit IP, a range is a setting.
         XCTAssertEqual(hidden.exitRange("203.0.115.53/32"), "•••.•••.•••.53/32")
@@ -104,21 +108,21 @@ final class PrivacyDisplayTests: XCTestCase {
 
     func testRedactMasksFreeTextByTheHiddenKinds() {
         let text = "alice@example.com 经 203.0.115.53、2001:db8:1::a1b2:c3d4 出站，本机 192.168.1.5、10.0.0.2、127.0.0.1、::1、fe80::1"
-        XCTAssertEqual(PrivacyDisplay.redact(text: text, hidden: [], servers: []), text)
-        XCTAssertEqual(PrivacyDisplay.redact(text: text, hidden: [.account], servers: []),
+        XCTAssertEqual(PrivacyDisplay.redact(text: text, hidden: [], servers: KnownServers.Known()), text)
+        XCTAssertEqual(PrivacyDisplay.redact(text: text, hidden: [.account], servers: KnownServers.Known()),
                        "a•••e@•••.com 经 203.0.115.53、2001:db8:1::a1b2:c3d4 出站，本机 192.168.1.5、10.0.0.2、127.0.0.1、::1、fe80::1")
         // Exits masked; loopback, private, link-local and documentation addresses stay.
-        XCTAssertEqual(PrivacyDisplay.redact(text: "经 203.0.115.53、2400:cb00::a1b2 出站，本机 192.168.1.5、127.0.0.1、::1、fe80::1、2001:db8::1", hidden: [.exitIP], servers: []),
+        XCTAssertEqual(PrivacyDisplay.redact(text: "经 203.0.115.53、2400:cb00::a1b2 出站，本机 192.168.1.5、127.0.0.1、::1、fe80::1、2001:db8::1", hidden: [.exitIP], servers: KnownServers.Known()),
                        "经 •••.•••.•••.53、•••:a1b2 出站，本机 192.168.1.5、127.0.0.1、::1、fe80::1、2001:db8::1")
         // Drawn again, the same.
-        let once = PrivacyDisplay.redact(text: text, hidden: [.account, .exitIP], servers: [])
-        XCTAssertEqual(PrivacyDisplay.redact(text: once, hidden: [.account, .exitIP], servers: []), once)
+        let once = PrivacyDisplay.redact(text: text, hidden: [.account, .exitIP], servers: KnownServers.Known())
+        XCTAssertEqual(PrivacyDisplay.redact(text: once, hidden: [.account, .exitIP], servers: KnownServers.Known()), once)
     }
 
     /// The core names a node's server in its raw errors (`src/util.rs`: “connect to {host}:{port}”,
     /// “resolve {host}”): hidden, every endpoint and every known server is masked.
     func testRedactMasksServersInRawErrors() {
-        let known = ["hk1.example.com", "203.0.115.251"]
+        let known = KnownServers.of(["hk1.example.com:443", "203.0.115.251:8388"])
         let hidden: Set<PrivacyDisplay.Kind> = [.server]
         XCTAssertEqual(PrivacyDisplay.redact(text: "connect to hk1.example.com:443: connection refused", hidden: hidden, servers: known),
                        "connect to •••.com:443: connection refused")
@@ -138,9 +142,35 @@ final class PrivacyDisplayTests: XCTestCase {
     }
 
     func testKnownServersAreTheCatalogsHosts() {
-        KnownServers.set(["hk1.example.com:443", "[2400:cb00::1]:8388", "127.0.0.1:1080", "192.168.1.2:1080", "203.0.115.251:8388"])
+        let known = KnownServers.of(["hk1.example.com:443", "[2400:cb00::1]:8388", "127.0.0.1:1080", "192.168.1.2:1080", "203.0.115.251:8388", "localhost:1"])
+        // Every server counts, wherever it lives; a loopback host only by its endpoint.
+        XCTAssertEqual(Set(known.hosts), ["hk1.example.com", "2400:cb00::1", "192.168.1.2", "203.0.115.251"])
+        XCTAssertEqual(known.endpoints, ["hk1.example.com:443", "[2400:cb00::1]:8388", "127.0.0.1:1080", "192.168.1.2:1080", "203.0.115.251:8388"])
+    }
+
+    /// VM round 17: SOCKS nodes on `127.0.0.1:1088` and `203.0.113.20:1080` stayed in the logs
+    /// (and the log search found them) while the nodes table masked them.
+    func testLogsMaskNodeServersWhereverTheyLive() {
+        let known = KnownServers.of(["127.0.0.1:1088", "203.0.113.20:1080"])
+        let hidden: Set<PrivacyDisplay.Kind> = [.server]
+        XCTAssertEqual(PrivacyDisplay.redact(text: "connect to upstream proxy: connect to 203.0.113.20:1080: connection refused", hidden: hidden, servers: known),
+                       "connect to upstream proxy: connect to •••.•••.•••.20:1080: connection refused")
+        XCTAssertEqual(PrivacyDisplay.redact(text: "node 台湾 01 127.0.0.1:1088 failed; server 203.0.113.20", hidden: hidden, servers: known),
+                       "node 台湾 01 •••.•••.•••.1:1088 failed; server •••.•••.•••.20")
+        // The core's own loopback listener is no node server and stays.
+        XCTAssertEqual(PrivacyDisplay.redact(text: "api 127.0.0.1:6170 ready", hidden: hidden, servers: known), "api 127.0.0.1:6170 ready")
+        // The log page shows and searches the masked lines.
+        KnownServers.set(["127.0.0.1:1088", "203.0.113.20:1080"])
         defer { KnownServers.set([]) }
-        XCTAssertEqual(Set(KnownServers.current), ["hk1.example.com", "2400:cb00::1", "203.0.115.251"])
+        let logs = [LogLine(id: 1, time: "10:00:00", level: "WARN", message: "connect to upstream proxy: connect to 203.0.113.20:1080"),
+                    LogLine(id: 2, time: "10:00:01", level: "WARN", message: "connect to 127.0.0.1:1088: refused"),
+                    LogLine(id: 3, time: "10:00:02", level: "INFO", message: "api 127.0.0.1:6170 ready")]
+        let privacy = PrivacyDisplay(hidden: [.server])
+        XCTAssertTrue(LogsView.shown(logs, privacy: privacy, filter: "203.0.113").isEmpty, "a search never finds a hidden server")
+        XCTAssertTrue(LogsView.shown(logs, privacy: privacy, filter: "1088").map(\.id) == [2], "the port is shown and found")
+        XCTAssertFalse(LogsView.shown(logs, privacy: privacy, filter: "").contains { $0.message.contains("203.0.113.20") || $0.message.contains("127.0.0.1:1088") },
+                       LogsView.shown(logs, privacy: privacy, filter: "").map(\.message).joined(separator: " | "))
+        XCTAssertEqual(LogsView.shown(logs, privacy: PrivacyDisplay(), filter: "203.0.113").map(\.id), [1])
     }
 
     func testEventsAreMaskedWhenDrawnNotWhenStored() {

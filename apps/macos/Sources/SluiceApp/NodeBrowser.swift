@@ -1703,7 +1703,9 @@ struct NodeInspector: View {
                     }
                     if let outbound = result.outbound, outbound != node.reference, outbound != node.name { LabeledContent("实际出站") { OutboundTag(name: outbound) } }
                     if let status = result.status { LabeledContent("HTTP 状态", value: String(status)) }
-                    if let url = result.testURL { LabeledContent("测试地址") { Text(verbatim: url).lineLimit(1).truncationMode(.middle).appHelp(url) } }
+                    // Cut at its start, never the middle: a middle cut (“https://www…/…”) read as a mask
+                    // (VM round 17); the end says what is tested.
+                    if let url = result.testURL { LabeledContent("测试地址") { Text(verbatim: url).lineLimit(2).truncationMode(.head).appHelp(url) } }
                     // Why it did not answer is the 延迟 group's 原因 row (one fact once).
                 }
             }
@@ -1807,6 +1809,7 @@ struct NodePolicyGroupsSection: View {
 
     var body: some View {
         let groups = NodeUses.of(reference, in: core.strategyGroups)
+        let labels = core.groupLabels
         Section("所属策略组") {
             if groups.isEmpty {
                 Text(L("不属于任何策略组")).foregroundStyle(DS.ink2)
@@ -1815,7 +1818,7 @@ struct NodePolicyGroupsSection: View {
                 LabeledContent {
                     if use.current { Text(L("当前")).foregroundStyle(DS.ink2) }
                 } label: {
-                    InspectorLink(title: subscriptionShortLabel(use.group), help: L("在策略页查看")) {
+                    InspectorLink(title: labels[use.group] ?? subscriptionShortLabel(use.group), help: L("在策略页查看")) {
                         core.reveal(policyGroup: use.group)
                     }
                 }
