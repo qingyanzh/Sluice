@@ -53,6 +53,8 @@ final class DashboardRequest: Identifiable, Equatable {
     private var searchText = ""
     var processPath: String?
     var clientIdentity: String? { AppNames.identity(process, path: processPath) }
+    /// The application as the client column writes it (and sorts it): `application` is the key.
+    var applicationTitle: String { ApplicationRequestFilter.title(application) }
     /// The time column: 24-hour, two digits (`DisplayFormat`, design-system.md 6.7).
     static func timestamp(_ ms: Int64) -> String {
         ms > 0 ? DisplayFormat.timestamp(Date(timeIntervalSince1970: Double(ms) / 1000)) : DisplayFormat.none
@@ -98,7 +100,7 @@ final class DashboardRequest: Identifiable, Equatable {
         application = ApplicationRequestFilter.key(clientIdentity)
         host = Self.host(of: target)
         // What the table shows is searchable too: the rule's reading and 直连 / 拒绝 (`Outbound.title`).
-        searchText = [target, application, process ?? "", policy, rule, outbound, source, url ?? "",
+        searchText = [target, ApplicationRequestFilter.title(application), process ?? "", policy, rule, outbound, source, url ?? "",
                       RuleReading(rule: rule, position: nil).title, Outbound.title(outbound), Outbound.title(policy)].joined(separator: "\u{0}")
     }
 
@@ -291,7 +293,7 @@ struct ClientCell: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 17, height: 17)
-            Text(verbatim: ApplicationRequestFilter.key(process)).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
+            Text(verbatim: ApplicationRequestFilter.title(ApplicationRequestFilter.key(process))).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
         }
         .appHelp(AppNames.path(process) ?? AppNames.explanation(process) ?? process ?? "")
     }

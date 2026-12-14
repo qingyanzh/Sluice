@@ -189,7 +189,7 @@ struct TogglePill: View {
 
     var body: some View {
         // On is the accent, like every switch; green is kept for checks that passed.
-        let tone: Color = warning ? Verdict.attention.color : on ? DS.accent : DS.ink2
+        let tone: Color = warning ? Verdict.attention.color : on ? AccentRole.on.color : DS.ink2
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: icon)
@@ -1055,7 +1055,7 @@ struct PageStateButton: View {
     var body: some View {
         Button(action: action) {
             Label(LocalizedStringKey(title), systemImage: symbol)
-                .foregroundStyle(on ? AnyShapeStyle(DS.accent) : AnyShapeStyle(.primary))
+                .foregroundStyle(on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(.primary))
         }
         .actionHelp(title, detail: help)
         .accessibilityValue(on ? Text("开") : Text("关"))
@@ -1156,14 +1156,14 @@ struct TakeoverToolbarButton: View {
                 // warning colour when on but not doing its job; the words alone read too faint.
                 // The theme blue itself: in the window toolbar `.tint` resolves to the system
                 // accent, not the theme's (user, 12-12).
-                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(DS.accent) : AnyShapeStyle(DS.ink3.opacity(0.5)))
+                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(DS.ink3.opacity(0.5)))
                     .frame(width: 6, height: 6).frame(width: 10, height: 10)
                     .accessibilityHidden(true)
             }
                 // 13 pt regular, as every other word in the window (docs/design-system.md 6.2);
                 // the toolbar would otherwise set its titles heavier.
                 .font(DS.body)
-                .foregroundStyle(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(DS.accent) : AnyShapeStyle(DS.ink))
+                .foregroundStyle(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(DS.ink))
                 .animation(DS.highlight, value: on)
         }
         .tint(DS.accent)
@@ -1389,7 +1389,7 @@ struct IntegerSlider: View {
         }
         .labelsHidden()
         .accessibilityLabel(label)
-        .accessibilityValue(String(format: L("%lld%%"), clamp(value)))
+        .accessibilityValue(DisplayFormat.percent(Double(clamp(value)) / 100, rounding: .down))
     }
 }
 
@@ -1454,6 +1454,6 @@ extension EnvironmentValues {
 private struct LinkWords: ViewModifier {
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
-        if enabled { content.foregroundStyle(DS.accent) } else { content }
+        if enabled { content.foregroundStyle(AccentRole.link.color) } else { content }
     }
 }

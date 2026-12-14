@@ -272,9 +272,10 @@ struct ClaudeAccountsView: View {
         let entry = usage[destination.storageKey].flatMap { $0.usesCodeLogin == true ? nil : $0 }
         let snapshot = entry?.snapshot
         let email = displayLabel(destination)
-        // The stored default label is the Chinese word; shown in the interface's language.
-        let remark = profile?.label ?? (defaultLabel == Self.storedDefaultLabel ? L("默认账号") : defaultLabel)
-        let detail = remark == Self.storedDefaultLabel || remark == L("默认账号") || remark == email ? "" : remark
+        // A remark people gave: none while the default account keeps its stored default label
+        // (`storedDefaultLabel`, a value, not the words shown), none that repeats the address.
+        let remark = profile?.label ?? (defaultLabel == Self.storedDefaultLabel ? "" : defaultLabel)
+        let detail = remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? (entry?.usesAPIBilling == true ? nil : L("未获取套餐")),
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [

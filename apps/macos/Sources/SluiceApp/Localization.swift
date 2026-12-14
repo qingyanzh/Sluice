@@ -28,12 +28,19 @@ enum Localization {
         return first.uppercased() + text.dropFirst()
     }
 
+    /// A key the English table always has: whether the bundle's table is loaded is whether this
+    /// key comes back as something other than itself.
+    private static let probe = "系统代理"
+    private static func translates(_ key: String, in bundle: Bundle) -> Bool {
+        bundle.localizedString(forKey: key, value: nil, table: "Localizable") != key
+    }
+
     static func usesEnglish(in bundle: Bundle) -> Bool {
         bundle.localizations.contains { $0.hasPrefix("en") }
             && bundle.preferredLocalizations.first?.hasPrefix("en") == true
             // An XCTest host has English metadata without the app's translations.
             // Derived labels must use the same language as the page's actual strings.
-            && bundle.localizedString(forKey: "系统代理", value: nil, table: "Localizable") != "系统代理"
+            && translates(probe, in: bundle)
     }
 
     private static let table: [String: String] = {

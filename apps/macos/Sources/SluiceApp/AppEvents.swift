@@ -617,7 +617,7 @@ struct NoticeStrip: View {
             // The badge says how serious (the worst item's verdict); with nothing to judge it is
             // the plain unread mark, in the accent (design-system.md 6.4). The bell itself stays
             // the text colour.
-            let badge = Self.worst(items)?.color ?? DS.accent
+            let badge = Self.worst(items)?.color ?? AccentRole.unread.color
             Label("通知", systemImage: "bell.badge")
                 .symbolRenderingMode(.palette).foregroundStyle(badge, .primary)
                 .accessibilityValue(L("有未读"))
@@ -641,7 +641,7 @@ struct NoticeStrip: View {
             .padding(.horizontal, 12)
             .modifier(OwnCapsuleBefore26())
             .overlay(alignment: .topTrailing) {
-                if unread { Circle().fill(DS.accent).frame(width: 7, height: 7).padding(.top, 4).padding(.trailing, 8) }
+                if unread { Circle().fill(AccentRole.unread.color).frame(width: 7, height: 7).padding(.top, 4).padding(.trailing, 8) }
             }
             .accessibilityLabel(L("通知"))
             .accessibilityValue(unread ? L("有未读") : L("暂无新通知"))

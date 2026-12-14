@@ -91,9 +91,9 @@ struct GuideWindow: View {
                     // A done step is confirmed in the verdict's green; the open one is the
                     // selection, in the accent (design-system.md 6.4).
                     ZStack {
-                        Circle().fill(step.done ? Verdict.ok.color.opacity(0.16) : open ? DS.accent.opacity(0.14) : DS.quotaTrack).frame(width: 26, height: 26)
+                        Circle().fill(step.done ? Verdict.ok.color.opacity(0.16) : open ? AccentRole.selection.color.opacity(0.14) : DS.quotaTrack).frame(width: 26, height: 26)
                         if step.done { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(Verdict.ok.color) }
-                        else { Text("\(number)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(open ? DS.accent : DS.ink2) }
+                        else { Text("\(number)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(open ? AccentRole.selection.color : DS.ink2) }
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 8) {
@@ -189,7 +189,7 @@ private struct GuideRing: View {
     @State private var settled = false
     var body: some View {
         RoundedRectangle(cornerRadius: DS.controlRadius + 4, style: .continuous)
-            .strokeBorder(DS.accent, lineWidth: 2)
+            .strokeBorder(AccentRole.focus.color, lineWidth: 2)
             .padding(-4)
             .scaleEffect(settled || reduceMotion ? 1 : 1.25)
             .opacity(settled || reduceMotion ? 1 : 0)

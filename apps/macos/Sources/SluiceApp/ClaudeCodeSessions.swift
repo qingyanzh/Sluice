@@ -307,13 +307,8 @@ struct ClaudeCodeSessions {
         !text.isEmpty && text.count <= 128 && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
 
-    /// A backup folder's name: a machine format, fixed `en_US_POSIX` (design-system.md 6.7).
-    private static func stamp(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return formatter.string(from: date)
-    }
+    /// A backup folder's name: a machine format (design-system.md 6.7).
+    private static func stamp(_ date: Date) -> String { MachineFormat.compactStamp(date) }
 }
 
 /// Claude's own record of Code sessions it could not save (`main.log`: `[error] Failed to save
@@ -327,13 +322,10 @@ enum ClaudeSessionSaveLog {
 
     /// Lines reporting a failed save logged at or after `since` (local time, as Claude writes).
     static func failures(in text: String, since: Date) -> [String] {
-        // Reads Claude's log stamps: a machine format, fixed `en_US_POSIX` (design-system.md 6.7).
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        // Reads Claude's log stamps: a machine format (design-system.md 6.7).
         return text.split(separator: "\n").compactMap { line -> String? in
             guard line.contains("[error] Failed to save session"), line.count > 19,
-                  let date = formatter.date(from: String(line.prefix(19))), date >= since else { return nil }
+                  let date = MachineFormat.logStamp(String(line.prefix(19))), date >= since else { return nil }
             return String(line.prefix(400))
         }
     }

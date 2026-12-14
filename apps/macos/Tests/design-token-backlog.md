@@ -1,36 +1,6 @@
 # 设计规范检查的例外登记
 
-`DesignTokenLintTests` 与 `SpecChecklistLintTests` 逐文件核对本表处数，增加或减少都要复核：多出的是新违规，少了要把这一行调低或删掉，表只缩不涨。待整改的判定色、普通图标与徽标强调色、分散的人读日期和数字格式已清理；下表只保留 6.4 允许的选中、开关、链接、焦点、未读标记及机器格式，以及 6.9、7.2 检查里写明退出条件的例外。判定颜色只从 `Verdict` 取，显示格式只从 `DisplayFormat` 取。
-
-| 检查 | 文件 | 处数 | 保留理由 |
-| --- | --- | --- | --- |
-| 强调色 | `ActivityExitFlow.swift` | 2 | 活动页分流图里出口守护的线，以及选中应用或出口的边（6.4、7.4）。 |
-| 强调色 | `AppEvents.swift` | 2 | 通知的未读标记（6.4）。 |
-| 强调色 | `Components.swift` | 5 | 文字链接 `inlineLink` 写明主题蓝（窗口根部的中性 tint 让系统链接变成黑或白字，12-12 虚拟机）；开关与选中项的“开”（6.4；自绘分段已删，用系统分段）；活动页工具栏系统代理、增强模式开启时的文字与圆点写明 `DS.accent`（工具栏里 `.tint` 取到的是系统强调色，12-12 用户指出）。 |
-| 强调色 | `AccountManagementComponents.swift` | 1 | `ShareBar` 的填充：比例条由 `ThemeBar` 自绘，系统线性进度条会丢掉主题色退回系统蓝（12-12）。 |
-| 强调色 | `DesignSystem.swift` | 1 | RowHighlight 的选中边（6.4）。 |
-| 强调色 | `DesktopCards.swift` | 1 | 图钉开关的“开”（6.4）。 |
-| 强调色 | `EgressGuardView.swift` | 6 | 行内展开与加入的文字链接，以及当前单选项的勾与选中边（6.4）；计数、普通图标、拦截历史与 IP 均为中性。 |
-| 强调色 | `Guide.swift` | 3 | 展开步骤的选中态与指向控件的焦点圈（6.4）。 |
-| 强调色 | `License.swift` | 1 | 账号输入字段的焦点（6.4）。 |
-| 强调色 | `ListReorder.swift` | 2 | 拖放插入位置标记（焦点，6.4）；拖动预览的图标与计数已改中性。 |
-| 强调色 | `NodeBrowser.swift` | 1 | 检查器链接 `InspectorLink`（所属策略组、规则的出站与规则集、规则集的引用）（6.4 链接；分组表单的标签样式会把系统链接按钮画成正文色，所以颜色写明）。 |
-| 强调色 | `NodePicker.swift` | 1 | 已选出口的勾（6.4）。 |
-| 强调色 | `PolicyGroupEditor.swift` | 1 | 候选节点已加入的勾（行内加入开关，6.4）。 |
-| 强调色 | `SettingsViews.swift` | 1 | 当前外观选项的选中边（6.4）。 |
-| 格式 | `ClaudeCodeSessions.swift` | 2 | 机器格式：备份文件名和失败日志的 POSIX 时间戳，不给人看。 |
-| 格式 | `ProfileBundle.swift` | 1 | 机器格式：导出包建议文件名的 ISO 8601 日期。 |
-| 格式 | `ProfileHistory.swift` | 1 | 机器格式：历史文件名的 POSIX/UTC 日期。 |
-| 格式 | `SubscriptionTraffic.swift` | 1 | 机器格式：流量账本的 POSIX 日期键；显示日期走 DisplayFormat。 |
-| 显示文字比较 | `ClaudeAccountsView.swift` | 1 | 账号备注存的是显示文字，默认备注“默认账号 / Default Account”只能按文字认出。退出条件：账号档案加“是否默认备注”字段。 |
-| 显示文字比较 | `Localization.swift` | 1 | 判断英文表是否装入：拿“系统代理”这个键去查，比的是键本身，不是给人看的结果。不退出。 |
-| 显示文字比较 | `RequestsTable.swift` | 1 | “未识别的应用”是请求按应用分组时的分组键（哨兵值），不是显示后再比较。退出条件：分组键改成枚举（面板逐页整改时）。 |
-| 百分比 | `Components.swift` | 1 | 百分比滑块的辅助功能读数，值是人设的整数阈值，不是算出来的占比。不退出。 |
-| 百分比 | `QuotaAlert.swift` | 5 | 额度提醒：5 处是人设的整数阈值（“额度提醒 90%”、可设范围），不经取整；剩余已改用 `DisplayFormat.percent`（12-12）。阈值保持整数写法。 |
-| 本机 | `RequestInspector.swift` | 1 | 请求检查器“来源”里的本机地址（发起请求的本机端口），确指这台电脑。不退出。 |
-| 百分比 | `ActivityGlance.swift` | 1 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 |
-| 百分比 | `NodeBrowser.swift` | 1 | `QuotaBar` 与 `DS.quotaLow` 取 0–100 的剩余值，算出来给控件，不是给人看的文字。退出条件：`QuotaBar` 改收 0–1 的比例。 属节点页。 |
-| 百分比 | `Subscriptions.swift` | 1 | 给 `QuotaBar` 的 0–100 剩余值，算出来给控件，不是给人看的文字（已用百分比已改读 `SubscriptionStatus.usedPercent`）。退出条件：`QuotaBar` 改收 0–1 的比例。 |
+`DesignTokenLintTests` 与 `SpecChecklistLintTests` 逐文件核对本表处数，增加或减少都要复核：多出的是新违规，少了要把这一行调低或删掉，表只缩不涨。强调色按 6.4 的用途经 `AccentRole`（`SystemGlass.swift`）取，机器格式经 `MachineFormat`，人读格式与百分比经 `DisplayFormat`，判定颜色经 `Verdict`；这几项已无登记（12-14）。
 
 ### 提示里的“请”（存量）
 

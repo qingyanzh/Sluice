@@ -98,10 +98,10 @@ final class MenuPresentationTests: XCTestCase {
         let counts = ApplicationRequestFilter.counts(names)
         let client = "SluiceFixtureClient"
         XCTAssertEqual(counts.first { $0.id == client }?.count, 2)
-        XCTAssertEqual(counts.first { $0.id == "未识别的应用" }?.count, 2)
+        XCTAssertEqual(counts.first { $0.id == ApplicationRequestFilter.unidentified }?.count, 2)
         XCTAssertTrue(ApplicationRequestFilter.admits(" SluiceFixtureClient ", selected: client))
         XCTAssertFalse(ApplicationRequestFilter.admits("SluiceOtherFixture", selected: client))
-        XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: "未识别的应用"))
+        XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: ApplicationRequestFilter.unidentified))
         XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: nil))
     }
 

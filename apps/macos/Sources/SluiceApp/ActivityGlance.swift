@@ -228,7 +228,7 @@ struct GlanceSubscription: View {
                 }
             }
             if let remaining {
-                QuotaBar(remaining: remaining * 100, label: subscriptionShortLabel(status.group), fillsUsed: true)
+                QuotaBar(remaining: remaining, label: subscriptionShortLabel(status.group), fillsUsed: true)
                 HStack {
                     Text(verbatim: DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0))
                     Spacer()

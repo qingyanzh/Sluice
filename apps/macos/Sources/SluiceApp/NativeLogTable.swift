@@ -34,7 +34,7 @@ struct NativeLogTable: NSViewRepresentable {
         let time = ceil(NSAttributedString(string: "00:00:00.000", attributes: [.font: Self.timeFont]).size().width) + LogHeaderCell.inset + 8
         for (name, width) in [("time", time), ("level", 64), ("message", 300)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
-            column.headerCell = LogHeaderCell(textCell: name == "time" ? "时间" : name == "level" ? "级别" : "内容")
+            column.headerCell = LogHeaderCell(textCell: L(Self.titles[name] ?? name))
             column.width = width
             column.minWidth = name == "message" ? 120 : name == "time" ? time : 54
             column.maxWidth = name == "message" ? .greatestFiniteMagnitude : 4000
@@ -43,6 +43,18 @@ struct NativeLogTable: NSViewRepresentable {
         }
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
+        // People choose the columns from the header's menu, as in every other table (design-system.md
+        // 7.2 item 2); the message stays, as each table's main column does. The choice is kept with
+        // the widths (`autosaveTableColumns`).
+        let chooser = NSMenu()
+        chooser.delegate = context.coordinator
+        for name in Self.optional {
+            let item = NSMenuItem(title: L(Self.titles[name] ?? name), action: #selector(Coordinator.toggleColumn(_:)), keyEquivalent: "")
+            item.target = context.coordinator
+            item.representedObject = name
+            chooser.addItem(item)
+        }
+        table.headerView?.menu = chooser
         table.copyAction = { [weak coordinator = context.coordinator] in coordinator?.copy(clicked: false) }
         let menu = NSMenu()
         let copy = NSMenuItem(title: L("拷贝完整日志"), action: #selector(Coordinator.copyClicked(_:)), keyEquivalent: "")
@@ -54,6 +66,10 @@ struct NativeLogTable: NSViewRepresentable {
         context.coordinator.scroll = scroll
         return scroll
     }
+    /// The columns' titles, by identifier.
+    static let titles = ["time": "时间", "level": "级别", "message": "内容"]
+    /// The columns people may hide.
+    static let optional = ["time", "level"]
     /// The request tables' row height (SwiftUI's `Table` at the body size), so the panel's tables match.
     static let rowHeight: CGFloat = 24
     static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular) // TODO(type): system text style
@@ -62,7 +78,7 @@ struct NativeLogTable: NSViewRepresentable {
         context.coordinator.update(lines: lines, follow: follow)
     }
 
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         weak var table: NSTableView?
         weak var scroll: NSScrollView?
         private(set) var lines: [LogLine] = []
@@ -228,6 +244,23 @@ struct NativeLogTable: NSViewRepresentable {
             }.joined(separator: "\n")
         }
         @objc func copyClicked(_ sender: Any?) { copy(clicked: true) }
+
+        /// Shows or hides the column a header menu item names.
+        @objc func toggleColumn(_ sender: NSMenuItem) {
+            guard let name = sender.representedObject as? String,
+                  let column = table?.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(name)) else { return }
+            column.isHidden.toggle()
+            table?.sizeLastColumnToFit()
+        }
+
+        /// Ticks the columns that are shown.
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            for item in menu.items {
+                guard let name = item.representedObject as? String,
+                      let column = table?.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(name)) else { continue }
+                item.state = column.isHidden ? .off : .on
+            }
+        }
         func copy(clicked: Bool) {
             let text = selectedText(clicked: clicked)
             guard !text.isEmpty else { return }

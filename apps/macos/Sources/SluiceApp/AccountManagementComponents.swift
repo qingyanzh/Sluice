@@ -123,7 +123,7 @@ struct SavedAccountQuota {
     /// The quota scale's colour (`DS.quotaTint`, its one definition); a quota not read yet
     /// takes the scale's resting colour.
     var tint: Color {
-        DS.quotaTint(remaining: remaining.flatMap { $0.isFinite ? $0 : nil } ?? 100)
+        DS.quotaTint(remaining: (remaining.flatMap { $0.isFinite ? $0 : nil } ?? 100) / 100)
     }
 
     /// What is left as a percentage (`DisplayFormat`, design-system.md 6.7): rounded down, so it
@@ -372,7 +372,7 @@ struct SavedAccountQuotaCell: View {
                 if quota.remaining == nil {
                     Capsule().fill(.quaternary).frame(height: 4).accessibilityHidden(true)
                 } else {
-                    QuotaBar(remaining: quota.remaining, label: quota.title)
+                    QuotaBar(remainingPercent: quota.remaining, label: quota.title)
                 }
                 // The schedule wakes this view each minute; the countdown is from the real render
                 // time, not the minute's start.
@@ -470,21 +470,30 @@ struct SavedResetCard {
 struct QuotaBar: View {
     @Environment(\.onHero) private var onHero
     @Environment(\.colorScheme) private var scheme
-    /// Percent left, 0–100; nil draws an empty bar (not fetched yet).
+    /// The share left, 0–1; nil draws an empty bar (not fetched yet).
     let remaining: Double?
     var label = ""
     /// Fill with what is used instead of what is left (subscription traffic); the colour still
-    /// follows what is left: the theme blue until 60% is used, then red.
+    /// follows what is left (`DS.quotaTint`).
     var fillsUsed = false
+
+    init(remaining: Double?, label: String = "", fillsUsed: Bool = false) {
+        self.remaining = remaining; self.label = label; self.fillsUsed = fillsUsed
+    }
+    /// A quota its provider reports as percent left, 0–100 (account quotas).
+    init(remainingPercent: Double?, label: String = "") {
+        self.init(remaining: remainingPercent.map { $0 / 100 }, label: label)
+    }
+
     var body: some View {
-        let left = remaining.map { min(100, max(0, $0)) }
-        let shown = left.map { $0 <= 0 ? 0 : fillsUsed ? 100 - $0 : $0 } ?? 0
+        let left = remaining.map { min(1, max(0, $0)) }
+        let shown = left.map { $0 <= 0 ? 0 : fillsUsed ? 1 - $0 : $0 } ?? 0
         // Drawn here in the theme's colours: the system's linear bar fell back to the system
         // accent in places (user, 12-12: “订阅条的蓝色也不是主题蓝”).
-        ThemeBar(fraction: shown / 100, fill: onHero ? Color.white : DS.quotaTint(remaining: left ?? 100))
+        ThemeBar(fraction: shown, fill: onHero ? Color.white : DS.quotaTint(remaining: left ?? 1))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
-            .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %@"), DisplayFormat.percent($0 / 100, rounding: .down)) } ?? L("未获取"))
+            .accessibilityValue(left.map { $0 <= 0 ? L("已用完") : String(format: L("剩余 %@"), DisplayFormat.percent($0, rounding: .down)) } ?? L("未获取"))
     }
 }
 
@@ -494,7 +503,7 @@ struct ShareBar: View {
     let fraction: Double
     @Environment(\.colorScheme) private var scheme
     var body: some View {
-        ThemeBar(fraction: fraction, fill: DS.accent)
+        ThemeBar(fraction: fraction, fill: AccentRole.progress.color)
     }
 }
 
@@ -513,7 +522,7 @@ struct SavedAccountQuotaRow: View {
                     Text("未获取").foregroundStyle(DS.ink3)
                 }
             }.font(DS.body)
-            QuotaBar(remaining: quota.remaining, label: quota.title)
+            QuotaBar(remainingPercent: quota.remaining, label: quota.title)
             if !compact {
                 // The schedule wakes this view; its date is the minute's start, up to 59 s
                 // before a newly received quota. Countdown from the real render time.

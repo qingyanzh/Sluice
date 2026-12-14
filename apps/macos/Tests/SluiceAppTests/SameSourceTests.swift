@@ -369,12 +369,11 @@ final class SameSourceTests: XCTestCase {
         let warned = SubscriptionStatus(group: "A", url: "https://a.test", download: 81, total: 100, lastFetch: 1, nodeCount: 1)
         XCTAssertEqual(SubscriptionHealth(warned, now: now).verdict, .attention, "81% used warns")
         XCTAssertTrue(SubscriptionHealth.isLow(remaining: warned.remainingFraction ?? 1))
-        XCTAssertNotEqual(DS.quotaTint(remaining: (warned.remainingFraction ?? 1) * 100).resolve(in: environment), accent, "and is red")
+        XCTAssertNotEqual(DS.quotaTint(remaining: warned.remainingFraction ?? 1).resolve(in: environment), accent, "and is red")
         let fine = SubscriptionStatus(group: "B", url: "https://b.test", download: 79, total: 100, lastFetch: 1, nodeCount: 1)
         XCTAssertEqual(SubscriptionHealth(fine, now: now).kind, .ok, "79% used reads normal")
         XCTAssertFalse(SubscriptionHealth.isLow(remaining: fine.remainingFraction ?? 1))
-        XCTAssertEqual(DS.quotaTint(remaining: (fine.remainingFraction ?? 1) * 100).resolve(in: environment), accent, "and is not red")
-        XCTAssertEqual(DS.quotaLow, SubscriptionHealth.lowRemaining * 100)
+        XCTAssertEqual(DS.quotaTint(remaining: fine.remainingFraction ?? 1).resolve(in: environment), accent, "and is not red")
     }
 
     /// The nodes page's source row (VM rounds 13–15): the name never vanishes, then the health

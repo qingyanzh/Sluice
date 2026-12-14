@@ -22,15 +22,6 @@ enum ProfileHistory {
             .appendingPathComponent(profile.lastPathComponent, isDirectory: true)
     }
 
-    /// Machine-readable history filenames, fixed to UTC/POSIX; never displayed as a date.
-    private static let stamp: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyyMMdd'T'HHmmss.SSS'Z'"
-        return f
-    }()
-
     /// Keeps `previous` as a version of `profile`, unless it is empty or the same as the
     /// latest kept version. Failing to keep it never stops the save.
     @discardableResult
@@ -40,7 +31,7 @@ enum ProfileHistory {
         if let latest = entries(for: profile).first, (try? String(contentsOf: latest.url, encoding: .utf8)) == previous { return nil }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            var name = stamp.string(from: now)
+            var name = MachineFormat.utcStamp(now)
             while FileManager.default.fileExists(atPath: folder.appendingPathComponent(name + ".conf").path) { name += "-1" }
             let url = folder.appendingPathComponent(name + ".conf")
             // The profile may hold node passwords: the copy is the owner's alone.
@@ -56,7 +47,7 @@ enum ProfileHistory {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return names.filter { $0.hasSuffix(".conf") }.compactMap { name -> Entry? in
             let base = String(name.dropLast(5))
-            guard let date = stamp.date(from: String(base.prefix(20))) else { return nil }
+            guard let date = MachineFormat.utcStamp(parsing: String(base.prefix(20))) else { return nil }
             let url = folder.appendingPathComponent(name)
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
             return Entry(url: url, date: date, size: size)
