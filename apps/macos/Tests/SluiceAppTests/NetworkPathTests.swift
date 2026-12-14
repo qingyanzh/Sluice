@@ -144,6 +144,56 @@ final class NetworkPathTests: XCTestCase {
         XCTAssertEqual(P.failureText(layer: .exit, code: .connect, node: nil), "无法连接出口节点")
     }
 
+    // MARK: K4 connection failures
+
+    /// `resources/connection-failure-codes.txt` names the codes a connection's `failure` carries;
+    /// the app decodes them through `CoreNetworkPath.Code`. Every listed name must decode to its
+    /// own code, and every connection code the app knows must be listed: deleting a line fails.
+    func testConnectionFailureCodesMatchTheCoreList() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("resources/connection-failure-codes.txt")
+        let listed = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        let known = Path.Code.allCases.map(\.rawValue).filter { $0.hasPrefix("connection.") }
+        XCTAssertEqual(listed, known, "the app's connection codes are the core's list, in order")
+        for name in listed {
+            XCTAssertEqual(ConnectionFailure(code: name, stage: "node")?.code.rawValue, name, name)
+        }
+    }
+
+    /// Each code at each stage has its words: the node's name the node, the target's do not.
+    func testConnectionFailureWordsByStage() {
+        typealias P = NetworkVerdictPresentation
+        let node: [Path.Code: String] = [.timeout: "节点连接超时", .refused: "节点拒绝连接", .unreachable: "节点地址不可达",
+                                         .dns: "节点域名解析失败", .tls: "节点 TLS 握手失败", .failed: "节点连接失败",
+                                         .connect: "无法连接节点", .handshake: "代理握手失败", .authentication: "节点认证失败", .denied: "节点拒绝转发"]
+        let direct: [Path.Code: String] = [.timeout: "连接超时", .refused: "连接被拒绝", .unreachable: "地址不可达", .dns: "域名解析失败",
+                                           .tls: "TLS 握手失败", .failed: "连接失败", .connect: "无法连接目标", .handshake: "目标握手失败",
+                                           .authentication: "认证失败", .denied: "目标拒绝访问"]
+        let codes = Path.Code.allCases.filter { $0.rawValue.hasPrefix("connection.") }
+        XCTAssertEqual(Set(node.keys), Set(codes)); XCTAssertEqual(Set(direct.keys), Set(codes))
+        for code in codes {
+            XCTAssertEqual(P.connectionFailureText(.init(code: code, stage: .node), viaNode: true), node[code], code.rawValue)
+            XCTAssertEqual(P.connectionFailureText(.init(code: code, stage: .target), viaNode: false), direct[code], code.rawValue)
+            XCTAssertFalse(P.connectionFailureText(.init(code: code, stage: .target), viaNode: true).contains("节点"), code.rawValue)
+        }
+        XCTAssertEqual(P.connectionFailureText(.init(code: .refused, stage: .target), viaNode: true), "目标拒绝连接")
+        XCTAssertEqual(P.connectionFailureText(.init(code: .unreachable, stage: .target), viaNode: true), "目标地址不可达")
+    }
+
+    /// The pair decodes from a connection; a newer code or stage is a plain failure at the target,
+    /// and a core older than K4 (no fields) gives none.
+    func testConnectionFailureDecodesAndUnknownNamesReadAsAPlainFailure() throws {
+        func decode(_ extra: String) throws -> Connection {
+            try JSONDecoder().decode(Connection.self, from: Data(#"{"id":1,"time_ms":1,"network":"tcp","target":"a.test:443","policy":"P","rule":"FINAL","outbound":"HK"\#(extra)}"#.utf8))
+        }
+        XCTAssertEqual(try decode(#","failure":"connection.timeout","failure_stage":"node""#).failure, .init(code: .timeout, stage: .node))
+        XCTAssertEqual(try decode(#","failure":"connection.brand_new","failure_stage":"elsewhere""#).failure, .init(code: .failed, stage: .target))
+        XCTAssertEqual(try decode(#","failure":"network.no_router","failure_stage":"node""#).failure, .init(code: .failed, stage: .node))
+        XCTAssertNil(try decode("").failure)
+    }
+
     /// Row “网络未证实时节点失败”: the core's verdict is confirming; the node's failure is evidence only.
     func testANodeFailureWhileTheNetworkIsUnprovenIsNotAnExitProblem() {
         let path = Self.path(verdict: .init(layer: .internet, state: .unknown), [.internet: .unknown, .exit: .failed],

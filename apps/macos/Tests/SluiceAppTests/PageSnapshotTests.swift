@@ -79,6 +79,19 @@ final class PageSnapshotTests: XCTestCase {
         }
         let pages: [(String, AnyView)] = [
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.inspection(), live: false))),
+            // K1–K4 on the page: a card's real-connections and service exceptions, K4's failing reason.
+            ("activity-k1-k4", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false))),
+            // The inspector's 服务 group with each result, and the DNS group's readings (K2, K3).
+            ("activity-services", AnyView(Form {
+                ServicesGroup(services: ActivityFixture.services, results: ActivityFixture.serviceResults,
+                              recheck: .init(ready: true, next: nil, waiting: "", action: {}),
+                              addable: [ServiceCheckCatalog.presets[5]], stop: { _ in })
+                ServicesGroup(services: [], results: [:], recheck: .init(ready: false, next: nil, waiting: "", action: {}), addable: [], stop: { _ in })
+            }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top))),
+            ("activity-dns", AnyView(Form {
+                DNSPrivacyGroup(privacy: ActivityFixture.dnsMixed, fakeIPRange: "198.18.0.0/15")
+                DNSPrivacyGroup(privacy: ActivityFixture.dnsQuiet, fakeIPRange: nil)
+            }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top))),
             // The route section as the page draws it, in the system grouped form (design-system.md 7.4).
             ("activity-route", AnyView(Form { ExitRouteCard(pane: .constant(.activity)) }.formStyle(.grouped)
                 .frame(width: 820, alignment: .top))),

@@ -220,8 +220,11 @@ struct Connection: Decodable, Identifiable, Equatable {
     var ruleMs: Int? = nil
     var connectMs: Int? = nil
     var notes: [ConnectionNote] = []
+    /// Why it failed (K4); nil when it did not, or the core is older than K4.
+    var failure: ConnectionFailure? = nil
 
     enum CodingKeys: String, CodingKey {
+        case failure, failureStage = "failure_stage"
         case id, network, target, src, policy, rule, outbound, process, up, down, url, http, pid, remote, country, asn, notes, ownRequest = "internal", hiddenOwner = "hidden_owner"
         case endMs = "end_ms", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down", ruleMs = "rule_ms", connectMs = "connect_ms"
         case rateUp = "rate_up", rateDown = "rate_down"
@@ -273,6 +276,8 @@ extension Connection {
         ruleMs = try fields.decodeIfPresent(Int.self, forKey: .ruleMs)
         connectMs = try fields.decodeIfPresent(Int.self, forKey: .connectMs)
         notes = try fields.decodeIfPresent([ConnectionNote].self, forKey: .notes) ?? []
+        failure = ConnectionFailure(code: try fields.decodeIfPresent(String.self, forKey: .failure),
+                                    stage: try fields.decodeIfPresent(String.self, forKey: .failureStage))
         up = try fields.decodeIfPresent(UInt64.self, forKey: .up)
         down = try fields.decodeIfPresent(UInt64.self, forKey: .down)
         url = try fields.decodeIfPresent(String.self, forKey: .url)

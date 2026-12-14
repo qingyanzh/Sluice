@@ -4,35 +4,77 @@ import Foundation
 /// (`docs/design-system.md` 7.4). Pure functions: the page only shows their results.
 enum ActivityFacts {
     struct FailingTarget: Equatable {
+        /// Why a target fails: the core's code and stage (K4), or, from a core older than K4,
+        /// only whether most attempts timed out.
+        enum Reason: Equatable {
+            case code(ConnectionFailure)
+            case timedOut
+            case failed
+        }
         let host: String
         let count: Int
-        /// Most of its failures were timeouts (else connection failures).
-        var timedOut = false
+        /// The most common reason among its failures.
+        var reason: Reason = .failed
         /// The exit most of them took (`DIRECT`, a node's reference).
         var outbound: String?
     }
 
-    /// Hosts that failed at least `minimum` times in the last `window`, most failures first, at
-    /// most `limit`. A failure is a connection the core noted as failed or timed out; a REJECT by
-    /// rule (ad and tracker blocking) is the user's intent, never a failure, and neither is a
-    /// connection the egress guard held back on purpose.
-    static func failingTargets(_ connections: [Connection], now: Date, window: TimeInterval = 600,
+    /// Hosts failing now, most failures first, at most `limit`: at least `minimum` failures in
+    /// the last `window` (the count shown), a failure in the last `live` seconds, and no success
+    /// after its last failure. A target that answered since is recovered and one that has not
+    /// failed for `live` seconds has gone quiet: neither is listed, so the band's row turns grey
+    /// and leaves after `FailingHold.hold` (VM round 20: rows of recovered hosts stayed live for
+    /// the whole ten minutes, since their failures were still in the window).
+    /// A failure is a connection the core classified as failed (K4 `failure`); a core older than
+    /// K4 sends none, and then a connection it noted as failed or timed out counts, as before,
+    /// and one it noted as connected is a success. A REJECT by rule (ad and tracker blocking) is
+    /// the user's intent, never a failure, and neither is a connection the egress guard held
+    /// back on purpose.
+    static func failingTargets(_ connections: [Connection], now: Date, window: TimeInterval = 600, live: TimeInterval = 60,
                                minimum: Int = 2, limit: Int = 3) -> [FailingTarget] {
         let since = Int64((now.timeIntervalSince1970 - window) * 1000)
-        var counts: [String: Int] = [:], timeouts: [String: Int] = [:], exits: [String: [String: Int]] = [:]
+        let recent = Int64((now.timeIntervalSince1970 - live) * 1000)
+        // A core that classifies one failure classifies all of them: then a retried success,
+        // whose notes still hold the failed attempt, is no failure.
+        let structured = connections.contains { $0.failure != nil }
+        var counts: [String: Int] = [:], exits: [String: [String: Int]] = [:]
+        var reasons: [String: [FailingTarget.Reason: Int]] = [:]
+        var lastFailure: [String: Int64] = [:], lastSuccess: [String: Int64] = [:]
         for connection in connections where !Outbound.isReject(connection.outbound) {
-            guard (connection.endMs ?? connection.startMs) >= since,
-                  connection.notes.contains(where: { $0.kind == "failed" || $0.kind == "timeout" }) else { continue }
+            guard !connection.notes.contains(where: { $0.kind == "guard" && $0.node == nil }) else { continue }
             let host = DashboardRequest.host(of: connection.target)
+            let reason: FailingTarget.Reason?
+            if structured {
+                reason = connection.failure.map { .code($0) }
+            } else if connection.notes.contains(where: { $0.kind == "timeout" }) {
+                reason = .timedOut
+            } else if connection.notes.contains(where: { $0.kind == "failed" }) {
+                reason = .failed
+            } else { reason = nil }
+            guard let reason else {
+                // A success: opened through to the target (an old core noted it as connected).
+                if structured || connection.notes.contains(where: { $0.kind == "connected" }) {
+                    lastSuccess[host] = max(lastSuccess[host] ?? .min, connection.startMs)
+                }
+                continue
+            }
+            let at = connection.endMs ?? connection.startMs
+            guard at >= since else { continue }
+            lastFailure[host] = max(lastFailure[host] ?? .min, at)
             counts[host, default: 0] += 1
-            if connection.notes.contains(where: { $0.kind == "timeout" }) { timeouts[host, default: 0] += 1 }
+            reasons[host, default: [:]][reason, default: 0] += 1
             exits[host, default: [:]][connection.outbound, default: 0] += 1
         }
-        return counts.filter { $0.value >= minimum }
+        return counts.filter { host, count in
+            guard count >= minimum, let failed = lastFailure[host], failed >= recent else { return false }
+            return (lastSuccess[host] ?? .min) < failed
+        }
             .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             .prefix(limit).map { host, count in
                 let via = exits[host]?.max { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key }?.key
-                return FailingTarget(host: host, count: count, timedOut: (timeouts[host] ?? 0) * 2 > count, outbound: via)
+                // The most common reason; a tie goes to the one that sorts first, so it holds still.
+                let reason = reasons[host]?.max { $0.value != $1.value ? $0.value < $1.value : $0.key.order > $1.key.order }?.key ?? .failed
+                return FailingTarget(host: host, count: count, reason: reason, outbound: via)
             }
     }
 
@@ -139,5 +181,17 @@ enum ActivityFacts {
                 let route: Route = proxied.contains(app) && direct.contains(app) ? .mixed : direct.contains(app) ? .direct : .proxy
                 return AppUse(app: app, rate: rate, route: route)
             }
+    }
+}
+
+extension ActivityFacts.FailingTarget.Reason: Hashable {
+    /// A fixed order for ties: node before target, then the code's place in the contract; for an
+    /// old core a timeout only when most attempts timed out (a tie reads as a failure).
+    var order: Int {
+        switch self {
+        case .code(let failure): (failure.stage == .node ? 0 : 100) + (ConnectionFailure.Code.allCases.firstIndex(of: failure.code) ?? 99)
+        case .failed: 200
+        case .timedOut: 300
+        }
     }
 }

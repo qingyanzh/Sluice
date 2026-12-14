@@ -167,6 +167,13 @@
           ".task(id: pageActive) {",
           1,
           "4d79d73626110263f1383ff800d2b7d82d30839783718847cf2cf99611f1491e"
+        ],
+        [
+          "async",
+          "refresh",
+          "Task { await core.checkServices(.look, visible: pageActive && core.windowVisible) }",
+          1,
+          "4614c8b6ee2ff49bf7e2db1183bb81bb0c52e04d230657b566fc7bc4dc599ec5"
         ]
       ]
     },
@@ -207,6 +214,13 @@
           ".task { await core.refreshIPInfo() }",
           1,
           "5aead87a82d47484a6784cd5c2b379c67b46bf8115cb8767e62a7111bc0a2c72"
+        ],
+        [
+          "async",
+          "bytes",
+          ".task(id: \"\\(core.state == .running)\\(core.controlGeneration)\") {",
+          1,
+          "0a0a0900644a20636dfc88cd721771e8e27c5455950b0de1992e13bc199403dc"
         ],
         [
           "async",
@@ -262,6 +276,19 @@
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)",
           1,
           "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/ActivityView.swift": {
+      "owner": "ActivityView",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: pageActive) {",
+          1,
+          "7afd65d716ada4eaf51efd997adfd7b4d1cfc3b885d79e896d98f897223e2db9"
         ]
       ]
     },
@@ -3472,6 +3499,19 @@
           "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
           1,
           "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/ServiceChecksView.swift": {
+      "owner": "ServiceChecksView",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          "action: { Task { await core.checkServices(.manual, visible: true) } }),",
+          1,
+          "df53bd2b377a9a66d0b8f913d49cb46864b9bb90ca57592ee93e4c691ab84bbe"
         ]
       ]
     },

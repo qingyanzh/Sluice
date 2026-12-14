@@ -57,7 +57,8 @@ extension Core {
         }
         if let stats {
             self.stats = TrafficStats(up: traffic.up, down: traffic.down, active: traffic.active,
-                                      policies: stats.policies, nodes: stats.nodes, apps: stats.apps, history: policyRateHistory)
+                                      policies: stats.policies, nodes: stats.nodes, apps: stats.apps, history: policyRateHistory,
+                                      quality: stats.quality)
         }
     }
 
@@ -80,7 +81,8 @@ extension Core {
                 }
                 stats = TrafficStats(up: traffic?.up ?? 0, down: traffic?.down ?? 0,
                                      active: traffic?.active ?? 0,
-                                     policies: fresh.policies, nodes: fresh.nodes, apps: fresh.apps, history: policyRateHistory)
+                                     policies: fresh.policies, nodes: fresh.nodes, apps: fresh.apps, history: policyRateHistory,
+                                     quality: fresh.quality)
                 if !resettingSubscriptionTraffic, trafficRevision == subscriptionTrafficRevision {
                     var ledger = subscriptionTraffic
                     ledger.record(nodes: fresh.nodes, run: subscriptionTrafficRun)

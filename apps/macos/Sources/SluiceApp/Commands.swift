@@ -113,6 +113,8 @@ extension AppCommand {
 
     // 出口守护：所选服务
     static let checkService = AppCommand(id: "guard.check", title: "检测", icon: "arrow.clockwise")
+    /// The activity page's service row: stop checking it (K3; a choice of what to show).
+    static let stopCheckingService = AppCommand(id: "activity.stopService", title: "不再检测", icon: "minus.circle")
     static let copyAllowedExits = AppCommand(id: "guard.copyExits", title: "拷贝允许的出口", icon: "doc.on.doc")
     static let removeGuard = AppCommand(id: "guard.remove", title: "移除…", icon: "trash")
     static let copyCurl = AppCommand(id: "request.curl", title: "拷贝为 cURL", icon: "terminal")
@@ -164,7 +166,7 @@ extension AppCommand {
         delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
-        checkService, copyAllowedExits, removeGuard,
+        checkService, stopCheckingService, copyAllowedExits, removeGuard,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress,
         openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
         showMainWindow, copyTerminalProxy,

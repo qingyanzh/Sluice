@@ -111,6 +111,12 @@ struct NetworkVerdictPresentation: Equatable {
 
     // MARK: Outputs
 
+    /// The exit layer is unknown while the network below works: what the activity page asks the
+    /// core's exit check for (`Core.demandExitCheck`). Only from the core's own path.
+    var wantsExitCheck: Bool {
+        origin == .core && conclusion == .normal && evidence.first { $0.layer == .exit }?.state == .unknown
+    }
+
     /// Layers 1–3 failed: the network itself is down. Only these announce a network notice,
     /// hold the guard's unverified connections as “等待联网”, and count as the network needing
     /// attention. A failed exit is a node problem, never a network one.
@@ -312,6 +318,36 @@ struct NetworkVerdictPresentation: Equatable {
         case .timeout: L("连接超时")
         case .dns: L("域名解析失败")
         case .tls: L("TLS 握手失败")
+        }
+    }
+
+    /// One connection's failure (K4) in a few words, by where it failed: at the node the words
+    /// name the node (“节点连接超时”); at the target they have no subject (“连接被拒绝”), except
+    /// where the plain words would read as the node's (`reasonText` of connect, handshake, denied)
+    /// or, through a node, as the node refusing (“目标拒绝连接”). `viaNode`: the connection went
+    /// through a proxy node, not DIRECT. K3's service results use the same words.
+    static func connectionFailureText(_ failure: ConnectionFailure, viaNode: Bool) -> String {
+        switch failure.stage {
+        case .node:
+            switch failure.code {
+            case .timeout: return L("节点连接超时")
+            case .refused: return L("节点拒绝连接")
+            case .unreachable: return L("节点地址不可达")
+            case .dns: return L("节点域名解析失败")
+            case .tls: return L("节点 TLS 握手失败")
+            case .failed: return L("节点连接失败")
+            default: return reasonText(failure.code)
+            }
+        case .target:
+            switch failure.code {
+            case .connect: return L("无法连接目标")
+            case .handshake: return L("目标握手失败")
+            case .denied: return L("目标拒绝访问")
+            case .authentication: return L("认证失败")
+            case .refused where viaNode: return L("目标拒绝连接")
+            case .unreachable where viaNode: return L("目标地址不可达")
+            default: return reasonText(failure.code)
+            }
         }
     }
 

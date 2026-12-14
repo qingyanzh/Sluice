@@ -73,7 +73,7 @@ struct RequestDecision: Equatable {
 
     static func verdict(_ row: DashboardRequest, httpStatus: Int?, httpFailed: Bool) -> Verdict {
         if Outbound.isReject(row.outbound) { return .refused }
-        if httpFailed || row.notes.contains(where: { $0.tone == "fail" }) { return .failed }
+        if httpFailed || row.failure != nil || row.notes.contains(where: { $0.tone == "fail" }) { return .failed }
         if let httpStatus, httpStatus >= 400 { return .httpError(httpStatus) }
         return row.open ? .open : .done
     }
@@ -296,7 +296,8 @@ struct RequestInspector: View {
         // Refused is the policy's action, not a failure: no dot (design-system.md 6.4).
         let (text, tone): (String, Verdict?) = switch verdict {
         case .refused: (L("已拒绝"), nil)
-        case .failed: (L("连接失败"), .problem)
+        // Why, by the core's code and stage (K4); a core older than K4 says only that it failed.
+        case .failed: (row.failure.map { NetworkVerdictPresentation.connectionFailureText($0, viaNode: !Outbound.isDirect(row.outbound)) } ?? L("连接失败"), .problem)
         case .httpError(let status): ("HTTP \(status)", .attention)
         case .open: (L("正在进行"), nil)
         case .done: (L("已完成"), nil)

@@ -531,7 +531,9 @@ struct ActivityConclusion: View {
                 let target = row.target
                 return HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(row.live ? Verdict.attention.color : DS.ink3).accessibilityHidden(true)
-                    Text(target.host).font(DS.code).foregroundStyle(row.live ? DS.ink : DS.ink3).lineLimit(1).truncationMode(.head).textSelection(.enabled)
+                    // The host may be a node's server (a node that fails): masked as one while 节点服务器 is hidden.
+                    Text(verbatim: privacy.redact(target.host)).font(DS.code).foregroundStyle(row.live ? DS.ink : DS.ink3).lineLimit(1).truncationMode(.head)
+                        .textSelection(.enabled)
                     Text(verbatim: Self.failingDetail(target)).font(DS.footnote.monospacedDigit()).foregroundStyle(row.live ? DS.ink2 : DS.ink3).lineLimit(1)
                     Spacer(minLength: 8)
                     // The same standard button as the problems above it: one look per group (10.8).
@@ -544,10 +546,18 @@ struct ActivityConclusion: View {
                 }
     }
 
-    /// "5 次失败 · 连接超时 · 经 香港 01" (7.4): the reason, not a verdict word.
+    /// "5 次失败 · 节点连接超时 · 经 香港 01" (7.4): the reason, not a verdict word. The reason
+    /// is the core's code and stage (K4) in `NetworkVerdictPresentation`'s words; a core older
+    /// than K4 tells only a timeout from a failure.
     static func failingDetail(_ target: ActivityFacts.FailingTarget) -> String {
+        let viaNode = target.outbound.map { !Outbound.isDirect($0) } ?? false
         let via = target.outbound.map { Outbound.isDirect($0) ? Outbound.title($0) : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel($0))) }
-        return [String(format: L("%lld 次失败"), target.count), target.timedOut ? L("连接超时") : L("连接失败"), via].compactMap { $0 }.joined(separator: " · ")
+        let reason = switch target.reason {
+        case .code(let failure): NetworkVerdictPresentation.connectionFailureText(failure, viaNode: viaNode)
+        case .timedOut: NetworkVerdictPresentation.reasonText(.timeout)
+        case .failed: NetworkVerdictPresentation.reasonText(.failed)
+        }
+        return [String(format: L("%lld 次失败"), target.count), reason, via].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A standing problem: its mark, its title from `NoticeCatalog`, and its one action.
@@ -564,9 +574,11 @@ struct ActivityConclusion: View {
                 .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
                 .help([title, problem.hint(privacy)].compactMap { $0 }.joined(separator: "\n"))
             Spacer(minLength: 8)
-            problemButton(problem)
+            // Buttons keep their words: the title's priority must not squeeze them (VM round 20
+            // drew empty capsules); the title wraps instead.
+            problemButton(problem).fixedSize()
             // A row can be closed (not a critical one); the conclusion still counts it.
-            if events.canClose(problem) { closeButton(problem) }
+            if events.canClose(problem) { closeButton(problem).fixedSize() }
         }
     }
 

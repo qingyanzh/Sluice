@@ -101,6 +101,12 @@ struct ExitFlowModel: Equatable {
         }
         /// Why the exit does not forward, when the core's exit layer says so ("连接超时").
         var problem: String?
+        /// The node's real connections over five minutes (K1), when the core reports them; never
+        /// for DIRECT. The card writes it only as an exception (`ConnectionQualityReading`).
+        var quality: ConnectionQualityReading?
+        /// The services whose last check through this node failed (K3); empty while the network
+        /// is not proven or the exit layer already failed here.
+        var services: [ServiceProblem] = []
         /// The guard's refusals since the core started, on the exit its group uses now.
         var blockedTotal: UInt64 = 0
         /// For the folded card: the exits it stands for.
@@ -224,6 +230,13 @@ struct ExitFlowTracker {
         var names: [String: String] = [:]
         /// The node the core's exit layer failed on (nil: the default exit's), and why.
         var exitProblem: (node: String?, reason: String)?
+        /// Each outbound's real connections (K1, `TrafficStats.quality`), by the core's name.
+        var quality: [String: ConnectionQuality] = [:]
+        /// Whether the network below the exits is proven (`networkWorks`): until then K1 is
+        /// evidence only, and no card writes it.
+        var networkJudged = true
+        /// The services whose last check failed, by the node it went through (`ServiceChecks.problems`).
+        var services: [String: [ServiceProblem]] = [:]
         var mode: ExitFlowModel.Mode = .automatic
         var pinned: Set<String> = []
         var hidden: Set<String> = []
@@ -611,6 +624,10 @@ struct ExitFlowTracker {
             if let problem = input.exitProblem, problem.node.map({ $0 == id }) ?? (id == input.defaultNode && id != Self.direct) {
                 e.problem = problem.reason
             }
+            if id != Self.direct, let quality = input.quality[id] {
+                e.quality = ConnectionQualityReading(quality: quality, judged: input.networkJudged)
+            }
+            if input.networkJudged, e.problem == nil { e.services = input.services[id] ?? [] }
             return e
         }
 
