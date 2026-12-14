@@ -33,6 +33,10 @@ tokio::task_local! {
 pub(crate) async fn preview_route<T>(future: impl Future<Output = T>) -> T {
     PREVIEW_ROUTE.scope(true, future).await
 }
+
+/// A decision made for Sluice's own look ahead (a route preview, a service check): no app asked,
+/// so it is never a guard's refusal of an app, never in its tally or its recent list.
+pub(crate) fn previewing() -> bool { PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) }
 mod destination;
 mod guard;
 mod privacy;

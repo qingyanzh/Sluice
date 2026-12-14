@@ -25,18 +25,20 @@ enum ActivityFacts {
     /// failed for `live` seconds has gone quiet: neither is listed, so the band's row turns grey
     /// and leaves after `FailingHold.hold` (VM round 20: rows of recovered hosts stayed live for
     /// the whole ten minutes, since their failures were still in the window).
-    /// A failure is a connection the core classified as failed (K4 `failure`); a core older than
-    /// K4 sends none, and then a connection it noted as failed or timed out counts, as before,
-    /// and one it noted as connected is a success. A REJECT by rule (ad and tracker blocking) is
-    /// the user's intent, never a failure, and neither is a connection the egress guard held
-    /// back on purpose.
+    /// A failure is a connection the core classified as failed (K4 `failure`, decided by the key
+    /// the core sends, `ConnectionOutcome`); from a core older than K4 a connection it noted as
+    /// failed or timed out, as before. A success is a connection established to its target, timed
+    /// at when it was last seen alive (its end, or now while open): a long-lived or HTTP/2
+    /// connection that opened before the failures and still carries traffic clears them. One the
+    /// core listed on deciding its route and is still connecting is neither (a retrying host whose
+    /// next attempt is in flight stays failing). A REJECT by rule (ad and tracker blocking) is the
+    /// user's intent, never a failure, and neither is a connection the egress guard held back on
+    /// purpose.
     static func failingTargets(_ connections: [Connection], now: Date, window: TimeInterval = 600, live: TimeInterval = 60,
                                minimum: Int = 2, limit: Int = 3) -> [FailingTarget] {
-        let since = Int64((now.timeIntervalSince1970 - window) * 1000)
-        let recent = Int64((now.timeIntervalSince1970 - live) * 1000)
-        // A core that classifies one failure classifies all of them: then a retried success,
-        // whose notes still hold the failed attempt, is no failure.
-        let structured = connections.contains { $0.failure != nil }
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        let since = nowMs - Int64(window * 1000)
+        let recent = nowMs - Int64(live * 1000)
         var counts: [String: Int] = [:], exits: [String: [String: Int]] = [:]
         var reasons: [String: [FailingTarget.Reason: Int]] = [:]
         var lastFailure: [String: Int64] = [:], lastSuccess: [String: Int64] = [:]
@@ -44,7 +46,7 @@ enum ActivityFacts {
             guard !connection.notes.contains(where: { $0.kind == "guard" && $0.node == nil }) else { continue }
             let host = DashboardRequest.host(of: connection.target)
             let reason: FailingTarget.Reason?
-            if structured {
+            if connection.classifiesFailures {
                 reason = connection.failure.map { .code($0) }
             } else if connection.notes.contains(where: { $0.kind == "timeout" }) {
                 reason = .timedOut
@@ -52,9 +54,8 @@ enum ActivityFacts {
                 reason = .failed
             } else { reason = nil }
             guard let reason else {
-                // A success: opened through to the target (an old core noted it as connected).
-                if structured || connection.notes.contains(where: { $0.kind == "connected" }) {
-                    lastSuccess[host] = max(lastSuccess[host] ?? .min, connection.startMs)
+                if ConnectionOutcome.established(connectMs: connection.connectMs, notes: connection.notes) {
+                    lastSuccess[host] = max(lastSuccess[host] ?? .min, max(connection.startMs, connection.endMs ?? nowMs))
                 }
                 continue
             }

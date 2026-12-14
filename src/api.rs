@@ -12,7 +12,9 @@
 //!   GET  /v1/policies                       groups, current selection and options
 //!   POST /v1/policies/<group>?select=<opt>  switch a select group
 //!   POST /v1/policies/<group>/test          run an automatic group's health check now
-//!   POST /v1/services/check               bounded HTTPS checks: {services:[{name?,target?}]} or {target}
+//!   POST /v1/services/check               bounded HTTPS checks: {services:[{name?,target?}]} or {target}; a check the
+//!                                           egress guard refuses (`skipped: guard_refused`, `evidence.guard_reason`) or
+//!                                           whose decided node is the failed exit (`skipped: exit_failed`) is not sent
 //!   GET  /v1/route?target=<host[:port]>     explain which rule and outbound a target hits
 //!   POST /v1/network/check                  check the network path again (web login, internet if unproven, and
 //!                                           the fallback node for two minutes while it has no connections); returns `path`
@@ -43,7 +45,8 @@
 //!   GET  /v1/dns                            cached DNS answers with their remaining TTL
 //!   POST /v1/dns/flush                      empty the DNS cache
 //!   GET  /v1/connections                    recent routing decisions, newest last (`rate_up`/`rate_down`
-//!                                           in bytes per second while open, `null` once ended)
+//!                                           in bytes per second while open, `null` once ended; `failure` and
+//!                                           `failure_stage` always present, `null` without a failure)
 //!   GET  /v1/connections/active             open TCP connections and UDP flows, oldest first
 //!   GET  /v1/connections/<id>/http          method, URL, headers and the first 32 KiB of each body of a decrypted
 //!                                           or plain HTTP request (needs the API token: they carry cookies and tokens)
@@ -1095,7 +1098,10 @@ fn recent_connections_json() -> String {
                 c.timing.rule_ms.map_or("null".to_string(), |v| v.to_string()),
                 c.timing.connect_ms.map_or("null".to_string(), |v| v.to_string()),
                 c.notes.iter().map(note_json).collect::<Vec<_>>().join(","),
-                c.traffic.failure.lock().map_or(String::new(), |failure| format!(",\"failure\":\"{}\",\"failure_stage\":\"{}\"", failure.code.name(), failure.stage.name())),
+                // Both keys always, `null` without a failure: their presence says this core
+                // classifies failures (K4), so the app never guesses it from the values.
+                c.traffic.failure.lock().map_or(",\"failure\":null,\"failure_stage\":null".to_string(),
+                    |failure| format!(",\"failure\":\"{}\",\"failure_stage\":\"{}\"", failure.code.name(), failure.stage.name())),
             )
         })
         .collect();

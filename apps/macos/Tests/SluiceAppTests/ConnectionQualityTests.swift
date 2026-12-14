@@ -79,6 +79,29 @@ final class ConnectionQualityTests: XCTestCase {
         XCTAssertEqual(cards(judged: true, problem: (node: nil, reason: "连接超时"))["HK"], ["连接超时"], "the exit layer already says it")
     }
 
+    /// VM round 21: a node that refuses every connection carries no traffic, yet it is the one
+    /// K1 flags. Its attempts (failed ones only here) give it a card at 0 B/s with the K1 line,
+    /// which leaves after the usual hold once the attempts stop.
+    func testANodeWithOnlyFailedAttemptsGetsACardWithK1() {
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        var dead = Connection(id: 1, time: "", proto: "TCP", target: "a.test:443", policy: "Dead", rule: "FINAL", outbound: "Dead",
+                              process: nil, src: nil, startMs: Int64(t.timeIntervalSince1970 * 1000) - 3000)
+        dead.endMs = dead.startMs + 2000
+        dead.failure = .init(code: .refused, stage: .node); dead.classifiesFailures = true
+        let attempts = ExitFlowTracker.Input.attempts([dead], now: t)
+        XCTAssertEqual(attempts["Dead"], Date(timeIntervalSince1970: Double(dead.endMs!) / 1000))
+        var tracker = ExitFlowTracker()
+        func look(_ second: Double, _ attempts: [String: Date]) -> ExitFlowModel {
+            tracker.update(.init(now: t.addingTimeInterval(second), connections: [], defaultNode: "HK",
+                                 quality: ["Dead": quality("problem", success: 0, node: 12, rate: 0, ms: nil)], attempts: attempts))
+        }
+        let card = look(0, attempts).exits.first { $0.id == "Dead" }
+        XCTAssertEqual(card?.rate, 0)
+        XCTAssertEqual(card.map(ExitFlowCard.exceptions)?.map(\.0), ["近 5 分钟成功率 0% · 建立耗时 —"])
+        XCTAssertNotNil(look(30, attempts).exits.first { $0.id == "Dead" }, "held while within the minute")
+        XCTAssertNil(look(130, [:]).exits.first { $0.id == "Dead" }, "gone after the hold")
+    }
+
     /// No K1 bound is written in Swift: the verdict is the core's (`stats::quality`).
     func testNoK1ThresholdInSwift() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -94,9 +117,24 @@ final class ConnectionQualityTests: XCTestCase {
             }
         }
         XCTAssertEqual(offenders, [])
-        // Every rebuild of the stats keeps `quality` (it is read once a second, else it was cleared).
-        let polling = try String(contentsOf: sources.appendingPathComponent("Core+Polling.swift"), encoding: .utf8)
-        XCTAssertEqual(polling.components(separatedBy: "TrafficStats(").count - 1, polling.components(separatedBy: "quality: ").count - 1)
+    }
+
+    /// Both rebuilds of the stats keep `quality`: the stats poll (`sampleStats`) and each rate
+    /// tick (`recordRates`, once a second; before the fix it cleared the readings every second).
+    @MainActor func testQualitySurvivesTheStatsPollAndEachRateTick() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StatsStub.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let core = Core()
+        await core.sampleStats(APIClient(port: 6170, session: session))
+        XCTAssertEqual(core.stats?.quality?["HK"]?.verdict, "attention", "read by the stats poll")
+        XCTAssertNil(core.stats?.quality?["Broken"], "an entry of a new shape is dropped alone")
+        for second in 1...3 {
+            core.recordRates(up: 10, down: 20, traffic: Traffic(up: UInt64(second) * 10, down: UInt64(second) * 20, active: 1),
+                             at: Date(timeIntervalSince1970: 1_800_000_000 + Double(second)))
+        }
+        XCTAssertEqual(core.stats?.quality?["HK"]?.success, 9, "kept across rate ticks")
     }
 
     // MARK: The exit check on page open
@@ -138,5 +176,65 @@ final class ConnectionQualityTests: XCTestCase {
         await core.demandExitCheck(now: t.addingTimeInterval(500))
         XCTAssertEqual(asked, 1, "a core without the endpoint (404) is not asked again")
         XCTAssertEqual(core.corePath?.report(.exit)?.state, .unknown, "nothing changed")
+    }
+}
+
+/// Answers `/v1/stats` with a quality map that has one entry of an unknown shape.
+private final class StatsStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let body = #"{"up":1,"down":2,"active":0,"policies":[],"nodes":[],"history":[],"quality":{"HK":{"outbound":"HK","total":12,"success":9,"node_failures":1,"success_rate":0.9,"connect_ms":350,"verdict":"attention"},"Broken":{"outbound":7}}}"#
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Review #8 and #13 with a core that has no API (a config without `api-listen`): a missing API
+/// is no answer about the core, so nothing is marked unsupported; a hidden window asks nothing.
+@MainActor final class CoreWithoutAPITests: XCTestCase {
+    private func core() throws -> (Core, () -> Void) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let config = root.appendingPathComponent("base.conf")
+        try "[General]\n[Rule]\nFINAL,DIRECT\n".write(to: config, atomically: true, encoding: .utf8)
+        let suite = "CoreWithoutAPITests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(config.path, forKey: "configPath")
+        defaults.set(false, forKey: "autoStart")
+        let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false)
+        core.state = .running
+        let layers = [CoreNetworkPath.Report(layer: .link, state: .ok), .init(layer: .captive, state: .ok),
+                      .init(layer: .internet, state: .ok), .init(layer: .exit, state: .unknown)]
+        core.corePath = CoreNetworkPath(generation: 1, verdict: .init(layer: nil, state: .ok), layers: layers)
+        return (core, { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) })
+    }
+
+    func testAMissingAPIMarksNothingUnsupported() async throws {
+        let (core, cleanup) = try core(); defer { cleanup() }
+        XCTAssertNil(core.api)
+        await core.demandExitCheck()
+        XCTAssertTrue(core.exitCheckDemand.allows(control: core.controlGeneration, now: Date().addingTimeInterval(ExitCheckDemand.spacing)),
+                      "not remembered as a core without the exit check")
+        await core.refreshDNSPrivacy()
+        XCTAssertNil(core.dnsPrivacyUnsupported)
+        core.observeActiveConnections(true, source: "activity")
+        await core.checkServices(.manual)
+        XCTAssertNil(core.serviceChecks.unsupported)
+    }
+
+    func testAHiddenWindowAsksForNoExitCheck() async throws {
+        let (core, cleanup) = try core(); defer { cleanup() }
+        var asked = 0
+        core.exitCheckOverride = { asked += 1; return nil }
+        core.setWindowVisible(false)
+        await core.demandExitCheck()
+        XCTAssertEqual(asked, 0)
+        core.setWindowVisible(true)
+        await core.demandExitCheck()
+        XCTAssertEqual(asked, 1)
     }
 }

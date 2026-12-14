@@ -73,7 +73,9 @@ struct RequestDecision: Equatable {
 
     static func verdict(_ row: DashboardRequest, httpStatus: Int?, httpFailed: Bool) -> Verdict {
         if Outbound.isReject(row.outbound) { return .refused }
-        if httpFailed || row.failure != nil || row.notes.contains(where: { $0.tone == "fail" }) { return .failed }
+        // The core's classification when it gives one (K4), else the notes (`ConnectionOutcome`): a
+        // retried success is no failure, here, in 仅显示失败 and in the status band alike.
+        if httpFailed || ConnectionOutcome.failed(classified: row.classifiesFailures, failure: row.failure, notes: row.notes) { return .failed }
         if let httpStatus, httpStatus >= 400 { return .httpError(httpStatus) }
         return row.open ? .open : .done
     }

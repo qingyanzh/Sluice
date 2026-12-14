@@ -156,8 +156,15 @@ impl Router {
 
     pub(super) fn guard_reject(&self, index: usize, target: &Target, ctx: &ConnInfo, policy: &str, node: Option<&str>, reason: String) -> Decision {
         let def = &self.guard.config.defs[index];
-        self.guard.record_block(index, target, node, &reason, ctx.known_owner(), ctx.proto.name());
-        warn!("egress guard {}: rejected {target}: {reason}", def.name);
+        // A service check or a route preview is Sluice's own look, not an app refused: the guard's
+        // count, its recent list and the activity page's refused apps stay the apps' (VM round 21:
+        // each service check of a guarded ChatGPT added one to “本次拦截”).
+        if super::previewing() {
+            debug!("egress guard {}: preview of {target} would be refused: {reason}", def.name);
+        } else {
+            self.guard.record_block(index, target, node, &reason, ctx.known_owner(), ctx.proto.name());
+            warn!("egress guard {}: rejected {target}: {reason}", def.name);
+        }
         Decision {
             rule: crate::guard::rule_name(&def.name), policy: policy.to_string(), outbound: "REJECT".into(),
             process: ctx.known_process().map(str::to_string), traffic: Default::default(), record: 0,

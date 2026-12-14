@@ -69,7 +69,7 @@ struct ActivityView: View {
         .task(id: pageActive) {
             guard live, pageActive else { return }
             await core.demandExitCheck()
-            await core.checkServices(.appeared, visible: core.windowVisible)
+            await core.checkServices(.appeared)
         }
     }
 }

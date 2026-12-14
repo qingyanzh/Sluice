@@ -45,6 +45,8 @@ final class DashboardRequest: Identifiable, Equatable {
     var notes: [ConnectionNote] = []
     /// Why it failed (K4), for a recent request from a core that classifies failures.
     var failure: ConnectionFailure?
+    /// The core classifies failures (K4): `failure` alone says whether it failed.
+    var classifiesFailures = false
     var open = false
 
     /// The sidebar's grouping keys, worked out once per row: filtering, grouping and the
@@ -77,7 +79,7 @@ final class DashboardRequest: Identifiable, Equatable {
         open = request.endMs == nil && !Outbound.isReject(request.outbound)
         rateUp = open ? request.rateUp ?? 0 : 0; rateDown = open ? request.rateDown ?? 0 : 0
         peakUp = request.peakUp; peakDown = request.peakDown; ruleMs = request.ruleMs; connectMs = request.connectMs; notes = request.notes
-        failure = request.failure
+        failure = request.failure; classifiesFailures = request.classifiesFailures
         keys()
     }
     init(_ request: ActiveConnection) {

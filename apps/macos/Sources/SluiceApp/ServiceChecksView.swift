@@ -18,14 +18,14 @@ struct ServicesSection: View {
         let verdict = core.networkVerdict
         if checks.unsupported != core.controlGeneration, node == nil || !listed.isEmpty {
             ServicesGroup(
-                services: listed, results: checks.results, checking: checks.checking,
+                services: listed, results: checks.results, checking: checks.checking, rejected: checks.rejected,
                 faded: core.state != .running || !verdict.networkWorks,
                 failedExit: verdict.conclusion == .exitFailed ? verdict.exitNode : nil,
                 recheck: node != nil ? nil : .init(
                     ready: core.state == .running && verdict.networkWorks && checks.checking.isEmpty,
                     next: checks.nextCheck(after: .distantPast),
                     waiting: core.state == .running ? verdict.waitingTitle ?? "" : "",
-                    action: { Task { await core.checkServices(.manual, visible: true) } }),
+                    action: { Task { await core.checkServices(.manual) } }),
                 addable: node != nil ? nil : ServiceCheckCatalog.presets.filter { p in !all.contains { $0.id == p.id } },
                 add: { core.serviceChecks.add($0) }, addURL: { addingURL = true },
                 stop: { core.serviceChecks.stop($0) })
@@ -51,6 +51,8 @@ struct ServicesGroup: View {
     let services: [CheckedService]
     let results: [String: ServiceCheckResult]
     var checking: Set<String> = []
+    /// Entries the core refused as a request, with its words.
+    var rejected: [String: String] = [:]
     /// Nothing new can be asked (the core stopped, the network not working): results read faded.
     var faded = false
     var failedExit: String?
@@ -70,7 +72,8 @@ struct ServicesGroup: View {
             ForEach(services) { service in
                 let result = results[service.id]
                 let reading = ServiceCheckReading(result: result, checking: checking.contains(service.id),
-                                                  exitUnreachable: failedExit != nil && result?.route?.outbound == failedExit)
+                                                  exitUnreachable: failedExit != nil && result?.route?.outbound == failedExit,
+                                                  rejected: rejected[service.id])
                 ServiceRow(name: service.name, reading: reading, faded: faded, privacy: privacy) { stop(service.id) }
             }
             if let addable {
@@ -112,9 +115,12 @@ struct ServiceRow: View {
     static let entries: [CommandEntry] = [.command(.stopCheckingService)]
 
     static func detail(_ reading: ServiceCheckReading) -> String? {
-        guard let result = reading.result, result.attempted, !reading.checking else { return nil }
+        // A real answer, or one about now (the guard refused it, the exit failed): with its route.
+        guard let result = reading.result, result.attempted || result.current, !reading.checking else { return nil }
         let via = result.route.map { route in
-            Outbound.isDirect(route.outbound) ? Outbound.title(route.outbound) : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel(route.outbound)))
+            // DIRECT and REJECT by their words (“直连”, “拒绝”), never the core's name.
+            Outbound.isDirect(route.outbound) || Outbound.isReject(route.outbound) ? Outbound.title(route.outbound)
+                : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel(route.outbound)))
         }
         let at = result.checkedDate.map { L("检测于") + " " + DisplayFormat.moment($0) }
         let parts = [via, at].compactMap { $0 }

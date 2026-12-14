@@ -4424,3 +4424,8 @@
 "检测网址" = "Check a URL";
 "网址" = "URL";
 "网址须为 HTTPS" = "URL must be HTTPS";
+"网址无效" = "Invalid URL";
+"出口守护已拦截" = "Blocked by egress guard";
+"联网检测" = "Network check";
+"代理与 DNS 服务器名称" = "Proxy and DNS server names";
+"Fake IP 的 DNS" = "Fake IP DNS";

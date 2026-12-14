@@ -122,7 +122,7 @@ struct ActivityExitFlowSection: View {
         inspection.update(input, failing: failing, animated: !reduceMotion)
         // K3 at each look: a service just added, or one whose route now leads elsewhere (no request
         // otherwise; `ServiceChecks.due`).
-        Task { await core.checkServices(.look, visible: pageActive && core.windowVisible) }
+        Task { await core.checkServices(.look) }
         // A selection the tracker no longer knows (quiet past the minute, or gone): back to this Mac.
         let model = inspection.model
         switch selection {
@@ -897,6 +897,18 @@ extension ExitFlowTracker.Input {
     /// What the tracker reads each second: the open connections, the core's per-app counters,
     /// the guard's status and the routing. The default exit is the configured route's, drawn
     /// even while the core is stopped (7.4).
+    /// When each node last had a connection attempt (opened, ended or failed), from the core's
+    /// recent connections; DIRECT and REJECT are no node.
+    static func attempts(_ connections: [Connection], now: Date) -> [String: Date] {
+        var out: [String: Date] = [:]
+        for c in connections where !Outbound.isDirect(c.outbound) && !Outbound.isReject(c.outbound) {
+            let at = Date(timeIntervalSince1970: Double(c.endMs ?? c.startMs) / 1000)
+            guard now.timeIntervalSince(at) < ExitFlowTracker.leaveAfter else { continue }
+            out[c.outbound] = max(out[c.outbound] ?? .distantPast, min(at, now))
+        }
+        return out
+    }
+
     @MainActor static func live(core: Core, guardStatus: GuardStatus?, mode: ExitFlowModel.Mode,
                                 pinned: Set<String>, hidden: Set<String>, now: Date = Date()) -> Self {
         let lookup = core.latencyLookup
@@ -931,6 +943,7 @@ extension ExitFlowTracker.Input {
                     exitProblem: exitFailure.map { e in (node: e.node, reason: e.code.map(NetworkVerdictPresentation.reasonText) ?? L("连接失败")) },
                     quality: core.stats?.quality ?? [:], networkJudged: verdict.networkWorks,
                     services: core.serviceChecks.problems(core.checkedServices),
+                    attempts: Self.attempts(core.connections, now: now),
                     mode: mode, pinned: pinned, hidden: hidden)
     }
 }

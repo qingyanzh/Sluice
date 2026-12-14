@@ -122,16 +122,33 @@ struct DNSPrivacyReading: Equatable {
     /// “规则 DOMAIN-SUFFIX,example.com”: the kind's word and the name, the name masked as any
     /// text the core wrote (it can be a mapped domain, an upstream's address or a node server).
     static func label(_ cause: DNSPrivacy.Cause, redact: (String) -> String) -> String {
+        // The core's own names for what sent a query (a purpose, an entry) read as words alone.
+        if let words = nameWords[cause.kind]?[cause.name] { return L(words) }
         let name = redact(cause.name)
         guard let word = kindWords[cause.kind] else { return name }
         return L(word) + " " + name
+    }
+
+    /// Names the core gives itself (`Cause::new("purpose" | "entry", "…")` with a fixed name), as
+    /// words; `DNSPrivacyTests` collects them from `src/` (VM round 21 read “用途 network_check”).
+    static let nameWords: [String: [String: String]] = [
+        "purpose": ["network_check": "联网检测", "proxy_endpoint": "代理与 DNS 服务器名称"],
+        "entry": ["fake_dns": "Fake IP 的 DNS"],
+    ]
+
+    /// A label inside an English list after its first item starts lower case (“…, upstream
+    /// 223.5.5.5:53”), unless its word is an acronym (“DNS rules”).
+    static func listed(_ label: String, first: Bool, english: Bool = Localization.isEnglish) -> String {
+        guard english, !first, let head = label.first, head.isUppercase,
+              label.dropFirst().first.map({ !$0.isUppercase }) ?? true else { return label }
+        return head.lowercased() + label.dropFirst()
     }
 
     /// The “原因” row: the first three, and how many more.
     func causeLine(redact: (String) -> String) -> String? {
         let all = causes(redact: redact)
         guard !all.isEmpty else { return nil }
-        let first = all.prefix(3).map(\.label).joined(separator: L("、"))
+        let first = all.prefix(3).enumerated().map { Self.listed($0.element.label, first: $0.offset == 0) }.joined(separator: L("、"))
         return all.count > 3 ? String(format: L("%@ 等 %lld 项"), first, all.count - 3) : first
     }
 
@@ -163,7 +180,11 @@ extension Core {
         guard state == .running else { return }
         let control = controlGeneration
         guard dnsPrivacyUnsupported != control else { return }
-        let read = dnsPrivacyOverride ?? { [weak self] in try await self?.api?.dnsPrivacy() }
+        // A missing API is no answer about the core (it throws); only a real 404 is “unsupported”.
+        let read = dnsPrivacyOverride ?? { [weak self] in
+            guard let api = self?.api else { throw CancellationError() }
+            return try await api.dnsPrivacy()
+        }
         let answer: DNSPrivacy?
         do { answer = try await read() } catch { return }
         guard !Task.isCancelled, controlGeneration == control, state == .running else { return }

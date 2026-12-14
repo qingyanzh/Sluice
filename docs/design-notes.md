@@ -941,7 +941,7 @@
 - **附着的内核**（CI 附着模式，或另一个实例启动的内核）：判断方式相同。限频和缓存在内核里，别的客户端问过的结果会带 `cached: true`，照写原来的检测时间和线路，不当作“刚刚检测”。另一个版本的内核可能不认识某个预设 id，这时它会把 `chatgpt` 当成主机名去连。识别办法：结果 `url` 的主机等于发出去的 id 时，这个服务在本次运行中按不支持处理，不出行。不能用 `region_features` 判断，因为 gemini、disney 本来就是 0。
 - **网络未就绪**：第 1–3 层失败或确认中时，应用不发检测。内核仍可能回 `skipped: network_not_ready`（两边判断的时刻不同），这时保留上次结果，不覆盖，不显示新的失败。`capacity`、`queue_timeout`、`cancelled` 同样不覆盖已有结果；没有已有结果时写“未检测”加原因。
 - **region_restricted、unavailable、timeout**：
-  - 只有内核回 `region_restricted` 时才写“地区受限”（命中了有来源的特征，悬停写特征名）。403、451 不推断为受限。
+  - 只有内核回 `region_restricted` 时才写“地区受限”（命中了有来源的特征；特征 id 不是给人读的词，悬停不写它，12-14 评审改）。403、451 不推断为受限。
   - `unavailable` 写“无法访问”，原因按 `failure_code` 和 `failure_stage`，与 K4 同一措辞；没有代码但有 `http_status` 时写“HTTP 403”这种形式。
   - `timeout` 也写“无法访问”，原因是“连接超时”（超时只作原因，见第 4 节）。
   - 这三种都着异常红；available 不着色。
@@ -1142,4 +1142,16 @@
 - **英文**：每个新键在 `Localizable.strings` 写一次。已有的键沿用原译文，因此原因的 kind 词“规则”“DNS 规则”“配置”“用途”读作 Rules、DNS Rules、Config、Used by，不是设计表里的 Rule、DNS rule、Setting；“节点拒绝连接”的英文改为 Node refused the connection（守护隐私检测的同一词也随之改）。
 
 验证到单元级：Swift 日常集、`cargo test --lib`、严格 clippy、快照（未接受）。虚拟机、专用机都还没做。
+
+**评审与虚拟机第 21 轮之后（12-14，457a90df 之上）**
+
+- **失败的判定只看内核**：`/v1/connections` 每条都带 `failure`、`failure_stage` 两个键，没有失败时是 `null`（内核改动，`k4_success_and_reject_report_null_failure_fields`）。应用按“键在不在”判断内核是否分类失败（`Connection.classifiesFailures`），不再从有没有非空值猜。分类的内核只看 `failure`，旧内核看 notes，这一条规则只在 `ConnectionOutcome`，状态条、请求检查器、面板的“仅显示失败”同读它。
+- **成功要已建立**：内核在决定线路时就列出连接，那时还没连上。成功只算有建立耗时或 `connected` 记录的连接，按它最后还活着的时间计（结束时间，仍开着就算现在），长连接和 HTTP/2 也能把主机标成已恢复；还在连接的尝试既不算成功也不算失败，UDP 流没连上不算成功。
+- **服务检测的请求**：网址不带 `name`（内核用主机名，我们的名字可能超过 128 字节，整批被拒）。`validURL` 按内核规则：预设的 id 或名称；不带协议时补 `https://`；不超过 2048 字节，不含空白与控制字符，HTTPS，去掉末尾点后主机非空，无用户名密码，端口不为 0。两边共用一份契约文件 `apps/macos/Tests/SluiceAppTests/Fixtures/service-checks-contract.json`（规则、上限、`CheckResult` 的序列化），Rust 的 `k3_contract_file_matches_the_core` 与 Swift 的 `ServiceChecksTests` 各自核对。内核回 400 时逐项重发，被拒的一项记下内核的原因，写“未检测 · 网址无效”，在清单变化前不再发。
+- **触发**：线路变化只在策略组当前通向一个具体节点时比较（负载均衡的 `*`、relay、未选择的组、查不到的策略都不比）；没有结果（新加、再次添加、上次会话留下的、网络未通时加的）在任何一次通过门槛的查看都算到期，不再等页面重新出现；同一服务一分钟内不自动重发。每一批发出前都重新读页面状态与清单，页面隐藏或网络失败后后续批次不发。只有真正的 404 才记为“不支持”，没有 API（内核未启动等）不算回答。窗口不可见时不请求出口检测。清单之外的结果、限频记录随清单修剪。
+- **虚拟机第 21 轮**：
+  - 服务检测是 Sluice 自己的探测：被守护拒绝时，不计入守护的拦截次数、最近拦截和活动页的被拦应用（内核在路线预览里不调用 `record_block`，`a_previewed_refusal_is_not_an_apps_refusal`）。内核回 `skipped: guard_refused` 和守护的原因（`evidence.guard_reason`），行写“未检测 · 出口守护拦截：…”（`ConnectionNote.guardText`），线路写“拒绝”而不是 REJECT。
+  - 经失败出口的检测由内核按它自己决定的线路（含守护的线路）跳过：`skipped: exit_failed`，行写“节点不可达，未检测”。应用事先算不出守护的线路，所以这一条在内核（`k3_guard_refusal_and_failed_exit_skip_the_check`）。这两种跳过是“现在的回答”，会替换旧结果，只在线路变化或页面出现时重问。
+  - 出口卡片：只有失败尝试的节点没有流量，原先不出卡片，K1 永远显示不出来。12-14 定：在分流窗口内有连接尝试（含失败）的节点也有卡片，速率 0，写 K1 行，按原规则 60 秒后移走（`ExitFlowTracker.Input.attempts`）。
+  - DNS 原因：内核自己起的名称（`purpose` 的 `network_check`、`proxy_endpoint`，`entry` 的 `fake_dns`）改写成词，Swift 表由测试从 `src/` 收集核对；英文列表第二项起首字母小写（缩写不变）。
 

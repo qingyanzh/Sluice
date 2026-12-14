@@ -171,9 +171,9 @@
         [
           "async",
           "refresh",
-          "Task { await core.checkServices(.look, visible: pageActive && core.windowVisible) }",
+          "Task { await core.checkServices(.look) }",
           1,
-          "4614c8b6ee2ff49bf7e2db1183bb81bb0c52e04d230657b566fc7bc4dc599ec5"
+          "0aee368d8b284758b3a25cfaddbb7301549d9bdd139ca4530280b6decddcc576"
         ]
       ]
     },
@@ -288,7 +288,7 @@
           "file",
           ".task(id: pageActive) {",
           1,
-          "7afd65d716ada4eaf51efd997adfd7b4d1cfc3b885d79e896d98f897223e2db9"
+          "62d63c45d898f3e1e172d711732ffd942381b32964531196341bc3fa44af7ea6"
         ]
       ]
     },
@@ -3509,9 +3509,9 @@
         [
           "async",
           "file",
-          "action: { Task { await core.checkServices(.manual, visible: true) } }),",
+          "action: { Task { await core.checkServices(.manual) } }),",
           1,
-          "df53bd2b377a9a66d0b8f913d49cb46864b9bb90ca57592ee93e4c691ab84bbe"
+          "63c54ef0b0b901fd54e1cbb6282af9f9d07bbb8fa3b6488cc114baa9b0da7929"
         ]
       ]
     },

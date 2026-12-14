@@ -513,6 +513,15 @@ pub fn state() -> State { with_machine(|m, _| m.state) }
 /// Starts with each change of the physical network and each wake.
 pub fn generation() -> u64 { with_machine(|m, _| m.generation) }
 
+/// The node the exit layer failed on, while it has: a service check through it says nothing new
+/// and is skipped (`services::Checker`).
+pub fn failed_exit() -> Option<String> {
+    with_machine(|m, now| {
+        let exit = &m.reports(now)[3];
+        if exit.state == LayerState::Failed { exit.node.clone() } else { None }
+    })
+}
+
 /// Whether background network work may run now: the network is settled and this is not a
 /// dark wake (Power Nap), when nobody is waiting for it.
 pub fn ready() -> bool { background_ready(with_machine(|m, now| m.settled(now)), dark) }
@@ -555,6 +564,14 @@ pub fn path_json() -> serde_json::Value {
 /// Asks for the path to be checked again (`Machine::recheck`); the monitor runs the probes.
 pub fn recheck() {
     with_shared(|shared, now| shared.machine.recheck(now));
+}
+
+/// What a request to check again has set on the shared machine: when the last full recheck
+/// ran, whether the web-login check was asked for again, and until when the exit check is
+/// wanted. Tests read it to tell the exit demand from a full recheck.
+#[cfg(test)]
+pub(crate) fn recheck_state() -> (Option<Instant>, bool, Option<Instant>) {
+    with_machine(|m, _| (m.last_recheck, m.captive_retest, m.demand_until))
 }
 
 /// Asks for the exit check alone (`Machine::demand_exit`).
