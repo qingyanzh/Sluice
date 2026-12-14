@@ -170,7 +170,7 @@ async fn k4_stalled_handshake_is_node_timeout() {
 }
 
 #[tokio::test]
-async fn k4_success_and_reject_omit_failure_fields() {
+async fn k4_success_and_reject_report_null_failure_fields() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let target = Target::new("127.0.0.1", listener.local_addr().unwrap().port());
     for policy in ["DIRECT", "REJECT"] {
@@ -184,8 +184,10 @@ async fn k4_success_and_reject_omit_failure_fields() {
                 .unwrap(),
         );
         let record = record_for(&process);
+        // Present and null: the keys say the core classifies failures; the value says none.
         assert!(
-            record.get("failure").is_none() && record.get("failure_stage").is_none(),
+            record.get("failure").is_some_and(serde_json::Value::is_null)
+                && record.get("failure_stage").is_some_and(serde_json::Value::is_null),
             "{record}"
         );
     }

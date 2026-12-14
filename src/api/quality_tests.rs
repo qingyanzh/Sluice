@@ -298,6 +298,7 @@ async fn exit_layer_reads_only_the_fallback_node() {
 #[tokio::test]
 async fn exit_check_answers_the_path_on_its_own_route() {
     let core = core("[Proxy]\nA=direct\n[Rule]\nFINAL,A\n");
+    let (rechecked, retest, _) = crate::netstate::recheck_state();
     let (mut client, server) = tokio::io::duplex(65536);
     let serving = tokio::spawn(handle_stream(server, core, Arc::new("token".into()), 6170));
     client
@@ -310,4 +311,10 @@ async fn exit_check_answers_the_path_on_its_own_route() {
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let body: serde_json::Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert!(body["layers"].is_array() && body["verdict"].is_object(), "{body}");
+    // Only the exit check is wanted: no full recheck ran, so neither the web-login check nor the
+    // internet probe was made due (`Machine::recheck` is what sets them).
+    let (after, retest_after, wanted) = crate::netstate::recheck_state();
+    assert_eq!(after, rechecked, "no full recheck");
+    assert_eq!(retest_after, retest, "the web-login check was not asked for again");
+    assert!(wanted.is_some_and(|until| until > std::time::Instant::now()), "the exit check is wanted");
 }

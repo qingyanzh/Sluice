@@ -2,7 +2,8 @@ import XCTest
 @testable import SluiceApp
 
 /// K3 on the activity page: the list, the triggers, the merging of answers and their words. The
-/// core is a fake that records requests; the clock and the preferences are injected.
+/// core is a fake that records requests; the clock, the page's state and the preferences are
+/// injected.
 @MainActor final class ServiceChecksTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     private let control = UUID()
@@ -27,7 +28,18 @@ import XCTest
                            networkGeneration: generation, skipped: skipped)
     }
 
-    // MARK: The catalog
+    /// One run with the page's state from `look` (read again before every batch) and `guards`.
+    private func run(_ checks: ServiceChecks, _ trigger: ServiceChecks.Trigger = .appeared, guards: [String] = ["chatgpt"],
+                     look: @escaping () -> ServiceChecks.Look, ask: ServiceChecks.Ask) async {
+        await checks.run(trigger, context: { (checks.services(guards: guards), look()) }, ask: ask)
+    }
+
+    private func contract() throws -> [String: Any] {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/service-checks-contract.json")
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    }
+
+    // MARK: The contract with the core
 
     /// The Swift preset list is `resources/service-checks.json`, id for id and name for name.
     func testTheCatalogMatchesTheCoresFile() throws {
@@ -38,6 +50,39 @@ import XCTest
         let presets = try XCTUnwrap(json?["presets"] as? [String: [String: Any]])
         XCTAssertEqual(Set(presets.keys), Set(ServiceCheckCatalog.presets.map(\.id)))
         for preset in ServiceCheckCatalog.presets { XCTAssertEqual(presets[preset.id]?["name"] as? String, preset.name, preset.id) }
+    }
+
+    /// Review #2: `validURL` accepts what `services::parse_request` accepts, case for case, on the
+    /// table the core's own test (`k3_contract_file_matches_the_core`) checks; and the limits.
+    func testValidURLMirrorsTheCoresRules() throws {
+        let file = try contract()
+        let limits = try XCTUnwrap(file["limits"] as? [String: Int])
+        XCTAssertEqual(limits["batch"], ServiceChecks.maxBatch)
+        XCTAssertEqual(limits["target_bytes"], ServiceChecks.maxTarget)
+        for case let item as [String: Any] in try XCTUnwrap(file["targets"] as? [Any]) {
+            let target = try XCTUnwrap(item["target"] as? String)
+            XCTAssertEqual(ServiceChecks.validURL(target) != nil, item["accepted"] as? Bool, target)
+        }
+        let long = { (n: Int) in "https://example.com/" + String(repeating: "a", count: n - "https://example.com/".count) }
+        XCTAssertNotNil(ServiceChecks.validURL(long(ServiceChecks.maxTarget)))
+        XCTAssertNil(ServiceChecks.validURL(long(ServiceChecks.maxTarget + 1)))
+        XCTAssertEqual(ServiceChecks.validURL(" example.com "), "https://example.com", "the address the core would build")
+        XCTAssertEqual(ServiceChecks.validURL("ChatGPT"), "chatgpt", "a preset's name is the preset")
+    }
+
+    /// The fixture is the core's own serialisation of a `CheckResult` (the Rust test above builds
+    /// it and compares); the app decodes it.
+    func testTheCoresAnswerDecodes() throws {
+        let file = try contract()
+        let data = try JSONSerialization.data(withJSONObject: ["results": [try XCTUnwrap(file["result"])]])
+        struct Answer: Decodable { let results: [ServiceCheckResult] }
+        let r = try XCTUnwrap(try JSONDecoder().decode(Answer.self, from: data).results.first)
+        XCTAssertEqual(r.status, .regionRestricted)
+        XCTAssertEqual(r.route?.outbound, "US 02")
+        XCTAssertTrue(r.cached)
+        XCTAssertEqual(r.checkedDate, t0)
+        XCTAssertEqual(r.failure, .init(code: .tls, stage: .target))
+        XCTAssertEqual(r.evidence.httpStatus, 403)
     }
 
     // MARK: The list
@@ -51,17 +96,36 @@ import XCTest
         let reopened = ServiceChecks(defaults: defaults)
         XCTAssertEqual(reopened.services(guards: ["chatgpt", "claude"]).map(\.id), ["chatgpt", "netflix", "https://example.com/status"])
         XCTAssertEqual(reopened.services(guards: []).last?.name, "example.com")
-        XCTAssertEqual(reopened.services(guards: []).last?.request, .init(name: "example.com", target: "https://example.com/status"))
-        XCTAssertEqual(reopened.services(guards: ["chatgpt"]).first?.request, .init(name: nil, target: "chatgpt"))
         reopened.add("claude")
         XCTAssertTrue(reopened.services(guards: ["claude"]).contains { $0.id == "claude" }, "added again")
     }
 
-    func testOnlyHTTPSAddressesAreAccepted() {
-        XCTAssertEqual(ServiceChecks.validURL(" https://example.com/x "), "https://example.com/x")
-        XCTAssertNil(ServiceChecks.validURL("http://example.com/"))
-        XCTAssertNil(ServiceChecks.validURL("https://user:pw@example.com/"))
-        XCTAssertNil(ServiceChecks.validURL("example.com"))
+    /// Review #2: an address goes without a name (the core names it by its host; a long name of
+    /// ours broke the whole batch).
+    func testAnAddressIsSentWithoutAName() {
+        let checks = ServiceChecks(defaults: defaults)
+        checks.add("https://" + String(repeating: "a", count: 200) + ".example/")
+        XCTAssertEqual(checks.services(guards: ["chatgpt"]).map(\.request.name), [nil, nil])
+    }
+
+    /// Review #2: one entry the core refuses (400) never stops the others: the batch is asked
+    /// again one by one, the bad entry is marked with the core's words and not sent again.
+    func testOneBadEntryIsMarkedAndTheRestAreChecked() async {
+        let checks = ServiceChecks(defaults: defaults)
+        checks.add("https://bad.example/")
+        var sent: [[String]] = []
+        await run(checks, guards: ["chatgpt"], look: { self.look() }) { requests in
+            sent.append(requests.map(\.target))
+            if requests.contains(where: { $0.target == "https://bad.example/" }) { throw APIError(message: "invalid target", status: 400) }
+            return requests.map { _ in self.result("ChatGPT", .available) }
+        }
+        XCTAssertEqual(sent, [["chatgpt", "https://bad.example/"], ["chatgpt"], ["https://bad.example/"]])
+        XCTAssertEqual(checks.results["chatgpt"]?.status, .available)
+        XCTAssertEqual(checks.rejected["https://bad.example/"], "invalid target")
+        let reading = ServiceCheckReading(result: nil, rejected: checks.rejected["https://bad.example/"])
+        XCTAssertEqual([reading.word, reading.reason], ["未检测", "网址无效"])
+        XCTAssertEqual(checks.due(checks.services(guards: ["chatgpt"]), look: look(t0.addingTimeInterval(3600)), trigger: .manual).map(\.id),
+                       ["chatgpt"], "the refused entry is not sent again")
     }
 
     // MARK: Triggers
@@ -69,17 +133,17 @@ import XCTest
     func testNothingIsAskedWhileHiddenStoppedOrTheNetworkIsNotWorking() {
         let checks = ServiceChecks(defaults: defaults)
         let services = checks.services(guards: ["chatgpt"])
-        XCTAssertEqual(checks.due(services, look: look(), trigger: .appeared).map(\.id), ["chatgpt"], "no result yet")
+        XCTAssertEqual(checks.due(services, look: look(), trigger: .look).map(\.id), ["chatgpt"], "no result yet: due at any look")
         XCTAssertEqual(checks.due(services, look: look(works: false), trigger: .appeared), [], "confirming or layers 1–3")
         XCTAssertEqual(checks.due(services, look: look(visible: false), trigger: .manual), [], "page hidden")
         XCTAssertEqual(checks.due(services, look: look(running: false), trigger: .manual), [], "core stopped")
-        XCTAssertEqual(checks.due(services, look: look(), trigger: .look), [], "no timer: a look alone asks nothing")
     }
 
     func testAppearingRechecksOldResultsOrAnotherNetworksAndALookRechecksAMovedRoute() async {
         let checks = ServiceChecks(defaults: defaults)
+        await run(checks, look: { self.look() }) { _ in [self.result("ChatGPT", .available)] }
         let services = checks.services(guards: ["chatgpt"])
-        await checks.check(services, control: control, now: t0) { _ in [self.result("ChatGPT", .available)] }
+        XCTAssertEqual(checks.due(services, look: look(t0.addingTimeInterval(120)), trigger: .look), [], "a fresh answer: no timer")
         XCTAssertEqual(checks.due(services, look: look(t0.addingTimeInterval(120)), trigger: .appeared), [], "fresh")
         XCTAssertEqual(checks.due(services, look: look(t0.addingTimeInterval(600)), trigger: .appeared).count, 1, "ten minutes old")
         XCTAssertEqual(checks.due(services, look: look(t0.addingTimeInterval(120), generation: 8), trigger: .appeared).count, 1, "another network")
@@ -91,17 +155,92 @@ import XCTest
                        "through the failed exit: not checked")
     }
 
-    func testANewServiceIsCheckedAtTheNextLook() {
+    /// Review #3: a load-balance group (“*”), a relay, a group that chose nothing and a policy the
+    /// lookup does not know have no one node to compare with: never a route-change trigger.
+    func testOnlyARealNodeIsComparedWithTheRoute() {
+        func group(_ name: String, _ type: String, _ selected: String, _ options: [String]) -> PolicyGroup {
+            PolicyGroup(group: name, type: type, selected: selected, options: options.map { GroupOption(name: $0, latencyMs: nil) })
+        }
+        let lookup = PolicyLatencyLookup(groups: [
+            group("AI", "select", "US 02", ["US 02", "JP 01"]), group("Balance", "load-balance", "*", ["US 02", "JP 01"]),
+            group("Chain", "relay", "", ["US 02", "JP 01"]), group("Empty", "select", "", []), group("Outer", "select", "Balance", ["Balance"]),
+        ], measurements: [:])
+        XCTAssertEqual(ServiceChecks.currentNode(of: "AI", in: lookup), "US 02")
+        for policy in ["Balance", "Chain", "Empty", "Outer", "Unknown", "US 02"] {
+            XCTAssertNil(ServiceChecks.currentNode(of: policy, in: lookup), policy)
+        }
+        // Through the due rule: a result routed by load-balance is not asked again at each look.
         let checks = ServiceChecks(defaults: defaults)
-        checks.noteListed(checks.services(guards: ["chatgpt"]))
+        let services = checks.services(guards: ["chatgpt"])
+        checks.merge(ServiceCheckResult(name: "ChatGPT", url: "https://chatgpt.com/", status: .available,
+                                        route: .init(rule: "FINAL", policy: "Balance", outbound: "JP 01"), checkedAt: Int64(t0.timeIntervalSince1970 * 1000),
+                                        networkGeneration: 7), for: services[0])
+        let real = ServiceChecks.Look(control: control, running: true, networkWorks: true, visible: true, now: t0.addingTimeInterval(300),
+                                      generation: 7, leaf: { ServiceChecks.currentNode(of: $0, in: lookup) }, failedExit: nil)
+        XCTAssertEqual(checks.due(services, look: real, trigger: .look), [])
+    }
+
+    /// Review #4: stopped then added again, or added while the network is confirming: checked at
+    /// the next look the gates pass, not only when the page appears again.
+    func testARestoredOrNewServiceIsCheckedAtTheNextLook() async {
+        let checks = ServiceChecks(defaults: defaults)
+        var sent: [[String]] = []
+        let ask: ServiceChecks.Ask = { requests in sent.append(requests.map(\.target)); return requests.map { _ in self.result("ChatGPT", .available) } }
+        await run(checks, look: { self.look() }, ask: ask)
+        checks.stop("chatgpt")
+        checks.add("chatgpt")
+        await run(checks, .look, look: { self.look(self.t0.addingTimeInterval(5)) }, ask: ask)
+        XCTAssertEqual(sent, [["chatgpt"], ["chatgpt"]], "re-added: checked at once, not held by the earlier minute")
         checks.add("claude")
-        XCTAssertEqual(checks.due(checks.services(guards: ["chatgpt"]), look: look(), trigger: .look).map(\.id), ["claude"])
+        await run(checks, .look, look: { self.look(self.t0.addingTimeInterval(10), works: false) }, ask: ask)
+        XCTAssertEqual(sent.count, 2, "confirming: nothing sent")
+        await run(checks, .look, look: { self.look(self.t0.addingTimeInterval(20)) }, ask: ask)
+        XCTAssertEqual(sent.last, ["claude"], "the network works again: the next look checks it")
+    }
+
+    /// VM round 21 #4: services added in an earlier session have no result after a relaunch; the
+    /// page appearing while the network is still confirming sends nothing, and the next look
+    /// once it works checks them.
+    func testServicesFromAnEarlierSessionAreCheckedAfterARelaunch() async {
+        ServiceChecks(defaults: defaults).add("claude")
+        let relaunched = ServiceChecks(defaults: defaults)
+        var sent: [[String]] = []
+        let ask: ServiceChecks.Ask = { requests in sent.append(requests.map(\.target)); return requests.map { _ in self.result("Claude", .available, url: "https://claude.ai/") } }
+        await run(relaunched, .appeared, guards: [], look: { self.look(works: false) }, ask: ask)
+        XCTAssertEqual(sent, [])
+        await run(relaunched, .look, guards: [], look: { self.look() }, ask: ask)
+        XCTAssertEqual(sent, [["claude"]])
+    }
+
+    /// VM round 21 #1 and #2: the core skips a check the guard refuses (with its reason) or whose
+    /// decided node is the failed exit. Both are answers about now: they replace an older result,
+    /// read the guard's words or “节点不可达，未检测”, show the route by its words, never count
+    /// as a service problem.
+    func testGuardRefusalsAndFailedExitsReadAsTheCoreSkippedThem() async {
+        let checks = ServiceChecks(defaults: defaults)
+        await run(checks, look: { self.look() }) { _ in [self.result("ChatGPT", .available)] }
+        let refused = ServiceCheckResult(name: "ChatGPT", url: "https://chatgpt.com/", status: .unavailable,
+                                         route: .init(rule: "GUARD,chatgpt", policy: "AI", outbound: "REJECT"),
+                                         evidence: .init(guardReason: "the exit of HK 01 is not checked yet"), networkGeneration: 7, skipped: "guard_refused")
+        checks.merge(refused, for: checks.services(guards: ["chatgpt"])[0])
+        let reading = ServiceCheckReading(result: checks.results["chatgpt"])
+        XCTAssertEqual([reading.word, reading.reason], ["未检测", "出口守护拦截：HK 01 的出口未检测"])
+        XCTAssertNil(reading.verdict)
+        XCTAssertEqual(ServiceRow.detail(reading), "拒绝", "REJECT by its word")
+        XCTAssertEqual(checks.problems(checks.services(guards: ["chatgpt"])), [:])
+        XCTAssertEqual(checks.due(checks.services(guards: ["chatgpt"]), look: look(t0.addingTimeInterval(300)), trigger: .look), [],
+                       "an answer about now: not asked again at every look")
+        XCTAssertEqual(checks.due(checks.services(guards: ["chatgpt"]), look: look(t0.addingTimeInterval(300)), trigger: .appeared).count, 1)
+        var dead = refused; dead.skipped = "exit_failed"; dead.route = .init(rule: "GUARD,chatgpt", policy: "AI", outbound: "HK 01")
+        checks.merge(dead, for: checks.services(guards: ["chatgpt"])[0])
+        XCTAssertEqual(ServiceCheckReading(result: checks.results["chatgpt"]).word, "节点不可达，未检测")
+        XCTAssertEqual(ServiceRow.detail(ServiceCheckReading(result: checks.results["chatgpt"])), "经 HK 01")
     }
 
     func testRecheckWaitsAMinuteAfterTheNewestResult() async {
         let checks = ServiceChecks(defaults: defaults)
         XCTAssertNil(checks.nextCheck(after: t0))
-        await checks.check(checks.services(guards: ["chatgpt"]), control: control, now: t0) { _ in [self.result("ChatGPT", .available, at: self.t0)] }
+        await run(checks, look: { self.look() }) { _ in [self.result("ChatGPT", .available, at: self.t0)] }
         XCTAssertEqual(checks.nextCheck(after: t0.addingTimeInterval(20)), t0.addingTimeInterval(60))
         XCTAssertNil(checks.nextCheck(after: t0.addingTimeInterval(60)))
     }
@@ -111,11 +250,10 @@ import XCTest
     /// A check that did not run never replaces a real answer; without one it is shown with its reason.
     func testSkippedAnswersKeepTheLastResult() async {
         let checks = ServiceChecks(defaults: defaults)
-        let services = checks.services(guards: ["chatgpt", "claude"])
-        await checks.check(services, control: control, now: t0) { _ in
+        await run(checks, guards: ["chatgpt", "claude"], look: { self.look() }) { _ in
             [self.result("ChatGPT", .regionRestricted), self.result("Claude", .unavailable, url: "https://claude.ai/", skipped: "capacity")]
         }
-        await checks.check(services, control: control, now: t0) { _ in
+        await run(checks, .manual, guards: ["chatgpt", "claude"], look: { self.look() }) { _ in
             [self.result("ChatGPT", .unavailable, skipped: "network_not_ready"), self.result("Claude", .unavailable, url: "https://claude.ai/", skipped: "queue_timeout")]
         }
         XCTAssertEqual(checks.results["chatgpt"]?.status, .regionRestricted)
@@ -124,22 +262,22 @@ import XCTest
     }
 
     /// A core that answers 404 is not asked again; one whose catalog lacks a preset (it took the
-    /// id for a host name) drops that service, not by `region_features`.
-    func testAnOldCoreFallsBackSilently() async {
+    /// id for a host name) drops that service, not by `region_features`. A missing API (the ask
+    /// throws) is no answer about the core: it does not mark it unsupported.
+    func testAnOldCoreFallsBackSilentlyButAMissingAPIIsNoAnswer() async {
         let checks = ServiceChecks(defaults: defaults)
+        await run(checks, look: { self.look() }) { _ in throw CancellationError() }
+        XCTAssertNil(checks.unsupported, "no API: nothing learnt about the core")
         var asked = 0
-        await checks.check(checks.services(guards: ["chatgpt"]), control: control, now: t0) { _ in asked += 1; return nil }
+        await run(checks, .manual, look: { self.look() }) { _ in asked += 1; return nil }
         XCTAssertEqual(checks.unsupported, control)
-        XCTAssertEqual(checks.due(checks.services(guards: ["chatgpt"]), look: look(), trigger: .manual), [])
-        await checks.check(checks.services(guards: ["chatgpt"]), control: control, now: t0) { _ in asked += 1; return nil }
+        await run(checks, .manual, look: { self.look() }) { _ in asked += 1; return nil }
         XCTAssertEqual(asked, 1)
         checks.coreChanged(control: UUID())
         XCTAssertNil(checks.unsupported, "another core is asked again")
 
         let other = ServiceChecks(defaults: defaults)
-        await other.check(other.services(guards: ["gemini"]), control: control, now: t0) { _ in
-            [self.result("gemini", .unavailable, url: "https://gemini/")]
-        }
+        await run(other, guards: ["gemini"], look: { self.look() }) { _ in [self.result("gemini", .unavailable, url: "https://gemini/")] }
         XCTAssertEqual(other.services(guards: ["gemini"]), [], "an id the core did not know is no row")
     }
 
@@ -147,18 +285,48 @@ import XCTest
     func testOneBatchAtATime() async {
         let checks = ServiceChecks(defaults: defaults)
         var batches: [[String]] = []
-        checks.add("claude")
-        let claude = checks.services(guards: []).filter { $0.id == "claude" }
-        await checks.check(checks.services(guards: ["chatgpt"]).filter { $0.id == "chatgpt" }, control: control, now: t0) { requests in
+        await run(checks, look: { self.look() }) { requests in
             batches.append(requests.map(\.target))
             if batches.count == 1 {
+                checks.add("claude")
                 // A trigger while this batch is out: it joins the next one, nothing is sent now.
-                await checks.check(claude, control: self.control, now: self.t0) { _ in XCTFail("sent at once"); return [] }
+                await self.run(checks, .look, look: { self.look() }) { _ in XCTFail("sent at once"); return [] }
             }
             return requests.map { _ in self.result("ChatGPT", .available) }
         }
         XCTAssertEqual(batches, [["chatgpt"], ["claude"]])
         XCTAssertTrue(checks.checking.isEmpty)
+    }
+
+    /// Review #8: the page hides (or the network fails) while a batch is out: what came due
+    /// meanwhile is not sent; the gates are read again before every batch.
+    func testTheGatesAreReadAgainBeforeEachBatch() async {
+        let checks = ServiceChecks(defaults: defaults)
+        var visible = true
+        var batches: [[String]] = []
+        await run(checks, look: { self.look(visible: visible) }) { requests in
+            batches.append(requests.map(\.target))
+            if batches.count == 1 {
+                checks.add("claude")
+                await self.run(checks, .look, look: { self.look() }) { _ in XCTFail("sent at once"); return [] }
+                visible = false
+            }
+            return requests.map { _ in self.result("ChatGPT", .available) }
+        }
+        XCTAssertEqual(batches, [["chatgpt"]], "hidden before the next batch: not sent")
+        XCTAssertNil(checks.results["claude"])
+    }
+
+    /// Review #12: what belongs to services no longer listed is forgotten.
+    func testStateIsPrunedToTheList() async {
+        let checks = ServiceChecks(defaults: defaults)
+        await run(checks, guards: ["chatgpt", "claude"], look: { self.look() }) { requests in
+            requests.map { self.result($0.target, .available, url: "https://\($0.target).example/") }
+        }
+        XCTAssertEqual(Set(checks.results.keys), ["chatgpt", "claude"])
+        await run(checks, .look, guards: ["chatgpt"], look: { self.look() }) { _ in [] }
+        XCTAssertEqual(Set(checks.results.keys), ["chatgpt"], "claude's guard is gone")
+        XCTAssertEqual(Set(checks.lastAsked.keys), ["chatgpt"])
     }
 
     // MARK: Words
@@ -170,7 +338,7 @@ import XCTest
         XCTAssertEqual(R(result: result("ChatGPT", .available)).help(redact: { $0 }), "该网址有响应，不代表可以登录或播放")
         let restricted = R(result: result("ChatGPT", .regionRestricted, evidence: .init(httpStatus: 403, feature: "chatgpt.unsupported_country")))
         XCTAssertEqual(restricted.word, "地区受限"); XCTAssertEqual(restricted.verdict, .problem)
-        XCTAssertEqual(restricted.help(redact: { $0 }), "chatgpt.unsupported_country")
+        XCTAssertEqual(restricted.help(redact: { $0 }), "", "review #10: the core's feature id is no words for people")
         let tls = R(result: result("Claude", .unavailable, evidence: .init(failureCode: "connection.tls", failureStage: "target")))
         XCTAssertEqual(tls.word, "无法访问"); XCTAssertEqual(tls.reason, "TLS 握手失败")
         XCTAssertEqual(R(result: result("Claude", .unavailable, evidence: .init(httpStatus: 403))).reason, "HTTP 403", "403 is not region restricted")
@@ -185,30 +353,12 @@ import XCTest
 
     func testTheCardCountsTwoOrMore() async {
         let checks = ServiceChecks(defaults: defaults)
-        let services = checks.services(guards: ["chatgpt", "claude"])
-        await checks.check(services, control: control, now: t0) { _ in
+        await run(checks, guards: ["chatgpt", "claude"], look: { self.look() }) { _ in
             [self.result("ChatGPT", .regionRestricted), self.result("Claude", .timeout, url: "https://claude.ai/")]
         }
-        let problems = checks.problems(services)["US 02"] ?? []
+        let problems = checks.problems(checks.services(guards: ["chatgpt", "claude"]))["US 02"] ?? []
         XCTAssertEqual(ServiceCheckReading.exception(problems)?.text, "2 个服务异常")
         XCTAssertEqual(ServiceCheckReading.exception(problems)?.help, "ChatGPT 地区受限\nClaude 无法访问")
         XCTAssertEqual(ServiceCheckReading.exception(Array(problems.prefix(1)))?.text, "ChatGPT 地区受限")
-    }
-
-    func testTheCoresAnswerDecodes() throws {
-        let json = """
-        {"results":[{"name":"ChatGPT","target":"chatgpt.com:443","url":"https://chatgpt.com/","status":"region_restricted",
-          "route":{"rule":"GUARD,chatgpt","policy":"AI","outbound":"US 02","path":["AI","US 02"]},
-          "evidence":{"http_status":403,"redirect_target":null,"feature":"chatgpt.unsupported_country","feature_sources":[],
-                      "failure_code":null,"failure_stage":null,"phase":null,"body_truncated":false},
-          "checked_at":1800000000000,"network_generation":3,"cached":true,"retry_after_ms":60000,"skipped":null,
-          "feature_version":1,"region_features":1}]}
-        """
-        struct Answer: Decodable { let results: [ServiceCheckResult] }
-        let r = try XCTUnwrap(try JSONDecoder().decode(Answer.self, from: Data(json.utf8)).results.first)
-        XCTAssertEqual(r.status, .regionRestricted)
-        XCTAssertEqual(r.route?.outbound, "US 02")
-        XCTAssertTrue(r.cached)
-        XCTAssertEqual(r.checkedDate, t0)
     }
 }

@@ -147,11 +147,16 @@ extension Core {
     /// appearance and not again within two minutes (the core's own demand window); never for a
     /// core without the endpoint, until another core runs.
     func demandExitCheck(now: Date = Date()) async {
-        guard state == .running, exitCheckOverride != nil || api != nil else { return }
+        // Only for a page someone can see: never from a hidden or minimised window.
+        guard state == .running, windowVisible, exitCheckOverride != nil || api != nil else { return }
         guard networkVerdict.wantsExitCheck, exitCheckDemand.allows(control: controlGeneration, now: now) else { return }
         let control = controlGeneration
         exitCheckDemand.asked(control: control, now: now)
-        let check = exitCheckOverride ?? { [weak self] in try await self?.api?.checkExit() }
+        // A missing API is no answer about the core (it throws); only a real 404 is “unsupported”.
+        let check = exitCheckOverride ?? { [weak self] in
+            guard let api = self?.api else { throw CancellationError() }
+            return try await api.checkExit()
+        }
         let answer: CoreNetworkPath??
         do { answer = try await check() } catch { return }
         guard !Task.isCancelled, controlGeneration == control else { return }

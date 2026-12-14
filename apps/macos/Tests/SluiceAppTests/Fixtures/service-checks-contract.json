@@ -1,0 +1,48 @@
+{
+  "comment": "One contract for POST /v1/services/check, checked from both sides: src/services/tests.rs (k3_contract_file_matches_the_core) and ServiceChecksTests. limits and targets are what parse_request accepts; result is CheckResult as the core serialises it.",
+  "limits": { "batch": 32, "target_bytes": 2048, "name_bytes": 128 },
+  "targets": [
+    { "target": "https://example.com/status", "accepted": true },
+    { "target": "example.com", "accepted": true },
+    { "target": "EXAMPLE.com:443/path?a=1", "accepted": true },
+    { "target": "https://example.com:8443/", "accepted": true },
+    { "target": "https://[2001:db8::1]/", "accepted": true },
+    { "target": "chatgpt", "accepted": true },
+    { "target": "ChatGPT", "accepted": true },
+    { "target": "http://example.com", "accepted": false },
+    { "target": "ftp://example.com", "accepted": false },
+    { "target": "https://u:p@example.com", "accepted": false },
+    { "target": "https://u@example.com", "accepted": false },
+    { "target": "https://example.com:0", "accepted": false },
+    { "target": "https://", "accepted": false },
+    { "target": "https://.../", "accepted": false },
+    { "target": "https://exa mple.com", "accepted": false },
+    { "target": "https://a.com/\r\nInjected:x", "accepted": false },
+    { "target": "", "accepted": false }
+  ],
+  "result": {
+    "name": "ChatGPT",
+    "target": "chatgpt.com:443",
+    "url": "https://chatgpt.com/",
+    "status": "region_restricted",
+    "route": { "rule": "GUARD,chatgpt", "policy": "AI", "outbound": "US 02", "path": ["AI", "US 02"] },
+    "evidence": {
+      "http_status": 403,
+      "redirect_target": null,
+      "feature": "chatgpt.unsupported_country",
+      "feature_sources": ["https://github.com/1-stream/RegionRestrictionCheck/blob/main/check.sh"],
+      "failure_code": "connection.tls",
+      "failure_stage": "target",
+      "phase": "connect",
+      "body_truncated": false,
+      "guard_reason": null
+    },
+    "checked_at": 1800000000000,
+    "network_generation": 3,
+    "cached": true,
+    "retry_after_ms": 60000,
+    "skipped": null,
+    "feature_version": 1,
+    "region_features": 1
+  }
+}

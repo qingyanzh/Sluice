@@ -614,3 +614,74 @@ async fn exit_check_goes_through_the_node_and_reads_only_node_failures() {
     node.fail(&Failure::new(Code::Timeout, Stage::Node).error("silent"), Stage::Node, Code::Failed);
     assert_eq!(exit_outcome(&node), ExitOutcome::Failing(Code::Timeout));
 }
+
+/// The app's side of this endpoint is tested against the same file
+/// (`apps/macos/Tests/SluiceAppTests/Fixtures/service-checks-contract.json`, `ServiceChecksTests`):
+/// what `parse_request` accepts, its limits, and how a `CheckResult` is serialised. A change here
+/// that the file does not follow fails this test, so the app's checks cannot drift from the core.
+#[test]
+fn k3_contract_file_matches_the_core() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("apps/macos/Tests/SluiceAppTests/Fixtures/service-checks-contract.json");
+    let contract: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let limits = &contract["limits"];
+    assert_eq!(limits["batch"], MAX_BATCH);
+    let target_bytes = limits["target_bytes"].as_u64().unwrap() as usize;
+    let name_bytes = limits["name_bytes"].as_u64().unwrap() as usize;
+    let accepts = |body: serde_json::Value| parse_request(&body.to_string()).is_ok();
+    for case in contract["targets"].as_array().unwrap() {
+        let target = case["target"].as_str().unwrap();
+        assert_eq!(accepts(serde_json::json!({ "target": target })), case["accepted"].as_bool().unwrap(), "{target:?}");
+    }
+    let long = |n: usize| format!("https://example.com/{}", "a".repeat(n - "https://example.com/".len()));
+    assert!(accepts(serde_json::json!({ "target": long(target_bytes) })));
+    assert!(!accepts(serde_json::json!({ "target": long(target_bytes + 1) })));
+    assert!(accepts(serde_json::json!({ "name": "n".repeat(name_bytes), "target": "example.com" })));
+    assert!(!accepts(serde_json::json!({ "name": "n".repeat(name_bytes + 1), "target": "example.com" })));
+    let batch = |n: usize| serde_json::json!({ "services": vec![serde_json::json!({ "target": "example.com" }); n] });
+    assert!(accepts(batch(MAX_BATCH)) && !accepts(batch(MAX_BATCH + 1)));
+
+    let expected = &contract["result"];
+    let mut result = CheckResult::empty(&input("ChatGPT"));
+    result.status = Status::RegionRestricted;
+    result.route = Some(Route { rule: "GUARD,chatgpt".into(), policy: "AI".into(), outbound: "US 02".into(), path: vec!["AI".into(), "US 02".into()] });
+    result.evidence = Evidence {
+        http_status: Some(403),
+        redirect_target: None,
+        feature: Some("chatgpt.unsupported_country".into()),
+        feature_sources: vec!["https://github.com/1-stream/RegionRestrictionCheck/blob/main/check.sh".into()],
+        failure_code: Some(Code::Tls),
+        failure_stage: Some(Stage::Target),
+        phase: Some("connect"),
+        body_truncated: false,
+        guard_reason: None,
+    };
+    result.checked_at = Some(1_800_000_000_000);
+    result.network_generation = 3;
+    result.cached = true;
+    result.retry_after_ms = 60_000;
+    result.feature_version = 1;
+    assert_eq!(&serde_json::to_value(&result).unwrap(), expected);
+}
+
+/// VM round 21: a check the egress guard refuses is skipped with the guard's reason, never sent
+/// to REJECT (it read “无法访问 · 节点拒绝转发 · 经 REJECT”); a check whose decided node is the
+/// failed exit is skipped too, by the route the core decided (the guard's included).
+#[tokio::test]
+async fn k3_guard_refusal_and_failed_exit_skip_the_check() {
+    let mut router = router("[Proxy]\nBad = trojan, 203.0.113.3, 443, password=x\n[Proxy Group]\nAI = select, Bad\n\
+        [Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=198.51.100.0/28\n[Rule]\nDOMAIN-SUFFIX,chatgpt.com,AI\nFINAL,DIRECT\n");
+    router.set_guard_probe(std::sync::Arc::new(|_, _| Box::pin(async { Ok("203.0.113.200".parse().unwrap()) })));
+    let result = Checker::default().probe(&router, &input("ChatGPT")).await;
+    let json = serde_json::to_value(&result).unwrap();
+    assert_eq!(json["skipped"], "guard_refused", "{json}");
+    assert!(json["checked_at"].is_null());
+    assert!(json["evidence"]["guard_reason"].as_str().is_some_and(|r| r.contains("Bad")), "{json}");
+    assert!(json["evidence"]["failure_code"].is_null(), "no failure is made up: {json}");
+
+    let decision = crate::router::preview_route(router.decide_with(&Target::new("example.com", 443), &crate::rule::ConnInfo::default())).await.unwrap();
+    assert_eq!(decision.outbound, "DIRECT");
+    assert_eq!(skip_reason(Some(&decision), "DIRECT", Some("Bad")), None, "another node than the failed one");
+    assert_eq!(skip_reason(Some(&decision), "Bad", Some("Bad")), Some(("exit_failed", None)));
+    assert_eq!(skip_reason(Some(&decision), "Bad", None), None, "exit checks pass no failed exit");
+}

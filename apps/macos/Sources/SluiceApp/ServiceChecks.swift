@@ -36,13 +36,17 @@ struct ServiceCheckResult: Decodable, Equatable {
         var feature: String?
         var failureCode: String?
         var failureStage: String?
+        /// Why the egress guard refused the check (`skipped: guard_refused`), in the guard's words.
+        var guardReason: String?
         enum CodingKeys: String, CodingKey {
             case feature
             case httpStatus = "http_status", redirectTarget = "redirect_target", failureCode = "failure_code", failureStage = "failure_stage"
+            case guardReason = "guard_reason"
         }
-        init(httpStatus: Int? = nil, redirectTarget: String? = nil, feature: String? = nil, failureCode: String? = nil, failureStage: String? = nil) {
+        init(httpStatus: Int? = nil, redirectTarget: String? = nil, feature: String? = nil, failureCode: String? = nil, failureStage: String? = nil,
+             guardReason: String? = nil) {
             self.httpStatus = httpStatus; self.redirectTarget = redirectTarget; self.feature = feature
-            self.failureCode = failureCode; self.failureStage = failureStage
+            self.failureCode = failureCode; self.failureStage = failureStage; self.guardReason = guardReason
         }
     }
     enum Status: Equatable {
@@ -68,8 +72,13 @@ struct ServiceCheckResult: Decodable, Equatable {
     var networkGeneration: UInt64
     /// Another request (this app's or another client's) made it within the minute.
     var cached: Bool
-    /// Why no attempt was made: `network_not_ready`, `capacity`, `queue_timeout`, `cancelled`.
+    /// Why no attempt was made: `network_not_ready`, `capacity`, `queue_timeout`, `cancelled`;
+    /// `guard_refused` (the egress guard refused the route) and `exit_failed` (the decided node is
+    /// the failed exit) are answers about now, with the route the core decided.
     var skipped: String?
+    /// A skip that says how things stand now (it replaces an older result), not a check that
+    /// merely did not run.
+    var current: Bool { skipped == "guard_refused" || skipped == "exit_failed" }
 
     var checkedDate: Date? { checkedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
     var failure: ConnectionFailure? { ConnectionFailure(code: evidence.failureCode, stage: evidence.failureStage) }
@@ -113,7 +122,9 @@ struct CheckedService: Equatable, Identifiable {
     var name: String
     /// A guarded service's: listed by default (the guard's name is the preset's id).
     var guarded = false
-    var request: ServiceCheckRequest { ServiceCheckCatalog.preset(id) != nil ? .init(name: nil, target: id) : .init(name: name, target: id) }
+    /// A preset by its id; an address by itself, without a name: the core names it by its host,
+    /// and a name of ours could break its limits (128 bytes) and with them the whole batch.
+    var request: ServiceCheckRequest { .init(name: nil, target: id) }
 }
 
 /// A service's problem as the exit card counts it (7.4 ③).
@@ -129,14 +140,22 @@ struct ServiceProblem: Equatable {
     static let stoppedKey = "activity.services.stopped"
     /// A result older than this is checked again when the page appears.
     static let staleAfter: TimeInterval = 600
-    /// The core answers one target once a minute: “重新检测服务” waits for it after the newest result.
+    /// The core answers one target once a minute: “重新检测服务” waits for it after the newest
+    /// result, and an automatic trigger waits as long after the service was last sent.
     static let spacing: TimeInterval = 60
+    /// The core's limits on one request (`services::parse_request`); `ServiceChecksTests` checks
+    /// them and `validURL` against the core's own test of the same contract file.
+    static let maxBatch = 32
+    static let maxTarget = 2048
 
     @ObservationIgnored let defaults: UserDefaults
     private(set) var added: [String]
     private(set) var stopped: Set<String>
     /// The last answer for each service id; kept across a stop of the core (shown faded).
     private(set) var results: [String: ServiceCheckResult] = [:]
+    /// Services the core refused as a request (400), with its words: not sent again until the
+    /// list changes. One bad entry never stops the others (they are asked one by one then).
+    private(set) var rejected: [String: String] = [:]
     /// Services in the batch that is out now.
     private(set) var checking: Set<String> = []
     /// The core (`Core.controlGeneration`) that answered 404: no group, no request, until another runs.
@@ -144,12 +163,11 @@ struct ServiceProblem: Equatable {
     /// Preset ids the running core does not know (an older catalog took the id for a host name).
     private(set) var unknownPresets: Set<String> = []
     @ObservationIgnored private var unknownFor: UUID?
-    @ObservationIgnored private var pending: [CheckedService] = []
-    /// The services listed at the last look, to tell a new one.
-    @ObservationIgnored private var lastListed: Set<String>?
+    /// Services due while a batch was out: the next batch, if still listed and the gates pass.
+    @ObservationIgnored private var pending: Set<String> = []
     /// When each service was last sent: an automatic trigger waits the core's minute after it (a
     /// cached answer keeps its old route, and would otherwise be asked for again every second).
-    @ObservationIgnored private var lastAsked: [String: Date] = [:]
+    @ObservationIgnored private(set) var lastAsked: [String: Date] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -176,14 +194,30 @@ struct ServiceProblem: Equatable {
     func add(_ id: String) {
         stopped.remove(id)
         if !added.contains(id) { added.append(id) }
+        forget(id)
         save()
     }
 
     func stop(_ id: String) {
         added.removeAll { $0 == id }
         if ServiceCheckCatalog.preset(id) != nil { stopped.insert(id) } else { stopped.remove(id) }
-        results[id] = nil
+        forget(id)
         save()
+    }
+
+    /// A service leaves or comes back: nothing of its earlier run stands (a re-added one is due
+    /// at the next look).
+    private func forget(_ id: String) {
+        results[id] = nil; rejected[id] = nil; lastAsked[id] = nil; pending.remove(id)
+    }
+
+    /// Keeps only what belongs to the services listed now.
+    func prune(to services: [CheckedService]) {
+        let ids = Set(services.map(\.id))
+        if results.keys.contains(where: { !ids.contains($0) }) { results = results.filter { ids.contains($0.key) } }
+        if rejected.keys.contains(where: { !ids.contains($0) }) { rejected = rejected.filter { ids.contains($0.key) } }
+        lastAsked = lastAsked.filter { ids.contains($0.key) }
+        pending.formIntersection(ids)
     }
 
     private func save() {
@@ -191,14 +225,34 @@ struct ServiceProblem: Equatable {
         defaults.set(stopped.sorted(), forKey: Self.stoppedKey)
     }
 
-    /// The address as typed, when it is one the core accepts: HTTPS with a host and no credentials.
+    /// The text as the core would take it (`services::parse_request`), else nil: a preset's id or
+    /// name; otherwise an address (`https://` added when it has no scheme) of at most 2048 bytes
+    /// with no space or control character, HTTPS, a host that is not empty once its trailing
+    /// dots go, no user or password, and no port 0. Returns the preset's id or the address to
+    /// store. `ServiceChecksTests` runs it over the same table the core's test does.
     static func validURL(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), url.scheme?.lowercased() == "https", let host = url.host(), !host.isEmpty,
-              url.user == nil, url.password == nil, trimmed.count <= 2048 else { return nil }
-        return trimmed
+        guard !trimmed.isEmpty, trimmed.utf8.count <= maxTarget,
+              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) })
+        else { return nil }
+        if let preset = ServiceCheckCatalog.presets.first(where: {
+            $0.id.caseInsensitiveCompare(trimmed) == .orderedSame || $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) { return preset.id }
+        let address = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let url = URLComponents(string: address), url.scheme?.lowercased() == "https",
+              let host = url.host, !host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).isEmpty,
+              url.user == nil, url.password == nil, url.port != 0 else { return nil }
+        return address
     }
     static func host(of address: String) -> String? { URL(string: address)?.host() }
+
+    /// The node a policy leads to now, when it is one node: nil for a load-balance group (“*”),
+    /// a relay or a group that chose nothing (its own name or “”), or a policy the lookup does
+    /// not know yet. Only then can a result's route be compared with it.
+    static func currentNode(of policy: String, in lookup: PolicyLatencyLookup) -> String? {
+        guard lookup.groups[policy] != nil, let leaf = lookup.leaf(policy), !leaf.isEmpty, leaf != "*", lookup.groups[leaf] == nil else { return nil }
+        return leaf
+    }
 
     // MARK: When to ask
 
@@ -212,7 +266,7 @@ struct ServiceProblem: Equatable {
         var now: Date
         /// The core's network generation (`Core.coreNetworkEpoch`).
         var generation: UInt64?
-        /// The node a policy leads to now (`PolicyLatencyLookup.leaf`).
+        /// The node a policy leads to now, only when it is one node (`currentNode`).
         var leaf: (String) -> String?
         /// The node the exit layer failed on: its services are not checked (“节点不可达，未检测”).
         var failedExit: String?
@@ -221,22 +275,28 @@ struct ServiceProblem: Equatable {
     enum Trigger { case appeared, look, manual }
 
     /// The services to check now (design-notes K3 triggers). Never while the page is hidden, the
-    /// core stopped, the network not working, or for a core without the endpoint. On appearing:
-    /// no result, older than ten minutes, or of another network generation. At any look: a
-    /// service just added, or one whose result went through a node its policy no longer leads to.
-    /// Manual: all of them.
+    /// core stopped, the network not working, for a core without the endpoint, for an entry the
+    /// core refused, or through the failed exit. Manual: all the rest. Otherwise not within the
+    /// core's minute after it was last sent, and then: no answer yet (a service just added,
+    /// re-added, from an earlier session, or added while the network was down, at the next look);
+    /// a result whose route
+    /// went through a node its group no longer leads to; and on appearing a result older than ten
+    /// minutes or of another network generation.
     func due(_ services: [CheckedService], look: Look, trigger: Trigger) -> [CheckedService] {
         guard look.running, look.networkWorks, look.visible, unsupported != look.control else { return [] }
-        let new = lastListed.map { Set(services.map(\.id)).subtracting($0) } ?? []
         return services.filter { service in
-            guard !checking.contains(service.id) else { return false }
+            guard !checking.contains(service.id), rejected[service.id] == nil else { return false }
             let result = results[service.id]
             if let failed = look.failedExit, result?.route?.outbound == failed { return false }
-            if trigger == .manual || new.contains(service.id) { return true }
+            if trigger == .manual { return true }
             if let asked = lastAsked[service.id], look.now.timeIntervalSince(asked) < Self.spacing, look.now >= asked { return false }
-            if let result, let route = result.route, let leaf = look.leaf(route.policy), leaf != route.outbound { return true }
+            // A skip about now (the guard refused it, the exit failed) is an answer too: asked again
+            // when the route moves or the page appears, not at every look.
+            guard let result, result.attempted || result.current else { return true }
+            // REJECT (a guard's refusal) went through no node to compare.
+            if let route = result.route, !Outbound.isReject(route.outbound), let leaf = look.leaf(route.policy), leaf != route.outbound { return true }
             guard trigger == .appeared else { return false }
-            guard let result, let at = result.checkedDate, result.attempted else { return true }
+            guard let at = result.checkedDate else { return true }
             if look.now.timeIntervalSince(at) >= Self.staleAfter { return true }
             if let generation = look.generation, result.networkGeneration != generation { return true }
             return false
@@ -253,42 +313,54 @@ struct ServiceProblem: Equatable {
 
     // MARK: Asking
 
-    /// Checks `services` in one batch; while one is out, they join the next.
-    func check(_ services: [CheckedService], control: UUID, now: Date = Date(),
-               ask: ([ServiceCheckRequest]) async throws -> [ServiceCheckResult]?) async {
-        guard !services.isEmpty, unsupported != control else { return }
-        for service in services { lastAsked[service.id] = now }
-        if unknownFor != control { unknownFor = control; unknownPresets = [] }
-        guard checking.isEmpty else {
-            pending += services.filter { s in !pending.contains { $0.id == s.id } }
-            return
-        }
-        var batch = Array(services.prefix(32))
+    /// What one look sees: the services listed now and the page's state, read again before every
+    /// batch (the page may hide, the core stop, the network fail while one is out).
+    typealias Context = () -> (services: [CheckedService], look: Look)
+    /// One request to the core. Returns nil only for a core without the endpoint (404); throws
+    /// for anything else, a missing API included (that is no answer about the core).
+    typealias Ask = ([ServiceCheckRequest]) async throws -> [ServiceCheckResult]?
+
+    /// Checks what is due. While a batch is out, what comes due joins the next one; before each
+    /// batch the list and the gates are read again.
+    func run(_ trigger: Trigger, context: Context, ask: Ask) async {
+        var (services, look) = context()
+        prune(to: services)
+        if unknownFor != look.control { unknownFor = look.control; unknownPresets = [] }
+        var batch = due(services, look: look, trigger: trigger)
+        guard !batch.isEmpty else { return }
+        guard checking.isEmpty else { pending.formUnion(batch.map(\.id)); return }
         while !batch.isEmpty {
+            batch = Array(batch.prefix(Self.maxBatch))
+            for service in batch { lastAsked[service.id] = look.now }
             checking = Set(batch.map(\.id))
-            // nil: the request failed (results stay); .some(nil): the core has no such endpoint.
-            var answer: [ServiceCheckResult]?? = .none
-            do { answer = .some(try await ask(batch.map(\.request))) } catch { answer = .none }
+            let supported = await send(batch, control: look.control, ask: ask)
             checking = []
-            switch answer {
-            case .some(nil):
-                unsupported = control
-                pending = []
-                return
-            case .some(let results?):
-                for (service, result) in zip(batch, results) { merge(result, for: service) }
-            case .none:
-                break
-            }
-            let next = pending.filter { s in !batch.contains { $0.id == s.id } }
+            guard supported else { pending = []; return }
+            (services, look) = context()
+            prune(to: services)
+            let waiting = pending
             pending = []
-            batch = Array(next.prefix(32))
+            // The follow-ups pass the same gates as a manual check, read now.
+            batch = due(services.filter { waiting.contains($0.id) }, look: look, trigger: .manual)
         }
     }
 
-    /// Remembers which services were listed, so the next look tells a new one.
-    func noteListed(_ services: [CheckedService]) {
-        lastListed = (lastListed ?? []).union(services.map(\.id))
+    /// Sends one batch and keeps its answers; false when the core has no such endpoint. A batch
+    /// the core refused as a whole (400: one entry broke its rules) is asked again one by one,
+    /// and the entries it refuses are marked with its words.
+    private func send(_ batch: [CheckedService], control: UUID, ask: Ask) async -> Bool {
+        do {
+            guard let answers = try await ask(batch.map(\.request)) else { unsupported = control; return false }
+            for (service, result) in zip(batch, answers) { merge(result, for: service) }
+        } catch let error as APIError where error.status == 400 {
+            guard batch.count > 1 else { rejected[batch[0].id] = error.message; return true }
+            for service in batch {
+                guard await send([service], control: control, ask: ask) else { return false }
+            }
+        } catch {
+            // No answer (the core stopped, a timeout): the last results stand.
+        }
+        return true
     }
 
     /// One answer. A check that did not run keeps the last real answer (the two sides judged the
@@ -300,7 +372,7 @@ struct ServiceProblem: Equatable {
             results[service.id] = nil
             return
         }
-        if !result.attempted, let old = results[service.id], old.attempted { return }
+        if !result.attempted, !result.current, let old = results[service.id], old.attempted { return }
         results[service.id] = result
     }
 
@@ -331,21 +403,26 @@ extension Core {
         let verdict = networkVerdict
         let lookup = latencyLookup
         return .init(control: controlGeneration, running: state == .running, networkWorks: verdict.networkWorks, visible: visible, now: now,
-                     generation: coreNetworkEpoch?.generation, leaf: { lookup.leaf($0) },
+                     generation: coreNetworkEpoch?.generation, leaf: { ServiceChecks.currentNode(of: $0, in: lookup) },
                      failedExit: verdict.conclusion == .exitFailed ? verdict.exitNode : nil)
     }
 
     /// The services this page checks: guarded ones with check data, then the person's.
     var checkedServices: [CheckedService] { serviceChecks.services(guards: guardSettings.entries.map(\.name)) }
 
-    /// Asks the core for the services due now (`ServiceChecks.due`).
-    func checkServices(_ trigger: ServiceChecks.Trigger, visible: Bool) async {
-        let services = checkedServices
-        let due = serviceChecks.due(services, look: serviceLook(visible: visible), trigger: trigger)
-        serviceChecks.noteListed(services)
-        guard !due.isEmpty else { return }
-        let ask = serviceCheckOverride ?? { [weak self] requests in try await self?.api?.checkServices(requests) }
-        await serviceChecks.check(due, control: controlGeneration, now: Date(), ask: ask)
+    /// The activity page shows (it observes the open connections while it does) in a visible window.
+    var activityPageVisible: Bool { windowVisible && activeConnectionObservers.contains("activity") }
+
+    /// Asks the core for the services due now (`ServiceChecks.run`); whether the page shows is
+    /// read again before every batch with the rest of the page's state.
+    func checkServices(_ trigger: ServiceChecks.Trigger) async {
+        let ask: ServiceChecks.Ask = serviceCheckOverride ?? { [weak self] requests in
+            guard let api = self?.api else { throw CancellationError() }
+            return try await api.checkServices(requests)
+        }
+        await serviceChecks.run(trigger, context: { [unowned self] in
+            (self.checkedServices, self.serviceLook(visible: self.activityPageVisible))
+        }, ask: ask)
     }
 }
 
@@ -356,12 +433,14 @@ struct ServiceCheckReading: Equatable {
     var checking = false
     /// The node the result went through is the failed exit: not checked.
     var exitUnreachable = false
+    /// The core refused this entry as a request (`ServiceChecks.rejected`), in its words.
+    var rejected: String? = nil
 
     /// “可访问”, “地区受限”, “无法访问”, “未检测”, “正在检测…”.
     var word: String {
         if checking { return L("正在检测…") }
-        if exitUnreachable { return L("节点不可达，未检测") }
-        guard let result, result.attempted else { return L("未检测") }
+        if exitUnreachable || result?.skipped == "exit_failed" { return L("节点不可达，未检测") }
+        guard rejected == nil, let result, result.attempted else { return L("未检测") }
         switch result.status {
         case .available: return L("可访问")
         case .regionRestricted: return L("地区受限")
@@ -372,7 +451,7 @@ struct ServiceCheckReading: Equatable {
 
     /// Red for the three failures; nothing for accessible (no verdict colour on a fine result).
     var verdict: Verdict? {
-        guard !checking, !exitUnreachable, let result, result.attempted else { return nil }
+        guard !checking, !exitUnreachable, rejected == nil, let result, result.attempted else { return nil }
         switch result.status {
         case .regionRestricted, .unavailable, .timeout: return .problem
         case .available, .unknown: return nil
@@ -381,12 +460,16 @@ struct ServiceCheckReading: Equatable {
 
     /// Why: a failure's code and stage, the HTTP status, or why the check did not run.
     var reason: String? {
-        guard !checking, !exitUnreachable, let result else { return nil }
+        guard !checking, !exitUnreachable else { return nil }
+        if rejected != nil { return L("网址无效") }
+        guard let result else { return nil }
         if let skipped = result.skipped {
             switch skipped {
             case "capacity": return L("检测目标过多，稍后重试")
             case "queue_timeout": return L("检测排队超时")
             case "cancelled": return L("检测已取消")
+            // The guard's own words for its refusal (`ConnectionNote.guardText`, as the request inspector).
+            case "guard_refused": return result.evidence.guardReason.map(ConnectionNote.guardText) ?? L("出口守护已拦截")
             default: return nil
             }
         }
@@ -404,11 +487,11 @@ struct ServiceCheckReading: Equatable {
     /// The hover: what “可访问” does not say, or the region feature that matched; the redirect
     /// target only here (`PrivacyDisplay.redact`).
     func help(redact: (String) -> String) -> String {
+        if let rejected, !checking { return redact(rejected) }
         guard !checking, !exitUnreachable, let result, result.attempted else { return "" }
         var lines: [String] = []
         switch result.status {
         case .available: lines.append(L("该网址有响应，不代表可以登录或播放"))
-        case .regionRestricted: if let feature = result.evidence.feature { lines.append(feature) }
         default: break
         }
         if let target = result.evidence.redirectTarget { lines.append("→ " + redact(target)) }

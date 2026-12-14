@@ -44,7 +44,7 @@ extension Core {
     }
 
     /// All live rates, counts and histories pass through the selected source.
-    private func recordRates(up: Double, down: Double, traffic: Traffic, at time: Date,
+    func recordRates(up: Double, down: Double, traffic: Traffic, at time: Date,
                              statsSample: TrafficStatsSample? = nil) {
         self.traffic = traffic
         displayedRates.update(up: up, down: down)
@@ -62,7 +62,7 @@ extension Core {
         }
     }
 
-    private func sampleStats(_ api: APIClient) async {
+    func sampleStats(_ api: APIClient) async {
         guard !statsFallback else { return }
         let generation = monitoringID
         let trafficRevision = subscriptionTrafficRevision

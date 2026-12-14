@@ -237,6 +237,10 @@ struct ExitFlowTracker {
         var networkJudged = true
         /// The services whose last check failed, by the node it went through (`ServiceChecks.problems`).
         var services: [String: [ServiceProblem]] = [:]
+        /// When each node last had a connection attempt, failed ones included (the core's recent
+        /// connections): a node that refuses every connection carries no traffic, yet it is the
+        /// one K1 flags, so an attempt gives it a card (at 0 B/s) for the same time traffic would.
+        var attempts: [String: Date] = [:]
         var mode: ExitFlowModel.Mode = .automatic
         var pinned: Set<String> = []
         var hidden: Set<String> = []
@@ -545,6 +549,9 @@ struct ExitFlowTracker {
             if let row = rows.first(where: { $0.app == app }) { exitLastUsed[row.exit] = max(exitLastUsed[row.exit] ?? .distantPast, now) }
         }
         for (_, byNode) in refusals { for node in byNode.keys { exitLastUsed[node] = now } }
+        for (node, at) in input.attempts where node != Self.direct && at <= now && now.timeIntervalSince(at) < Self.leaveAfter {
+            exitLastUsed[node] = max(exitLastUsed[node] ?? .distantPast, at)
+        }
         exitLastUsed = exitLastUsed.filter { now.timeIntervalSince($0.value) < Self.leaveAfter * 2 }
         placeExits(fixed: fixedExits, now: now)
 

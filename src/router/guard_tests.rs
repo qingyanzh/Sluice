@@ -563,3 +563,22 @@ async fn changing_a_relay_hop_invalidates_its_tcp_udp_and_dns_identity() {
     assert!(!router.guard.datagram_allows(0,"Relay","api.chatgpt.com:443"));
     assert!(router.guard.allows(0,"Good"),"concrete endpoint measurements remain valid");
 }
+
+/// VM round 21: a service check of a guarded service is Sluice's own probe. Its refusal by the
+/// guard says why on the decision, but never enters the guard's count or recent list (those are
+/// the apps'), so the activity page shows no refused app and no “本次拦截” for it.
+#[tokio::test]
+async fn a_previewed_refusal_is_not_an_apps_refusal() {
+    let router = watching();
+    router.select("AI", "Bad").unwrap();
+    let previewed = preview_route(router.decide_with(&chatgpt(), &ConnInfo::default())).await.unwrap();
+    assert_eq!(previewed.outbound, "REJECT");
+    assert_eq!(previewed.notes[0].kind, "guard", "the reason stays on the decision");
+    let status: serde_json::Value = serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p))).unwrap();
+    assert_eq!(status["guards"][0]["blocked"].as_u64(), Some(0), "{status}");
+    assert_eq!(status["guards"][0]["recent"].as_array().map(Vec::len), Some(0), "{status}");
+    // An app's own connection is still counted.
+    router.decide(&chatgpt()).await.unwrap();
+    let status: serde_json::Value = serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p))).unwrap();
+    assert_eq!(status["guards"][0]["recent"].as_array().map(Vec::len), Some(1), "{status}");
+}

@@ -31,6 +31,25 @@ struct TrafficStats: Decodable {
     }
 }
 
+extension TrafficStats {
+    private enum CodingKeys: String, CodingKey { case up, down, active, policies, nodes, apps, history, quality }
+    /// One entry of `quality`, read on its own: a shape a newer core adds drops that entry, never
+    /// the whole read (the totals and history ride on the same answer).
+    private struct LossyQuality: Decodable {
+        let value: ConnectionQuality?
+        init(from decoder: Decoder) throws { value = try? ConnectionQuality(from: decoder) }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(up: try c.decode(UInt64.self, forKey: .up), down: try c.decode(UInt64.self, forKey: .down),
+                  active: try c.decode(Int.self, forKey: .active), policies: try c.decode([TrafficTotal].self, forKey: .policies),
+                  nodes: try c.decode([TrafficTotal].self, forKey: .nodes), apps: try c.decodeIfPresent([AppTrafficTotal].self, forKey: .apps),
+                  history: try c.decode([TrafficStatsSample].self, forKey: .history),
+                  quality: ((try? c.decodeIfPresent([String: LossyQuality].self, forKey: .quality)) ?? nil)?.compactMapValues(\.value))
+    }
+}
+
 /// One outbound's real connections over the last five minutes, as the core judged them (K1).
 /// The app never re-judges them: `verdict` is the core's, and the figures are readings.
 struct ConnectionQuality: Decodable, Equatable {

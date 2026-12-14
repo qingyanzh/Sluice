@@ -183,6 +183,21 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
     }
 }
 
+/// How one connection ended, the one rule the status band, the request inspector and the
+/// panel's 仅显示失败 filter share: a core that classifies failures (K4) says it in `failure`
+/// alone; an older core's notes stand in. A success counts only once established.
+enum ConnectionOutcome {
+    static func failed(classified: Bool, failure: ConnectionFailure?, notes: [ConnectionNote]) -> Bool {
+        classified ? failure != nil : notes.contains { $0.tone == "fail" }
+    }
+
+    /// Reached its target: it has a setup time, or the core noted it connected. One the core
+    /// listed on deciding its route, still connecting, is neither a success nor a failure yet.
+    static func established(connectMs: Int?, notes: [ConnectionNote]) -> Bool {
+        connectMs != nil || notes.contains { $0.kind == "connected" }
+    }
+}
+
 struct Connection: Decodable, Identifiable, Equatable {
     /// The core's id; negative for a request kept from an earlier run of the core.
     var id: Int
@@ -222,6 +237,9 @@ struct Connection: Decodable, Identifiable, Equatable {
     var notes: [ConnectionNote] = []
     /// Why it failed (K4); nil when it did not, or the core is older than K4.
     var failure: ConnectionFailure? = nil
+    /// The core sent the `failure` key (K4 cores always do, `null` without one): then `failure`
+    /// alone says whether it failed, never the notes (`ConnectionOutcome`).
+    var classifiesFailures = false
 
     enum CodingKeys: String, CodingKey {
         case failure, failureStage = "failure_stage"
@@ -276,8 +294,13 @@ extension Connection {
         ruleMs = try fields.decodeIfPresent(Int.self, forKey: .ruleMs)
         connectMs = try fields.decodeIfPresent(Int.self, forKey: .connectMs)
         notes = try fields.decodeIfPresent([ConnectionNote].self, forKey: .notes) ?? []
-        failure = ConnectionFailure(code: try fields.decodeIfPresent(String.self, forKey: .failure),
-                                    stage: try fields.decodeIfPresent(String.self, forKey: .failureStage))
+        // Read on its own: a shape a newer core adds never makes the whole list unreadable.
+        classifiesFailures = fields.contains(.failure)
+        if classifiesFailures, (try? fields.decodeNil(forKey: .failure)) == false {
+            let code = (try? fields.decodeIfPresent(String.self, forKey: .failure)) ?? nil
+            let stage = (try? fields.decodeIfPresent(String.self, forKey: .failureStage)) ?? nil
+            failure = ConnectionFailure(code: code ?? "", stage: stage)
+        }
         up = try fields.decodeIfPresent(UInt64.self, forKey: .up)
         down = try fields.decodeIfPresent(UInt64.self, forKey: .down)
         url = try fields.decodeIfPresent(String.self, forKey: .url)

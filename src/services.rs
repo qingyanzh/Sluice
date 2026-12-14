@@ -187,6 +187,8 @@ struct Evidence {
     failure_stage: Option<Stage>,
     phase: Option<&'static str>,
     body_truncated: bool,
+    /// Why the egress guard refused this check (`skipped: guard_refused`), in the guard's words.
+    guard_reason: Option<String>,
 }
 #[derive(Clone, Serialize)]
 struct Route {
@@ -506,8 +508,15 @@ impl Checker {
                 result.skipped = Some("network_not_ready");
                 return Ok(());
             }
-            result.evidence.phase = Some("connect");
             let outbound = result.route.as_ref().map(|r| r.outbound.clone()).unwrap_or_default();
+            let failed_exit = if gated { crate::netstate::failed_exit() } else { None };
+            if let Some((skipped, reason)) = skip_reason(decision.as_ref(), &outbound, failed_exit.as_deref()) {
+                result.checked_at = None;
+                result.skipped = Some(skipped);
+                result.evidence.guard_reason = reason;
+                return Ok(());
+            }
+            result.evidence.phase = Some("connect");
             stage = router.failure_stage(&outbound);
             let opened = match &decision {
                 Some(decision) => router.open_probe_decided(decision, &target).await?,
@@ -542,6 +551,19 @@ impl Checker {
         result
     }
 }
+/// Why a service check is not sent once its route is decided: the egress guard refused the route
+/// (a check is Sluice's own probe, not counted as the guard's refusal; its reason is kept for the
+/// app), or the decided node is the one the exit layer failed on (the app cannot know the guard's
+/// route ahead, so the core skips it). Exit checks pass no failed exit: they are what proves it.
+fn skip_reason(decision: Option<&crate::router::Decision>, outbound: &str, failed_exit: Option<&str>) -> Option<(&'static str, Option<String>)> {
+    if let Some(decision) = decision.filter(|d| d.guard.is_some() && d.outbound == "REJECT") {
+        let reason = decision.notes.iter().find(|n| n.kind == "guard").and_then(|n| n.detail.clone());
+        return Some(("guard_refused", reason));
+    }
+    if failed_exit.is_some_and(|node| node == outbound) { return Some(("exit_failed", None)); }
+    None
+}
+
 /// A 204 from a host reachable through any exit; any HTTP answer proves the node forwards.
 const EXIT_URL: &str = "https://www.gstatic.com/generate_204";
 

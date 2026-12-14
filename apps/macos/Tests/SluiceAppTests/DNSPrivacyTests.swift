@@ -88,6 +88,33 @@ final class DNSPrivacyTests: XCTestCase {
         XCTAssertEqual(kinds, Set(DNSPrivacyReading.kindWords.keys))
     }
 
+    /// VM round 21: the core's own names for a purpose or an entry read as words, and every
+    /// such name in `src/` has its words.
+    func testTheCoresOwnNamesHaveWords() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("src")
+        let pattern = try NSRegularExpression(pattern: #"Cause::new\(\s*"(purpose|entry)",\s*"([a-z_]+)""#)
+        var found: [String: Set<String>] = [:]
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+        while let url = files?.nextObject() as? URL {
+            guard url.pathExtension == "rs", !url.lastPathComponent.hasSuffix("tests.rs"), let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            for m in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                found[String(text[Range(m.range(at: 1), in: text)!]), default: []].insert(String(text[Range(m.range(at: 2), in: text)!]))
+            }
+        }
+        XCTAssertEqual(found["purpose"], ["network_check", "proxy_endpoint"])
+        for (kind, names) in found { XCTAssertEqual(Set(DNSPrivacyReading.nameWords[kind]?.keys.map { $0 } ?? []), names, kind) }
+        XCTAssertEqual(DNSPrivacyReading.label(.init(kind: "purpose", name: "network_check", purpose: "target", queries: 1)) { $0 }, "联网检测")
+    }
+
+    /// English list items after the first start lower case; acronyms keep theirs.
+    func testEnglishListItemsAfterTheFirstAreLowerCase() {
+        XCTAssertEqual(DNSPrivacyReading.listed("Upstream 223.5.5.5:53", first: false, english: true), "upstream 223.5.5.5:53")
+        XCTAssertEqual(DNSPrivacyReading.listed("Network check", first: true, english: true), "Network check")
+        XCTAssertEqual(DNSPrivacyReading.listed("DNS Rules x", first: false, english: true), "DNS Rules x")
+        XCTAssertEqual(DNSPrivacyReading.listed("上游 x", first: false, english: false), "上游 x")
+    }
+
     @MainActor func testAnOldCoreIsAskedOnceAndShowsNothing() async {
         let core = Core()
         core.state = .running
