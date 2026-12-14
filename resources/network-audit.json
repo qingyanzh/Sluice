@@ -166,7 +166,7 @@
           "file",
           ".task(id: pageActive) {",
           1,
-          "4fea6a21bb0e4c89a5beb506f33270c20565499c1072ad8d83a445e1f1ad0f00"
+          "4d79d73626110263f1383ff800d2b7d82d30839783718847cf2cf99611f1491e"
         ]
       ]
     },
@@ -2950,7 +2950,7 @@
       "sites": [
         [
           "async",
-          "reduce",
+          "readCatalog",
           ".task { await load() }",
           1,
           "28ab6f2c2f45c3d99096d0917971b0b075c612aa347149bd2e38b8cd2f0e67cc"

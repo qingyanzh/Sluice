@@ -36,6 +36,36 @@ enum ActivityFacts {
             }
     }
 
+    /// The failing targets the status band lists (7.4): rows are structure, so they change
+    /// slowly while the counts in them change in place, as the exit flow's rows do. A target
+    /// joins at the end (rows never reorder by count), stays until it has been out of the list
+    /// for `hold` seconds, and a newcomer waits while all `limit` rows are taken. Read fresh each
+    /// second over a sliding ten minutes, the list crossed its threshold of two back and forth
+    /// and reordered by count: each time a row came or went the page below moved by one row.
+    struct FailingHold {
+        static let hold: TimeInterval = 60
+        private(set) var shown: [FailingTarget] = []
+        private var lastSeen: [String: Date] = [:]
+
+        /// `current` from `failingTargets` (any length), or nil while the core is not running:
+        /// nothing can be failing then, and the rows go at once.
+        mutating func update(_ current: [FailingTarget]?, now: Date, limit: Int = 3) -> [FailingTarget] {
+            guard let current else { shown = []; lastSeen = [:]; return shown }
+            let byHost = Dictionary(current.map { ($0.host, $0) }, uniquingKeysWith: { a, _ in a })
+            for target in current { lastSeen[target.host] = now }
+            shown = shown.compactMap { row in
+                if let fresh = byHost[row.host] { return fresh }
+                return now.timeIntervalSince(lastSeen[row.host] ?? .distantPast) < Self.hold ? row : nil
+            }
+            for target in current where shown.count < limit && !shown.contains(where: { $0.host == target.host }) {
+                shown.append(target)
+            }
+            let kept = Set(shown.map(\.host))
+            lastSeen = lastSeen.filter { kept.contains($0.key) || byHost[$0.key] != nil }
+            return shown
+        }
+    }
+
     /// Where an app's traffic goes: all through a proxy, all direct, or both.
     enum Route: Equatable { case proxy, direct, mixed }
 

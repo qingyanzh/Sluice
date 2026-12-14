@@ -9,7 +9,14 @@ import SwiftUI
     private(set) var model = ExitFlowModel()
     /// Exits drawn lately: a selected exit that has left the cards keeps its inspector.
     private(set) var known: [String: ExitFlowModel.Exit] = [:]
+    /// The status band's failing targets, held as rows (`ActivityFacts.FailingHold`), read on
+    /// the same second as the flow.
+    private(set) var failing: [ActivityFacts.FailingTarget] = []
+    /// Whether any exit guard is set up, from the same read as the flow: the hint under the flow
+    /// shows without one.
+    private(set) var guarded = false
     @ObservationIgnored private var tracker = ExitFlowTracker()
+    @ObservationIgnored private var failingHold = ActivityFacts.FailingHold()
     /// What the person chose to show. Kept here, not read from the page's view: the loop that
     /// updates every second runs in a task that captured the view as it was when the page
     /// appeared, and read the choices of that moment (a new choice lasted one second).
@@ -20,7 +27,12 @@ import SwiftUI
 
     /// One second's input. A change of structure (a row or card comes, goes or moves) is the one
     /// thing animated; readings change in place.
-    func update(_ input: ExitFlowTracker.Input, animated: Bool) {
+    /// `failing`: the targets failing now (`ActivityFacts.failingTargets`), nil while the core
+    /// is not running.
+    func update(_ input: ExitFlowTracker.Input, failing current: [ActivityFacts.FailingTarget]? = nil, animated: Bool) {
+        let rows = failingHold.update(current, now: input.now)
+        if rows != failing { failing = rows }
+        if guarded != !input.guards.isEmpty { guarded = !input.guards.isEmpty }
         let next = tracker.update(input)
         for exit in next.exits { known[exit.id] = exit }
         // Back on the page, the picture it left stays until real readings come again (a second
@@ -362,8 +374,10 @@ struct ExitInspector: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: core.catalogNodes.first { $0.id == id }?.name ?? subscriptionShortLabel(id))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(verbatim: flowReading(theirs.reduce(0) { $0 &+ $1.rateDown }, theirs.reduce(0) { $0 &+ $1.rateUp })
-                         + " · " + Localization.count("%lld 个连接", theirs.count))
+                    // Each reading whole: a narrow column breaks only at the dot, never inside
+                    // “12 connections”.
+                    Text(verbatim: readingLine([flowReading(theirs.reduce(0) { $0 &+ $1.rateDown }, theirs.reduce(0) { $0 &+ $1.rateUp }),
+                                                Localization.count("%lld 个连接", theirs.count)]))
                         .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                 }
             }
@@ -669,7 +683,8 @@ struct AppInspector: View {
             HStack(spacing: 12) {
                 Image(nsImage: AppNames.icon(id == ExitFlowModel.unknownApp ? nil : id)).resizable().frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)).font(DS.toolbarTitle).lineLimit(1)
+                    let name = id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)
+                    Text(verbatim: name).font(DS.toolbarTitle).lineLimit(2).truncationMode(.middle).help(name)
                     Text(verbatim: readingLine([ActivityInspectorContent.rates(down, up), Localization.count("%lld 个连接", mine.count)]))
                         .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                 }
@@ -751,7 +766,8 @@ struct AppInspector: View {
                 LabeledContent {
                     Text(L("已拦截")).foregroundStyle(Verdict.problem.color)
                 } label: {
-                    Text(verbatim: ExitInspector.withoutFlag(core.catalogNodes.first { $0.id == flow.exit }?.name ?? subscriptionShortLabel(flow.exit))).lineLimit(1)
+                    let name = ExitInspector.withoutFlag(core.catalogNodes.first { $0.id == flow.exit }?.name ?? subscriptionShortLabel(flow.exit))
+                    Text(verbatim: name).lineLimit(2).truncationMode(.middle).help(name)
                 }
             }
         }
@@ -826,11 +842,14 @@ struct AppExitShareRow: View {
         let fraction = total > 0 ? Double(share.rate) / Double(total) : 0
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text(verbatim: share.exit == ExitFlowModel.directID ? L("直连") : ExitInspector.withoutFlag(name ?? subscriptionShortLabel(share.exit))).lineLimit(1)
-                if guarded { Text(L("守护")).font(DS.footnote).foregroundStyle(DS.ink3) }
-                Spacer()
+                // The name wraps to a second line, then gives way in the middle (its whole on
+                // hover); the tag and the percent keep their width.
+                let title = share.exit == ExitFlowModel.directID ? L("直连") : ExitInspector.withoutFlag(name ?? subscriptionShortLabel(share.exit))
+                Text(verbatim: title).lineLimit(2).truncationMode(.middle).help(title)
+                if guarded { Text(L("守护")).font(DS.footnote).foregroundStyle(DS.ink3).fixedSize() }
+                Spacer(minLength: 4)
                 Text(verbatim: total > 0 ? DisplayFormat.percent(fraction, rounding: .down) : DisplayFormat.none)
-                    .monospacedDigit().foregroundStyle(DS.ink2)
+                    .monospacedDigit().foregroundStyle(DS.ink2).fixedSize()
             }
             ShareBar(fraction: fraction).accessibilityHidden(true)
         }
@@ -888,7 +907,10 @@ struct InspectorApp: View {
                 Text(L("其他应用"))
             } else {
                 Image(nsImage: AppNames.icon(id == ExitFlowModel.unknownApp ? nil : id)).resizable().frame(width: 18, height: 18)
-                Text(id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)).lineLimit(1)
+                // Long English names (“Google Chrome Helper (Renderer)”) wrap once, then give way
+                // in the middle; the whole name on hover.
+                let name = id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)
+                Text(verbatim: name).lineLimit(2).truncationMode(.middle).help(name)
             }
         }
     }

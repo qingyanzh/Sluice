@@ -7,7 +7,9 @@ struct ActivityGlanceRow: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
     let stats: TrafficStats?
-    @State private var local: [LocalIPAddress] = []
+    /// nil until the first read: the first frame reads the addresses itself, so the card is not
+    /// drawn once with “—” and again a moment later (a snapshot caught either).
+    @State private var local: [LocalIPAddress]?
     /// The library's chain names, for 链路 in this run's traffic by source.
     @State private var chains: Set<String> = []
     /// What each source has shown this run: a total never goes back (direct is what the nodes did
@@ -41,6 +43,7 @@ struct ActivityGlanceRow: View {
     // MARK: This Mac's network
 
     @ViewBuilder private var network: some View {
+        let local = local ?? core.localAddresses()
         let v4 = local.first { $0.family == .ipv4 }
         let v6 = local.first { $0.family == .ipv6 }
         GlanceRow(L("网络")) {
