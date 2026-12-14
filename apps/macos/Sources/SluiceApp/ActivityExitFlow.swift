@@ -8,11 +8,12 @@ struct ActivityExitFlowSection: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.overlayShown) private var overlayShown
     @ObservedObject private var guardState = EgressGuardState.shared
     @Binding var selection: ActivitySelection?
     /// The tracker and the model it last built, shared with the inspector.
     let inspection: ActivityInspection
+    /// False: draw `inspection` as given, without reading the core (`ActivityView.live`).
+    var live = true
     @AppStorage("activity.flow.mode") private var modeRaw = ExitFlowModel.Mode.automatic.rawValue
     @AppStorage("activity.flow.pinned") private var pinnedRaw = ""
     @AppStorage("activity.flow.hidden") private var hiddenRaw = ""
@@ -53,7 +54,7 @@ struct ActivityExitFlowSection: View {
                         ExitFlowList(model: model, selection: $selection, showConnections: { core.showPanel(.active) })
                     }
                 } else {
-                    ExitFlowDiagram(model: model, selection: $selection, active: pageActive,
+                    ExitFlowDiagram(model: model, selection: $selection, active: pageActive && live,
                                     pin: { Self.toggle($0, in: &pinnedRaw) }, hide: { Self.toggle($0, in: &hiddenRaw) },
                                     isPinned: { pinned.contains($0) })
                     // Exits but no app yet (the default route before traffic): say why the left is empty.
@@ -71,8 +72,9 @@ struct ActivityExitFlowSection: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
                 if width > 0, width < ExitFlowDiagram.minWidth, !compact { compact = true } else if width > ExitFlowDiagram.minWidth + 40, compact { compact = false }
             }
-            // Without a guard, say what one is for: a setting, shown with or without traffic.
-            if guardState.status?.guards.isEmpty ?? true {
+            // Without a guard, say what one is for: a setting, shown with or without traffic. Read
+            // with the flow (the same second's guards), so the two never disagree.
+            if !inspection.guarded {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield").foregroundStyle(DS.ink3).accessibilityHidden(true)
                     Text(L("设置出口守护，固定 AI 等服务的出口")).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -83,24 +85,24 @@ struct ActivityExitFlowSection: View {
         }
         .padding(20)
         .activityCard()
-        // Esc clears the selection (7.4), wherever the keyboard focus is: `onExitCommand` needed
-        // the focus in the card, and a hidden button's shortcut never fired (hidden views take no
-        // shortcuts). Not while text is being edited or a sheet is up.
-        .background(EscapeKey(active: selection != nil && pageActive && !overlayShown) { selection = nil })
+        // Esc clears the selection (7.4) and the inspector goes back to this Mac, by the one rule
+        // the table pages use (`escapeClearsSelection`: wherever the focus is in the window; not
+        // while text is edited, a sheet or the command palette is up, or the page is hidden).
+        .escapeClearsSelection(selection != nil) { selection = nil }
         // Once a second while the page shows; at once when the person changes what is shown.
         .task(id: pageActive) {
             // The choices as they are when the page shows (no first second drawn with defaults).
             inspection.display = (ExitFlowModel.Mode(rawValue: modeRaw) ?? .automatic, Self.set(pinnedRaw), Self.set(hiddenRaw))
-            while pageActive, !Task.isCancelled {
+            while live, pageActive, !Task.isCancelled {
                 refresh()
                 try? await Task.sleep(for: .seconds(1))
             }
         }
-        .onChange(of: pageActive) { _, active in if !active { inspection.pause() } }
+        .onChange(of: pageActive) { _, active in if !active, live { inspection.pause() } }
         // The choices go to the inspection (the loop reads them there) and take effect at once.
         .onChange(of: [modeRaw, pinnedRaw, hiddenRaw], initial: true) {
             inspection.display = (ExitFlowModel.Mode(rawValue: modeRaw) ?? .automatic, Self.set(pinnedRaw), Self.set(hiddenRaw))
-            refresh()
+            if live { refresh() }
         }
     }
 
@@ -112,7 +114,8 @@ struct ActivityExitFlowSection: View {
         var input = ExitFlowTracker.Input.live(core: core, guardStatus: guardState.status,
                                                mode: display.mode, pinned: display.pinned, hidden: display.hidden)
         input.selected = selected
-        inspection.update(input, animated: !reduceMotion)
+        let failing = core.state == .running ? ActivityFacts.failingTargets(core.connections, now: input.now, limit: .max) : nil
+        inspection.update(input, failing: failing, animated: !reduceMotion)
         // A selection the tracker no longer knows (quiet past the minute, or gone): back to this Mac.
         let model = inspection.model
         switch selection {
@@ -510,6 +513,7 @@ struct ExitFlowList: View {
                                 .frame(height: ExitFlowDiagram.appRow)
                         }
                         .buttonStyle(.plain)
+                        .help(ExitFlowAppRow.fullName(item.app, folded: item.app.folded > 0 ? exit.foldedApps : nil))
                         .padding(.leading, 12)
                     }
                 }
@@ -543,7 +547,9 @@ struct ExitFlowAppRow: View {
     /// The folded row's count, when it is one exit's share ("其他 N 个" under that exit).
     var folded: Int?
 
-    private var name: String {
+    private var name: String { Self.fullName(app, folded: folded) }
+    /// The row's name, also its help where the row cuts it.
+    static func fullName(_ app: ExitFlowModel.App, folded: Int? = nil) -> String {
         app.folded > 0 ? Localization.count("其他 %lld 个", folded ?? app.folded)
             : app.id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(app.id)
     }
@@ -565,7 +571,9 @@ struct ExitFlowAppRow: View {
             // the rate keeps its unit on one line.
             // Changed text is replaced, not cross-faded: two counts fading over each other read as one smudge.
             // An idle row is drawn quietly: still there, in its place, until it is gone a minute.
+            // A count (“12 others”) is never cut: it keeps its width and the name side gives way.
             Text(verbatim: name).font(DS.body).foregroundStyle(app.folded > 0 || app.idle ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
+                .fixedSize(horizontal: app.folded > 0, vertical: false)
                 .contentTransition(.identity)
             Spacer(minLength: 4)
             if blockedOnly {
@@ -764,8 +772,10 @@ struct ExitFlowCard: View {
                         Spacer(minLength: 4)
                         rateText
                     }
+                    // Narrower still (English names, “3 other exits”): the name wraps, whole, and
+                    // the rate keeps its line (7.4: names are not cut).
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        titleText.lineLimit(1)
+                        titleText.fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         rateText
                     }
@@ -778,14 +788,12 @@ struct ExitFlowCard: View {
             }
             // ③ exceptions only.
             let exceptions = Self.exceptions(exit)
+            // Each one whole on as many lines as they need: side by side they cut the count off
+            // in English (“Exit mismatch · 12 refused th…”).
             if !exceptions.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(exceptions.enumerated()), id: \.offset) { _, item in
-                        HStack(spacing: 4) {
-                            Circle().fill(item.1.color).frame(width: 6, height: 6)
-                            Text(verbatim: item.0).font(DS.footnote).foregroundStyle(item.1.color).lineLimit(1)
-                        }
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { exceptionItems(exceptions) }
+                    VStack(alignment: .leading, spacing: 2) { exceptionItems(exceptions) }
                 }
             }
         }
@@ -803,6 +811,15 @@ struct ExitFlowCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(([Self.title(exit), Self.role(exit), Self.place(exit, privacy: privacy), flowReading(exit.rateDown, exit.rateUp)]
                              + Self.exceptions(exit).map(\.0)).compactMap { $0 }.joined(separator: "，"))
+    }
+
+    private func exceptionItems(_ exceptions: [(String, Verdict)]) -> some View {
+        ForEach(Array(exceptions.enumerated()), id: \.offset) { _, item in
+            HStack(spacing: 4) {
+                Circle().fill(item.1.color).frame(width: 6, height: 6)
+                Text(verbatim: item.0).font(DS.footnote).foregroundStyle(item.1.color).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     /// The region's flag before the name (content, design-system.md 6.5): the node's own leading
@@ -888,13 +905,21 @@ struct EscapeKey: NSViewRepresentable {
             if let token { NSEvent.removeMonitor(token); self.token = nil }
             guard window != nil else { return }
             token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, self.active, event.keyCode == 53, let window = self.window, event.window === window,
-                      window.attachedSheet == nil, !(window.firstResponder is NSText) else { return event }
+                guard let self, let window = self.window,
+                      EscapeKey.handles(keyCode: event.keyCode, active: self.active, sameWindow: event.window === window,
+                                        sheetShown: window.attachedSheet != nil, editingText: window.firstResponder is NSText)
+                else { return event }
                 self.action()
                 return nil
             }
         }
         deinit { if let token { NSEvent.removeMonitor(token) } }
+    }
+
+    /// Whether a key press is this monitor's: Esc (key code 53) in its own window while it is
+    /// active, and not while a sheet is up or text is being edited (Esc is theirs then).
+    static func handles(keyCode: UInt16, active: Bool, sameWindow: Bool, sheetShown: Bool, editingText: Bool) -> Bool {
+        keyCode == 53 && active && sameWindow && !sheetShown && !editingText
     }
 
     func makeNSView(context: Context) -> Monitor { Monitor() }

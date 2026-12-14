@@ -15,7 +15,18 @@ struct ActivityView: View {
     @State private var selection: ActivitySelection? = ActivityView.startingSelection
     /// Set only by the window review, to render the inspector with a row selected.
     static var startingSelection: ActivitySelection?
-    @State private var inspection = ActivityInspection()
+    @State private var inspection: ActivityInspection
+    /// False draws `inspection` as given: no once-a-second read of the core, no moving dots.
+    /// Snapshots pass a prepared inspection (`ActivityInspection.update` with fixed inputs), so
+    /// the picture does not depend on when the first reads land.
+    private let live: Bool
+
+    init(pane: Binding<Pane?>, nodesIntent: Binding<NodesIntent?>, inspection: ActivityInspection? = nil, live: Bool = true) {
+        _pane = pane
+        _nodesIntent = nodesIntent
+        _inspection = State(initialValue: inspection ?? ActivityInspection())
+        self.live = live
+    }
 
     var body: some View {
         LiveScope(core.live) { liveBody }
@@ -34,11 +45,11 @@ struct ActivityView: View {
     @ViewBuilder private var liveBody: some View {
         // The live feed is read here, inside `LiveScope`, and handed down: a section reading it
         // itself would not redraw when it changes.
-        let running = core.state == .running
+        // The failing targets come with the flow's once-a-second read, held as rows
+        // (`ActivityInspection.failing`): read here on every live change, they came and went.
         ActivityColumns(events: core.events, pane: $pane, nodesIntent: $nodesIntent,
-                        failing: running ? ActivityFacts.failingTargets(core.connections, now: Date()) : [],
                         connections: core.activeConnections, stats: core.stats,
-                        selection: $selection, inspection: inspection)
+                        selection: $selection, inspection: inspection, live: live)
         .paneHeader { PaneHeader(title: "活动", inToolbar: true) {} trailing: {} }
         // The exit flow reads live per-connection speeds: without this the core was never asked
         // for them here, and they stayed at zero.
@@ -54,11 +65,11 @@ struct ActivityColumns: View {
     @ObservedObject var events: AppEvents
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
-    let failing: [ActivityFacts.FailingTarget]
     let connections: [ActiveConnection]
     let stats: TrafficStats?
     @Binding var selection: ActivitySelection?
     let inspection: ActivityInspection
+    var live = true
 
     var body: some View {
         // Two cards on the window's background (design-system.md 7.4, 2026-12-09): the status
@@ -66,9 +77,9 @@ struct ActivityColumns: View {
         // the window's inspector, not in more groups down the page.
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: failing, part: .card,
+                ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: inspection.failing, part: .card,
                                    readings: readings)
-                ActivityExitFlowSection(selection: $selection, inspection: inspection)
+                ActivityExitFlowSection(selection: $selection, inspection: inspection, live: live)
                 ActivityGlanceRow(stats: stats)
             }
             .padding(20)
