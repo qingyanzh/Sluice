@@ -4356,3 +4356,4 @@
 "隐藏邮箱" = "Hide Emails";
 "与设置中的“隐私”同步，作用于页面、菜单、事件与日志；已送达的系统通知、配置文本编辑器与诊断导出按各自规则处理" = "Same as Privacy in Settings; applies to pages, menus, events and logs. Delivered system notifications, the config text editor and the diagnostics export follow their own rules";
 "页面旁的眼睛按钮与此处同步。隐藏后不在悬停时显示全文，拷贝按钮不可用；事件列表与日志随开关即时遮盖。已送达的系统通知不变；配置文本编辑器显示原文，以便编辑；诊断导出另行脱敏，不受此设置影响" = "The eye buttons beside each section change the same setting. Hidden values are not revealed on hover and cannot be copied; the event list and the logs follow the switch at once. Delivered system notifications stay as they are; the config text editor shows the original text so it can be edited; the diagnostics export has its own redaction and is not affected";
+"改用其他邮箱" = "Use Another Email";

@@ -104,6 +104,23 @@ struct PolicyGroupContext {
     var testingNodes: Set<String> = []
     /// The members a group test has not answered yet; a group missing here is pending whole.
     var pendingOptions: [String: Set<String>] = [:]
+    /// Every group's name for people, told apart where two would read the same (`labels`).
+    var labels: [String: String] = [:]
+
+    /// Group names as people read them: the name without its source, and where two groups
+    /// would read the same (the profile's own “AI” and a template's “AI”, VM round 17) the
+    /// imported one says where it comes from: “AI · Sluice 模板”, “AI · 订阅名”. The one owner
+    /// of a group's title (`PolicyGroupFacts.title`), so the inspectors, the menu and ⌘K agree.
+    static func labels(_ references: [String], templates: Set<String>) -> [String: String] {
+        var out: [String: String] = [:]
+        for (label, same) in Dictionary(grouping: Set(references), by: subscriptionShortLabel) {
+            for reference in same {
+                guard same.count > 1, let source = PolicyOrganization.importedSource(of: reference) else { out[reference] = label; continue }
+                out[reference] = label + " · " + (templates.contains(source) ? L("Sluice 模板") : source)
+            }
+        }
+        return out
+    }
 
     /// A member of a group under test whose result has not come back.
     func isTesting(group: String, option: String) -> Bool {
@@ -150,7 +167,7 @@ struct PolicyGroupContext {
                                    sentence: $0.usageText(of: group.group))
         }
         return PolicyGroupFacts(
-            name: group.group, title: subscriptionShortLabel(group.group), type: group.type,
+            name: group.group, title: labels[group.group] ?? subscriptionShortLabel(group.group), type: group.type,
             kind: L(PolicyGroupKind.label(group.type)), options: names, selected: group.selected, current: current,
             compactCurrent: plainNode ? NodeNames.compact(group.selected, among: names) : current,
             spreads: spreads, latency: spreads ? nil : lookup.latency(group.group),
@@ -204,7 +221,12 @@ extension Core {
         PolicyGroupContext(lookup: latencyLookup, definitions: groupDefinitions, subscriptions: subscriptions,
                            subscriptionFailure: { [weak self] in self?.subscriptionFailureReason($0) },
                            organization: organization, testingGroups: testingGroups, testingNodes: testingNodes,
-                           pendingOptions: groupPendingOptions)
+                           pendingOptions: groupPendingOptions, labels: groupLabels)
+    }
+
+    /// Every group's name for people (`PolicyGroupContext.labels`).
+    var groupLabels: [String: String] {
+        PolicyGroupContext.labels(policyGroups.map(\.group), templates: Set(subscriptions.filter(\.isTemplate).map(\.group)))
     }
 
     /// One group's facts by name (`policyGroups`, relays included); nil for a group the profile

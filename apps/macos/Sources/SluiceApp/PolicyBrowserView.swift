@@ -76,6 +76,7 @@ enum PolicyRows {
 }
 
 struct PolicyView: View {
+    @PrivacySetting private var privacy
     @Environment(Core.self) var core
     @ObservedObject var draft: ConfigDraft
     @State private var filter = ""
@@ -530,13 +531,14 @@ struct PolicyView: View {
                 // did not classify why (a group naming a policy that does not exist comes as the
                 // generic `failed`), say that much; its own words are behind 拷贝详情 and on hover.
                 let notice = core.catalogFailureNotice(failure)
-                Text(verbatim: notice.code == .failed ? L("配置无法读取，原因见详情") : notice.title)
+                Text(verbatim: notice.code == .failed ? L("配置无法读取，原因见详情") : privacy.redact(notice.title))
             } actions: {
                 Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()
                 // The core's words, without its machine line (`@problem {…}`).
-                Button(L("拷贝详情")) { copyText(readableNodeReferences(in: Self.peopleLines(failure))) }.glassButton()
+                // Masked by the choice made now, as every raw error (`PrivacyDisplay.redact`).
+                Button(L("拷贝详情")) { copyText(privacy.redact(readableNodeReferences(in: Self.peopleLines(failure)))) }.glassButton()
             }
-            .appHelp(Self.peopleLines(failure))
+            .appHelp(privacy.redact(Self.peopleLines(failure)))
         } else if core.strategyGroups.isEmpty {
             ContentUnavailableView {
                 Label(L("暂无策略组"), systemImage: "square.stack")

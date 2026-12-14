@@ -128,4 +128,16 @@ final class PolicyGroupCellTests: XCTestCase {
         }
         XCTAssertEqual(offenders, [], "a group's fact worked out beside `PolicyGroupFacts`")
     }
+
+    /// Two groups that would read the same say where the imported one comes from (VM round 17:
+    /// 所属策略组 listed “AI” twice), in the one owner every page reads.
+    func testCollidingGroupNamesSayTheirSource() {
+        let labels = PolicyGroupContext.labels(["AI", "@Sluice%20Smart/group/AI", "@Air/group/HK", "Proxy"], templates: ["Sluice Smart"])
+        XCTAssertEqual(labels["AI"], "AI")
+        XCTAssertEqual(labels["@Sluice%20Smart/group/AI"], "AI · " + L("Sluice 模板"))
+        XCTAssertEqual(labels["@Air/group/HK"], "HK", "a name no other group has keeps its short form")
+        XCTAssertEqual(labels["Proxy"], "Proxy")
+        let other = PolicyGroupContext.labels(["HK", "@Air/group/HK"], templates: [])
+        XCTAssertEqual(other["@Air/group/HK"], "HK · Air")
+    }
 }

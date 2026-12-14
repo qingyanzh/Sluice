@@ -32,17 +32,22 @@ struct LogsView: View {
     }
 
     var body: some View { LiveScope(core.live) { liveBody } }
+
+    /// Lines as shown, copied and searched: what the person hid stays hidden (emails, node
+    /// servers, exit IPs the core writes, `PrivacyDisplay.redact`), and the search reads the
+    /// masked words, so it never finds a hidden value (VM round 17: 89 hits for a hidden server).
+    static func shown(_ logs: [LogLine], privacy: PrivacyDisplay, filter: String) -> [LogLine] {
+        let all = privacy.hidden.isEmpty ? logs
+            : logs.map { LogLine(id: $0.id, time: $0.time, level: $0.level, message: privacy.redact($0.message)) }
+        guard !filter.isEmpty else { return all }
+        return all.filter {
+            $0.message.localizedCaseInsensitiveContains(filter) || $0.level.localizedCaseInsensitiveContains(filter)
+                || LogLevel($0.level).label.localizedCaseInsensitiveContains(filter)
+        }
+    }
     @ViewBuilder private var liveBody: some View {
         let problems = core.logs.filter { LogSeverity(level: $0.level) != .normal }.count
-        // Lines as shown, copied and searched: what the person hid stays hidden (emails, servers,
-        // exit IPs the core writes, `PrivacyDisplay.redact`); a search never finds a hidden value.
-        let all = privacy.hidden.isEmpty ? core.logs
-            : core.logs.map { LogLine(id: $0.id, time: $0.time, level: $0.level, message: privacy.redact($0.message)) }
-        let lines = all.filter {
-            kind.admits($0)
-                && (filter.isEmpty || $0.message.localizedCaseInsensitiveContains(filter) || $0.level.localizedCaseInsensitiveContains(filter)
-                    || LogLevel($0.level).label.localizedCaseInsensitiveContains(filter))
-        }
+        let lines = Self.shown(core.logs, privacy: privacy, filter: filter).filter(kind.admits)
         VStack(spacing: 0) {
             // The controls are the window's toolbar items, as Finder's (docs/design-system.md
             // 6.1). The count of problems is a state and goes to the status line.
