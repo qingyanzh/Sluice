@@ -78,7 +78,7 @@ final class PageSnapshotTests: XCTestCase {
             filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
         }
         let pages: [(String, AnyView)] = [
-            ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil)))),
+            ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.inspection(), live: false))),
             // The route section as the page draws it, in the system grouped form (design-system.md 7.4).
             ("activity-route", AnyView(Form { ExitRouteCard(pane: .constant(.activity)) }.formStyle(.grouped)
                 .frame(width: 820, alignment: .top))),
@@ -203,7 +203,10 @@ final class PageSnapshotTests: XCTestCase {
             ("new-profile", AnyView(NewProfileSheet())),
             ("node-scope", AnyView(NodeScopeSheet(profile: "base"))),
             ("problem-notice", AnyView(ProblemNoticeView(notice: ProblemNotice(id: UUID(), notice: NoticeCatalog.notice(for: CoreProblem(code: "network.restore_failed", raw: "networksetup exited 1"))), dismiss: {}, showLogs: {}))),
-            ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil))),
+            // The fixture's own nodes only: the subscription catalog is a run of the core's catalog
+            // tool, whose timing decided whether the image caught 正在读取节点… or the loaded pickers.
+            ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil,
+                                                     loadCatalog: { _ in SubscriptionCatalog(nodes: [], groups: []) }))),
             ("profile-entry", AnyView(ProfileConfigEntrySheet(request: ProfilePageEdit(section: "URL Rewrite", line: nil, snapshot: core.readConfig(), path: core.configPath), title: "URL 重写") { _ in nil })),
             ("profile-name", AnyView(ProfileNameSheet(action: .duplicate("base")) { _ in })),
             ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in })),
@@ -243,7 +246,8 @@ final class PageSnapshotTests: XCTestCase {
             let window = SnapshotBaseline.window(width: 860, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
-            SnapshotBaseline.settle(host)
+            // Until the IP lookup a page started has answered: `重新检测` is disabled while it runs.
+            SnapshotBaseline.settle(host, until: { !core.loadingIPInfo })
             XCTAssertFalse(core.isMeasuringLatency, "snapshot fixtures must not start network probes")
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
@@ -266,7 +270,8 @@ final class PageSnapshotTests: XCTestCase {
             let window = SnapshotBaseline.window(width: name == "settings" ? max(860, pageWidth) : pageWidth, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
-            SnapshotBaseline.settle(host)
+            // Until the IP lookup a page started has answered: `重新检测` is disabled while it runs.
+            SnapshotBaseline.settle(host, until: { !core.loadingIPInfo })
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try SnapshotBaseline.check(bitmap, name: "page-\(name)\(widthSuffix)\(dark ? "-dark" : "")", compare: name != "window")

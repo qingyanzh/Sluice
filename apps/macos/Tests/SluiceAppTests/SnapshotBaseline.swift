@@ -97,8 +97,6 @@ enum SnapshotBaseline {
         transaction.animation = nil
     }
 
-    /// Lays `view` out until its fitting size stays the same for two rounds (text views settle
-    /// their height over a few run-loop turns), at most about three seconds.
     /// `SLUICE_LIVE_CAPTURE=<folder>`: also shows each window on screen and captures it with
     /// `screencapture`, the only way to see Liquid Glass: the window server composites the
     /// glass, so `cacheDisplay` draws it as nothing. Review only; never compared.
@@ -153,7 +151,16 @@ enum SnapshotBaseline {
         window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
     }
 
-    @MainActor static func settle(_ view: NSView) {
+    /// Lays `view` out and runs the main run loop until it has stopped changing: its fitting
+    /// size, its own size (a fitted sheet resizes its window a turn after it measures its
+    /// content) and the pixels it draws stay the same for two rounds in a row, and `ready`
+    /// holds (work a fixture started, such as an IP lookup, has finished). A view that loads
+    /// state in `.task` changes what it draws without changing its size: waiting on the size
+    /// alone captured some fixtures before their first load had landed, and others after.
+    /// At most about five seconds; a fixture that never settles is reported, not passed.
+    @MainActor @discardableResult
+    static func settle(_ view: NSView, until ready: () -> Bool = { true },
+                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
         // AppKit caches the preferred style when the first scroll view is created.
         // Another test may get there before this fixture's volatile defaults. Match
         // the app's overlay setting on these private views, never on system preferences.
@@ -161,17 +168,35 @@ enum SnapshotBaseline {
             if let scroll = node as? NSScrollView { scroll.scrollerStyle = .overlay }
             node.subviews.forEach(overlays)
         }
-        var last = NSSize.zero, steady = 0
-        for _ in 0..<60 {
+        var last: Frame?, steady = 0
+        for _ in 0..<100 {
             overlays(view)
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-            let size = view.fittingSize
-            steady = size == last ? steady + 1 : 0
-            last = size
-            if steady >= 2 { break }
+            view.layoutSubtreeIfNeeded()
+            let frame = Frame(fitting: view.fittingSize, size: view.bounds.size, pixels: pixels(of: view))
+            steady = frame == last && ready() ? steady + 1 : 0
+            last = frame
+            if steady >= 2 { return true }
         }
-        view.layoutSubtreeIfNeeded()
+        XCTFail("snapshot view did not settle: it kept changing (or was still busy) for five seconds", file: file, line: line)
+        return false
+    }
+
+    /// What one settling round saw.
+    private struct Frame: Equatable {
+        let fitting: NSSize
+        let size: NSSize
+        let pixels: Data?
+    }
+
+    /// The pixels `view` draws now.
+    @MainActor private static func pixels(of view: NSView) -> Data? {
+        guard view.bounds.width > 0, view.bounds.height > 0,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        guard let bytes = bitmap.bitmapData else { return nil }
+        return Data(bytes: bytes, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
     }
 
     /// Exports, records or compares one rendered image.
