@@ -383,6 +383,13 @@ impl Machine {
         self.exit_next = self.exit_next.min(now);
     }
 
+    /// The activity page is open (`POST /v1/network/exit-check`): only the exit check is wanted,
+    /// for `EXIT_DEMAND`. Never the web-login check or the internet probe, and the exit check
+    /// keeps its own spacing: opening the page again and again costs nothing more.
+    fn demand_exit(&mut self, now: Instant) {
+        self.demand_until = Some(now + EXIT_DEMAND);
+    }
+
     /// The probes to start now, marked as running. None in a dark wake: nobody is waiting.
     fn due(&mut self, now: Instant, dark: bool) -> Due {
         let mut due = Due::default();
@@ -548,6 +555,11 @@ pub fn path_json() -> serde_json::Value {
 /// Asks for the path to be checked again (`Machine::recheck`); the monitor runs the probes.
 pub fn recheck() {
     with_shared(|shared, now| shared.machine.recheck(now));
+}
+
+/// Asks for the exit check alone (`Machine::demand_exit`).
+pub fn demand_exit() {
+    with_shared(|shared, now| shared.machine.demand_exit(now));
 }
 
 fn shared_path_json(shared: &Shared, now: Instant) -> serde_json::Value {

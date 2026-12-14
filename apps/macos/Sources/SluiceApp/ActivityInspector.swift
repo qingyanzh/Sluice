@@ -181,6 +181,15 @@ struct ThisMacInspector: View {
         Section {
             InspectorHeader(symbol: "laptopcomputer", title: L("这台 Mac"), detail: "")
         }
+        // K2 while the core runs: read on showing, then every 10 s while the window shows; the
+        // task ends with this inspector (the page hidden, another selection). On the header,
+        // which is always drawn: the DNS group itself is empty until the first read.
+        .task(id: "\(core.state == .running)\(core.controlGeneration)") {
+            while !Task.isCancelled, core.state == .running {
+                if core.windowVisible { await core.refreshDNSPrivacy() }
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
         routeSection
         PublicExitSection(title: L("公网出口"), v4: core.publicIPAddresses[.ipv4], v6: core.publicIPAddresses[.ipv6],
                           unchecked: core.networkVerdict.conclusion == .exitFailed ? L("节点不可达，未检测") : nil,
@@ -190,11 +199,8 @@ struct ThisMacInspector: View {
         }
         .task { await core.refreshIPInfo() }
         takeoverSection
-        if let range = core.summary.fakeIPRange {
-            Section("DNS") {
-                LabeledContent("Fake IP") { Text(verbatim: range).font(DS.code) }
-            }
-        }
+        DNSPrivacySection(fakeIPRange: core.summary.fakeIPRange)
+        ServicesSection()
         // One fact once (7.4): the session's totals are the 本次流量 card's, the proxy ports the
         // 本机网络 card's; the profile is its own group here.
         Section(L("配置")) {
@@ -220,6 +226,11 @@ struct ThisMacInspector: View {
                         Text(verbatim: core.activityExit + (latency.map { " · " + LatencyReading(milliseconds: $0).text } ?? ""))
                             .lineLimit(1).truncationMode(.middle)
                     }
+                }
+                // K1 under the node, by the group's entry (the core resolves it to the node in use);
+                // none where the route ends direct.
+                if !core.defaultRouteEndsDirect, let quality = stats?.quality?[policy] ?? stats?.quality?[core.currentOutboundReference] {
+                    ConnectionQualityRow(reading: ConnectionQualityReading(quality: quality, judged: core.networkVerdict.networkWorks))
                 }
             }
         }
@@ -374,6 +385,8 @@ struct ExitInspector: View {
             Section(String(format: L("来源订阅 %@"), subscriptionShortLabel(subscription.group))) { GlanceSubscription(status: subscription, titled: false) }
         }
         trafficSection
+        // K3: the services whose last check went through this node.
+        if isNode { ServicesSection(node: exit.node) }
         appsSection
         actions
     }
@@ -503,11 +516,16 @@ struct ExitInspector: View {
                 if let kind = node.kind { LabeledContent(L("协议"), value: NodeProtocolName.display(kind)) }
                 LabeledContent(L("来源"), value: subscriptionShortLabel(node.source))
             }
+            // K1: this node's real connections, beside the node tests' availability (kept apart).
+            if let quality = stats?.quality?[exit.node] {
+                ConnectionQualityRow(reading: ConnectionQualityReading(quality: quality, judged: core.networkVerdict.networkWorks))
+            }
             if let availability = day.availability {
                 LabeledContent(L("近 24 小时可用")) {
                     Text(verbatim: DisplayFormat.percent(availability, rounding: .down) + " · " + String(format: L("测试 %lld 次"), day.samples))
                         .foregroundStyle(day.verdict == .neutral ? DS.ink2 : day.verdict.color).monospacedDigit()
                 }
+                .appHelp(L("节点测试的结果，与真实连接分开统计"))
             }
             if let test { NodeTestRow(test: test) }
             if node == nil, let manual {

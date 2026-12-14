@@ -10,6 +10,10 @@ struct TrafficStats: Decodable {
     /// Per client process, exit and policy since the core started; nil from a core before it.
     var apps: [AppTrafficTotal]? = nil
     let history: [TrafficStatsSample]
+    /// Each outbound's real connections over five minutes (K1, `stats::quality`), keyed by the
+    /// outbound's or the group's name; nil from a core before K1. Words only through
+    /// `ConnectionQualityReading`.
+    var quality: [String: ConnectionQuality]? = nil
 
     var policyNames: [String] {
         Set(policies.map(\.name) + history.flatMap { $0.policies.map(\.policy) }).sorted()
@@ -24,6 +28,30 @@ struct TrafficStats: Decodable {
                 down: Double(policy == nil ? sample.down : rates?.down ?? 0)
             )
         }
+    }
+}
+
+/// One outbound's real connections over the last five minutes, as the core judged them (K1).
+/// The app never re-judges them: `verdict` is the core's, and the figures are readings.
+struct ConnectionQuality: Decodable, Equatable {
+    /// The leaf node this entry reads (a group's entry is its current node's).
+    var outbound: String
+    /// Attempts finished in the window, target failures included.
+    var total: Int
+    var success: Int
+    var nodeFailures: Int
+    /// success / (success + node failures); nil without such attempts.
+    var successRate: Double?
+    /// Median setup time of the successful connections, in ms; nil when unmeasured.
+    var connectMs: Double?
+    /// `ok`, `attention`, `problem`; nil below ten attempts, or a name a newer core added.
+    var verdict: String?
+
+    var targetFailures: Int { max(0, total - success - nodeFailures) }
+
+    enum CodingKeys: String, CodingKey {
+        case outbound, total, success, verdict
+        case nodeFailures = "node_failures", successRate = "success_rate", connectMs = "connect_ms"
     }
 }
 

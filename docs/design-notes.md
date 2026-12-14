@@ -861,7 +861,7 @@
 
 ### 活动页接入 K1–K4（12-14，设计）
 
-这是待办 6 的设计，代码和 `design-system.md` 都还没改。依据是上面四节、“网络结论的归属：一条路径、五层”、`architecture.md` 第 3 节（四个所有者已登记）和 `design-system.md` 7.4。页面结构保持不变：状态条、分流图、三张事实卡、检查器。现有规则也都保留：只有例外着色，一个事实只出现一次，读数后不写判定词，失败写原因。不新增卡片或分组。提到 K1/K3/K4 的那几行表格在 7.4“各状态”里；9.4 讲的是桌面卡片，只需加一句。一个独立评审审过初稿，24 条意见已并入，见末尾。
+这是待办 6 的设计，12-14 已按它实现（决定与偏离见本节末“实现与决定”）。依据是上面四节、“网络结论的归属：一条路径、五层”、`architecture.md` 第 3 节（四个所有者已登记）和 `design-system.md` 7.4。页面结构保持不变：状态条、分流图、三张事实卡、检查器。现有规则也都保留：只有例外着色，一个事实只出现一次，读数后不写判定词，失败写原因。不新增卡片或分组。提到 K1/K3/K4 的那几行表格在 7.4“各状态”里；9.4 讲的是桌面卡片，只需加一句。一个独立评审审过初稿，24 条意见已并入，见末尾。
 
 **核对到的现状**（只读）
 
@@ -918,7 +918,7 @@
 
 - **K1**：随现有的 `/v1/stats`（窗口可见时 5 秒一次，隐藏时 30 秒），不加请求。活动页出现且出口层未知（来源不是 `quality`）时请内核做一次出口检测，每次页面出现最多一次，两分钟内不重复（这是内核按需检测的窗口）。
   - 推荐：内核给一个只做出口的入口（如 `POST /v1/network/check?exit=1`）。
-  - 不改内核的话，只能用整个 `network/check`，代价是每次都重测网页认证，违反规则 5 的预算。这一点待定。
+  - 不改内核的话，只能用整个 `network/check`，代价是每次都重测网页认证，违反规则 5 的预算。12-14 定：内核加只做出口的入口，路径改为 `POST /v1/network/exit-check`（见末节）。
 - **K2**：“这台 Mac”检查器显示且页面可见时，出现时读一次，之后每 10 秒读一次，隐藏就停。读的是内核的内存数据。
 - **K3**：从不定时轮询。
   - 自动检测只在页面可见、内核运行、`networkWorks` 时进行，触发条件是：
@@ -1050,7 +1050,7 @@
      - `TrafficStats.swift` 解码 `quality`，并在 `Core.recordRates` 和 `sampleStats` 两处重建时保留它。
      - 新建 `ConnectionQualityReading`。
      - `ExitFlowModel` 的输入带上每个出口的 K1 读数；`ActivityExitFlow` 加例外行；`ActivityInspector` 加两处行。
-     - 页面出现时请内核做出口检测（入口待定）。
+     - 页面出现时请内核做出口检测（`POST /v1/network/exit-check`，12-14 定）。
    - 测试：
      - `TrafficStatsTests`：有没有 `quality`、未知 verdict。
      - `ExitFlowModelTests`：确认中和网络失败时不出例外；出口层已失败时不重复；DIRECT 不写。
@@ -1090,7 +1090,7 @@
   - `offline` 或 `confirm` 状态：不发检测，结果淡显；
   - 连按“重新检测服务”：得到缓存结果，按钮被禁用。
 
-  可访问和地区受限需要受信任的证书，虚拟机做不出来。它们由 Rust 现有的注入 TLS 测试和 Swift 夹具快照覆盖；要在真实窗口里看到，需要一个只在实验室构建里打开的额外根证书开关，这是内核改动，待定。真实服务的可访问与地区受限只能在专用机上经真实节点验证。
+  可访问和地区受限需要受信任的证书，虚拟机做不出来。它们由 Rust 现有的注入 TLS 测试和 Swift 夹具快照覆盖；要在真实窗口里看到，需要一个只在实验室构建里打开的额外根证书开关；12-14 定不加（内核不加额外信任根），由夹具测试和快照覆盖，之后由专用机验证。真实服务的可访问与地区受限只能在专用机上经真实节点验证。
 - **K4**：DIRECT 连到一个关闭的端口，得到目标拒绝；经死节点连接，得到节点超时。看失败目标行的措辞。
 - 每项都截中英文、浅深色、宽窄窗口各一张，逐字段对照本节的表格。
 
@@ -1120,3 +1120,26 @@
 - 虚拟机计划：K1 改用非兜底节点；预设 id 不识别按 `url` 判断；脚本路径改正。
 
 另一条“K1 一节写 300/500 与 `LatencyClassification` 一致已过时”属于上面的历史节，只追加、不回改，这里记下：现行口径见 `architecture.md` 第 3 节，应用的测试往返延迟是 100/200 ms。
+
+**实现与决定（12-14）**
+
+用户 12-14 定的六项（仍可再改）：
+
+1. 检测的服务：有检测数据的守护服务，加上应用偏好里的用户清单。偏好分两个键：`activity.services`（添加的预设 id 或 HTTPS 网址）、`activity.services.stopped`（守护服务里点了“不再检测”的）。只有一个键时，守护服务的“不再检测”会在下次打开时又回来。
+2. 预设 id：Swift 表 `ServiceCheckCatalog`，`ServiceChecksTests.testTheCatalogMatchesTheCoresFile` 与 `resources/service-checks.json` 逐项核对 id 与名称。内核不加列预设的端点。
+3. 页面打开时的出口检测：内核新增只做出口的入口，不重跑网页认证与外网探测，也不缩短出口检测自己的 60 秒间隔（`Machine::demand_exit`）。路径是 `POST /v1/network/exit-check`，不用 `?exit=1`：旧内核的路由不看查询参数，`?exit=1` 在旧内核上会跑一次完整的重测；单独的路径在旧内核上回 404，应用记下这个内核不支持，静默回退，不再请求。Rust 测试：`netstate::tests::the_exit_demand_runs_only_the_exit_check_and_keeps_its_spacing`、`api::quality_tests::exit_check_answers_the_path_on_its_own_route`。
+4. 内核不加额外信任根。“可访问”“地区受限”由夹具测试和快照覆盖，之后在专用机验证。
+5. K2 保持中性，不进结论。
+6. 桌面卡片不显示服务结果（`design-system.md` 9.4 的拟改句按此改写）。
+
+做法与所有者：
+
+- **K4**：`ConnectionFailure`（与 `CoreNetworkPath` 同在 `API.swift`，代码类型复用 `CoreNetworkPath.Code`），`Connection.failure`、`DashboardRequest.failure`；措辞 `NetworkVerdictPresentation.connectionFailureText(_:viaNode:)`。目标阶段默认无主语（“连接被拒绝”）；经节点时 refused、unreachable 写“目标拒绝连接”“目标地址不可达”，connect、handshake、denied 本来带“节点”二字，目标阶段改写“无法连接目标”“目标握手失败”“目标拒绝访问”。`ActivityFacts.failingTargets` 的原因是主机最常见的“代码 + 阶段”（`FailingTarget.Reason`）；列表里只要有一条连接带 `failure`，就按内核分类，重试后成功的连接不算失败，否则回退读 `notes`。请求检查器的结论行改读代码。网络确认中或 1–3 层失败时传入空名单，不新增行，已有行按 60 秒规则淡出。失败目标的主机经 `PrivacyDisplay.redact`。
+- **虚拟机第 20 轮（同批修）**：失败目标“正在”的定义改为最近 60 秒内还有失败、且最后一次失败之后没有成功（成功按连接开始时间，失败按结束时间）；恢复或沉寂的目标不再列入，行转灰，60 秒后去掉。协调者给的“自上次成功以来失败多于成功”一条没有采用：它会让沉寂的主机在 10 分钟窗口里一直算正在失败，正是第 20 轮看到的问题。另修：禁用的文字链接（`inlineLink`，含 faint）一律用系统禁用文字色（`LinkWords`），“全部添加”不再显示成深色墨。
+- **K1**：`TrafficStats.quality`（`ConnectionQuality`），`Core.recordRates` 与 `sampleStats` 都带上；`ConnectionQualityReading` 管写法与颜色，`ConnectionQualityRow` 是检查器的一行。`ExitFlowTracker.Input.quality`、`networkJudged` 传入，`Exit.quality` 只在非 DIRECT 时设置，例外由 `ConnectionQualityReading.exception` 判断是否写。出口检测由 `Core.demandExitCheck` 在页面出现时请求（`ExitCheckDemand`：同一内核两分钟一次，404 后不再请求）。
+- **K2**：`DNSPrivacy`、`DNSPrivacyReading`、`Core.dnsPrivacy`（带读取时的 `controlGeneration`），“这台 Mac”检查器显示且窗口可见时 10 秒一读。kind 词表 12 项，`DNSPrivacyTests` 从 `src/` 的 `Cause::new("…")` 收集核对；第 12 种是 `purpose`（`proxy_endpoint`、`network_check`），写“用途”。`causes_truncated` 的“另有 N 项未记录”写在原因行的悬停里，不占一行。同名原因的引导与目标两种 purpose 合成一项。
+- **K3**：`ServiceChecks`（`Core.serviceChecks`）、`ServiceCheckReading`、视图 `ServicesSection`/`ServicesGroup`/`ServiceRow`/`ServiceURLSheet`。触发：页面出现（无结果、超过 10 分钟、代次不同）、每秒的页面刷新里只看“刚加入的服务”和“线路已不是策略组当前叶节点”；自动触发对同一服务一分钟内不重发（缓存的结果保留旧线路，否则会每秒再问一次）。卡片例外经 `ExitFlowTracker.Input.services` 传入，网络未证实或此节点已是出口层失败时不写。活动页原本没有弹框枚举，“检测网址”是单独的 `ServiceURLSheet`。
+- **英文**：每个新键在 `Localizable.strings` 写一次。已有的键沿用原译文，因此原因的 kind 词“规则”“DNS 规则”“配置”“用途”读作 Rules、DNS Rules、Config、Used by，不是设计表里的 Rule、DNS rule、Setting；“节点拒绝连接”的英文改为 Node refused the connection（守护隐私检测的同一词也随之改）。
+
+验证到单元级：Swift 日常集、`cargo test --lib`、严格 clippy、快照（未接受）。虚拟机、专用机都还没做。
+

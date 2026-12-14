@@ -137,6 +137,20 @@ final class Core {
     var networkWasDown = false
     var networkChecking = false
     var networkSleeping = false
+    /// When the activity page last asked the core for its exit check, and whether this core has none.
+    @ObservationIgnored var exitCheckDemand = ExitCheckDemand()
+    /// The exit check alone, injected by tests; nil asks the running core (`APIClient.checkExit`).
+    @ObservationIgnored var exitCheckOverride: ExitCheckRequest?
+    /// The core's DNS account (K2), read while this Mac's inspector shows (`refreshDNSPrivacy`).
+    var dnsPrivacy: DNSPrivacyRead?
+    /// The core that answered 404 for the DNS account: not asked again until another core runs.
+    @ObservationIgnored var dnsPrivacyUnsupported: UUID?
+    /// The DNS account's read, injected by tests; nil asks the running core.
+    @ObservationIgnored var dnsPrivacyOverride: (() async throws -> DNSPrivacy?)?
+    /// K3: the services the activity page checks and the core's last answers (`ServiceChecks`).
+    @ObservationIgnored let serviceChecks = ServiceChecks()
+    /// The service check, injected by tests; nil asks the running core (`APIClient.checkServices`).
+    @ObservationIgnored var serviceCheckOverride: (([ServiceCheckRequest]) async throws -> [ServiceCheckResult]?)?
     /// The core's account of the network at the last reading (`netstate`), while it runs.
     var coreNetworkEpoch: CoreNetworkEpoch?
     var coreConnectivity: CoreConnectivity?

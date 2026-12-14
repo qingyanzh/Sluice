@@ -456,9 +456,10 @@ extension View {
         // The system's link button (accent words, hand pointer) or, faint, its borderless button.
         // The link's theme blue set here: under the window's neutral tint the system link drew
         // its words black or white (VM 12-12: 批量选择, 添加条件).
-        // Only while enabled: a colour set on the button replaces the link's own disabled grey,
-        // and 全部添加 with every candidate already added read as an action (12-14).
-        if faint { buttonStyle(.borderless).foregroundStyle(DS.ink2).font(DS.footnote) } else { buttonStyle(.link).modifier(LinkWords()).font(DS.footnote) }
+        // Disabled, both take the system's disabled text colour (`LinkWords`): a colour set on
+        // the button replaces the link's own disabled grey, and without one the neutral tint drew
+        // 全部添加 with every candidate already added in dark ink, as an action (VM round 20).
+        if faint { buttonStyle(.borderless).modifier(LinkWords(ink: DS.ink2)).font(DS.footnote) } else { buttonStyle(.link).modifier(LinkWords(ink: AccentRole.link.color)).font(DS.footnote) }
     }
 
     /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow
@@ -1450,10 +1451,13 @@ extension EnvironmentValues {
     }
 }
 
-/// A text link's theme blue while it can be used; disabled, the system link's own grey.
-private struct LinkWords: ViewModifier {
+/// A text link's words: its ink (theme blue, or faint) while it can be used; disabled, always
+/// the system's disabled text colour, never the ink or the window tint's black.
+struct LinkWords: ViewModifier {
     @Environment(\.isEnabled) private var enabled
+    let ink: Color
+    static let disabledInk = Color(nsColor: .disabledControlTextColor)
     func body(content: Content) -> some View {
-        if enabled { content.foregroundStyle(AccentRole.link.color) } else { content }
+        content.foregroundStyle(enabled ? ink : Self.disabledInk)
     }
 }

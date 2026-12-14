@@ -142,6 +142,23 @@ extension Core {
         await requestNetworkCheck { try await api.checkNetwork() }
     }
 
+    /// The activity page appeared (design rule 5): while the exit layer is unknown and the
+    /// network below it works, the core is asked once for its exit check alone. At most once per
+    /// appearance and not again within two minutes (the core's own demand window); never for a
+    /// core without the endpoint, until another core runs.
+    func demandExitCheck(now: Date = Date()) async {
+        guard state == .running, exitCheckOverride != nil || api != nil else { return }
+        guard networkVerdict.wantsExitCheck, exitCheckDemand.allows(control: controlGeneration, now: now) else { return }
+        let control = controlGeneration
+        exitCheckDemand.asked(control: control, now: now)
+        let check = exitCheckOverride ?? { [weak self] in try await self?.api?.checkExit() }
+        let answer: CoreNetworkPath??
+        do { answer = try await check() } catch { return }
+        guard !Task.isCancelled, controlGeneration == control else { return }
+        guard let path = answer ?? nil else { exitCheckDemand.unsupported(control: control); return }
+        receiveCoreNetwork(connectivity: coreConnectivity, path: path)
+    }
+
     /// The core left `.running` (stopped, exited, failed, restarting): its verdict goes with
     /// it and only the system's link is left. A notice about the core's verdict is withdrawn
     /// without a “网络已恢复”: nothing came back, Sluice just no longer judges.
@@ -262,3 +279,27 @@ struct CoreNetworkEpoch: Equatable {
         previous.map { $0.control == control && $0.generation < generation } ?? false
     }
 }
+
+/// When the activity page may ask the core for its exit check: once per two minutes for one core
+/// (`Core.controlGeneration`), never again for a core that does not have the endpoint.
+struct ExitCheckDemand: Equatable {
+    static let spacing: TimeInterval = 120
+    private var lastAsked: (control: UUID, at: Date)?
+    private var unsupportedControl: UUID?
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.lastAsked?.control == b.lastAsked?.control && a.lastAsked?.at == b.lastAsked?.at && a.unsupportedControl == b.unsupportedControl
+    }
+
+    func allows(control: UUID, now: Date) -> Bool {
+        if unsupportedControl == control { return false }
+        guard let last = lastAsked, last.control == control else { return true }
+        let elapsed = now.timeIntervalSince(last.at)
+        return elapsed < 0 || elapsed >= Self.spacing
+    }
+    mutating func asked(control: UUID, now: Date) { lastAsked = (control, now) }
+    mutating func unsupported(control: UUID) { unsupportedControl = control }
+}
+
+/// Asks the core for its exit check alone; nil from a core without the endpoint.
+typealias ExitCheckRequest = () async throws -> CoreNetworkPath?

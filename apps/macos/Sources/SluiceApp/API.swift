@@ -500,6 +500,28 @@ struct CoreNetworkPath: Decodable, Equatable {
     }
 }
 
+/// Why a connection failed, as the core classified it where the error happened (K4,
+/// `connection_failure`; names in `resources/connection-failure-codes.txt`): its code and whether
+/// it failed at the node or at the target. Words only through `NetworkVerdictPresentation`.
+/// A code a newer core adds reads as a plain failure, never as unreadable.
+struct ConnectionFailure: Equatable, Hashable {
+    /// The same names as the exit layer's connection codes: one table (`NetworkPathTests`).
+    typealias Code = CoreNetworkPath.Code
+    enum Stage: String, CaseIterable { case node, target }
+    let code: Code
+    let stage: Stage
+
+    init(code: Code, stage: Stage) { self.code = code; self.stage = stage }
+
+    /// The core's pair of fields; nil without a code (a success, or a core older than K4).
+    init?(code raw: String?, stage rawStage: String?) {
+        guard let raw else { return nil }
+        // Only connection codes describe a connection; anything else is a plain failure.
+        let code = Code(rawValue: raw).flatMap { $0.rawValue.hasPrefix("connection.") ? $0 : nil } ?? .failed
+        self.init(code: code, stage: rawStage.flatMap(Stage.init(rawValue:)) ?? .target)
+    }
+}
+
 struct CoreCapability: Decodable, Equatable {
     let state: String
     var detail: String? = nil
@@ -668,6 +690,38 @@ struct APIClient {
     /// the path as it stands; the new results follow as `connectivity` events.
     func checkNetwork() async throws -> CoreNetworkPath {
         try JSONDecoder().decode(CoreNetworkPath.self, from: await request("POST", "/v1/network/check", timeout: 5))
+    }
+
+    /// The activity page is open: the exit check alone (`POST /v1/network/exit-check`), never the
+    /// web login or internet probes. Nil from a core without it (404): nothing else is asked then.
+    func checkExit() async throws -> CoreNetworkPath? {
+        do {
+            return try JSONDecoder().decode(CoreNetworkPath.self, from: await request("POST", "/v1/network/exit-check", timeout: 5))
+        } catch let error as APIError where error.status == 404 {
+            return nil
+        }
+    }
+
+    /// The current resolver's DNS account (K2, `GET /v1/dns/privacy`); nil from a core without it.
+    func dnsPrivacy() async throws -> DNSPrivacy? {
+        do {
+            return try JSONDecoder().decode(DNSPrivacy.self, from: await request("GET", "/v1/dns/privacy", timeout: 5))
+        } catch let error as APIError where error.status == 404 {
+            return nil
+        }
+    }
+
+    /// The core's service checks (K3, `POST /v1/services/check`), one answer per request in order;
+    /// nil from a core without them (404). At most 32 a batch, four at a time, eight seconds each.
+    func checkServices(_ requests: [ServiceCheckRequest]) async throws -> [ServiceCheckResult]? {
+        struct Body: Encodable { let services: [ServiceCheckRequest] }
+        struct Answer: Decodable { let results: [ServiceCheckResult] }
+        do {
+            let data = try await request("POST", "/v1/services/check", timeout: 90, body: try JSONEncoder().encode(Body(services: requests)))
+            return try JSONDecoder().decode(Answer.self, from: data).results
+        } catch let error as APIError where error.status == 404 {
+            return nil
+        }
     }
 
     func policies() async throws -> [PolicyGroup] {

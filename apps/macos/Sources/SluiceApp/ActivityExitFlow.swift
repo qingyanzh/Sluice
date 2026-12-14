@@ -115,8 +115,14 @@ struct ActivityExitFlowSection: View {
         var input = ExitFlowTracker.Input.live(core: core, guardStatus: guardState.status,
                                                mode: display.mode, pinned: display.pinned, hidden: display.hidden)
         input.selected = selected
-        let failing = core.state == .running ? ActivityFacts.failingTargets(core.connections, now: input.now, limit: .max) : nil
+        // While the network is unproven or down no new target joins (its failures say nothing
+        // about the target); the rows already shown fade by the hold rule (design-notes K1–K4).
+        let failing: [ActivityFacts.FailingTarget]? = core.state != .running ? nil
+            : core.networkVerdict.networkWorks ? ActivityFacts.failingTargets(core.connections, now: input.now, limit: .max) : []
         inspection.update(input, failing: failing, animated: !reduceMotion)
+        // K3 at each look: a service just added, or one whose route now leads elsewhere (no request
+        // otherwise; `ServiceChecks.due`).
+        Task { await core.checkServices(.look, visible: pageActive && core.windowVisible) }
         // A selection the tracker no longer knows (quiet past the minute, or gone): back to this Mac.
         let model = inspection.model
         switch selection {
@@ -761,8 +767,9 @@ struct ExitFlowCard: View {
         let line = [route, exit.ip.map(privacy.exitIP)].compactMap { $0 }.joined(separator: " · ")
         return line.isEmpty ? nil : line
     }
-    /// Line 3, only when something is out of the ordinary: the exit layer's reason, a guard check
-    /// that could not run (attention: not a wrong exit), a wrong exit, the refusals (problems).
+    /// Line 3, only when something is out of the ordinary, in this order (7.4): the exit layer's
+    /// reason, the guard's state (a check that could not run: attention; a wrong exit), the
+    /// refusals, the node's real connections (K1), the services through it (K3).
     static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] {
         var out: [(String, Verdict)] = []
         if let problem = exit.problem { out.append((problem, .problem)) }
@@ -773,6 +780,12 @@ struct ExitFlowCard: View {
             out.append((state.word, state.verdict))
         }
         if let refusals = refusals(exit) { out.append((refusals, .problem)) }
+        // K1: the core judged this node's real connections attention or problem.
+        if let quality = exit.quality?.exception(isDirect: exit.kind == .direct, exitFailed: exit.problem != nil) {
+            out.append(quality)
+        }
+        // K3: the services checked through this node that failed.
+        if let services = ServiceCheckReading.exception(exit.services) { out.append((services.text, .problem)) }
         return out
     }
 
@@ -840,11 +853,15 @@ struct ExitFlowCard: View {
     }
 
     private func exceptionItems(_ exceptions: [(String, Verdict)]) -> some View {
-        ForEach(Array(exceptions.enumerated()), id: \.offset) { _, item in
+        // The services' item names each one on hover (“2 个服务异常”).
+        let services = ServiceCheckReading.exception(exit.services)
+        let quality = exit.quality?.exception(isDirect: exit.kind == .direct, exitFailed: exit.problem != nil)
+        return ForEach(Array(exceptions.enumerated()), id: \.offset) { _, item in
             HStack(spacing: 4) {
                 Circle().fill(item.1.color).frame(width: 6, height: 6)
                 Text(verbatim: item.0).font(DS.footnote).foregroundStyle(item.1.color).fixedSize(horizontal: false, vertical: true)
             }
+            .help(item.0 == services?.text ? services?.help ?? "" : item.0 == quality?.0 ? exit.quality?.help ?? "" : "")
         }
     }
 
@@ -912,6 +929,8 @@ extension ExitFlowTracker.Input {
                     defaultGroup: policy.isEmpty || policy == "DIRECT" ? nil : policy,
                     names: Dictionary(core.catalogNodes.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
                     exitProblem: exitFailure.map { e in (node: e.node, reason: e.code.map(NetworkVerdictPresentation.reasonText) ?? L("连接失败")) },
+                    quality: core.stats?.quality ?? [:], networkJudged: verdict.networkWorks,
+                    services: core.serviceChecks.problems(core.checkedServices),
                     mode: mode, pinned: pinned, hidden: hidden)
     }
 }

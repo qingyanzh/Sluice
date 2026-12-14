@@ -45,7 +45,11 @@ struct ActivityView: View {
             .onChange(of: selection, initial: true) { _, new in inspection.selection = new }
             // Failing rows belong to one run of the core: a stop, start or restart clears them at
             // once, between the once-a-second reads and while the page is hidden (it stays alive).
-            .onChange(of: core.state) { if live { inspection.coreStateChanged() } }
+            .onChange(of: core.state) {
+                if live { inspection.coreStateChanged() }
+                // Another core may know what this one did not (service checks, a preset).
+                core.serviceChecks.coreChanged(control: core.controlGeneration)
+            }
     }
     @ViewBuilder private var liveBody: some View {
         // The live feed is read here, inside `LiveScope`, and handed down: a section reading it
@@ -59,6 +63,14 @@ struct ActivityView: View {
         // The exit flow reads live per-connection speeds: without this the core was never asked
         // for them here, and they stayed at zero.
         .onPageVisibility { visible in core.observeActiveConnections(visible, source: "activity") }
+        // Each time the page appears: the core's exit check alone while the exit is unknown (K1,
+        // design rule 5; `Core.demandExitCheck` keeps it to once in two minutes).
+        // K3 too: the services without a recent result for this network (never while hidden).
+        .task(id: pageActive) {
+            guard live, pageActive else { return }
+            await core.demandExitCheck()
+            await core.checkServices(.appeared, visible: core.windowVisible)
+        }
     }
 }
 

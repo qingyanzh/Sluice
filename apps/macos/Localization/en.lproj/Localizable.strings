@@ -3361,7 +3361,7 @@
 "节点不支持 UDP" = "Node does not support UDP";
 "节点已禁用 UDP" = "UDP is disabled for this node";
 "节点已禁用 QUIC" = "QUIC is disabled for this node";
-"节点拒绝连接" = "Node rejects connections";
+"节点拒绝连接" = "Node refused the connection";
 "内核未提供 UDP 能力" = "Core did not report UDP capability";
 "UDP 探测出口与 TCP 样本一致" = "UDP probe exit matches the TCP sample";
 "UDP 出口不匹配，已拦截" = "UDP exit does not match; blocked";
@@ -4360,3 +4360,67 @@
 "与设置中的“隐私”同步，作用于页面、菜单、事件与日志；已送达的系统通知、配置文本编辑器与诊断导出按各自规则处理" = "Same as Privacy in Settings; applies to pages, menus, events and logs. Delivered system notifications, the config text editor and the diagnostics export follow their own rules";
 "页面旁的眼睛按钮与此处同步。隐藏后不在悬停时显示全文，拷贝按钮不可用；事件列表与日志随开关即时遮盖。已送达的系统通知不变；配置文本编辑器显示原文，以便编辑；诊断导出另行脱敏，不受此设置影响" = "The eye buttons beside each section change the same setting. Hidden values are not revealed on hover and cannot be copied; the event list and the logs follow the switch at once. Delivered system notifications stay as they are; the config text editor shows the original text so it can be edited; the diagnostics export has its own redaction and is not affected";
 "改用其他邮箱" = "Use Another Email";
+
+/* Activity page: connection failures by stage (K4) */
+"节点连接超时" = "Node connection timed out";
+"节点地址不可达" = "Node address unreachable";
+"节点域名解析失败" = "Node name lookup failed";
+"节点 TLS 握手失败" = "Node TLS handshake failed";
+"节点连接失败" = "Node connection failed";
+"无法连接目标" = "Cannot connect to the target";
+"目标拒绝连接" = "Target refused the connection";
+"目标地址不可达" = "Target address unreachable";
+"目标握手失败" = "Target handshake failed";
+"目标拒绝访问" = "Target denied access";
+
+/* Activity page: a node's real connections (K1) */
+"近 5 分钟真实连接" = "Real connections, last 5 min";
+"成功率 %@ · 建立耗时 %@" = "Success rate %1$@ · setup time %2$@";
+"近 5 分钟成功率 %@ · 建立耗时 %@" = "5-min success rate %1$@ · setup time %2$@";
+"暂无连接" = "No connections";
+"成功 %lld 次，节点失败 %lld 次，目标失败 %lld 次。成功率不计目标失败，少于 10 次连接不作判定" = "%1$lld succeeded, %2$lld failed at the node, %3$lld failed at the target. The success rate leaves out target failures; under 10 connections are not rated";
+"节点测试的结果，与真实连接分开统计" = "From node tests, counted apart from real connections";
+
+/* Activity page: DNS account (K2) */
+"DNS 路由" = "DNS route";
+"规则匹配" = "Rule matching";
+"主机映射" = "Host";
+"网络 DNS" = "Network DNS";
+"上游" = "Upstream";
+"始终使用真实 IP" = "Always real IP";
+"无法确认" = "Not confirmed";
+"暂无查询" = "No queries yet";
+"未直连发出" = "None sent directly";
+"部分直连发出" = "Some sent directly";
+"均直连发出" = "All sent directly";
+"DNS 查询" = "DNS queries";
+"直连发出" = "Sent directly";
+"系统解析" = "System resolver";
+"%lld 次，其中代理与 DNS 服务器名称 %lld 次" = "%1$lld, %2$lld of them for proxy or DNS server names";
+"%@ 等 %lld 项" = "%1$@ and %2$lld more";
+"另有 %lld 项未记录" = "%lld more not recorded";
+"%lld 次，无法确认是否发出" = "%lld calls, not confirmed as sent";
+"应答 %lld 次" = "%lld answers";
+"自内核启动或重载以来，仅含内核发出的 DNS 查询，浏览器自带的 DNS 不在其中" = "Since the core started or reloaded; only queries the core sent. A browser's own DNS is not included";
+
+/* Activity page: service checks (K3) */
+"暂无检测的服务" = "No services checked";
+"可访问" = "Accessible";
+"地区受限" = "Region restricted";
+"无法访问" = "Not accessible";
+"该网址有响应，不代表可以登录或播放" = "This URL responds; sign-in and playback are not checked";
+"%@ 地区受限" = "%@ region restricted";
+"%@ 无法访问" = "%@ not accessible";
+"%lld 个服务异常" = "%lld services with problems";
+"HTTP %lld" = "HTTP %lld";
+"检测目标过多，稍后重试" = "Too many check targets, retry later";
+"检测排队超时" = "Check queue timed out";
+"检测已取消" = "Check cancelled";
+"重新检测服务" = "Check Services Again";
+"%lld 秒后可重新检测" = "Can check again in %lld s";
+"添加服务" = "Add Service";
+"其他网址…" = "Other URL…";
+"不再检测" = "Stop Checking";
+"检测网址" = "Check a URL";
+"网址" = "URL";
+"网址须为 HTTPS" = "URL must be HTTPS";

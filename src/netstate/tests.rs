@@ -692,6 +692,29 @@ fn a_restarted_monitor_forgets_the_last_runs_path() {
 }
 
 #[test]
+fn the_exit_demand_runs_only_the_exit_check_and_keeps_its_spacing() {
+    let t = Instant::now();
+    let mut m = online(t);
+    give_exit(&mut m, exit("HK", ExitOutcome::Unknown));
+    let g = m.generation;
+    m.demand_exit(t);
+    assert_eq!(m.due(t, false), Due { internet: None, captive: None, exit: Some(g) }, "never the login check or the probe");
+    m.exit_checked(g, ExitReading { checked: true, ..exit("HK", ExitOutcome::Unknown) }, at(t, 2));
+    m.demand_exit(at(t, 3));
+    assert_eq!(m.due(at(t, 3), false), Due::default(), "the exit check's spacing holds");
+    assert_eq!(m.due(at(t, EXIT_SPACING.as_secs()), false).exit, Some(g), "asked again after the spacing");
+    // Unproven below: nothing at all, not even the probe a full recheck would start.
+    let mut unproven = connected(t);
+    let g = unproven.generation;
+    let first = unproven.due(t, false);
+    assert_eq!((first.internet, first.captive), (Some(g), Some(g)));
+    unproven.probed(g, false, at(t, 1));
+    unproven.captive_answered(g, CaptiveAnswer::Clear, at(t, 1));
+    unproven.demand_exit(at(t, 2));
+    assert_eq!(unproven.due(at(t, 2), false), Due::default(), "the exit demand starts no probe or login check");
+}
+
+#[test]
 fn recheck_is_spaced_and_only_reprobes_what_is_unproven() {
     let t = Instant::now();
     let mut m = online(t);

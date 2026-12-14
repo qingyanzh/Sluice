@@ -292,3 +292,22 @@ async fn exit_layer_reads_only_the_fallback_node() {
     router.set_mode(crate::router::Mode::Direct);
     assert_eq!(router.exit_reading(since).node.as_deref(), Some("DIRECT"));
 }
+
+/// The activity page's exit check has its own path: it answers the path as `/v1/network/check`
+/// does. An older core answers 404 there (the app then asks for nothing), never a full recheck.
+#[tokio::test]
+async fn exit_check_answers_the_path_on_its_own_route() {
+    let core = core("[Proxy]\nA=direct\n[Rule]\nFINAL,A\n");
+    let (mut client, server) = tokio::io::duplex(65536);
+    let serving = tokio::spawn(handle_stream(server, core, Arc::new("token".into()), 6170));
+    client
+        .write_all(b"POST /v1/network/exit-check HTTP/1.1\r\nHost: localhost:6170\r\nAuthorization: Bearer token\r\nContent-Length: 0\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).await.unwrap();
+    serving.await.unwrap().unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body: serde_json::Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(body["layers"].is_array() && body["verdict"].is_object(), "{body}");
+}

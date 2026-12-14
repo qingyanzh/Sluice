@@ -17,6 +17,10 @@
 //!   POST /v1/network/check                  check the network path again (web login, internet if unproven, and
 //!                                           the fallback node for two minutes while it has no connections); returns `path`
 //!                                           as it stands: the new results come with `connectivity` events
+//!   POST /v1/network/exit-check             the exit check alone (the activity page is open): the fallback node for
+//!                                           two minutes while it has no connections, never the web login or internet
+//!                                           probes; returns `path` as /v1/network/check does. A new path, so an older
+//!                                           core answers 404 instead of running every check (it ignores queries)
 //!   POST /v1/network/refresh                after a network change: `unchanged`, `repaired` (enhanced mode's scoped
 //!                                           route moved to the new gateway in place) or `restart` (another interface)
 //!   GET  /v1/trace?target=<host[:port]>[&url=<url>&process=<name>&src=<ip:port>&sniffed=<name>]
@@ -641,6 +645,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         }
         ("POST", "/v1/network/check") => {
             crate::netstate::recheck();
+            ("200 OK", crate::netstate::path_json().to_string())
+        }
+        ("POST", "/v1/network/exit-check") => {
+            crate::netstate::demand_exit();
             ("200 OK", crate::netstate::path_json().to_string())
         }
         ("POST", "/v1/network/refresh") => {

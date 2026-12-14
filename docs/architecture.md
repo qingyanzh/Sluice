@@ -55,12 +55,12 @@
 | 物理网络（网卡、路由器、DNS） | 内核 `policy::physical_network` | 内核内部；系统扩展经 FFI | NE 经 `sluice_physical_dns` 读取 DNS；接口/路由/DNS 恢复决定由 Rust FFI 提供 |
 | 网络发生了变化 | 内核（维护循环每 2 秒读一次） | 事件 `/v1/events` | 应用订阅 connectivity 并轮询 netstate 代次；NWPath 只供启动/旧内核后备；NE 定时读取 Rust 恢复决定 |
 | 哪些网卡是隧道 | 内核 `policy::is_tunnel` | 系统扩展经 FFI | 已删除 NE 前缀副本，FFI 共用 policy |
-| DNS 解析隐私及本机解析原因 | 内核 `dns::privacy`，各 Resolver 独立持有证据 | 鉴权 `/v1/dns/privacy` | 按实际查询传输移交判定；无样本与不可观测项显式输出，应用只显示 |
+| DNS 解析隐私及本机解析原因 | 内核 `dns::privacy`，各 Resolver 独立持有证据 | 鉴权 `/v1/dns/privacy`；应用 `DNSPrivacy` 解码、`DNSPrivacyReading` 措辞（`Core.dnsPrivacy`，“这台 Mac”检查器显示时 10 秒一读） | 按实际查询传输移交判定；无样本与不可观测项显式输出，应用只显示 |
 | fake IP 与目标还原 | 内核 `fakeip::Pool`、`Router::destination` | 所有入口 | 已统一 |
 | 连接走哪个出口 | 内核 `Router` | `/v1/trace`、`/v1/connections` | 已统一 |
-| 单条连接的失败代码与阶段 | 内核 `connection_failure`（协议事实与类型），`conns::Traffic` 保存 | `/v1/connections` 的 `failure`、`failure_stage` | 独立连接代码表，不从 notes 推断；不属于当前问题板 |
-| 服务可达性、明确地区受限与检测限频 | 内核 `services::Checker`（Reloader 持有），特征 `resources/service-checks.json` | 鉴权 `POST /v1/services/check` | 路由用同一 preview Decision；网络读 netstate；失败用 K4；应用只显示，首页可达不证明播放或登录 |
-| 节点真实连接质量 | 内核 `stats::quality`；Router 登记尝试和投影当前组选择 | `/v1/stats.quality` | 五分钟窗口，目标失败不惩罚节点；300/500 ms 档位是真实连接的建立时间（首次响应口径）；应用的 `LatencyClassification` 判的是测试往返延迟（100/200 ms，2026-12-11 起），两者各自持有 |
+| 单条连接的失败代码与阶段 | 内核 `connection_failure`（协议事实与类型），`conns::Traffic` 保存 | `/v1/connections` 的 `failure`、`failure_stage`；应用 `ConnectionFailure`（`Connection.failure`，代码复用 `CoreNetworkPath.Code`），措辞只在 `NetworkVerdictPresentation.connectionFailureText` | 独立连接代码表，不从 notes 推断；不属于当前问题板 |
+| 服务可达性、明确地区受限与检测限频 | 内核 `services::Checker`（Reloader 持有），特征 `resources/service-checks.json` | 鉴权 `POST /v1/services/check`；应用 `ServiceChecks`（`Core` 持有：清单、触发、合并、是否支持）、`ServiceCheckReading`（措辞），预设 id 表 `ServiceCheckCatalog` 与特征文件由测试核对 | 路由用同一 preview Decision；网络读 netstate；失败用 K4；应用只显示，首页可达不证明播放或登录 |
+| 节点真实连接质量 | 内核 `stats::quality`；Router 登记尝试和投影当前组选择 | `/v1/stats.quality`；应用 `TrafficStats.quality`（`ConnectionQuality`），写法与颜色只经 `ConnectionQualityReading`；活动页出现且出口层未知时 `POST /v1/network/exit-check` 只请内核做出口检测（`Core.demandExitCheck`） | 五分钟窗口，目标失败不惩罚节点；300/500 ms 档位是真实连接的建立时间（首次响应口径）；应用的 `LatencyClassification` 判的是测试往返延迟（100/200 ms，2026-12-11 起），两者各自持有 |
 | 节点测试的三个读数与测试历史 | 内核 `Router::test_node`（建连耗时、首次响应、往返延迟），记录在 `stats::node_tests` | 测试端点与 `/v1/policies` 的读数字段，`GET /v1/nodes/history` | 2026-12-11 起手动、后台、脚本、API、命令行同一口径，每次都记，存于配置旁 `node-tests.jsonl`；url-test 按 `latency-metric` 选路（建连耗时各协议量到的位置不同，不参与选路）。应用的“延迟”是往返延迟，只经 `NodeTestResult.shownLatency` 换算；可用率读内核记录（`NodeTestHistory`），旧的 `node-quality.json` 改名留存、不显示 |
 | 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | 已统一；UDP 的 `DatagramPermit` 在队列同步移交时核对网络、地址族与探测证据；`expected_guard` 与路由决定有一致性测试 |
 | 节点 UDP 能力、守护 UDP 出口与 ECH 查询许可 | 内核 Router / Guard，DNS 重建 HTTPS 记录 | `/v1/guard`、路由追踪；应用只显示 | 配置许可、静态能力和实际检测分开 |
