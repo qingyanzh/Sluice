@@ -858,3 +858,265 @@
 - **规则**：字段成对出现；成功（含重试后成功）、REJECT、正常 EOF、主动关闭不标失败；错误在发生处携带类型/阶段，绝不检查文字。DIRECT/命名直连归 target；代理建立期间默认 node，只有协议明确报告目标失败才归 target。relay 中间跳的目标错误归 node，最后一跳归 target。
 - **状态表**：TCP 拒绝/不可达→refused/unreachable；解析出错→dns；握手关闭/非法回复→handshake；认证拒绝→authentication；超时→timeout；TLS 失败→tls；明确代理目标拒绝/不可达→target 对应代码；其余→failed。代理的未知远端错误保留 node，不能凭文字细分；透明 TLS 无法观察目标 TLS。失败记录在结束后保留，重试成功清空，已有字段语义不变。
 - **验证**：先用 API 回环夹具证明节点拒绝、握手关闭、SOCKS/HTTP 目标失败、认证、超时缺字段，再测试分类、代码表、DIRECT、成功/REJECT、重试、MITM、UDP、流错误；运行全量 cargo test 和严格 clippy。全部构建用用户指定 CARGO_TARGET_DIR；不启动已安装内核、Helper 或系统代理，不访问公网。
+
+### 活动页接入 K1–K4（12-14，设计）
+
+这是待办 6 的设计，代码和 `design-system.md` 都还没改。依据是上面四节、“网络结论的归属：一条路径、五层”、`architecture.md` 第 3 节（四个所有者已登记）和 `design-system.md` 7.4。页面结构保持不变：状态条、分流图、三张事实卡、检查器。现有规则也都保留：只有例外着色，一个事实只出现一次，读数后不写判定词，失败写原因。不新增卡片或分组。提到 K1/K3/K4 的那几行表格在 7.4“各状态”里；9.4 讲的是桌面卡片，只需加一句。一个独立评审审过初稿，24 条意见已并入，见末尾。
+
+**核对到的现状**（只读）
+
+- 应用还没读这四项中的任何一项：
+  - `TrafficStats` 不解码 `quality`，`Connection` 不解码 `failure`/`failure_stage`。
+  - 应用不调用 `/v1/dns/privacy`，也不调用 `/v1/services/check`。
+  - 正在失败的目标按 `notes` 的 `failed`/`timeout` 计数，原因只分“连接超时”和“连接失败”两种（`ActivityFacts.failingTargets`）。
+- `Core.recordRates` 重建 `stats` 时只抄 policies、nodes、apps、history。加了 `quality` 也要在这里一起抄，否则每秒被清空一次。
+- 五层设计的规则 5 要求活动页打开时请内核做出口按需检测。现在只有通知列表里网络问题的“重新检测”（`AppEvents.swift:529`）会调用 `POST /v1/network/check`，所以空闲时出口层一直是未知。这个接口还会重测网页认证、在外网未证实时做直连探测，不能当作“页面已打开”的信号。
+- K1 为 DIRECT 也建了窗口，只排除 REJECT。出口层把 DIRECT 当作正常，所以活动页不显示 DIRECT 的 K1。
+- K1 只给 `verdict`，不说是成功率还是建立耗时触发的，所以卡片上两个读数一起写，由判定着色，应用不自己套阈值。
+- K3 的线路由内核按规则预览决定（结果里带 `route`），不按出口卡片选。K3 只信任 webpki 根证书（`trojan::tls_client`），本机自签证书的桩得不到 available。
+- 正在进行的同一目标共用结果时，内核原样返回 60000 的 `retry_after_ms`，不按已过时间重算，所以只能当上限用。
+- 守护名就是预设 id（`chatgpt`、`claude`…）。`resources/service-checks.json` 只有六项：chatgpt、claude、gemini、netflix、youtube、disney；其中 gemini、disney 没有地区特征，只判断能否访问。
+- 应用已经能解码全部 10 个 `connection.*` 代码，即 `CoreNetworkPath.Code`；无主语的写法在 `NetworkVerdictPresentation.reasonText`，带节点名的在 `failureText`。K4 复用这两处，不另建代码表或类型。
+
+**各项显示什么、在哪里、何时**
+
+| 能力 | 出口卡片第 ③ 行（只写例外） | 检查器 | 状态条 |
+| --- | --- | --- | --- |
+| K1 节点真实质量 | 内核 `verdict` 为 attention 或 problem 时写一项“近 5 分钟成功率 82% · 建立耗时 620 ms”，整项按判定着色（注意琥珀、异常红）；ok 或没有 verdict 时不写。DIRECT 不写 | 出口检查器的“节点”组加一行“近 5 分钟真实连接”，读数按判定着色（单个对象不加点，第 4 节），写成“成功率 97% · 建立耗时 240 ms”。悬停写三件事：成功、节点失败、目标失败的次数；目标失败不计入成功率；连接少于 10 次时不判定。没有样本写“暂无连接”。“近 24 小时可用”是节点测试的结果，悬停注明区别。“这台 Mac”默认线路的“节点”行下加同样一行，默认线路是 DIRECT 时不加 | 不进结论，只有出口层进裁决 |
+| K2 DNS 判定 | — | “这台 Mac”的 DNS 组改为内核运行就出现，不再只在有 Fake IP 时出现，全组中性色。行依次是：DNS 查询；直连发出 N 次，其中代理与 DNS 服务器名称几次；原因，写前 3 项加“等 N 项”，悬停列全部及次数，`causes_truncated` 时加一句“另有 N 项未记录”；系统解析，只在有调用时出现；Fake IP 网段与应答次数。DNS 查询一行的取值：`observed=false` 且没有系统解析写“暂无查询”；有系统解析写“无法确认”；`proxied` 写“未直连发出”（fake IP 不证明之后的查询经代理，所以不写“经代理”）；`mixed` 写“部分直连发出”；`local` 写“均直连发出”。组标题悬停写统计范围和覆盖面。`purpose` 只用来区分引导查询，不当作原因单列 | 不进结论：本机解析是规则的意图，不是失败 |
+| K3 服务检测 | 经此出口的服务有例外时写“ChatGPT 地区受限”“Claude 无法访问”，异常红；两个及以上写“N 个服务异常”，悬停逐个列出 | “这台 Mac”加一个“服务”组：每个检测的服务一行（名称、结果词、经哪个节点、检测于）；组标题行放“重新检测服务”（与公网出口的“重新检测”区分）；组尾放“添加服务”菜单（预设加“其他网址…”）。每行有尾部菜单按钮，里面是“不再检测”，键盘和读屏都能用；右键菜单与它相同。出口检查器加一个“服务”组，只列 `route.outbound` 是这个出口节点的服务，用同一个行部件。可访问一行的悬停写“该网址有响应，不代表可以登录或播放” | 不进结论：第 5 层只给目标行，单个服务失败不代表网络或出口有问题 |
+| K4 失败代码 | — | 请求检查器的原因行改为读代码，不再从错误文字里猜 | 正在失败的目标：原因取这个主机最常见的“代码 + 阶段”。节点阶段带“节点”二字，如“5 次失败 · 节点连接超时 · 经 香港 01”；目标阶段不带，如“连接被拒绝”。所有失败都计入，行仍按现有 60 秒规则保持稳定 |
+
+服务的范围：默认检测有检测数据的守护服务（守护名在预设表里）。用户可以在“添加服务”里加其余预设或任意 HTTPS 网址，清单存在应用偏好 `activity.services`（这是显示选择，不是判断）。没有检测数据的守护服务不检测，也不出行。
+
+卡片第 ③ 行的例外按这个顺序排：出口层原因、守护（检测失败、出口不符）、本次拦截、K1、K3。每项都整项换行，沿用现有 `ViewThatFits` 竖排，不截断。
+
+**与五层裁决一致的状态**（裁决只读 `Core.networkVerdict`）
+
+| 裁决 | K1 | K2 | K3 | K4 失败目标 |
+| --- | --- | --- | --- | --- |
+| 正常 | 照上表 | 照常 | 按下面的触发条件检测 | 照常 |
+| 确认中 | 读数用中性色，卡片不写 K1 例外（网络未证实时不报节点问题） | 照常 | 不发检测；上次结果淡显，写检测于 | 不新增行，已有行按 60 秒规则淡出 |
+| 第 1–3 层失败 | 同确认中 | 照常 | 同确认中；“重新检测服务”禁用，悬停写 `waitingTitle` | 同确认中 |
+| 出口异常 | 兜底节点不再另写 K1 例外，卡片已有出口层原因 | 照常 | 经此出口的服务写“节点不可达，未检测”，不发检测；其他出口照常 | 照常 |
+| 正常，非兜底节点 K1 异常 | 这张卡片写例外，检查器读数着红 | 照常 | 照常 | 照常 |
+| 内核未运行 | 无行 | 无行 | 上次结果淡显，写检测于；“重新检测服务”禁用，“添加服务”和“不再检测”可用（只改清单） | 清空（现状） |
+| 旧内核或缺少端点 | 无行，“节点”行只有测试延迟 | 无行 | 没有“服务”组，也没有服务例外 | 回退读 `notes`，原因只分超时和失败 |
+
+**归属**（判断在内核，应用只解码、写字）
+
+| 事实 | 内核所有者 · 接口 | Swift 所有者（新建或复用） | 读它的视图 |
+| --- | --- | --- | --- |
+| K1 | `stats::quality`，经 `/v1/stats` 的 `quality`，按出站名 | 复用 `TrafficStats`，加 `quality: [String: ConnectionQuality]?`。写法和颜色只经新建的 `ConnectionQualityReading`：把 `verdict` 映射成 `Verdict`，Swift 里不写 300/500 或 90%/98% | 出口卡片、出口检查器、“这台 Mac”的默认线路 |
+| K2 | `dns::privacy`，经 `GET /v1/dns/privacy` | 新建 `DNSPrivacy`（解码）和 `DNSPrivacyReading`（措辞与 `kind` 词表，覆盖内核的 12 种 kind，由契约测试核对），数据存在 `Core.dnsPrivacy` | “这台 Mac”的 DNS 组 |
+| K3 | `services::Checker`，经 `POST /v1/services/check` | 新建 `ServiceChecks`（`@MainActor @Observable`，由 `Core` 持有），管服务清单、最近结果、触发与合并、端点是否支持；`ServiceCheckReading` 管结果词、颜色、原因；预设 id 表 `ServiceCheckCatalog` 由 Swift 测试与 `resources/service-checks.json` 逐项核对 | “这台 Mac”和出口检查器的“服务”组；出口卡片的例外经 `ExitFlowModel` 的输入传入，视图不自己查 |
+| K4 | `connection_failure`，经 `/v1/connections` 的 `failure`、`failure_stage` | `Connection` 加 `failure: (code: CoreNetworkPath.Code, stage)`。措辞仍只在 `NetworkVerdictPresentation`：加一个按阶段取写法的入口，节点阶段复用现有句子，目标阶段加几句，`reasonText` 不变。代码表已由 `NetworkPathTests` 核对，另加对 `resources/connection-failure-codes.txt` 的一项核对 | 状态条的失败目标、请求检查器、出口层依据 |
+
+新内核多出的代码、`verdict`、`status`、`kind` 一律解成“未知”：K1 用中性色，K3 写“未检测”，K4 写“连接失败”，K2 原样写 `name`。不能因为一个新值让整份回答读不出来（同 `CoreNetworkPath` 的做法）。
+
+**轮询与代价**
+
+- **K1**：随现有的 `/v1/stats`（窗口可见时 5 秒一次，隐藏时 30 秒），不加请求。活动页出现且出口层未知（来源不是 `quality`）时请内核做一次出口检测，每次页面出现最多一次，两分钟内不重复（这是内核按需检测的窗口）。
+  - 推荐：内核给一个只做出口的入口（如 `POST /v1/network/check?exit=1`）。
+  - 不改内核的话，只能用整个 `network/check`，代价是每次都重测网页认证，违反规则 5 的预算。这一点待定。
+- **K2**：“这台 Mac”检查器显示且页面可见时，出现时读一次，之后每 10 秒读一次，隐藏就停。读的是内核的内存数据。
+- **K3**：从不定时轮询。
+  - 自动检测只在页面可见、内核运行、`networkWorks` 时进行，触发条件是：
+    - 页面出现时某个服务没有结果、结果超过 10 分钟，或结果的 `network_generation` 不是当前代次；
+    - 结果的 `route.outbound` 已经不是 `route.policy` 当前的叶节点（用 `core.latencyLookup.leaf` 比较内核自己的两份事实）；
+    - 清单里新加了服务；
+    - 用户点了“重新检测服务”。
+  - 同一时间只有一个批次在途，期间的触发合并进下一批。
+  - 内核的限频：
+    - 每个 host:port 一分钟一次，再问会回 `cached: true`；
+    - 一批最多 32 项，并行 4 项，每项 8 秒；
+    - 一分钟内最多 256 个目标。
+  - 应用按“结果时间 + 60 秒”禁用“重新检测服务”，不按 `retry_after_ms`，因为在途共用的结果会把它算多。悬停写“N 秒后可重新检测”。
+  - 页面隐藏后不再发起；在途的批次跑完，结果照存。桌面卡片和菜单栏不发起检测。
+- **K4**：随现有的连接列表和事件，不加请求。
+
+**边缘情况**
+
+- **旧内核**：没有 `quality` 或 `failure` 字段就走旧路径。`/v1/dns/privacy` 或 `/v1/services/check` 回 404 时，`Core.dnsPrivacy` 和 `ServiceChecks` 记下“本内核不支持”；在内核重启或换内核（`controlGeneration` 变化）之前不再请求。
+- **附着的内核**（CI 附着模式，或另一个实例启动的内核）：判断方式相同。限频和缓存在内核里，别的客户端问过的结果会带 `cached: true`，照写原来的检测时间和线路，不当作“刚刚检测”。另一个版本的内核可能不认识某个预设 id，这时它会把 `chatgpt` 当成主机名去连。识别办法：结果 `url` 的主机等于发出去的 id 时，这个服务在本次运行中按不支持处理，不出行。不能用 `region_features` 判断，因为 gemini、disney 本来就是 0。
+- **网络未就绪**：第 1–3 层失败或确认中时，应用不发检测。内核仍可能回 `skipped: network_not_ready`（两边判断的时刻不同），这时保留上次结果，不覆盖，不显示新的失败。`capacity`、`queue_timeout`、`cancelled` 同样不覆盖已有结果；没有已有结果时写“未检测”加原因。
+- **region_restricted、unavailable、timeout**：
+  - 只有内核回 `region_restricted` 时才写“地区受限”（命中了有来源的特征，悬停写特征名）。403、451 不推断为受限。
+  - `unavailable` 写“无法访问”，原因按 `failure_code` 和 `failure_stage`，与 K4 同一措辞；没有代码但有 `http_status` 时写“HTTP 403”这种形式。
+  - `timeout` 也写“无法访问”，原因是“连接超时”（超时只作原因，见第 4 节）。
+  - 这三种都着异常红；available 不着色。
+- **隐私**：
+  - K1、K3、K4 都不含出口 IP。K3 只有服务网址和节点名，`redirect_target` 只出现在悬停里。
+  - K2 的原因名可能是主机映射的域名、上游 DNS 地址或节点服务器名；失败目标的主机也可能是节点服务器。这些都先经 `PrivacyDisplay.redact` 再显示和拷贝。
+  - 隐藏节点服务器时，公网 DNS 上游的 `主机:端口` 也会被遮住，这可以接受。
+  - 网络 DNS 条件里的 SSID 不属于四类隐私，照写。
+- **换配置、重载、换选择**：
+  - K1 由内核按出站名重新投影，照读即可。
+  - K3 的旧结果保留原来的线路和时间，满足上面的触发条件时重测。
+  - K2 在重载后是新的 Resolver，计数从零开始，悬停写明统计范围。
+
+**文案**（对照第 8 节：读数后不写判定词，失败写原因，用“暂无…”“正在…”，不用“你”“请”；英文放在 `apps/macos/Localization/`）
+
+| 中文 | English |
+| --- | --- |
+| 近 5 分钟真实连接 | Real connections, last 5 min |
+| 成功率 %@ · 建立耗时 %@ | Success rate %@ · setup time %@ |
+| 近 5 分钟成功率 %@ · 建立耗时 %@ | 5-min success rate %@ · setup time %@ |
+| 暂无连接 | No connections |
+| 成功 %lld 次，节点失败 %lld 次，目标失败 %lld 次。成功率不计目标失败，少于 10 次连接不作判定 | %lld succeeded, %lld failed at the node, %lld failed at the target. The success rate leaves out target failures; under 10 connections are not rated |
+| 节点测试的结果，与真实连接分开统计 | From node tests, counted apart from real connections |
+| DNS 查询 · 未直连发出 / 部分直连发出 / 均直连发出 / 无法确认 / 暂无查询 | DNS queries · None sent directly / Some sent directly / All sent directly / Not confirmed / No queries yet |
+| 直连发出 · %lld 次，其中代理与 DNS 服务器名称 %lld 次 | Sent directly · %lld, %lld of them for proxy or DNS server names |
+| 原因 · %@ 等 %lld 项 / 另有 %lld 项未记录 | Causes · %@ and %lld more / %lld more not recorded |
+| 系统解析 · %lld 次，无法确认是否发出 | System resolver · %lld calls, not confirmed as sent |
+| 应答 %lld 次 | %lld answers |
+| 自内核启动或重载以来，仅含内核发出的 DNS 查询，浏览器自带的 DNS 不在其中 | Since the core started or reloaded; only queries the core sent. A browser's own DNS is not included |
+| 规则 / DNS 规则 / DNS 路由 / 规则匹配 / 主机映射 / 网络 DNS / 配置 / 上游 / 出站 / 入口 / 始终使用真实 IP | Rule / DNS rule / DNS route / Rule matching / Host / Network DNS / Setting / Upstream / Outbound / Entry / Always real IP |
+| 服务 · 暂无检测的服务 | Services · No services checked |
+| 可访问 / 地区受限 / 无法访问 / 未检测 / 正在检测… | Accessible / Region restricted / Not accessible / Not checked / Checking… |
+| 该网址有响应，不代表可以登录或播放 | This URL responds; sign-in and playback are not checked |
+| %@ 地区受限 / %@ 无法访问 / %lld 个服务异常 | %@ region restricted / %@ not accessible / %lld services with problems |
+| HTTP %lld / 检测目标过多，稍后重试 / 检测排队超时 / 检测已取消 | HTTP %lld / Too many check targets, retry later / Check queue timed out / Check cancelled |
+| 重新检测服务 / %lld 秒后可重新检测 | Check Services Again / Can check again in %lld s |
+| 添加服务 / 其他网址… / 不再检测 | Add Service / Other URL… / Stop Checking |
+| 检测网址（弹框标题）/ 网址 / 网址须为 HTTPS / 检测 | Check a URL / URL / URL must be HTTPS / Check |
+| 节点连接超时 / 节点拒绝连接 / 节点地址不可达 / 节点域名解析失败 / 节点 TLS 握手失败 / 节点连接失败 | Node connection timed out / Node refused the connection / Node address unreachable / Node name lookup failed / Node TLS handshake failed / Node connection failed |
+| 无法连接目标 / 目标拒绝连接 / 目标地址不可达 / 目标握手失败 / 目标拒绝访问 | Cannot connect to the target / Target refused the connection / Target address unreachable / Target handshake failed / Target denied access |
+
+沿用已有的字符串：连接超时、连接被拒绝、域名解析失败、TLS 握手失败、认证失败、连接失败、无法连接节点、代理握手失败、节点认证失败、节点拒绝转发、节点不可达，未检测、检测于、经 %@、%lld 次失败。
+
+“建立耗时”是 K1 的口径：真实连接从开始到建立的时间，包括经节点到达目标。它不与节点测试的“建连”“往返延迟”混用。
+
+**`design-system.md` 拟改文字**（实现时随代码一起改；文中的新类型名要实现后才存在）
+
+- **7.4 出口卡片 ③**：把“③ 只在有例外时出现：……红边只留给出口层失败。”整句换成：
+
+  > ③ 只在有例外时出现，按此顺序：出口层原因（异常级红）、检测失败（注意级琥珀，不算出口不符）、出口不符、本次拦截 N 次、近 5 分钟真实连接、经此出口的服务。每项整项换行，不截断。
+  >
+  > 近 5 分钟真实连接来自 K1：内核判定为注意或异常时写“近 5 分钟成功率 82% · 建立耗时 620 ms”，整项按判定着色（`ConnectionQualityReading`）。DIRECT、网络 1–3 层未通、确认中、此节点已是出口层失败时都不写。
+  >
+  > 经此出口的服务来自 K3：写“ChatGPT 地区受限”“Claude 无法访问”，两个及以上写“N 个服务异常”，异常级红（`ServiceCheckReading`）。
+  >
+  > 红边只留给出口层失败。
+
+- **7.4 检查器“无”一格**：“DNS（有 Fake IP 网段时）”改为：
+
+  > DNS（内核运行时出现：DNS 查询、直连发出、原因、系统解析、Fake IP 与应答次数，中性色，`DNSPrivacyReading`）；服务（每个检测的服务写结果、经哪个节点、检测于；按钮“重新检测服务”“添加服务”；每行的菜单里有“不再检测”；`ServiceChecks`）
+
+  默认线路的“节点”下加一行“近 5 分钟真实连接”。
+
+- **7.4 检查器“出口”一格**：节点组加“近 5 分钟真实连接（读数按 K1 判定着色）”；在“经这个出口的应用”之前加“服务（`route.outbound` 是此节点的检测结果）”。
+
+- **7.4 “应用读不到、因此不显示的”**：删去“成功率（默认线路与每个出口）”和“DNS 解析方式与 Fake IP 条目数”。
+
+- **7.4 状态表“正在失败的目标”的来源列**：改为
+
+  > 应用侧纯函数：按 K4 的失败代码与阶段统计（`Connection.failure`；旧内核回退读 `notes`），原因只经 `NetworkVerdictPresentation`
+
+- **7.4 各状态**：
+  - “出口异常”行的服务列改为“经此出口的服务写“节点不可达，未检测”，不发检测；守护照常显示拦截”。
+  - “节点出问题”行的线路列改为“出口卡片第 ③ 行与检查器“近 5 分钟真实连接”按 K1 判定着色”，服务列改为“经它的服务按 K3 结果显示”。
+  - “确认中”和三种网络失败行的服务列统一为“不发检测，上次结果淡显，写检测于”。
+  - “首次使用”行的服务列改为“暂无检测的服务 + 添加服务”。
+
+- **7.4 末段**加：
+
+  > K1–K4 的接入设计见 `design-notes.md`“活动页接入 K1–K4（12-14，设计）”。
+
+- **9.4 末段**加：
+
+  > 桌面卡片不发起服务检测，也不读 DNS 判定；守护卡片如果显示服务结果，只读 `ServiceChecks` 已有的结果，用 `ServiceCheckReading` 的写法。
+
+- **6.9 “同源”一行**补：
+
+  > 节点真实质量只经 `ConnectionQualityReading`，连接失败原因只经 `NetworkVerdictPresentation`，服务结果只经 `ServiceCheckReading`
+
+- **`architecture.md` 第 3 节**：四个能力所在行的“读取方式”各补上 Swift 所有者名。
+
+**实现步骤**（每步单独验证、单独提交；Mac 上只跑单元测试和快照，不碰本机网络）
+
+1. **K4**
+   - 改动：
+     - `CoreModels.swift` 解码 `failure` 和 `failure_stage`。
+     - `NetworkVerdictPresentation.swift` 加按阶段取写法的入口。
+     - `ActivityFacts.failingTargets` 改为按“代码 + 阶段”统计，`ActivityOverview.failingDetail` 跟着改。
+     - 请求检查器的原因行改读代码。
+   - 测试：
+     - `NetworkPathTests` 加一项核对 `resources/connection-failure-codes.txt`：删一行必须报错。
+     - 两种阶段的措辞各有用例。
+     - `ActivityFactsTests` 覆盖：旧内核回退、REJECT 和守护不计、节点阶段的写法。
+2. **K1**
+   - 改动：
+     - `TrafficStats.swift` 解码 `quality`，并在 `Core.recordRates` 和 `sampleStats` 两处重建时保留它。
+     - 新建 `ConnectionQualityReading`。
+     - `ExitFlowModel` 的输入带上每个出口的 K1 读数；`ActivityExitFlow` 加例外行；`ActivityInspector` 加两处行。
+     - 页面出现时请内核做出口检测（入口待定）。
+   - 测试：
+     - `TrafficStatsTests`：有没有 `quality`、未知 verdict。
+     - `ExitFlowModelTests`：确认中和网络失败时不出例外；出口层已失败时不重复；DIRECT 不写。
+     - 源码检查：Swift 里不出现 K1 的阈值。
+3. **K2**
+   - 改动：
+     - `API.swift` 加 `dnsPrivacy()`。
+     - 新建 `DNSPrivacy` 和 `DNSPrivacyReading`。
+     - `ActivityInspector` 的 DNS 组。
+   - 测试：
+     - 未观测、三种 verdict、只有系统解析、`complete=false`、原因被截断、未知 kind、不单列 `purpose`。
+     - kind 词表与内核核对。
+     - 隐私遮盖：`PrivacyDisplayTests` 加一个原因名的用例。
+4. **K3**
+   - 改动：
+     - `API.swift` 加 `checkServices(_:)`，404 即视为不支持。
+     - 新建 `ServiceChecks.swift`：服务清单、触发、合并、按时间禁用、跳过时不覆盖、页面隐藏不发、预设 id 不识别。
+     - `ServiceCheckCatalog` 与 `resources/service-checks.json` 核对。
+     - “服务”组和行菜单、出口卡片例外、“检测网址”弹框（并入现有弹框的同一枚举）。
+   - 测试：
+     - 新 `ServiceChecksTests`，注入假 API 和时钟，不读真实网络。
+     - `ActivityPageStateTests`：各裁决下的行。
+     - `PageSnapshotTests`：“服务”组和卡片例外的快照，available 和 region_restricted 用夹具回答；中英文、最窄宽度都截。
+5. **文档**：按上面的拟改文字改 `design-system.md` 和 `architecture.md`；在 `development.md` 的待办 6 记下验证到哪一级。
+
+**虚拟机**（`scripts/vm/verdict.sh` 加虚拟机里的 `~/verdict/app.sh` 附着模式，同时也验证了“附着的内核”；虚拟机没有外网）
+
+- **K1**：用 `latency.sh` 的本地节点。加一条规则，把一个本地站点送到一个会拒绝连接的非兜底节点，经 SOCKS 监听发 10 次以上请求，让它得到 problem。如果它是兜底节点，出口层会先失败，K1 例外按设计不显示。
+  - 看：卡片例外、检查器读数的颜色。
+  - 再看：`confirm` 和 `offline` 时不显示。
+- **K2**：在虚拟机里起一个本地 UDP DNS 桩作 `dns-server`，配一条 DIRECT 域名规则和 fake-ip，分别造出“未直连发出”“部分直连发出”“均直连发出”三种状态。
+  - 再打开“隐藏节点服务器”，看原因名有没有被遮住。
+- **K3**：新增 `scripts/vm/verdict/services.sh`，在 en0 别名上起一个自签证书的 HTTPS 桩，用配置的 `[Host]` 把 chatgpt.com、claude.ai 指向它。分别造出：
+  - 经本地节点和 DIRECT 两种线路访问：无法访问 · TLS 握手失败（目标阶段）；
+  - 指向 203.0.113.x：连接超时；
+  - 兜底选 `HK 01`：节点不可达，未检测；
+  - `offline` 或 `confirm` 状态：不发检测，结果淡显；
+  - 连按“重新检测服务”：得到缓存结果，按钮被禁用。
+
+  可访问和地区受限需要受信任的证书，虚拟机做不出来。它们由 Rust 现有的注入 TLS 测试和 Swift 夹具快照覆盖；要在真实窗口里看到，需要一个只在实验室构建里打开的额外根证书开关，这是内核改动，待定。真实服务的可访问与地区受限只能在专用机上经真实节点验证。
+- **K4**：DIRECT 连到一个关闭的端口，得到目标拒绝；经死节点连接，得到节点超时。看失败目标行的措辞。
+- 每项都截中英文、浅深色、宽窄窗口各一张，逐字段对照本节的表格。
+
+**评审**：独立评审意见 24 条，已并入的改动如下。
+
+- 改正了三处事实：
+  - `network/check` 的调用方是通知列表的“重新检测”；
+  - DNS 原因 kind 实有 12 种；
+  - 只有系统解析的 Resolver 读作“无法确认”。
+- 复用 `CoreNetworkPath.Code` 与 `NetworkVerdictPresentation`，不另建失败代码的所有者。
+- 重新检测改按“结果时间 + 60 秒”禁用，不按 `retry_after_ms`。
+- 活动页不显示 DIRECT 的 K1。
+- K1 卡片同时写成功率和建立耗时两个读数，应用不自己套阈值。
+- K1 在检查器里给读数着色，不加点。
+- `proxied` 写“未直连发出”，不写“经代理”。
+- 失败目标不按 K1 去重，以保持行稳定。
+- 第 ③ 行的例外定了顺序和换行规则。
+- 服务的按钮和菜单：
+  - 按钮改名为“重新检测服务”，与公网出口的“重新检测”区分；
+  - “不再检测”有键盘和读屏可达的入口；
+  - 内核停止时各按钮的状态已写明。
+- 措辞：
+  - “建立耗时”；
+  - “可访问”的英文改为 Accessible，“无法访问”改为 Not accessible；
+  - “该网址有响应”；
+  - 英文句改写。
+- 虚拟机计划：K1 改用非兜底节点；预设 id 不识别按 `url` 判断；脚本路径改正。
+
+另一条“K1 一节写 300/500 与 `LatencyClassification` 一致已过时”属于上面的历史节，只追加、不回改，这里记下：现行口径见 `architecture.md` 第 3 节，应用的测试往返延迟是 100/200 ms。
