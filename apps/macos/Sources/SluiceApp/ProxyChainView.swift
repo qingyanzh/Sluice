@@ -121,6 +121,15 @@ struct ProxyChainEditor: View {
         _hops = State(initialValue: ProxyChainHop.editable(group.members))
         self.path = path; self.snapshot = snapshot; self.originalName = originalName; self.inLibrary = inLibrary
         self.loadCatalog = loadCatalog
+        opened = Self.written(group, hops: ProxyChainHop.editable(group.members))
+    }
+    /// The chain as it opened, as it would be written (`written`): save waits for a change.
+    private let opened: String
+    /// The line a chain is written as: the name trimmed, the hops in order.
+    static func written(_ group: StructuredConfig.Group, hops: [ProxyChainHop]) -> String {
+        var group = group
+        group.name = StructuredConfig.trim(group.name); group.members = hops.map(\.node)
+        return group.serialised
     }
     private func readCatalog(in text: String) async throws -> SubscriptionCatalog {
         if let loadCatalog { return try await loadCatalog(text) }
@@ -246,8 +255,9 @@ struct ProxyChainEditor: View {
         choices = result.filter { seen.insert($0.id).inserted }
     }
     private var canSave: Bool {
-        !group.name.trimmingCharacters(in: .whitespaces).isEmpty && hops.count >= 2
-            && hops.allSatisfy { !$0.node.trimmingCharacters(in: .whitespaces).isEmpty }
+        EditedForm.canSave(Self.written(group, hops: hops), opened: opened, isNew: originalName == nil,
+                           valid: !group.name.trimmingCharacters(in: .whitespaces).isEmpty && hops.count >= 2
+                               && hops.allSatisfy { !$0.node.trimmingCharacters(in: .whitespaces).isEmpty })
     }
 
     private func save() {

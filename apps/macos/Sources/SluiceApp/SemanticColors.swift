@@ -43,7 +43,7 @@ enum Semantic {
 }
 
 /// A log level as people read it. Its colour, where it has one, is `LogSeverity`'s.
-enum LogLevel: Equatable {
+enum LogLevel: Equatable, CaseIterable {
     case error, warning, info, debug, app
 
     init(_ raw: String) {

@@ -26,7 +26,7 @@ final class SnapshotEnvironmentTests: XCTestCase {
         scroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
         let previous = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
         let restore = SnapshotBaseline.prepare()
-        SnapshotBaseline.settle(scroll)
+        SnapshotBaseline.settle(scroll, fixture: "legacy-scroll-view")
         XCTAssertEqual(scroll.scrollerStyle, .overlay)
         XCTAssertEqual(scroll.contentSize.width, 300, "a legacy scrollbar must not take 17 pt from the rule editor")
         restore()

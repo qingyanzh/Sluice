@@ -61,14 +61,14 @@ enum ReorderSlot {
     static let height: CGFloat = 12
 }
 
-/// The insertion line in an open slot: a short accent line with a ring at its leading end, as
-/// lists on the Mac mark where a drop goes.
+/// The insertion line in an open slot: a short line in the system's focus colour with a ring at
+/// its leading end, as lists on the Mac mark where a drop goes.
 struct InsertionMarker: View {
     var body: some View {
         HStack(spacing: 0) {
-            Circle().strokeBorder(AccentRole.focus.color, lineWidth: 2).background(Circle().fill(DS.surface))
+            Circle().strokeBorder(SystemMark.focus, lineWidth: 2).background(Circle().fill(DS.surface))
                 .frame(width: 8, height: 8)
-            Capsule().fill(AccentRole.focus.color).frame(height: 2)
+            Capsule().fill(SystemMark.focus).frame(height: 2)
         }
         .padding(.horizontal, 8)
         .frame(height: ReorderSlot.height)

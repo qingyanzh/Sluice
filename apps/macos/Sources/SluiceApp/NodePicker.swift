@@ -372,7 +372,7 @@ struct ExitFinderResults: View {
                     Text("已在列表中").font(DS.footnote).foregroundStyle(DS.ink3)
                 } else {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .font(DS.body).foregroundStyle(on ? AccentRole.selection.color : DS.ink3.opacity(0.7))
+                        .font(DS.body).foregroundStyle(on ? AccentRole.on.color : DS.ink3.opacity(0.7))
                 }
             }
             .padding(.leading, 32).padding(.trailing, 12).frame(minHeight: 30)

@@ -373,7 +373,7 @@ extension Core {
         cancelAutomaticLatencyTests()
         cancelBatchNodeTest()
         for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
-        groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
+        groupTestTokens = [:]; groupPendingOptions = [:]; groupTestCounts = [:]; testingGroups = []; testingTotal = 0
         reloading = true; switchingProfile = name
         appendLog(level: "APP", message: "切换配置：\(store.activeName) → \(name)")
         let timing = SwitchTiming(start: "读取配置")
@@ -478,7 +478,7 @@ extension Core {
         cancelBatchNodeTest()
         nodeTestTokens = [:]; testingNodes = []
         for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
-        groupTestTokens = [:]; groupPendingOptions = [:]; testingGroups = []; testingTotal = 0
+        groupTestTokens = [:]; groupPendingOptions = [:]; groupTestCounts = [:]; testingGroups = []; testingTotal = 0
         let cached = presentations[path]
         groups = cached?.groups ?? []; catalogGroups = cached?.catalogGroups ?? []; catalogNodes = cached?.nodes ?? []
         nodeTests = cached?.tests ?? [:]; nodeLatencies = cached?.latencies ?? [:]; automaticMeasuredAt = cached?.measuredAt ?? [:]

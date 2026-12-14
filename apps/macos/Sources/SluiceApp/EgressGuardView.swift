@@ -1011,7 +1011,7 @@ struct EgressGuardEditor: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(DS.body).foregroundStyle(selected ? AccentRole.selection.color : DS.ink3.opacity(0.7)).frame(width: 18)
+                    .font(DS.body).foregroundStyle(selected ? AccentRole.on.color : DS.ink3.opacity(0.7)).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
@@ -1154,7 +1154,7 @@ struct EgressGuardEditor: View {
                     Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
                     if let badge { Text(L(badge)).font(DS.footnote).foregroundStyle(DS.ink2) }
                     Spacer(minLength: 4)
-                    Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? AccentRole.selection.color : DS.ink3)
+                    Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? AccentRole.on.color : DS.ink3)
                 }
                 Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1163,7 +1163,7 @@ struct EgressGuardEditor: View {
             // Side by side, the cards share the tallest one's height.
             .frame(maxWidth: .infinity, minHeight: 56, maxHeight: .infinity, alignment: .topLeading)
             .groupedCard()
-            .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(AccentRole.selection.color.opacity(selected ? 0.5 : 0), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(AccentRole.on.color.opacity(selected ? 0.5 : 0), lineWidth: 1))
             .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         }
         .buttonStyle(.plain)

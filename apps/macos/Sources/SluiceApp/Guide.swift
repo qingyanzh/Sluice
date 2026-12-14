@@ -88,12 +88,13 @@ struct GuideWindow: View {
         VStack(alignment: .leading, spacing: 12) {
             Button { withAnimation(DS.spring) { selected = step.id } } label: {
                 HStack(spacing: 12) {
-                    // A done step is confirmed in the verdict's green; the open one is the
-                    // selection, in the accent (design-system.md 6.4).
+                    // A done step is confirmed in the verdict's green; the step number is ink, the
+                    // open one darker and ringed (a badge is not an accent use, design-system.md 6.4).
                     ZStack {
-                        Circle().fill(step.done ? Verdict.ok.color.opacity(0.16) : open ? AccentRole.selection.color.opacity(0.14) : DS.quotaTrack).frame(width: 26, height: 26)
+                        Circle().fill(step.done ? Verdict.ok.color.opacity(0.16) : DS.quotaTrack).frame(width: 26, height: 26)
+                            .overlay(Circle().strokeBorder(DS.ink2, lineWidth: 1.5).opacity(open && !step.done ? 1 : 0))
                         if step.done { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(Verdict.ok.color) }
-                        else { Text("\(number)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(open ? AccentRole.selection.color : DS.ink2) }
+                        else { Text("\(number)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(open ? DS.ink : DS.ink2) }
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 8) {
@@ -182,14 +183,14 @@ private struct GuideAnchorRing: ViewModifier {
 }
 
 /// The ring itself: it settles in from a little larger once when it appears, then holds still.
-/// A focus ring in the accent (design-system.md 6.4), with no glow: the system's own focus ring
-/// has none.
+/// A focus ring in the system's keyboard focus colour (`SystemMark.focus`), with no glow: the
+/// system's own focus ring has none.
 private struct GuideRing: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settled = false
     var body: some View {
         RoundedRectangle(cornerRadius: DS.controlRadius + 4, style: .continuous)
-            .strokeBorder(AccentRole.focus.color, lineWidth: 2)
+            .strokeBorder(SystemMark.focus, lineWidth: 2)
             .padding(-4)
             .scaleEffect(settled || reduceMotion ? 1 : 1.25)
             .opacity(settled || reduceMotion ? 1 : 0)

@@ -352,8 +352,8 @@ struct ActivityConclusion: View {
     @ObservedObject var events: AppEvents
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
-    /// The targets that keep failing, read from the live feed by the page.
-    var failing: [ActivityFacts.FailingTarget] = []
+    /// The targets that keep failing, held as rows by the page (`ActivityFacts.FailingHold`).
+    var failing = ActivityFacts.FailingHold.Shown()
     /// Which groups to draw: two columns put the status and the setup steps side by side;
     /// `card` is the activity page's status band (7.4, 2026-12-09).
     enum Part { case status, setup, both, card }
@@ -434,7 +434,7 @@ struct ActivityConclusion: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    ForEach(failing, id: \.host) { target in failingRow(target) }
+                    failingRows
                 }
                 .padding(.horizontal, 20).padding(.vertical, 16)
             }
@@ -462,7 +462,8 @@ struct ActivityConclusion: View {
             }
         }
         // A row coming or going moves what is below smoothly, not in one jump (9.2).
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: failing.map(\.host))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: failing.rows.map(\.host))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: failing.more > 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: problems.count)
         .activityCard()
     }
@@ -504,16 +505,34 @@ struct ActivityConclusion: View {
                 }
                 .buttonStyle(.plain)
             }
-            ForEach(failing, id: \.host) { target in failingRow(target) }
+            failingRows
+        }
+    }
+
+    /// The failing rows, then one line counting the targets failing besides them (in the
+    /// problems' overflow style), in the same place whenever there are any.
+    @ViewBuilder private var failingRows: some View {
+        ForEach(failing.rows, id: \.host) { row in failingRow(row) }
+        if failing.more > 0 {
+            Button {
+                core.requestFocus = RequestFocus(requestID: nil, host: "", failedOnly: true)
+                core.showPanel(.recent)
+            } label: {
+                rowLink(Localization.count("另有 %lld 个正在失败的目标", failing.more))
+            }
+            .buttonStyle(.plain)
+            .actionHelp("查看", detail: L("在面板中列出被拒绝或失败的请求"))
         }
     }
 
     /// A host that keeps failing, with the one action that shows its requests.
-    private func failingRow(_ target: ActivityFacts.FailingTarget) -> some View {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).accessibilityHidden(true)
-                    Text(target.host).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
-                    Text(verbatim: Self.failingDetail(target)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
+    /// A held row whose host has stopped failing is drawn in hint grey: recent, not live.
+    private func failingRow(_ row: ActivityFacts.FailingHold.Row) -> some View {
+                let target = row.target
+                return HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(row.live ? Verdict.attention.color : DS.ink3).accessibilityHidden(true)
+                    Text(target.host).font(DS.code).foregroundStyle(row.live ? DS.ink : DS.ink3).lineLimit(1).truncationMode(.head).textSelection(.enabled)
+                    Text(verbatim: Self.failingDetail(target)).font(DS.footnote.monospacedDigit()).foregroundStyle(row.live ? DS.ink2 : DS.ink3).lineLimit(1)
                     Spacer(minLength: 8)
                     // The same standard button as the problems above it: one look per group (10.8).
                     Button("查看") {
@@ -537,9 +556,13 @@ struct ActivityConclusion: View {
         HStack(spacing: 8) {
             Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle((error ? Verdict.problem : Verdict.attention).color).accessibilityHidden(true)
-            // The hint is the title's help, not the row's: the buttons have their own.
-            Text(Localization.sentence(problem.title(privacy))).font(DS.body).lineLimit(2)
-                .help(problem.hint(privacy) ?? "")
+            // Two lines before it truncates (a narrow window cut a long error to one), the whole
+            // title and its hint in the title's help, not the row's: the buttons have their own.
+            let title = Localization.sentence(problem.title(privacy))
+            Text(title).font(DS.body).lineLimit(2).truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+                .help([title, problem.hint(privacy)].compactMap { $0 }.joined(separator: "\n"))
             Spacer(minLength: 8)
             problemButton(problem)
             // A row can be closed (not a critical one); the conclusion still counts it.

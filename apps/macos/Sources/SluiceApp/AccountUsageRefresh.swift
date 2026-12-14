@@ -207,7 +207,7 @@ final class AccountUsageRefresh: ObservableObject {
         let profiles = defaults.data(forKey: "claudeDesktop.profiles").flatMap {
             try? JSONDecoder().decode([ClaudeAccountProfile].self, from: $0)
         } ?? []
-        let includeDefault = defaults.string(forKey: "claudeDesktop.defaultLabel").map { !$0.isEmpty } ?? true
+        let includeDefault = ClaudeDefaultAccount(defaults).saved
         return (includeDefault ? ["default"] : []) + profiles.map { $0.id.uuidString }
     }
     private func directory(_ key: String) throws -> URL {

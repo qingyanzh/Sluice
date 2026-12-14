@@ -361,8 +361,8 @@ async fn run() -> Result<()> {
             reload::restore_selections(&router, path);
             let router = Arc::new(router);
             let url = router.test_url(group).to_string();
-            let results = router.check_group_progress(group, 16, sluice::stats::node_tests::Source::Cli, |name, result| {
-                outln!("{}", api::group_progress_json(name, result, &url));
+            let results = router.check_group_progress(group, 16, sluice::stats::node_tests::Source::Cli, |name, result, progress| {
+                outln!("{}", api::group_progress_json(name, result, progress, &url));
                 let _ = std::io::stdout().flush();
             }).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
             outln!("{}", api::group_complete_json(&router, group, &results));

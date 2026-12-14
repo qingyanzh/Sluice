@@ -72,7 +72,11 @@ public struct MenuRowData: Codable, Equatable, Sendable {
     public struct LatencyTest: Codable, Equatable, Sendable {
         public var testing: Bool
         public var failed: Bool
-        public init(testing: Bool, failed: Bool) { self.testing = testing; self.failed = failed }
+        /// The test's count while it runs (absent from an older app: no count shown).
+        public var progress: LatencyTestProgress?
+        public init(testing: Bool, failed: Bool, progress: LatencyTestProgress? = nil) {
+            self.testing = testing; self.failed = failed; self.progress = progress
+        }
     }
 
     public var id: Int

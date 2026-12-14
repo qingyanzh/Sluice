@@ -54,7 +54,7 @@ final class AcceptanceSnapshotTests: XCTestCase {
                                               styleMask: [.titled], backing: .buffered, defer: false)
                         window.appearance = NSApplication.shared.appearance
                         window.contentView = host
-                        SnapshotBaseline.settle(host)
+                        SnapshotBaseline.settle(host, fixture: "\(state)-\(name)-\(Int(width))\(dark ? "-dark" : "")")
                         XCTAssertFalse(core.isMeasuringLatency)
                         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                         host.cacheDisplay(in: host.bounds, to: bitmap)

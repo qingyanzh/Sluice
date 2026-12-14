@@ -24,7 +24,9 @@ struct ActivityView: View {
     init(pane: Binding<Pane?>, nodesIntent: Binding<NodesIntent?>, inspection: ActivityInspection? = nil, live: Bool = true) {
         _pane = pane
         _nodesIntent = nodesIntent
-        _inspection = State(initialValue: inspection ?? ActivityInspection())
+        // Seeded from the guard's state as known now, so the hint under the flow does not
+        // show for the first second on a page that has a guard.
+        _inspection = State(initialValue: inspection ?? ActivityInspection(guarded: EgressGuardState.shared.status.map { !$0.guards.isEmpty }))
         self.live = live
     }
 
@@ -41,6 +43,9 @@ struct ActivityView: View {
                 }
             }
             .onChange(of: selection, initial: true) { _, new in inspection.selection = new }
+            // Failing rows belong to one run of the core: a stop, start or restart clears them at
+            // once, between the once-a-second reads and while the page is hidden (it stays alive).
+            .onChange(of: core.state) { if live { inspection.coreStateChanged() } }
     }
     @ViewBuilder private var liveBody: some View {
         // The live feed is read here, inside `LiveScope`, and handed down: a section reading it

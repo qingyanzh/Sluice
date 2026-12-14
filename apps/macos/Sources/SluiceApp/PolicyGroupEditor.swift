@@ -26,6 +26,19 @@ struct GroupConfigSheet: View {
     @State private var localGroups: Set<String> = []
     /// The name the group had when the editor opened (nil for a new one): keeping it is no clash.
     @State private var originalName: String?
+    /// The group as it opened, as it would be written (`written`): save waits for a change.
+    @State private var opened: String?
+
+    /// The line a group is written as: the name trimmed, a subnet group's type, and a url-test
+    /// group's reading named (others have none). `submit` writes this; only a difference here
+    /// is a change.
+    static func written(_ group: StructuredConfig.Group) -> StructuredConfig.Group {
+        var group = group
+        group.name = StructuredConfig.trim(group.name)
+        if group.isSubnet { group.type = "subnet" }
+        group.setParameter("latency-metric", to: group.type.lowercased() == "url-test" ? group.latencyMetric : "")
+        return group
+    }
 
     /// What is wrong with the name as typed, said under the field while typing (9.3), not after
     /// 保存. The save checks the whole profile again; this is what the editor already knows.
@@ -113,7 +126,7 @@ struct GroupConfigSheet: View {
         .onChange(of: source) { nodeSelection = [] }
         .onChange(of: search) { nodeSelection.formIntersection(visibleCandidates.map(\.id)) }
         .task { await refreshNodes() }
-        .onAppear { originalName = isNew ? nil : StructuredConfig.trim(group.name) }
+        .onAppear { originalName = isNew ? nil : StructuredConfig.trim(group.name); opened = Self.written(group).serialised }
     }
 
     // MARK: Header
@@ -546,7 +559,8 @@ struct GroupConfigSheet: View {
             Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
             Button(saving ? "正在保存…" : submitTitle ?? "保存") { submit() }
                 .keyboardShortcut(.defaultAction).glassButton(prominent: true)
-                .disabled(saving || group.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(saving || !EditedForm.canSave(Self.written(group).serialised, opened: opened, isNew: isNew,
+                                                         valid: !group.name.trimmingCharacters(in: .whitespaces).isEmpty))
         }
     }
 
@@ -585,9 +599,7 @@ struct GroupConfigSheet: View {
 
     private func submit() {
         if let nameProblem { error = nameProblem; return }
-        var group = group
-        group.name = StructuredConfig.trim(group.name)
-        if group.isSubnet { group.type = "subnet" }
+        let group = Self.written(group)
         guard !group.name.isEmpty, !group.name.contains(where: { $0.isNewline || ",=\r\n".contains($0) }),
               !["#", ";", "//", "["].contains(where: group.name.hasPrefix) else {
             error = L("名称不能为空，也不能包含逗号或等号"); return
@@ -604,9 +616,6 @@ struct GroupConfigSheet: View {
         }
         if !group.interval.isEmpty, UInt64(group.interval) == nil { error = "间隔须为非负整数（秒）"; return }
         if let tolerance = group.parameter("tolerance"), UInt64(tolerance) == nil { error = "容差须为非负整数（毫秒）"; return }
-        // A url-test line names its reading, so its tolerance means the same when read again; other
-        // types have none (the core refuses it there).
-        group.setParameter("latency-metric", to: group.type.lowercased() == "url-test" ? group.latencyMetric : "")
         if let failure = group.strategyValidationError { error = failure; return }
         if group.type.lowercased() == "smart", group.members.contains(where: { localGroups.contains($0) || chains.contains($0) }) {
             error = L("智能策略仅能包含代理节点，移除策略组和链路节点"); return

@@ -18,6 +18,18 @@ final class ConfigurationPagesLocalizationTests: XCTestCase {
             .write(to: root.appendingPathComponent("en.lproj/Localizable.strings"))
         XCTAssertTrue(Localization.usesEnglish(in: try XCTUnwrap(Bundle(url: root))))
     }
+    /// English metadata without the app's table (an XCTest host) is not English.
+    func testEnglishMetadataWithoutTheTableIsNotEnglish() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("en.lproj"), withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleIdentifier": "test.sluice.\(UUID().uuidString)", "CFBundleDevelopmentRegion": "en", "CFBundleLocalizations": ["en"]]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: root.appendingPathComponent("Info.plist"))
+        try PropertyListSerialization.data(fromPropertyList: ["其他": "Other"], format: .xml, options: 0)
+            .write(to: root.appendingPathComponent("en.lproj/Localizable.strings"))
+        XCTAssertFalse(Localization.usesEnglish(in: try XCTUnwrap(Bundle(url: root))))
+    }
+
     func testEnglishConfigurationPageCopyIsAvailable() throws {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

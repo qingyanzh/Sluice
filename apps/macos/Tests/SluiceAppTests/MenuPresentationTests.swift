@@ -105,6 +105,27 @@ final class MenuPresentationTests: XCTestCase {
         XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: nil))
     }
 
+    /// The unidentified group's words come from the title only, never from the key.
+    func testTheUnidentifiedGroupIsTitledUnknownApp() throws {
+        XCTAssertEqual(ApplicationRequestFilter.title(""), L("未识别的应用"))
+        XCTAssertEqual(ApplicationRequestFilter.title("Safari"), "Safari")
+        // In English, through the app's own table (the test host runs in Chinese).
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Localization/en.lproj/Localizable.strings").standardized
+        let english = try XCTUnwrap(NSDictionary(contentsOf: file) as? [String: String])
+        XCTAssertEqual(Localization.Table(english).lookup("未识别的应用"), "Unknown app")
+    }
+
+    /// A process whose display name comes out empty keeps its own name: it is not listed with
+    /// the requests the core named no process for.
+    func testAnEmptyDisplayNameFallsBackToTheProcess() {
+        XCTAssertEqual(ApplicationRequestFilter.key("SluiceFixtureClient", display: { _ in "" }), "SluiceFixtureClient")
+        XCTAssertEqual(ApplicationRequestFilter.key(" SluiceFixtureClient ", display: { _ in "  " }), "SluiceFixtureClient")
+        XCTAssertEqual(ApplicationRequestFilter.key(nil, display: { _ in "" }), ApplicationRequestFilter.unidentified)
+        XCTAssertEqual(AppNames.named("", process: "helperd"), "helperd")
+        XCTAssertEqual(AppNames.named("微信", process: "WeChat"), "微信")
+    }
+
     func testProfileSnapshotInvalidatesAfterFileChanges() async throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".conf")
         defer { try? FileManager.default.removeItem(at: path) }

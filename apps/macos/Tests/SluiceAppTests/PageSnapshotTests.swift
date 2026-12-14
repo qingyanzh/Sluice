@@ -247,7 +247,7 @@ final class PageSnapshotTests: XCTestCase {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             // Until the IP lookup a page started has answered: `重新检测` is disabled while it runs.
-            SnapshotBaseline.settle(host, until: { !core.loadingIPInfo })
+            SnapshotBaseline.settle(host, fixture: "\(name)\(dark ? "-dark" : "")", until: { !core.loadingIPInfo })
             XCTAssertFalse(core.isMeasuringLatency, "snapshot fixtures must not start network probes")
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
@@ -271,7 +271,7 @@ final class PageSnapshotTests: XCTestCase {
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             // Until the IP lookup a page started has answered: `重新检测` is disabled while it runs.
-            SnapshotBaseline.settle(host, until: { !core.loadingIPInfo })
+            SnapshotBaseline.settle(host, fixture: "\(name)\(dark ? "-dark" : "")", until: { !core.loadingIPInfo })
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)
             try SnapshotBaseline.check(bitmap, name: "page-\(name)\(widthSuffix)\(dark ? "-dark" : "")", compare: name != "window")

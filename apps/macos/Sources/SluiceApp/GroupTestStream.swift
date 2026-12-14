@@ -1,14 +1,20 @@
 import Foundation
+import SluiceMenuKit
 
 enum GroupTestEvent: Decodable {
-    case result(GroupOption, testURL: String?)
+    /// One option's result, and how many of the group's options the core has finished (`done`,
+    /// `total`; nil from a core older than the count).
+    case result(GroupOption, testURL: String?, progress: LatencyTestProgress? = nil)
     case complete(GroupTestResult)
 
-    private enum Keys: String, CodingKey { case kind; case testURL = "test_url" }
+    private enum Keys: String, CodingKey { case kind; case testURL = "test_url"; case done, total }
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Keys.self)
         switch try fields.decode(String.self, forKey: .kind) {
-        case "result": self = .result(try GroupOption(from: decoder), testURL: try fields.decodeIfPresent(String.self, forKey: .testURL))
+        case "result":
+            let done = try fields.decodeIfPresent(Int.self, forKey: .done), total = try fields.decodeIfPresent(Int.self, forKey: .total)
+            self = .result(try GroupOption(from: decoder), testURL: try fields.decodeIfPresent(String.self, forKey: .testURL),
+                           progress: done.flatMap { done in total.map { LatencyTestProgress(done: done, total: $0) } })
         case "complete": self = .complete(try GroupTestResult(from: decoder))
         default: throw DecodingError.dataCorruptedError(forKey: .kind, in: fields, debugDescription: "Unknown group-test event")
         }

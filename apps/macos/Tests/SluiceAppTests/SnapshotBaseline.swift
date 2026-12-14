@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import SwiftUI
 import XCTest
+@testable import SluiceApp
 
 /// Snapshot images compared with recorded baselines.
 ///
@@ -88,7 +89,14 @@ enum SnapshotBaseline {
         var values = previous
         values["AppleShowScrollBars"] = "WhenScrolling"
         defaults.setVolatileDomain(values, forName: UserDefaults.argumentDomain)
-        return { defaults.setVolatileDomain(previous, forName: UserDefaults.argumentDomain) }
+        // The log table's saved columns are the test process's own preferences: another test
+        // that resized them would show in the picture.
+        let savedColumns = NativeLogTable.savedColumns
+        NativeLogTable.savedColumns = nil
+        return {
+            defaults.setVolatileDomain(previous, forName: UserDefaults.argumentDomain)
+            NativeLogTable.savedColumns = savedColumns
+        }
     }
 
     /// No animations: an image taken halfway through a fade or a move differs on every run.
@@ -157,9 +165,11 @@ enum SnapshotBaseline {
     /// holds (work a fixture started, such as an IP lookup, has finished). A view that loads
     /// state in `.task` changes what it draws without changing its size: waiting on the size
     /// alone captured some fixtures before their first load had landed, and others after.
-    /// At most about five seconds; a fixture that never settles is reported, not passed.
+    /// At most five seconds by the wall clock (a round's drawing can take long on a busy
+    /// machine, so a count of rounds could run far past it); a fixture that never settles is
+    /// reported by name, not passed.
     @MainActor @discardableResult
-    static func settle(_ view: NSView, until ready: () -> Bool = { true },
+    static func settle(_ view: NSView, fixture: String, until ready: () -> Bool = { true },
                        file: StaticString = #filePath, line: UInt = #line) -> Bool {
         // AppKit caches the preferred style when the first scroll view is created.
         // Another test may get there before this fixture's volatile defaults. Match
@@ -169,7 +179,8 @@ enum SnapshotBaseline {
             node.subviews.forEach(overlays)
         }
         var last: Frame?, steady = 0
-        for _ in 0..<100 {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
             overlays(view)
             view.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
@@ -179,7 +190,7 @@ enum SnapshotBaseline {
             last = frame
             if steady >= 2 { return true }
         }
-        XCTFail("snapshot view did not settle: it kept changing (or was still busy) for five seconds", file: file, line: line)
+        XCTFail("snapshot fixture “\(fixture)” did not settle: it kept changing (or was still busy) for five seconds", file: file, line: line)
         return false
     }
 

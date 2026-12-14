@@ -324,6 +324,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                 let testView = MenuLatencyTestView(
                     isTesting: { [core, groupName] in core.testingGroups.contains(groupName) },
                     failure: { [core, groupName] in core.lastActionError?.hasPrefix("测试 \(groupName) 失败：") == true },
+                    progress: { [core, groupName] in core.groupTestProgress(groupName) },
                     action: { [core, groupName] in core.test(group: groupName) })
                 // Return on the row (keyboard) runs the test as a click does.
                 let testItem = MenuBarAction(title: L(AppCommand.testLatency.title)) { [weak testView] in testView?.runTest() }
@@ -353,6 +354,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             let global = submenu(in: menu, title: "全局出口", enabled: core.canChangeRouting, value: subscriptionShortLabel(state.globalRoute.selected))
             global.minimumWidth = Self.policyMinimumWidth
             let tester = MenuLatencyTestView(isTesting: { [core] in core.testingGlobalNodes }, failure: { [core] in core.lastActionError?.hasPrefix("测试 ") == true },
+                progress: { [core] in core.batchTestProgress },
                 action: { [core] in core.testNodes([state.globalRoute.selected] + state.globalRoute.options) })
             let testItem = MenuBarAction(title: L(AppCommand.testLatency.title)) { [weak tester] in tester?.runTest() }
             testItem.view = tester; global.addItem(testItem); global.addItem(.separator())

@@ -179,7 +179,7 @@ struct MenuSerializer {
         if let test = item.view as? MenuLatencyTestView {
             actions[id] = { [weak test] in test?.runTest() }
             return MenuRowData(id: id, kind: .latencyTest, title: item.title, enabled: item.isEnabled,
-                               actionable: true, test: .init(testing: test.isTestingNow, failed: test.failedNow))
+                               actionable: true, test: .init(testing: test.isTestingNow, failed: test.failedNow, progress: test.progressNow))
         }
         var data = MenuRowData(id: id, kind: .item, title: (item as? MenuBarAction)?.menuTitle ?? item.title,
                                enabled: item.isEnabled, checked: item.state == .on)

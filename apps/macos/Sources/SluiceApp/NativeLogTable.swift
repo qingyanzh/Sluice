@@ -9,6 +9,12 @@ struct NativeLogTable: NSViewRepresentable {
     let follow: Bool
     /// Long messages wrap onto more lines (default) instead of scrolling sideways.
     var wrap = true
+    /// Where the columns' widths and shown columns are kept; nil keeps none (a test gives its
+    /// own, snapshots none: `savedColumns`).
+    var autosaveName: String? = NativeLogTable.savedColumns
+    /// The app's name for them. v3: the time column is sized to its text now; widths saved
+    /// before cut it off. Snapshots set it to nil, so no width saved by an earlier test is drawn.
+    nonisolated(unsafe) static var savedColumns: String? = "SluiceLogs.Columns.v3"
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSScrollView()
@@ -20,9 +26,6 @@ struct NativeLogTable: NSViewRepresentable {
         // header, background, inset rows, alternating rows and selection, which turns grey when
         // the window is not key. Rows scroll under the translucent header and the toolbar.
         table.headerView = NSTableHeaderView()
-        // v3: the time column is sized to its text now; widths saved before cut it off.
-        table.autosaveName = "SluiceLogs.Columns.v3"
-        table.autosaveTableColumns = true
         table.rowHeight = Self.rowHeight
         table.style = .inset
         table.usesAlternatingRowBackgroundColors = true
@@ -32,14 +35,24 @@ struct NativeLogTable: NSViewRepresentable {
         table.autoresizingMask = [.width]
         // The time column fits a whole time with its milliseconds ("21:11:40.481"); it never cuts it.
         let time = ceil(NSAttributedString(string: "00:00:00.000", attributes: [.font: Self.timeFont]).size().width) + LogHeaderCell.inset + 8
-        for (name, width) in [("time", time), ("level", 64), ("message", 300)] {
+        // The level column fits its widest word and its title in this language (`TableColumnFit`).
+        let level = TableColumnFit.width(fitting: LogLevel.allCases.map { Self.levelText($0, tint: nil, dot: true) }
+                                         + [NSAttributedString(string: L(Self.titles["level"] ?? ""), attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)])],
+                                         extra: LogHeaderCell.inset + 8)
+        for (name, width) in [("time", time), ("level", level), ("message", 300)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
             column.headerCell = LogHeaderCell(textCell: L(Self.titles[name] ?? name))
             column.width = width
-            column.minWidth = name == "message" ? 120 : name == "time" ? time : 54
+            column.minWidth = name == "message" ? 120 : name == "time" ? time : name == "level" ? level : 54
             column.maxWidth = name == "message" ? .greatestFiniteMagnitude : 4000
             column.resizingMask = [.userResizingMask, .autoresizingMask]
             table.addTableColumn(column)
+        }
+        // After the columns exist: the saved widths and hidden columns are applied to the columns
+        // the table has when the name is set, so set before, a hidden column came back.
+        if let autosaveName {
+            table.autosaveName = autosaveName
+            table.autosaveTableColumns = true
         }
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
@@ -66,6 +79,19 @@ struct NativeLogTable: NSViewRepresentable {
         context.coordinator.scroll = scroll
         return scroll
     }
+    /// A level as its column draws it: the coloured dot for a warning or an error, then its word.
+    static func levelText(_ level: LogLevel, tint: NSColor?, dot: Bool) -> NSAttributedString {
+        let text = NSMutableAttributedString()
+        if dot {
+            text.append(NSAttributedString(string: "●  ", attributes: [.font: NSFont.systemFont(ofSize: 7), // TODO(type): system text style
+                .foregroundColor: tint ?? NSColor(DS.ink2), .baselineOffset: 2]))
+        }
+        text.append(NSAttributedString(string: level.label, attributes: [
+            .font: NSFont.systemFont(ofSize: 13), // TODO(type): system text style
+            .foregroundColor: tint ?? NSColor(DS.ink2)]))
+        return text
+    }
+
     /// The columns' titles, by identifier.
     static let titles = ["time": "时间", "level": "级别", "message": "内容"]
     /// The columns people may hide.
@@ -151,15 +177,7 @@ struct NativeLogTable: NSViewRepresentable {
                 // Every line names its level in quiet grey; only a warning or an error carries a
                 // colour, as a dot and its word: colour means a state (design-system.md 6.4).
                 let severity = LogSeverity(level: line.level)
-                let text = NSMutableAttributedString()
-                if let tint = severity.tint {
-                    text.append(NSAttributedString(string: "●  ", attributes: [.font: NSFont.systemFont(ofSize: 7), // TODO(type): system text style
-                        .foregroundColor: tint, .baselineOffset: 2]))
-                }
-                text.append(NSAttributedString(string: level.label, attributes: [
-                    .font: NSFont.systemFont(ofSize: 13), // TODO(type): system text style
-                    .foregroundColor: severity.tint ?? NSColor(DS.ink2)]))
-                cell.setText(text)
+                cell.setText(NativeLogTable.levelText(level, tint: severity.tint, dot: severity.tint != nil))
                 cell.textField?.alignment = .left
             default:
                 cell.setText(messageText(line))

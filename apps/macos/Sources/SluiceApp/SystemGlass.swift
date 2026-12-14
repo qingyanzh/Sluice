@@ -292,16 +292,13 @@ extension View {
 /// `inlineLink()` or `InspectorLink`; buttons through `ThemeButtonStyle`. Labels, counts, ordinary
 /// icons, capsules and badges have no role here: they are ink (6.2).
 enum AccentRole {
-    /// A chosen option drawn by hand: its check, radio dot or edge, the open step, the selected
-    /// card. Not a table's, list's or sidebar's selected row, which is the system's (3.1).
-    case selection
-    /// Where input or a drop lands: a field's focus, the insertion line, the guide's ring.
-    case focus
     /// Words that open something, where the system link would lose the colour.
     case link
-    /// A switch or state drawn by hand that is on: a pinned card's pin, the toolbar's system
+    /// A switch or choice drawn by hand that is on: a pinned card's pin, the toolbar's system
     /// proxy and enhanced mode, a page state button (in the toolbar `.tint` resolves to the
-    /// system accent, so these name the theme blue, 12-12).
+    /// system accent, so these name the theme blue, 12-12); a hand-drawn radio, check or
+    /// chosen card (12-14). Not a list's selected row (`SystemMark.selection`, 3.1) and not
+    /// keyboard focus (`SystemMark.focus`).
     case on
     /// The notifications' unread mark.
     case unread
@@ -311,4 +308,17 @@ enum AccentRole {
     case guarded
 
     var color: Color { DS.accent }
+}
+
+/// What the system itself marks, in the system's colours, which follow the user's system accent
+/// rather than the theme blue (design-system.md 3.1, 6.4).
+enum SystemMark {
+    /// A row or tile selected in a list drawn by hand, as a table's selected row: the system's
+    /// selection colour, its unemphasised grey while the window is not in front.
+    static func selection(activeWindow: Bool = true) -> Color {
+        Color(nsColor: activeWindow ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor)
+    }
+    /// Where keyboard input or a drop lands: a field's focus ring, an insertion line, the
+    /// guide's ring around what to press.
+    static var focus: Color { Color(nsColor: .keyboardFocusIndicatorColor) }
 }

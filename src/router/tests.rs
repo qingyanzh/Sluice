@@ -706,17 +706,30 @@ async fn manual_probe_pool_caps_at_sixteen_and_reports_before_slow_options_finis
     let owner = Arc::new(router(&config));
     let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
     let r = owner.clone();
-    let check = tokio::spawn(async move { r.check_group_progress("G", usize::MAX, crate::stats::node_tests::Source::Api, |name, value| { send.send((name.to_string(), value.clone())).unwrap(); }).await.unwrap() });
+    let check = tokio::spawn(async move { r.check_group_progress("G", usize::MAX, crate::stats::node_tests::Source::Api, |name, value, progress| { send.send((name.to_string(), value.clone(), progress)).unwrap(); }).await.unwrap() });
     let first = tokio::time::timeout(Duration::from_secs(2), received.recv()).await.unwrap().unwrap();
     assert!(first.1.passed());
+    assert_eq!(first.2, crate::router::GroupProgress { done: 1, total: 17 }, "The first finished option is 1 of the group's 17");
     assert!(!check.is_finished(), "A finished option must be reported while slow options are still pending");
     assert_eq!(peak.load(Ordering::SeqCst), 16, "The pool must fill sixteen slots but never exceed the limit");
     release.send(true).unwrap();
     let results = tokio::time::timeout(Duration::from_secs(2), check).await.unwrap().unwrap();
+    let mut counts = vec![first.2.done];
+    while let Ok((_, _, progress)) = received.try_recv() { assert_eq!(progress.total, 17); counts.push(progress.done); }
+    assert_eq!(counts, (1..=17).collect::<Vec<_>>(), "Done counts every finished option once, in completion order");
     assert_eq!(results.iter().map(|(name, _)| name).collect::<Vec<_>>(), names.iter().collect::<Vec<_>>());
     assert!(results.iter().all(|(_, result)| result.passed()));
     assert_eq!(owner.groups().into_iter().find(|g| g.name == "G").unwrap().selected, "N0", "Fallback priority follows config order, not completion order");
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_relay_group_test_is_one_of_one() {
+    // A relay is tested as a whole, so its progress is 1/1, not one per hop.
+    let r = Arc::new(router("[Proxy]\nA = ss,127.0.0.1,9,encrypt-method=aes-128-gcm,password=x\nB = ss,127.0.0.1,9,encrypt-method=aes-128-gcm,password=x\n[Proxy Group]\nChain = relay,A,B,url=http://test.invalid/\n[Rule]\nFINAL,Chain\n"));
+    let mut seen = Vec::new();
+    r.check_group_progress("Chain", 16, crate::stats::node_tests::Source::Api, |name, _, progress| seen.push((name.to_string(), progress))).await.unwrap();
+    assert_eq!(seen, vec![("Chain".to_string(), crate::router::GroupProgress { done: 1, total: 1 })]);
 }
 
 #[tokio::test]

@@ -117,3 +117,58 @@ final class QuotaAlertLineTests: XCTestCase {
         XCTAssertNil(CodexQuotaAdvisor.advice(snapshot, threshold: 88, now: now))
     }
 }
+
+/// The default Claude account's note is a note or nothing, never the words shown for nothing
+/// (review 12-14: saved unedited in English, "Default Account" became a remark).
+final class ClaudeDefaultAccountTests: XCTestCase {
+    private func store(_ name: String) throws -> UserDefaults {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    func testNoStoredValueIsListedWithoutANote() throws {
+        let defaults = try store("ClaudeDefaultAccountTests.empty")
+        XCTAssertEqual(ClaudeDefaultAccount(defaults), .init(saved: true, note: ""))
+        XCTAssertEqual(ClaudeDefaultAccount(defaults).label, L("默认账号"))
+    }
+
+    func testTheOldDefaultWordsInEitherLanguageMoveToNoNote() throws {
+        for words in ["默认账号", "Default Account", " Default Account "] {
+            let defaults = try store("ClaudeDefaultAccountTests.legacy")
+            defaults.set(words, forKey: ClaudeDefaultAccount.legacyKey)
+            XCTAssertEqual(ClaudeDefaultAccount(defaults), .init(saved: true, note: ""), words)
+            ClaudeDefaultAccount.migrate(defaults)
+            XCTAssertNil(defaults.object(forKey: ClaudeDefaultAccount.legacyKey))
+            XCTAssertEqual(defaults.object(forKey: ClaudeDefaultAccount.savedKey) as? Bool, true)
+            XCTAssertEqual(defaults.string(forKey: ClaudeDefaultAccount.noteKey), "", words)
+        }
+    }
+
+    func testAnOldNoteAndAnOldRemovalMoveAsTheyWere() throws {
+        let defaults = try store("ClaudeDefaultAccountTests.note")
+        defaults.set("工作", forKey: ClaudeDefaultAccount.legacyKey)
+        ClaudeDefaultAccount.migrate(defaults)
+        XCTAssertEqual(ClaudeDefaultAccount(defaults), .init(saved: true, note: "工作"))
+        XCTAssertEqual(ClaudeDefaultAccount(defaults).label, "工作")
+
+        defaults.removePersistentDomain(forName: "ClaudeDefaultAccountTests.note")
+        defaults.set("", forKey: ClaudeDefaultAccount.legacyKey)
+        ClaudeDefaultAccount.migrate(defaults)
+        XCTAssertEqual(ClaudeDefaultAccount(defaults), .init(saved: false, note: ""))
+    }
+
+    func testMigratingTwiceKeepsTheNewKeys() throws {
+        let defaults = try store("ClaudeDefaultAccountTests.twice")
+        ClaudeDefaultAccount(saved: true, note: "家里").save(to: defaults)
+        ClaudeDefaultAccount.migrate(defaults)
+        XCTAssertEqual(ClaudeDefaultAccount(defaults), .init(saved: true, note: "家里"))
+    }
+
+    /// The rename sheet starts empty over no note; saving it unedited keeps no note.
+    func testSavingTheEmptyFieldUneditedKeepsNoNote() {
+        let draft = AccountNoteDraft(note: ClaudeDefaultAccount().note, privacy: .init())
+        XCTAssertEqual(draft.text, "")
+        XCTAssertEqual(draft.saved(draft.text, privacy: .init()), "")
+    }
+}
