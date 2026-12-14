@@ -112,10 +112,19 @@ struct ProxyChainEditor: View {
     @State private var hopFrames: [UUID: CGRect] = [:]
     @State private var removal: LibraryRemoval?
     let inLibrary: Bool
-    init(group: StructuredConfig.Group, path: String, snapshot: String, originalName: String?, inLibrary: Bool = false) {
+    /// The subscriptions' nodes for a profile's text; nil reads them with the core's catalog tool
+    /// (`Core.subscriptionCatalog`). Tests pass a fixed catalog.
+    let loadCatalog: ((String) async throws -> SubscriptionCatalog)?
+    init(group: StructuredConfig.Group, path: String, snapshot: String, originalName: String?, inLibrary: Bool = false,
+         loadCatalog: ((String) async throws -> SubscriptionCatalog)? = nil) {
         _group = State(initialValue: group)
         _hops = State(initialValue: ProxyChainHop.editable(group.members))
         self.path = path; self.snapshot = snapshot; self.originalName = originalName; self.inLibrary = inLibrary
+        self.loadCatalog = loadCatalog
+    }
+    private func readCatalog(in text: String) async throws -> SubscriptionCatalog {
+        if let loadCatalog { return try await loadCatalog(text) }
+        return try await core.subscriptionCatalog(in: text)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -215,7 +224,7 @@ struct ProxyChainEditor: View {
             var result = contents.nodes.map { ChainNodeChoice(id: $0.name, title: $0.name, source: L("手动添加"), protocolName: NodeRecord(line: $0.line, id: $0.name).kind) }
             result += contents.chains.filter { $0.name != originalName }.map { ChainNodeChoice(id: $0.name, title: $0.name, source: L("链路"), protocolName: "") }
             do {
-                let catalog = try await core.subscriptionCatalog(in: core.readConfig())
+                let catalog = try await readCatalog(in: core.readConfig())
                 result += catalog.nodes.map { ChainNodeChoice(id: $0.id, title: $0.name, source: $0.source, protocolName: $0.kind?.uppercased() ?? "") }
             } catch { self.error = error.localizedDescription }
             var seen = Set<String>()
@@ -230,7 +239,7 @@ struct ProxyChainEditor: View {
         var result = document.policies.filter { !groupNames.contains($0) && !Outbound.isBuiltIn($0) }
             .map { ChainNodeChoice(id: $0, title: $0, source: L("本地节点"), protocolName: kinds[$0] ?? "") }
         do {
-            let catalog = try await core.subscriptionCatalog(in: snapshot)
+            let catalog = try await readCatalog(in: snapshot)
             result += catalog.nodes.map { ChainNodeChoice(id: $0.id, title: $0.name, source: $0.source, protocolName: $0.kind?.uppercased() ?? "") }
         } catch { self.error = error.localizedDescription }
         var seen = Set<String>()
