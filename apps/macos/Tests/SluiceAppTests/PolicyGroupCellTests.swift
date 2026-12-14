@@ -140,4 +140,17 @@ final class PolicyGroupCellTests: XCTestCase {
         let other = PolicyGroupContext.labels(["HK", "@Air/group/HK"], templates: [])
         XCTAssertEqual(other["@Air/group/HK"], "HK · Air")
     }
+
+    /// A group listed as a choice reads its title too (VM round 18: ⌘K read “AI · Proxy” without
+    /// “· Sluice 模板”): the menus, pickers and ⌘K all go through `optionLabel`.
+    func testAGroupAsAChoiceReadsItsTitle() {
+        let labels = PolicyGroupContext.labels(["AI", "@Sluice%20Smart/group/AI"], templates: ["Sluice Smart"])
+        XCTAssertEqual(PolicyGroupFacts.optionLabel("@Sluice%20Smart/group/AI", labels: labels), "AI · " + L("Sluice 模板"))
+        XCTAssertEqual(PolicyGroupFacts.optionLabel("AI", labels: labels), "AI")
+        XCTAssertEqual(PolicyGroupFacts.optionLabel("DIRECT", labels: labels), L("直连"))
+        XCTAssertEqual(PolicyGroupFacts.optionLabel("香港 01", labels: labels), "香港 01", "a node keeps its name")
+        let group = PolicyGroup(group: "Proxy", type: "select", selected: "@Sluice%20Smart/group/AI",
+                                options: ["AI", "@Sluice%20Smart/group/AI"].map { GroupOption(name: $0, latencyMs: nil) })
+        XCTAssertEqual(PolicyGroupContext.current(group, lookup: PolicyLatencyLookup(groups: [group], measurements: [:]), labels: labels), "AI · " + L("Sluice 模板"))
+    }
 }

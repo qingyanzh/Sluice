@@ -207,7 +207,10 @@ final class Core {
     var catalogProblems: [CoreProblem] = []
     var loadingCatalog = false
     /// Subscription usage and the latest node change, from the core or the catalog tool.
-    var subscriptions: [SubscriptionStatus] = []
+    var subscriptions: [SubscriptionStatus] = [] {
+        // The addresses a log line or a raw error may name, for `PrivacyDisplay.redact`.
+        didSet { KnownServers.setSubscriptions(subscriptions.map(\.url)) }
+    }
     /// Node changes not yet dismissed on the subscription page, newest first.
     var subscriptionNotices: [SubscriptionNotice] = []
     /// `path|from|to` of template renames already applied to local group versions this launch.

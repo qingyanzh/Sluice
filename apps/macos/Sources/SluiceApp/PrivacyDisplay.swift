@@ -134,6 +134,7 @@ struct PrivacyDisplay: Equatable, Sendable {
     static func redact(text: String, hidden: Set<Kind>, servers: KnownServers.Known = KnownServers.current) -> String {
         var out = text
         if hidden.contains(.account) { out = maskEmails(in: out) }
+        if hidden.contains(.subscription) { out = maskSubscriptions(in: out, known: servers) }
         if hidden.contains(.server) { out = maskServers(in: out, known: servers) }
         if hidden.contains(.exitIP) { out = maskAddresses(in: out) { isPublic($0) ? maskIP($0) : $0 } }
         return out
@@ -194,7 +195,9 @@ struct PrivacyDisplay: Equatable, Sendable {
     /// `https://sub.example.com/api?token=…` → `https://•••.com`: the scheme, the host masked but
     /// its last label, no path or query; a local file is `file://•••`.
     static func maskURL(_ text: String) -> String {
-        guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)), let scheme = url.scheme else { return dots }
+        // The core's own redaction (`/[REDACTED]`) is no valid URL path: the host is what counts.
+        let plain = text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "[REDACTED]", with: "x")
+        guard let url = URL(string: plain), let scheme = url.scheme else { return dots }
         guard let host = url.host, !host.isEmpty, !isAddress(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) else { return "\(scheme)://\(dots)" }
         return "\(scheme)://\(maskHost(host))"
     }
@@ -236,6 +239,27 @@ struct PrivacyDisplay: Equatable, Sendable {
     private static let addressPattern = try! NSRegularExpression(pattern:
         #"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d|:(?!\d{1,5}(?!\w|[.:]\w)))"# + "|" +
         #"(?<![\w.:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?<=:)(?:\d{1,3}\.){3}\d{1,3})?(?![\w:]|\.\d)"#)
+
+    /// The profile's subscription addresses as the core writes them in its logs and errors
+    /// (VM round 18: “1 nodes from http://127.0.0.1:8096/mid.txt”, “download
+    /// http://127.0.0.1:1/[REDACTED]”): every URL whose host and port are a subscription's, its
+    /// path redacted or not, reads as the card does (`maskURL`); a bare `host:port` of one reads
+    /// as its host does (`subscriptionHost`). Another URL on the same host but another port
+    /// (the core's own API on 127.0.0.1) is no subscription and stays.
+    static func maskSubscriptions(in text: String, known: KnownServers.Known) -> String {
+        guard !known.subscriptions.isEmpty else { return text }
+        var out = replacing(urlPattern, in: text) { token in
+            known.subscriptions.contains(KnownServers.authority(of: token) ?? "") ? maskURL(token) : nil
+        }
+        out = replacing(endpointPattern, in: out) { token in
+            guard known.subscriptions.contains(KnownServers.normalized(token)) else { return nil }
+            let host = token.hasPrefix("[") ? String(token.dropFirst().prefix { $0 != "]" }) : String(token[..<(token.lastIndex(of: ":") ?? token.endIndex)])
+            return isAddress(host) ? dots : maskHost(host)
+        }
+        return out
+    }
+    /// A URL in prose, without the punctuation that ends a sentence or a log field after it.
+    private static let urlPattern = try! NSRegularExpression(pattern: #"\bhttps?://(?:[^\s"'<>(){}\[\]，。、；]|\[REDACTED\])*(?:[^\s"'<>(){}\[\]，。、；.,:;!?]|\[REDACTED\])"#)
 
     /// `host:port`, `[v6]:port` and the known servers' bare hosts, masked. A node server is
     /// sensitive wherever it lives (VM round 17: a SOCKS node on `127.0.0.1:1088` and one on
@@ -308,6 +332,8 @@ enum KnownServers {
     struct Known: Equatable, Sendable {
         var hosts: [String] = []
         var endpoints: Set<String> = []
+        /// The subscriptions' `host:port` (the scheme's port when the address names none).
+        var subscriptions: Set<String> = []
     }
 
     private static let lock = NSLock()
@@ -315,7 +341,25 @@ enum KnownServers {
 
     static var current: Known { lock.withLock { known } }
 
-    static func set(_ endpoints: [String]) { lock.withLock { known = of(endpoints) } }
+    static func set(_ endpoints: [String]) {
+        let fresh = of(endpoints)
+        lock.withLock { known.hosts = fresh.hosts; known.endpoints = fresh.endpoints }
+    }
+
+    /// The profile's subscription addresses (`Core.subscriptions`), for `maskSubscriptions`.
+    static func setSubscriptions(_ urls: [String]) {
+        let found = Set(urls.compactMap(authority))
+        lock.withLock { known.subscriptions = found }
+    }
+
+    /// A URL's `host:port`, lowercased, with the scheme's port when it names none; nil for a
+    /// local file or a template (`sluice:`).
+    static func authority(of url: String) -> String? {
+        guard let parts = URLComponents(string: url.replacingOccurrences(of: "[REDACTED]", with: "x")), let scheme = parts.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", let host = parts.host, !host.isEmpty else { return nil }
+        let port = parts.port ?? (scheme == "https" ? 443 : 80)
+        return normalized(host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)")
+    }
 
     /// Every server counts, loopback and private ones included: a node server is sensitive
     /// wherever it lives. Only a loopback host is left out of the bare mentions (its endpoint

@@ -61,7 +61,7 @@ enum PolicyRows {
                 guard groupMatches || matches(option.name) else { return nil }
                 let nested = byName[option.name]
                 return PolicyRow(id: "m:\(group.group)\n\(option.name)", group: group, option: option, place: place + 1,
-                                 name: subscriptionShortLabel(option.name), nested: nested,
+                                 name: context.labels[option.name] ?? subscriptionShortLabel(option.name), nested: nested,
                                  latency: latency(of: option.name, lookup: lookup),
                                  testing: testingGroup || testingNodes.contains(option.name) || nested.map { testingGroups.contains($0.group) } == true,
                                  nestedFacts: nested.map(context.facts))
@@ -268,11 +268,11 @@ struct PolicyView: View {
                 // item, and global choices include every node (seen in the test VM).
                 Menu {
                     Picker("全局出口", selection: Binding(get: { global.selected }, set: { core.selectGlobal($0) })) {
-                        ForEach(global.options, id: \.self) { Text(verbatim: PolicyGroupFacts.optionLabel($0)).tag($0) }
+                        ForEach(global.options, id: \.self) { Text(verbatim: PolicyGroupFacts.optionLabel($0, labels: core.groupLabels)).tag($0) }
                     }
                     .pickerStyle(.inline).labelsHidden()
                 } label: {
-                    Text(verbatim: PolicyGroupFacts.optionLabel(global.selected)).lineLimit(1)
+                    Text(verbatim: PolicyGroupFacts.optionLabel(global.selected, labels: core.groupLabels)).lineLimit(1)
                 }
                 .menuStyle(.button).fixedSize()
                 .tint(Color(nsColor: .labelColor))
@@ -811,7 +811,7 @@ private struct PolicyCurrentCell: View {
                     let lookup = core.latencyLookup
                     Picker(selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
                         ForEach(group.options, id: \.name) { option in
-                            Text(verbatim: PolicyGroupFacts.choice(option.name, lookup: lookup)).tag(option.name)
+                            Text(verbatim: PolicyGroupFacts.choice(option.name, lookup: lookup, labels: core.groupLabels)).tag(option.name)
                         }
                     } label: { EmptyView() }
                     .pickerStyle(.inline).labelsHidden()
@@ -1092,7 +1092,7 @@ private struct PolicyGroupInspector: View {
                 if facts.isSelectable, core.state == .running, !group.options.isEmpty {
                     let lookup = core.latencyLookup
                     Picker(L("选用"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
-                        ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup)).tag($0.name) }
+                        ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup, labels: core.groupLabels)).tag($0.name) }
                     }
                     // A value, in the text colour, as the route's pop-up button (6.1): not the accent.
                     .tint(nil)

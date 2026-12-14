@@ -345,7 +345,8 @@ struct RequestInspector: View {
             if !group.choices.isEmpty, core.state == .running {
                 step.choices = group.choices
                 step.chosen = group.nowSelected ?? group.took
-                step.choiceLabel = PolicyGroupFacts.optionLabel
+                let labels = core.groupLabels
+                step.choiceLabel = { PolicyGroupFacts.optionLabel($0, labels: labels) }
                 step.choose = { core.select(group: group.name, option: $0) }
             }
             steps.append(step)

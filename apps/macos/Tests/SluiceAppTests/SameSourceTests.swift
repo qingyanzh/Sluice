@@ -46,7 +46,7 @@ final class SameSourceTests: XCTestCase {
         XCTAssertEqual(Outbound.title("DIRECT"), L("直连"))
         XCTAssertEqual(Outbound.title("REJECT-DROP"), L("拒绝"))
         XCTAssertEqual(Outbound.title("@Sub/HK%2001"), "HK 01")
-        XCTAssertEqual(PolicyGroupFacts.optionLabel("DIRECT"), L("直连"))
+        XCTAssertEqual(PolicyGroupFacts.optionLabel("DIRECT", labels: [:]), L("直连"))
         XCTAssertTrue(PanelView.OutboundKind.reject.admits("REJECT-DROP"))
         XCTAssertFalse(PanelView.OutboundKind.proxy.admits("REJECT-DROP"))
         XCTAssertFalse(PolicyRows.isMeasurable("REJECT"))

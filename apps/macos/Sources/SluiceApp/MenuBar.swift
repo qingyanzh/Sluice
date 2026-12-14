@@ -333,7 +333,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                 var nodes: [(item: MenuRowItem, name: String)] = []
                 for option in group.options {
                     let optionName = option.name
-                    let item = add(to: options, PolicyGroupFacts.optionLabel(optionName), checked: group.selected == optionName) { [core, groupName, optionName] in
+                    let item = add(to: options, PolicyGroupFacts.optionLabel(optionName, labels: context.labels), checked: group.selected == optionName) { [core, groupName, optionName] in
                         if core.state == .running, group.isSelectable { core.select(group: groupName, option: optionName) }
                         else { core.test(node: optionName) }
                     }
