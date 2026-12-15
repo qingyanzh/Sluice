@@ -186,9 +186,11 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         if detail.hasPrefix("guarded IPv6 is blocked") { return L("出口守护已拦截 IPv6：无允许的 IPv6 出口") }
         if let m = match("policy (.+) has no node") { return L("出口守护拦截：策略 \(m[0]) 无节点") }
         // The rules send a guarded service directly: no exit to verify (VM round 22 showed the raw English).
-        // A non-breaking space keeps "规则 FINAL" on one line (VM round 23 wrapped it alone).
+        // A non-breaking space keeps "规则 FINAL" on one line (VM round 23 wrapped FINAL alone).
         if let m = match("(.+) sends it directly \\(rule (.+)\\)") {
-            return L("出口守护拦截：\(node(m[0])) 直连发出（规则\u{00A0}\(m[1])）") }
+            // Chinese also breaks between any two characters: a word joiner keeps 规则 whole (round 24).
+            return L("出口守护拦截：\(node(m[0])) 直连发出（规则\u{00A0}\(m[1])）")
+                .replacingOccurrences(of: "规则\u{00A0}", with: "规\u{2060}则\u{00A0}") }
         if let m = match("UDP transport (.+); use TCP") {
             let why: String = switch m[0] {
             case "unsupported": L("节点不支持 UDP")
