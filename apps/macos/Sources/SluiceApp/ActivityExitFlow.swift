@@ -117,8 +117,8 @@ struct ActivityExitFlowSection: View {
         input.selected = selected
         // While the network is unproven or down no new target joins (its failures say nothing
         // about the target); the rows already shown fade by the hold rule (design-notes K1–K4).
-        let failing: [ActivityFacts.FailingTarget]? = core.state != .running ? nil
-            : core.networkVerdict.networkWorks ? ActivityFacts.failingTargets(core.connections, now: input.now, limit: .max) : []
+        let failing = ActivityFacts.failingNow(core.connections, running: core.state == .running,
+                                               networkWorks: core.networkVerdict.networkWorks, now: input.now)
         inspection.update(input, failing: failing, animated: !reduceMotion)
         // K3 at each look: a service just added, or one whose route now leads elsewhere (no request
         // otherwise; `ServiceChecks.due`).

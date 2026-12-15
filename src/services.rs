@@ -398,8 +398,19 @@ impl Checker {
             .get(&probe.key)
             .filter(|e| e.started.elapsed() < INTERVAL || e.result.try_lock().is_err())
             .map(|e| (e.started, e.result.clone()));
+        // A service check's skips come before a finished cached answer: offline, a guard's refusal
+        // or the failed exit are how things stand now, whatever an earlier check answered (VM
+        // round 22: a timeout through the dead fallback was served from the cache after a
+        // relaunch). A check still in flight is shared as it is: its owner decides readiness.
+        let in_flight = entry.as_ref().is_some_and(|(_, e)| e.try_lock().is_err());
+        if via.is_none() && !in_flight {
+            if let Some(skipped) = self.preflight(router, &probe, crate::netstate::failed_exit()).await { return skipped; }
+        }
         if let Some((started, entry)) = entry {
             let mut result = entry.lock().await.clone();
+            if via.is_none() {
+                if let Some(skipped) = stale_through_failed_exit(&result, crate::netstate::failed_exit().as_deref()) { return skipped; }
+            }
             result.cached = true;
             result.name = probe.name;
             result.retry_after_ms = INTERVAL.saturating_sub(started.elapsed()).as_millis() as u64;
@@ -459,6 +470,23 @@ impl Checker {
             }
         }
     }
+    /// The skips decided before any cache or request: the network not ready, or the route the
+    /// core decides now refused by the guard or through the failed exit (`skip_reason`).
+    async fn preflight(&self, router: &Router, probe: &Probe, failed_exit: Option<String>) -> Option<CheckResult> {
+        let mut result = CheckResult::empty(probe);
+        if crate::netstate::Attempt::begin().disrupted() || !crate::netstate::ready() {
+            result.skipped = Some("network_not_ready");
+            return Some(result);
+        }
+        let decision = crate::router::preview_route(router.decide_with(&probe.target(), &crate::rule::ConnInfo::default())).await.ok()?;
+        let guard_leaf = router.preview_leaf(&decision.policy);
+        let (skipped, reason) = skip_reason(Some(&decision), &decision.outbound, guard_leaf.as_deref(), failed_exit.as_deref())?;
+        result.route = Some(Route { rule: decision.rule.clone(), policy: decision.policy.clone(), outbound: decision.outbound.clone(), path: decision.path().to_vec() });
+        result.skipped = Some(skipped);
+        result.evidence.guard_reason = reason;
+        Some(result)
+    }
+
     #[cfg(test)]
     async fn probe(&self, router: &Router, probe: &Probe) -> CheckResult {
         self.probe_for(router, probe, self.timeout.unwrap_or(TIMEOUT), false, None)
@@ -510,7 +538,8 @@ impl Checker {
             }
             let outbound = result.route.as_ref().map(|r| r.outbound.clone()).unwrap_or_default();
             let failed_exit = if gated { crate::netstate::failed_exit() } else { None };
-            if let Some((skipped, reason)) = skip_reason(decision.as_ref(), &outbound, failed_exit.as_deref()) {
+            let guard_leaf = decision.as_ref().and_then(|d| router.preview_leaf(&d.policy));
+            if let Some((skipped, reason)) = skip_reason(decision.as_ref(), &outbound, guard_leaf.as_deref(), failed_exit.as_deref()) {
                 result.checked_at = None;
                 result.skipped = Some(skipped);
                 result.evidence.guard_reason = reason;
@@ -555,13 +584,27 @@ impl Checker {
 /// (a check is Sluice's own probe, not counted as the guard's refusal; its reason is kept for the
 /// app), or the decided node is the one the exit layer failed on (the app cannot know the guard's
 /// route ahead, so the core skips it). Exit checks pass no failed exit: they are what proves it.
-fn skip_reason(decision: Option<&crate::router::Decision>, outbound: &str, failed_exit: Option<&str>) -> Option<(&'static str, Option<String>)> {
-    if let Some(decision) = decision.filter(|d| d.guard.is_some() && d.outbound == "REJECT") {
-        let reason = decision.notes.iter().find(|n| n.kind == "guard").and_then(|n| n.detail.clone());
-        return Some(("guard_refused", reason));
-    }
-    if failed_exit.is_some_and(|node| node == outbound) { return Some(("exit_failed", None)); }
-    None
+/// `guard_leaf`: for a guard's refusal (outbound REJECT), the node its policy leads to now. The
+/// failed exit comes first: a guard's reason about a node that is down says nothing current.
+fn skip_reason(decision: Option<&crate::router::Decision>, outbound: &str, guard_leaf: Option<&str>, failed_exit: Option<&str>) -> Option<(&'static str, Option<String>)> {
+    let refused = decision.filter(|d| d.guard.is_some() && d.outbound == "REJECT");
+    let node = if refused.is_some() { guard_leaf.unwrap_or(outbound) } else { outbound };
+    if failed_exit.is_some_and(|failed| failed == node) { return Some(("exit_failed", None)); }
+    let refused = refused?;
+    Some(("guard_refused", refused.notes.iter().find(|n| n.kind == "guard").and_then(|n| n.detail.clone())))
+}
+
+/// A cached answer that went through the node now failed is no current answer: it is served as
+/// skipped (`exit_failed`) with its route, never as the old timeout (VM round 22).
+fn stale_through_failed_exit(cached: &CheckResult, failed_exit: Option<&str>) -> Option<CheckResult> {
+    let node = cached.route.as_ref().map(|r| r.outbound.as_str())?;
+    if failed_exit != Some(node) { return None; }
+    let mut skipped = cached.clone();
+    skipped.status = Status::Unavailable;
+    skipped.evidence = Evidence::default();
+    skipped.checked_at = None;
+    skipped.skipped = Some("exit_failed");
+    Some(skipped)
 }
 
 /// A 204 from a host reachable through any exit; any HTTP answer proves the node forwards.

@@ -30,18 +30,23 @@ struct ConnectionQualityReading: Equatable {
     var hasConnections: Bool { quality.total > 0 }
 
     private var rate: String { DisplayFormat.percent(quality.successRate, rounding: .down) }
-    private var setup: String { DisplayFormat.latency(milliseconds: quality.connectMs.map { Int($0.rounded()) }) }
+    /// The setup time, when there is a reading: none is written as nothing, never “—” in a sentence.
+    private var setup: String? { quality.connectMs.map { DisplayFormat.latency(milliseconds: Int($0.rounded())) } }
 
     /// The inspector's reading: “成功率 97% · 建立耗时 240 ms”, or “暂无连接”.
     var text: String {
-        hasConnections ? String(format: L("成功率 %@ · 建立耗时 %@"), rate, setup) : L("暂无连接")
+        guard hasConnections else { return L("暂无连接") }
+        // Only target failures: no rate to write (it leaves them out), the count instead.
+        guard quality.successRate != nil else { return String(format: L("目标失败 %lld 次"), quality.targetFailures) }
+        return setup.map { String(format: L("成功率 %@ · 建立耗时 %@"), rate, $0) } ?? String(format: L("成功率 %@"), rate)
     }
 
     /// The card's exception (7.4 ③): only when the core judged attention or problem, the network
     /// is proven and the exit layer has not already failed on this node; never for DIRECT.
     func exception(isDirect: Bool, exitFailed: Bool) -> (String, Verdict)? {
         guard judged, !isDirect, !exitFailed, let verdict = coreVerdict, verdict == .attention || verdict == .problem else { return nil }
-        return (String(format: L("近 5 分钟成功率 %@ · 建立耗时 %@"), rate, setup), verdict)
+        let text = setup.map { String(format: L("近 5 分钟成功率 %@ · 建立耗时 %@"), rate, $0) } ?? String(format: L("近 5 分钟成功率 %@"), rate)
+        return (text, verdict)
     }
 
     /// The hover text: the three counts and how the rate is counted.

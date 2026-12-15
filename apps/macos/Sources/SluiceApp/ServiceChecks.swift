@@ -168,6 +168,8 @@ struct ServiceProblem: Equatable {
     /// When each service was last sent: an automatic trigger waits the core's minute after it (a
     /// cached answer keeps its old route, and would otherwise be asked for again every second).
     @ObservationIgnored private(set) var lastAsked: [String: Date] = [:]
+    /// The `Look.exitState` each skip about now was answered under.
+    @ObservationIgnored private var answeredUnder: [String: String] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -208,7 +210,7 @@ struct ServiceProblem: Equatable {
     /// A service leaves or comes back: nothing of its earlier run stands (a re-added one is due
     /// at the next look).
     private func forget(_ id: String) {
-        results[id] = nil; rejected[id] = nil; lastAsked[id] = nil; pending.remove(id)
+        results[id] = nil; rejected[id] = nil; lastAsked[id] = nil; answeredUnder[id] = nil; pending.remove(id)
     }
 
     /// Keeps only what belongs to the services listed now.
@@ -217,6 +219,7 @@ struct ServiceProblem: Equatable {
         if results.keys.contains(where: { !ids.contains($0) }) { results = results.filter { ids.contains($0.key) } }
         if rejected.keys.contains(where: { !ids.contains($0) }) { rejected = rejected.filter { ids.contains($0.key) } }
         lastAsked = lastAsked.filter { ids.contains($0.key) }
+        answeredUnder = answeredUnder.filter { ids.contains($0.key) }
         pending.formIntersection(ids)
     }
 
@@ -225,25 +228,44 @@ struct ServiceProblem: Equatable {
         defaults.set(stopped.sorted(), forKey: Self.stoppedKey)
     }
 
-    /// The text as the core would take it (`services::parse_request`), else nil: a preset's id or
-    /// name; otherwise an address (`https://` added when it has no scheme) of at most 2048 bytes
-    /// with no space or control character, HTTPS, a host that is not empty once its trailing
-    /// dots go, no user or password, and no port 0. Returns the preset's id or the address to
-    /// store. `ServiceChecksTests` runs it over the same table the core's test does.
-    static func validURL(_ text: String) -> String? {
+    /// Why the core would refuse an address (`services::parse_request`), in words for the sheet.
+    enum URLProblem: Error, Equatable, CaseIterable {
+        case tooLong, spaces, notHTTPS, noHost, credentials, portZero
+        var text: String {
+            switch self {
+            case .tooLong: String(format: L("网址过长，最多 %lld 字节"), ServiceChecks.maxTarget)
+            case .spaces: L("网址不能包含空格或控制字符")
+            case .notHTTPS: L("网址须为 HTTPS")
+            case .noHost: L("网址缺少主机名")
+            case .credentials: L("网址不能包含用户名或密码")
+            case .portZero: L("端口不能为 0")
+            }
+        }
+    }
+
+    /// The text as the core would take it (`services::parse_request`), or why not: a preset's id
+    /// or name; otherwise an address (`https://` added when it has no scheme) of at most 2048
+    /// bytes with no space or control character, HTTPS, a host that is not empty once its
+    /// trailing dots go, no user or password, and no port 0. Returns the preset's id or the
+    /// address to store. `ServiceChecksTests` runs it over the same table the core's test does.
+    static func checkURL(_ text: String) -> Result<String, URLProblem> {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.utf8.count <= maxTarget,
-              !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) })
-        else { return nil }
+        guard !trimmed.isEmpty else { return .failure(.noHost) }
+        guard trimmed.utf8.count <= maxTarget else { return .failure(.tooLong) }
+        guard !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.whitespacesAndNewlines.contains($0) })
+        else { return .failure(.spaces) }
         if let preset = ServiceCheckCatalog.presets.first(where: {
             $0.id.caseInsensitiveCompare(trimmed) == .orderedSame || $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
-        }) { return preset.id }
+        }) { return .success(preset.id) }
         let address = trimmed.contains("://") ? trimmed : "https://" + trimmed
-        guard let url = URLComponents(string: address), url.scheme?.lowercased() == "https",
-              let host = url.host, !host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).isEmpty,
-              url.user == nil, url.password == nil, url.port != 0 else { return nil }
-        return address
+        guard let url = URLComponents(string: address) else { return .failure(.noHost) }
+        guard url.scheme?.lowercased() == "https" else { return .failure(.notHTTPS) }
+        guard let host = url.host, !host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).isEmpty else { return .failure(.noHost) }
+        guard url.user == nil, url.password == nil else { return .failure(.credentials) }
+        guard url.port != 0 else { return .failure(.portZero) }
+        return .success(address)
     }
+    static func validURL(_ text: String) -> String? { try? checkURL(text).get() }
     static func host(of address: String) -> String? { URL(string: address)?.host() }
 
     /// The node a policy leads to now, when it is one node: nil for a load-balance group (“*”),
@@ -270,6 +292,9 @@ struct ServiceProblem: Equatable {
         var leaf: (String) -> String?
         /// The node the exit layer failed on: its services are not checked (“节点不可达，未检测”).
         var failedExit: String?
+        /// The network verdict, the exit layer and the guard's node states in one key: a skip the
+        /// core answered (a guard's refusal, the failed exit) is asked again when it changes.
+        var exitState = ""
     }
 
     enum Trigger { case appeared, look, manual }
@@ -293,6 +318,8 @@ struct ServiceProblem: Equatable {
             // A skip about now (the guard refused it, the exit failed) is an answer too: asked again
             // when the route moves or the page appears, not at every look.
             guard let result, result.attempted || result.current else { return true }
+            // The verdict, the exit or the guard changed since the core skipped it: its reason is old.
+            if result.current, answeredUnder[service.id] != look.exitState { return true }
             // REJECT (a guard's refusal) went through no node to compare.
             if let route = result.route, !Outbound.isReject(route.outbound), let leaf = look.leaf(route.policy), leaf != route.outbound { return true }
             guard trigger == .appeared else { return false }
@@ -302,6 +329,10 @@ struct ServiceProblem: Equatable {
             return false
         }
     }
+
+    /// Results read faded while nothing new can be asked: the core stopped, or the network
+    /// confirming or down (offline, a login page, no internet). A failed exit is no reason.
+    static func faded(running: Bool, verdict: NetworkVerdictPresentation) -> Bool { !running || !verdict.networkWorks }
 
     /// When “重新检测服务” can be used again: a minute after the newest result (the core's limit;
     /// its `retry_after_ms` is not used, since a shared check in flight reports it in full).
@@ -333,7 +364,7 @@ struct ServiceProblem: Equatable {
             batch = Array(batch.prefix(Self.maxBatch))
             for service in batch { lastAsked[service.id] = look.now }
             checking = Set(batch.map(\.id))
-            let supported = await send(batch, control: look.control, ask: ask)
+            let supported = await send(batch, look: look, ask: ask)
             checking = []
             guard supported else { pending = []; return }
             (services, look) = context()
@@ -348,14 +379,14 @@ struct ServiceProblem: Equatable {
     /// Sends one batch and keeps its answers; false when the core has no such endpoint. A batch
     /// the core refused as a whole (400: one entry broke its rules) is asked again one by one,
     /// and the entries it refuses are marked with its words.
-    private func send(_ batch: [CheckedService], control: UUID, ask: Ask) async -> Bool {
+    private func send(_ batch: [CheckedService], look: Look, ask: Ask) async -> Bool {
         do {
-            guard let answers = try await ask(batch.map(\.request)) else { unsupported = control; return false }
-            for (service, result) in zip(batch, answers) { merge(result, for: service) }
+            guard let answers = try await ask(batch.map(\.request)) else { unsupported = look.control; return false }
+            for (service, result) in zip(batch, answers) { merge(result, for: service, under: look.exitState) }
         } catch let error as APIError where error.status == 400 {
             guard batch.count > 1 else { rejected[batch[0].id] = error.message; return true }
             for service in batch {
-                guard await send([service], control: control, ask: ask) else { return false }
+                guard await send([service], look: look, ask: ask) else { return false }
             }
         } catch {
             // No answer (the core stopped, a timeout): the last results stand.
@@ -366,7 +397,7 @@ struct ServiceProblem: Equatable {
     /// One answer. A check that did not run keeps the last real answer (the two sides judged the
     /// network at different moments); with none, it is shown as not checked with its reason. A
     /// preset the core took for a host name is not supported by this core.
-    func merge(_ result: ServiceCheckResult, for service: CheckedService) {
+    func merge(_ result: ServiceCheckResult, for service: CheckedService, under exitState: String = "") {
         if ServiceCheckCatalog.preset(service.id) != nil, Self.host(of: result.url)?.lowercased() == service.id {
             unknownPresets.insert(service.id)
             results[service.id] = nil
@@ -374,6 +405,7 @@ struct ServiceProblem: Equatable {
         }
         if !result.attempted, !result.current, let old = results[service.id], old.attempted { return }
         results[service.id] = result
+        answeredUnder[service.id] = result.current ? exitState : nil
     }
 
     /// The core changed (stopped, restarted, another one): what it did not support may be new.
@@ -404,7 +436,16 @@ extension Core {
         let lookup = latencyLookup
         return .init(control: controlGeneration, running: state == .running, networkWorks: verdict.networkWorks, visible: visible, now: now,
                      generation: coreNetworkEpoch?.generation, leaf: { ServiceChecks.currentNode(of: $0, in: lookup) },
-                     failedExit: verdict.conclusion == .exitFailed ? verdict.exitNode : nil)
+                     failedExit: verdict.conclusion == .exitFailed ? verdict.exitNode : nil,
+                     exitState: Self.exitState(verdict, guards: EgressGuardState.shared.status))
+    }
+
+    /// The network's verdict, the exit layer's state and node, and each guard's node states: what a
+    /// skip the core answered depends on.
+    static func exitState(_ verdict: NetworkVerdictPresentation, guards: GuardStatus?) -> String {
+        let exit = verdict.evidence.first { $0.layer == .exit }
+        let guarded = (guards?.guards ?? []).flatMap { g in g.nodes.map { "\(g.name)/\($0.node)=\($0.state)" } }.sorted()
+        return (["\(verdict.conclusion)", exit.map { "\($0.state)/\($0.node ?? "")" } ?? ""] + guarded).joined(separator: "|")
     }
 
     /// The services this page checks: guarded ones with check data, then the person's.

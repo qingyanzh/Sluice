@@ -79,6 +79,14 @@ enum ActivityFacts {
             }
     }
 
+    /// What the band is given each second: nil while the core is not running (the rows go at
+    /// once); none while the network is confirming or down (no target joins, its failures say
+    /// nothing about it, and the rows shown fade by the hold rule); otherwise the targets failing.
+    static func failingNow(_ connections: [Connection], running: Bool, networkWorks: Bool, now: Date) -> [FailingTarget]? {
+        guard running else { return nil }
+        return networkWorks ? failingTargets(connections, now: now, limit: .max) : []
+    }
+
     /// The failing targets the status band lists (7.4): rows are structure, so they change
     /// slowly while the counts in them change in place, as the exit flow's rows do. A target
     /// joins at the end (rows never reorder by count), stays until it has been out of the list
