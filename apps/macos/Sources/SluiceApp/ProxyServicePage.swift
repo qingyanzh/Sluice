@@ -152,7 +152,8 @@ struct ProxyServicePage: View {
         SettingsRow(title: L(title), detail: L(detail)) {
             HStack(spacing: 8) {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
-                    Text(host).font(DS.code).foregroundStyle(DS.ink2)
+                    // An address never wraps (VM round 26 stacked "127.0.0.1" a character per line).
+                    Text(host).font(DS.code).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
                     TextField(L("端口"), text: port, prompt: Text(L("端口"))).labelsHidden().textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
                     Button { copyText("\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)") } label: {
                         Label(L("拷贝代理地址"), systemImage: "doc.on.doc").labelStyle(.iconOnly)
