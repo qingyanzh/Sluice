@@ -522,6 +522,9 @@ final class Core {
     var automaticTestingNames: Set<String> = []
     var automaticMeasuredAt: [String: Date] = [:]
     var catalogLoadedAt: Date?
+    /// The catalog refresh a subscription edit leaves running after it returns, so whoever
+    /// needs its result (tests) awaits it instead of polling against a clock.
+    @ObservationIgnored var subscriptionEditRefresh: Task<Void, Never>?
     var validatedConfigs: [String: Date] = [:]
     struct Presentation {
         let groups: [PolicyGroup]; let catalogGroups: [PolicyGroup]; let nodes: [SubscriptionNode]

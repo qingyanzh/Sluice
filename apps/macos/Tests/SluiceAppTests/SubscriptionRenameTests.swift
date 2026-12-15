@@ -78,10 +78,31 @@ final class SubscriptionRenameTests: XCTestCase {
         XCTAssertEqual(StructuredConfig(core.readConfig()).groups[0].value.sources, ["工作"])
         XCTAssertTrue(core.readConfig().contains("import-groups=false, update-interval=3600"))
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: selections)), ["Main": "@工作/HK"])
-        // The rename finishes before the background catalog refresh.
-        let deadline = Date().addingTimeInterval(4)
-        while core.catalogNodes.first?.id != "@工作/HK", Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        // The rename returns before the background catalog refresh, which it leaves running:
+        // awaited here, not polled against a clock (todo 20: the 4-second poll failed when
+        // other tools held the threads the refresh needed).
+        let refresh = try XCTUnwrap(core.subscriptionEditRefresh)
+        await refresh.value
         XCTAssertEqual(core.catalogNodes.first?.id, "@工作/HK")
         XCTAssertEqual(core.state, .stopped)
+    }
+
+    /// Tools still running (one per processor, as earlier tests or slow downloads leave them)
+    /// do not hold the threads another tool needs: the refresh after a rename waited for them
+    /// (todo 20), when `runTool` blocked a thread of Swift's cooperative pool for each child.
+    func testRunningToolsDoNotHoldBackAnotherTool() async throws {
+        actor Order { var finished: [String] = []; func add(_ name: String) { finished.append(name) } }
+        let order = Order()
+        let waiting = (0...ProcessInfo.processInfo.activeProcessorCount).map { _ in
+            Task.detached(priority: .utility) { _ = await runTool("/bin/sleep", ["5"]); await order.add("sleep") }
+        }
+        defer { waiting.forEach { $0.cancel() } }
+        try await Task.sleep(for: .milliseconds(200))
+        let quick = await Task.detached(priority: .utility) { await runTool("/bin/echo", ["ok"]) }.value
+        await order.add("echo")
+        XCTAssertEqual(quick.0, 0)
+        XCTAssertEqual(quick.1, "ok\n")
+        let finished = await order.finished
+        XCTAssertEqual(finished, ["echo"])
     }
 }

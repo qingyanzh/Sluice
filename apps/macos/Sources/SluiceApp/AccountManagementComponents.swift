@@ -377,7 +377,7 @@ struct SavedAccountQuotaCell: View {
                 // The schedule wakes this view each minute; the countdown is from the real render
                 // time, not the minute's start.
                 TimelineView(.everyMinute) { _ in
-                    Text(quota.resetText(at: Date()) ?? "")
+                    QuotaResetText(quota: quota, now: Date())
                         .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
@@ -535,7 +535,7 @@ struct SavedAccountQuotaRow: View {
                 // The schedule wakes this view; its date is the minute's start, up to 59 s
                 // before a newly received quota. Countdown from the real render time.
                 TimelineView(.everyMinute) { _ in
-                    Text(quota.resetText(at: Date()) ?? "")
+                    QuotaResetText(quota: quota, now: Date())
                         .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
                         .lineLimit(1, reservesSpace: true)
                         .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
@@ -582,4 +582,21 @@ struct ThemeBar: View {
         .frame(height: 6)
         .animation(.easeOut(duration: 0.2), value: fraction)
     }
+}
+
+
+extension EnvironmentValues {
+    /// The time a quota countdown is read at; nil is now. Snapshots pin it, so the text does not
+    /// drift with how long a run takes (12-14).
+    @Entry var quotaClock: Date? = nil
+}
+
+/// "1 小时 30 分钟后重置": the countdown from the real render time, or the pinned one.
+struct QuotaResetText: View {
+    let quota: SavedAccountQuota
+    /// The minute's render time, passed in so each tick is a new value: read inside the body,
+    /// SwiftUI skipped the unchanged view and the countdown stood still (review, 12-14).
+    let now: Date
+    @Environment(\.quotaClock) private var clock
+    var body: some View { Text(quota.resetText(at: clock ?? now) ?? "") }
 }

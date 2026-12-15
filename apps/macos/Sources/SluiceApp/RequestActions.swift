@@ -23,19 +23,25 @@ struct RequestFacts: Equatable {
     var url: String?
     /// The recent-request id whose HTTP details the core kept.
     var httpID: Int?
+    /// The app's identity (`ApplicationRequestFilter.owner`): the request page's group this
+    /// request is in, worked out once; from a request row, that row's own key.
+    var application: String
 
     init(_ c: Connection) {
+        application = ApplicationRequestFilter.key(AppNames.identity(c.process, path: c.processPath))
         target = c.target; network = c.proto; rule = c.rule; policyChain = c.policyChain; outbound = c.outbound
         process = c.process; processPath = c.processPath; source = c.src; time = c.time; up = c.up; down = c.down
         url = c.url; httpID = c.hasHTTP ? c.id : nil
     }
     init(_ c: ActiveConnection) {
+        application = ApplicationRequestFilter.key(AppNames.identity(c.process, path: c.processPath))
         target = c.target; network = c.network; rule = c.rule; policyChain = c.policyChain; outbound = c.outbound
         process = c.process; processPath = c.processPath; source = c.src
         time = DisplayFormat.timestamp(Date(timeIntervalSince1970: Double(c.startMs) / 1000))
         up = c.up; down = c.down; activeID = c.id
     }
     init(_ r: DashboardRequest, active: Bool) {
+        application = r.application
         target = r.target; network = r.network; rule = r.rule; policyChain = r.policy; outbound = r.outbound
         process = r.process; processPath = r.processPath; source = r.source == "—" ? nil : r.source; time = r.time; up = r.up; down = r.down
         activeID = active ? r.number : nil
@@ -45,7 +51,6 @@ struct RequestFacts: Equatable {
     var host: String { Self.split(target).host }
     var port: String? { Self.split(target).port }
     var isIPAddress: Bool { IPv4Address(host) != nil || IPv6Address(host) != nil }
-    var application: String { ApplicationRequestFilter.key(AppNames.identity(process, path: processPath)) }
     /// The application as people know it ("Safari"), for display; `application` stays the filter key.
     var applicationName: String { AppNames.display(AppNames.identity(process, path: processPath)) }
     /// The process name a PROCESS-NAME rule matches: the executable's last path component.

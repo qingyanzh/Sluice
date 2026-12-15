@@ -1321,8 +1321,8 @@
 /* Claude desktop accounts. */
 "账号工具" = "Account Tools";
 "Claude 账号管理" = "Claude Accounts";
-"未获取邮箱" = "Email Pending";
-"未获取套餐" = "Plan Unavailable";
+"未获取邮箱" = "Email pending";
+"未获取套餐" = "Plan unavailable";
 "打开 Claude" = "Open Claude";
 "未找到此 Claude 桌面账号的登录信息，在 Claude 中登录后重试" = "This Claude desktop account is not signed in. Sign in through Claude and try again";
 "Claude 桌面登录已过期，重新登录" = "Claude desktop sign-in expired. Sign in again";
@@ -2336,9 +2336,9 @@
 "Claude %@ 的%@已用 %lld%%" = "Claude %@: %@ %lld%% used";
 "可切换到 %@（剩余 %@）" = "Switch to %@ (%@ left)";
 "其他已保存账号的额度也不足" = "The other saved accounts are low on quota too";
-"额度提醒" = "Quota alert";
-"额度提醒 %@" = "Quota alert %@";
-"额度提醒已关闭" = "Quota alert off";
+"额度提醒" = "Quota Alert";
+"额度提醒 %@" = "Quota Alert %@";
+"额度提醒已关闭" = "Quota Alert Off";
 "%@ %@已用完" = "%@ %@ used up";
 "%@ %@即将用完" = "%@ %@ almost used up";
 
@@ -2377,6 +2377,8 @@
 "DNS IPv6 查询" = "DNS IPv6 Queries";
 "DNS 服务器" = "DNS Servers";
 "DNS 规则" = "DNS Rules";
+"DNS 原因：规则 %@" = "Rule %@";
+"DNS 原因：DNS 规则 %@" = "DNS rule %@";
 "DNS 设置" = "DNS Settings";
 "Fake IP 地址段" = "Fake IP Range";
 "HTTPS 主机需启用 MITM，且客户端须信任证书" = "HTTPS hosts require MITM and a certificate trusted by the client";
@@ -3137,7 +3139,7 @@
 "选择配置" = "Choose Profile";
 "查看订阅" = "Subscriptions";
 "改用系统代理" = "Use System Proxy";
-"查看日志" = "Logs";
+"查看日志" = "View Logs";
 "查看守护" = "Egress Guard";
 "查看账号" = "Accounts";
 "应用包不完整，重新安装 Sluice" = "The app is incomplete; reinstall Sluice";
@@ -4413,7 +4415,7 @@
 "%@ 无法访问" = "%@ not accessible";
 "%lld 个服务异常" = "%lld services with problems";
 "HTTP %lld" = "HTTP %lld";
-"检测目标过多，稍后重试" = "Too many check targets, retry later";
+"检测目标过多，稍后重试" = "Too many checks at once; try again later";
 "检测排队超时" = "Check queue timed out";
 "检测已取消" = "Check cancelled";
 "重新检测服务" = "Check Services Again";

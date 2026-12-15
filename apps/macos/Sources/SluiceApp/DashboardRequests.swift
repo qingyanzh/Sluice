@@ -50,15 +50,19 @@ final class DashboardRequest: Identifiable, Equatable {
     var open = false
 
     /// The sidebar's grouping keys, worked out once per row: filtering, grouping and the
-    /// sidebar read them for every row on every redraw.
+    /// sidebar read them for every row on every redraw. `application` is the app's identity
+    /// (`ApplicationRequestFilter.owner`), never its name.
     private(set) var application = ""
+    /// The app, worked out once when the row is made. Its title in the sidebar and the client
+    /// column comes from `ApplicationRequestFilter.titles` over all rows, passed to both.
+    private(set) var owner = ApplicationOwner(key: ApplicationRequestFilter.unidentified, name: "", detail: "")
+    /// The client column's sort: the name, then what tells two apps of that name apart.
+    private(set) var applicationSort = ""
     private(set) var host = ""
     /// The searchable fields joined by a separator no query contains, so one search covers them all.
     private var searchText = ""
     var processPath: String?
     var clientIdentity: String? { AppNames.identity(process, path: processPath) }
-    /// The application as the client column writes it (and sorts it): `application` is the key.
-    var applicationTitle: String { ApplicationRequestFilter.title(application) }
     /// The time column: 24-hour, two digits (`DisplayFormat`, design-system.md 6.7).
     static func timestamp(_ ms: Int64) -> String {
         ms > 0 ? DisplayFormat.timestamp(Date(timeIntervalSince1970: Double(ms) / 1000)) : DisplayFormat.none
@@ -102,10 +106,12 @@ final class DashboardRequest: Identifiable, Equatable {
     static func host(of target: String) -> String { URLComponents(string: "tcp://" + target)?.host ?? target }
 
     private func keys() {
-        application = ApplicationRequestFilter.key(clientIdentity)
+        owner = ApplicationRequestFilter.owner(clientIdentity)
+        application = owner.key; applicationSort = owner.name + "\u{0}" + owner.detail
         host = Self.host(of: target)
-        // What the table shows is searchable too: the rule's reading and 直连 / 拒绝 (`Outbound.title`).
-        searchText = [target, ApplicationRequestFilter.title(application), process ?? "", policy, rule, outbound, source, url ?? "",
+        // What the table shows is searchable too: the app's name and what tells it apart (its
+        // bundle identifier or path), the rule's reading and 直连 / 拒绝 (`Outbound.title`).
+        searchText = [target, owner.name, owner.detail, process ?? "", policy, rule, outbound, source, url ?? "",
                       RuleReading(rule: rule, position: nil).title, Outbound.title(outbound), Outbound.title(policy)].joined(separator: "\u{0}")
     }
 
@@ -292,13 +298,14 @@ extension RuleCell {
     }
 }
 
-/// The client column: the app's icon and name.
+/// The client column: the app's icon and name (the request table passes its told-apart title).
 struct ClientCell: View {
     let process: String?
+    var title: String?
     var body: some View {
         HStack(spacing: 8) {
             Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 17, height: 17)
-            Text(verbatim: ApplicationRequestFilter.title(ApplicationRequestFilter.key(process))).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
+            Text(verbatim: title ?? ApplicationRequestFilter.name(process)).lineLimit(1).truncationMode(.tail).cellForeground(DS.ink)
         }
         .appHelp(AppNames.path(process) ?? AppNames.explanation(process) ?? process ?? "")
     }

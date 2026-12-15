@@ -750,7 +750,7 @@ extension Core {
             }
             if state == .running, let api { receiveSubscriptions(try await api.subscriptions()) }
             // Closing a rename form must not wait for catalog/probe work.
-            Task { await loadNodeCatalog() }
+            subscriptionEditRefresh = Task { await loadNodeCatalog() }
             return nil
         } catch {
             if readConfig() != text { return "订阅已保存，但部分选择未能恢复\n\(error.localizedDescription)" }

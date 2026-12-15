@@ -85,26 +85,91 @@ enum MenuPolicyPresentation {
     }
 }
 
-struct ApplicationRequestCount: Identifiable, Equatable {
-    let id: String
-    let count: Int
+/// The app a request belongs to, as one fact (design-system.md 6.9 同源): the sidebar's groups,
+/// the filter, the search, the client column and its sort, and “仅显示此应用的请求” from other
+/// pages all read it. Its `key` is the app's identity, never its words: the bundle identifier of
+/// the app around the executable (a helper inside X.app/Contents/… is X.app), else the
+/// executable's path, else the process name. Two apps that read the same stay two groups; the
+/// display name is only the title.
+struct ApplicationOwner: Equatable {
+    let key: String
+    /// The display name (`AppNames.display`).
+    let name: String
+    /// What tells it from another app of the same name, in words people can read: the bundle
+    /// identifier, the path's tail, the process name, or the interpreter's; empty for Sluice's
+    /// own keys, whose names are unique. Never the key.
+    let detail: String
 }
+
 enum ApplicationRequestFilter {
     /// The group of requests the core named no process for: empty, a fact, not the words shown
-    /// for it (`title`), so no decision compares display text (design-system.md 6.9 数据).
+    /// for it (`owner(_:).name`), so no decision compares display text (design-system.md 6.9 数据).
     static let unidentified = ""
-    /// The group a process is listed under: its display name, or its own name when that comes
-    /// out empty, so a process the core named never joins the unidentified group.
-    static func key(_ process: String?, display: (String) -> String = { AppNames.display($0) }) -> String {
-        let name = process?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !name.isEmpty else { return unidentified }
-        return AppNames.named(display(name), process: name)
+
+    /// The app that owns a client key (`AppNames.identity`: an executable path, a process name,
+    /// a script, or one of Sluice's own keys), worked out once per client (`AppNames.owner`).
+    static func owner(_ client: String?) -> ApplicationOwner {
+        let client = client?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !client.isEmpty else { return resolve(client) }
+        return AppNames.owner(client) { resolve(client) }
     }
-    /// What a group is called: the app's name, or 未识别的应用.
-    static func title(_ key: String) -> String { key == unidentified ? L("未识别的应用") : key }
-    static func admits(_ process: String?, selected: String?) -> Bool { selected == nil || key(process) == selected }
-    static func counts(_ processes: [String?]) -> [ApplicationRequestCount] {
-        Dictionary(grouping: processes, by: { key($0) }).map { ApplicationRequestCount(id: $0.key, count: $0.value.count) }
-            .sorted { $0.count == $1.count ? title($0.id).localizedStandardCompare(title($1.id)) == .orderedAscending : $0.count > $1.count }
+
+    /// `owner` without the cache; `bundleID` and `display` are injectable so tests read no real
+    /// apps. The key comes from the client string alone: a client with no path is its process
+    /// name, never whatever path another request last reported under that name.
+    static func resolve(_ client: String,
+                        bundleID: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier },
+                        display: (String) -> String = { AppNames.display($0) }) -> ApplicationOwner {
+        let client = client.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !client.isEmpty else { return ApplicationOwner(key: unidentified, name: L("未识别的应用"), detail: "") }
+        // A process whose display name comes out empty keeps its own name: never unidentified.
+        let name = AppNames.named(display(client), process: client)
+        // A script is its own identity (Gemini CLI and another node tool are two apps); told
+        // apart by its interpreter.
+        if let range = client.range(of: AppNames.scriptSeparator) {
+            let interpreter = String(client[..<range.lowerBound])
+            return ApplicationOwner(key: client, name: name, detail: interpreter.hasPrefix("/") ? tail(interpreter) : interpreter)
+        }
+        // Sluice's own keys (itself, the system, a device) are identities already.
+        if client.hasPrefix("\u{2063}") { return ApplicationOwner(key: client, name: name, detail: "") }
+        guard client.hasPrefix("/") else { return ApplicationOwner(key: "process:" + client, name: name, detail: client) }
+        let url = URL(fileURLWithPath: client)
+        // Named as the product, not the app around it (`AppNames.nestedProduct`, `isDeveloperTool`).
+        if let product = AppNames.nestedProduct(on: client), let id = bundleID(product.bundle), !id.isEmpty {
+            return ApplicationOwner(key: "bundle:" + id, name: name, detail: id)
+        }
+        let app = AppNames.containingApplicationURL(url)
+        if !AppNames.isDeveloperTool(client), app.pathExtension == "app" {
+            if let id = bundleID(app), !id.isEmpty { return ApplicationOwner(key: "bundle:" + id, name: name, detail: id) }
+            return ApplicationOwner(key: "path:" + app.path, name: name, detail: tail(app.path))
+        }
+        return ApplicationOwner(key: "path:" + client, name: name, detail: tail(client))
+    }
+    private static func tail(_ path: String) -> String {
+        URL(fileURLWithPath: path).pathComponents.filter { $0 != "/" }.suffix(2).joined(separator: "/")
+    }
+
+    /// The group a client is listed under (`owner(_:).key`).
+    static func key(_ client: String?) -> String { owner(client).key }
+    /// Only the app's name, for callers that need no group (the traffic table): `AppNames.display`,
+    /// cached, with no bundle lookup.
+    static func name(_ client: String?) -> String {
+        let client = client?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return client.isEmpty ? L("未识别的应用") : AppNames.named(AppNames.display(client), process: client)
+    }
+
+    /// Each owner's title: its name, and where two apps read the same, the name and what tells
+    /// them apart (“Mail · com.example.mail”), as `PolicyGroupContext.labels` does for groups.
+    /// The sidebar and the client column read the same map.
+    static func titles(_ owners: some Sequence<ApplicationOwner>) -> [String: String] {
+        var unique: [String: ApplicationOwner] = [:]
+        for owner in owners where unique[owner.key] == nil { unique[owner.key] = owner }
+        var out: [String: String] = [:]
+        for same in Dictionary(grouping: unique.values, by: \.name).values {
+            for owner in same {
+                out[owner.key] = same.count > 1 && !owner.detail.isEmpty ? owner.name + " · " + owner.detail : owner.name
+            }
+        }
+        return out
     }
 }
