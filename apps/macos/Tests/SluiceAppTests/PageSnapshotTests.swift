@@ -71,6 +71,24 @@ final class PageSnapshotTests: XCTestCase {
         let morning = Calendar.current.startOfDay(for: Date()).addingTimeInterval(9.5 * 3600)
         _ = ProfileHistory.record(previous: "[General]\nallow-lan = true\n", of: URL(fileURLWithPath: core.configPath), now: morning)
         _ = ProfileHistory.record(previous: "[General]\n", of: URL(fileURLWithPath: core.configPath), now: morning.addingTimeInterval(60))
+        // The account fixtures' own stores (隐藏邮箱 on or off, the Claude accounts): each its
+        // own suite, so the choice reaches no other fixture, and removed afterwards.
+        var accountSuites: [String] = []
+        defer { accountSuites.forEach { UserDefaults.standard.removePersistentDomain(forName: $0) } }
+        func accountDefaults(hidden: Bool, defaultEmail: Bool = true, legacyDefaultLabel: String? = nil) throws -> UserDefaults {
+            let suite = "PageSnapshots.accounts.\(UUID().uuidString)"
+            accountSuites.append(suite)
+            let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+            try Self.fillAccounts(store, hidden: hidden, defaultEmail: defaultEmail, legacyDefaultLabel: legacyDefaultLabel)
+            return store
+        }
+        let hiddenStore = try accountDefaults(hidden: true)
+        let shownStore = try accountDefaults(hidden: false)
+        // Before 12-14 an English save stored "Default Account" as the default account's words;
+        // moved at launch, it is no note, so the card has no remark.
+        let defaultStore = try accountDefaults(hidden: false, defaultEmail: false, legacyDefaultLabel: "Default Account")
+        ClaudeDefaultAccount.migrate(defaultStore)
+        Self.assertAccountStores(hidden: hiddenStore, shown: shownStore, legacy: defaultStore, shared: defaults)
         let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
         let pageWidth = Double(ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_WIDTH"] ?? "") ?? 820
         let widthSuffix = pageWidth == 820 ? "" : "-width-\(Int(pageWidth))"
@@ -78,9 +96,9 @@ final class PageSnapshotTests: XCTestCase {
             filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
         }
         let pages: [(String, AnyView)] = [
-            ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.inspection(), live: false))),
+            ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.inspection(), live: false, events: AppEvents(journal: nil)))),
             // K1–K4 on the page: a card's real-connections and service exceptions, K4's failing reason.
-            ("activity-k1-k4", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false))),
+            ("activity-k1-k4", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false, events: AppEvents(journal: nil)))),
             // The inspector's 服务 group with each result, and the DNS group's readings (K2, K3).
             ("activity-services", AnyView(Form {
                 ServicesGroup(services: ActivityFixture.services, results: ActivityFixture.serviceResults,
@@ -132,6 +150,14 @@ final class PageSnapshotTests: XCTestCase {
                                                         tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow),
                                                         part: .tokens, tool: .chatGPT)
                                         .frame(width: 820, height: 1000).defaultAppStorage(Self.featuresOn(defaults)))),
+            // 隐藏邮箱 on: every email reads a•••a@•••.com, the eye in its hidden state.
+            ("accounts-chatgpt-hidden", AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
+                                                               tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow),
+                                                               part: .accounts, tool: .chatGPT)
+                                                .frame(height: 900).defaultAppStorage(hiddenStore))),
+            ("accounts-claude-hidden", AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(hiddenStore))),
+            // The default account with no note (and no email read yet): no remark under it.
+            ("accounts-claude-default", AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(defaultStore))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["203.0.115.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             // The 高级 group closed by the user (it starts open) and opened again by choosing one
@@ -164,6 +190,11 @@ final class PageSnapshotTests: XCTestCase {
         _ = AppNames.client(name: sample.process, path: sample.processPath, ownRequest: false)
         let sheets: [(String, AnyView)] = [
             ("account-list", AnyView(AccountList(summary: list) {})),
+            // The desktop card's two services with emails shown and hidden, and its list hidden.
+            ("accounts-desktop-card", AnyView(Self.accountsDesktopCards(shown: shownStore, hidden: hiddenStore))),
+            // 修改账号备注 over a note that is an email, 隐藏邮箱 on: an empty field, the masked
+            // note as its prompt, 清除备注 there.
+            ("account-rename-hidden", AnyView(Self.renameSheet(note: Self.workEmail, privacy: .current(hiddenStore)).defaultAppStorage(hiddenStore))),
             ("rule-domain", AnyView(RuleConfigSheet(rule: domain, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-set", AnyView(RuleConfigSheet(rule: ruleSet, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
@@ -233,7 +264,8 @@ final class PageSnapshotTests: XCTestCase {
             ("group-editor-members", AnyView(GroupConfigSheet(group: { var group = StructuredConfig.Group(); group.name = "Proxy"; group.type = "select"
                 group.members = ["HK", "DIRECT", "REJECT", "Proxy"]; return group }(), isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"]) { _ in nil })),
             ("batch-edit", AnyView(ConfigBatchEditSheet(section: "Rule", count: 3, policies: ["DIRECT", "Proxy"]) { _ in nil })),
-            ("diagnostics", AnyView(SendDiagnosticsSheet())),
+            // No license read from this Mac (AGENTS.md: tests never read the machine's real state).
+            ("diagnostics", AnyView(SendDiagnosticsSheet(accountEmail: .some(nil)))),
             ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
             ("guard-options-full", AnyView(EgressGuardView().frame(width: 820).padding(20))),
             ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
@@ -384,6 +416,109 @@ final class PageSnapshotTests: XCTestCase {
         return CodexSnapshot(accounts: [account("a", "aurora@example.com", session: 93, week: 41),
                                         account("b", "alex@example.com", session: 12, week: 30)],
                              currentID: "a", desktopRunning: true, credentialWarning: nil)
+    }
+
+    // MARK: accounts with 隐藏邮箱
+
+    static let workEmail = "work@example.com"
+    /// The Claude accounts as saved: the default one, and one with a note that is an email.
+    static let claudeProfile = UUID(uuidString: "6F1B2C3D-4E5F-4A6B-8C7D-9E0F1A2B3C4D")!
+
+    /// A fixture's store: both features on, 隐藏邮箱 on or off (`PrivacyDisplay.key`, read by
+    /// `@PrivacySetting` and `PrivacyDisplay.current`), and two saved Claude accounts.
+    static func fillAccounts(_ store: UserDefaults, hidden: Bool, defaultEmail: Bool, legacyDefaultLabel: String?) throws {
+        for feature in OptionalFeature.allCases { store.set(true, forKey: feature.key) }
+        PrivacyDisplay.set(.account, hidden: hidden, in: store)
+        if let legacyDefaultLabel { store.set(legacyDefaultLabel, forKey: ClaudeDefaultAccount.legacyKey) }
+        store.set(try JSONEncoder().encode([ClaudeAccountProfile(id: claudeProfile, label: workEmail)]), forKey: "claudeDesktop.profiles")
+        // The page judges against the real clock, so the windows reset from now; read today at
+        // 00:05 (written as a time of day), the same whenever the snapshot runs.
+        let now = Date().timeIntervalSinceReferenceDate
+        let checked = Calendar.current.startOfDay(for: Date()).addingTimeInterval(5 * 60).timeIntervalSinceReferenceDate
+        func entry(_ email: String, _ plan: String, session: Double, week: Double) -> [String: Any] {
+            ["email": email, "plan": plan,
+             "snapshot": ["checkedAt": checked, "session": ["remaining": session, "reset": now + 5_430],
+                          "week": ["remaining": week, "reset": now + 300_000]]]
+        }
+        var usage: [String: Any] = [claudeProfile.uuidString: entry(workEmail, "Max 5x", session: 80, week: 64)]
+        if defaultEmail { usage["default"] = entry("aurora@example.com", "Pro", session: 100, week: 26) }
+        store.set(try JSONSerialization.data(withJSONObject: usage), forKey: "claudeDesktop.directUsage")
+    }
+
+    /// What the account fixtures draw, read through the owners: the masked words, the eye's
+    /// state, the default account's note, and the shared store left alone.
+    static func assertAccountStores(hidden: UserDefaults, shown: UserDefaults, legacy: UserDefaults, shared: UserDefaults) {
+        let masked = PrivacyDisplay.current(hidden)
+        XCTAssertTrue(masked.isHidden(.account))
+        XCTAssertEqual(masked.account("aurora@example.com"), "a•••a@•••.com")
+        XCTAssertEqual(masked.account(workEmail), "w•••k@•••.com")
+        XCTAssertEqual(masked.account("alex@example.com"), "a•••x@•••.com")
+        XCTAssertEqual(PrivacyDisplay.current(shown).account(workEmail), workEmail)
+        XCTAssertFalse(PrivacyDisplay.current(shared).isHidden(.account), "the other fixtures keep emails shown")
+        // The rename sheet over an email note: empty, the masked note as its prompt.
+        let draft = AccountNoteDraft(note: workEmail, privacy: masked)
+        XCTAssertEqual(draft.text, "")
+        XCTAssertEqual(draft.prompt(masked), "w•••k@•••.com")
+        XCTAssertEqual(draft.saved("", privacy: masked), workEmail, "saving the empty field keeps the note")
+        // The default account: no note, so its label is the interface's words, not a remark.
+        let entry = ClaudeDefaultAccount(legacy)
+        XCTAssertEqual(entry, ClaudeDefaultAccount(saved: true, note: ""))
+        XCTAssertNil(legacy.object(forKey: ClaudeDefaultAccount.legacyKey))
+        XCTAssertEqual(entry.label, L("默认账号"))
+        // In English the same words: the label "Default Account", still no note.
+        let english = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Localization/en.lproj/Localizable.strings").standardizedFileURL
+        if let table = NSDictionary(contentsOf: english) as? [String: String] {
+            XCTAssertEqual(Localization.Table(table).lookup("默认账号"), "Default Account")
+        } else {
+            XCTFail("English table not found at \(english.path)")
+        }
+        XCTAssertEqual(ClaudeDefaultAccount(legacy: "Default Account"), ClaudeDefaultAccount(saved: true, note: ""))
+    }
+
+    /// The accounts desktop card (medium, both services) with emails shown, then hidden, the
+    /// summaries masked as the card masks its own (`AccountsDesktopCard.codexSummary`); below,
+    /// the ChatGPT account list with emails hidden.
+    @MainActor static func accountsDesktopCards(shown: UserDefaults, hidden: UserDefaults) -> some View {
+        let reset = Date().addingTimeInterval(2 * 3600 + 6 * 60)
+        let weekReset = Date().addingTimeInterval(6 * 86400 + 22 * 3600 + 10 * 60)
+        func summaries(_ privacy: PrivacyDisplay) -> [AccountSummary] {
+            let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
+                                               SavedAccountQuota(title: "周额度", remaining: b, resetsAt: weekReset, windowMinutes: 10_080)] }
+            return [
+                AccountSummary(tool: .chatGPT, name: "ChatGPT", account: privacy.account("aurora@example.com"), detail: "Plus", quotas: q(72, 18),
+                               status: nil, busy: false,
+                               choices: [.init(id: "a", label: privacy.account("aurora@example.com"), enabled: false, plan: "plus", quotas: q(72, 18), current: true),
+                                         .init(id: "b", label: privacy.account("alex@example.com"), enabled: true, plan: "plus", quotas: q(100, 85))],
+                               choose: { _ in }),
+                AccountSummary(tool: .claude, name: "Claude", account: privacy.account(workEmail), detail: "Max 5x", quotas: q(40, 90),
+                               status: nil, busy: false,
+                               choices: [.init(id: "default", label: privacy.account("me@example.com"), enabled: true),
+                                         .init(id: "w", label: privacy.account(workEmail), enabled: false, current: true)],
+                               choose: { _ in }),
+            ]
+        }
+        func card(_ store: UserDefaults) -> some View {
+            AccountsDesktopCard(size: .medium, preview: summaries(.current(store)))
+                .modifier(DesktopCardSurface(kind: .accounts, size: .medium)).defaultAppStorage(store)
+        }
+        return VStack(alignment: .leading, spacing: 20) {
+            HStack(alignment: .top, spacing: 20) { card(shown); card(hidden) }
+            AccountList(summary: summaries(.current(hidden))[0]) {}.frame(width: 340).glass().defaultAppStorage(hidden)
+        }
+        .padding(24)
+    }
+
+    /// 修改账号备注 as both account pages draw it (`ClaudeAccountsView.nameSheet`,
+    /// `ExtensionsView.renameSheet`, private to them): the field as `AccountNoteDraft` starts it.
+    static func renameSheet(note: String, privacy: PrivacyDisplay) -> some View {
+        let draft = AccountNoteDraft(note: note, privacy: privacy)
+        return VStack(alignment: .leading, spacing: 16) {
+            SheetHeader(icon: "pencil", title: "修改账号备注", detail: "仅在 Sluice 中显示，用于区分账号")
+            SheetField(label: "账号备注", prompt: draft.prompt(privacy), text: .constant(draft.text))
+            Button("清除备注") {}.inlineLink().disabled(note.isEmpty)
+            SheetFooter(error: nil, primary: "保存", enabled: true, cancel: {}) {}
+        }.fittedSheet(width: 440)
     }
 
     /// The bell's event list with the kinds of events people meet: a quota alert, a leak, a core
