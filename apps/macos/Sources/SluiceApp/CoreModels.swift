@@ -157,6 +157,12 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
 
     /// The egress guard's reasons (`src/router.rs`, `guard_reason` and the guard checks), worded for people.
     static func guardText(_ detail: String) -> String {
+        guardWords(detail) ?? L("出口守护：\(detail)")
+    }
+
+    /// The words for a reason the core's guard gives (`src/router/guard.rs`), nil for one this
+    /// table does not know; `GuardReasonWordsTests` walks every reason the core can write.
+    static func guardWords(_ detail: String) -> String? {
         func match(_ pattern: String) -> [String]? {
             guard let regex = try? NSRegularExpression(pattern: "^" + pattern + "$"),
                   let m = regex.firstMatch(in: detail, range: NSRange(detail.startIndex..., in: detail)) else { return nil }
@@ -179,7 +185,28 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         if detail.hasPrefix("guarded ICMP is blocked") { return L("出口守护已拦截 ICMP") }
         if detail.hasPrefix("guarded IPv6 is blocked") { return L("出口守护已拦截 IPv6：无允许的 IPv6 出口") }
         if let m = match("policy (.+) has no node") { return L("出口守护拦截：策略 \(m[0]) 无节点") }
-        return L("出口守护：\(detail)")
+        // The rules send a guarded service directly: no exit to verify (VM round 22 showed the raw English).
+        if let m = match("(.+) sends it directly \\(rule (.+)\\)") { return L("出口守护拦截：\(node(m[0])) 直连发出（规则 \(m[1])）") }
+        if let m = match("UDP transport (.+); use TCP") {
+            let why: String = switch m[0] {
+            case "unsupported": L("节点不支持 UDP")
+            case "disabled": L("节点已停用 UDP")
+            case "quic_blocked": L("节点拦截 QUIC")
+            default: L("节点不能转发 UDP")
+            }
+            return String(format: L("出口守护已拦截 UDP：%@，应用将改用 TCP"), why)
+        }
+        if detail == "guarded UDP permits only QUIC on port 443" { return L("出口守护拦截：只允许 443 端口的 QUIC") }
+        if detail == "conflicting guarded origin and outer server names" { return L("出口守护拦截：加密握手的外层名称属于另一项守护") }
+        if let m = match("(.+) is blocked in strict mode; the app uses the system DNS instead") {
+            let what: String = switch m[0] {
+            case "DNS over TLS/QUIC (port 853)": L("853 端口的加密 DNS")
+            case "a public DNS-over-HTTPS address": L("公共 DoH 地址")
+            default: L("公共 DoH 服务")
+            }
+            return String(format: L("出口守护拦截：严格模式下不允许%@，应用改用系统 DNS"), what)
+        }
+        return nil
     }
 }
 

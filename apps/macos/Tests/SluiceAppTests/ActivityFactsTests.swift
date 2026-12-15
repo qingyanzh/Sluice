@@ -226,6 +226,20 @@ final class ActivityFactsTests: XCTestCase {
         XCTAssertTrue(DashboardRequestsView.isRefusedOrFailed(DashboardRequest(failed)))
     }
 
+    /// Offline and confirming (not reproducible in the VM lab): no target joins the band, the
+    /// rows shown fade by the hold rule; a stopped core clears them at once.
+    func testNoNewFailingRowWhileTheNetworkIsDownOrConfirming() {
+        let failure = ConnectionFailure(code: .timeout, stage: .node)
+        let list = [connection(1, "a.test:443", secondsAgo: 20, failure: failure), connection(2, "a.test:443", secondsAgo: 10, failure: failure)]
+        XCTAssertEqual(ActivityFacts.failingNow(list, running: true, networkWorks: true, now: now)?.count, 1)
+        XCTAssertEqual(ActivityFacts.failingNow(list, running: true, networkWorks: false, now: now), [])
+        XCTAssertNil(ActivityFacts.failingNow(list, running: false, networkWorks: true, now: now))
+        var hold = ActivityFacts.FailingHold()
+        _ = hold.update(ActivityFacts.failingNow(list, running: true, networkWorks: true, now: now), uptime: 0)
+        XCTAssertEqual(hold.update(ActivityFacts.failingNow(list, running: true, networkWorks: false, now: now), uptime: 1).rows.map(\.live), [false])
+        XCTAssertEqual(hold.update(ActivityFacts.failingNow(list, running: true, networkWorks: false, now: now), uptime: 61).rows, [])
+    }
+
     /// REJECT by rule and the egress guard's holds are intent, not failures, with K4 too.
     func testK4RejectAndGuardHoldsAreNoFailures() {
         let failure = ConnectionFailure(code: .failed, stage: .target)

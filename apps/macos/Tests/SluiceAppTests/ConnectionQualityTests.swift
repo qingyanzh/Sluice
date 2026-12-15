@@ -36,7 +36,9 @@ final class ConnectionQualityTests: XCTestCase {
         XCTAssertEqual(reading.exception(isDirect: false, exitFailed: false)?.1, .attention)
         XCTAssertEqual(reading.help, "成功 17 次，节点失败 2 次，目标失败 1 次。成功率不计目标失败，少于 10 次连接不作判定")
         XCTAssertEqual(ConnectionQualityReading(quality: quality(nil, total: 0, success: 0, node: 0, rate: nil, ms: nil)).text, "暂无连接")
-        XCTAssertEqual(ConnectionQualityReading(quality: quality("ok", ms: nil)).text, "成功率 82% · 建立耗时 —", "unmeasured reads as none")
+        XCTAssertEqual(ConnectionQualityReading(quality: quality("ok", ms: nil)).text, "成功率 82%", "VM round 22: no setup time, no “—” in the sentence")
+        XCTAssertEqual(ConnectionQualityReading(quality: quality(nil, total: 3, success: 0, node: 0, rate: nil, ms: nil)).text, "目标失败 3 次",
+                       "only target failures: no rate to write")
     }
 
     /// Only attention and problem are exceptions; never DIRECT, never while the network is not
@@ -97,7 +99,7 @@ final class ConnectionQualityTests: XCTestCase {
         }
         let card = look(0, attempts).exits.first { $0.id == "Dead" }
         XCTAssertEqual(card?.rate, 0)
-        XCTAssertEqual(card.map(ExitFlowCard.exceptions)?.map(\.0), ["近 5 分钟成功率 0% · 建立耗时 —"])
+        XCTAssertEqual(card.map(ExitFlowCard.exceptions)?.map(\.0), ["近 5 分钟成功率 0%"])
         XCTAssertNotNil(look(30, attempts).exits.first { $0.id == "Dead" }, "held while within the minute")
         XCTAssertNil(look(130, [:]).exits.first { $0.id == "Dead" }, "gone after the hold")
     }

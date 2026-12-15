@@ -1155,3 +1155,14 @@
   - 出口卡片：只有失败尝试的节点没有流量，原先不出卡片，K1 永远显示不出来。12-14 定：在分流窗口内有连接尝试（含失败）的节点也有卡片，速率 0，写 K1 行，按原规则 60 秒后移走（`ExitFlowTracker.Input.attempts`）。
   - DNS 原因：内核自己起的名称（`purpose` 的 `network_check`、`proxy_endpoint`，`entry` 的 `fake_dns`）改写成词，Swift 表由测试从 `src/` 收集核对；英文列表第二项起首字母小写（缩写不变）。
 
+**虚拟机第 22 轮（12-14，8f5e742a 之上）**
+
+- 守护原因只经 `ConnectionNote.guardText`（`guardWords`）：补上“直连发出（规则 …）”、UDP 传输、只允许 443 的 QUIC、外层名称冲突、严格模式下的加密 DNS，用中文冒号；`GuardReasonWordsTests` 从 `src/router/guard.rs` 收集内核会写的每条原因逐一核对（`src/guard.rs` 只有原因的片段匹配，没有完整原因）。
+- 内核跳过的检测（守护拒绝、经失败的出口）没有线路行：什么都没有发出。行下的“经 … · 检测于 …”只给真正跑过的检测。
+- 跳过的结果按回答时的状态记下（网络结论、出口层状态与节点、各守护节点的状态，`ServiceChecks.Look.exitState`），任何一项变了，下一次查看就重问，不再只等线路变化或页面出现。内核里失败的出口优先于守护的拒绝（守护拒绝时按策略当前通向的节点比较，`Router::preview_leaf`）。
+- 内核的 `services::Checker` 在返回缓存之前先做跳过判断：网络未就绪、守护拒绝、经失败的出口都按现在的情况回答；缓存的结果如果经过现在失败的出口，回 `exit_failed`，不再当作当前结果（`k3_skips_come_before_a_cached_answer`）。仍在进行的同一检测照旧共用，由发起者判断网络。
+- “检测网址”弹框写出内核会拒绝的具体原因（端口为 0、缺主机名、带用户名或密码、过长、含空白、不是 HTTPS），`ServiceChecks.checkURL`。
+- K1：没有建立耗时读数时不写这一段（“近 5 分钟成功率 0%”），句中不出现单独的“—”；只有目标失败时写“目标失败 N 次”。
+- 服务行的“检测于”每分钟重绘一次（不重新检测）：隔天的结果写日期（`DisplayFormat.moment`），开着页面过夜也看得出是旧的。
+- 断网与确认中在实验室造不出，由单元测试覆盖：K1 不写例外、检查器读数中性（`ConnectionQualityTests`），K3 不发检测（`ServiceChecksTests` 的门槛、确认中加入、重启后），结果淡显（`testResultsFadeWhileTheNetworkIsDownOrConfirming`），失败目标不新增行、已有行淡出（`testNoNewFailingRowWhileTheNetworkIsDownOrConfirming`）。
+

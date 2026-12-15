@@ -19,7 +19,7 @@ struct ServicesSection: View {
         if checks.unsupported != core.controlGeneration, node == nil || !listed.isEmpty {
             ServicesGroup(
                 services: listed, results: checks.results, checking: checks.checking, rejected: checks.rejected,
-                faded: core.state != .running || !verdict.networkWorks,
+                faded: ServiceChecks.faded(running: core.state == .running, verdict: verdict),
                 failedExit: verdict.conclusion == .exitFailed ? verdict.exitNode : nil,
                 recheck: node != nil ? nil : .init(
                     ready: core.state == .running && verdict.networkWorks && checks.checking.isEmpty,
@@ -114,15 +114,17 @@ struct ServiceRow: View {
     /// The row's menu: the same command in the trailing menu and on right-click.
     static let entries: [CommandEntry] = [.command(.stopCheckingService)]
 
-    static func detail(_ reading: ServiceCheckReading) -> String? {
-        // A real answer, or one about now (the guard refused it, the exit failed): with its route.
-        guard let result = reading.result, result.attempted || result.current, !reading.checking else { return nil }
+    /// “经 HK 01 · 检测于 09:41”: a result from an earlier day is written with its day
+    /// (`DisplayFormat.moment` against `now`), so one left on screen overnight reads as old.
+    static func detail(_ reading: ServiceCheckReading, now: Date = Date()) -> String? {
+        // Only a check that ran has a route and a time: a skip routed nothing (VM round 22 read “拒绝”).
+        guard let result = reading.result, result.attempted, !reading.checking else { return nil }
         let via = result.route.map { route in
             // DIRECT and REJECT by their words (“直连”, “拒绝”), never the core's name.
             Outbound.isDirect(route.outbound) || Outbound.isReject(route.outbound) ? Outbound.title(route.outbound)
                 : String(format: L("经 %@"), ExitInspector.withoutFlag(subscriptionShortLabel(route.outbound)))
         }
-        let at = result.checkedDate.map { L("检测于") + " " + DisplayFormat.moment($0) }
+        let at = result.checkedDate.map { L("检测于") + " " + DisplayFormat.moment($0, now: now) }
         let parts = [via, at].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -145,8 +147,12 @@ struct ServiceRow: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
-                if let detail = Self.detail(reading) {
-                    Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                // Redrawn each minute: past midnight “09:41” becomes “昨天 09:41” with no new check (no timer).
+                // Only where there is a line: an empty timeline still took a row's spacing.
+                if Self.detail(reading) != nil {
+                    TimelineView(.everyMinute) { context in
+                        Text(verbatim: Self.detail(reading, now: context.date) ?? "").font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                    }
                 }
             }
         }
@@ -176,8 +182,10 @@ struct ServiceURLSheet: View {
     }
 
     private func save() {
-        guard let url = ServiceChecks.validURL(address) else { error = L("网址须为 HTTPS"); return }
-        add(url)
-        dismiss()
+        // The core's own reason in words (VM round 22: port 0 read “网址须为 HTTPS”).
+        switch ServiceChecks.checkURL(address) {
+        case .success(let url): add(url); dismiss()
+        case .failure(let problem): error = problem.text
+        }
     }
 }

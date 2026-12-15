@@ -1,5 +1,6 @@
 import XCTest
 @testable import SluiceApp
+import SluiceMenuKit
 
 /// K3 on the activity page: the list, the triggers, the merging of answers and their words. The
 /// core is a fake that records requests; the clock, the page's state and the preferences are
@@ -226,7 +227,7 @@ import XCTest
         let reading = ServiceCheckReading(result: checks.results["chatgpt"])
         XCTAssertEqual([reading.word, reading.reason], ["未检测", "出口守护拦截：HK 01 的出口未检测"])
         XCTAssertNil(reading.verdict)
-        XCTAssertEqual(ServiceRow.detail(reading), "拒绝", "REJECT by its word")
+        XCTAssertNil(ServiceRow.detail(reading), "VM round 22: a skip routed nothing, no route line")
         XCTAssertEqual(checks.problems(checks.services(guards: ["chatgpt"])), [:])
         XCTAssertEqual(checks.due(checks.services(guards: ["chatgpt"]), look: look(t0.addingTimeInterval(300)), trigger: .look), [],
                        "an answer about now: not asked again at every look")
@@ -234,7 +235,67 @@ import XCTest
         var dead = refused; dead.skipped = "exit_failed"; dead.route = .init(rule: "GUARD,chatgpt", policy: "AI", outbound: "HK 01")
         checks.merge(dead, for: checks.services(guards: ["chatgpt"])[0])
         XCTAssertEqual(ServiceCheckReading(result: checks.results["chatgpt"]).word, "节点不可达，未检测")
-        XCTAssertEqual(ServiceRow.detail(ServiceCheckReading(result: checks.results["chatgpt"])), "经 HK 01")
+        XCTAssertNil(ServiceRow.detail(ServiceCheckReading(result: checks.results["chatgpt"])))
+    }
+
+    /// VM round 22: a skip the core answered (a guard's refusal, the failed exit) is asked again
+    /// at the next look once the verdict, the exit or the guard's node states change, not only
+    /// when the route moves or the page appears.
+    func testASkipIsAskedAgainWhenTheExitStateChanges() async {
+        let checks = ServiceChecks(defaults: defaults)
+        func at(_ s: Double, _ state: String) -> ServiceChecks.Look { var l = look(t0.addingTimeInterval(s)); l.exitState = state; return l }
+        var sent = 0
+        await run(checks, look: { at(0, "normal|ok/HK 01") }) { requests in
+            sent += 1
+            return requests.map { _ in ServiceCheckResult(name: "ChatGPT", url: "https://chatgpt.com/", status: .unavailable,
+                                                         route: .init(rule: "GUARD,chatgpt", policy: "AI", outbound: "REJECT"),
+                                                         evidence: .init(guardReason: "Proxy sends it directly (rule FINAL)"), networkGeneration: 7, skipped: "guard_refused") }
+        }
+        let services = checks.services(guards: ["chatgpt"])
+        XCTAssertEqual(checks.due(services, look: at(120, "normal|ok/HK 01"), trigger: .look), [], "nothing changed")
+        XCTAssertEqual(checks.due(services, look: at(120, "exitFailed|failed/HK 01"), trigger: .look).count, 1, "the exit failed since")
+    }
+
+    /// VM round 22: the sheet says why the core would refuse an address, one reason each.
+    func testEachRefusedAddressSaysWhy() {
+        typealias P = ServiceChecks.URLProblem
+        let cases: [(String, P)] = [
+            ("https://a.test:0", .portZero), ("http://a.test", .notHTTPS), ("ftp://a.test", .notHTTPS),
+            ("https://u:p@a.test", .credentials), ("https://u@a.test", .credentials), ("https://.../", .noHost), ("https://", .noHost),
+            ("https://a b.test", .spaces), ("https://" + String(repeating: "a", count: 2050), .tooLong),
+        ]
+        for (text, problem) in cases { XCTAssertEqual(ServiceChecks.checkURL(text), .failure(problem), text) }
+        XCTAssertEqual(Set(cases.map(\.1)), Set(P.allCases), "every reason has a case")
+        XCTAssertEqual(P.portZero.text, "端口不能为 0")
+        XCTAssertEqual(ServiceChecks.checkURL("a.test"), .success("https://a.test"))
+    }
+
+    /// VM round 22: a result from the day before is written with its day, so one left on screen
+    /// overnight reads as old (no timer: no new check).
+    func testAnOldResultIsWrittenWithItsDay() {
+        let morning = Calendar.current.startOfDay(for: t0).addingTimeInterval(9 * 3600)
+        let reading = ServiceCheckReading(result: result("ChatGPT", .available, at: morning))
+        let today = ServiceRow.detail(reading, now: morning.addingTimeInterval(3600)) ?? ""
+        let tomorrow = ServiceRow.detail(reading, now: morning.addingTimeInterval(86_400)) ?? ""
+        XCTAssertEqual(today, "经 US 02 · 检测于 " + DisplayFormat.moment(morning, now: morning.addingTimeInterval(3600)))
+        XCTAssertNotEqual(today, tomorrow)
+        XCTAssertTrue(tomorrow.hasSuffix(DisplayFormat.moment(morning, now: morning.addingTimeInterval(86_400))))
+        XCTAssertGreaterThan(tomorrow.count, today.count, "the day is added")
+    }
+
+    /// Offline and confirming (not reproducible in the VM lab): results read faded; a failed exit
+    /// alone does not fade them.
+    func testResultsFadeWhileTheNetworkIsDownOrConfirming() {
+        func verdict(_ layer: CoreNetworkPath.Layer?, _ state: CoreNetworkPath.State) -> NetworkVerdictPresentation {
+            let layers = CoreNetworkPath.Layer.allCases.map { CoreNetworkPath.Report(layer: $0, state: $0 == layer ? state : .ok) }
+            return .make(running: true, path: .init(generation: 1, verdict: .init(layer: layer, state: state), layers: layers), connectivity: nil, link: true)
+        }
+        XCTAssertTrue(ServiceChecks.faded(running: true, verdict: verdict(.link, .failed)), "offline")
+        XCTAssertTrue(ServiceChecks.faded(running: true, verdict: verdict(.internet, .unknown)), "confirming")
+        XCTAssertTrue(ServiceChecks.faded(running: true, verdict: verdict(.captive, .failed)), "login page")
+        XCTAssertFalse(ServiceChecks.faded(running: true, verdict: verdict(.exit, .failed)), "a failed exit")
+        XCTAssertFalse(ServiceChecks.faded(running: true, verdict: verdict(nil, .ok)))
+        XCTAssertTrue(ServiceChecks.faded(running: false, verdict: verdict(nil, .ok)), "core stopped")
     }
 
     func testRecheckWaitsAMinuteAfterTheNewestResult() async {

@@ -681,7 +681,50 @@ async fn k3_guard_refusal_and_failed_exit_skip_the_check() {
 
     let decision = crate::router::preview_route(router.decide_with(&Target::new("example.com", 443), &crate::rule::ConnInfo::default())).await.unwrap();
     assert_eq!(decision.outbound, "DIRECT");
-    assert_eq!(skip_reason(Some(&decision), "DIRECT", Some("Bad")), None, "another node than the failed one");
-    assert_eq!(skip_reason(Some(&decision), "Bad", Some("Bad")), Some(("exit_failed", None)));
-    assert_eq!(skip_reason(Some(&decision), "Bad", None), None, "exit checks pass no failed exit");
+    assert_eq!(skip_reason(Some(&decision), "DIRECT", None, Some("Bad")), None, "another node than the failed one");
+    assert_eq!(skip_reason(Some(&decision), "Bad", None, Some("Bad")), Some(("exit_failed", None)));
+    assert_eq!(skip_reason(Some(&decision), "Bad", None, None), None, "exit checks pass no failed exit");
+    // VM round 22: the failed exit comes before the guard's refusal of the same node.
+    let refused = crate::router::preview_route(router.decide_with(&Target::new("chatgpt.com", 443), &crate::rule::ConnInfo::default())).await.unwrap();
+    assert_eq!(refused.outbound, "REJECT");
+    assert_eq!(skip_reason(Some(&refused), "REJECT", router.preview_leaf(&refused.policy).as_deref(), Some("Bad")), Some(("exit_failed", None)));
+    assert_eq!(skip_reason(Some(&refused), "REJECT", router.preview_leaf(&refused.policy).as_deref(), Some("Other")).map(|s| s.0), Some("guard_refused"));
+}
+
+/// VM round 22: the skips come before the cache. A cached timeout through the node that is now
+/// the failed exit is not served as current, a guard's refusal is reported even with an older
+/// answer cached, and offline nothing cached is served.
+#[tokio::test]
+async fn k3_skips_come_before_a_cached_answer() {
+    let mut router = router("[Proxy]\nBad = trojan, 203.0.113.3, 443, password=x\n[Proxy Group]\nAI = select, Bad\n\
+        [Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=198.51.100.0/28\n[Rule]\nDOMAIN-SUFFIX,chatgpt.com,AI\nFINAL,AI\n");
+    router.set_guard_probe(std::sync::Arc::new(|_, _| Box::pin(async { Ok("203.0.113.200".parse().unwrap()) })));
+    let checker = Checker::default();
+    let cache = |probe: &Probe| {
+        let mut old = CheckResult::empty(probe);
+        old.status = Status::Timeout;
+        old.checked_at = Some(1);
+        old.route = Some(Route { rule: "FINAL".into(), policy: "AI".into(), outbound: "Bad".into(), path: vec![] });
+        old.evidence.failure_code = Some(Code::Timeout);
+        checker.entries.lock().insert(probe.key.clone(), Entry { started: Instant::now(), result: Arc::new(tokio::sync::Mutex::new(old)) });
+    };
+    // Guarded: the refusal, not the cached timeout.
+    let chatgpt = input("ChatGPT");
+    cache(&chatgpt);
+    let json = serde_json::to_value(checker.check(&router, input("ChatGPT"), None).await).unwrap();
+    assert_eq!(json["skipped"], "guard_refused", "{json}");
+    // Unguarded, cached through the node that has since failed: skipped, the old timeout not served.
+    let other = input("example.com");
+    cache(&other);
+    let cached = checker.entries.lock().get(&other.key).unwrap().result.clone();
+    let cached = cached.lock().await.clone();
+    let served = stale_through_failed_exit(&cached, Some("Bad")).expect("not served as current");
+    let json = serde_json::to_value(&served).unwrap();
+    assert_eq!((json["skipped"].as_str(), json["status"].as_str()), (Some("exit_failed"), Some("unavailable")), "{json}");
+    assert!(json["evidence"]["failure_code"].is_null() && json["checked_at"].is_null(), "{json}");
+    assert!(stale_through_failed_exit(&cached, Some("Other")).is_none());
+    assert!(stale_through_failed_exit(&cached, None).is_none());
+    // Offline: skipped before the cache.
+    let json = serde_json::to_value(crate::netstate::with_network_down(checker.check(&router, input("example.com"), None)).await).unwrap();
+    assert_eq!(json["skipped"], "network_not_ready", "{json}");
 }

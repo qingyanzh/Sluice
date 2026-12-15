@@ -625,6 +625,11 @@ impl Router {
         self.resolve_for(policy, None)
     }
 
+    /// The node `policy` leads to now, read without consuming a load-balancer's choice.
+    pub(crate) fn preview_leaf(&self, policy: &str) -> Option<String> {
+        PREVIEW_ROUTE.sync_scope(true, || self.resolve(policy)).ok()
+    }
+
     fn resolve_for(&self, policy: &str, target: Option<&Target>) -> Result<String> {
         Ok(self.resolve_path_for(policy, target)?.pop().unwrap())
     }
