@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 import SluiceCodexShared
+import SluiceMenuKit
 @testable import SluiceApp
 
 /// Hosts every page in a real window (AppKit controls included) and compares each with its
@@ -75,11 +76,14 @@ final class PageSnapshotTests: XCTestCase {
         // own suite, so the choice reaches no other fixture, and removed afterwards.
         var accountSuites: [String] = []
         defer { accountSuites.forEach { UserDefaults.standard.removePersistentDomain(forName: $0) } }
+        // One moment for every account store: their reset times count from it and the pages'
+        // countdowns read at it (`quotaClock`), so a slow run does not move them.
+        let accountsNow = Date()
         func accountDefaults(hidden: Bool, defaultEmail: Bool = true, legacyDefaultLabel: String? = nil) throws -> UserDefaults {
             let suite = "PageSnapshots.accounts.\(UUID().uuidString)"
             accountSuites.append(suite)
             let store = try XCTUnwrap(UserDefaults(suiteName: suite))
-            try Self.fillAccounts(store, hidden: hidden, defaultEmail: defaultEmail, legacyDefaultLabel: legacyDefaultLabel)
+            try Self.fillAccounts(store, hidden: hidden, defaultEmail: defaultEmail, legacyDefaultLabel: legacyDefaultLabel, now: accountsNow)
             return store
         }
         let hiddenStore = try accountDefaults(hidden: true)
@@ -88,6 +92,11 @@ final class PageSnapshotTests: XCTestCase {
         // moved at launch, it is no note, so the card has no remark.
         let defaultStore = try accountDefaults(hidden: false, defaultEmail: false, legacyDefaultLabel: "Default Account")
         ClaudeDefaultAccount.migrate(defaultStore)
+        // The Sluice account signed in, from a manager of its own (`AccountSettingsCardTests`):
+        // never this Mac's keychain or license.
+        let licenseSuite = "PageSnapshots.license.\(UUID().uuidString)"
+        accountSuites.append(licenseSuite)
+        let license = try AccountSettingsCardTests.signedIn(try XCTUnwrap(UserDefaults(suiteName: licenseSuite)))
         Self.assertAccountStores(hidden: hiddenStore, shown: shownStore, legacy: defaultStore, shared: defaults)
         let filter = ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_FILTER"]
         let pageWidth = Double(ProcessInfo.processInfo.environment["SLUICE_SNAPSHOT_WIDTH"] ?? "") ?? 820
@@ -105,7 +114,7 @@ final class PageSnapshotTests: XCTestCase {
                               recheck: .init(ready: true, next: nil, waiting: "", action: {}),
                               addable: [ServiceCheckCatalog.presets[5]], stop: { _ in })
                 ServicesGroup(services: [], results: [:], recheck: .init(ready: false, next: nil, waiting: "", action: {}), addable: [], stop: { _ in })
-            }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top))),
+            }.formStyle(.grouped).themeButtons().frame(width: DS.inspectorWidth, alignment: .top))),
             ("activity-dns", AnyView(Form {
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsMixed, fakeIPRange: "198.18.0.0/15")
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsQuiet, fakeIPRange: nil)
@@ -154,10 +163,10 @@ final class PageSnapshotTests: XCTestCase {
             ("accounts-chatgpt-hidden", AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()),
                                                                tokens: TokenUsageStore(events: [.codex: Self.tokenEvents()], now: Self.tokenNow),
                                                                part: .accounts, tool: .chatGPT)
-                                                .frame(height: 900).defaultAppStorage(hiddenStore))),
-            ("accounts-claude-hidden", AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(hiddenStore))),
+                                                .frame(height: 900).defaultAppStorage(hiddenStore).environment(\.quotaClock, accountsNow))),
+            ("accounts-claude-hidden", AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(hiddenStore).environment(\.quotaClock, accountsNow))),
             // The default account with no note (and no email read yet): no remark under it.
-            ("accounts-claude-default", AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(defaultStore))),
+            ("accounts-claude-default", AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(defaultStore).environment(\.quotaClock, accountsNow))),
             ("guard-editor", AnyView(EgressGuardEditor(entry: EgressGuardSettings.Entry(name: "chatgpt", domains: ["chatgpt.com"], expect: ["63.67.160.164/32"], route: true),
                                                        isNew: false, existing: [], save: { _, _ in }, cancel: {}))),
             // The 高级 group closed by the user (it starts open) and opened again by choosing one
@@ -190,11 +199,13 @@ final class PageSnapshotTests: XCTestCase {
         _ = AppNames.client(name: sample.process, path: sample.processPath, ownRequest: false)
         let sheets: [(String, AnyView)] = [
             ("account-list", AnyView(AccountList(summary: list) {})),
+            // 设置 → 账户与授权 signed in: the email shown, then 隐藏邮箱 on (a•••z@•••.com, the eye slashed).
+            ("account-signed-in", AnyView(Self.signedInAccount(license, shown: shownStore, hidden: hiddenStore))),
             // The desktop card's two services with emails shown and hidden, and its list hidden.
             ("accounts-desktop-card", AnyView(Self.accountsDesktopCards(shown: shownStore, hidden: hiddenStore))),
             // 修改账号备注 over a note that is an email, 隐藏邮箱 on: an empty field, the masked
             // note as its prompt, 清除备注 there.
-            ("account-rename-hidden", AnyView(Self.renameSheet(note: Self.workEmail, privacy: .current(hiddenStore)).defaultAppStorage(hiddenStore))),
+            ("account-rename-hidden", AnyView(Self.renameSheet(note: Self.workEmail, privacy: .current(hiddenStore)).defaultAppStorage(hiddenStore).environment(\.quotaClock, accountsNow))),
             ("rule-domain", AnyView(RuleConfigSheet(rule: domain, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-set", AnyView(RuleConfigSheet(rule: ruleSet, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
@@ -327,6 +338,56 @@ final class PageSnapshotTests: XCTestCase {
             window.toolbar = nil
         }
         }
+        // English, light only: each view is made and drawn inside `EnglishFixture.run`, so
+        // text built when a view is made (the event list's notices) is English too. Whole pages at
+        // 1180; the inspector groups in the 820 window their Chinese fixtures use.
+        let englishFixtures: [(name: String, page: Bool, width: CGFloat, make: () -> AnyView)] = [
+            ("en-accounts-claude-default", true, 1180, { AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(defaultStore).environment(\.quotaClock, accountsNow)) }),
+            ("en-activity-k1-k4", true, 1180, { AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false, events: AppEvents(journal: nil))) }),
+            ("en-activity-services", true, 820, { AnyView(Form {
+                ServicesGroup(services: ActivityFixture.services, results: ActivityFixture.serviceResults,
+                              recheck: .init(ready: true, next: nil, waiting: "", action: {}),
+                              addable: [ServiceCheckCatalog.presets[5]], stop: { _ in })
+                ServicesGroup(services: [], results: [:], recheck: .init(ready: false, next: nil, waiting: "", action: {}), addable: [], stop: { _ in })
+            }.formStyle(.grouped).themeButtons().frame(width: DS.inspectorWidth, alignment: .top)) }),
+            ("en-activity-dns", true, 820, { AnyView(Form {
+                DNSPrivacyGroup(privacy: ActivityFixture.dnsMixed, fakeIPRange: "198.18.0.0/15")
+                DNSPrivacyGroup(privacy: ActivityFixture.dnsQuiet, fakeIPRange: nil)
+            }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top)) }),
+            ("en-events", false, 860, { AnyView(Self.eventList()) }),
+        ]
+        NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        let dateLocale = DisplayFormat.locale
+        defer { DisplayFormat.locale = dateLocale }
+        DisplayFormat.locale = Locale(identifier: "en_US")
+        for fixture in englishFixtures where included(fixture.name) {
+            try EnglishFixture.run {
+                let name = (fixture.page ? "page-" : "sheet-") + fixture.name
+                let host = NSHostingView(rootView: fixture.make().environment(\.windowToolbarID, "snapshot.\(fixture.name)").environment(core).defaultAppStorage(defaults)
+                    .environment(\.locale, Locale(identifier: "en_US")).environment(\.colorScheme, .light).tint(DS.accent)
+                    .background(fixture.page ? DS.page : DS.sheet).transaction(SnapshotBaseline.still))
+                let window = SnapshotBaseline.window(width: fixture.width, height: 640)
+                window.appearance = NSAppearance(named: .aqua)
+                window.contentView = host
+                SnapshotBaseline.settle(host, fixture: fixture.name, until: { !core.loadingIPInfo })
+                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                try SnapshotBaseline.check(bitmap, name: name)
+                SnapshotBaseline.liveCapture(window, name: name)
+                window.contentView = nil
+                window.toolbar = nil
+            }
+            XCTAssertFalse(Localization.isEnglish, "the language comes back after an English fixture")
+        }
+    }
+
+    /// The account rows as 设置 → 账户与授权 draws them, once per 隐藏邮箱 store.
+    @MainActor static func signedInAccount(_ license: LicenseManager, shown: UserDefaults, hidden: UserDefaults) -> some View {
+        Form {
+            SettingsGroup(title: "账户与授权") { AccountSettingsCard(license: license) }.defaultAppStorage(shown)
+            SettingsGroup(title: "账户与授权") { AccountSettingsCard(license: license) }.defaultAppStorage(hidden)
+        }
+        .formStyle(.grouped).frame(width: 720, height: 420)
     }
 
     static func quicEntry() -> EgressGuardSettings.Entry {
@@ -426,15 +487,15 @@ final class PageSnapshotTests: XCTestCase {
 
     /// A fixture's store: both features on, 隐藏邮箱 on or off (`PrivacyDisplay.key`, read by
     /// `@PrivacySetting` and `PrivacyDisplay.current`), and two saved Claude accounts.
-    static func fillAccounts(_ store: UserDefaults, hidden: Bool, defaultEmail: Bool, legacyDefaultLabel: String?) throws {
+    static func fillAccounts(_ store: UserDefaults, hidden: Bool, defaultEmail: Bool, legacyDefaultLabel: String?, now date: Date) throws {
         for feature in OptionalFeature.allCases { store.set(true, forKey: feature.key) }
         PrivacyDisplay.set(.account, hidden: hidden, in: store)
         if let legacyDefaultLabel { store.set(legacyDefaultLabel, forKey: ClaudeDefaultAccount.legacyKey) }
         store.set(try JSONEncoder().encode([ClaudeAccountProfile(id: claudeProfile, label: workEmail)]), forKey: "claudeDesktop.profiles")
         // The page judges against the real clock, so the windows reset from now; read today at
         // 00:05 (written as a time of day), the same whenever the snapshot runs.
-        let now = Date().timeIntervalSinceReferenceDate
-        let checked = Calendar.current.startOfDay(for: Date()).addingTimeInterval(5 * 60).timeIntervalSinceReferenceDate
+        let now = date.timeIntervalSinceReferenceDate
+        let checked = Calendar.current.startOfDay(for: date).addingTimeInterval(5 * 60).timeIntervalSinceReferenceDate
         func entry(_ email: String, _ plan: String, session: Double, week: Double) -> [String: Any] {
             ["email": email, "plan": plan,
              "snapshot": ["checkedAt": checked, "session": ["remaining": session, "reset": now + 5_430],

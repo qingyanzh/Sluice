@@ -91,24 +91,35 @@ final class MenuPresentationTests: XCTestCase {
         XCTAssertEqual(result.latencyMs, 305)
     }
 
-    func testApplicationFilterCountsAndUnknownApplication() {
+    /// Counted and filtered through the request page's own filter (`DashboardRequestFilters`).
+    func testApplicationFilterCountsAndUnknownApplication() throws {
         // Names no Mac has installed: an installed app would be shown by its bundle's name
         // (WeChat as 微信 on a Mac that has it), which made this depend on the machine.
         let names: [String?] = ["SluiceFixtureClient", " SluiceFixtureClient ", "SluiceOtherFixture", nil, "  "]
-        let counts = ApplicationRequestFilter.counts(names)
-        let client = "SluiceFixtureClient"
-        XCTAssertEqual(counts.first { $0.id == client }?.count, 2)
-        XCTAssertEqual(counts.first { $0.id == ApplicationRequestFilter.unidentified }?.count, 2)
-        XCTAssertTrue(ApplicationRequestFilter.admits(" SluiceFixtureClient ", selected: client))
-        XCTAssertFalse(ApplicationRequestFilter.admits("SluiceOtherFixture", selected: client))
-        XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: ApplicationRequestFilter.unidentified))
-        XCTAssertTrue(ApplicationRequestFilter.admits(nil, selected: nil))
+        let rows = try names.enumerated().map { index, name in
+            var json: [String: Any] = ["id": index + 1, "time_ms": 1000, "network": "tcp", "target": "a.example:443",
+                                       "policy": "DIRECT", "outbound": "DIRECT", "rule": "FINAL"]
+            if let name { json["process"] = name }
+            return DashboardRequest(try JSONDecoder().decode(Connection.self, from: JSONSerialization.data(withJSONObject: json)))
+        }
+        var filters = DashboardRequestFilters()
+        let groups = filters.apply(to: rows, sortedBy: []).groups
+        let client = ApplicationRequestFilter.key("SluiceFixtureClient")
+        XCTAssertEqual(groups[client]?.count, 2)
+        XCTAssertEqual(groups[ApplicationRequestFilter.unidentified]?.count, 2)
+        XCTAssertEqual(groups.count, 3)
+        filters.selectedGroup = client
+        XCTAssertEqual(filters.apply(to: rows, sortedBy: []).rows.map(\.number).sorted(), [1, 2])
+        filters.selectedGroup = ApplicationRequestFilter.unidentified
+        XCTAssertEqual(filters.apply(to: rows, sortedBy: []).rows.map(\.number).sorted(), [4, 5])
+        filters.selectedGroup = nil
+        XCTAssertEqual(filters.apply(to: rows, sortedBy: []).rows.count, 5)
     }
 
     /// The unidentified group's words come from the title only, never from the key.
     func testTheUnidentifiedGroupIsTitledUnknownApp() throws {
-        XCTAssertEqual(ApplicationRequestFilter.title(""), L("未识别的应用"))
-        XCTAssertEqual(ApplicationRequestFilter.title("Safari"), "Safari")
+        XCTAssertEqual(ApplicationRequestFilter.owner(nil).name, L("未识别的应用"))
+        XCTAssertEqual(ApplicationRequestFilter.resolve("Safari", display: { $0 }).name, "Safari")
         // In English, through the app's own table (the test host runs in Chinese).
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Localization/en.lproj/Localizable.strings").standardized
@@ -119,9 +130,9 @@ final class MenuPresentationTests: XCTestCase {
     /// A process whose display name comes out empty keeps its own name: it is not listed with
     /// the requests the core named no process for.
     func testAnEmptyDisplayNameFallsBackToTheProcess() {
-        XCTAssertEqual(ApplicationRequestFilter.key("SluiceFixtureClient", display: { _ in "" }), "SluiceFixtureClient")
-        XCTAssertEqual(ApplicationRequestFilter.key(" SluiceFixtureClient ", display: { _ in "  " }), "SluiceFixtureClient")
-        XCTAssertEqual(ApplicationRequestFilter.key(nil, display: { _ in "" }), ApplicationRequestFilter.unidentified)
+        XCTAssertEqual(ApplicationRequestFilter.resolve("SluiceFixtureClient", display: { _ in "" }).name, "SluiceFixtureClient")
+        XCTAssertEqual(ApplicationRequestFilter.resolve(" SluiceFixtureClient ", display: { _ in "  " }).name, "SluiceFixtureClient")
+        XCTAssertEqual(ApplicationRequestFilter.resolve("", display: { _ in "" }).key, ApplicationRequestFilter.unidentified)
         XCTAssertEqual(AppNames.named("", process: "helperd"), "helperd")
         XCTAssertEqual(AppNames.named("微信", process: "WeChat"), "微信")
     }

@@ -48,6 +48,22 @@ final class AppTimingBudgetTests: XCTestCase {
         return c
     }
 
+    /// 2000 request rows made from scratch (the request page's first load): each row's app
+    /// (`ApplicationRequestFilter.owner`) is worked out once per client and cached, so keying
+    /// by app costs no more than keying by display name did (review item 4).
+    func testLoadingRequestRows() {
+        let connections = (1...2000).map { connection($0, start: Int64($0)) }
+        var rows: [DashboardRequest] = []
+        let ms = median { rows = DashboardRows().recent(connections) }
+        XCTAssertEqual(rows.count, 2000)
+        check("request rows", ms, budget: 120, "2000 rows, 40 apps")
+        let clients = connections.map { AppNames.identity($0.process, path: $0.processPath) }
+        let byName = median { for c in clients { _ = AppNames.named(AppNames.display(c), process: c ?? "") } }
+        let byOwner = median { for c in clients { _ = ApplicationRequestFilter.key(c) } }
+        print(String(format: "AUDIT_TIMING app key: by name %.2f ms, by owner %.2f ms", byName, byOwner))
+        XCTAssertLessThan(byOwner, byName * 2 + 2)
+    }
+
     /// One refresh of the recent-request list: 2000 shown, the core's latest 500 (half new).
     func testMergingARefreshOfRecentRequests() {
         let shown = (1...2000).map { connection($0, start: Int64($0)) }

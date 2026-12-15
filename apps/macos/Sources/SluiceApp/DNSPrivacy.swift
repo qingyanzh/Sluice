@@ -126,6 +126,11 @@ struct DNSPrivacyReading: Equatable {
         if let words = nameWords[cause.kind]?[cause.name] { return L(words) }
         let name = redact(cause.name)
         guard let word = kindWords[cause.kind] else { return name }
+        // One cause is one rule: a kind with a phrase of its own in the reason line
+        // (“DNS 原因：规则 %@” = “Rule %@”) reads in the singular, where the kind's word alone is
+        // a page's plural title (“Rules”). Exact keys only, so no template stands in for one.
+        let phrase = "DNS 原因：" + word + " %@"
+        if Localization.has(phrase) { return String(format: L(phrase), name) }
         return L(word) + " " + name
     }
 

@@ -14,6 +14,18 @@ enum AppNames {
     /// Executable paths the core reported, by process name. Lists keep passing names;
     /// a known path finds the app bundle even when the app is no longer running.
     nonisolated(unsafe) private static var paths: [String: String] = [:]
+    /// Each client's app (`ApplicationRequestFilter.owner`), worked out once: it reads bundles on
+    /// disk. Dropped with the name when the path known for a process name changes.
+    nonisolated(unsafe) private static var owners: [String: ApplicationOwner] = [:]
+
+    /// Forgets the names and owners worked out so far (they are in the language of the moment):
+    /// English snapshots clear it on entry and exit so no Chinese name shows in them, and no
+    /// English one stays for later fixtures.
+    static func resetNames() {
+        lock.lock(); defer { lock.unlock() }
+        cache.removeAll()
+        owners.removeAll()
+    }
 
     /// The client key for Sluice's own requests (subscriptions, rule sets, probes).
     static let internalClient = "\u{2063}sluice-internal"
@@ -48,7 +60,7 @@ enum AppNames {
         if name == nil, hidden { return systemClient }
         if let name, let path, !path.isEmpty {
             lock.lock()
-            if paths[name] != path { paths[name] = path; cache[name] = nil; icons[name] = nil }
+            if paths[name] != path { paths[name] = path; cache[name] = nil; icons[name] = nil; owners[name] = nil }
             paths[path] = path
             lock.unlock()
         }
@@ -63,6 +75,15 @@ enum AppNames {
     }
 
     static func isInternal(_ process: String?) -> Bool { process == internalClient }
+
+    /// The cached owner of `client`, made by `make` (outside the lock: it reads names, which lock).
+    static func owner(_ client: String, make: () -> ApplicationOwner) -> ApplicationOwner {
+        lock.lock(); let hit = owners[client]; lock.unlock()
+        if let hit { return hit }
+        let made = make()
+        lock.lock(); if owners.count > 4096 { owners.removeAll() }; owners[client] = made; lock.unlock()
+        return made
+    }
 
     /// The device address behind a client key from [`client`], if it is one.
     static func device(_ process: String?) -> String? {

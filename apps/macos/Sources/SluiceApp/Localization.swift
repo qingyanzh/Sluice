@@ -9,7 +9,35 @@ enum Localization {
     /// The language the app was launched in.
     /// An unbundled development build has no localizations and would read as English while
     /// every string stays Chinese; only a bundle that ships English can be English.
-    static let isEnglish = usesEnglish(in: .main)
+    #if DEBUG
+    /// A snapshot fixture may render one view in English (`rendering(english:)`); the app never
+    /// sets one, so it keeps the language it was launched in. Debug builds only.
+    static var isEnglish: Bool { fixtureTable != nil || launchedEnglish }
+
+    /// The English table a test renders with, set only around one fixture.
+    nonisolated(unsafe) private static var fixtureTable: Table?
+
+    /// Runs `body` with `L` and `isEnglish` answering in English from `table`, then restores
+    /// the language before it. For tests: an XCTest host has no bundle that ships English.
+    static func rendering<T>(english table: Table, _ body: () throws -> T) rethrows -> T {
+        lock.lock(); let previous = fixtureTable; fixtureTable = table; cache.removeAll(); lock.unlock()
+        defer { lock.lock(); fixtureTable = previous; cache.removeAll(); lock.unlock() }
+        return try body()
+    }
+
+    private static var activeTable: Table { fixtureTable ?? Table(table: table, templates: templates) }
+    #else
+    static var isEnglish: Bool { launchedEnglish }
+    private static var activeTable: Table { Table(table: table, templates: templates) }
+    #endif
+    private static let launchedEnglish = usesEnglish(in: .main)
+
+    /// Whether the English table has exactly this key (no template or line-by-line fallback):
+    /// for text that has a phrase of its own only in some cases.
+    static func has(_ key: String) -> Bool {
+        guard isEnglish else { return false }
+        return activeTable.table[key] != nil
+    }
 
     /// A count with its noun, singular in English for one ("1 node", not "1 nodes"): the key's
     /// "%lld" written as 1 is looked up first ("1 个节点" = "1 node").
@@ -43,7 +71,7 @@ enum Localization {
     }
 
     private static let table: [String: String] = {
-        guard isEnglish, let url = Bundle.main.url(forResource: "Localizable", withExtension: "strings"),
+        guard launchedEnglish, let url = Bundle.main.url(forResource: "Localizable", withExtension: "strings"),
               let dictionary = NSDictionary(contentsOf: url) as? [String: String] else { return [:] }
         return Table.expanded(dictionary)
     }()
@@ -159,7 +187,7 @@ enum Localization {
         return result
     }
 
-    private static func lookup(_ text: String) -> String { Table(table: table, templates: templates).lookup(text) }
+    private static func lookup(_ text: String) -> String { activeTable.lookup(text) }
 
     fileprivate static func fill(_ value: String, with parts: [String]) -> String {
         // `%@`, `%lld`… in order, or positional `%2$@`, `%1$lld` (translations often reorder).

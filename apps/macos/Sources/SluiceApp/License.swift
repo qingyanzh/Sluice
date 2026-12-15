@@ -54,6 +54,9 @@ final class LicenseManager: ObservableObject {
     @Published private(set) var syncing = false
     @Published var syncError: String?
 
+    /// This Mac's name as the settings row shows it; a test gives a fixed one.
+    var deviceName: () -> String = { LicenseManager.deviceName }
+
     /// Called when the license stops allowing use while the proxy may be on.
     var onLapse: (() -> Void)?
 
@@ -443,11 +446,15 @@ enum Keychain {
 // MARK: - settings
 
 struct AccountSettingsCard: View {
-    @ObservedObject private var license = LicenseManager.shared
+    /// The app's own account; a test passes a manager of its own (isolated credentials and
+    /// defaults) to draw a signed-in state without this Mac's keychain.
+    @ObservedObject private var license: LicenseManager
     @PrivacySetting private var privacy
     @State private var confirmDeactivate = false
     @State private var working = false
     @State private var actionError: String?
+
+    @MainActor init(license: LicenseManager? = nil) { self.license = license ?? .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -516,7 +523,8 @@ struct AccountSettingsCard: View {
         return false
     }
 
-    private var badge: (String, Color) {
+    /// The badge, the status line and the device line, as the rows show them (read by tests too).
+    var badge: (String, Color) {
         switch license.status {
         case .trial: (L("试用中"), DS.ink2)
         case .active(let c): (c.expires >= LicenseManager.lifetimeExpires ? L("终身授权") : L("已授权"), DS.ink2)
@@ -526,7 +534,7 @@ struct AccountSettingsCard: View {
         }
     }
 
-    private var statusLine: String {
+    var statusLine: String {
         guard let c = license.claims else { return "" }
         let date = DisplayFormat.date(Date(timeIntervalSince1970: TimeInterval(c.expires)))
         let seats = license.used.map { String(format: L("已用 %lld / %lld 台设备"), $0, c.seats) } ?? String(format: L("%lld 台设备"), c.seats)
@@ -539,9 +547,9 @@ struct AccountSettingsCard: View {
         }
     }
 
-    private var deviceLine: String {
+    var deviceLine: String {
         let sync = license.lastSync.map { String(format: L("上次同步：%@"), DisplayFormat.moment($0)) } ?? L("尚未同步")
-        return LicenseManager.deviceName + " · " + sync
+        return license.deviceName() + " · " + sync
     }
 
     private func deactivate() {

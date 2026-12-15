@@ -9,7 +9,12 @@ func shellQuote(_ s: String) -> String {
 /// Runs a command and returns (status, combined output).
 func runTool(_ path: String, _ args: [String], environment: [String: String] = [:], timeout: TimeInterval? = nil) async -> (Int32, String) {
     let cancellation = ToolCancellation()
-    let worker = Task.detached(priority: .utility) { () -> (Int32, String) in
+    // The wait blocks a thread for the child's whole run, so it runs on a dispatch queue, not in
+    // a task: Swift's cooperative pool is one pool about as wide as the core count, shared by
+    // every priority, and tools holding its threads (a slow download, a check near its timeout)
+    // stalled other tasks, a catalog refresh included (todo 20: `SubscriptionRenameTests`
+    // waited past its deadline).
+    @Sendable func work() -> (Int32, String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: path)
         p.arguments = args
@@ -43,10 +48,11 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
         }
     }
     return await withTaskCancellationHandler {
-        await worker.value
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async { continuation.resume(returning: work()) }
+        }
     } onCancel: {
         cancellation.cancel()
-        worker.cancel()
     }
 }
 

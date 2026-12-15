@@ -94,6 +94,9 @@ struct DashboardRequestsView: View {
     @ViewBuilder private var liveBody: some View {
         let source = source
         let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
+        // One map of app titles for the sidebar and the client column, over every row so a
+        // search does not change how an app is called (`ApplicationRequestFilter.titles`).
+        let titles = ApplicationRequestFilter.titles(source.lazy.map(\.owner))
         VStack(spacing: 0) {
             // The title alone; the controls are the window's toolbar items, as Finder's
             // (docs/design-system.md 7.3). The count is in the status line.
@@ -108,7 +111,7 @@ struct DashboardRequestsView: View {
                     if listShown {
                         ResizablePane(key: "dashboard.applications", defaultWidth: 212,
                                       range: 160...max(160, min(320, geometry.size.width * 0.28)), edge: .trailing) {
-                            applicationSidebar(groups: groups, total: matching.count)
+                            applicationSidebar(groups: groups, titles: titles, total: matching.count)
                         }
                         .transition(.move(edge: .leading).combined(with: .opacity))
                         if flat { Divider() }
@@ -117,7 +120,7 @@ struct DashboardRequestsView: View {
                         // The table is built once its width is known, with only the columns that
                         // fit: a table first laid out wider keeps that width when columns hide.
                         Group {
-                            if tableWidth > 0 { requestsTable(rows) } else { Color.clear }
+                            if tableWidth > 0 { requestsTable(rows, titles: titles) } else { Color.clear }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .onTableWidthChange { width in tableWidth = width; refit() }
@@ -244,10 +247,10 @@ struct DashboardRequestsView: View {
     /// each app or host with its count, a red dot only where requests were refused or failed;
     /// at its foot, level with the table's status line, which outcomes to show. Counts follow
     /// that filter and the search; names keep a fixed order so live updates never reshuffle them.
-    private func applicationSidebar(groups: [String: [DashboardRequest]], total: Int) -> some View {
+    private func applicationSidebar(groups: [String: [DashboardRequest]], titles: [String: String], total: Int) -> some View {
         let byApp = filters.grouping == .application
         let name = { (key: String) in
-            byApp ? (key == ApplicationRequestFilter.unidentified ? ApplicationRequestFilter.title(key) : AppNames.display(groups[key]?.first?.process)) : key
+            byApp ? titles[key] ?? groups[key]?.first?.owner.name ?? key : key
         }
         return VStack(spacing: 0) {
             GlassSegmented(options: [(Grouping.application, L("应用"), nil), (.host, L("主机"), nil)],
@@ -269,7 +272,7 @@ struct DashboardRequestsView: View {
                     .tag(SourceSelection.all)
                 ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
                     let rows = groups[key] ?? []
-                    sourceRow(name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.process : nil,
+                    sourceRow(name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.clientIdentity : nil,
                               count: rows.count, exception: rows.contains(where: Self.isFailure), cut: byApp ? .tail : .head)
                         .tag(SourceSelection.group(key))
                 }
@@ -343,9 +346,9 @@ struct DashboardRequestsView: View {
         }
     }
 
-    private func requestsTable(_ rows: [DashboardRequest]) -> some View {
+    private func requestsTable(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
         ScrollViewReader { proxy in
-            table(rows)
+            table(rows, titles: titles)
                 .onChange(of: scrollTarget) { _, id in
                     guard let id else { return }
                     DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }
@@ -427,7 +430,7 @@ struct DashboardRequestsView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
 
-    private func table(_ rows: [DashboardRequest]) -> some View {
+    private func table(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
         // Read here, outside the cells (6.9 崩溃): the guard page's name for each guarded service.
         let guardTitles = RuleReading.guardTitles(core)
         return Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
@@ -442,7 +445,7 @@ struct DashboardRequestsView: View {
                 }
                 .appHelp(L("请求 #\(row.number)"))
             }.width(min: 76, ideal: Self.ideal("time")).customizationID("time").disabledCustomizationBehavior(.visibility)
-            TableColumn("客户端", value: \.applicationTitle) { ClientCell(process: $0.clientIdentity) }
+            TableColumn("客户端", value: \.applicationSort) { ClientCell(process: $0.clientIdentity, title: titles[$0.application] ?? $0.owner.name) }
                 .width(min: 80, ideal: Self.ideal("client")).customizationID("client").disabledCustomizationBehavior(.visibility)
             TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
                 .width(min: 120, ideal: fittedColumns.filling("url", in: fit, width: tableWidth)).customizationID("url").disabledCustomizationBehavior(.visibility)

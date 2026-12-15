@@ -3673,7 +3673,7 @@
         [
           "async",
           "editSubscription",
-          "Task { await loadNodeCatalog() }",
+          "subscriptionEditRefresh = Task { await loadNodeCatalog() }",
           1,
           "399935a7a5ee1422b2ef377e34fd7404167107f8de2e808c13eefeb9168d6324"
         ],
@@ -3726,13 +3726,6 @@
       "lifecycle": "proxy status/startup fallback; writes delegated to Helper; command cancellation propagates to child with TERM/KILL and reap",
       "sites": [
         [
-          "async",
-          "runTool",
-          "let worker = Task.detached(priority: .utility) { () -> (Int32, String) in",
-          1,
-          "36aed36c16f5e0a0f69fa7f1916b87b7b56eecccf1d2a863049d978475072dad"
-        ],
-        [
           "network-read",
           "hasPrimaryService",
           "?? SCDynamicStoreCopyValue(nil, \"State:/Network/Global/IPv6\" as CFString) as? [String: Any]",
@@ -3755,7 +3748,7 @@
         ],
         [
           "process",
-          "runTool",
+          "work",
           "let p = Process()",
           1,
           "81241010fd13c16c312714fcef35a9c0329dba16e7a49855b7238c5f4d154ce6"
