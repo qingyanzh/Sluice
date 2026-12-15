@@ -84,6 +84,7 @@ enum SnapshotBaseline {
 
     /// Install before the first AppKit control, including dialog-only test runs.
     @MainActor static func prepare() -> () -> Void {
+        FontLineHeights.pin
         let defaults = UserDefaults.standard
         let previous = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         var values = previous
@@ -368,5 +369,40 @@ enum SnapshotBaseline {
         NSGraphicsContext.restoreGraphicsState()
         out.size = NSSize(width: width, height: height)
         return out
+    }
+}
+
+/// Keeps every font whose line height SwiftUI has looked up alive for the rest of the process.
+///
+/// SwiftUI sizes a text field from its font's line height (`VerticalTextField.updateLimits`:
+/// lines × line height + the cell's inset), and remembers the last three answers in
+/// `NSFont.Storage.cache`, an `InlineCache<3, ObjectIdentifier, CGFloat>`. The key is the font's
+/// address, and the cache does not keep the font. The fonts it is asked about are transient: a
+/// fixture's 13 pt body font is freed once later fixtures have pushed it out of SwiftUI's font
+/// cache, and the next 12 pt code font can be allocated at the same address while the old entry
+/// is still among the three. The code field then gets the 13 pt line height (16 instead of 15):
+/// `sheet-batch-edit` one point taller, `sheet-add-node` four (four reserved lines), text
+/// unchanged. Only fields whose font differs from the one freed before them can show it,
+/// and only when the allocator reuses that address, so it came and went between runs.
+///
+/// The cache asks `NSLayoutManager.defaultLineHeight(for:)` on a miss, with the key font. Holding
+/// that font means no key address is ever reused, so every answer belongs to its font.
+private enum FontLineHeights {
+    nonisolated(unsafe) static var fonts: [ObjectIdentifier: NSFont] = [:]
+
+    static let pin: Void = {
+        let selector = #selector(NSLayoutManager.defaultLineHeight(for:))
+        guard let original = class_getInstanceMethod(NSLayoutManager.self, selector),
+              let pinning = class_getInstanceMethod(NSLayoutManager.self, #selector(NSLayoutManager.snapshotPinnedLineHeight(for:)))
+        else { return }
+        method_exchangeImplementations(original, pinning)
+    }()
+}
+
+extension NSLayoutManager {
+    /// Exchanged with `defaultLineHeight(for:)` by `FontLineHeights.pin`; calls the original.
+    @objc fileprivate func snapshotPinnedLineHeight(for font: NSFont) -> CGFloat {
+        FontLineHeights.fonts[ObjectIdentifier(font)] = font
+        return snapshotPinnedLineHeight(for: font)
     }
 }

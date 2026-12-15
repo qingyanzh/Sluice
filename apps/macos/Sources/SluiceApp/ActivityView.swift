@@ -20,14 +20,19 @@ struct ActivityView: View {
     /// Snapshots pass a prepared inspection (`ActivityInspection.update` with fixed inputs), so
     /// the picture does not depend on when the first reads land.
     private let live: Bool
+    /// The page's events; nil reads the core's. Snapshots pass their own, so a fixture does not
+    /// show problems that earlier fixtures left in the shared core (12-14).
+    private let events: AppEvents?
 
-    init(pane: Binding<Pane?>, nodesIntent: Binding<NodesIntent?>, inspection: ActivityInspection? = nil, live: Bool = true) {
+    init(pane: Binding<Pane?>, nodesIntent: Binding<NodesIntent?>, inspection: ActivityInspection? = nil, live: Bool = true,
+         events: AppEvents? = nil) {
         _pane = pane
         _nodesIntent = nodesIntent
         // Seeded from the guard's state as known now, so the hint under the flow does not
         // show for the first second on a page that has a guard.
         _inspection = State(initialValue: inspection ?? ActivityInspection(guarded: EgressGuardState.shared.status.map { !$0.guards.isEmpty }))
         self.live = live
+        self.events = events
     }
 
     var body: some View {
@@ -56,7 +61,7 @@ struct ActivityView: View {
         // itself would not redraw when it changes.
         // The failing targets come with the flow's once-a-second read, held as rows
         // (`ActivityInspection.failing`): read here on every live change, they came and went.
-        ActivityColumns(events: core.events, pane: $pane, nodesIntent: $nodesIntent,
+        ActivityColumns(events: events ?? core.events, pane: $pane, nodesIntent: $nodesIntent,
                         connections: core.activeConnections, stats: core.stats,
                         selection: $selection, inspection: inspection, live: live)
         .paneHeader { PaneHeader(title: "活动", inToolbar: true) {} trailing: {} }

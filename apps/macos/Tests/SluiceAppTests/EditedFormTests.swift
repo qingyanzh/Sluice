@@ -38,6 +38,16 @@ final class EditedFormTests: XCTestCase {
         XCTAssertNotEqual(GroupConfigSheet.written(edited).serialised, written.serialised)
     }
 
+    /// VM round 25: an existing rule set on a path relative to the profile could not be saved.
+    func testAnExistingRelativeRuleSetSavesOnceChanged() throws {
+        let opened = try XCTUnwrap(StructuredConfig.Rule(line: "RULE-SET,rules/custom.list,Proxy"))
+        let valid = { (rule: StructuredConfig.Rule) in RuleKind.kind(rule.type)?.problem(with: rule.value) == nil }
+        XCTAssertTrue(valid(opened), "the core reads this path, so the sheet does too")
+        XCTAssertFalse(EditedForm.canSave(RuleConfigSheet.written(opened), opened: RuleConfigSheet.written(opened), isNew: false, valid: valid(opened)))
+        var edited = opened; edited.options = "no-resolve"
+        XCTAssertTrue(EditedForm.canSave(RuleConfigSheet.written(edited), opened: RuleConfigSheet.written(opened), isNew: false, valid: valid(edited)))
+    }
+
     func testAChainIsComparedByItsHops() throws {
         let group = try XCTUnwrap(StructuredConfig.Group(line: "Chain = relay, A, B"))
         let opened = ProxyChainEditor.written(group, hops: ProxyChainHop.editable(group.members))

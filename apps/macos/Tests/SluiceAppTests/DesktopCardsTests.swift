@@ -103,7 +103,7 @@ import XCTest
                                status: .init("Claude 未运行，显示上次打开的账号", .note), busy: false,
                                choices: [.init(id: "default", label: "默认账号", enabled: true)], choose: { _ in }),
             ]
-            for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size))),
+            for (name, kind, card) in [("guard", DesktopCardKind.guardStatus, AnyView(GuardDesktopCard(size: size))), ("accounts", .accounts, AnyView(AccountsDesktopCard(size: size, preview: []))),
                                  ("accounts-filled", .accounts, AnyView(AccountsDesktopCard(size: size, preview: accounts))),
                                  ("accounts-chatgpt", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [accounts[0]]))),
                                  ("accounts-claude", .accounts, AnyView(AccountsDesktopCard(size: size, preview: [accounts[1]]))),

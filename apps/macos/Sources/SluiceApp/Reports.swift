@@ -400,11 +400,19 @@ struct SendDiagnosticsSheet: View {
     @State private var text = ""
     /// The Sluice account's email prefills only while emails are shown; hidden, a button fills
     /// it on the person's click (`PrivacyDisplay`).
-    @State private var contact = PrivacyDisplay.current().isHidden(.account) ? "" : LicenseManager.shared.claims?.email ?? ""
+    @State private var contact: String
     /// Hidden, the account's email is used without being written into the field: the line says
     /// it masked, the field stays for another address the person types (and needs no hiding).
     @State private var useAccountEmail = false
-    private var accountEmail: String? { LicenseManager.shared.claims?.email }
+    /// The Sluice account's email; snapshots pass nil so they never read this Mac's license.
+    private let accountEmail: String?
+
+    /// `accountEmail` nil reads the license; snapshots pass `.some(nil)`.
+    @MainActor init(accountEmail: String?? = nil) {
+        let email = accountEmail ?? LicenseManager.shared.claims?.email
+        self.accountEmail = email
+        _contact = State(initialValue: PrivacyDisplay.current().isHidden(.account) ? "" : email ?? "")
+    }
     @PrivacySetting private var privacy
     @State private var attachments: [URL] = []
     @State private var choosingAttachments = false

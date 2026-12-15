@@ -435,7 +435,12 @@ struct PolicyView: View {
                             }
                         }
                     } header: {
+                        // The system toggles a section only from its hover chevron; a click on the
+                        // title did nothing (VM round 25), so the title toggles it too.
                         Text(verbatim: L("未被规则引用的组 · \(DisplayFormat.count(unused.count))"))
+                            .contentShape(Rectangle())
+                            .onTapGesture { if filter.isEmpty { showUnused.toggle() } }
+                            .accessibilityAddTraits(.isButton)
                     }
                 }
             }
