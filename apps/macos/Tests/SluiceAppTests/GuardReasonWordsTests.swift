@@ -59,6 +59,6 @@ final class GuardReasonWordsTests: XCTestCase {
                 XCTAssertFalse(words.contains(": "), "localized colon: \(words)")
             }
         }
-        XCTAssertEqual(ConnectionNote.guardText("Proxy sends it directly (rule FINAL)"), "出口守护拦截：Proxy 直连发出（规则 FINAL）")
+        XCTAssertEqual(ConnectionNote.guardText("Proxy sends it directly (rule FINAL)"), "出口守护拦截：Proxy 直连发出（规则\u{00A0}FINAL）", "the rule keeps to one line")
     }
 }

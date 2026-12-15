@@ -4429,7 +4429,7 @@
 "联网检测" = "Network check";
 "代理与 DNS 服务器名称" = "Proxy and DNS server names";
 "Fake IP 的 DNS" = "Fake IP DNS";
-"出口守护拦截：%@ 直连发出（规则 %@）" = "Blocked by egress guard: %1$@ sends it directly (rule %2$@)";
+"出口守护拦截：%@ 直连发出（规则 %@）" = "Blocked by egress guard: %1$@ sends it directly (rule %2$@)";
 "节点已停用 UDP" = "UDP is turned off for the node";
 "节点拦截 QUIC" = "The node blocks QUIC";
 "节点不能转发 UDP" = "The node cannot forward UDP";
