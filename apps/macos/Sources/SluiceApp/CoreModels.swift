@@ -189,7 +189,7 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         // A non-breaking space keeps "规则 FINAL" on one line (VM round 23 wrapped FINAL alone).
         if let m = match("(.+) sends it directly \\(rule (.+)\\)") {
             // Chinese also breaks between any two characters: a word joiner keeps 规则 whole (round 24).
-            return L("出口守护拦截：\(node(m[0])) 直连发出（规则\u{00A0}\(m[1])）")
+            return L("出口守护拦截：\(node(m[0])) 直连发出（规则 \(m[1])）")
                 .replacingOccurrences(of: "规则\u{00A0}", with: "规\u{2060}则\u{00A0}") }
         if let m = match("UDP transport (.+); use TCP") {
             let why: String = switch m[0] {

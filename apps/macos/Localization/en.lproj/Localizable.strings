@@ -2639,7 +2639,7 @@
 "域名后缀" = "Domain Suffix";
 "域名正则" = "Domain Regex";
 "域名通配" = "Domain Wildcard";
-"填写 https 地址或本机文件的完整路径" = "An https address or the full path of a local file";
+"填写 https 地址或本机文件路径" = "An https address or a local file path";
 "填写 https 地址或本机文件路径。文件每行一条规则（不含策略），定期自动更新" = "An https address or a local path. One rule per line without a policy; updated regularly";
 "填写数据库地址、竖线和地区代码" = "The database address, a bar and the region code.";
 "外部 IP 地区库" = "External IP region database";
