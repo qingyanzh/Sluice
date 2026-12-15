@@ -32,7 +32,10 @@ final class RuleCatalogTests: XCTestCase {
         XCTAssertNil(check("PROTOCOL", "quic"))
         XCTAssertNotNil(check("URL-REGEX", "(unclosed"))
         XCTAssertNil(check("FINAL", ""))
-        XCTAssertNotNil(check("RULE-SET", "rules.list"))
+        // The core reads a path relative to the profile (VM round 25); only other schemes fail.
+        XCTAssertNil(check("RULE-SET", "rules/custom.list"))
+        XCTAssertNotNil(check("RULE-SET", "ftp://a.test/rules.list"))
+        XCTAssertNotNil(check("RULE-SET", ""))
     }
 
     func testCombinedConditionsRoundTripAndAreChecked() throws {

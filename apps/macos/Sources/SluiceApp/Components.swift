@@ -1309,6 +1309,8 @@ struct WindowInspectorColumn: ViewModifier {
                 .foregroundStyle(DS.ink)
                 .labeledContentStyle(InkLabeledContent())
                 .themeButtons()
+                // The inspector scrolls without a bar, as the pages do (`pageScroll`).
+                .pageScroll()
                 // The column's width is the column's, never its content's: content that sized it
                 // would resize the page beside it as the selection changes.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

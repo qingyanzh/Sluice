@@ -26,6 +26,7 @@ struct WideForm<Content: View>: View {
         // A bare ScrollView gets no scroll edge under the toolbar (VM 12-10, the activity page):
         // the system's own hard edge, as on the activity page and the grouped forms.
         .scrollEdgeEffectStyle(.hard, for: .top)
+        .pageScroll()
         .labeledContentStyle(WideRowLabeledContent())
         .toggleStyle(WideRowToggle())
         .themeButtons()
