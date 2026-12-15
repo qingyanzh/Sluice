@@ -73,3 +73,16 @@ final class EditedFormTests: XCTestCase {
         XCTAssertNotEqual(ModuleArgumentsSheet.updated(entry, declared: declared, values: ["region": "HK"], hours: 12), opened)
     }
 }
+
+/// VM round 26: with modules loaded, the rules come from the core's list, which prints a rule set
+/// without its options; the profile's own rows take them from the profile line.
+final class RuleRowOptionsTests: XCTestCase {
+    func testAProfileRuleSetShowsItsNoResolve() {
+        let text = "[Rule]\nRULE-SET,rules/custom.list,Proxy,no-resolve\nFINAL,DIRECT\n"
+        let fromCore = [RuleRow(id: 1, type: "RULE-SET", value: "rules/custom.list", policy: "Proxy", options: ""),
+                        RuleRow(id: 2, type: "FINAL", value: "", policy: "DIRECT", options: "")]
+        let rows = RuleView.withProfileOptions(fromCore, lines: RuleView.localLines(rows: fromCore, text: text))
+        XCTAssertEqual(rows[0].options, "no-resolve")
+        XCTAssertEqual(rows[1].options, "")
+    }
+}

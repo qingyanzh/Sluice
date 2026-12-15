@@ -473,8 +473,9 @@ struct RuleView: View {
             let loaded = try await core.browserRules(path: path, text: text)
             skipped = Dictionary(uniqueKeysWithValues: kind.followed.map { ($0, ManagedRules.skipped(source: $0, in: text)) }).filter { !$0.value.isEmpty }
             guard !Task.isCancelled, core.configPath == path else { return }
-            rules = loaded
-            localLines = Self.localLines(rows: loaded, text: text)
+            let lines = Self.localLines(rows: loaded, text: text)
+            rules = Self.withProfileOptions(loaded, lines: lines)
+            localLines = lines
             rulesLoaded = true
             rulesLoadError = nil
         } catch {
@@ -493,6 +494,16 @@ struct RuleView: View {
 
     /// The line in the profile that a local rule of the list was read from: the first rule of
     /// the same type, value and policy (the core reports rules in file order).
+    /// The profile's own rows read their options from the profile line: the core's list (used
+    /// when modules or managed sources load) prints a rule set without its no-resolve (VM 26).
+    static func withProfileOptions(_ rows: [RuleRow], lines: [Int: InlineRuleEdit]) -> [RuleRow] {
+        rows.map { row in
+            guard let local = lines[row.id], local.rule.options != row.options else { return row }
+            return RuleRow(id: row.id, type: row.type, value: row.value, policy: row.policy, options: local.rule.options,
+                           source: row.source, sourceID: row.sourceID)
+        }
+    }
+
     static func localLines(rows: [RuleRow], text: String) -> [Int: InlineRuleEdit] {
         let key = { (type: String, value: String, policy: String) in "\(type.uppercased())|\(value.replacingOccurrences(of: " ", with: ""))|\(policy)" }
         var entries: [String: [StructuredConfig.Entry<StructuredConfig.Rule>]] = [:]
