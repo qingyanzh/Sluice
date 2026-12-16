@@ -18,7 +18,8 @@ final class DiagnosticsExporter: ObservableObject {
     @Published private(set) var state: DiagnosticsExportState = .idle
 
     typealias Export = (APIClient?, URL?, String, URL) async throws -> URL
-    typealias Present = (URL) async throws -> URL
+    /// Where the bundle went, or nil when people cancelled saving it.
+    typealias Present = (URL) async throws -> URL?
     private let write: Export
     private let present: Present
 
@@ -51,7 +52,14 @@ final class DiagnosticsExporter: ObservableObject {
         defer { if report != nil { try? FileManager.default.removeItem(at: reportFile) } }
         do {
             let file = try await write(api, binary, configPath, output)
-            state = .exported(try await present(file))
+            if let saved = try await present(file) {
+                state = .exported(saved)
+            } else {
+                // Cancelled: nothing was exported (VM 12-15: Cancel still said 已导出 and opened
+                // Finder on the bundle left in the log folder).
+                try? FileManager.default.removeItem(at: file)
+                state = .idle
+            }
         } catch {
             state = .failed(error.localizedDescription)
         }
@@ -90,19 +98,21 @@ final class DiagnosticsExporter: ObservableObject {
         return file
     }
 
-    private static func saveBundle(_ file: URL) async throws -> URL {
+    private static func saveBundle(_ file: URL) async throws -> URL? {
         let panel = NSSavePanel()
         panel.title = L("导出诊断信息")
         panel.nameFieldStringValue = file.lastPathComponent
         panel.allowedContentTypes = [.zip]
         panel.canCreateDirectories = true
+        // A sheet on the window that asked, as every Mac save dialog (it floated beside it).
         let response = await withCheckedContinuation { continuation in
-            panel.begin { continuation.resume(returning: $0) }
+            if let window = NSApp.keyWindow {
+                panel.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+            } else {
+                panel.begin { continuation.resume(returning: $0) }
+            }
         }
-        guard response == .OK, let destination = panel.url else {
-            NSWorkspace.shared.activateFileViewerSelecting([file])
-            return file
-        }
+        guard response == .OK, let destination = panel.url else { return nil }
         do { return try await moveBundle(file, to: destination) }
         catch {
             NSWorkspace.shared.activateFileViewerSelecting([file])

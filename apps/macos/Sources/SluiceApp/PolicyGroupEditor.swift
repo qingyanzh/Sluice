@@ -134,8 +134,10 @@ struct GroupConfigSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             // What the chosen type does, and when to pick it, under the title.
+            // What a group is; how this type chooses is said once, under 类型 (it was said three
+            // times: here, under the type and over the members, VM 12-15).
             SheetHeader(icon: "square.stack.3d.up", title: title,
-                        detail: Self.typeExplanation(group.isSubnet ? "subnet" : group.type.lowercased()), trailing: summary)
+                        detail: "从成员中选出流量的出口，保存后写入当前配置", trailing: summary)
             // Aligned by their labels (by their bottoms, the name's label sat 22 pt lower).
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -389,7 +391,9 @@ struct GroupConfigSheet: View {
                         } else { added ? remove(candidate.id) : add([candidate.id]) }
                     } label: {
                       HStack(spacing: 12) {
-                        if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title) {
+                        // A name that starts with its flag shows it once, in the name (VM 12-15: twice).
+                        if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title),
+                           !candidate.title.hasPrefix(flag) {
                             Text(flag).font(DS.body).frame(width: 16)
                         } else {
                             Image(systemName: candidate.symbol).frame(width: 16).foregroundStyle(DS.ink2)
@@ -446,12 +450,14 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("成员").font(DS.heading)
-                if !choosingMembers { Text(group.type.lowercased() == "fallback" ? L("按列表顺序决定优先级，可拖动排序") : L(PolicyGroupKind.orderHint(group.type))).font(DS.footnote).foregroundStyle(DS.ink3) }
+                // Only where the order matters: the type's own explanation is under 类型.
+                if !choosingMembers && group.type.lowercased() == "fallback" { Text(L("按列表顺序决定优先级，可拖动排序")).font(DS.footnote).foregroundStyle(DS.ink3) }
                 Spacer()
                 Button(choosingMembers ? "完成选择" : "批量选择") { choosingMembers.toggle(); memberSelection = [] }
                     .inlineLink().disabled(group.members.isEmpty)
                 if !group.members.isEmpty && !choosingMembers {
-                    Button("清空") { withAnimation(DS.spring) { group.members.removeAll() } }.inlineLink(faint: true)
+                    // The same link as 批量选择 beside it.
+                    Button("清空") { withAnimation(DS.spring) { group.members.removeAll() } }.inlineLink()
                 }
             }
             if choosingMembers {

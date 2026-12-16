@@ -83,7 +83,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let label, let statusItem, let button = statusItem.button else { return }
         if statusItem.isVisible != label.visible { statusItem.isVisible = label.visible }
         let mode = MenuBarDisplayMode(rawValue: label.displayMode) ?? .iconAndSpeed
-        let font = NSFont.monospacedDigitSystemFont(ofSize: label.fontSize > 0 ? label.fontSize : 9, weight: .regular)
+        let font = MenuBarLayout.speedFont(size: label.fontSize)
         if layout?.mode != mode || layout?.font != font {
             let next = MenuBarLayout(mode: mode, font: font)
             layout = next
@@ -210,6 +210,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.isEnabled = row.enabled
         item.state = row.checked ? .on : .off
         let rowItem = item as? MenuRowItem
+        if let edge = row.latencyEdge { rowItem?.latencyEdge = edge }
         rowItem?.rowBadge = row.badge
         rowItem?.showsImageAlways = row.showsImageAlways
         if let symbol = row.symbol {

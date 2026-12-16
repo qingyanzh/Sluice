@@ -189,20 +189,12 @@ final class PageSnapshotTests: XCTestCase {
         let reset = Date().addingTimeInterval(7_000)
         let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
                                            SavedAccountQuota(title: "周额度", remaining: b, resetsAt: reset, windowMinutes: 10_080)] }
-        let list = AccountSummary(tool: .chatGPT, name: "ChatGPT", account: "aurora@example.com", detail: "Plus", quotas: q(93, 26),
-                                  status: nil, busy: false,
-                                  choices: [.init(id: "a", label: "aurora@example.com", enabled: false, plan: "plus", quotas: q(93, 26), current: true),
-                                            .init(id: "b", label: "alex@example.com", enabled: true, plan: "plus", quotas: q(100, 85)),
-                                            .init(id: "c", label: "team@example.com", enabled: true, plan: "team", quotas: [])],
-                                  choose: { _ in })
         let sample = try JSONDecoder().decode(Connection.self, from: Data(#"{"id":3106,"time_ms":1794760469000,"network":"tcp","target":"157.255.4.39:443","src":"198.18.0.1:61896","policy":"自动切换 → HK 01","rule":"GEOIP-DAT,https://gh-proxy.com/geoip.dat|CN","outbound":"HK 01","process":"LemonMonitor","process_path":"/Applications/Tencent Lemon.app/Contents/Library/LoginItems/LemonMonitor.app/Contents/MacOS/LemonMonitor","pid":3187,"up":700,"down":100,"end_ms":1794760528000,"remote":"157.255.4.39:443","country":"CN","asn":4134,"peak_up":700,"peak_down":100,"rule_ms":2,"connect_ms":41}"#.utf8))
         _ = AppNames.client(name: sample.process, path: sample.processPath, ownRequest: false)
         let sheets: [(String, AnyView)] = [
-            ("account-list", AnyView(AccountList(summary: list) {})),
             // 设置 → 账户与授权 signed in: the email shown, then 隐藏邮箱 on (a•••z@•••.com, the eye slashed).
             ("account-signed-in", AnyView(Self.signedInAccount(license, shown: shownStore, hidden: hiddenStore))),
             // The desktop card's two services with emails shown and hidden, and its list hidden.
-            ("accounts-desktop-card", AnyView(Self.accountsDesktopCards(shown: shownStore, hidden: hiddenStore))),
             // 修改账号备注 over a note that is an email, 隐藏邮箱 on: an empty field, the masked
             // note as its prompt, 清除备注 there.
             ("account-rename-hidden", AnyView(Self.renameSheet(note: Self.workEmail, privacy: .current(hiddenStore)).defaultAppStorage(hiddenStore).environment(\.quotaClock, accountsNow))),
@@ -277,7 +269,9 @@ final class PageSnapshotTests: XCTestCase {
             ("batch-edit", AnyView(ConfigBatchEditSheet(section: "Rule", count: 3, policies: ["DIRECT", "Proxy"]) { _ in nil })),
             // No license read from this Mac (AGENTS.md: tests never read the machine's real state).
             ("diagnostics", AnyView(SendDiagnosticsSheet(accountEmail: .some(nil)))),
-            ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: 980, height: 430))),
+            // At the panel inspector column's width, as people see it (it was drawn 980 pt wide,
+            // a layout the app never shows; user, 12-15).
+            ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: DS.inspectorWidth, height: 720))),
             ("guard-options-full", AnyView(EgressGuardView().frame(width: 820).padding(20))),
             ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
                 Text("UDP 与 HTTP/3").font(DS.body)
@@ -535,39 +529,6 @@ final class PageSnapshotTests: XCTestCase {
             XCTFail("English table not found at \(english.path)")
         }
         XCTAssertEqual(ClaudeDefaultAccount(legacy: "Default Account"), ClaudeDefaultAccount(saved: true, note: ""))
-    }
-
-    /// The accounts desktop card (medium, both services) with emails shown, then hidden, the
-    /// summaries masked as the card masks its own (`AccountsDesktopCard.codexSummary`); below,
-    /// the ChatGPT account list with emails hidden.
-    @MainActor static func accountsDesktopCards(shown: UserDefaults, hidden: UserDefaults) -> some View {
-        let reset = Date().addingTimeInterval(2 * 3600 + 6 * 60)
-        let weekReset = Date().addingTimeInterval(6 * 86400 + 22 * 3600 + 10 * 60)
-        func summaries(_ privacy: PrivacyDisplay) -> [AccountSummary] {
-            let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
-                                               SavedAccountQuota(title: "周额度", remaining: b, resetsAt: weekReset, windowMinutes: 10_080)] }
-            return [
-                AccountSummary(tool: .chatGPT, name: "ChatGPT", account: privacy.account("aurora@example.com"), detail: "Plus", quotas: q(72, 18),
-                               status: nil, busy: false,
-                               choices: [.init(id: "a", label: privacy.account("aurora@example.com"), enabled: false, plan: "plus", quotas: q(72, 18), current: true),
-                                         .init(id: "b", label: privacy.account("alex@example.com"), enabled: true, plan: "plus", quotas: q(100, 85))],
-                               choose: { _ in }),
-                AccountSummary(tool: .claude, name: "Claude", account: privacy.account(workEmail), detail: "Max 5x", quotas: q(40, 90),
-                               status: nil, busy: false,
-                               choices: [.init(id: "default", label: privacy.account("me@example.com"), enabled: true),
-                                         .init(id: "w", label: privacy.account(workEmail), enabled: false, current: true)],
-                               choose: { _ in }),
-            ]
-        }
-        func card(_ store: UserDefaults) -> some View {
-            AccountsDesktopCard(size: .medium, preview: summaries(.current(store)))
-                .modifier(DesktopCardSurface(kind: .accounts, size: .medium)).defaultAppStorage(store)
-        }
-        return VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top, spacing: 20) { card(shown); card(hidden) }
-            AccountList(summary: summaries(.current(hidden))[0]) {}.frame(width: 340).glass().defaultAppStorage(hidden)
-        }
-        .padding(24)
     }
 
     /// 修改账号备注 as both account pages draw it (`ClaudeAccountsView.nameSheet`,

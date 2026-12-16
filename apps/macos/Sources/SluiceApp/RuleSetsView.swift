@@ -235,7 +235,12 @@ struct RuleSetsView: View {
         var line = searching && shown != all.count
             ? String(format: L("显示 %@ / %@ 个规则集"), DisplayFormat.count(shown), DisplayFormat.count(all.count))
             : Localization.count("%lld 个规则集", mine.count)
-        if !searching || shown == all.count, others > 0 { line += " · " + String(format: L("其他配置 %@ 个"), DisplayFormat.count(others)) }
+        if !searching, mine.isEmpty, others > 0 {
+            // All of them are other profiles' (“0 个规则集 · 其他配置 4 个” read as a contradiction).
+            line = String(format: L("%@ 个规则集，均来自其他配置"), DisplayFormat.count(others))
+        } else if !searching || shown == all.count, others > 0 {
+            line += " · " + String(format: L("其他配置 %@ 个"), DisplayFormat.count(others))
+        }
         // Counted by the rows' own words (`FetchHealth`): a set never downloaded is not “更新未完成”.
         if let failed = FetchHealth.counts(all.map(\.health)) { line += " · " + failed }
         return line
@@ -261,8 +266,9 @@ struct RuleSetsView: View {
         .init(id: "entries", ideal: 76, hide: 4),
         .init(id: "hits", ideal: 64),
         .init(id: "updated", ideal: 112),
-        .init(id: "uses", ideal: 200, hide: 3),
-        .init(id: "profiles", ideal: 110, hide: 1),
+        .init(id: "uses", ideal: 160, hide: 3),
+        // Profile names whole (cut at 1792 beside a wide column of “—”, VM 12-15).
+        .init(id: "profiles", ideal: 180, hide: 1),
     ])
     private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
 
@@ -294,6 +300,15 @@ struct RuleSetsView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
 
+    private func nameMinimum(_ rows: [RuleSetRowModel]) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let widest = rows.map { row in
+            (RuleSetLabel.file(row.source) as NSString).size(withAttributes: [.font: font]).width + (row.otherProfiles ? 150 : 90)
+        }.max() ?? 180
+        let room = tableWidth - Self.columns.columns.filter { $0.id != "name" && !fitted.contains($0.id) }.reduce(0) { $0 + $1.ideal } - 60
+        return max(180, min(widest.rounded(.up), room))
+    }
+
     private func table(_ rows: [RuleSetRowModel]) -> some View {
         Table(rows, selection: $selection, columnCustomization: columnCustomization) {
             TableColumn("规则集") { row in
@@ -302,11 +317,18 @@ struct RuleSetsView: View {
                     Text(RuleSetLabel.file(row.source)).cellForeground(row.otherProfiles ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
                     // A set only other profiles use says whose it is in the column that never
                     // hides (VM round 13: it read “—” with no label once 配置 gave way).
-                    if row.otherProfiles { RuleTypeTag(type: L("其他配置")) }
+                    // Words, not a rule type: the small grey label without the code face and capitals
+                    // (“OTHER PROFILES” in English, VM 12-15).
+                    if row.otherProfiles {
+                        Text(L("其他配置")).font(DS.footnote).cellForeground(DS.ink2, soft: true).lineLimit(1).fixedSize()
+                    }
                 }
                 .appHelp(row.otherProfiles ? [row.source, String(format: L("用于配置：%@"), row.profiles)].joined(separator: "\n") : row.source)
             }
-            .width(min: 180, ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth))
+            // Its minimum follows the longest name (with its tags) while the other columns keep
+            // theirs: a table reads the ideal width only when built, and kept long names cut at
+            // full width (VM 12-15).
+            .width(min: nameMinimum(rows), ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth))
             .customizationID("name").disabledCustomizationBehavior(.visibility)
             TableColumn("来源") { row in
                 Text(row.origin).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.middle)
@@ -328,12 +350,14 @@ struct RuleSetsView: View {
                         Circle().fill(row.health.verdict.color).frame(width: 7, height: 7)
                         Text(word).cellForeground(DS.ink).lineLimit(1)
                     }
+                    .padding(.leading, 12)
                     .appHelp(row.health.reason ?? "")
                 } else {
-                    Text(row.updated ?? DisplayFormat.none).cellForeground(DS.ink2, soft: true).lineLimit(1)
+                    Text(row.updated ?? DisplayFormat.none).cellForeground(DS.ink2, soft: true).lineLimit(1).padding(.leading, 12)
                 }
             }
-            .width(min: 96, ideal: Self.ideal("updated"), max: 160).customizationID("updated")
+            // A gap after the right-aligned 命中 figures (they touched the update word, VM 12-15).
+            .width(min: 108, ideal: Self.ideal("updated") + 12, max: 172).customizationID("updated")
             TableColumn("规则与策略") { row in
                 Text(row.uses ?? DisplayFormat.none).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
             }
@@ -341,7 +365,7 @@ struct RuleSetsView: View {
             TableColumn("配置") { row in
                 Text(row.profiles).cellForeground(DS.ink2, soft: true).lineLimit(1)
             }
-            .width(min: 72, ideal: Self.ideal("profiles"), max: 220).customizationID("profiles")
+            .width(min: 72, ideal: Self.ideal("profiles"), max: 320).customizationID("profiles")
         }
         .contextMenu(forSelectionType: RuleSetRowModel.ID.self) { ids in
             if !ids.isEmpty {

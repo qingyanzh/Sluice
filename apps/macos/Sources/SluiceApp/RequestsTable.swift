@@ -65,6 +65,8 @@ struct DashboardRequestsView: View {
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0
+    /// The width last measured, also while the view is hidden; applied only while it shows.
+    @State private var measuredWidth: CGFloat = 0
     /// While the table is rebuilt for a new set of columns: the outgoing table writes back the
     /// widths it had stretched to, which must not reach the new one.
     @State private var settling = false
@@ -123,7 +125,22 @@ struct DashboardRequestsView: View {
                             if tableWidth > 0 { requestsTable(rows, titles: titles) } else { Color.clear }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onTableWidthChange { width in tableWidth = width; refit() }
+                        // Fitted only while shown: hidden, the view lost its inspector, measured the
+                        // wider room, rebuilt with more columns, and came back scrolled sideways for
+                        // seconds while it refitted (VM 12-15).
+                        .onTableWidthChange { width in
+                            measuredWidth = width
+                            if pageActive || tableWidth == 0 { tableWidth = width; refit() }
+                        }
+                        .onChange(of: pageActive) { _, active in
+                            // Back on screen: refit at once only if the table would not fit (the
+                            // window narrowed while it was hidden). A wider room is the moment
+                            // before the inspector returns; refitting there rebuilt the 2,000-row
+                            // table twice and kept the inspector out for up to 3 s (VM 12-16).
+                            // The inspector's return changes the width, which refits as usual.
+                            guard active, measuredWidth > 0, measuredWidth < tableWidth else { return }
+                            tableWidth = measuredWidth; refit()
+                        }
                         // Once the width has settled: widths the table recorded at another width are rebuilt.
                         .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
                         .onChange(of: savedColumns) { refit() }
@@ -145,7 +162,9 @@ struct DashboardRequestsView: View {
         .onChange(of: RequestInspectorKey(active: pageActive, row: source.first { $0.id == selection }), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
             let owner = "panel.\(kind.rawValue)"
-            guard key.active else { inspector.detach(owner); return }
+            // Hidden, the view keeps its inspector (one per view, `PanelView.inspectors`): the
+            // window shows it again the moment the view returns.
+            guard key.active else { return }
             if inspector.owner != owner {
                 inspector.attach(owner, shown: showDetails, help: L("在右侧显示选中请求的决定链与详情")) { showDetails = $0 }
                 inspection.active = active
@@ -213,8 +232,10 @@ struct DashboardRequestsView: View {
         } else {
             PageItem("\(prefix).more.panes") { moreMenu(source: source, panes: true).menuIndicator(.hidden) }
         }
-        PageSearch(id: prefix, prompt: "应用、目标或策略", text: $filters.query,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
+        // The short field says only 搜索: “App, destination or policy” was cut to “App, destinat”
+        // at the minimum width (VM 12-15); what it searches is in its help.
+        let fullSearch = Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
+        PageSearch(id: prefix, prompt: fullSearch ? "应用、目标或策略" : "搜索", text: $filters.query, full: fullSearch)
     }
 
     /// HTTPS decryption, clearing and reloading: occasional, so in one menu.

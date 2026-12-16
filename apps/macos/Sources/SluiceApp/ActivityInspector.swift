@@ -286,8 +286,9 @@ struct PublicExitSection: View {
                 if !place.isEmpty { LabeledContent(L("位置"), value: place) }
                 if let isp = info.isp, !isp.isEmpty { LabeledContent(L("运营商"), value: isp) }
             }
-            LabeledContent(L("检测于")) {
-                Text(verbatim: loading ? L("正在检测") : told.checked ?? DisplayFormat.none).monospacedDigit()
+            // “检测于 正在检测” read badly: the row names the state while a check runs (VM 12-15).
+            LabeledContent(L(loading ? "检测" : "检测于")) {
+                Text(verbatim: loading ? L("正在检测…") : told.checked ?? DisplayFormat.none).monospacedDigit()
             }
         } header: {
             HStack {
@@ -533,7 +534,9 @@ struct ExitInspector: View {
                     Text(verbatim: privacy.server(manual.endpoint)).font(DS.code).lineLimit(1).truncationMode(.head).textSelection(.enabled)
                 }
                 LabeledContent(L("协议"), value: NodeProtocolName.display(manual.kind))
-                LabeledContent(L("来源"), value: manual.inLibrary ? L("节点库") : L("手动添加"))
+                // The nodes page's words for the same fact (手动添加 = in the library, 仅此配置 =
+                // only in this profile's text); it said 手动添加 for a profile's own node (VM 12-15).
+                LabeledContent(L("来源"), value: manual.inLibrary ? L("手动添加") : L("仅此配置"))
             }
             if node == nil && manual == nil && test == nil && day.availability == nil {
                 Text(L("节点不在当前节点库中")).foregroundStyle(DS.ink3)
@@ -550,11 +553,10 @@ struct ExitInspector: View {
             LabeledContent(L("方式"), value: facts.kind)
             if facts.isSelectable && core.state == .running {
                 let lookup = core.latencyLookup
-                Picker(L("当前"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
-                    ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup, labels: core.groupLabels)).tag($0.name) }
-                }
-                // One look for every group: the system pop-up (long lists fell back to another style).
-                .pickerStyle(.menu)
+                ThemePicker(title: L("当前"), label: true,
+                            selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) }),
+                            choices: group.options.map { ThemeChoice(value: $0.name, title: PolicyGroupFacts.choice($0.name, lookup: lookup, labels: core.groupLabels)) },
+                            placeholder: PolicyGroupFacts.choice(group.selected, lookup: lookup, labels: core.groupLabels))
             } else {
                 LabeledContent(L("当前"), value: facts.current)
             }
@@ -667,7 +669,8 @@ struct NodeTestRow: View {
         LabeledContent(L("最近测试")) {
             if let error = test.error {
                 // The core's own words only on hover (8.1); the reason in a few words here.
-                Text(verbatim: CoreErrorSummary.text(error)).foregroundStyle(Verdict.problem.color).lineLimit(2).multilineTextAlignment(.trailing)
+                // The nodes page's reading of the same failure (`NodeTestFailure`, one owner).
+                Text(verbatim: NodeTestFailure.reason(error)).foregroundStyle(Verdict.problem.color).lineLimit(2).multilineTextAlignment(.trailing)
                     .appHelp(readableNodeReferences(in: error))
             } else {
                 let connect = test.connectMs.map { String(format: L("建连 %@"), DisplayFormat.latency(milliseconds: Int(clamping: $0))) }
@@ -732,11 +735,9 @@ struct AppInspector: View {
                 }
             }
             if id != ExitFlowModel.unknownApp {
-                Picker(L("在分流图中"), selection: display) {
-                    Text(L("自动")).tag(0)
-                    Text(L("始终显示")).tag(1)
-                    Text(L("不再显示")).tag(2)
-                }
+                let choices = [L("自动"), L("始终显示"), L("不再显示")]
+                ThemePicker(title: L("在分流图中"), label: true, selection: display,
+                            choices: choices.indices.map { ThemeChoice(value: $0, title: choices[$0]) }, placeholder: choices[0])
             }
         }
     }

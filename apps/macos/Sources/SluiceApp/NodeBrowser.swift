@@ -377,9 +377,20 @@ struct NodesView: View {
                 .guideAnchor(.addNodes)
         }
         // Three actions at most; refreshing and the smart profile's regions go into 更多.
-        PageItem("nodes.more") {
-            moreMenu(all, toolbar: true)
-                .actionHelp("更多", detail: smart ? "刷新列表；经每个节点查询出口地址，按实际地区归入智能配置的地区组" : "重新下载订阅并读取全部节点")
+        // A smart profile's regions make it a menu; otherwise the one item is a button (a menu
+        // holding only 刷新列表, VM 12-15). Two identifiers: an item that changes kind in place
+        // is not laid out again by the toolbar.
+        if smart {
+            PageItem("nodes.more") {
+                moreMenu(all, toolbar: true)
+                    .actionHelp("更多", detail: "刷新列表；经每个节点查询出口地址，按实际地区归入智能配置的地区组")
+            }
+        } else {
+            PageItem("nodes.refresh") {
+                Button { refreshFromSources() } label: { Label(refreshing ? "正在刷新…" : "刷新列表", systemImage: "arrow.clockwise") }
+                    .disabled(refreshing)
+                    .actionHelp("刷新列表", detail: "重新下载订阅并读取全部节点")
+            }
         }
         // The system's search field as the page's last item, as on the other table pages: over
         // the content, not at the window's far end over the inspector (`.searchable` goes there).
@@ -444,7 +455,6 @@ struct NodesView: View {
             PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
         }
-        .preference(key: PageHasToolbarSearch.self, value: true)
         // A selected subscription's details in the window's inspector (`WindowInspector`, at the
         // split view's detail column so its switch sits above it): the plan, the nodes by verdict,
         // the dates and the source's commands.
@@ -460,7 +470,13 @@ struct NodesView: View {
                 inspector.show("nodes", NodesInspectorPane(model: inspection))
             }
             let subscription = selectedSubscription(sections)
-            let nodes = rows.filter { key.selection.contains($0.id) && $0.heading == nil }.map(\.record)
+            var nodes = rows.filter { key.selection.contains($0.id) && $0.heading == nil }.map(\.record)
+            // A group that is not a subscription (手动添加, 仅此配置) stands for its nodes: their
+            // summary, not “未选择节点” (VM 12-15).
+            if subscription == nil, nodes.isEmpty,
+               let group = rows.first(where: { key.selection.contains($0.id) && $0.heading != nil })?.heading {
+                nodes = group.rows.map(\.record)
+            }
             inspection.subscription = subscription?.subscription
             inspection.subscriptionCommands = subscription.map(sourceCommands)
             inspection.node = nodes.count == 1 ? nodes.first : nil

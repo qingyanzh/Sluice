@@ -39,6 +39,9 @@ extension AppCommand {
 
     // 显示
     static let commandPalette = AppCommand(id: "view.palette", title: "命令面板…", icon: "command", shortcut: KeyboardShortcut("k"))
+    /// Ours, not SwiftUI's `InspectorCommands`: that one joined the system's English verb to the
+    /// toolbar item's name (“Hide检查器”, VM 12-15). The title follows the state where offered.
+    static let inspector = AppCommand(id: "view.inspector", title: "显示检查器", icon: "sidebar.right", shortcut: KeyboardShortcut("i", modifiers: [.control, .command]))
     static func page(_ pane: Pane) -> AppCommand {
         let number = Pane.numbered.firstIndex(of: pane).map { KeyboardShortcut(KeyEquivalent(Character("\($0 + 1)"))) }
         return AppCommand(id: "view.page." + pane.rawValue, title: pane.title, icon: pane.icon, shortcut: number)
@@ -138,18 +141,12 @@ extension AppCommand {
     static let runScript = AppCommand(id: "proxy.runScript", title: "运行脚本", icon: "play.circle")
     static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "立即检测出口", icon: "lock.shield")
     static let events = AppCommand(id: "window.events", title: "查看事件", icon: "bell")
-    static let guardCard = AppCommand(id: "window.guardCard", title: "出口守护卡片", icon: "lock.shield")
-    static let accountsCard = AppCommand(id: "window.accountsCard", title: "账号卡片", icon: "person.crop.rectangle.stack")
 
     // 菜单栏状态菜单：只在那里有的两项（主窗口在“窗口”菜单里由系统列出；⌘M 是系统的“最小化”，
     // ⌘C 是“拷贝”，所以都不带快捷键）
     static let showMainWindow = AppCommand(id: "window.main", title: "显示主窗口", icon: "macwindow")
     static let copyTerminalProxy = AppCommand(id: "proxy.copyTerminal", title: "拷贝终端代理命令", icon: "terminal")
 
-    // 桌面卡片
-    static let openGuardPage = AppCommand(id: "card.guard", title: "打开出口守护", icon: "lock.shield")
-    static let openAccounts = AppCommand(id: "card.accounts", title: "打开账号管理", icon: "person.crop.circle")
-    static let hideCard = AppCommand(id: "card.hide", title: "隐藏此卡片", icon: "eye.slash")
 
     // 窗口与帮助
     static let openPanel = AppCommand(id: "window.panel", title: "打开面板", icon: "rectangle.split.3x1", shortcut: KeyboardShortcut("r", modifiers: [.command, .option]))
@@ -168,8 +165,8 @@ extension AppCommand {
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         checkService, stopCheckingService, copyAllowedExits, removeGuard,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress,
-        openPanel, gettingStarted, userGuide, reportProblem, openGuardPage, openAccounts, hideCard, runScript, checkGuard, events, guardCard, accountsCard,
-        showMainWindow, copyTerminalProxy,
+        openPanel, gettingStarted, userGuide, reportProblem, runScript, checkGuard, events,
+        showMainWindow, copyTerminalProxy, inspector,
     ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
 }
 
@@ -212,7 +209,12 @@ enum Confirmation {
         alert.alertStyle = .warning
         alert.messageText = question.title
         alert.informativeText = question.message
-        alert.addButton(withTitle: question.button).hasDestructiveAction = true
+        // The destructive action is never the default (HIG, Alerts): red words and no Return, so a
+        // stray Return deletes nothing; 取消 takes Esc. As the default it was drawn solid blue
+        // (VM 12-15).
+        let action = alert.addButton(withTitle: question.button)
+        action.hasDestructiveAction = true
+        action.keyEquivalent = ""
         alert.addButton(withTitle: L("取消")).keyEquivalent = "\u{1b}"
         if let window = NSApp.keyWindow, window.attachedSheet == nil {
             alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { perform() } }
@@ -544,10 +546,6 @@ extension Core {
         set.set(.events) { [self] in
             requestedEvents = true
             if let show = AppWindows.showPane { show(nil) }
-        }
-        set.set(.guardCard, checked: DesktopCards.isEnabled(.guardStatus)) { DesktopCards.setEnabled(.guardStatus, !DesktopCards.isEnabled(.guardStatus)) }
-        if OptionalFeature.accounts.isOn() {
-            set.set(.accountsCard, checked: DesktopCards.isEnabled(.accounts)) { DesktopCards.setEnabled(.accounts, !DesktopCards.isEnabled(.accounts)) }
         }
         set.set(.find) {
             guard let window = NSApp.keyWindow, let field = SearchFieldFinder.first(in: window) else { return }

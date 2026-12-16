@@ -115,8 +115,10 @@ struct StructuredConfigEditors: View {
     }
 
     private var ruleTable: some View {
-        editorTable(headers: ["类型", "值", "策略", "选项"], weights: [0.30, 0.32, 0.20, 0.18],
-                    rows: document.rules.map { ($0.id, [$0.value.type, $0.value.value, $0.value.policy, $0.value.options]) })
+        // The policy as the page names it (直连, not DIRECT) and with the room the mostly empty
+        // options column had (VM 12-15: names wrapped beside an empty column).
+        editorTable(headers: ["类型", "值", "策略", "选项"], weights: [0.24, 0.34, 0.30, 0.12],
+                    rows: document.rules.map { ($0.id, [$0.value.type, $0.value.value, Outbound.title($0.value.policy), $0.value.options]) })
             .overlay { if document.rules.isEmpty { empty("暂无规则", detail: "添加规则后，流量将按从上到下的顺序匹配") } }
     }
 
@@ -178,7 +180,8 @@ struct StructuredConfigEditors: View {
                                             .frame(width: (width * shares[column]).rounded(), alignment: .leading)
                                             .appHelp(row.cells[column])
                                     } else {
-                                        Text(row.cells[column]).font(DS.body)
+                                        // A rule's value is a machine value in the code face, as on the rules page.
+                                        Text(row.cells[column]).font(section == "Rule" && column == 1 ? DS.code : DS.body)
                                             .lineLimit(3).truncationMode(.tail)
                                             .fixedSize(horizontal: false, vertical: true)
                                             .frame(width: (width * shares[column]).rounded(), alignment: .leading)

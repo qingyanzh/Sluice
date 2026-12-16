@@ -50,8 +50,9 @@ struct GuideWindow: View {
         let required = steps.filter { !$0.optional }
         let current = selected ?? steps.first { !$0.done }?.id ?? steps.last?.id
         VStack(alignment: .leading, spacing: 0) {
+            // The window's title bar names it; the progress is the first line (the title was said
+            // twice, VM 12-15).
             VStack(alignment: .leading, spacing: 8) {
-                Text("新手引导").font(DS.toolbarTitle)
                 HStack(spacing: 12) {
                     HStack(spacing: 4) {
                         ForEach(required) { step in
@@ -71,7 +72,7 @@ struct GuideWindow: View {
                         card(step, number: index + 1, open: step.id == current)
                     }
                 }
-                .padding(.horizontal, DS.sheetInset).padding(.bottom, DS.sheetInset)
+                .padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, DS.sheetInset)
                 .animation(DS.spring, value: current)
             }
         }
@@ -127,7 +128,8 @@ struct GuideWindow: View {
             }
         }
         .padding(12)
-        .glass(highlighted: open && !step.done)
+        // The pages' grouped surface (WideForm), flat: no border or shadow in content (6.3).
+        .background(Color(nsColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
     }
 
     @ViewBuilder private func actions(_ step: GuideStep) -> some View {

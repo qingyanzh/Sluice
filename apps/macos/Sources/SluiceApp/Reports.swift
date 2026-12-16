@@ -435,11 +435,13 @@ struct SendDiagnosticsSheet: View {
                         detail: "将附上最近的日志、崩溃报告、已脱敏的配置与网络快照，节点密码、密钥、订阅地址和服务器地址均会遮盖")
             VStack(alignment: .leading, spacing: 8) {
                 SheetLabel("问题描述")
-                TextEditor(text: $text)
+                // The system's multi-line field, bordered like the email field below (a bare
+                // TextEditor showed no edge at all, only its caret; VM 12-15).
+                // The example is the prompt, not a line under the field (the prompt repeated the label).
+                TextField(L("问题描述"), text: $text, prompt: Text(L("例如：开始时间、执行的操作、受影响的网站或应用")), axis: .vertical)
+                    .lineLimit(6...12).textFieldStyle(.sheet)
                     .focused($descriptionFocused).accessibilityLabel(L("问题描述"))
-                    .font(DS.body).frame(minHeight: 110)
                     .disabled(sending)
-                Text("例如：开始时间、执行的操作、受影响的网站或应用").font(DS.body).foregroundStyle(DS.ink3)
             }
             VStack(alignment: .leading, spacing: 8) {
                 if useAccountEmail, let email = accountEmail {

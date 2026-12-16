@@ -35,8 +35,9 @@ struct ProxyServicePage: View {
                     listenRow(title: "SOCKS5 代理", scheme: "socks5", listen: core.summary.socksListen,
                               detail: "TCP 与 UDP，适合游戏、终端和不支持 HTTP 代理的程序", port: $socksPort)
                     SettingsRow(title: L("控制 API"), detail: L("Sluice 应用通过此接口切换策略、读取流量，仅监听本机")) {
+                        // One unbroken address (it wrapped into fragments at 1180, VM 12-15).
                         Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.codeStrong).foregroundStyle(DS.ink2)
-                            .textSelection(.enabled)
+                            .lineLimit(1).fixedSize().textSelection(.enabled)
                     }
                 }
                 SettingsGroup(title: L("局域网共享")) {

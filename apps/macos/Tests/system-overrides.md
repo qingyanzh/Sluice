@@ -8,3 +8,5 @@
 | `scrollEdgeEffectStyle(` | `ActivityView.swift` | 活动页是 `ScrollView` 上的卡片，不是 `Form`：测试虚拟机实测（2026-12-10，浅深色）工具栏下完全没有滚动边缘效果，卡片与“活动”标题、按钮直接重叠；同一窗口的 `Form` 页（出口守护）有一条带硬分隔线的模糊带。这里显式写系统同一种 `.hard`，与其他页一致，不自绘材质。退出条件：裸 `ScrollView` 在主窗口里默认得到同样的边缘效果 |
 | `scrollEdgeEffectStyle(` | `ActivityInspector.swift` | 活动页检查器列（窗口检查器里的 `Form`）滚到检查器自己那段工具栏下时，测试虚拟机实测（2026-12-10）只有很淡的渐隐、没有边缘带，内容在侧栏开关下直接可读；与主列同样显式写系统的 `.hard`。退出条件：检查器列默认得到与主列 `Form` 页相同的边缘效果 |
 | `scrollEdgeEffectStyle(` | `WideForm.swift` | 设置类页面（DNS、重写与解密、代理服务、模块、出口守护、扩展页、配置概况）改用全宽的 `WideForm`（12-12：系统分组表单把内容限在约 630 pt，宽窗口两侧大片空白，用户要求取消限宽）。它是 `ScrollView`，与活动页一样默认没有滚动边缘，显式写系统的 `.hard`。退出条件：系统分组表单可以铺满宽度，或裸 `ScrollView` 默认得到边缘效果 |
+| `scrollContentBackground(.hidden)` | `Components.swift` | 窗口检查器栏（`WindowInspectorColumn`）：系统检查器材质在浅色下是一条比页面更暗的灰带，里面的分组又比它更暗（12-15 用户：“右侧边栏背景能否和主窗口的一致”）。隐藏检查器里表单自带的底色，改铺页面同一种窗口背景。退出条件：系统检查器栏默认与内容区同底色 |
+| `ignoresSafeArea(` | `Components.swift` | 同上：检查器栏的窗口背景要铺到它那段工具栏下面，否则顶部露出一条系统材质。退出条件同上 |

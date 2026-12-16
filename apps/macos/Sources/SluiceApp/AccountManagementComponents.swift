@@ -221,7 +221,10 @@ struct SavedAccountCard: View {
     /// row, the labels written out (they are not under a column title).
     private var factsLine: some View {
         HStack(spacing: 4) {
-            if usageNote == nil {
+            if usageNote == nil && checkedAt == nil && refreshError == nil && resetCardCount == nil && resetCards == nil {
+                // Nothing read yet: one phrase, not “更新于 未获取 · 重置卡 —” (VM 12-15).
+                Text("尚未读取额度").foregroundStyle(DS.ink3)
+            } else if usageNote == nil {
                 Text("更新于").foregroundStyle(DS.ink3)
                 updatedText
                 Text("·").foregroundStyle(DS.ink3).padding(.horizontal, 2)
@@ -299,7 +302,7 @@ struct SavedAccountCard: View {
             Menu { commands } label: {
                 Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .roundMenu()
             .actionHelp("更多", detail: "刷新用量、修改备注或移除账号")
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

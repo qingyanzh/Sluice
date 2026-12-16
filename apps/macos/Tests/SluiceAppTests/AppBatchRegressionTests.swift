@@ -177,16 +177,6 @@ final class AppBatchRegressionTests: XCTestCase {
         XCTAssertEqual(control.button.accessibilityLabel(), "Complete · Retest")
     }
 
-    func testCardsAvoidEachOtherInBothEnablingOrders() {
-        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        for sizes in [[CGSize(width: 300, height: 200), CGSize(width: 300, height: 350)], [CGSize(width: 300, height: 350), CGSize(width: 300, height: 200)]] {
-            let first = DesktopCards.initialFrame(size: sizes[0], occupied: [], in: screen)
-            let second = DesktopCards.initialFrame(size: sizes[1], occupied: [first], in: screen)
-            XCTAssertFalse(first.intersects(second))
-            XCTAssertTrue(screen.contains(second))
-        }
-    }
-
     func testCancelledUpdateTerminationCanBeRetried() {
         let driver = SluiceUpdateDriver(events: AppEvents())
         var retries = 0

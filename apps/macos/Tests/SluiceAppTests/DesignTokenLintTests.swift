@@ -574,7 +574,7 @@ final class DesignTokenLintTests: XCTestCase {
             // Words that open something.
             "link": ["Components.swift": 1, "NodeBrowser.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
-            "on": ["ActivityExitFlow.swift": 1, "Components.swift": 4, "DesktopCards.swift": 1, "EgressGuardView.swift": 3,
+            "on": ["ActivityExitFlow.swift": 1, "Components.swift": 4, "EgressGuardView.swift": 3,
                    "NodePicker.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],

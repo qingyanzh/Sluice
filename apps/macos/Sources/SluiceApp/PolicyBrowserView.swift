@@ -252,12 +252,8 @@ struct PolicyView: View {
         let steps = mode == .global ? Array(path.dropFirst()) : path
         let running = core.state == .running
         return HStack(spacing: DS.inline) {
-            Picker("出站模式", selection: Binding(get: { mode }, set: { core.setMode($0.rawValue) })) {
-                ForEach(OutboundMode.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
-            }
-            .pickerStyle(.menu).tint(nil).labelsHidden().fixedSize()
-            // Neutral like every control (6.1 2): the window's accent would tint the pop-up.
-            .tint(Color(nsColor: .labelColor))
+            ThemePicker(title: L("出站模式"), selection: Binding(get: { mode }, set: { core.setMode($0.rawValue) }),
+                        choices: OutboundMode.allCases.map { ThemeChoice(value: $0, title: L($0.title)) })
             .disabled(!running || !core.canChangeRouting)
             .actionHelp("出站模式", detail: !running ? "启动内核后可切换出站模式"
                         : mode == .direct ? "直接连接模式不经过策略组"
@@ -398,7 +394,9 @@ struct PolicyView: View {
         return ScrollViewReader { proxy in
             Table(of: PolicyRow.self, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
                 TableColumn("名称", value: \.name, comparator: .localizedStandard) { (row: PolicyRow) in
-                    if let facts = row.facts { PolicyGroupCell(facts: facts) }
+                    // One form for the whole table, decided by its width: per row, some said
+                    // “2 个失败” and others a bare dot (VM 12-15).
+                    if let facts = row.facts { PolicyGroupCell(facts: facts, compact: tableWidth > 0 && tableWidth < 720) }
                     else { PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""]) }
                 }
                 .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
@@ -407,7 +405,10 @@ struct PolicyView: View {
                 }
                 // Its minimum follows its widest node name (capped): when the table narrows (the
                 // inspector opened), the system shrinks every column, and node names were cut.
-                .width(min: min(currentWidth, 220), ideal: currentWidth, max: 320).customizationID("current")
+                // At the narrowest window with the inspector open the three columns could not all
+                // keep their minimums and ran under the inspector (VM 12-15): 当前 gives way to
+                // 140 pt (node names cut in the middle, whole on hover) before anything is hidden.
+                .width(min: min(currentWidth, 140), ideal: currentWidth, max: 320).customizationID("current")
                 TableColumn("延迟", value: \.latencyKey) { (row: PolicyRow) in
                     if row.facts?.spreads == true {
                         Text(verbatim: DisplayFormat.none).cellForeground(DS.ink3)
@@ -616,12 +617,10 @@ struct PolicyView: View {
                 .disabled(!core.canChangeProfile)
                 .actionHelp(AppCommand.newGroup.shortTitle, detail: "创建策略组并选择节点与出站方式")
         }
-        PageItem("policy.more") {
-            Menu {
-                Button { openWindow(id: "policy-flow") } label: { CommandLabel(.policyFlow) }
-            } label: { Label("更多", systemImage: "ellipsis") }
-            .toolbarMenu(indicator: false)
-            .actionHelp("更多", detail: "规则、策略组和节点之间的引用关系")
+        // One item is a button, not a menu holding it (VM 12-15).
+        PageItem("policy.flow") {
+            Button { openWindow(id: "policy-flow") } label: { CommandLabel(.policyFlow) }
+                .actionHelp(AppCommand.policyFlow.shortTitle, detail: "规则、策略组和节点之间的引用关系")
         }
         PageSearch(id: "policy", prompt: "节点或策略组", text: $filter,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
@@ -908,28 +907,39 @@ private struct PolicyReferencesSheet: View {
                 SheetField(label: "匹配值", prompt: usage.ruleType == "PROCESS-NAME" ? "例如 Safari" : "例如 example.com", text: $usage.value)
                 Text("规则插入在最终规则之前，仅处理匹配的请求").font(DS.body).foregroundStyle(DS.ink2)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(request.organization.chain(from: request.name).map(subscriptionNodeLabel).joined(separator: " → ")).font(DS.body).textSelection(.enabled)
-                        let rules = request.organization.ruleReferences(to: request.name)
-                        let parents = request.organization.parentReferences(to: request.name)
-                        if rules.isEmpty && parents.isEmpty { Text("此组尚未被规则或其他组引用，不承载流量").font(DS.body).foregroundStyle(DS.ink2) }
-                        ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in Text("规则：\(rule.type) \(rule.value)").font(DS.body) }
-                        ForEach(parents, id: \.self) { Text("被策略组引用：\(subscriptionNodeLabel($0))").font(DS.body) }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }.scrollBarRoom().frame(minHeight: 180, maxHeight: .infinity)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(request.organization.chain(from: request.name).map(subscriptionNodeLabel).joined(separator: " → ")).font(DS.body).textSelection(.enabled)
+                    let rules = request.organization.ruleReferences(to: request.name)
+                    let parents = request.organization.parentReferences(to: request.name)
+                    if rules.isEmpty && parents.isEmpty { Text("此组尚未被规则或其他组引用，不承载流量").font(DS.body).foregroundStyle(DS.ink2) }
+                    ForEach(Array(rules.enumerated()), id: \.offset) { _, rule in Text("规则：\(rule.type) \(rule.value)").font(DS.body) }
+                    ForEach(parents, id: \.self) { Text("被策略组引用：\(subscriptionNodeLabel($0))").font(DS.body) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            SheetFooter(error: error, primary: request.linkRule ? "保存规则" : "完成", enabled: !busy,
-                        cancel: { dismiss() }) {
-                if !request.linkRule { dismiss(); return }
-                busy = true
-                Task {
-                    error = await core.linkPolicyRule(request.name, usage: usage, path: request.path, expected: request.text)
-                    busy = false
-                    if error == nil { dismiss() }
+            if request.linkRule {
+                // Waits for a value, as every sheet's main button does (VM 12-15).
+                SheetFooter(error: error, primary: "保存规则",
+                            enabled: !busy && !usage.value.trimmingCharacters(in: .whitespaces).isEmpty, cancel: { dismiss() }) {
+                    busy = true
+                    Task {
+                        error = await core.linkPolicyRule(request.name, usage: usage, path: request.path, expected: request.text)
+                        busy = false
+                        if error == nil { dismiss() }
+                    }
                 }
+            } else {
+                // Read-only: one button that closes it, by Return or Esc (it had 取消 and 完成).
+                HStack {
+                    Spacer()
+                    Button("完成") { dismiss() }.glassButton(prominent: true)
+                        .keyboardShortcut(.defaultAction)
+                }
+                // Esc too: an invisible button (a hidden one takes no shortcut).
+                .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true) }
             }
-        }.resizableSheet(width: 560, minHeight: 360, idealHeight: 480).disabled(busy).interactiveDismissDisabled(busy)
+        }
+        // As tall as what it says (VM 12-15: two lines in a 480 pt sheet).
+        .fittedSheet(width: 560).disabled(busy).interactiveDismissDisabled(busy)
     }
 }
 
@@ -942,6 +952,9 @@ private struct PolicyReferencesSheet: View {
 struct PolicyGroupCell: View {
     /// The group's facts (`PolicyGroupFacts`): the row only lays them out.
     let facts: PolicyGroupFacts
+    /// A narrow table: every row gives its exceptions as coloured dots (their words in the help
+    /// and the inspector), so the names keep the room.
+    var compact = false
     @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
@@ -955,15 +968,24 @@ struct PolicyGroupCell: View {
         let name = Text(verbatim: facts.title).font(DS.groupTitle).cellForeground(DS.ink).lineLimit(1)
         HStack(spacing: DS.inline) {
             ObjectSymbol(symbol: PolicyGroupKind.icon(facts.type))
-            // The description gives way whole, then the name from the middle; the exceptions
-            // (timeouts, a failed subscription) stay to the last: they are what the row is for
-            // when narrow (12-11: the red problem went first, before a long name was cut).
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DS.inline) { name.fixedSize(); full.font(DS.body).monospacedDigit().lineLimit(1).fixedSize() }
-                HStack(spacing: DS.inline) { name.fixedSize(); exceptionsOnly.font(DS.body).lineLimit(1).fixedSize() }
+            // The description gives way whole; then the exceptions become dots and the name is cut
+            // from the middle (the last form ViewThatFits falls back to). The exceptions stay in
+            // colour: they are what the row is for when narrow (12-11).
+            if compact {
                 HStack(spacing: DS.inline) {
                     name.truncationMode(.middle)
-                    if !parts.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize().layoutPriority(1) }
+                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                        Circle().fill(part.verdict.color).frame(width: 6, height: 6).accessibilityLabel(Text(verbatim: part.text))
+                    }
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.inline) { name.fixedSize(); full.font(DS.body).monospacedDigit().lineLimit(1).fixedSize() }
+                    // The description gives way; the exceptions stay in words, the name cut first.
+                    HStack(spacing: DS.inline) {
+                        name.truncationMode(.middle)
+                        if !parts.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize() }
+                    }
                 }
             }
         }
@@ -1096,11 +1118,10 @@ private struct PolicyGroupInspector: View {
             Section("当前") {
                 if facts.isSelectable, core.state == .running, !group.options.isEmpty {
                     let lookup = core.latencyLookup
-                    Picker(L("选用"), selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) })) {
-                        ForEach(group.options, id: \.name) { Text(verbatim: PolicyGroupFacts.choice($0.name, lookup: lookup, labels: core.groupLabels)).tag($0.name) }
-                    }
-                    // A value, in the text colour, as the route's pop-up button (6.1): not the accent.
-                    .tint(nil)
+                    ThemePicker(title: L("选用"), label: true,
+                                selection: Binding(get: { group.selected }, set: { core.select(group: group.group, option: $0) }),
+                                choices: group.options.map { ThemeChoice(value: $0.name, title: PolicyGroupFacts.choice($0.name, lookup: lookup, labels: core.groupLabels)) },
+                                placeholder: PolicyGroupFacts.choice(group.selected, lookup: lookup, labels: core.groupLabels))
                     .disabled(!core.canChangeRouting || core.reloading || core.restarting)
                 } else {
                     LabeledContent("选用", value: facts.current)

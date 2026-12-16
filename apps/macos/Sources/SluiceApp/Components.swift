@@ -399,10 +399,24 @@ struct GlassSegmented<T: Hashable>: View {
             }
         }
         .pickerStyle(.segmented).labelsHidden()
-        // The chosen segment lifted on the grey track, as Finder's: in content the system
-        // fills it with the accent (the window's tint, or the system's; `.tint(nil)` keeps
-        // it), which the design rules out (docs/design-system.md 6.4). Checked on macOS 27.
-        .tint(Color(nsColor: .controlColor))
+        .neutralSegments()
+    }
+}
+
+extension View {
+    /// Every segmented control in content (design-system.md 6.1, class 选择): the chosen segment
+    /// lifted on the grey track, as Finder's. In content the system fills it with the accent (the
+    /// window's tint or the system blue); `.controlColor` kept it grey in light only and turned
+    /// system blue in dark (VM 12-15: the panel's 应用/主机, settings' 中/大). One neutral lift
+    /// per appearance instead.
+    func neutralSegments() -> some View { tint(Color(nsColor: Self.segmentLift)) }
+}
+
+private extension View {
+    static var segmentLift: NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 0.40, alpha: 1) : .white
+        }
     }
 }
 
@@ -873,7 +887,6 @@ struct MainWindowToolbar: ViewModifier {
     /// app (seen in the test VM, 2026-12-06).
     nonisolated static let id = "main"
     let pageOwnsToolbar: Bool
-    let commandSearch: Bool
     /// The activity page keeps the takeover switches in its toolbar as well; every other page
     /// has them only in the sidebar.
     var takeover = false
@@ -892,7 +905,11 @@ struct MainWindowToolbar: ViewModifier {
                     }
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
-                if commandSearch {
+                // The command search (⌘K) only on the activity page, which has no search of its
+                // own. A magnifier in the toolbar reads as a search of the page: on 重写与解密,
+                // DNS, 代理服务 it opened the window-wide palette instead (user, 12-15). ⌘K and
+                // 显示 → 命令面板… stay on every page.
+                if takeover {
                     ToolbarItem(id: "commands", placement: .primaryAction) {
                         Button(action: openCommands) { Label("搜索", systemImage: "magnifyingglass") }
                             .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
@@ -1037,7 +1054,8 @@ struct PageSearch: CustomizableToolbarContent {
                 .visibilityPriority(.high)
             ToolbarSpacer(.fixed, placement: .primaryAction)
         } else {
-            ToolbarItem(id: "\(id).search.short", placement: .primaryAction) { SystemSearchField(prompt: prompt, text: text).frame(width: 120) }
+            // Short: the word alone; the page's longer prompt was cut (“名称、协议或服”, VM 12-15).
+            ToolbarItem(id: "\(id).search.short", placement: .primaryAction) { SystemSearchField(prompt: "搜索", text: text).frame(width: 120) }
                 .visibilityPriority(.high)
             ToolbarSpacer(.fixed, placement: .primaryAction)
         }
@@ -1314,6 +1332,11 @@ struct WindowInspectorColumn: ViewModifier {
                 // The column's width is the column's, never its content's: content that sized it
                 // would resize the page beside it as the selection changes.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // The page's own background under the column, its groups drawn as the page's
+                // (user, 12-15: “右侧边栏背景能否和主窗口的一致”; the system's inspector material
+                // read as a duller grey strip, its groups darker than it).
+                .scrollContentBackground(.hidden)
+                .background { InspectorSurface().ignoresSafeArea() }
                 .inspectorColumnWidth(min: 260, ideal: DS.inspectorWidth, max: 420)
                 .toolbar {
                     // Only on a page that has an inspector. While it shows, the space before the
@@ -1341,13 +1364,6 @@ extension EnvironmentValues {
         get { self[WindowInspectorKey.self] }
         set { self[WindowInspectorKey.self] = newValue }
     }
-}
-
-/// A page that puts its own search field in the toolbar: the window then shows one search,
-/// the page's, and the command search stays on ⌘K (docs/design-system.md 6.1).
-struct PageHasToolbarSearch: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 /// The page's title in the window toolbar and as the window title, while the page is shown.
@@ -1462,4 +1478,26 @@ struct LinkWords: ViewModifier {
     func body(content: Content) -> some View {
         content.foregroundStyle(enabled ? ink : Self.disabledInk)
     }
+}
+
+
+/// The inspector column's background: the colour the page beside it renders in. The split view's
+/// content column is the window background in light mode and a step lighter in dark mode (both
+/// sampled in the test VM, macOS 27.2: #FFFFFF and #2F2F2F against #282828 for the plain window
+/// background); no system colour drawn in the inspector renders as that step (the window, control
+/// and text backgrounds all came out #282828, the inspector's own material #363636), so the step
+/// is laid over the window background here. 12-15, user: “右侧边栏背景能否和主窗口的一致”.
+struct InspectorSurface: View {
+    static let darkLift = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.022) : .clear
+    })
+    var body: some View { DS.page.overlay(Self.darkLift) }
+}
+
+
+extension View {
+    /// A field for a machine value: the code face once something is typed, the body face while it
+    /// shows its prompt, which is words (“系统 DNS”, “IP 或网段”); the field's font is the prompt's
+    /// too, and Chinese in the code face read oddly spaced (VM 12-15).
+    func codeInput(_ text: String) -> some View { font(text.isEmpty ? DS.body : DS.code) }
 }

@@ -29,12 +29,9 @@ struct ActivityExitFlowSection: View {
                     Text(verbatim: summary(model)).font(DS.footnote).foregroundStyle(DS.ink3)
                 }
                 Spacer()
-                Picker(L("显示"), selection: $modeRaw) {
-                    Text(L("自动")).tag(ExitFlowModel.Mode.automatic.rawValue)
-                    Text(L("仅显示守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
-                    Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
-                }
-                .pickerStyle(.menu).tint(nil).labelsHidden().controlSize(.small).fixedSize()
+                let modes = [(ExitFlowModel.Mode.automatic.rawValue, L("自动")), (ExitFlowModel.Mode.guardedOnly.rawValue, L("仅显示守护")),
+                             (ExitFlowModel.Mode.all.rawValue, L("全部应用"))]
+                ThemePicker(title: L("显示"), selection: $modeRaw, choices: modes.map { ThemeChoice(value: $0.0, title: $0.1) }, placeholder: L("自动"))
                 .help(L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
                 PrivacyEyeButton(kind: .exitIP)
                 if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {

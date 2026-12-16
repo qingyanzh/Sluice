@@ -193,6 +193,7 @@ struct MenuSerializer {
         if let row {
             data.title = row.name
             data.badge = row.rowBadge
+            if case .latency? = row.rowBadge { data.latencyEdge = row.latencyEdge }
             data.showsImageAlways = row.showsImageAlways
         }
         if let symbol = row?.symbolName {

@@ -130,7 +130,8 @@ struct ClaudeAccountsView: View {
                 }
             }.fittedSheet(width: 440)
         }
-        .alert(String(format: L("切换到 %@"), switching.map { privacy.account(displayLabel($0)) } ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
+        // The account's name (email, else its note), as the quota alert names it.
+        .alert(String(format: L("切换到 %@"), switching.map { ClaudeAccountNames.label($0.storageKey, defaults: PrivacyDisplay.store) } ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
             Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
                 guard let destination = switching else { return }
@@ -278,7 +279,7 @@ struct ClaudeAccountsView: View {
         // the address.
         let remark = profile?.label ?? defaultNote
         let detail = remark == email ? "" : remark
-        return SavedAccountCard(label: email, detail: detail, plan: entry?.plan ?? (entry?.usesAPIBilling == true ? nil : L("未获取套餐")),
+        return SavedAccountCard(label: email, detail: detail, plan: entry?.plan,
                                 currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [
                                     quota(title: L("五小时额度"), window: snapshot?.session, windowMinutes: 300),

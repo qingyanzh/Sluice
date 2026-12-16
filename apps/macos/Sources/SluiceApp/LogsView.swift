@@ -56,9 +56,6 @@ struct LogsView: View {
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                                        items: toolbarItems(lines)))
             NativeLogTable(lines: lines, follow: follow, wrap: wrap)
-                // The system's toolbar search, which folds into a magnifier when the toolbar is
-                // short of room (design-system.md 6.1).
-                .preference(key: PageHasToolbarSearch.self, value: true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if lines.isEmpty {

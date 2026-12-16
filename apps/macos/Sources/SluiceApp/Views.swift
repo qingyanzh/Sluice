@@ -138,6 +138,8 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 /// group and accessibility. The profile in use is its first row; the takeover switches stay
 /// pinned below while the list scrolls.
 struct Sidebar: View {
+    /// The takeover bar's height, kept clear at the end of the list.
+    @State private var takeoverHeight: CGFloat = 0
     @Environment(Core.self) private var core
     @Binding var pane: Pane?
     /// The profile page's draft; nil leaves out the profile row (snapshots of the list alone).
@@ -174,7 +176,13 @@ struct Sidebar: View {
         // the same place on every page, the list scrolling under them with the system's scroll
         // edge (no divider of our own). Settings are in the app menu (⌘,), not a row here
         // (docs/design-system.md 3.1).
-        .safeAreaBar(edge: .bottom) { SidebarTakeover() }
+        // The list can scroll its last row clear of the bar: the bar did not inset the list, and
+        // at 692 pt tall 代理服务 stayed under 接管 even when selected (VM 12-15).
+        .contentMargins(.bottom, takeoverHeight, for: .scrollContent)
+        .safeAreaBar(edge: .bottom) {
+            SidebarTakeover()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { takeoverHeight = $0 }
+        }
         .modifier(NewProfileSheetHost())
     }
 
@@ -210,12 +218,22 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
         ScrollViewReader { proxy in
             List(selection: $selection) { content }
                 .listStyle(.sidebar)
+                // A sidebar is a short list that just overruns the window: its bar ran nearly the
+                // window's height (user, 12-15: “侧边滑动条还是太长”), as the page bars did before
+                // `pageScroll`. Scrolling still works; selection keeps the chosen row in view.
+                .pageScroll()
                 // A page chosen from a menu, ⌘K or a link may be out of view or in a group
                 // that is only now opening. Scroll again once the list has made that row.
                 .onChange(of: selection, initial: true) { _, new in
                     guard let new else { return }
-                    proxy.scrollTo(new)
-                    DispatchQueue.main.async { proxy.scrollTo(new) }
+                    // A clicked row is in view already: leave the list still. Any other way there
+                    // (launch, ⌘K, a menu, a link) brings the row to the middle, clear of the 接管
+                    // bar at the foot, where "into view" left 代理服务 at 692 pt tall (VM 12-15).
+                    // Arrow keys move through the list, which keeps the row in view itself.
+                    if let event = NSApp.currentEvent,
+                       event.type == .leftMouseDown || event.type == .leftMouseUp || (event.type == .keyDown && [125, 126].contains(event.keyCode)) { return }
+                    proxy.scrollTo(new, anchor: .center)
+                    DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }
                 }
         }
     }
@@ -333,8 +351,6 @@ struct MainView: View {
     @State private var toolbarShowsText = false
     @State private var nodesIntent: NodesIntent?
     @State private var paletteShown = false
-    /// The page on screen has its own toolbar search (`PageHasToolbarSearch`).
-    @State private var pageHasSearch = false
     /// The window's inspector column, filled by the page on screen (`WindowInspector`).
     @State private var windowInspector = WindowInspector()
     /// The page on screen declares the whole toolbar row (`PageOwnsToolbar`).
@@ -388,6 +404,10 @@ struct MainView: View {
             set.set(.page(target)) { selection = target }
         }
         set.set(.commandPalette) { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
+        set.set(.inspector, enabled: windowInspector.owner != nil,
+                title: windowInspector.owner != nil && windowInspector.isPresented ? "隐藏检查器" : "显示检查器") {
+            withAnimation(DS.spring) { windowInspector.toggle() }
+        }
         return set
     }
 
@@ -455,11 +475,10 @@ struct MainView: View {
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right (docs/design-system.md 6.1); a page with its own items declares the row.
-            .modifier(MainWindowToolbar(pageOwnsToolbar: pageOwnsToolbar, commandSearch: !pageHasSearch,
+            .modifier(MainWindowToolbar(pageOwnsToolbar: pageOwnsToolbar,
                                         takeover: (pane ?? .activity) == .activity,
                                         openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } }))
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
-            .onPreferenceChange(PageHasToolbarSearch.self) { if pageHasSearch != $0 { pageHasSearch = $0 } }
             .onPreferenceChange(PageOwnsToolbar.self) { if pageOwnsToolbar != $0 { pageOwnsToolbar = $0 } }
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)

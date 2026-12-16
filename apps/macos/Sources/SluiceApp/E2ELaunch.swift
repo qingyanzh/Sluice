@@ -1,4 +1,5 @@
 import AppKit
+import SluiceWidgetShared
 import SwiftUI
 import Foundation
 
@@ -182,30 +183,10 @@ struct E2ELaunch {
                 if name == "close", let sheet = window.attachedSheet { window.endSheet(sheet); return }
                 if name == "sheet-new-profile" { core.requestedProfileSheet = .create }
                 // "window-settings+settings.pane=network" opens the settings window on a pane.
-                // "card-guard" / "card-accounts": the desktop card as it is drawn on the desktop,
-                // with the installed app's card and account settings read (never written back).
-                if name.hasPrefix("card-"), let kind = DesktopCardKind(rawValue: String(name.dropFirst(5))) {
-                    if let installed = UserDefaults(suiteName: "dev.sluice.Sluice")?.dictionaryRepresentation() {
-                        for (key, value) in installed where ["desktopCard.", "claudeDesktop.", "codex", "account", "appearance"].contains(where: { key.hasPrefix($0) }) {
-                            UserDefaults.standard.set(value, forKey: key)
-                        }
-                    }
-                    let host = NSHostingView(rootView: DesktopCardRoot(kind: kind).environment(core))
-                    let card = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-                    card.isOpaque = false
-                    card.backgroundColor = NSColor(calibratedRed: 0.32, green: 0.45, blue: 0.62, alpha: 1)
-                    card.contentView = host
-                    card.setContentSize(host.fittingSize)
-                    card.orderFrontRegardless()
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(4))
-                        card.setContentSize(host.fittingSize)
-                        try? await Task.sleep(for: .milliseconds(500))
-                        guard let view = card.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-                        view.cacheDisplay(in: view.bounds, to: bitmap)
-                        try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("snap-\(name).png"), options: .atomic)
-                        card.orderOut(nil)
-                    }
+                // "widget-snapshot": what the desktop widgets would read now (`WidgetFeed`), as JSON.
+                if name == "widget-snapshot" {
+                    let snapshot = WidgetFeed.snapshot(core: core, guards: EgressGuardState.shared, defaults: core.preferences)
+                    try? WidgetSnapshotStore.encode(snapshot).write(to: folder.appendingPathComponent("snap-\(name).json"), options: .atomic)
                     return
                 }
                 if name == "window-flow" { NotificationCenter.default.post(name: .sluiceOpenFlow, object: nil) }

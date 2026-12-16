@@ -86,7 +86,9 @@ struct LatencyCell: View {
         HStack(spacing: 4) {
             if let verdict { Circle().fill(verdict.color).frame(width: 7, height: 7) }
             // Passed without a round trip: a neutral dot, apart from "—" before any test (6.4).
-            else if reading.state == .noRoundTrip { Circle().fill(DS.ink3).frame(width: 7, height: 7) }
+            // In the selection-aware ink: on a selected row it turns white with the words (it
+            // nearly vanished on the blue, VM 12-15).
+            else if reading.state == .noRoundTrip { Circle().fill(SelectionInk(base: DS.ink3)).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
                 .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.ink3)
         }

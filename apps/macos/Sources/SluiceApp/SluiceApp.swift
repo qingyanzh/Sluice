@@ -82,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             if let pane { core.requestedPane = pane }
             openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true)
         }
-        DesktopCards.shared.install(core: core)
+        WidgetFeed.shared.install(core: core)
         // The availability history is the core's (`NodeTestHistory`); the app's old one is set
         // aside, never in an attached test run, which must not touch the user's files.
         if E2ELaunch.current == nil { NodeTestHistory.setAsideLegacyHistory() }

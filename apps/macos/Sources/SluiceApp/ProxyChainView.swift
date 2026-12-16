@@ -138,7 +138,9 @@ struct ProxyChainEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 12) {
-                SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: "配置链路节点", detail: "从不同订阅选择节点，按入口到出口的顺序连接")
+                // Named as the command that opened it (新建链路…; it said 配置链路节点).
+                SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: originalName == nil ? "新建链路" : "编辑链路",
+                            detail: "从不同订阅选择节点，按入口到出口的顺序连接")
                 SheetField(label: "链路名称", prompt: "例如 Chain", text: $group.name)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -174,6 +176,8 @@ struct ProxyChainEditor: View {
                                        ? [SheetChoice(value: hop.node, title: subscriptionNodeLabel(hop.node))] : []),
                                     placeholder: "选择节点")
                                     .accessibilityLabel(L("第 \(index + 1) 跳"))
+                                // The row runs the list's width, the remove button at its end.
+                                Spacer(minLength: 0)
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus") }
                                     .buttonStyle(RoundIconStyle()).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除此中转节点")
                             }.padding(.vertical, 12).padding(.horizontal, 12)
@@ -214,7 +218,7 @@ struct ProxyChainEditor: View {
                 }
             }
         }
-        .resizableSheet(width: 760, minWidth: 650, minHeight: 540, idealHeight: 660)
+        .resizableSheet(width: 640, minWidth: 560, minHeight: 480, idealHeight: 560)
         .disabled(saving).interactiveDismissDisabled(saving)
         .task { await load() }
         .libraryRemoval($removal) { dismiss() }

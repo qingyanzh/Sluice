@@ -81,7 +81,11 @@ private struct SystemGlassButton: View {
         }
         .controlSize(size.control)
         .buttonBorderShape(circle ? .circle : .automatic)
-        if onHero {
+        if circle {
+            // A symbol alone in content: borderless, neutral ink (design-system.md 6.1, class 7);
+            // as a washed capsule it read as an action (VM 12-15, the group editor's “−”).
+            button.buttonStyle(.borderless).foregroundStyle(DS.ink2)
+        } else if onHero {
             button.buttonStyle(.bordered).tint(nil)
         } else {
             // The theme's buttons in content (12-12, user: the grey bezels read as unfinished):
@@ -194,11 +198,24 @@ private struct SystemGlassMenu: ViewModifier {
                 .glassEffect(enabled ? glass : .regular, in: Capsule())
                 .opacity(enabled ? 1 : 0.5)
                 .fixedSize()
-        } else if role == .prominent {
-            // In content: the system's pull-down button, bordered like the buttons beside it.
-            content.menuStyle(.button).buttonStyle(.borderedProminent).tint(DS.accentSolid).menuIndicator(.visible).fixedSize()
         } else {
-            content.menuStyle(.button).buttonStyle(.bordered).tint(nil).menuIndicator(.visible).fixedSize()
+            // In content: the same theme capsule as the buttons beside it (`ThemeButtonStyle`).
+            // The system's bordered pull-down was grey beside blue-washed buttons (user, 12-15:
+            // grey, blue and white buttons on one page). A menu ignores a custom button style,
+            // so it is borderless on the theme's surface.
+            let prominent = role == .prominent
+            content
+                .menuStyle(.borderlessButton).menuIndicator(.visible)
+                .font(.body)
+                .foregroundStyle(!enabled ? DS.ink3 : prominent ? Color.white : DS.accent)
+                .tint(!enabled ? DS.ink3 : prominent ? Color.white : DS.accent)
+                .frame(minHeight: GlassButtonSize.content)
+                .padding(.horizontal, 12).padding(.vertical, 4)
+                .background { ThemeCapsule(prominent: prominent, destructive: false, enabled: enabled, pressed: false) }
+                .contentShape(Capsule())
+                // The keyboard focus ring is the system pop-up's own (a rectangle inside the
+                // capsule): a capsule ring drawn here only added a second one (VM 12-15).
+                .fixedSize()
         }
     }
 }
@@ -232,16 +249,19 @@ struct ControlShape: InsettableShape {
     func inset(by amount: CGFloat) -> ControlShape { ControlShape(inset: inset + amount) }
 }
 
-/// The default for every button that names no style of its own (set on each window's root,
-/// `themeRoot`): the system's automatic button, as it would be, with the system's neutral bezel and
-/// words. The windows tint everything with the theme blue for switches and selection (6.4), and
-/// macOS 26 tints a plain button and a pop-up with it too: blue words on a blue-washed bezel
-/// (seen on 重新检测 and 打开引导, 2026-12-09).
-struct NeutralButtonStyle: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Button(role: configuration.role) { configuration.trigger() } label: { configuration.label }
-            .buttonStyle(.automatic)
-            .tint(nil)
+/// The surface of the theme's push button and pull-down (`ThemeButtonStyle`, `systemGlassMenu`
+/// in content): one capsule, so a button and a menu side by side are one kind of control.
+struct ThemeCapsule: View {
+    let prominent: Bool
+    let destructive: Bool
+    let enabled: Bool
+    let pressed: Bool
+    var body: some View {
+        let hue = destructive ? Verdict.problem.color : DS.accent
+        Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill))
+                       : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
+                       : AnyShapeStyle(hue.opacity(pressed ? 0.22 : 0.12)))
+            .overlay { if prominent && pressed { Capsule().fill(Color.black.opacity(0.12)) } }
     }
 }
 
@@ -270,12 +290,7 @@ struct ThemeButtonStyle: ButtonStyle {
             .foregroundStyle(!enabled ? DS.ink3 : prominent ? Color.white : hue)
             .padding(.horizontal, size == .large ? 16 : small ? 8 : 12)
             .frame(minHeight: height)
-            .background {
-                Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill))
-                               : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
-                               : AnyShapeStyle(hue.opacity(configuration.isPressed ? 0.22 : 0.12)))
-            }
-            .overlay { if prominent && configuration.isPressed { Capsule().fill(Color.black.opacity(0.12)) } }
+            .background { ThemeCapsule(prominent: prominent, destructive: destructive, enabled: enabled, pressed: configuration.isPressed) }
             .contentShape(Capsule())
     }
 }
@@ -321,4 +336,74 @@ enum SystemMark {
     /// Where keyboard input or a drop lands: a field's focus ring, an insertion line, the
     /// guide's ring around what to press.
     static var focus: Color { Color(nsColor: .keyboardFocusIndicatorColor) }
+}
+
+/// One choice of a `ThemePicker`: what it sets, its name (already in the interface language),
+/// and optionally an icon, the menu section it is listed under and one line of help.
+struct ThemeChoice<Value: Hashable> {
+    let value: Value
+    let title: String
+    var icon: String? = nil
+    var section: String? = nil
+    var help: String? = nil
+}
+
+/// A choice of one value shown as its current value (design-system.md 6.1, class 4): the theme's
+/// capsule, as the push buttons and pull-downs beside it, in place of the system pop-up, which drew
+/// a grey bezel in content and a blue one where a window tint reached it (user, 12-15: grey, blue
+/// and white buttons side by side). Each choice is a menu toggle, ticked when chosen; keyboard and
+/// VoiceOver are the menu's. With `label` it is a form row (`LabeledContent`).
+struct ThemePicker<Value: Hashable>: View {
+    let title: String
+    var label: Bool = false
+    @Binding var selection: Value
+    let choices: [ThemeChoice<Value>]
+    var placeholder: String = ""
+
+    private var current: String { choices.first { $0.value == selection }?.title ?? placeholder }
+
+    var body: some View {
+        if label {
+            LabeledContent { menu } label: { Text(verbatim: title) }
+        } else {
+            menu
+        }
+    }
+
+    private var menu: some View {
+        let sections = choices.map(\.section).reduce(into: [String?]()) { if !$0.contains($1) { $0.append($1) } }
+        return Menu {
+            ForEach(sections.indices, id: \.self) { index in
+                if let name = sections[index] {
+                    Section(name) { items(in: sections[index]) }
+                } else {
+                    items(in: nil)
+                }
+            }
+        } label: {
+            // One text with the arrows inline, looked up in a table that does not exist: in the
+            // app's own table the key "%@ %@" is a plain format, which wrote the image out as its
+            // description (VM 12-15).
+            Text("\(Text(verbatim: current))\u{2002}\(Image(systemName: "chevron.up.chevron.down"))", tableName: "ThemePickerLabel")
+        }
+        .menuIndicator(.hidden)
+        .glassMenu()
+        .fixedSize()
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(Text(verbatim: current))
+    }
+
+    @ViewBuilder private func items(in section: String?) -> some View {
+        ForEach(choices.indices.filter { choices[$0].section == section }, id: \.self) { index in
+            let choice = choices[index]
+            Toggle(isOn: Binding(get: { selection == choice.value }, set: { if $0 { selection = choice.value } })) {
+                if let icon = choice.icon { Label(choice.title, systemImage: icon) } else { Text(verbatim: choice.title) }
+            }
+            .help(choice.help ?? choice.title)
+        }
+        // A menu's items take the styles around the menu: a settings row's hidden labels and its
+        // switch style turned every choice into a greyed, empty row that did nothing (VM 12-15).
+        .labelsVisibility(.visible)
+        .toggleStyle(.automatic)
+    }
 }

@@ -175,8 +175,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     }
 
     private static func font(in defaults: UserDefaults) -> NSFont {
-        let size = defaults.double(forKey: "menuBarSpeedFontSize")
-        return .monospacedDigitSystemFont(ofSize: size.isFinite && size > 0 ? size : 9, weight: .regular)
+        MenuBarLayout.speedFont(size: defaults.double(forKey: "menuBarSpeedFontSize"))
     }
 
     private func refreshSettings() {
@@ -332,12 +331,15 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                 options.addItem(testItem)
                 options.addItem(.separator())
                 var nodes: [(item: MenuRowItem, name: String)] = []
+                let edge = MenuRowItem.latencyRightEdge(fitting: group.options.map { PolicyGroupFacts.optionLabel($0.name, labels: context.labels) })
+                options.minimumWidth = Self.nodeMenuWidth(edge)
                 for option in group.options {
                     let optionName = option.name
                     let item = add(to: options, PolicyGroupFacts.optionLabel(optionName, labels: context.labels), checked: group.selected == optionName) { [core, groupName, optionName] in
                         if core.state == .running, group.isSelectable { core.select(group: groupName, option: optionName) }
                         else { core.test(node: optionName) }
                     }
+                    item.latencyEdge = edge
                     item.rowBadge = Self.latencyBadge(latencyLookup.latency(optionName),
                                                       testing: core.isTesting(group: groupName, option: optionName))
                     nodes.append((item, optionName))
@@ -359,8 +361,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             let testItem = MenuBarAction(title: L(AppCommand.testLatency.title)) { [weak tester] in tester?.runTest() }
             testItem.view = tester; global.addItem(testItem); global.addItem(.separator())
             var nodes: [(item: MenuRowItem, name: String)] = []
+            let edge = MenuRowItem.latencyRightEdge(fitting: state.globalRoute.options.map(subscriptionShortLabel))
+            global.minimumWidth = Self.nodeMenuWidth(edge)
             for name in state.globalRoute.options {
                 let item = add(to: global, subscriptionShortLabel(name), checked: name == state.globalRoute.selected) { [core, name] in core.selectGlobal(name) }
+                item.latencyEdge = edge
                 item.rowBadge = Self.latencyBadge(latencyLookup.latency(name), testing: core.isGlobalNodeTesting(name))
                 nodes.append((item, name))
             }
@@ -448,10 +453,13 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         let features = submenu(in: menu, title: "功能")
         // The pages people open most, then display and maintenance, divided by separators
         // only: section titles sit indented and break the left edge of the menu.
-        add(to: features, .panelView(.recent)) { [showPanel] in showPanel(.recent) }
-        for pane in [Pane.egressGuard, .policy, .nodes, .rule] {
+        // The pages in the sidebar's order (⌘1–⌘5), then the panel's views: 出口守护 came first and
+        // 活动 was missing (VM 12-15).
+        for pane in Pane.numbered {
             add(to: features, .page(pane)) { [showWindow] in showWindow(pane) }
         }
+        features.addItem(.separator())
+        add(to: features, .panelView(.recent)) { [showPanel] in showPanel(.recent) }
         add(to: features, .panelView(.logs)) { [showPanel] in showPanel(.logs) }
         add(to: features, .events) { [core, showWindow] in
             core.requestedEvents = true
@@ -626,10 +634,19 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// A submenu's row; `value` (its current choice) stands at the right, next to the arrow,
     /// in the shared value row (`MenuColumnView`), in the secondary colour: a choice is an
     /// action, never coloured (6.4).
-    /// At most 28 characters, the middle left out.
+    /// At most 30 characters, the middle left out: the whole name is in the submenu, and 40 made
+    /// the status menu about 500 pt wide (VM 12-15).
     nonisolated static func shortValue(_ value: String) -> String {
-        guard value.count > 28 else { return value }
-        return String(value.prefix(14)) + "…" + String(value.suffix(13))
+        guard value.count > 30 else { return value }
+        return String(value.prefix(15)) + "…" + String(value.suffix(14))
+    }
+
+    /// A node submenu wide enough for its badge column (`MenuRowItem.latencyRightEdge(fitting:)`):
+    /// the column is measured from the title's start (28 pt in, past the tick column) and the
+    /// menu keeps its trailing margin. A column wider than the menu drew no badges at all, the
+    /// tab stop fell outside the row (VM 12-15).
+    nonisolated static func nodeMenuWidth(_ edge: CGFloat) -> CGFloat {
+        max(policyMinimumWidth, (edge + 28 + 24).rounded(.up))
     }
 
     private func submenu(in menu: NSMenu, title: String, symbol: String? = nil, enabled: Bool = true,

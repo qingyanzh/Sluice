@@ -14,7 +14,6 @@ struct PaletteCommand: Identifiable, Equatable {
         case events
         case runScript(String)
         case checkGuard
-        case desktopCard(DesktopCardKind, Bool)
         case newProfile
         /// A page's sheet (`Core.requestPageAction`).
         case page(PageAction)
@@ -64,8 +63,6 @@ enum CommandPaletteModel {
         var scripts: [ScriptStatus] = []
         var scripting = true
         var hasGuards = false
-        var guardCardShown = false
-        var accountCardShown = false
         /// 设置 → 扩展 has account switching on (the accounts card belongs to it).
         var accountsFeature = false
     }
@@ -98,12 +95,6 @@ enum CommandPaletteModel {
         }
         if s.running, s.hasGuards {
             out.append(command(.checkGuard, .checkGuard, subtitle: "重新核实受守护服务的节点出口", keywords: "egress guard exit ip 出口守护 检测"))
-        }
-        out.append(command(.guardCard, .desktopCard(.guardStatus, !s.guardCardShown), subtitle: s.guardCardShown ? "从桌面隐藏" : "显示在桌面",
-                           keywords: "desktop card widget 桌面 卡片 出口守护"))
-        if s.accountsFeature {
-            out.append(command(.accountsCard, .desktopCard(.accounts, !s.accountCardShown), subtitle: s.accountCardShown ? "从桌面隐藏" : "显示在桌面",
-                               keywords: "desktop card widget account 桌面 卡片 账号 ChatGPT Claude"))
         }
         out.append(command(.gettingStarted, .gettingStarted, subtitle: "逐步指引：添加节点、选择分流方式、开启系统代理、设置出口守护",
                            keywords: "getting started onboarding guide 新手 引导 开始使用"))
@@ -195,7 +186,6 @@ struct CommandPalette: View {
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
             hasSubscriptions: !core.realSubscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,
-            guardCardShown: DesktopCards.isEnabled(.guardStatus), accountCardShown: DesktopCards.isEnabled(.accounts),
             accountsFeature: OptionalFeature.accounts.isOn())
     }
 
@@ -347,7 +337,6 @@ struct CommandPalette: View {
         case .events: core.requestedEvents = true
         case .panel(let view): core.showPanel(view)
         case .checkGuard: Task { await core.checkGuardNow() }
-        case .desktopCard(let kind, let on): DesktopCards.setEnabled(kind, on)
         case .testAll: core.testAll()
         case .updateSubscriptions:
             Task { if let error = await core.updateSubscriptions() { core.fail(L("更新订阅"), message: error) } }

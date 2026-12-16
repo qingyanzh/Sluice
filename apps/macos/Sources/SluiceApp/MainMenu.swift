@@ -9,7 +9,6 @@ struct MainMenuCommands: Commands {
     var body: some Commands {
         SidebarCommands()
         ToolbarCommands()
-        InspectorCommands()
         CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
         CommandGroup(replacing: .appSettings) { SettingsWindowButton() }
         CommandGroup(replacing: .newItem) { FileMenuItems(core: core) }
@@ -24,7 +23,6 @@ struct MainMenuCommands: Commands {
         CommandMenu("请求") { RequestMenuBarItems() }
         CommandGroup(after: .windowArrangement) {
             MenuItems(core: core, commands: [nil, .openPanel, .events])
-            Menu("桌面卡片") { MenuItems(core: core, commands: [.guardCard, .accountsCard]) } // submenu
         }
         CommandGroup(replacing: .help) { MenuItems(core: core, commands: [.userGuide, .gettingStarted, nil, .reportProblem]) }
     }
@@ -81,6 +79,7 @@ private struct ViewMenuItems: View {
             ForEach(RequestsViewKind.allCases, id: \.self) { view in MenuCommandButton(.panelView(view), actions[.panelView(view)]) }
         }
         Divider()
+        MenuCommandButton(.inspector, actions[.inspector], pageScoped: true)
         MenuCommandButton(.commandPalette, actions[.commandPalette], pageScoped: true)
         Divider()
     }

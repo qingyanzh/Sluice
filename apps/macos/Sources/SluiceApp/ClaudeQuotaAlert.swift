@@ -143,7 +143,8 @@ enum ClaudeAccountNames {
             try? JSONDecoder().decode([ClaudeAccountProfile].self, from: $0)
         } ?? []
         let label = profiles.first { $0.id.uuidString == key }?.label ?? ""
-        return label.isEmpty ? L("未获取邮箱") : label
+        // A name, not a state: “切换到 未获取邮箱” read as if that were the account (VM 12-15).
+        return label.isEmpty ? L("未命名账号") : label
     }
 }
 
