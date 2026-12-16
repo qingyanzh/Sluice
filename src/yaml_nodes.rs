@@ -55,6 +55,8 @@ fn is_default_option(kind: &str, key: &str, value: &Value) -> bool {
         "packet-encoding" if matches!(kind, "vmess" | "vless") => value.as_str() == Some("xudp"),
         "encryption" if kind == "vless" => matches!(value.as_str(), Some("" | "none")),
         "protocol" if kind == "hysteria" => matches!(value.as_str(), Some("" | "udp")),
+        // mihomo reads it only for Snell v6, which Sluice does not speak; empty means unset.
+        "userkey" if kind == "snell" => matches!(value.as_str(), Some("")),
         _ => false,
     }
 }
@@ -78,7 +80,7 @@ const NESTED: &[(&str, &[&str])] = &[
     ("grpc-opts", &["grpc-service-name"]),
     ("h2-opts", &["path", "host"]),
     ("http-opts", &["method", "path", "headers"]),
-    ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes"]),
+    ("xhttp-opts", &["path", "host", "mode", "x-padding-bytes", "max-receive-buffer-per-stream"]),
     ("reality-opts", &["public-key", "short-id", "support-x25519mlkem768"]),
     ("obfs-opts", &["mode", "host"]),
     ("smux", &["enabled", "protocol", "padding", "only-tcp", "max-connections", "min-streams", "max-streams", "statistic", "brutal-opts"]),
@@ -89,6 +91,8 @@ const DEGRADABLE_NESTED: &[(&str, &str)] = &[
     ("smux", "max-connections"), ("smux", "min-streams"), ("smux", "max-streams"), ("smux", "statistic"),
     ("ws-opts", "max-early-data"), ("ws-opts", "early-data-header-name"),
     ("reality-opts", "support-x25519mlkem768"),
+    // HTTP/2 receive window per stream: buffer tuning only.
+    ("xhttp-opts", "max-receive-buffer-per-stream"),
 ];
 
 fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
@@ -1023,6 +1027,7 @@ mod tests {
             ("tfo: true", &["tfo"]), ("mptcp: true", &["mptcp"]), ("ip-version: ipv4-prefer", &["ip-version"]),
             ("network: ws, ws-opts: {path: /a, max-early-data: 2048, future-key: 1}", &["ws-opts.max-early-data", "ws-opts.future-key"]),
             ("encryption: none", &[]), ("tfo: false", &[]), ("smux: {enabled: false, protocol: yamux}", &[]),
+            ("tls: true, network: xhttp, xhttp-opts: {path: /x, max-receive-buffer-per-stream: 4194304}", &["xhttp-opts.max-receive-buffer-per-stream"]),
         ] {
             let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: {uuid}, {extra}}}")).unwrap();
             assert_eq!(nodes.len(), 1, "{extra}: {skipped:?}");
@@ -1045,10 +1050,13 @@ mod tests {
             ("type: ss, cipher: aes-128-gcm, password: p, plugin: jls, client-fingerprint: chrome, plugin-opts: {host: h}", "node-option:plugin"),
             ("type: ss, cipher: aes-128-gcm, password: p, plugin: shadow-tls, client-fingerprint: chrome, plugin-opts: {host: h, password: x, version: 2}", "node-option:plugin"),
             ("type: anytls, password: p, shadow-tls-opts: {password: x}", "node-option:shadow-tls-opts"),
+            ("type: snell, psk: p, version: 4, userkey: k", "node-option:userkey"),
             ("type: shadowquic, password: p", "node-type:shadowquic")] {
             let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, server: h, port: 443, {node}}}")).unwrap();
             assert!(nodes.is_empty() && skipped[0].key == key, "{node}: {skipped:?}");
         }
+        let (nodes, skipped) = parse("proxies:\n- {name: S, type: snell, server: h, port: 443, psk: p, version: 4, userkey: ''}").unwrap();
+        assert!(nodes.len() == 1 && skipped.is_empty(), "{skipped:?}");
         // Written with `_`, as mihomo also reads them: used exactly like the `-` spelling.
         let (nodes, skipped) = parse("proxies:\n- {name: U, type: trojan, server: h, port: 443, password: p, skip_cert_verify: true, network: ws, ws_opts: {path: /a, max_early_data: 0}}").unwrap();
         assert!(skipped.is_empty(), "{skipped:?}");

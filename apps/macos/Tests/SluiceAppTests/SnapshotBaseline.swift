@@ -75,7 +75,11 @@ enum SnapshotBaseline {
             process.waitUntilExit()
             XCTFail("snapshot renderer timed out; see \(log.path)", file: file, line: line)
         } else {
-            XCTAssertEqual(process.terminationStatus, 0, "snapshot renderer failed; see \(log.path)", file: file, line: line)
+            // The log lives on the machine that ran the test (a CI VM is deleted afterwards), so
+            // the child's own failures go into the message.
+            let errors = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n")
+                .filter { $0.contains(": error: ") }.suffix(5).joined(separator: "\n")
+            XCTAssertEqual(process.terminationStatus, 0, "snapshot renderer failed; see \(log.path)\n\(errors)", file: file, line: line)
             XCTAssertTrue(try String(contentsOf: log, encoding: .utf8).contains(marker),
                           "snapshot test was not selected; see \(log.path)", file: file, line: line)
         }

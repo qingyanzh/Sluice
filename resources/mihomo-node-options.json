@@ -199,7 +199,9 @@
     "tls",
     "type",
     "udp",
-    "username"
+    "username",
+    "ws",
+    "ws-opts"
    ],
    "maps": {
     "smux": [
@@ -212,6 +214,10 @@
      "padding",
      "protocol",
      "statistic"
+    ],
+    "ws-opts": [
+     "headers",
+     "path"
     ]
    }
   },
@@ -645,6 +651,7 @@
     "tfo",
     "type",
     "udp",
+    "userkey",
     "version"
    ],
    "maps": {
@@ -1202,6 +1209,7 @@
      "download-settings",
      "headers",
      "host",
+     "max-receive-buffer-per-stream",
      "mode",
      "no-grpc-header",
      "path",

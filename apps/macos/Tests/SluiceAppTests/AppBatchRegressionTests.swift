@@ -129,7 +129,7 @@ final class AppBatchRegressionTests: XCTestCase {
         var exchange = HTTPExchange(method: "GET", url: "http://a.example", requestHeaders: [])
         let run = ScriptRunStatus(name: "rewrite", type: "http-response", time_ms: 1000, ms: 3, outcome: "error", error: "timed out", notes: ["debug note"])
         exchange.scripts = [run]
-        for detail in ["rewrite", "执行出错", "timed out", "debug note"] { XCTAssertTrue(run.accessibilityDetails.contains(detail)) }
+        for detail in ["rewrite", L("失败"), "timed out", "debug note"] { XCTAssertTrue(run.accessibilityDetails.contains(detail)) }
         let panel = RequestInspector(row: row, active: false, initialTab: .timing, initialExchange: exchange)
             .environment(core).environment(\.pageActive, false).frame(width: 800, height: 600)
         let host = NSHostingView(rootView: panel)

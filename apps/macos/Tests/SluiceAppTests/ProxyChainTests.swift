@@ -64,7 +64,7 @@ final class ProxyChainTests: XCTestCase {
         XCTAssertEqual(ProxyChainChanges.references(to: "Chain", in: final), ["Proxy", "FINAL"])
         let record = NodeRecord(chain: document.chainNodes[0].value)
         XCTAssertTrue(record.isChain); XCTAssertEqual(record.reference, "Chain"); XCTAssertNil(record.copyableEndpoint)
-        XCTAssertTrue(record.endpoint.contains("Entry → Exit"))
+        XCTAssertEqual(record.hops, ["Entry", "Exit"]); XCTAssertEqual(record.endpoint, "")
     }
 
     func testStrategiesTreatAChainAsOneCandidateAndUseItsWholeRouteMeasurement() {

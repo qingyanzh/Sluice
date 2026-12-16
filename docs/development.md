@@ -6,7 +6,8 @@
 
 - **已发布**：2.1.8，发布提交 `2f55fd1`，构建号 `20261201095350`；ad-hoc 签名、未公证。
 - **主线**：`main` 含界面、内核、Helper 协议 10、文档重建与 K1–K4 内核能力，均未发布；服务端未部署。是否已推送以 `git status` 为准。
-- **CI**：GitHub 自 11-07 因账单停止运行（任务未启动）；检查清单收成 `scripts/ci/checks.sh`，`ci.yml` 与本机虚拟机 CI 共用；本机虚拟机 CI 离线运行，launchd 每 5 分钟看本地 `main`（`acceptance.md` 1.1.1），结果在 `ci-logs/local-ci/`。
+- **CI**：GitHub 自 11-07 因账单停止运行（任务未启动）；检查清单收成 `scripts/ci/checks.sh`，`ci.yml` 与本机虚拟机 CI 共用；本机虚拟机 CI 离线运行，launchd 每 5 分钟看本地 `main`（`acceptance.md` 1.1.1），结果在 `ci-logs/local-ci/`。12-14 节点兼容因 mihomo 新增参数失败，已重新生成 `mihomo-node-options.json` 并归类（`snell.userkey`、xhttp 接收缓冲）。
+  虚拟机 CI：依赖公告已升级（`p521`/`ecdsa`、服务端 `lettre`）；三个过时 Swift 断言已改，待虚拟机复核；`DashboardTests` 缩放间歇失败是面板 `.inspector` 系统分栏缩小后保留旧栏宽，已转 UI 会话，未修。
 - **本地安装包**：`dist/Sluice-2.1.9-apple-silicon.dmg` 来自 `8b45deb`（构建号 20261212104100，ad-hoc 签名，带许可证公钥；镜像校验、arm64、签名已核对），未上专用机验证；Intel 包未打。
 - **外部条件**：专用机、Linux 实验室真实拓扑及长跑结果仍缺。
 - **本机节点（12-08）**：`203.0.115.251` 上 `sluice-node.service`（sing-box 1.14.8）提供 SS2022 `8388` 与 Hysteria 2 `443/UDP`，已加入 `Sluice-resip` 配置；服务器自检 204，本机未测速。延迟口径见待办 23。
