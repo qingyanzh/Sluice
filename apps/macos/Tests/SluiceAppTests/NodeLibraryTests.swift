@@ -386,7 +386,7 @@ final class NodeLibraryCoreTests: XCTestCase {
         XCTAssertEqual(result.added, ["香港 2", "自建 2"], "names already taken get a number")
         XCTAssertEqual(result.skipped.count, 1)
         let subscription = await core.addLibrarySubscription(name: "", url: "https://b.example/sub")
-        XCTAssertEqual(subscription.name, "b.example")
+        XCTAssertEqual(subscription.name, String(format: L("订阅 %lld"), 1), "an unnamed subscription never shows its address's host")
     }
 }
 
