@@ -1364,75 +1364,6 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/DesktopCards.swift": {
-      "owner": "DesktopCards",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "shortTitle",
-          ".task { if store.updatedAt == nil { await store.refresh() } }",
-          1,
-          "e94c2a9a8f41607d9d6d3c873e28e2af01903c21ce2b22f07b8bfb7020108fa2"
-        ],
-        [
-          "async",
-          "switchClaude",
-          "Task {",
-          1,
-          "9cbaca163a4eadf2825ea90a3efa4ce4c762028d094ef553a9eddcfb23a89376"
-        ],
-        [
-          "async",
-          "switchCodex",
-          "Task { await codex.perform(CodexExtensionRequest(.activate, accountID: account.id)) }",
-          1,
-          "b8b036b80fb820169996f2fd8eb14f3af50ae67e522d28de30bb1fb1471fb43a"
-        ],
-        [
-          "async",
-          "tone",
-          ".task(id: showClaude) {",
-          1,
-          "a181b5134a8b2687abe27af9886ad22800943d527d06f5c4ff2cf0c6c3b11a9c"
-        ],
-        [
-          "async",
-          "tone",
-          ".task(id: showCodex) {",
-          1,
-          "39af6011fbf1b7edb768cd78afb1ba9061034252e34254d0a83acfa634cd89ff"
-        ],
-        [
-          "async",
-          "updateNSView",
-          ".task(id: core.state) {",
-          1,
-          "d0aa9d1a6565804f8c40b519dd74447d5b18113f857c2e3006d8b99c28f1e14c"
-        ],
-        [
-          "callback",
-          "show",
-          "DispatchQueue.main.async {",
-          1,
-          "fae977f65c3b1b1473cd0654687d5779ef3fd3601512459b4175528df01d6b53"
-        ],
-        [
-          "callback",
-          "show",
-          "center.addObserver(forName: NSWindow.didMoveNotification, object: panel, queue: .main) { [weak self] _ in",
-          1,
-          "ff538719fe8da374dbb8b54eca04d764fa7f2685d4899d221c01c5483eefbc95"
-        ],
-        [
-          "callback",
-          "show",
-          "center.addObserver(forName: NSWindow.didResizeNotification, object: panel, queue: .main) { [weak self] _ in",
-          1,
-          "7681b27b2f59ace3a9dd37d49196e5c09ed02f4867d26336fdd78cecad4d3a4b"
-        ]
-      ]
-    },
     "apps/macos/Sources/SluiceApp/DiagnosticsExport.swift": {
       "owner": "DiagnosticsExport",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -1476,13 +1407,6 @@
           "listenForSnapshots",
           "Task { @MainActor in",
           1,
-          "02c82cbac1fe467610200d25960e58e34145734af0c0fffa40baa7953ec8d2b8"
-        ],
-        [
-          "async",
-          "listenForSnapshots",
-          "Task { @MainActor in",
-          1,
           "c9f09187249b472ac5e16fa3d347abe6c346052d1f2647ad14c250d00f55191c"
         ],
         [
@@ -1490,7 +1414,7 @@
           "listenForSnapshots",
           "DistributedNotificationCenter.default().addObserver(forName: Notification.Name(\"dev.sluice.e2e.snapshot\"), object: nil, queue: .main) { note in",
           1,
-          "95bfd385464622c15cb014d6d491f413f86ae369f6f7b23fe50778ba98c702e4"
+          "a90c361a8dab39bc394f9747a0d87ce1f2c95ed7563157c6c987af0057027903"
         ],
         [
           "callback",
@@ -2792,7 +2716,7 @@
           "references",
           "Task {",
           1,
-          "7c24c2902bb1e9e5dcb1f3d9bb97c7767672abfc2ec997ab7c5c417cf99b40de"
+          "aeb896474b6ea621034ac8fc9547d71d7c6758f575230a92cdf60c6efb213da5"
         ],
         [
           "callback",
@@ -2835,6 +2759,13 @@
       "owner": "PolicyFlow",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "file",
+          ".task {",
+          1,
+          "c2169ec8887891196bcc2ea015abfde027fcac31caeb0ddcd032ece0894ce64a"
+        ],
         [
           "async",
           "file",
@@ -3375,6 +3306,13 @@
           "DispatchQueue.main.async {",
           1,
           "a356f5ed14d6eaade81ba1c6573d514fc0442064d6ac4a0caa897bfceff7a6a2"
+        ],
+        [
+          "callback",
+          "table",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          1,
+          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },
@@ -3534,6 +3472,13 @@
       "sites": [
         [
           "async",
+          "body",
+          "Task {",
+          1,
+          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
+        ],
+        [
+          "async",
           "chooseFile",
           "Task {",
           1,
@@ -3552,13 +3497,6 @@
           "let text = await Task.detached { () -> String? in",
           1,
           "9a0e92caac6e9f50de38b4599f660c4b6abb2dc1720239be649f9fd7e0fcbe8a"
-        ],
-        [
-          "async",
-          "items",
-          "Task {",
-          1,
-          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
         ]
       ]
     },
@@ -3924,9 +3862,9 @@
         [
           "callback",
           "rows",
-          "DispatchQueue.main.async { proxy.scrollTo(new) }",
+          "DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }",
           1,
-          "fe458b3a7524e834914f7c3c4d3796922394ac73d8418f1d9fbc41ee15ccb4cd"
+          "ae885d808892a9bd8513cab10facaf400c4950349da6c696cb10f140715fd758"
         ],
         [
           "system-write",
@@ -3941,6 +3879,33 @@
           "Button(\"重新开启系统代理\") { core.setSystemProxy(true) }.glassButton(prominent: true)",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/WidgetFeed.swift": {
+      "owner": "WidgetFeed",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "tick",
+          "Task { @MainActor in",
+          1,
+          "287f185db011ae01ed5d025cb11cc025fba2d40700ee085c1652d89bc7bc2c36"
+        ],
+        [
+          "async",
+          "tick",
+          "Task { @MainActor in WidgetFeed.shared.inUse = true }",
+          1,
+          "f76cc85411bb771b808250dcca28f9b9f0cec216d4e265c5f3bab865761ac9b3"
+        ],
+        [
+          "async",
+          "tick",
+          "if core.state == .running { Task { await core.refreshGuardStatus() } }",
+          1,
+          "6b9579225aebb6bd709e5f2be9839de50e2f72429b1d232eced17dea4c06e844"
         ]
       ]
     },

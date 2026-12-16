@@ -30,8 +30,9 @@ private struct GuardInspectorKey: Equatable {
 struct EgressGuardView: View {
     @Environment(Core.self) private var core
     @ObservedObject private var state = EgressGuardState.shared
-    @State private var editing: EgressGuardSettings.Entry?
-    @State private var editingIsNew = false
+    /// The guard being edited and whether it is new, as one value: kept apart, the sheet once
+    /// opened a new custom guard as 编辑出口守护 with 保存 (VM 12-15).
+    @State private var editing: GuardEditRequest?
     @State private var removing: EgressGuardSettings.Entry?
     @State private var pickingFromMenu = false
     @State private var addingFromList = false
@@ -72,12 +73,15 @@ struct EgressGuardView: View {
                     } actions: {
                         Button(L("添加守护…")) { addingFromList = true }.disabled(!core.canChangeProfile)
                     }
+                    // Centred in the card: a row is laid out from its leading edge (VM 12-15: the
+                    // empty state sat in the left third of a wide window).
+                    .frame(maxWidth: .infinity)
                 }
                 .wideSection()
             } else {
                 Section {
                     GuardServicesList(core: core, entries: settings.entries, selected: $selected,
-                                      edit: { editingIsNew = false; editing = $0 }, remove: { removing = $0 })
+                                      edit: { editing = GuardEditRequest(entry: $0, isNew: false) }, remove: { removing = $0 })
                 } header: {
                     Text(L("服务 · \(settings.entries.count)"))
                 }
@@ -97,7 +101,7 @@ struct EgressGuardView: View {
             }
             if let name = key.selected, !key.names.contains(name) { selected = nil }
             inspection.name = selected
-            inspection.edit = { editingIsNew = false; editing = $0 }
+            inspection.edit = { editing = GuardEditRequest(entry: $0, isNew: false) }
             inspection.remove = { removing = $0 }
         }
         // Leaving the page takes its inspector with it, whether the page is kept or not.
@@ -119,8 +123,9 @@ struct EgressGuardView: View {
                 try? await Task.sleep(for: .seconds(4))
             }
         }
-        .sheet(item: $editing) { entry in
-            EgressGuardEditor(entry: entry, isNew: editingIsNew, existing: settings.entries.map(\.name),
+        .sheet(item: $editing) { request in
+            let entry = request.entry
+            EgressGuardEditor(entry: entry, isNew: request.isNew, existing: settings.entries.map(\.name),
                               guardsMail: settings.entries.contains { $0.name == "mail" }) { saved, mail in
                 editing = nil
                 Task {
@@ -281,7 +286,6 @@ struct EgressGuardView: View {
                     Color.clear.solidPopover(isPresented: $pickingFromMenu, arrowEdge: .bottom) { guardAppPicker(settings) { pickingFromMenu = false } }
                 }
         }
-        PageItem("guard.card") { DesktopCardToolbarToggle(kind: .guardStatus) }
     }
 
     // MARK: Options
@@ -340,11 +344,19 @@ struct EgressGuardView: View {
         .disabled(locked)
     }
 
-    /// Switches two to a row, each a whole system toggle (its name, what it does, the switch).
+    /// Switches two to a row while each keeps about 300 pt (its name, what it does, the switch),
+    /// else one to a row: two fixed columns squeezed each description to three or four lines in a
+    /// narrow window (VM 12-15). An adaptive grid reported a width wider than the page and pushed
+    /// it under the sidebar, so the two forms are explicit.
     private func optionGrid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 32, alignment: .top), GridItem(.flexible(), alignment: .top)],
-                  alignment: .leading, spacing: 12) { content() }
-            .padding(.vertical, 4)
+        let rows = content()
+        return ViewThatFits(in: .horizontal) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 32, alignment: .top), GridItem(.flexible(), alignment: .top)],
+                      alignment: .leading, spacing: 12) { rows }
+                .frame(minWidth: 632)
+            VStack(alignment: .leading, spacing: 12) { rows }
+        }
+        .padding(.vertical, 4)
     }
 
     /// A status said next to a switch: its words, coloured only when it asks for attention.
@@ -381,7 +393,8 @@ struct EgressGuardView: View {
         if (!settings.strict || !settings.killSwitch) && !state.killSwitchOn { return nil }
         if core.summary.networkExtension && core.summary.enhancedMode { return OptionStatus(text: L("由系统隧道提供"), verdict: .neutral) }
         if let other = state.killSwitchConflict, !state.killSwitchOn { return OptionStatus(text: L("与 \(other) 冲突"), verdict: .attention) }
-        return OptionStatus(text: L(state.killSwitchOn ? "已开启" : "未开启"), verdict: state.killSwitchOn || !core.killSwitchWanted ? .neutral : .attention)
+        // Wanted but not in force yet: “未生效”, never “未开启” beside a switch that is on (VM 12-15).
+        return OptionStatus(text: L(state.killSwitchOn ? "已开启" : "未生效"), verdict: state.killSwitchOn || !core.killSwitchWanted ? .neutral : .attention)
     }
 
     /// The sweep of every socket on this Mac: always on while a guard exists.
@@ -429,17 +442,16 @@ struct EgressGuardView: View {
     private func startAdding(_ preset: EgressGuardPreset?) {
         let names = Set(core.guardSettings.entries.map(\.name))
         var entry = preset?.entry(policy: "", expect: []) ?? EgressGuardSettings.Entry(name: "custom")
-        if preset == nil { var n = 1; while names.contains("custom-\(n)") { n += 1 }; entry.name = "custom-\(n)" }
-        editingIsNew = true
-        editing = entry
+        // In the interface's language (“自定义-1”), as the presets' names are.
+        if preset == nil { let base = L("自定义"); var n = 1; while names.contains("\(base)-\(n)") { n += 1 }; entry.name = "\(base)-\(n)" }
+        editing = GuardEditRequest(entry: entry, isNew: true)
     }
 
     private func startAdding(app: GuardableApp) {
         let names = Set(core.guardSettings.entries.map(\.name))
         // An app a preset covers starts from that preset (its domains and probe come along).
         if let preset = EgressGuardPreset.all.first(where: { $0.apps.contains(app.bundleID) }), !names.contains(preset.id) { return startAdding(preset) }
-        editingIsNew = true
-        editing = EgressGuardSettings.Entry(name: GuardableApp.entryName(for: app.bundleID, existing: names), apps: [app.bundleID])
+        editing = GuardEditRequest(entry: EgressGuardSettings.Entry(name: GuardableApp.entryName(for: app.bundleID, existing: names), apps: [app.bundleID]), isNew: true)
     }
 
     // MARK: Guarded services
@@ -752,6 +764,9 @@ struct EgressGuardEditor: View {
     @State private var customName = ""
     @State private var saving = false
     @State private var saveError: String?
+    /// The form was changed: only then is what is missing said (a new guard opened in red, VM 12-15).
+    @State private var touched = false
+    @State private var formHeight: CGFloat = 0
     /// Whether the exit family was picked by hand; until then a new guard follows its allowed exits.
     @State private var familyPicked = false
 
@@ -781,10 +796,14 @@ struct EgressGuardEditor: View {
                     advancedSection
                 }
                 .padding(.horizontal, DS.sheetInset).padding(.vertical, 12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
             }
+            // As tall as the form, up to 600 pt, then it scrolls: a fixed 740 pt left a short form
+            // (a custom guard) above a large empty area (VM 12-15).
+            .frame(height: formHeight > 0 ? min(formHeight, 600) : 600)
             footer
         }
-        .frame(width: 620, height: 740)
+        .frame(width: 620)
         .background(DS.sheet).environment(\.onCard, true)
         .animation(DS.spring, value: entry.expect.isEmpty)
         // A new guard whose allowed exits are all of one family leaves over that family, until
@@ -876,7 +895,7 @@ struct EgressGuardEditor: View {
                 }
                 HStack(spacing: 8) {
                     TextField(L("IP 或网段，如 203.0.113.7"), text: $newExit)
-                        .textFieldStyle(.plain).font(DS.code).onSubmit(addExit)
+                        .textFieldStyle(.plain).codeInput(newExit).onSubmit(addExit)
                     Button("添加", action: addExit).glassButton().disabled(normalisedExit == nil)
                     Button { findingExits = true } label: { Label("检测出口 IP…", systemImage: "network") }
                         .glassButton().disabled(core.state != .running)
@@ -1228,7 +1247,9 @@ struct EgressGuardEditor: View {
                         FlowLayout(spacing: 8) {
                             ForEach(apps.missing, id: \.self) { id in
                                 HStack(spacing: 4) {
-                                    Text(id).font(DS.footnote).foregroundStyle(DS.ink3)
+                                    // The product's name where it is known (Claude Duet), the id on hover.
+                                    Text(verbatim: GuardApps.names[id].map(L) ?? id).font(DS.footnote).foregroundStyle(DS.ink3)
+                                        .appHelp(id)
                                     Button { entry.apps.removeAll { $0 == id } } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
                                         .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
                                 }
@@ -1268,7 +1289,7 @@ struct EgressGuardEditor: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    TextField(L("添加域名，如 openai.com"), text: $newDomain).textFieldStyle(.plain).font(DS.code).onSubmit(addDomain)
+                    TextField(L("添加域名，如 openai.com"), text: $newDomain).textFieldStyle(.plain).codeInput(newDomain).onSubmit(addDomain)
                     Button("添加", action: addDomain).glassButton().disabled(normalisedDomain == nil)
                 }
                 // A guard made from an older preset: offer the apps and domains it learned since.
@@ -1350,7 +1371,7 @@ struct EgressGuardEditor: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            if let message = saveError ?? problem {
+            if let message = saveError ?? (touched || !isNew ? problem : nil) {
                 Label(L(message), systemImage: "exclamationmark.circle").font(DS.body).foregroundStyle(Verdict.problem.color).lineLimit(2)
             }
             Spacer()
@@ -1359,6 +1380,7 @@ struct EgressGuardEditor: View {
                 .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(problem != nil || saving)
         }
         .padding(.horizontal, DS.sheetInset).padding(.top, 8).padding(.bottom, 12)
+        .onChange(of: result) { touched = true }
     }
 
     private var result: EgressGuardSettings.Entry {
@@ -1465,4 +1487,12 @@ private struct GuardToolbar: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         content.modifier(PageToolbar(items: owner.toolbarItems(settings)))
     }
+}
+
+
+/// What the guard editor opens on: the guard, and whether saving adds it.
+struct GuardEditRequest: Identifiable {
+    let entry: EgressGuardSettings.Entry
+    let isNew: Bool
+    var id: String { (isNew ? "new:" : "edit:") + entry.id }
 }

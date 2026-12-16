@@ -247,4 +247,26 @@ extension MenuBarTests {
         XCTAssertEqual((0..<30).filter { MonitoringPolicy.maintenanceDue(windowVisible: false, tick: $0) }, [0, 10, 20])
         XCTAssertTrue((0..<30).allSatisfy { MonitoringPolicy.maintenanceDue(windowVisible: true, tick: $0) })
     }
+
+    /// The app's chosen appearance stays off the menu bar's windows: the status item's template
+    /// image is tinted by the menu bar, not by Light or Dark chosen in the app (VM 12-15).
+    @MainActor func testTheAppAppearanceLeavesTheMenuBarAlone() {
+        let status = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
+        status.level = .statusBar
+        XCTAssertTrue(ThemeRoot.belongsToMenuBar(status))
+        let page = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        XCTAssertFalse(ThemeRoot.belongsToMenuBar(page))
+    }
+
+    /// A node submenu is at least as wide as its badge column: a column past the menu's edge
+    /// drew no badges at all (VM 12-15).
+    @MainActor func testNodeSubmenusHaveRoomForTheirBadgeColumn() {
+        let names = ["🇯🇵 日本 东京 IPLC 专线 03 x1.5", "🇭🇰 香港 HKT 家宽 原生 IP 解锁 Netflix 01 x2", "DIRECT"]
+        let edge = MenuRowItem.latencyRightEdge(fitting: names)
+        XCTAssertGreaterThan(edge, MenuRowItem.latencyRightEdge, "long names widen the column")
+        XCTAssertLessThanOrEqual(edge, MenuRowItem.latencyRightEdgeLimit)
+        XCTAssertGreaterThanOrEqual(MenuBarStatusItem.nodeMenuWidth(edge), edge + 28 + 24)
+        XCTAssertLessThanOrEqual(MenuBarStatusItem.nodeMenuWidth(MenuRowItem.latencyRightEdge), MenuBarStatusItem.policyMinimumWidth + 8, "short names keep the usual width")
+        XCTAssertLessThanOrEqual(MenuBarStatusItem.shortValue(names[1]).count, 30)
+    }
 }

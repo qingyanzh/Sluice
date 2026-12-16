@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-30",
+  "updated": "2026-12-15",
   "presets": {
     "chatgpt": {
       "domains": [
@@ -55,6 +55,7 @@
       ],
       "apps": [
         "com.anthropic.claudefordesktop",
+        "com.anthropic.aibo.macos",
         "com.anthropic.claude-code",
         "npm:@anthropic-ai/claude-code",
         "exe:sluiceclaudeextension"

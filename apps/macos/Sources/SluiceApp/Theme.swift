@@ -32,7 +32,11 @@ struct ThemeRoot: ViewModifier {
         // No `.id` rebuild: recreating the window's split view on a change of appearance left
         // the sidebar under the title bar. Views read `colorScheme`, so they follow by themselves.
         content
-            .buttonStyle(NeutralButtonStyle())
+            // Every button that names no style of its own is the theme's (`ThemeButtonStyle`):
+            // the system's grey bezel only showed where a view forgot `themeButtons()` (the
+            // settings window, popovers, inspectors), one more kind of button (user, 12-15).
+            // Toolbar items name `.automatic`, icon buttons `.borderless`, links `.link`.
+            .buttonStyle(ThemeButtonStyle())
             .preferredColorScheme(chosen.scheme)
             .onAppear { apply() }
             .onChange(of: appearance) { apply() }
@@ -45,7 +49,18 @@ struct ThemeRoot: ViewModifier {
         // keeps it; `preferredColorScheme` sets it on windows opened later.
         let appearance = (chosen.scheme == .dark ? NSAppearance.Name.darkAqua : chosen.scheme == .light ? .aqua : nil).flatMap(NSAppearance.init(named:))
         NSApplication.shared.appearance = nil
-        for window in NSApplication.shared.windows { window.appearance = appearance }
+        // Not the menu bar's own windows: the status item draws a template image the menu bar
+        // tints for its own look; given the app's Light it drew the speed black on a dark menu
+        // bar (VM 12-15).
+        for window in NSApplication.shared.windows where !Self.belongsToMenuBar(window) { window.appearance = appearance }
+    }
+}
+
+extension ThemeRoot {
+    /// The status item's window and its menus' windows (AppKit's private classes, by name).
+    static func belongsToMenuBar(_ window: NSWindow) -> Bool {
+        let name = NSStringFromClass(type(of: window))
+        return name.contains("StatusBar") || name.contains("NSMenuWindow") || window.level == .statusBar || window.level == .popUpMenu
     }
 }
 

@@ -234,7 +234,7 @@ struct RequestInspector: View {
                 Picker("", selection: $tab) {
                     ForEach(Tab.allCases) { item in Text(L(item.title)).tag(item) }
                 }
-                .pickerStyle(.segmented).labelsHidden()
+                .pickerStyle(.segmented).labelsHidden().neutralSegments()
                 .tint(Color(nsColor: .controlColor))
                 .padding(.vertical, 12)
                 Group {

@@ -572,6 +572,12 @@ struct CoreCapability: Decodable, Equatable {
         default: state
         }
     }
+    /// The core's detail when it reads as words; machine counters ("checked=0; failed=0") and ids
+    /// ("uid 501") stay in the hover help and the diagnostics bundle (VM 12-15).
+    var readableDetail: String? {
+        guard let detail, !detail.isEmpty, !detail.contains("="), !detail.hasPrefix("uid ") else { return nil }
+        return detail
+    }
     /// States worth a second look: a fallback or an error (a fake-IP table that cannot be kept
     /// across restarts is one: apps that cached an answer lose it when the core restarts).
     var needsAttention: Bool { state == "error" || state == "degraded" || state == "unknown" || state == "in-process" || state == "memory" }

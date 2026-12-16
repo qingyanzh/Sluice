@@ -94,6 +94,8 @@ public struct MenuRowData: Codable, Equatable, Sendable {
     public var symbol: String?
     /// The system badge (`MenuRowItem.rowBadge`).
     public var badge: MenuRowBadge?
+    /// `MenuRowItem.latencyEdge`, when the row has a latency badge.
+    public var latencyEdge: Double?
     /// `MenuRowItem.showsImageAlways`.
     public var showsImageAlways = false
     /// PNG of the item's image at its menu size, 2x (symbols are templates, process icons and dots are not).

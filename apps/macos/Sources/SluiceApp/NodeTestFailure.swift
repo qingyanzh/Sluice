@@ -25,8 +25,10 @@ enum NodeTestFailure {
         if text.contains("tls") || text.contains("certificate") || text.contains("handshake") { return L("TLS 握手未完成") }
         if text.contains("unreachable") || text.contains("no route") { return L("服务器不可达") }
         // Unclassified: a short sentence here, the core's words on hover.
-        let explained = NoticeCatalog.explain(raw).title
-        return explained == raw || explained.isEmpty ? L("测试未完成") : explained
+        let notice = NoticeCatalog.explain(raw)
+        let explained = notice.title
+        // The catalog's generic “操作未完成” (code `.failed`) says nothing a test row can use (VM 12-15).
+        return explained == raw || explained.isEmpty || notice.code == .failed ? L("测试未完成") : explained
     }
 }
 

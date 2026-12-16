@@ -109,6 +109,14 @@ cat > "$menu_app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+# Desktop widgets (WidgetKit extension; apps/macos/Sources/SluiceWidget, design-system.md 9.4).
+# Its id is under the app's; the system lists it in the widget gallery once the app has run.
+widget="$app/Contents/PlugIns/SluiceWidget.appex"
+mkdir -p "$widget/Contents/MacOS" "$widget/Contents/Resources"
+cp "$bin/SluiceWidget" "$widget/Contents/MacOS/SluiceWidget"
+cp apps/macos/Widget/Info.plist "$widget/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $build" "$widget/Contents/Info.plist"
+cp -R apps/macos/Localization/en.lproj apps/macos/Localization/zh-Hans.lproj "$widget/Contents/Resources/"
 # Cached SwiftPM artifacts can have framework symlinks flattened into copies.
 # Copy the canonical version and rebuild the links before signing.
 framework="$app/Contents/Frameworks/Sparkle.framework"
@@ -205,6 +213,8 @@ codesign "${hardened[@]}" --identifier dev.sluice.core --entitlements apps/macos
 scripts/record-core-cdhash.sh "$app/Contents/MacOS/SluiceHelper" "$app/Contents/Resources/sluice"
 codesign "${hardened[@]}" --identifier dev.sluice.Sluice.helper "$app/Contents/MacOS/SluiceHelper"
 codesign "${hardened[@]}" --identifier dev.sluice.Sluice.MenuBar "$menu_app"
+# Sandboxed, reading only the app's snapshot folder (Entitlements/Widget.entitlements).
+codesign "${hardened[@]}" --entitlements apps/macos/Entitlements/Widget.entitlements "$widget"
 for provider in Codex Claude; do
   extension_binary="dist/Extensions/Sluice${provider}Extension"
   mkdir -p dist/Extensions

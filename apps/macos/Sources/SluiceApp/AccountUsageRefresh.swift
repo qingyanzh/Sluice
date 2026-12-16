@@ -49,10 +49,10 @@ struct AccountRefreshSchedule {
         return latest.map { now.timeIntervalSince($0) >= interval } ?? true
     }
 
-    /// How often the account in use is refreshed: every 30 seconds while the desktop account
-    /// card shows it, otherwise with the rest.
+    /// How often the account in use is refreshed: every 30 seconds while an account widget is on
+    /// the desktop (`WidgetFeed`), otherwise with the rest.
     @MainActor static var currentInterval: TimeInterval {
-        DesktopCards.isEnabled(.accounts) ? cardInterval : interval
+        WidgetFeed.shared.accountsShown ? cardInterval : interval
     }
 }
 

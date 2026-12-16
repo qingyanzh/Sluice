@@ -54,16 +54,20 @@ struct HelperSettingsCard: View {
     @StateObject private var helper = HelperSettings()
 
     var body: some View {
-        let blocked = helper.busy || core.takeoverBusy || core.isActive
+        // Held while a takeover uses the helper, as the words say; the core merely running (an
+        // attached core, no takeover) is not that (VM 12-15: “维护前先关闭…” under 未接管).
+        // A core the helper started as root counts too: maintaining the helper would stop it.
+        let takingOver = core.displayedSystemProxyOn || core.displayedEnhancedModeOn || core.rootPID != nil
+        let blocked = helper.busy || core.takeoverBusy || takingOver
         SettingsRow(title: "代理辅助程序",
-                    detail: core.isActive ? "维护前先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
+                    detail: takingOver ? "维护前先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
                     status: (helper.status.title, tone)) {
             HStack(spacing: 8) {
                 // The one thing to do, prominent only while it is needed and possible.
                 Button(helper.busy ? "正在处理…" : helper.status.action) { helper.performAction() }
                     .glassButton(prominent: helper.status != .ready && !blocked)
                     .disabled(blocked)
-                    .appHelp(core.isActive ? "维护辅助程序前，先关闭系统代理和增强模式" : helper.status.detail)
+                    .appHelp(takingOver ? "维护辅助程序前，先关闭系统代理和增强模式" : helper.status.detail)
                 Menu {
                     Button("卸载辅助程序…", role: .destructive) { helper.uninstall() }
                         .disabled(blocked || !helper.canUninstall)
@@ -113,7 +117,8 @@ struct DiagnosticsSettingsCard: View {
                 .accessibilityElement(children: .combine)
             case .exported(let file):
                 VStack(spacing: 12) {
-                    Divider().padding(.leading, 32)
+                    // A gap above and full width, as the rows' separators (VM 12-15: it touched the text).
+                    Divider().padding(.top, 4)
                     HStack(alignment: .top, spacing: 12) {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 12) { fileLabel(file); Spacer(minLength: 8); revealButton(file) }
@@ -157,6 +162,8 @@ struct DiagnosticsSettingsCard: View {
             }
         }
         .glassButton(prominent: true).disabled(exporter.state.isExporting)
+        // Whole at the narrowest window: the row's description wraps instead (VM 12-15: “导出…”).
+        .fixedSize()
     }
 
     private func fileLabel(_ file: URL) -> some View {
@@ -188,18 +195,28 @@ struct CoreCapabilitiesCard: View {
             SettingsRow(title: L("内核实际状态"),
                         detail: capabilities.isEmpty ? L("内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密、上游 DNS 和虚拟地址表的实际情况")
                                                      : L("内核报告的实际状态，诊断信息中亦包含")) {
+                // Symbol only: borderless, neutral ink (design-system.md 6.1, class 7).
                 Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .glassButton().actionHelp("刷新", detail: "").disabled(core.state != .running)
+                    .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+                    .actionHelp("刷新", detail: "").disabled(core.state != .running)
             }
-            ForEach(capabilities.keys.sorted(), id: \.self) { name in
-                let item = capabilities[name]!
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(L(CoreCapability.title(name))).font(DS.body).frame(width: 96, alignment: .leading)
-                    StatusBadge(text: L(item.stateText), tone: item.needsAttention ? Verdict.attention.color : DS.ink2)
-                    Text(item.detail ?? "").font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
-                    Spacer(minLength: 0)
+            // A grid: the states line up in one column whatever the titles' lengths (fixed 96 pt
+            // wrapped “Enhanced / Mode”; titles at their own width broke the column, VM 12-15).
+            if !capabilities.isEmpty {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
+                    ForEach(capabilities.keys.sorted(), id: \.self) { name in
+                        let item = capabilities[name]!
+                        GridRow {
+                            Text(L(CoreCapability.title(name))).font(DS.body).lineLimit(1).fixedSize()
+                            StatusBadge(text: L(item.stateText), tone: item.needsAttention ? Verdict.attention.color : DS.ink2)
+                            Text(item.readableDetail ?? "").font(DS.body).foregroundStyle(DS.ink2).lineLimit(2)
+                                .textSelection(.enabled).gridColumnAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .appHelp(item.detail ?? "")
+                    }
                 }
-                .padding(.leading, 32).padding(.vertical, 4)
+                .padding(.vertical, 4)
             }
         }
         .task(id: core.state == .running) { await refresh() }

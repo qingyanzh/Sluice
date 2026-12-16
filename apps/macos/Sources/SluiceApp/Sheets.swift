@@ -100,36 +100,14 @@ struct SheetPicker<Value: Hashable>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let label { SheetLabel(label) }
-            Picker(L(label ?? placeholder), selection: $selection) {
-                let sections = choices.map(\.section).reduce(into: [String?]()) {
-                    if !$0.contains($1) { $0.append($1) }
-                }
-                ForEach(sections.indices, id: \.self) { index in
-                    if let title = sections[index] {
-                        Section(L(title)) { items(in: sections[index]) }
-                    } else {
-                        items(in: nil)
-                    }
-                }
-            }
-            .pickerStyle(.menu).tint(nil).labelsHidden()
-            .accessibilityLabel(L(label ?? placeholder))
+            ThemePicker(title: L(label ?? placeholder), selection: $selection,
+                        choices: choices.map { ThemeChoice(value: $0.value, title: L($0.title), icon: $0.icon, section: $0.section.map(L),
+                                                           help: L($0.detail ?? $0.title)) },
+                        placeholder: L(placeholder))
             if let detail = choices.first(where: { $0.value == selection })?.detail {
                 Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-        }
-    }
-
-    @ViewBuilder private func items(in section: String?) -> some View {
-        ForEach(choices.indices.filter { choices[$0].section == section }, id: \.self) { index in
-            let choice = choices[index]
-            Group {
-                if let icon = choice.icon { Label(L(choice.title), systemImage: icon) }
-                else { Text(L(choice.title)) }
-            }
-            .tag(choice.value)
-            .help(L(choice.detail ?? choice.title))
         }
     }
 }
@@ -150,8 +128,9 @@ struct SheetField: View {
                 SecureField(L(label), text: $text, prompt: Text(L(prompt)))
                     .textFieldStyle(.sheet)
             } else if multiline {
+                // The code face for what is typed only: the prompt is words (VM 12-15).
                 TextField(L(label), text: $text, prompt: Text(L(prompt)), axis: .vertical)
-                    .lineLimit(4...8).textFieldStyle(.sheetCode)
+                    .lineLimit(4...8).textFieldStyle(SheetTextFieldStyle(code: !text.isEmpty))
             } else {
                 TextField(L(label), text: $text, prompt: Text(L(prompt)))
                     .textFieldStyle(.sheet)

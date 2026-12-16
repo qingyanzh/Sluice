@@ -50,6 +50,10 @@ struct RuleView: View {
     @State private var settling = false
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
+    /// The policy column's width for the rules now (`policyWidth`); the table is built again when
+    /// it changes, as a table keeps the widths it was first built with (VM 12-15: it stayed at
+    /// 100 pt, measured before the rules were read).
+    @State private var policyColumn: CGFloat = 140
     /// The table takes the keyboard back when the test popover closes, so the rule it hit shows
     /// as the active selection, not the grey one of an unfocused table.
     @FocusState private var tableFocused: Bool
@@ -210,14 +214,32 @@ struct RuleView: View {
     /// narrowest window (900 pt less the sidebar, about 680 pt of table) fit there with the
     /// table's spacing; the target takes what the window adds (the other columns stop at a
     /// maximum, so a wide window lengthens the target, not the empty end of the policy).
-    static let columns = TableColumnFit(columns: [
-        .init(id: "number", ideal: 44),
-        .init(id: "type", ideal: 112, hide: 2),
-        .init(id: "target", ideal: 268),
-        .init(id: "policy", ideal: 140),
-        .init(id: "source", ideal: 120, hide: 1),
-    ])
-    private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
+    /// The policy column is as wide as the longest policy these rules use (100–280 pt): at a fixed
+    /// 140 pt “🚀 节点选择” was cut while the target column had 800 pt to spare (VM 12-15).
+    static func columns(policy: CGFloat = 140) -> TableColumnFit {
+        TableColumnFit(columns: [
+            .init(id: "number", ideal: 44),
+            .init(id: "type", ideal: 112, hide: 2),
+            .init(id: "target", ideal: 268),
+            .init(id: "policy", ideal: policy),
+            .init(id: "source", ideal: 120, hide: 1),
+        ])
+    }
+    /// The widest policy name in the rules, as the column draws it (body face, cell margins).
+    nonisolated static func policyWidth(_ policies: some Sequence<String>) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let widest = Set(policies).map { (Outbound.title($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return min(280, max(100, (widest + 20).rounded(.up)))
+    }
+    private var columns: TableColumnFit { Self.columns(policy: policyColumn) }
+    /// The policy column's minimum: the longest name whole while the table has room for the
+    /// number, type and target columns' minimums beside it (36 + 104 + 160 pt and margins), else
+    /// what is left, never under 90 pt.
+    private var policyMinimum: CGFloat {
+        guard tableWidth > 0 else { return 90 }
+        return max(90, min(policyColumn, tableWidth - 36 - 104 - 160 - 48))
+    }
+    private func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
 
     private var fittedColumns: FittedColumns<RuleRow> {
         FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
@@ -232,7 +254,7 @@ struct RuleView: View {
     private func dropStaleWidths() {
         guard tableWidth > 0, FittedColumns<RuleRow>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
         settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleRow>.decode(savedColumns), ids: Self.columns.columns.map(\.id)))
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
         savedColumnsWidth = tableWidth
         tableGeneration += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
@@ -241,12 +263,12 @@ struct RuleView: View {
         guard tableWidth > 0 else { return }
         let stored = FittedColumns<RuleRow>.decode(savedColumns)
         // A profile written here has no sources: its 来源 column is not offered at all.
-        let fit = hasSources ? Self.columns : TableColumnFit(columns: Self.columns.columns.filter { $0.id != "source" })
+        let fit = hasSources ? columns : TableColumnFit(columns: columns.columns.filter { $0.id != "source" })
         var next = fit.hidden(width: tableWidth) { stored[visibility: $0] }
         if !hasSources { next.insert("source") }
         guard next != fitted else { return }
         settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: Self.columns.columns.map(\.id)))
+        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: columns.columns.map(\.id)))
         fitted = next
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
     }
@@ -274,25 +296,27 @@ struct RuleView: View {
             TableColumn("序号") { (rule: RuleRow) in
                 Text(verbatim: "\(place[rule.id] ?? rule.id)").monospacedDigit().cellForeground(DS.ink3, soft: true)
             }
-            .width(min: 36, ideal: Self.ideal("number"), max: 60).alignment(.trailing)
+            .width(min: 36, ideal: ideal("number"), max: 60).alignment(.trailing)
             .customizationID("number").disabledCustomizationBehavior(.visibility)
             // As wide as the longest type (PROCESS-BUNDLE): the tag never wraps or cuts, and a
             // narrower column let it run over the target (seen in the test VM).
             TableColumn("类型") { (rule: RuleRow) in
                 RuleTypeTag(type: rule.type).frame(maxWidth: .infinity, alignment: .leading).clipped()
             }
-            .width(min: 104, ideal: Self.ideal("type"), max: 150).customizationID("type")
+            .width(min: 104, ideal: ideal("type"), max: 150).customizationID("type")
             TableColumn("匹配目标") { (rule: RuleRow) in RuleTargetCell(rule: rule) }
-                .width(min: 160, ideal: fittedColumns.filling("target", in: Self.columns, width: tableWidth)).customizationID("target").disabledCustomizationBehavior(.visibility)
+                .width(min: 160, ideal: fittedColumns.filling("target", in: columns, width: tableWidth)).customizationID("target").disabledCustomizationBehavior(.visibility)
+            // Its minimum follows the longest policy (capped), as 策略's 当前 column: a table reads
+            // the ideal width only when it is built, but keeps to the minimum (VM 12-15).
             TableColumn("出站策略") { (rule: RuleRow) in OutboundTag(name: rule.policy) }
-                .width(min: 90, ideal: Self.ideal("policy"), max: 200).customizationID("policy").disabledCustomizationBehavior(.visibility)
+                .width(min: policyMinimum, ideal: ideal("policy"), max: 320).customizationID("policy").disabledCustomizationBehavior(.visibility)
             // Not offered for a profile written here, whose every rule is this Mac's.
             TableColumn("来源") { (rule: RuleRow) in
                 let origin = RuleOrigin(rule: rule, local: localLines[rule.id] != nil)
                 Text(verbatim: origin.short).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail)
                     .appHelp(origin.help)
             }
-            .width(min: 64, ideal: Self.ideal("source"), max: 160).customizationID("source")
+            .width(min: 64, ideal: ideal("source"), max: 160).customizationID("source")
             .disabledCustomizationBehavior(hasSources ? [] : .visibility)
         } rows: {
             // Local rules other than FINAL move by dragging, the selection with them; the drop is
@@ -311,6 +335,15 @@ struct RuleView: View {
         .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
         // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
         .id(TableIdentity(fitted: fitted, generation: tableGeneration))
+        .onChange(of: rules.map(\.policy), initial: true) { _, policies in
+            let width = Self.policyWidth(policies)
+            guard width != policyColumn else { return }
+            policyColumn = width
+            settling = true
+            savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
+            tableGeneration += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
+        }
         .focused($tableFocused)
         .contextMenu(forSelectionType: Int.self) { ids in
             if let id = ids.first, let rule = rules.first(where: { $0.id == id }) {
@@ -451,12 +484,14 @@ struct RuleView: View {
                     .appHelp(running ? "由运行中的内核判定" : "内核未运行：按配置自上而下离线匹配，跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，策略组的实际选择以运行时为准")
             }
                 if let result {
-                    HStack(spacing: 8) {
+                    // One run of words that wraps: rule · group → exit, whole (VM 12-15: the rule and the
+                    // group were cut on one line, and nothing stood between the group and the node).
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
-                        Text(result.rule).font(DS.bodyStrong).lineLimit(1).truncationMode(.tail)
-                        Text("·").foregroundStyle(DS.ink3)
-                        Text(subscriptionNodeLabel(result.policy)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
-                        OutboundTag(name: result.outbound)
+                        Text("\(Text(verbatim: result.rule).font(DS.bodyStrong)) \(Text(verbatim: "·").foregroundStyle(DS.ink3)) \(Text(verbatim: subscriptionNodeLabel(result.policy)).foregroundStyle(DS.ink2)) \(Text(verbatim: "→").foregroundStyle(DS.ink3)) \(Text(verbatim: Outbound.title(result.outbound)))",
+                             tableName: "RuleTestLine")
+                            .font(DS.body).fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
                     }
                     .transition(.opacity)
                 }
@@ -957,7 +992,8 @@ struct LocalRulesSheet: View {
     var body: some View {
         let managed = ProfileKind.of(original) != .custom
         VStack(alignment: .leading, spacing: 12) {
-            SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "编辑规则",
+            // Named as the command that opens it: the single rule's sheet is 编辑规则 (VM 12-15).
+            SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "批量编辑规则",
                         detail: managed ? L("来源规则在原位置载入。此处编辑本地规则：位于来源规则之前的优先匹配，之后的在来源规则均未匹配时匹配") : L("自上而下匹配，命中第一条即停止"),
                         trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))
             StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity)

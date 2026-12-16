@@ -157,17 +157,20 @@ struct ProfileConfigEntrySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "slider.horizontal.3", title: title, detail: "检查通过后保存到当前配置，运行中的内核将重新加载")
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if request.section == "Host" { hostFields }
-                    else if request.section == "DNS Rule" { ruleFields }
-                    else { rewriteFields }
-                }.padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 12) {
+                if request.section == "Host" { hostFields }
+                else if request.section == "DNS Rule" { ruleFields }
+                else { rewriteFields }
             }
+            // Saving waits for a complete entry, as every other sheet's main button does (the DNS
+            // rule sheet offered a solid 保存 with its value still empty, VM 12-15).
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
-                        enabled: !busy && EditedForm.canSave(entry.line, opened: opened, isNew: request.line == nil, valid: core.canChangeProfile),
+                        enabled: !busy && entry.problem == nil
+                            && EditedForm.canSave(entry.line, opened: opened, isNew: request.line == nil, valid: core.canChangeProfile),
                         cancelEnabled: !busy, cancel: { dismiss() }, action: submit)
-        }.resizableSheet(width: 620, minWidth: 480, minHeight: 430, idealHeight: 640).interactiveDismissDisabled(busy)
+        }
+        // As tall as its fields (it opened 640 pt tall with a third of that used, VM 12-15).
+        .fittedSheet(width: 620).interactiveDismissDisabled(busy)
     }
     private var hostFields: some View {
         VStack(alignment: .leading, spacing: 12) {

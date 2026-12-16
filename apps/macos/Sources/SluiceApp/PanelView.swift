@@ -40,12 +40,25 @@ enum RequestsViewKind: String, CaseIterable, Identifiable {
 struct PanelView: View {
     @Environment(Core.self) var core
     @Environment(\.pageActive) private var pageActive
+    /// The window's width (`PanelWindow`), which no view's inspector changes.
+    @Environment(\.pageWidth) private var windowWidth
+    @Environment(\.toolbarShowsText) private var toolbarShowsText
+    /// Six segments while the busiest view (最近, its items beside a 300 pt inspector) keeps them.
+    static let viewsFit = ToolbarFit(iconsOnly: 1000, withText: 1120)
     /// A fixed view (snapshots); nil follows the remembered one.
     let pinned: RequestsViewKind?
     @AppStorage(RequestsViewKind.storageKey) private var stored = RequestsViewKind.recent.rawValue
     @State private var opened: [RequestsViewKind] = []
     /// The panel's inspector column: the request views fill it with the selected request.
-    @State private var inspector = WindowInspector()
+    /// One inspector per view, kept while the view is hidden: the window's column shows the
+    /// current view's at once. With one shared inspector a request view gave it up when hidden and
+    /// took it back only after rebuilding its rows, so returning to 最近 showed the table without
+    /// its inspector for about two seconds and relaid it out three times (VM 12-16).
+    @State private var inspectors = Dictionary(uniqueKeysWithValues: RequestsViewKind.allCases.map { ($0, WindowInspector()) })
+    /// The window's column, always this one object, showing the current view's inspector. Bound
+    /// to the per-view objects directly, the column wrote its own hiding back into the view it was
+    /// leaving and turned that view's inspector off for good (VM 12-16).
+    @State private var column = WindowInspector()
     /// The width beside the inspector: the views fit their toolbar items to it, as the main
     /// window's pages do.
     @State private var contentWidth: CGFloat = .infinity
@@ -77,6 +90,7 @@ struct PanelView: View {
             ZStack(alignment: .top) {
                 ForEach(shown) { kind in
                     view(kind)
+                        .environment(\.windowInspector, inspectors[kind])
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .opacity(kind == current ? 1 : 0)
                         .allowsHitTesting(kind == current)
@@ -90,9 +104,15 @@ struct PanelView: View {
         // them beside the inspector.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.pageWidth, contentWidth)
+        // The view switch takes one form at a given window width in every view: each view used to
+        // decide by its own width beside its own inspector, so at one width 最近 showed a menu and
+        // DNS six segments, and the controls jumped on switching (VM 12-15).
+        .environment(\.panelViewsExpanded, Self.viewsFit.fits(pageWidth: windowWidth, showsText: toolbarShowsText))
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
         .themeButtons()
-        .modifier(WindowInspectorColumn(inspector: inspector))
+        .modifier(WindowInspectorColumn(inspector: column))
+        .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
+                                      presented: inspectors[current]?.isPresented ?? false), initial: true) { mirrorInspector() }
         // ⌘K is the main window's palette (3.3: an entry to the panel's views too): from here it
         // brings the main window forward with the palette open (VM 12-12: nothing happened).
         .focusedSceneValue(\.windowCommands, CommandSet.one(.commandPalette) {
@@ -113,6 +133,28 @@ struct PanelView: View {
         }
         .onChange(of: core.requestFocus) { _, focus in
             if focus != nil { selection.wrappedValue = .recent }
+        }
+    }
+
+    private struct InspectorMirror: Equatable {
+        let view: RequestsViewKind
+        let owner: String?
+        let presented: Bool
+    }
+
+    /// The column takes the current view's inspector: its content, whether people keep it open,
+    /// and their choice back to that view when they toggle it. A view without one leaves it empty.
+    private func mirrorInspector() {
+        guard let source = inspectors[current], let owner = source.owner, let content = source.content else {
+            if let shown = column.owner { column.detach(shown) }
+            return
+        }
+        if column.owner != owner {
+            if let shown = column.owner { column.detach(shown) }
+            column.attach(owner, shown: source.isPresented, help: source.help) { [weak source] in source?.set($0) }
+            column.show(owner, content)
+        } else if column.isPresented != source.isPresented {
+            column.isPresented = source.isPresented
         }
     }
 
@@ -149,7 +191,9 @@ struct RequestsViewChoice: CustomizableToolbarContent {
                 Menu {
                     Picker("视图", selection: selection) { choices }.pickerStyle(.inline).labelsHidden()
                 } label: {
-                    Label(LocalizedStringKey(selection.wrappedValue.title), systemImage: "rectangle.3.group")
+                    // The view's name, not an icon: folded, the switch still says where one is
+                    // (VM 12-15: an icon-only menu at the narrow width).
+                    Text(LocalizedStringKey(selection.wrappedValue.title))
                 }
                 .toolbarMenu()
                 .actionHelp("视图", detail: help)
@@ -169,8 +213,20 @@ struct PanelToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     let selection: Binding<RequestsViewKind>
     let expanded: Bool
     let items: Items
+    /// The panel decides the switch's form once, for every view (`PanelView.viewsFit`).
+    @Environment(\.panelViewsExpanded) private var panelExpanded
     func body(content: Content) -> some View {
-        content.modifier(PageToolbar(items: PanelToolbarItems(owner: owner, selection: selection, expanded: expanded, items: items)))
+        content.modifier(PageToolbar(items: PanelToolbarItems(owner: owner, selection: selection, expanded: panelExpanded ?? expanded, items: items)))
+    }
+}
+
+private struct PanelViewsExpandedKey: EnvironmentKey { static let defaultValue: Bool? = nil }
+extension EnvironmentValues {
+    /// The panel's view switch as segments (true) or one menu, the same in every view; nil outside
+    /// the panel (a view then decides by its own width).
+    var panelViewsExpanded: Bool? {
+        get { self[PanelViewsExpandedKey.self] }
+        set { self[PanelViewsExpandedKey.self] = newValue }
     }
 }
 
@@ -222,7 +278,36 @@ struct PanelWindow: View {
             .hidingSystemToolbarTitle()
             .themeRoot()
             .tint(DS.accent)
-            .frame(minWidth: 680, minHeight: 480)
+            // The window's minimum is the panel's own, 680 × 480, never what its content reports:
+            // the inspector's system split view (`WindowInspectorColumn`) at times keeps a split
+            // it had (panes [680, 52] in a 680 pt split view, or the width it had before the
+            // window narrowed) and reports it as its minimum, so the panel could not be narrowed
+            // (`DashboardTests`, about half the runs; CI 12-14/15). Given the window's size, the
+            // split view lays its panes out again.
+            .modifier(PanelMinimumSize(width: 680, height: 480))
+    }
+}
+
+/// Reports a fixed minimum for its content and gives the content whatever room it is given: a
+/// frame's `minWidth` only raises a minimum, it cannot lower one the content reports.
+struct PanelMinimumSize: ViewModifier {
+    let width: CGFloat
+    let height: CGFloat
+    func body(content: Content) -> some View {
+        FixedMinimumLayout(width: width, height: height) { content }
+    }
+}
+
+private struct FixedMinimumLayout: Layout {
+    let width: CGFloat
+    let height: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: max(width, proposal.width ?? width), height: max(height, proposal.height ?? height))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        }
     }
 }
 
@@ -258,13 +343,15 @@ private struct RequestsClientsView: View {
                 .modifier(PanelToolbar(owner: .clients, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
             Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder,
                   columnCustomization: StoredColumns.binding($savedColumns)) {
-                TableColumn("来源", value: \.id).customizationID("source").disabledCustomizationBehavior(.visibility)
+                // The address takes the room; the figures keep a reading's width at the trailing
+                // edge, as Activity Monitor's (VM 12-15: four equal columns left wide gaps).
+                TableColumn("来源", value: \.id).width(min: 160).customizationID("source").disabledCustomizationBehavior(.visibility)
                 TableColumn("活动连接", value: \.count) { Text("\($0.count)").monospacedDigit() }
-                    .alignment(.trailing).customizationID("connections")
+                    .width(min: 72, ideal: 96, max: 140).alignment(.trailing).customizationID("connections")
                 TableColumn("上传", value: \.up) { Text(DisplayFormat.bytes(unsigned: $0.up)).monospacedDigit() }
-                    .alignment(.trailing).customizationID("up")
+                    .width(min: 72, ideal: 110, max: 160).alignment(.trailing).customizationID("up")
                 TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
-                    .alignment(.trailing).customizationID("down")
+                    .width(min: 72, ideal: 110, max: 160).alignment(.trailing).customizationID("down")
             }
             .font(DS.body).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
             .overlay {

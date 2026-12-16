@@ -87,7 +87,7 @@ struct ExtensionsView: View {
                     Text("ChatGPT").tag(ExtensionPage.chatGPT)
                     Text("Claude").tag(ExtensionPage.claude)
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()
                 .appHelp("ChatGPT 或 Claude")
                 .padding(.top, DS.inline)
             }

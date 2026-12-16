@@ -15,6 +15,15 @@ let package = Package(
         .target(name: "SluiceCoreHash", path: "Sources/SluiceCoreHash"),
         .target(name: "SluiceCodexShared"),
         .target(name: "SluiceClaudeShared"),
+        // The desktop widgets (WidgetKit extension, packaged as Contents/PlugIns/SluiceWidget.appex
+        // by build-app.sh) and the snapshot the app writes for them.
+        .target(name: "SluiceWidgetShared"),
+        .executableTarget(name: "SluiceWidget", dependencies: ["SluiceWidgetShared"],
+                          swiftSettings: [.unsafeFlags(["-application-extension"])],
+                          // The extension's entry is NSExtensionMain, as Xcode links an app extension:
+                          // without it `_EXExtension.bootstrap` traps and the gallery stays empty
+                          // (checked in the test VM, 12-15).
+                          linkerSettings: [.unsafeFlags(["-Xlinker", "-application_extension", "-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),
         // The status item in a menu-bar-only process (SluiceMenuKit/MenuBridgeProtocol.swift).
         .executableTarget(name: "SluiceMenuBar", dependencies: ["SluiceMenuKit"], path: "Sources/SluiceMenuBar"),
         .executableTarget(name: "SluiceClaudeExtension", dependencies: ["SluiceClaudeShared"]),
@@ -24,7 +33,7 @@ let package = Package(
         .testTarget(name: "SluiceCodexExtensionTests", dependencies: ["SluiceCodexExtension", "SluiceCodexShared", "SluiceTestSupport"]),
         .executableTarget(
             name: "SluiceApp",
-            dependencies: ["SluiceMenuKit", "SluiceHelperShared", "SluiceCodexShared", "SluiceClaudeShared", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["SluiceMenuKit", "SluiceHelperShared", "SluiceCodexShared", "SluiceClaudeShared", "SluiceWidgetShared", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/SluiceApp",
             // build-app.sh embeds Sparkle.framework in Contents/Frameworks.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]

@@ -82,7 +82,8 @@ struct ServicesGroup: View {
                     Divider()
                     Button(L("其他网址…"), action: addURL)
                 }
-                .menuStyle(.borderlessButton).fixedSize()
+                // A pull-down of actions: the theme capsule (design-system.md 6.1, class 3), not a link.
+                .glassMenu()
             }
         } header: {
             HStack {
@@ -142,7 +143,7 @@ struct ServiceRow: View {
                 } label: {
                     Image(systemName: "ellipsis.circle").accessibilityLabel(L("更多"))
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .roundMenu()
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {

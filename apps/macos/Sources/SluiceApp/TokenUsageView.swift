@@ -191,7 +191,7 @@ struct TokenUsageSection: View {
                 Picker("统计周期", selection: Binding(get: { scale }, set: { scale = $0; chosen = nil })) {
                     ForEach(TokenReport.Scale.allCases, id: \.self) { Text(L($0.title)).tag($0) }
                 }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()
             }
         } footer: {
             Text(origin).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -209,9 +209,12 @@ struct TokenUsageSection: View {
                 }
             }
         } else {
+            // Under the chart at its width: alone in a half column it left the other half empty
+            // (VM 12-15). The chart's colours are named by the 模型 section when there is usage.
             Section {
                 Text(L(loaded ? "此期间无用量" : "正在读取会话记录…")).foregroundStyle(DS.ink2)
             }
+            .wideSection()
         }
     }
 

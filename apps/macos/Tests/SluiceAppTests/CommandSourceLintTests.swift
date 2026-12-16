@@ -118,8 +118,9 @@ final class CommandSourceLintTests: XCTestCase {
             KeyboardShortcut("w", modifiers: [.command, .option]), KeyboardShortcut("/", modifiers: [.command, .shift]),
         ]
         let taken = Set(reserved.map(key))
-        // ⌘F is the standard Find, which the app provides as 编辑 → 查找.
-        let clashes = catalog.filter { $0.id != AppCommand.find.id }.compactMap { c in c.shortcut.flatMap { taken.contains(key($0)) ? c.id : nil } }
+        // ⌘F is the standard Find, which the app provides as 编辑 → 查找; ⌃⌘I the standard Show
+        // Inspector, which the app provides as 显示 → 显示检查器 (in place of `InspectorCommands`).
+        let clashes = catalog.filter { $0.id != AppCommand.find.id && $0.id != AppCommand.inspector.id }.compactMap { c in c.shortcut.flatMap { taken.contains(key($0)) ? c.id : nil } }
         XCTAssertEqual(clashes, [], "a command takes a standard shortcut")
     }
 

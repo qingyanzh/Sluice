@@ -12,6 +12,7 @@ struct PolicyFlowWindow: View {
     @State private var error: String?
     @State private var focus: String?
     @State private var query = ""
+    @State private var viewport: CGFloat = 0
     @State private var loading = true
     @Environment(\.dismissWindow) private var dismissWindow
 
@@ -29,8 +30,10 @@ struct PolicyFlowWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.horizontal, .vertical]) {
-                    PolicyFlowCanvas(layout: layout, focus: $focus).padding(.horizontal, DS.gutter).padding(.top, 8).padding(.bottom, 20)
+                    PolicyFlowCanvas(layout: layout, focus: $focus, boxWidth: PolicyFlowCanvas.boxWidth(for: viewport, columns: layout.columns.count))
+                        .padding(.horizontal, DS.gutter).padding(.top, 8).padding(.bottom, 20)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewport = $0 }
                 // Opens at the top-left corner, where the first column and its heading are.
                 .defaultScrollAnchor(.topLeading)
                 .overlay { if loading { ProgressView() } }
@@ -56,8 +59,9 @@ struct PolicyFlowWindow: View {
                     legend("arrow.left.and.right", DS.ink2, "直连")
                     legend("nosign", DS.ink2, "拒绝")
                     HStack(spacing: 4) {
-                        Text("3").font(DS.captionStrong).foregroundStyle(DS.violet)
-                            .padding(.horizontal, 8).frame(height: 16).background(DS.violet.opacity(0.12), in: Capsule())
+                        // The same neutral capsule as the counts on the boxes (6.4: counts are not coloured).
+                        Text("3").font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
+                            .padding(.horizontal, 8).frame(height: 18).background(.fill.tertiary, in: Capsule())
                         Text("规则数").font(DS.footnote).foregroundStyle(DS.ink2)
                     }
                 }
@@ -73,6 +77,12 @@ struct PolicyFlowWindow: View {
         }
         .frame(minWidth: 980, minHeight: 600)
         .hidingSystemToolbarTitle()
+        // Opens on the graph, not with a caret in the search field (VM 12-15), as the settings
+        // window does; ⌘F still puts the caret there.
+        .task {
+            try? await Task.sleep(for: .milliseconds(80))
+            if query.isEmpty, let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
+        }
         // No backdrop of its own: the window keeps the system's background (design-system.md 6.3, 6.8).
         .task(id: core.configPath) {
             do { (rules, loadedGroups) = try await core.loadedRulesAndGroups(path: core.configPath) } catch { self.error = error.localizedDescription }
@@ -261,7 +271,14 @@ struct PolicyFlowCanvas: View {
     @Binding var focus: String?
     @State private var hovered: String?
 
-    static let boxWidth: CGFloat = 216
+    /// The boxes share the window's width, 216–360 pt each: at a fixed 216 pt a wide window was
+    /// half empty while names wrapped to three or four lines (VM 12-15).
+    var boxWidth: CGFloat = 216
+    static func boxWidth(for viewport: CGFloat, columns: Int) -> CGFloat {
+        guard viewport.isFinite, viewport > 0, columns > 0 else { return 216 }
+        let room = viewport - 2 * DS.gutter - 32 * CGFloat(columns - 1)
+        return min(360, max(216, (room / CGFloat(columns)).rounded(.down)))
+    }
 
     var body: some View {
         let shown = focus ?? hovered
@@ -276,7 +293,7 @@ struct PolicyFlowCanvas: View {
                             .anchorPreference(key: BoxFrames.self, value: .bounds) { [box.id: $0] }
                     }
                 }
-                .frame(width: Self.boxWidth)
+                .frame(width: boxWidth)
             }
         }
         .backgroundPreferenceValue(BoxFrames.self) { anchors in
@@ -358,7 +375,7 @@ struct PolicyFlowCanvas: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .frame(width: Self.boxWidth, alignment: .leading)
+            .frame(width: boxWidth, alignment: .leading)
             .groupedCard(radius: 12)
             .overlay(shape.strokeBorder(selected ? tint : .clear, lineWidth: 1.5))
             .scaleEffect(hovered == box.id && !selected ? 1.02 : 1)

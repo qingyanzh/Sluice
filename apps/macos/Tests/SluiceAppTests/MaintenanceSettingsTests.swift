@@ -127,6 +127,22 @@ final class MaintenanceSettingsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: report.path))
     }
 
+    /// Cancelling the save panel exports nothing: no 已导出, no bundle left behind (VM 12-15).
+    @MainActor
+    func testCancellingTheSavePanelExportsNothing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("diag-cancel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bundle = folder.appendingPathComponent("bundle.zip")
+        let exporter = DiagnosticsExporter(present: { _ in nil }) { _, _, _, _ in
+            try Data("zip".utf8).write(to: bundle)
+            return bundle
+        }
+        await exporter.export(api: nil, binary: nil, configPath: "", reportFolder: folder)
+        XCTAssertEqual(exporter.state, .idle)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: bundle.path))
+    }
+
     func testTheAppReportListsEventsWithDetailsAndTheLogTail() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let events = [

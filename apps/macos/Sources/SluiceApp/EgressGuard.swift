@@ -315,10 +315,11 @@ struct EgressGuardPreset: Identifiable, Equatable {
         // Claude Code ships as its own bundle (`claude.app`, com.anthropic.claude-code); its Datadog
         // telemetry is a companion host, guarded for the CLI right after it reaches Anthropic.
         // Sluice's own Claude and Codex extensions read the signed-in account: the same exit.
-        // Duet's computer entry is claude.ai and uses the same Claude account:
-        // https://claude.com/product/claude-duet. Keep one guard and exit for both.
-        .init(id: "claude", title: "Claude / Duet", apps: ["com.anthropic.claudefordesktop", "com.anthropic.claude-code", "npm:@anthropic-ai/claude-code",
-                                                    "exe:sluiceclaudeextension"],
+        // Claude Duet is its own app now (Claude Duet.app, com.anthropic.aibo.macOS; its widget,
+        // artifact host and computer-use helper sit inside it) and signs in with the same Claude
+        // account on the same domains: one guard and one exit for both.
+        .init(id: "claude", title: "Claude / Duet", apps: ["com.anthropic.claudefordesktop", "com.anthropic.aibo.macos", "com.anthropic.claude-code",
+                                                    "npm:@anthropic-ai/claude-code", "exe:sluiceclaudeextension"],
               domains: ["claude.ai", "claude.com", "anthropic.com", "claudeusercontent.com", "claude.site", "clau.de"],
               probe: "https://claude.ai/cdn-cgi/trace"),
         // The Gemini Mac app, and the Code Assist API the Gemini CLI uses with a Google sign-in
@@ -781,6 +782,7 @@ struct GuardApps {
     /// Names for identifiers whose own name says little (`claude.app`) or that have no bundle.
     static let names: [String: String] = [
         "com.anthropic.claudefordesktop": "Claude",
+        "com.anthropic.aibo.macos": "Claude Duet",
         "com.anthropic.claude-code": "Claude Code（命令行）",
         "npm:@anthropic-ai/claude-code": "Claude Code（npm 安装）",
         "exe:sluiceclaudeextension": "Sluice 的 Claude 扩展（账号与额度）",

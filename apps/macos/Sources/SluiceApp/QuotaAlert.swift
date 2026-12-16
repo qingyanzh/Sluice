@@ -211,7 +211,7 @@ struct QuotaAlertEditor: View {
                             Text(verbatim: QuotaAlertLine.percent(choice)).tag(choice)
                         }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()
                     Spacer(minLength: 8)
                     Text(String(format: L("可设 %@–%@"), QuotaAlertLine.percent(QuotaAlertLine.range.lowerBound), QuotaAlertLine.percent(QuotaAlertLine.range.upperBound)))
                         .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)

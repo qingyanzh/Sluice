@@ -115,18 +115,11 @@ struct ActivityColumns: View {
         .background(Self.pageBackground)
     }
 
-    /// The page under the cards: the system's under-page grey in light mode, the window's black in
-    /// dark mode, so the cards stand out in both (macOS 27: the window and content backgrounds are
-    /// one colour, measured 2026-12-09).
-    /// A card: the content background in light mode; a step lighter than the page in dark mode,
-    /// as System Settings lifts its groups.
-    static let cardBackground = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.055) : .controlBackgroundColor
-    })
-
-    static let pageBackground = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .windowBackgroundColor : .underPageBackgroundColor
-    })
+    /// The page itself is the system's, as every other page (12-15: the activity page alone had
+    /// the under-page grey, two page colours in one window). A card is the grouped surface every
+    /// settings page uses (`WideForm`), so the cards still stand off the page in both looks.
+    static let cardBackground = Color(nsColor: .quaternarySystemFill)
+    static let pageBackground = Color.clear
 
     /// The rates and apps from the exit flow's tracker (its smoothed readings), so the band, the
     /// rows and the cards say the same; read from the open connections of one moment, the total

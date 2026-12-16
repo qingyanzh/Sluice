@@ -339,10 +339,12 @@ struct ScriptsInspectorPane: View {
         } else if model.scripts.count > 1 {
             several(model.scripts, commands: model.commands(model.scripts))
         } else {
+            // Always about the selection: the page already says there are no scripts (the
+            // inspector said 暂无脚本 a second time, VM 12-15).
             ContentUnavailableView {
-                Label(model.hasScripts ? L("未选择脚本") : L("暂无脚本"), systemImage: "sidebar.right")
+                Label(L("未选择脚本"), systemImage: "sidebar.right")
             } description: {
-                Text(model.hasScripts ? L("选择脚本以查看条件、文件与最近一次运行") : L("添加脚本后，在此处查看其详情"))
+                Text(L("选择脚本以查看条件、文件与最近一次运行"))
             }
         }
     }

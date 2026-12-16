@@ -78,11 +78,12 @@ final class GuardPresetFeedTests: XCTestCase {
     }
 
     func testDuetSharesTheClaudeGuardAndPreservesExistingExits() throws {
-        // Anthropic lists claude.ai as Duet's computer entry and says it shares the Claude account:
-        // https://claude.com/product/claude-duet
+        // Claude Duet is its own app now (com.anthropic.aibo.macOS) on the same Claude account
+        // and domains: listed in the one Claude guard, never a guard of its own.
         let claude = try XCTUnwrap(EgressGuardPreset.builtIn.first { $0.id == "claude" })
         XCTAssertTrue(claude.title.contains("Duet"), "Duet is visible in the shared preset")
         XCTAssertFalse(EgressGuardPreset.builtIn.contains { $0.id == "duet" }, "one account keeps one guard")
+        XCTAssertTrue(claude.owns(app: "com.anthropic.aibo.macOS"), "the Duet app is the Claude guard's")
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../website/guard/presets.json").standardized
         let data = try Data(contentsOf: url)
         let feed = try JSONDecoder().decode(GuardPresetFeed.Feed.self, from: data)
@@ -131,7 +132,7 @@ final class GuardPresetFeedTests: XCTestCase {
         // A guard made before the preset knew Claude Code is offered it, and nothing it already has.
         let old = EgressGuardSettings.Entry(name: "claude", apps: ["com.anthropic.claudefordesktop"],
                                             domains: ["claude.ai", "anthropic.com"], policy: "Proxy", expect: [])
-        XCTAssertEqual(claude.missingApps(in: old), ["com.anthropic.claude-code", "npm:@anthropic-ai/claude-code", "exe:sluiceclaudeextension"])
+        XCTAssertEqual(claude.missingApps(in: old), ["com.anthropic.aibo.macos", "com.anthropic.claude-code", "npm:@anthropic-ai/claude-code", "exe:sluiceclaudeextension"])
         XCTAssertTrue(claude.missingCompanions(in: old).contains("datadoghq.com"))
         XCTAssertFalse(claude.missingDomains(in: old).contains("api.anthropic.com"), "covered by anthropic.com")
     }

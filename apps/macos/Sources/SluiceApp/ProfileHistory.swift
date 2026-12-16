@@ -176,8 +176,8 @@ struct ProfileHistorySheet: View {
                     Image(systemName: "clock.arrow.circlepath").font(DS.display).foregroundStyle(DS.iconRest)
                     Text("暂无历史版本，保存配置后将显示于此").font(DS.body).foregroundStyle(DS.ink2)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .groupedCard()
+                .frame(maxWidth: .infinity).padding(.vertical, 32)
+                .background(Color(nsColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
             } else {
                 HStack(alignment: .top, spacing: 12) {
                     versionList.frame(width: 232)
@@ -185,11 +185,21 @@ struct ProfileHistorySheet: View {
                 }
                 .frame(maxHeight: .infinity)
             }
-            SheetFooter(error: error, primary: busy ? "正在恢复…" : "恢复此版本", enabled: selected != nil && !busy && old != current,
-                        cancel: { dismiss() }, action: restore)
+            if entries.isEmpty {
+                // Nothing to restore: one button that closes it (as the references sheet).
+                HStack {
+                    Spacer()
+                    Button("完成") { dismiss() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                }
+            } else {
+                SheetFooter(error: error, primary: busy ? "正在恢复…" : "恢复此版本", enabled: selected != nil && !busy && old != current,
+                            cancel: { dismiss() }, action: restore)
+            }
         }
         
-        .resizableSheet(width: 860, minWidth: 640, minHeight: 460, idealHeight: 600)
+        // With nothing kept yet it is a small sheet that says so, not a 600 pt empty box (VM 12-15).
+        .resizableSheet(width: entries.isEmpty ? 560 : 860, minWidth: entries.isEmpty ? 480 : 640,
+                        minHeight: entries.isEmpty ? 240 : 460, idealHeight: entries.isEmpty ? 260 : 600)
         .onAppear(perform: load)
     }
 

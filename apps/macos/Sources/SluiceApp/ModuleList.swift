@@ -381,7 +381,7 @@ private struct ModuleCard: View {
                 Menu {
                     ContextCommands(ModulesView.rowMenu, commands)
                 } label: { Label(L("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(DS.ink2)
+                    .roundMenu()
                     .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
             }
             if let description = status?.description, !description.isEmpty {

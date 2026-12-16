@@ -311,11 +311,12 @@ struct AppEventsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("事件").font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                // Named as the toolbar item that opens it (通知; it said 事件, VM 12-15).
+                Text("通知").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                 Spacer()
-                // A working control reads as one: quiet ink, not hint grey (design-system.md 6.2).
+                // An action as every link beside a list's header: theme blue (6.1, class 8).
                 Button("全部清除") { events.clear() }
-                    .font(DS.bodyStrong).inlineLink(faint: true).disabled(events.items.isEmpty)
+                    .inlineLink().disabled(events.items.isEmpty)
                     .focusable().focused($focus, equals: .clearAll)
 
             }
@@ -426,7 +427,7 @@ struct AppEventsView: View {
                 }
                 }
             }
-            Button("查看日志", action: showLogs).font(DS.body).inlineLink(faint: true)
+            Button("查看日志", action: showLogs).inlineLink()
                 .focusable().focused($focus, equals: .logs)
         }
         // Tab and Shift-Tab walk `stops` in reading order once a control has the focus; the first

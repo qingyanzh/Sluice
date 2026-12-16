@@ -4,7 +4,7 @@ import SwiftUI
 /// system's grouped form caps its content at about 630 pt, which left wide windows mostly empty.
 /// It takes the same `Section`s (header, rows, footer) as `Form { … }.formStyle(.grouped)` and draws
 /// each as a grouped card across the page; on a wide page the groups sit in two columns, in order,
-/// each placed under the shorter column; a group marked `.wideSection()` spans both (charts,
+/// in rows of two in the page's order; a group marked `.wideSection()` spans both (charts,
 /// tables, the page's conclusion). Rows are the system's controls laid out as a grouped form's:
 /// the title (and its description) at the left, the value or control at the right.
 struct WideForm<Content: View>: View {
@@ -84,8 +84,11 @@ private struct WideSectionCard: View {
     }
 }
 
-/// The groups in one or two columns: each group goes under the shorter column, so the columns
-/// stay even and the reading order is kept top to bottom; a spanning group starts below both.
+/// The groups in one or two columns, in rows: the first two groups side by side, then the next
+/// two, each row starting below the taller of the row above, so the reading order is the page's
+/// order (left, right, then down) and the groups of a row start level. A spanning group takes a
+/// row of its own. (Until 12-15 each group went under the shorter column: 本地映射 landed under
+/// MITM on 重写与解密 and 监测与共享 under DNS on 出口守护, user: “宽窗口布局很乱”.)
 private struct WideSectionsLayout: Layout {
     let columns: Int
     let spacing: CGFloat
@@ -106,22 +109,30 @@ private struct WideSectionsLayout: Layout {
     private func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], height: CGFloat) {
         let count = max(1, columns)
         let column = (width - spacing * CGFloat(count - 1)) / CGFloat(count)
-        var tops = Array(repeating: CGFloat(0), count: count)
+        var top: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var slot = 0
         var out: [CGRect] = []
+        func endRow() {
+            guard slot > 0 else { return }
+            top += rowHeight + spacing; rowHeight = 0; slot = 0
+        }
         for view in subviews {
             if count == 1 || view[WideSpan.self] {
-                let top = tops.max() ?? 0
+                endRow()
                 let height = view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
                 out.append(CGRect(x: 0, y: top, width: width, height: height))
-                tops = Array(repeating: top + height + spacing, count: count)
+                top += height + spacing
             } else {
-                let index = tops.firstIndex(of: tops.min() ?? 0) ?? 0
                 let height = view.sizeThatFits(ProposedViewSize(width: column, height: nil)).height
-                out.append(CGRect(x: CGFloat(index) * (column + spacing), y: tops[index], width: column, height: height))
-                tops[index] += height + spacing
+                out.append(CGRect(x: CGFloat(slot) * (column + spacing), y: top, width: column, height: height))
+                rowHeight = max(rowHeight, height)
+                slot += 1
+                if slot == count { endRow() }
             }
         }
-        return (out, max(0, (tops.max() ?? 0) - spacing))
+        endRow()
+        return (out, max(0, top - spacing))
     }
 }
 
@@ -145,23 +156,32 @@ struct WideRowLabeledContent: LabeledContentStyle {
 /// A switch as a grouped form lays it out: the title and description at the left, the switch at
 /// the right.
 struct WideRowToggle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
+
+    /// A switch that cannot be used says so in its words too, not only by its washed-out track
+    /// (VM 12-15: the guard's options read as broken with nothing guarded yet).
+    private struct Row: View {
+        let configuration: ToggleStyleConfiguration
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                configuration.label.foregroundStyle(DS.ink).wideRowDescriptions()
+                configuration.label.foregroundStyle(enabled ? DS.ink : DS.ink3).wideRowDescriptions(enabled: enabled)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
+        }
         }
     }
 }
 
 private extension View {
-    /// The second and later texts of a label are its description: footnote, secondary ink.
-    func wideRowDescriptions() -> some View {
+    /// The second and later texts of a label are its description: footnote, secondary ink (hint
+    /// ink when the row cannot be used).
+    func wideRowDescriptions(enabled: Bool = true) -> some View {
         Group(subviews: self) { parts in
             ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
-                if index == 0 { part } else { part.font(DS.footnote).foregroundStyle(DS.ink2) }
+                if index == 0 { part } else { part.font(DS.footnote).foregroundStyle(enabled ? DS.ink2 : DS.ink3) }
             }
         }
     }

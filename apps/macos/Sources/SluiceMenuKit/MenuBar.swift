@@ -32,6 +32,13 @@ public struct MenuBarLayout {
     public let imageSize: NSSize
     public let statusItemLength: CGFloat
 
+    /// The two-line rate's font, for the app's own item and the helper alike. Semibold:
+    /// two 9 pt lines in regular weight read hair-thin beside the menu bar's other items
+    /// (user, 12-15); the numbers stay monospaced so the width never moves.
+    public static func speedFont(size: Double) -> NSFont {
+        .monospacedDigitSystemFont(ofSize: size.isFinite && size > 0 ? size : 9, weight: .semibold)
+    }
+
     public init(mode: MenuBarDisplayMode, font: NSFont) {
         self.mode = mode
         self.font = font
@@ -132,7 +139,9 @@ public enum MenuBarLabel {
                 aligned.alignment = .right
                 let attributes: [NSAttributedString.Key: Any] = [
                     .font: layout.font,
-                    .foregroundColor: ink,
+                    // The readings at full ink: “停用时变灰” marks the icon only. Dimmed to 55%
+                    // with it, two 9 pt lines read faint and thin (user, 12-15).
+                    .foregroundColor: ink.withAlphaComponent(1),
                     .paragraphStyle: aligned,
                 ]
                 for (index, row) in speedRows(mode: layout.mode, upload: upload, download: download).enumerated() {
@@ -219,18 +228,34 @@ public class MenuRowItem: NSMenuItem {
         didSet { image = symbolName.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) } }
     }
 
-    /// Where a latency badge ends, measured from the title's start (`MenuLatencyBadge.title`).
+    /// Where a latency badge ends, measured from the title's start (`MenuLatencyBadge.title`):
+    /// the narrowest column.
     public static let latencyRightEdge: CGFloat = 212
+    /// The widest: past it a name is cut in the middle (the menu stays a menu, not a table).
+    public static let latencyRightEdgeLimit: CGFloat = 440
+
+    /// The badge column for one submenu: its longest name whole, then the widest badge, between
+    /// 212 and 440 pt. At a fixed 212 pt “日本 东京 IPLC 专线 03 x1.5” was cut to “日本 东京…3 x1.5”
+    /// with room to spare beside the menu (user, 12-15: “节点名称会被压缩”).
+    public static func latencyRightEdge(fitting names: some Sequence<String>) -> CGFloat {
+        let font = NSFont.menuFont(ofSize: 0)
+        let widest = names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        let edge = (widest + MenuLatencyBadge.widestBadge + 12 + 2).rounded(.up)
+        return min(latencyRightEdgeLimit, max(latencyRightEdge, edge))
+    }
+
+    /// This row's badge column (`latencyRightEdge(fitting:)` of its submenu); set before `rowBadge`.
+    public var latencyEdge: CGFloat = MenuRowItem.latencyRightEdge
 
     public var rowBadge: MenuRowBadge? {
         didSet {
             guard rowBadge != oldValue else { return }
             badge = rowBadge?.badge
             if case .latency(let text, let milliseconds)? = rowBadge {
-                attributedTitle = MenuLatencyBadge.title(name, text: text, milliseconds: milliseconds, rightEdge: Self.latencyRightEdge)
+                attributedTitle = MenuLatencyBadge.title(name, text: text, milliseconds: milliseconds, rightEdge: latencyEdge)
                 setAccessibilityLabel(name + MenuKitText.listSeparator + MenuLatencyBadge.spoken(text, milliseconds: milliseconds))
                 // A name cut to fit keeps its full form in the hover help.
-                toolTip = MenuLatencyBadge.fittedName(name, rightEdge: Self.latencyRightEdge).cut ? name : nil
+                toolTip = MenuLatencyBadge.fittedName(name, rightEdge: latencyEdge).cut ? name : nil
             } else if oldValue.map({ if case .latency = $0 { true } else { false } }) == true {
                 attributedTitle = nil
                 setAccessibilityLabel(nil)

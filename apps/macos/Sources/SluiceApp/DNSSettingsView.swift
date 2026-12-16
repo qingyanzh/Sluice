@@ -74,8 +74,14 @@ struct DNSSettingsView: View {
             ForEach(Self.fields, id: \.0) { key, label, placeholder in
                 // The label in the body face, the address in the code face (6.2).
                 LabeledContent {
+                    // The prompt is words (“系统 DNS”) in the body face; the address typed is code.
                     TextField(L(label), text: binding(key), prompt: Text(L(placeholder)))
-                        .labelsHidden().font(DS.code).multilineTextAlignment(.trailing)
+                        .labelsHidden().codeInput(binding(key).wrappedValue).multilineTextAlignment(.trailing)
+                        // One width for every address field, at the row's trailing edge: the
+                        // fields grew to the column (about 540 pt) and started wherever their
+                        // label ended, so Fake IP stood out of line (VM 12-15).
+                        // One fixed width: flexible, each took what its label left (Fake IP wider).
+                        .frame(width: 240)
                 } label: {
                     Text(L(label))
                 }
@@ -89,15 +95,14 @@ struct DNSSettingsView: View {
                 Text(L("加密 DNS 跟随出站规则"))
                 Text(L("加密 DNS 的连接按规则选择出站，而非始终直连"))
             }
-            Picker(L("DNS IPv6 查询"), selection: Binding(get: {
+            let ipv6 = { () -> String in
                 let value = edited["dns-ipv6"]
-                return value == "1" ? "true" : value == "0" ? "false" : value
-            }, set: { binding("dns-ipv6").wrappedValue = $0 })) {
-                Text(L("继承 IPv6 设置")).tag("")
-                Text(L("开启")).tag("true")
-                Text(L("关闭")).tag("false")
-            }
-            .tint(nil)
+                return value == "1" ? "true" : value == "0" ? "false" : value ?? ""
+            }()
+            let ipv6Choices = [("", L("继承 IPv6 设置")), ("true", L("开启")), ("false", L("关闭"))]
+            ThemePicker(title: L("DNS IPv6 查询"), label: true,
+                        selection: Binding(get: { ipv6 }, set: { binding("dns-ipv6").wrappedValue = $0 }),
+                        choices: ipv6Choices.map { ThemeChoice(value: $0.0, title: $0.1) }, placeholder: ipv6)
             if let error { ErrorText(raw: error) }
             if changes > 0 {
                 FormSaveRow(changes: changes, saving: saving, problem: edited.problem, running: core.state == .running,

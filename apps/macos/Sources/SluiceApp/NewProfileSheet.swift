@@ -228,7 +228,9 @@ struct ProfileNodeScopeSection: View {
             Picker(L("使用节点"), selection: $choice.everything) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("全部节点"))
-                    Text(String(format: L("%lld 个订阅 · %lld 个节点"), sources.count,
+                    // Says where the count is from: the profile's own [Proxy] nodes are not in
+                    // it (“0 个订阅 · 1 个节点” read as this profile's total, VM 12-15).
+                    Text(String(format: L("订阅与节点库：%lld 个订阅 · %lld 个节点"), sources.count,
                                 catalog.count + library.nodes.count + library.chains.count))
                         .font(DS.footnote).foregroundStyle(DS.ink2)
                 }.tag(true)
@@ -379,6 +381,6 @@ struct CompactSegmented<T: Hashable>: View {
         Picker("", selection: $selection.animation(DS.spring)) {
             ForEach(options, id: \.0) { value, title in Text(title).tag(value) }
         }
-        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()
     }
 }

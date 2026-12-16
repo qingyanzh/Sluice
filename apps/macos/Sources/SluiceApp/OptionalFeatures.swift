@@ -21,7 +21,7 @@ enum OptionalFeature: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
-        case .accounts: "保存并切换 ChatGPT 与 Claude 桌面端的账号，显示额度、额度提醒与账号桌面卡片"
+        case .accounts: "保存并切换 ChatGPT 与 Claude 桌面端的账号，显示额度、额度提醒与账号额度小组件"
         case .tokenUsage: "读取 Codex 与 Claude Code 的本机日志，按日、周、月统计 Token 用量"
         }
     }
@@ -53,7 +53,6 @@ enum OptionalFeature: String, CaseIterable, Identifiable {
         }
         if OptionalFeature.tokenUsage.isOn(defaults) { TokenUsageStore.shared.startRecording() }
         else { TokenUsageStore.shared.stopRecording() }
-        DesktopCards.shared.apply()
     }
 }
 

@@ -524,7 +524,7 @@ private struct ConfigPageProfileList: View {
                                 // The selection-aware ink: white on the selected row (6.9 选中).
                                 Label(L("配置操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly).foregroundStyle(DS.ink2)
                             }
-                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .roundMenu()
                             .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
                             .disabled(busy)
                             .accessibilityLabel("\(name) 的操作")
@@ -562,7 +562,8 @@ private struct ConfigPageProfileList: View {
             if let url = core.profileStore?.url(for: name) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }
         Divider()
-        Button("删除…", role: .destructive) { delete(name) }.disabled(active)
+        // The reason in the title, as every disabled menu item says it (a menu shows no help).
+        Button(active ? "删除（正在使用）" : "删除…", role: .destructive) { delete(name) }.disabled(active)
             .appHelp(active ? L("正在使用的配置不能删除") : "")
     }
 }

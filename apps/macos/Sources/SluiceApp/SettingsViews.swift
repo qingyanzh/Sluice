@@ -14,7 +14,7 @@ enum SettingsSection: String, CaseIterable, Hashable {
         case .general: "通用"
         case .appearance: "外观"
         case .entry: "应用入口"
-        case .desktop: "桌面卡片"
+        case .desktop: "桌面小组件"
         case .menuBar: "菜单栏"
         case .diagnostics: "诊断"
         case .privacy: "隐私"
@@ -81,16 +81,19 @@ struct SettingsRow<Controls: View>: View {
     }
 
     var body: some View {
+        // The controls keep their whole width and the words wrap beside them: a narrow window cut
+        // the buttons to “De…” and the description to one line (VM 12-15).
         LabeledContent {
-            controls
+            controls.fixedSize()
         } label: {
             Text(title)
             if let status {
                 // The state, then why or what to do, wrapping to a second line rather than
                 // cutting the instruction off half way ("先关闭系统代理和增强模式再…").
                 Text("\(Text(L(status.text)).foregroundStyle(status.tone))\(Text(detail.isEmpty ? "" : " · " + L(detail)))" as LocalizedStringKey)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if !detail.isEmpty {
-                Text(detail)
+                Text(detail).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -154,46 +157,12 @@ struct LanguageCard: View {
     }
 }
 
-/// The desktop cards, each with its own switch and size.
-struct DesktopCardsSettingsCard: View {
-    @AppStorage(OptionalFeature.accounts.key) private var accounts = OptionalFeature.onByDefault
+/// The desktop widgets are the system's (`WidgetFeed`, design-system.md 9.4): added, placed and
+/// sized in the system's widget gallery, so settings only say where.
+struct DesktopWidgetsSettingsCard: View {
     var body: some View {
-        // Rows of the settings form, each its own.
-        Group {
-            row(.guardStatus, icon: "lock.shield", detail: "在桌面显示守护状态、各服务的出口和最近一次拦截")
-            if accounts {
-                row(.accounts, icon: "person.crop.rectangle.stack", detail: "在桌面显示 ChatGPT 与 Claude 的当前账号和额度，并可切换账号")
-            }
-            Text("卡片位于桌面图标之上、所有窗口之下，显示桌面时可见；拖动卡片空白处可移动，右键可调整大小或隐藏")
-                .font(DS.footnote).foregroundStyle(DS.ink2)
-        }
-    }
-
-    private func row(_ kind: DesktopCardKind, icon: String, detail: String) -> some View {
-        DesktopCardSettingsRow(kind: kind, icon: icon, detail: detail)
-    }
-}
-
-private struct DesktopCardSettingsRow: View {
-    let kind: DesktopCardKind
-    let icon: String
-    let detail: String
-    @AppStorage private var on: Bool
-    @AppStorage private var size: DesktopCardSize
-
-    init(kind: DesktopCardKind, icon: String, detail: String) {
-        self.kind = kind; self.icon = icon; self.detail = detail
-        _on = AppStorage(wrappedValue: false, kind.enabledKey)
-        _size = AppStorage(wrappedValue: .medium, kind.sizeKey)
-    }
-
-    var body: some View {
-        SettingsRow(title: L(kind.title), detail: L(detail)) {
-            Picker(L("大小"), selection: $size) {
-                ForEach(DesktopCardSize.allCases, id: \.self) { Text(L($0.title)).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 96).disabled(!on)
-            Toggle(L(kind.title), isOn: $on).labelsHidden().toggleStyle(.switch)
+        SettingsRow(title: L("出口守护与账号额度"), detail: L("在桌面空白处右键，选择“编辑小组件…”，搜索 Sluice 后拖到桌面或通知中心")) {
+            EmptyView()
         }
     }
 }
@@ -207,12 +176,10 @@ struct MenuBarSettingsCard: View {
         // Rows of the settings form, each its own.
         Group {
             SettingsRow(title: "显示内容", detail: "选择顶部状态栏显示的内容") {
-                Picker("菜单栏显示", selection: $displayMode) {
-                    ForEach(MenuBarDisplayMode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.menu).tint(nil).labelsHidden().fixedSize()
+                ThemePicker(title: L("菜单栏显示"), selection: $displayMode,
+                            choices: MenuBarDisplayMode.allCases.map { ThemeChoice(value: $0, title: L($0.title)) })
             }
-            SettingsRow(title: "出站模式", detail: "显示当前的出站模式") {
+            SettingsRow(title: "出站模式", detail: "在菜单栏图标上标出当前的出站模式") {
                 Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
             }
             SettingsRow(title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
@@ -312,8 +279,8 @@ struct SettingsSectionContent: View {
         case .features:
             ExtensionsSettings()
         case .desktop:
-            SettingsGroup(title: "桌面卡片") {
-                        DesktopCardsSettingsCard()
+            SettingsGroup(title: "桌面小组件") {
+                        DesktopWidgetsSettingsCard()
                     }
         case .menuBar:
             SettingsGroup(title: "菜单栏") {
@@ -383,6 +350,8 @@ struct SettingsWindow: View {
                 .padding(.horizontal, 12).padding(.bottom, 12)
                 // The main window's sidebar part (`SidebarList`): arrows, Tab and VoiceOver as in
                 // any Mac sidebar, with system rows and selection (docs/design-system.md 3.1).
+                // A click hands the keyboard on, as the main sidebar does: the focused selection
+                // was the system blue beside the theme-blue switches (VM 12-15).
                 SidebarList(selection: Binding(get: { pane }, set: { if let new = $0 { stored = new.rawValue } })) {
                     ForEach(listed, id: \.self) { item in
                         SidebarRow(icon: item.icon, title: item.title)
@@ -396,13 +365,15 @@ struct SettingsWindow: View {
             }
             .padding(.top, 8)
             .frame(maxHeight: .infinity, alignment: .top)
+            // After the click has been handled, as the main sidebar does (in the binding's setter
+            // the list was not yet the first responder, and kept the focused blue; VM 12-15).
+            .onChange(of: stored) { Sidebar.handKeyboardOnAfterClick() }
             .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
         } detail: {
             SettingsPaneContent(pane: pane)
                 .id(pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-        .navigationSplitViewStyle(.balanced)
         .hidingSystemToolbarTitle()
         .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
     }
@@ -439,7 +410,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .general: "登录启动、链接控制与软件更新"
         case .network: "接管状态、自动开启与辅助程序"
         case .appearance: "外观与界面语言"
-        case .places: "菜单栏图标、Dock 图标与桌面卡片"
+        case .places: "菜单栏图标、Dock 图标与桌面小组件"
         case .features: "Token 用量与账号切换：开启后显示在主窗口侧栏"
         case .privacy: "隐藏邮箱、出口 IP、订阅地址与节点服务器"
         case .account: "Sluice 账户与授权"
@@ -464,7 +435,7 @@ enum SettingsWindowPane: String, CaseIterable {
         case .general: ["启动", "登录", "更新", "语言", "language", "update", "login"]
         case .network: ["系统代理", "增强模式", "辅助程序", "Helper", "TUN", "端口", "局域网", "自动", "开启代理", "proxy"]
         case .appearance: ["深色", "浅色", "主题", "dark", "light", "theme"]
-        case .places: ["菜单栏", "Dock", "桌面卡片", "图标", "menu"]
+        case .places: ["菜单栏", "Dock", "桌面小组件", "小组件", "widget", "图标", "menu"]
         case .features: ["账号切换", "Token", "ChatGPT", "Claude", "Codex", "扩展", "额度"]
         case .privacy: ["隐藏", "邮箱", "账号", "IP", "订阅", "服务器", "privacy", "hide"]
         case .account: ["授权", "许可证", "登录", "license"]
@@ -495,18 +466,16 @@ struct SettingsPaneContent: View {
         // One column at the window's width for every category (VM 12-12: the grouped form's cap
         // left some categories narrow and others full), the same container as the main window.
         WideForm(twoColumnsFrom: .infinity) {
-            // The pane's name heads the form, on the form's own background.
-            Section {} header: {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(L(pane.title)).font(DS.toolbarTitle).foregroundStyle(DS.ink)
-                    Text(L(pane.detail)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
-                }
-                .textCase(nil)
-            }
             if pane == .appearance {
                 Section { AppearancePicker().frame(maxWidth: .infinity) }
             }
             ForEach(pane.sections, id: \.self) { SettingsSectionContent(section: $0, titled: pane.sections.count > 1) }
+        }
+        // The pane's name in the window toolbar at the left, as every main-window page shows its
+        // own (`PaneHeader`); the content starts with the settings. Until 12-15 the toolbar was an
+        // empty band and the name sat in the first row of the form (user: “设置页面和主窗口不一样”).
+        .paneHeader {
+            PaneHeader(title: pane.title, inToolbar: true) {} trailing: {}
         }
     }
 }

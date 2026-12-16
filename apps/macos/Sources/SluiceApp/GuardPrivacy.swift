@@ -115,8 +115,7 @@ struct GuardProtocolSummary: View {
 struct GuardUDPModePicker: View {
     @Binding var mode: GuardUDPMode
     var body: some View {
-        Picker("UDP 与 HTTP/3", selection: $mode) {
-            ForEach(GuardUDPMode.allCases) { mode in Text(mode.title).tag(mode) }
-        }.labelsHidden()
+        ThemePicker(title: L("UDP 与 HTTP/3"), selection: $mode,
+                    choices: GuardUDPMode.allCases.map { ThemeChoice(value: $0, title: L($0.title)) })
     }
 }

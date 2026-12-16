@@ -34,7 +34,16 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-codesign --force --deep -s - "$app" 2>/dev/null
+codesign --force --deep -s - "$app/Contents/Frameworks/Sparkle.framework" 2>/dev/null
+# The desktop widgets, under the test bundle's id (an extension's id extends its app's).
+widget="$app/Contents/PlugIns/SluiceWidget.appex"
+mkdir -p "$widget/Contents/MacOS" "$widget/Contents/Resources"
+cp apps/macos/.build/debug/SluiceWidget "$widget/Contents/MacOS/SluiceWidget"
+cp apps/macos/Widget/Info.plist "$widget/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.sluice.Sluice.vmcheck.Widget" "$widget/Contents/Info.plist"
+cp -R apps/macos/Localization/en.lproj apps/macos/Localization/zh-Hans.lproj "$widget/Contents/Resources/"
+codesign --force -s - --entitlements apps/macos/Entitlements/Widget.entitlements "$widget"
+codesign --force -s - "$app" 2>/dev/null
 cp target/release/sluice scripts/vm/verdict/*.sh scripts/vm/verdict/*.conf scripts/vm/verdict/*.py "$out/"
 swiftc -O -o "$out/fakeportal" scripts/vm/captive/fakeportal.swift
 vm_start; vm_wait_ssh
