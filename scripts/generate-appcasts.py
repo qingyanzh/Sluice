@@ -6,18 +6,29 @@ import base64
 from email.utils import formatdate
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 FEEDS = {"appcast-arm64.xml": "apple-silicon", "appcast-x86_64.xml": "intel"}
+PACKAGE = Path(__file__).resolve().parents[1] / "apps/macos/Package.swift"
+
+
+def minimum_system_version(package=PACKAGE):
+    """The app's deployment target, so Sparkle never offers it to a Mac that cannot run it."""
+    match = re.search(r'\.macOS\("([0-9][0-9.]*)"\)', Path(package).read_text(encoding="utf-8"))
+    if not match:
+        raise ValueError(f"No macOS deployment target in {package}")
+    return match.group(1)
 
 
 def generate(version, build, site, target, signer, key_args, *, download_base=None, allow_unsigned=False):
     target = Path(target)
     ET.register_namespace("sparkle", SPARKLE)
     date = formatdate(usegmt=True)
+    minimum = minimum_system_version()
     with tempfile.TemporaryDirectory(prefix=".appcasts-", dir=target) as staging:
         for feed, arch in FEEDS.items():
             filename = f"Sluice-{version}-{arch}.dmg"
@@ -39,7 +50,7 @@ def generate(version, build, site, target, signer, key_args, *, download_base=No
             item = ET.SubElement(channel, "item")
             for name, text in [("title", version), ("pubDate", date), ("link", f"{site.rstrip('/')}/download.html"),
                                (f"{{{SPARKLE}}}version", build), (f"{{{SPARKLE}}}shortVersionString", version),
-                               (f"{{{SPARKLE}}}minimumSystemVersion", "14.0")]:
+                               (f"{{{SPARKLE}}}minimumSystemVersion", minimum)]:
                 ET.SubElement(item, name).text = text
             item.append(enclosure)
             ET.indent(rss)

@@ -105,7 +105,10 @@ and rollback releases, databases and backups, published installers, feeds and
 
 ### Production data disk
 
-The systemd deployment at `sluice.top` mounts its ext4 data disk at `/data` by UUID
+Since 2026-12-17 `sluice.top` runs on a single-disk ARM host and has no separate data disk;
+the layout below describes the previous host and applies when a data disk is added.
+
+The previous systemd deployment at `sluice.top` mounted its ext4 data disk at `/data` by UUID
 in `/etc/fstab`. Bind mounts keep the paths used by the gateway, upload commands,
 builds and rollback procedures.
 

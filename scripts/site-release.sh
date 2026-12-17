@@ -92,10 +92,14 @@ def edit(path, fn):
         open(path, "w", encoding="utf-8").write(new)
         print("updated", path)
 def downloads(text):
-    for arch in ("apple-silicon", "intel"):
-        text = re.sub(rf"Sluice-[0-9][0-9.]*-{arch}\.dmg( · \d+ MB)?",
-                      lambda m: f"Sluice-{version}-{arch}.dmg" + (f" · {size(arch)} MB" if m.group(1) else ""), text)
-    return text
+    # The previous-release block links an older installer for older macOS; keep it as written.
+    parts = re.split(r"(<!-- previous-release.*?<!-- /previous-release -->)", text, flags=re.S)
+    for index in range(0, len(parts), 2):
+        for arch in ("apple-silicon", "intel"):
+            parts[index] = re.sub(rf"Sluice-[0-9][0-9.]*-{arch}\.dmg( · \d+ MB)?",
+                                  lambda m: f"Sluice-{version}-{arch}.dmg" + (f" · {size(arch)} MB" if m.group(1) else ""),
+                                  parts[index])
+    return "".join(parts)
 def versions(text):
     text = re.sub(r"版本 [0-9][0-9.]*", f"版本 {version}", text)
     return re.sub(r"Version [0-9][0-9.]*", f"Version {version}", text)
