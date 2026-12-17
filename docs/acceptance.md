@@ -41,10 +41,10 @@ GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单�
 
 ### 1.1.2 网络裁决各状态的真实窗口（测试虚拟机）
 
-在测试虚拟机里造出五层裁决的每种状态，看侧栏、出口守护页、桌面守护卡片、通知列表“当前”项与节点页的真实窗口（2026-12-07 起）。只在虚拟机里改网络，宿主机不动。
+在测试虚拟机里造出五层裁决的每种状态，看侧栏、出口守护页、桌面守护小组件、通知列表“当前”项与节点页的真实窗口（2026-12-07 起）。只在虚拟机里改网络，宿主机不动。
 
-- 准备：`SLUICE_VM=sluice-test scripts/vm/verdict.sh`（`NO_BUILD=1` 跳过构建）。它构建内核与应用，拼一个只为看界面的测试包 `SluiceCheck.app`（带 `en.lproj`，所以能看英文；不是发布包：没有 Helper、菜单栏程序和签名身份），连同 `scripts/vm/verdict/` 与假门户复制到虚拟机 `~/verdict`。
-- 启动：虚拟机里 `~/verdict/app.sh start verdict.conf zh|en light|dark`。内核由脚本启动，应用用 CI 附着模式连上（`-SluiceE2ECards 1` 让附着模式也显示真实的桌面卡片；普通启动不能在未安装的 Sluice.app 里启动内核，它要找 Helper）。不接管系统代理、不开增强模式。
+- 准备：`SLUICE_VM=sluice-test scripts/vm/verdict.sh`（`NO_BUILD=1` 跳过构建）。它构建内核与应用，拼一个只为看界面的测试包 `SluiceCheck.app`（带 `en.lproj`，所以能看英文；带桌面小组件，标识符 `dev.sluice.Sluice.vmcheck.Widget`；不是发布包：没有 Helper、菜单栏程序和签名身份），连同 `scripts/vm/verdict/` 与假门户复制到虚拟机 `~/verdict`。
+- 启动：虚拟机里 `~/verdict/app.sh start verdict.conf zh|en light|dark`。内核由脚本启动，应用用 CI 附着模式连上（`-SluiceE2ECards 1` 让附着模式也给桌面小组件写快照；普通启动不能在未安装的 Sluice.app 里启动内核，它要找 Helper）。不接管系统代理、不开增强模式。
 - 造状态：`~/verdict/state.sh normal|exit|internet|captive|login|offline|confirm|restore`，`state.sh verdict` 打印内核裁决。虚拟机没有真外网（宿主机 NAT 被挡，见 1.1），所以：
   - 正常：把内核的探测地址 1.1.1.1 挂在 en0 上，内核对它的第一跳被拒绝即证实外网（拒绝也算到达）；pf 锚点 `com.apple/verdict` 挡掉 en0 上发往虚拟机网段以外的一切，使外网不通与宿主机无关。
   - 出口异常：策略组选 `HK 01`（指向 TEST-NET 地址 203.0.113.9，没人回应），经它发三次请求，节点阶段两次失败即出口失败。
@@ -53,10 +53,10 @@ GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单�
   - 断网：`offline 45` 关 en0 45 秒（ssh 随之断开，所以按下条整轮放后台跑）。
   - 确认中：断网后 en0 恢复、外网未证实且空闲，内核停在“正在确认联网”。
   - 只改虚拟机网络服务的 DNS 时才复位（DNS 一变就是新网络、新代次，会多出“网络已变化”）。
-- 整轮：`nohup ~/verdict/tour.sh <名字> zh|en light|dark &`，依次正常 → 出口异常 → 外网不通 → 恢复 → 网页认证 → 登录 → 断网 → 确认中 → 恢复，每个状态截整屏（守护页加桌面卡片）和打开通知列表的一张，裁决记在 `shots/<名字>/verdicts.txt`，跑完生成 `shots/<名字>.done`，约 8 分钟。
+- 整轮：`nohup ~/verdict/tour.sh <名字> zh|en light|dark &`，依次正常 → 出口异常 → 外网不通 → 恢复 → 网页认证 → 登录 → 断网 → 确认中 → 恢复，每个状态截整屏（守护页加桌面小组件）和打开通知列表的一张，裁决记在 `shots/<名字>/verdicts.txt`，跑完生成 `shots/<名字>.done`，约 8 分钟。
 - 节点页“无法读取订阅节点”：`app.sh start nodes.conf zh light nodes`（订阅地址 `127.0.0.1:8099` 此时没人监听），截图后 `python3 ~/verdict/serve.py &` 再点“重试”。
 - 延迟读数（2026-12-11）：`~/verdict/latency.sh start zh|en light|dark nodes|policy` 起本地节点（`latency.py`：三档往返延迟约 30/140/260 ms、一个通过但关闭连接的“没有往返延迟”、一个拒绝连接），并经 API 先做几轮测试（含 `日本 01` 一段失败），再用 `app.sh shot` 截图。虚拟机无外网，读数是本地夹具，不代表真实节点的分布。
-- `-SluiceE2ECards 1` 会把卡片开关、位置写进测试包自己的偏好域，只在测试虚拟机里用。
+- `-SluiceE2ECards 1` 让测试包写 `~/Library/Application Support/Sluice/Widgets/snapshot.json`，与已安装的 Sluice 共用这份快照，只在测试虚拟机里用；只看快照内容用截图命令 `widget-snapshot`（写成 JSON）。
 - 做不到：真外网（“正常”是本地拒绝模拟的）；Wi-Fi 换网与休眠唤醒；系统代理与增强模式下的同一组状态（附着模式不接管）。
 
 ### 1.2 本地夹具

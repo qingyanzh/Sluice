@@ -25,7 +25,9 @@ case ${BUILD_ARCH:-$(uname -m)} in
   *) echo "Unsupported DMG architecture: ${BUILD_ARCH:-$(uname -m)}" >&2; exit 2 ;;
 esac
 for binary in Contents/MacOS/Sluice Contents/MacOS/SluiceHelper Contents/Resources/sluice \
-  Contents/Library/LoginItems/SluiceMenuBar.app/Contents/MacOS/SluiceMenuBar; do
+  Contents/Library/LoginItems/SluiceMenuBar.app/Contents/MacOS/SluiceMenuBar \
+  Contents/PlugIns/SluiceWidget.appex/Contents/MacOS/SluiceWidget; do
+  [[ -f "dist/Sluice.app/$binary" ]] || { echo "$binary is missing. Rebuild the app (scripts/build-app.sh)." >&2; exit 2; }
   actual_arch=$(lipo -archs "dist/Sluice.app/$binary")
   [[ $actual_arch == "$expected_arch" ]] || {
     echo "$binary is $actual_arch; expected only $expected_arch. Rebuild the matching native app." >&2

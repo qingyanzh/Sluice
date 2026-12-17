@@ -10,8 +10,8 @@ import Foundation
 /// -SluiceE2EConfig /absolute/profile.conf uses that directory's real profiles.
 /// -SluiceE2EPane selects a pane/subpane (see `destinations`).
 /// -SluiceE2EReady /absolute/file.json reports a populated, positioned window.
-/// -SluiceE2ECards 1 shows the real desktop cards (`DesktopCards`), which attached runs leave
-/// out otherwise; their switches are read from UserDefaults.standard as usual.
+/// -SluiceE2ECards 1 lets the run write the desktop widgets' snapshot (`WidgetFeed`), which
+/// attached runs leave alone otherwise: the file is shared with the installed app.
 /// SLUICE_E2E_NODE_TESTS points to saved /v1/nodes/<name>/test responses, since
 /// GET snapshots expose health latency but not the detailed test response.
 struct E2ELaunch {

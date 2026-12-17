@@ -260,7 +260,7 @@ struct EgressGuardView: View {
         }
     }
 
-    /// 立即检测, 添加守护 and the desktop card, as Finder's toolbar items (docs/design-system.md 7.3).
+    /// 立即检测 and 添加守护, as Finder's toolbar items (docs/design-system.md 7.3).
     @ToolbarContentBuilder fileprivate func toolbarItems(_ settings: EgressGuardSettings) -> some CustomizableToolbarContent {
         PageItem("guard.check") {
             Button { Task { await core.refreshGuardFully() } } label: {
