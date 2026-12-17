@@ -22,8 +22,8 @@ struct DNSSettingsView: View {
     ]
 
     var body: some View {
-        // The window's width (`WideForm`): the resolver and its two lists side by side when wide.
         WideForm {
+            PageLead(text: core.profileScope)
             general
             ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
             ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
@@ -74,9 +74,10 @@ struct DNSSettingsView: View {
             ForEach(Self.fields, id: \.0) { key, label, placeholder in
                 // The label in the body face, the address in the code face (6.2).
                 LabeledContent {
-                    // The prompt is words (“系统 DNS”) in the body face; the address typed is code.
+                    // The prompt is words (“系统 DNS”) in the body face; the address typed is code. Both start
+                    // at the leading edge, so the prompt never reads as a value (visual direction 7).
                     TextField(L(label), text: binding(key), prompt: Text(L(placeholder)))
-                        .labelsHidden().codeInput(binding(key).wrappedValue).multilineTextAlignment(.trailing)
+                        .labelsHidden().codeInput(binding(key).wrappedValue)
                         // One width for every address field, at the row's trailing edge: the
                         // fields grew to the column (about 540 pt) and started wherever their
                         // label ended, so Fake IP stood out of line (VM 12-15).
@@ -111,7 +112,7 @@ struct DNSSettingsView: View {
         } header: {
             Text(L("解析"))
         } footer: {
-            Text(L("DNS 设置属于当前配置。加密 DNS 被规则拒绝时可能无法解析；DoQ 仅支持直连，需经代理时使用 DoH 或 DoT"))
+            Text(L("加密 DNS 被规则拒绝时可能无法解析；DoQ 仅支持直连，需经代理时使用 DoH 或 DoT"))
         }
         .disabled(!core.canChangeProfile && !saving)
         .animation(DS.spring, value: changes > 0)

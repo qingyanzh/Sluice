@@ -168,13 +168,16 @@ struct GuardWidgetView: View {
                 Text(refusal.at, style: .time).foregroundStyle(.secondary).monospacedDigit()
             }
             .font(.caption)
-        } else {
+        } else if !state.quietLine.isEmpty {
             Text(state.quietLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 
+    /// The latest refusals, or the held line; nothing at all when nothing happened (the count
+    /// in the header already says 0).
     @ViewBuilder
     private func latestList(_ state: GuardWidgetSnapshot, words: WidgetSnapshot.Words) -> some View {
+        if !state.latest.isEmpty || !state.quietLine.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
             Text(words.latest).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             if state.latest.isEmpty {
@@ -187,6 +190,7 @@ struct GuardWidgetView: View {
                     Text(refusal.at, style: .time).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
+        }
         }
     }
 }
@@ -212,13 +216,21 @@ struct AccountsWidgetView: View {
 
     var body: some View {
         if let snapshot = entry.snapshot, let accounts = snapshot.accounts, !accounts.services.isEmpty {
-            let services = family == .systemSmall ? Array(accounts.services.prefix(1)) : accounts.services
+            // Services with readings first: a service that only says why it has none takes one
+            // line at the end, not the top half (user 12-17).
+            let withReadings = accounts.services.filter { $0.status == nil }
+            let withoutReadings = accounts.services.filter { $0.status != nil }
+            // A service with nothing to show is one grey line at the foot, not half the widget
+            // (review 12-17: the empty half read as a failed load).
+            let services = family == .systemSmall ? Array((withReadings + withoutReadings).prefix(1))
+                : withReadings.isEmpty ? withoutReadings : withReadings
+            let footnotes = family == .systemSmall || withReadings.isEmpty ? [] : withoutReadings
             if family == .systemMedium && services.count > 1 {
                 // Medium with two services: side by side, the name and the gauges only; stacked,
                 // the second was cut off (VM 12-15). The account and plan are in the large size.
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(services.prefix(2)) { service in
-                        ServiceBlock(service: service, family: family, date: entry.date, compact: true)
+                        ServiceBlock(service: service, family: family, date: entry.date, words: snapshot.words, compact: true)
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                         if service.id != services.prefix(2).last?.id { Divider() }
                     }
@@ -227,8 +239,13 @@ struct AccountsWidgetView: View {
             } else {
                 VStack(alignment: .leading, spacing: family == .systemLarge ? 16 : 10) {
                     ForEach(services) { service in
-                        ServiceBlock(service: service, family: family, date: entry.date)
+                        // A medium widget has room for the name and the rings, not the account line.
+                        ServiceBlock(service: service, family: family, date: entry.date, words: snapshot.words,
+                                     compact: family == .systemMedium)
                         if service.id != services.last?.id { Divider() }
+                    }
+                    ForEach(footnotes) { service in
+                        Text("\(service.name) · \(service.status ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
@@ -248,6 +265,7 @@ private struct ServiceBlock: View {
     let service: AccountsWidgetSnapshot.Service
     let family: WidgetFamily
     let date: Date
+    let words: WidgetSnapshot.Words
     /// Name and gauges only (a medium widget with two services).
     var compact = false
 
@@ -262,7 +280,7 @@ private struct ServiceBlock: View {
                 }
                 Spacer(minLength: 0)
             }
-            if family != .systemSmall && !compact {
+            if family != .systemSmall && !compact && !service.account.isEmpty {
                 Text(service.account).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             if let status = service.status {
@@ -270,7 +288,7 @@ private struct ServiceBlock: View {
             } else {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(service.quotas.prefix(family == .systemSmall || compact ? 2 : 3)) { quota in
-                        QuotaGaugeView(quota: quota, large: family == .systemLarge)
+                        QuotaGaugeView(quota: quota, showsReset: family != .systemSmall, resets: words.resets ?? "%@", left: words.left, large: family == .systemLarge, short: compact)
                     }
                 }
             }
@@ -280,24 +298,45 @@ private struct ServiceBlock: View {
 
 private struct QuotaGaugeView: View {
     let quota: AccountsWidgetSnapshot.Quota
-    let large: Bool
+    let showsReset: Bool
+    let resets: String
+    /// Said under each ring with the window's name (“5 小时 剩余”): the ring shows what is left.
+    var left: String?
+    var large = false
+    /// Half a medium widget: a later day by its weekday alone, so the line fits.
+    var short = false
 
+    /// The ring with the share left in it (“70%”), then the window's name and when it resets as
+    /// a time, all centred on the ring: one unit (user 12-17: a bare “70” read as used or left,
+    /// and the countdown sat left of the ring).
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 3) {
             Gauge(value: min(100, max(0, quota.remaining ?? 0)), in: 0...100) {
                 Text(quota.title)
             } currentValueLabel: {
-                Text(quota.remaining.map { "\(Int($0.rounded()))" } ?? "—").monospacedDigit()
+                Text(quota.remaining.map { "\(Int($0.rounded()))%" } ?? "—").monospacedDigit()
             }
             .gaugeStyle(.accessoryCircularCapacity)
             .tint(quota.remaining == nil ? .secondary : quota.tone.color)
             .widgetAccentable()
-            Text(quota.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            if large, let reset = quota.resetsAt, reset > Date() {
-                Text(reset, style: .relative).font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            // The large size has the room: the rings grow instead of leaving it empty.
+            .scaleEffect(large ? 1.3 : 1).padding(.vertical, large ? 8 : 0)
+            Text(left.map { "\(quota.title) \($0)" } ?? quota.title).font(.caption2.weight(.medium)).lineLimit(1)
+            if showsReset, let reset = quota.resetsAt, reset > Date() {
+                Text(String(format: resets, Self.when(reset, short: short))).font(.caption2).foregroundStyle(.secondary)
+                    .monospacedDigit().lineLimit(1)
             }
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+    }
+
+    /// A time today, else the weekday and time: a moment, not a countdown that is stale the
+    /// minute after the widget is drawn.
+    static func when(_ date: Date, short: Bool = false) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(.dateTime.hour().minute())
+            : short ? date.formatted(.dateTime.weekday(.abbreviated))
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 }
 
@@ -335,7 +374,7 @@ enum WidgetPreview {
                            .init(id: "chatgpt", name: "ChatGPT", word: w("出口一致"), tone: .ok),
                            .init(id: "gemini", name: "Gemini", word: w("出口一致"), tone: .ok)],
                 latest: [.init(id: "1", host: "claude.ai", at: now.addingTimeInterval(-300))],
-                quietLine: w("近期无拦截")),
+                quietLine: ""),
             // Both services, so the gallery's medium and large previews show what the widget holds.
             accounts: AccountsWidgetSnapshot(services: [
                 .init(id: "chatgpt", name: "ChatGPT", account: "name@example.com", plan: "Plus", status: nil,

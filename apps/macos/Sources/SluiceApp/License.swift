@@ -456,30 +456,64 @@ struct AccountSettingsCard: View {
 
     @MainActor init(license: LicenseManager? = nil) { self.license = license ?? .shared }
 
+    /// The account as rows of the settings form (visual direction 4, 12-17): the account and its
+    /// licence, this Mac and its last sync (or why it could not sync), and taking this Mac off the
+    /// licence as a red line of its own at the end. Each a row of its own, so the form draws the
+    /// separators; until 12-17 the rows sat in one row with an error indented under them.
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch license.status {
-            case .unchecked:
-                SettingsRow(title: "授权验证", detail: "此构建未启用") { EmptyView() }
-            case .signedOut:
-                SettingsRow(title: "登录 Sluice 账户",
-                            detail: "注册后可免费试用 14 天，每台已登录的 Mac 占用一个授权名额") {
-                    HStack(spacing: 12) {
-                        Button("注册账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) }
-                            .glassButton()
-                        Button("登录…") { AccountWindow.show() }.glassButton(prominent: true)
-                    }
+        switch license.status {
+        case .unchecked:
+            SettingsRow(title: "授权验证", detail: "此构建未启用") { EmptyView() }
+        case .signedOut:
+            SettingsRow(title: "登录 Sluice 账户",
+                        detail: "注册后可免费试用 14 天，每台已登录的 Mac 占用一个授权名额") {
+                HStack(spacing: 12) {
+                    Button { NSWorkspace.shared.open(license.website.appendingPathComponent("signup.html")) } label: { LeavesApp(title: "注册账户") }
+                        .glassButton()
+                    Button("登录…") { AccountWindow.show() }.glassButton(prominent: true)
                 }
-            default:
-                signedIn
             }
-            if let message = actionError ?? license.syncError {
-                Text(message).font(DS.footnote).foregroundStyle(Verdict.attention.color)
-                    .padding(.leading, 32).padding(.trailing, 16).padding(.bottom, 12)
+        default:
+            signedIn
+        }
+    }
+
+    @ViewBuilder private var signedIn: some View {
+        let c = license.claims
+        // The Sluice account's email is an account too: masked while 账号 is hidden, the eye
+        // beside it (`PrivacyDisplay`); the row offers no copy. The licence is its description,
+        // said once (“终身授权 · 已用 1 / 6 台设备”), coloured only when it asks for action.
+        SettingsRow(title: c.map { privacy.account($0.email) } ?? "Sluice", detail: statusLine, status: attention) {
+            HStack(spacing: 12) {
+                if c != nil { PrivacyEyeButton(kind: .account) }
+                Button { NSWorkspace.shared.open(license.website.appendingPathComponent("account.html")) } label: {
+                    LeavesApp(title: isLapsed ? "续费" : "管理账户")
+                }
+                .glassButton(prominent: isLapsed)
             }
         }
-        .animation(DS.spring, value: license.status)
-        .animation(DS.spring, value: license.syncError)
+        // This Mac and its sync: the error, when there is one, is this row's description.
+        SettingsRow(title: "这台 Mac", detail: license.syncError ?? deviceLine,
+                    status: license.syncError == nil ? nil : (L("同步失败"), Verdict.attention.color)) {
+            Button { Task { await license.refresh() } } label: {
+                Label {
+                    Text("同步授权")
+                } icon: {
+                    Image(systemName: "arrow.clockwise")
+                        .opacity(license.syncing ? 0 : 1)
+                        .overlay {
+                            if license.syncing { ProgressView().controlSize(.small) }
+                        }
+                }
+            }
+            .glassButton().disabled(license.syncing).adaptiveAction("同步授权", help: "立即同步授权")
+        }
+        // The one destructive action, alone at the end in red words, no fill (visual direction 9).
+        VStack(alignment: .leading, spacing: 4) {
+            Button("取消这台 Mac 的授权", role: .destructive) { confirmDeactivate = true }
+                .buttonStyle(.plain).foregroundStyle(Verdict.problem.color).disabled(working)
+            if let actionError { Text(actionError).font(DS.footnote).foregroundStyle(Verdict.attention.color) }
+        }
         .confirmationDialog("取消这台 Mac 的授权", isPresented: $confirmDeactivate, titleVisibility: .visible) {
             Button("取消授权", role: .destructive) { deactivate() }
             Button("取消", role: .cancel) {}
@@ -488,33 +522,11 @@ struct AccountSettingsCard: View {
         }
     }
 
-    @ViewBuilder private var signedIn: some View {
-        let c = license.claims
-        // The Sluice account's email is an account too: masked while 账号 is hidden, the eye
-        // beside it (`PrivacyDisplay`); the row offers no copy.
-        SettingsRow(title: c.map { privacy.account($0.email) } ?? "Sluice", detail: statusLine) {
-            AdaptiveToolbar(spacing: 12) {
-                if c != nil { PrivacyEyeButton(kind: .account) }
-                StatusBadge(text: badge.0, tone: badge.1).fixedSize()
-                Button { Task { await license.refresh() } } label: {
-                    Label {
-                        Text("同步授权")
-                    } icon: {
-                        Image(systemName: "arrow.clockwise")
-                            .opacity(license.syncing ? 0 : 1)
-                            .overlay {
-                                if license.syncing { ProgressView().controlSize(.small) }
-                            }
-                    }
-                }
-                .glassButton().disabled(license.syncing).adaptiveAction("同步授权", help: "立即同步授权")
-                Button(isLapsed ? "续费…" : "管理账户") { NSWorkspace.shared.open(license.website.appendingPathComponent("account.html")) }
-                    .glassButton(prominent: isLapsed)
-            }
-        }
-        SettingsRow(title: "这台 Mac", detail: deviceLine) {
-            Button("取消这台 Mac 的授权", role: .destructive) { confirmDeactivate = true }
-                .glassButton().disabled(working)
+    /// The licence's state in words before its line, only when it asks for action.
+    private var attention: (text: String, tone: Color)? {
+        switch license.status {
+        case .expired, .stale: (badge.0, badge.1)
+        default: nil
         }
     }
 
@@ -542,7 +554,7 @@ struct AccountSettingsCard: View {
         case .trial: return String(format: L("免费试用至 %@"), date) + " · " + seats
         case .expired: return String(format: L("已于 %@ 到期"), date)
         default:
-            if c.expires >= LicenseManager.lifetimeExpires { return L("永久有效") + " · " + seats }
+            if c.expires >= LicenseManager.lifetimeExpires { return L("终身授权") + " · " + seats }
             return String(format: L("有效期至 %@"), date) + " · " + seats
         }
     }
@@ -713,5 +725,16 @@ enum AccountWindow {
     static func close() {
         window?.close()
         window = nil
+    }
+}
+
+/// A button's words when it opens a web page: the title, then ↗ (visual direction 9).
+struct LeavesApp: View {
+    let title: String
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(L(title))
+            Image(systemName: "arrow.up.right").font(DS.footnote)
+        }
     }
 }

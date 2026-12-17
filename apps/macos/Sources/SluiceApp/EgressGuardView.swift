@@ -52,16 +52,14 @@ struct EgressGuardView: View {
 
     var body: some View {
         let settings = core.guardSettings
-        // The window's width (`WideForm`): notices, the conclusion and the services table across
-        // it, the protection options in columns when wide.
+        // One column (`WideForm`): notices, the conclusion, the services table, then the options.
         WideForm {
-            notices.wideSection()
+            notices
             Section {
                 conclusion(settings)
                 LabeledContent("本机 IP") { realAddress }
                 statusProblems
             }
-            .wideSection()
             if settings.entries.isEmpty {
                 // The services to pick are the toolbar's 添加守护 list: the page only says there
                 // are none yet (docs/design-system.md 7.3).
@@ -77,7 +75,6 @@ struct EgressGuardView: View {
                     // empty state sat in the left third of a wide window).
                     .frame(maxWidth: .infinity)
                 }
-                .wideSection()
             } else {
                 Section {
                     GuardServicesList(core: core, entries: settings.entries, selected: $selected,
@@ -85,7 +82,6 @@ struct EgressGuardView: View {
                 } header: {
                     Text(L("服务 · \(settings.entries.count)"))
                 }
-                .wideSection()
             }
             options(settings)
         }
@@ -291,50 +287,44 @@ struct EgressGuardView: View {
     // MARK: Options
 
     /// The protection switches in three groups by what they guard: interception, DNS, and
-    /// watching and sharing. Two to a row (a wide page has the room), each with what it does under
-    /// its name; a switch that needs another stays in that switch's group.
+    /// watching and sharing. One switch to a row, as every settings row (visual direction 4, 12-17:
+    /// two to a row wrapped every description), each with what it does under its name; a switch that needs another stays in that switch's group.
     @ViewBuilder private func options(_ settings: EgressGuardSettings) -> some View {
         let locked = (settings.entries.isEmpty && !state.killSwitchOn) || !core.canChangeProfile
         Section {
-            optionGrid {
-                option("严格模式", detail: "Sluice 未运行或被绕过时仍拦截，需增强模式",
-                       isOn: settings.strict, enabled: true) { s, on in s.strict = on }
-                option("断网保护", detail: "开启后阻止流量直连，关闭后撤销系统断网保护",
-                       isOn: settings.killSwitch || state.killSwitchOn, enabled: settings.strict || state.killSwitchOn,
-                       status: killSwitchStatus(settings)) { s, on in s.killSwitch = on }
-                option("阻止 IPv6 绕行", detail: "网络无 IPv6 时阻断，防止 IPv6 绕过隧道",
-                       isOn: settings.blockIPv6Bypass, enabled: true, status: enhancedOnly(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
-                option("防 WebRTC 泄漏", detail: "阻止 STUN/TURN 地址探测直连，原生应用同样生效",
-                       isOn: settings.blockWebRTCLeak, enabled: true, status: enhancedOnly(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
-            }
+            option("严格模式", detail: "Sluice 未运行或被绕过时仍拦截，需增强模式",
+                   isOn: settings.strict, enabled: true) { s, on in s.strict = on }
+            option("断网保护", detail: "开启后阻止流量直连，关闭后撤销系统断网保护",
+                   isOn: settings.killSwitch || state.killSwitchOn, enabled: settings.strict || state.killSwitchOn,
+                   status: killSwitchStatus(settings)) { s, on in s.killSwitch = on }
+            option("阻止 IPv6 绕行", detail: "网络无 IPv6 时阻断，防止 IPv6 绕过隧道",
+                   isOn: settings.blockIPv6Bypass, enabled: true, status: enhancedOnly(settings.blockIPv6Bypass)) { s, on in s.blockIPv6Bypass = on }
+            option("防 WebRTC 泄漏", detail: "阻止 STUN/TURN 地址探测直连，原生应用同样生效",
+                   isOn: settings.blockWebRTCLeak, enabled: true, status: enhancedOnly(settings.blockWebRTCLeak)) { s, on in s.blockWebRTCLeak = on }
         } header: {
             Text("拦截")
         }
         .disabled(locked)
         Section {
-            optionGrid {
-                option("拦截应用内加密 DNS", detail: "强制使用系统 DNS，确保按域名识别",
-                       isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
-                option("DNS 本地应答", detail: settings.ech ? "地址在本地应答，HTTPS 记录经守护出口查询" : "受守护域名本地解析，不发往上游",
-                       isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
-                option("允许 ECH", detail: "增强模式下，经已验证出口查询加密握手配置",
-                       isOn: settings.ech, enabled: settings.localDNS, status: enhancedOnly(settings.ech)) { s, on in s.ech = on }
-            }
+            option("拦截应用内加密 DNS", detail: "强制使用系统 DNS，确保按域名识别",
+                   isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
+            option("DNS 本地应答", detail: settings.ech ? "地址在本地应答，HTTPS 记录经守护出口查询" : "受守护域名本地解析，不发往上游",
+                   isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
+            option("允许 ECH", detail: "增强模式下，经已验证出口查询加密握手配置",
+                   isOn: settings.ech, enabled: settings.localDNS, status: enhancedOnly(settings.ech)) { s, on in s.ech = on }
         } header: {
             Text("DNS")
         }
         .disabled(locked)
         Section {
             monitorRow
-            optionGrid {
-                Toggle(isOn: $shareFindings) {
-                    Text("共享发现")
-                    Text("匿名上报新发现的应用与地址，同步到所有设备")
-                }
-                Toggle(isOn: $shareUsage) {
-                    Text("共享使用统计")
-                    Text("每天匿名上报已启用守护的服务，用于确定预设的维护优先级")
-                }
+            Toggle(isOn: $shareFindings) {
+                Text("共享发现")
+                Text("匿名上报新发现的应用与地址，同步到所有设备")
+            }
+            Toggle(isOn: $shareUsage) {
+                Text("共享使用统计")
+                Text("每天匿名上报已启用守护的服务，用于确定预设的维护优先级")
             }
         } header: {
             Text("监测与共享")
@@ -342,21 +332,6 @@ struct EgressGuardView: View {
             Text("TCP 特征与延迟由出口链路决定；浏览器指纹和网站存储由浏览器管理")
         }
         .disabled(locked)
-    }
-
-    /// Switches two to a row while each keeps about 300 pt (its name, what it does, the switch),
-    /// else one to a row: two fixed columns squeezed each description to three or four lines in a
-    /// narrow window (VM 12-15). An adaptive grid reported a width wider than the page and pushed
-    /// it under the sidebar, so the two forms are explicit.
-    private func optionGrid<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        let rows = content()
-        return ViewThatFits(in: .horizontal) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 32, alignment: .top), GridItem(.flexible(), alignment: .top)],
-                      alignment: .leading, spacing: 12) { rows }
-                .frame(minWidth: 632)
-            VStack(alignment: .leading, spacing: 12) { rows }
-        }
-        .padding(.vertical, 4)
     }
 
     /// A status said next to a switch: its words, coloured only when it asks for attention.

@@ -115,11 +115,10 @@ struct ActivityColumns: View {
         .background(Self.pageBackground)
     }
 
-    /// The page itself is the system's, as every other page (12-15: the activity page alone had
-    /// the under-page grey, two page colours in one window). A card is the grouped surface every
-    /// settings page uses (`WideForm`), so the cards still stand off the page in both looks.
-    static let cardBackground = Color(nsColor: .quaternarySystemFill)
-    static let pageBackground = Color.clear
+    /// The same surfaces as every settings page (visual direction 2, 12-17): white cards on the
+    /// light grey page, one step lighter than the page in dark mode.
+    static let cardBackground = DS.formCard
+    static let pageBackground = DS.formPage
 
     /// The rates and apps from the exit flow's tracker (its smoothed readings), so the band, the
     /// rows and the cards say the same; read from the open connections of one moment, the total
@@ -225,10 +224,10 @@ private struct DashboardSurface: ViewModifier {
 
 
 extension View {
-    /// A card of the activity page (7.4): the system's content background on the window's,
-    /// 12 pt corners and a hairline edge; no glass, shadow or gradient (0.3).
+    /// A card of the activity page (7.4): the settings pages' white card on the grey page,
+    /// 12 pt corners and the hairline edge; no glass, shadow or gradient (0.3).
     func activityCard() -> some View {
         background(ActivityColumns.cardBackground, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.stroke.opacity(0.5), lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
     }
 }

@@ -92,6 +92,10 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         public var noSavedAccountsDetail = "在 Sluice 的账号切换页保存账号后显示额度"
         public var notRunning = "Sluice 未运行"
         public var more = "另有 %d 个服务"
+        /// Optional, so a snapshot written before 12-17 still decodes.
+        public var resets: String? = "%@ 重置"
+        /// Said once above the gauges: they show what is left, not what is used.
+        public var left: String? = "剩余"
         public init() {}
     }
     public var written: Date

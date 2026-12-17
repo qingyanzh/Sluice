@@ -58,23 +58,4 @@ struct LanSettings: Equatable {
         if gatewayMode { out = ConfigText.setGeneral("gateway-mode", "true", in: out) }
         return out
     }
-
-    /// This Mac's IPv4 addresses on its Wi-Fi and Ethernet interfaces.
-    static func localAddresses() -> [String] {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return [] }
-        defer { freeifaddrs(list) }
-        var out: [String] = []
-        var cursor = list
-        while let entry = cursor {
-            defer { cursor = entry.pointee.ifa_next }
-            guard let pointer = entry.pointee.ifa_addr, pointer.pointee.sa_family == UInt8(AF_INET),
-                  String(cString: entry.pointee.ifa_name).hasPrefix("en"), entry.pointee.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
-            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            guard getnameinfo(pointer, socklen_t(pointer.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
-            let address = String(cString: host)
-            if !address.hasPrefix("169.254."), !out.contains(address) { out.append(address) }
-        }
-        return out
-    }
 }

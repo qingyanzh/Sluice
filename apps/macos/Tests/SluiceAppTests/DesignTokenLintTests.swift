@@ -582,6 +582,8 @@ final class DesignTokenLintTests: XCTestCase {
             "progress": ["AccountManagementComponents.swift": 1],
             // The activity page's exit-guard line.
             "guarded": ["ActivityExitFlow.swift": 1],
+            // A chart's chosen mark, the one data colour.
+            "data": ["TokenUsageView.swift": 1],
         ]
         let use = try NSRegularExpression(pattern: #"AccentRole\.(\w+)"#)
         var found: [String: [String: Int]] = [:]

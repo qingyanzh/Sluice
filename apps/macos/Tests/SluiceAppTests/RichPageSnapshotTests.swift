@@ -77,6 +77,19 @@ final class RichPageSnapshotTests: XCTestCase {
             """)
             try text.write(to: config, atomically: true, encoding: .utf8)
         }
+        // SLUICE_REVIEW_SERVICE: listening ports and LAN sharing on, for the proxy service page.
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_SERVICE"] != nil {
+            let text = try String(contentsOf: config, encoding: .utf8).replacingOccurrences(of: "[General]\n", with: """
+            [General]
+            http-listen = 127.0.0.1:6252
+            socks5-listen = 127.0.0.1:6253
+            api-listen = 127.0.0.1:6170
+            allow-lan = true
+            gateway-mode = true
+
+            """)
+            try text.write(to: config, atomically: true, encoding: .utf8)
+        }
         // SLUICE_REVIEW_GUARD: two guarded services, for the egress guard page.
         if ProcessInfo.processInfo.environment["SLUICE_REVIEW_GUARD"] != nil {
             let handle = try FileHandle(forWritingTo: config)
@@ -153,6 +166,10 @@ final class RichPageSnapshotTests: XCTestCase {
             PolicyGroup(group: "自动", type: "url-test", selected: main, options: [option(main, 302), option(backup, 745)] + nodes.dropFirst(2).prefix(10).map { option($0.id, core.nodeLatencies[$0.id]) }),
         ]
 
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_SERVICE"] != nil {
+            core.state = .running
+            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+        }
         return (core, defaults, { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) })
     }
 
@@ -218,7 +235,9 @@ final class RichPageSnapshotTests: XCTestCase {
         switch ProcessInfo.processInfo.environment["SLUICE_REVIEW_PANE"] {
         case "policy": core.requestedPane = .policy
         case "rules": core.requestedPane = .rule
-        case "tokens": core.requestedPane = .tokenUsage
+        case "tokens":
+            core.requestedPane = .tokenUsage
+            TokenUsageStore.shared = TokenUsageStore(events: [.codex: PageSnapshotTests.tokenEvents()], now: PageSnapshotTests.tokenNow)
         case "accounts": core.requestedPane = .accounts
         // Any other page by its name (`egressGuard`, `ruleSets`, `modules`, `scripts`, `rewrite`,
         // `dns`, `service`, `profile`).

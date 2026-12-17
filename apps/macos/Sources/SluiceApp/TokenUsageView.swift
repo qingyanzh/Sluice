@@ -6,7 +6,9 @@ import SluiceMenuKit
 /// The token logs, read in the background: once in full, then only what was appended.
 @MainActor
 final class TokenUsageStore: ObservableObject {
-    static let shared = TokenUsageStore()
+    /// The app's store. A variable only so the real-window review render can give it fixed
+    /// events (it read this Mac's logs and showed "正在读取会话记录…").
+    static var shared = TokenUsageStore()
 
     @Published private(set) var events: [TokenTool: [TokenEvent]] = [:]
     @Published private(set) var loading = false
@@ -160,29 +162,20 @@ struct TokenUsageSection: View {
     var previewHover: Int? = nil
 
     private var origin: String {
-        tool == .codex ? L("统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话")
-                       : L("统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话")
+        tool == .codex ? L("统计本机 Codex 会话（ChatGPT 应用与 codex 命令），不含普通对话。")
+                       : L("统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话。")
     }
 
-    /// The models that get their own colour: the largest four over the shown bars.
-    private func palette(_ buckets: [TokenReport.Bucket]) -> [String: Color] {
-        var totals: [String: Int] = [:]
-        for bucket in buckets { for line in bucket.breakdown.models { totals[line.name, default: 0] &+= line.counts.total } }
-        let top = totals.sorted { $0.value > $1.value }.prefix(DS.series.count).map(\.key)
-        return Dictionary(uniqueKeysWithValues: top.enumerated().map { ($0.element, DS.series[$0.offset]) })
-    }
-
-    private static let otherModels = "其他"
 
     var body: some View {
         let buckets = report.buckets(scale)
         let current = buckets.first { $0.start == chosen } ?? buckets.last
-        let colours = palette(buckets)
-        // The period's readings across the page, then the chart under them: one group across
-        // both columns of the page (`WideForm`), the lists side by side below (12-12).
+        // The page's one line first (what is counted), then the period's readings over the
+        // chart, then one list per breakdown, all in one column (visual direction, 12-17).
+        Section {} footer: { Text(origin).font(DS.body) }
         Section {
             summary(current)
-            chart(buckets, current: current, colours: colours)
+            chart(buckets, current: current)
         } header: {
             HStack(spacing: DS.inline) {
                 Text(titled ? L("Token 用量") : (current.map { TokenReport.title($0.start, scale: scale) } ?? ""))
@@ -193,28 +186,25 @@ struct TokenUsageSection: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()
             }
-        } footer: {
-            Text(origin).font(DS.footnote).foregroundStyle(DS.ink2)
         }
-        .wideSection()
         .onAppear {
             if let previewHover { let all = report.buckets(scale); if all.count > previewHover { chosen = all[all.count - 1 - previewHover].start } }
         }
         if let breakdown = current?.breakdown, loaded, breakdown.total.total > 0 {
-            Section("模型") { lines(breakdown.models, of: breakdown.total.total, colours: colours) }
-            Section("来源") { lines(breakdown.sources, of: breakdown.total.total, colours: nil) }
-            if !breakdown.accounts.isEmpty {
-                Section { lines(breakdown.accounts, of: breakdown.total.total, colours: nil) } header: {
+            Section("模型") { lines(breakdown.models, of: breakdown.total.total) }
+            // A list of one at 100% says nothing the total does not: shown from two entries.
+            if breakdown.sources.count > 1 { Section("来源") { lines(breakdown.sources, of: breakdown.total.total) } }
+            if breakdown.accounts.count > 1 {
+                Section { lines(breakdown.accounts, of: breakdown.total.total) } header: {
                     HStack(spacing: DS.inline) { Text("账号"); Spacer(minLength: DS.inline); PrivacyEyeButton(kind: .account) }
                 }
             }
         } else {
             // Under the chart at its width: alone in a half column it left the other half empty
-            // (VM 12-15). The chart's colours are named by the 模型 section when there is usage.
+            // (VM 12-15).
             Section {
                 Text(L(loaded ? "此期间无用量" : "正在读取会话记录…")).foregroundStyle(DS.ink2)
             }
-            .wideSection()
         }
     }
 
@@ -238,8 +228,9 @@ struct TokenUsageSection: View {
             else { Text(verbatim: DisplayFormat.none).font(DS.display).foregroundStyle(DS.ink3) }
         }
         ViewThatFits(in: .horizontal) {
+            // Six equal columns: the total leads by its size, not by a wider column.
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                total.frame(minWidth: 140, alignment: .leading)
+                total.frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
                 ForEach(readings, id: \.0) { reading in tile(reading).frame(minWidth: 88, maxWidth: .infinity, alignment: .leading) }
             }
             VStack(alignment: .leading, spacing: 12) {
@@ -272,25 +263,22 @@ struct TokenUsageSection: View {
 
     /// One bar per day, week or month, stacked by model (the largest four, the rest as one), in
     /// Swift Charts with the system's axes; a click makes a bar the period shown above.
-    private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?, colours: [String: Color]) -> some View {
+    /// One colour for the data (user 12-17: the per-model hues, faded on unchosen bars, read as
+    /// lilac, pink and teal that meant nothing): every bar the period's total in a quiet grey,
+    /// the chosen bar in the accent. Models are told apart by name in the 模型 list, not by hue.
+    private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?) -> some View {
         let labels = buckets.enumerated().map { index, bucket in
             TokenReport.label(bucket.start, scale: scale, latest: index == buckets.count - 1)
         }
-        let names = colours.sorted { $0.key < $1.key }.map(\.key)
         let every = max(1, buckets.count / 6)
         let shownLabels = labels.enumerated().filter { ($0.offset - (labels.count - 1)) % every == 0 }.map(\.element)
         return Chart {
             ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
-                ForEach(segments(bucket, colours: colours), id: \.0) { name, count in
-                    BarMark(x: .value("时间", labels[index]), y: .value("Token", loaded ? count : 0))
-                        .foregroundStyle(by: .value("模型", name))
-                        .opacity(bucket.start == current?.start ? 1 : 0.45)
-                }
+                BarMark(x: .value("时间", labels[index]), y: .value("Token", loaded ? bucket.breakdown.total.total : 0))
+                    .foregroundStyle(bucket.start == current?.start ? AccentRole.data.color : DS.chartRest)
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
             }
         }
-        .chartForegroundStyleScale(domain: names + [Self.otherModels],
-                                   range: names.map { colours[$0] ?? DS.ink3 } + [DS.ink3])
-        .chartLegend(.hidden)
         // A label on every few bars, counted back from the latest, so they never crowd.
         .chartXAxis {
             AxisMarks { value in
@@ -321,39 +309,21 @@ struct TokenUsageSection: View {
         .accessibilityLabel(L("Token 用量趋势"))
     }
 
-    /// A bar's parts: the coloured models, then the rest together.
-    private func segments(_ bucket: TokenReport.Bucket, colours: [String: Color]) -> [(String, Int)] {
-        let lines = bucket.breakdown.models
-        let other = lines.filter { colours[$0.name] == nil }.reduce(0) { $0 &+ $1.counts.total }
-        return lines.filter { colours[$0.name] != nil }.map { ($0.name, $0.counts.total) } + (other > 0 ? [(Self.otherModels, other)] : [])
-    }
-
-    /// A list's rows: the name (a model with its colour's dot), the tokens and the share.
-    @ViewBuilder private func lines(_ lines: [TokenReport.Line], of total: Int, colours: [String: Color]?) -> some View {
+    /// A list's rows, each one line: the name, then the share as a short bar in the accent (the
+    /// one data colour), the tokens and the share in figures, so the largest reads at a glance.
+    @ViewBuilder private func lines(_ lines: [TokenReport.Line], of total: Int) -> some View {
         ForEach(lines.prefix(8)) { line in
-            // The name, the tokens and the share, and the share as a thin bar under them (in the
-            // model's colour where it has one), so the largest reads at a glance.
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: DS.inline) {
-                    if let colours { Circle().fill(colours[line.name] ?? DS.ink3).frame(width: 8, height: 8) }
-                    // Source names are ours (“ChatGPT 应用”) and translate; model names stay as they are.
-                    // An account's email masked while 账号 is hidden (`PrivacyDisplay`).
-                    let name = privacy.account(L(line.name))
-                    Text(verbatim: name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(privacy.account(line.name))
-                    Spacer(minLength: DS.inline)
-                    TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.body)
-                    Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)
-                        .frame(minWidth: 40, alignment: .trailing)
-                }
-                GeometryReader { geometry in
-                    Capsule().fill(Color(nsColor: .quaternaryLabelColor))
-                        .overlay(alignment: .leading) {
-                            Capsule().fill(colours?[line.name] ?? DS.ink3)
-                                .frame(width: max(2, geometry.size.width * CGFloat(line.counts.total) / CGFloat(max(total, 1))))
-                        }
-                }
-                .frame(height: 4)
-                .accessibilityHidden(true)
+            HStack(spacing: 12) {
+                // Source names are ours (“ChatGPT 应用”) and translate; model names stay as they are.
+                // An account's email masked while 账号 is hidden (`PrivacyDisplay`).
+                let name = privacy.account(L(line.name))
+                Text(verbatim: name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(privacy.account(line.name))
+                Spacer(minLength: DS.inline)
+                ShareBar(fraction: Double(line.counts.total) / Double(max(total, 1))).frame(width: 180)
+                TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.body)
+                    .frame(minWidth: 64, alignment: .trailing)
+                Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)
+                    .frame(minWidth: 40, alignment: .trailing)
             }
         }
         if lines.count > 8 {
@@ -382,3 +352,4 @@ struct TokenAmount: View {
         }
     }
 }
+

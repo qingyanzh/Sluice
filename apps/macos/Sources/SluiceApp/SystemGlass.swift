@@ -321,6 +321,9 @@ enum AccentRole {
     case progress
     /// The activity page's exit-guard line in the exit flow (7.4).
     case guarded
+    /// The one data colour on a chart: the chosen mark, the rest neutral (visual direction 5,
+    /// 12-17: per-series hues read as lilac, pink and teal that meant nothing).
+    case data
 
     var color: Color { DS.accent }
 }

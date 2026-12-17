@@ -377,11 +377,12 @@ final class PageSnapshotTests: XCTestCase {
 
     /// The account rows as 设置 → 账户与授权 draws them, once per 隐藏邮箱 store.
     @MainActor static func signedInAccount(_ license: LicenseManager, shown: UserDefaults, hidden: UserDefaults) -> some View {
-        Form {
+        // The settings window's own container (`WideForm`), not the system grouped form it left.
+        WideForm {
             SettingsGroup(title: "账户与授权") { AccountSettingsCard(license: license) }.defaultAppStorage(shown)
             SettingsGroup(title: "账户与授权") { AccountSettingsCard(license: license) }.defaultAppStorage(hidden)
         }
-        .formStyle(.grouped).frame(width: 720, height: 420)
+        .frame(width: 720, height: 460)
     }
 
     static func quicEntry() -> EgressGuardSettings.Entry {

@@ -76,7 +76,7 @@ import XCTest
         }
         for c in [NetworkVerdictPresentation.Conclusion.exitFailed, .confirming(nil), .confirming(.exit), .normal] {
             XCTAssertFalse(verdict(c).networkDown, "\(c) is not a network outage")
-            XCTAssertEqual(GuardDesktopLines.quietLine(verdict(c), held: 0), L("近期无拦截"), "\(c)")
+            XCTAssertEqual(GuardDesktopLines.quietLine(verdict(c), held: 0), "", "\(c)")
             XCTAssertEqual(GuardDesktopLines.quietLine(verdict(c), held: 2), GuardStatus.heldDetail(2), "\(c)")
             XCTAssertNotEqual(EgressGuardPresentation.badge(nil, running: true, network: verdict(c)).0, L("等待联网"), "\(c)")
         }
