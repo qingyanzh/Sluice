@@ -74,8 +74,11 @@ public struct MenuRowData: Codable, Equatable, Sendable {
         public var failed: Bool
         /// The test's count while it runs (absent from an older app: no count shown).
         public var progress: LatencyTestProgress?
-        public init(testing: Bool, failed: Bool, progress: LatencyTestProgress? = nil) {
-            self.testing = testing; self.failed = failed; self.progress = progress
+        /// A test from this menu has run and ended (the app's view knows: it saw the test run).
+        /// The helper's own click is not a test that ran (absent from an older app: false).
+        public var finished: Bool?
+        public init(testing: Bool, failed: Bool, progress: LatencyTestProgress? = nil, finished: Bool = false) {
+            self.testing = testing; self.failed = failed; self.progress = progress; self.finished = finished
         }
     }
 

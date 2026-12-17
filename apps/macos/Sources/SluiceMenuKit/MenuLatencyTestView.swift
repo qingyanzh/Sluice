@@ -23,25 +23,35 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
     private let isTesting: () -> Bool
     private let failure: () -> Bool
     private let progress: () -> LatencyTestProgress?
+    /// The owner's word that a test from this menu has finished (the menu bar helper reads the
+    /// app's); nil: this view saw the owner report a test running and then stop.
+    private let finished: (() -> Bool)?
     private let action: () -> Void
     public var refreshResults: (() -> Void)?
     /// The values the view shows, read for the menu bar helper.
     public var isTestingNow: Bool { isTesting() }
     public var failedNow: Bool { failure() }
     public var progressNow: LatencyTestProgress? { isTesting() ? progress() : nil }
+    public var finishedNow: Bool { finished?() ?? (sawTesting && !isTesting()) }
     private let selectionBackground = MenuSelectionMaterial()
     private var tracking: NSTrackingArea?
     private var timer: Timer?
+    /// The owner reported a test running while this menu was open: a click alone does not count,
+    /// since the owner may not have started one yet (the helper's click reaches the app a moment
+    /// later) or may have declined; the row said 测试完成 before the test began.
     private var sawTesting = false
     private var resultRefreshed = false
     public private(set) var hovered = false
-    /// Where AppKit draws the titles of this menu's system rows, measured from them once the
-    /// menu is on screen (`alignWithSystemRows`): 14 pt without a check-mark column and 28 pt
-    /// with one on macOS 27, so it is read, never assumed.
+    /// Where AppKit draws the titles of this menu's system rows (14 pt without a check-mark column,
+    /// 28 pt with one on macOS 27), read before each frame (`viewWillDraw`) once AppKit has laid
+    /// the window out, so it is read, never assumed; the title is not drawn until then.
     public private(set) var measuredTitleInset: CGFloat?
     nonisolated(unsafe) private static var reportedUnmeasured = false
     private var unmeasuredTries = 0
+    private var fellBack = false
     public var titleLeadingInset: CGFloat { measuredTitleInset ?? MenuColumnView.leadingInset + 18 }
+    /// Whether the title knows where it goes: read from the system rows, or fallen back.
+    public var placed: Bool { measuredTitleInset != nil || fellBack }
     /// The speedometer sits in the gutter before the title, only where the gutter holds it.
     public var iconRect: NSRect? {
         let size: CGFloat = 12
@@ -50,8 +60,9 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
     }
 
     public init(isTesting: @escaping () -> Bool, failure: @escaping () -> Bool,
-                progress: @escaping () -> LatencyTestProgress? = { nil }, action: @escaping () -> Void) {
-        self.isTesting = isTesting; self.failure = failure; self.progress = progress; self.action = action
+                progress: @escaping () -> LatencyTestProgress? = { nil }, finished: (() -> Bool)? = nil,
+                action: @escaping () -> Void) {
+        self.isTesting = isTesting; self.failure = failure; self.progress = progress; self.finished = finished; self.action = action
         super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.rowHeight))
         autoresizingMask = [.width]
         // The row's own highlight says where the keyboard is; the button's focus ring drew a
@@ -86,6 +97,13 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
         let height = titleLabel.intrinsicContentSize.height
         titleLabel.frame = NSRect(x: titleLeadingInset, y: floor(bounds.midY - height / 2),
                                   width: max(0, bounds.width - titleLeadingInset - 12), height: height)
+        titleLabel.isHidden = window != nil && !placed
+    }
+    /// Before each frame, after AppKit has laid out the menu window (see `MenuColumnView`).
+    public override func viewWillDraw() {
+        alignWithSystemRows()
+        if needsLayout { layoutSubtreeIfNeeded() }
+        super.viewWillDraw()
     }
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -112,6 +130,9 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
         super.viewDidMoveToWindow()
         timer?.invalidate(); timer = nil
         guard window != nil else { setHovered(false); return }
+        // A new opening: read this window's rows afresh.
+        measuredTitleInset = nil; fellBack = false; unmeasuredTries = 0
+        titleLabel.isHidden = true
         refresh()
         let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
@@ -122,7 +143,7 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
     }
     @objc public func runTest() {
         guard !isTesting() else { return }
-        sawTesting = true; resultRefreshed = false
+        resultRefreshed = false
         action()
         refreshResults?()
         refresh()
@@ -135,21 +156,22 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
     }
 
     /// Lines the title (and the row's height) up with the menu's system rows: the first title
-    /// AppKit drew in this menu window that is not ours gives both.
+    /// AppKit drew in this menu window that is not ours gives both. Until then the title is not
+    /// drawn; after about a second without system rows it falls back to a fixed inset.
     public func alignWithSystemRows() {
         guard let window else { return }
-        let menu = enclosingMenuItem?.menu
-        guard let metrics = MenuSystemRowMetrics.read(in: window, skipping: { $0 is MenuLatencyTestView || $0 is MenuColumnView })
-                ?? (measuredTitleInset == nil ? MenuSystemRowMetrics.remembered(for: menu) : nil) else {
+        guard let metrics = MenuSystemRowMetrics.read(in: window, skipping: { $0 is MenuLatencyTestView || $0 is MenuColumnView }) else {
             unmeasuredTries += 1
-            // A few refreshes (about a second) in, not the first frame, when rows may not be laid out yet.
-            if !Self.reportedUnmeasured, unmeasuredTries >= 6 {
-                Self.reportedUnmeasured = true
-                NSLog("Sluice: menu row alignment fell back to a fixed inset: no system title found in the menu window")
+            if !placed, unmeasuredTries >= 6 {
+                fellBack = true
+                needsLayout = true
+                if !Self.reportedUnmeasured {
+                    Self.reportedUnmeasured = true
+                    NSLog("Sluice: menu row alignment fell back to a fixed inset: no system title found in the menu window")
+                }
             }
             return
         }
-        MenuSystemRowMetrics.remember(metrics, for: menu)
         let inset = (metrics.titleX - convert(bounds, to: nil).minX).rounded()
         if measuredTitleInset != inset {
             measuredTitleInset = inset
@@ -171,7 +193,7 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
         if testing { sawTesting = true }
         button.isEnabled = !testing
         // Only the words change in place: the row keeps its size, the menu does not move (9.5).
-        button.title = Self.title(testing: testing, progress: testing ? progress() : nil, failed: failure(), finished: sawTesting)
+        button.title = Self.title(testing: testing, progress: testing ? progress() : nil, failed: failure(), finished: finishedNow)
         button.setAccessibilityLabel(button.title)
         button.needsDisplay = true
         updateTitle()
@@ -186,7 +208,7 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
         let ink: NSColor = selected ? .selectedMenuItemTextColor : isEnabled ? .labelColor : .secondaryLabelColor
         let symbol = NSImage(systemSymbolName: "speedometer", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
-        if let symbol, let iconRect = owner?.iconRect {
+        if let symbol, owner?.window == nil || owner?.placed == true, let iconRect = owner?.iconRect {
             let tinted = NSImage(size: iconRect.size, flipped: false) { rect in
                 symbol.draw(in: rect)
                 ink.setFill(); rect.fill(using: .sourceIn)

@@ -186,6 +186,7 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     isTesting: { [weak self] in self?.tests[id]?.testing ?? false },
                     failure: { [weak self] in self?.tests[id]?.failed ?? false },
                     progress: { [weak self] in self?.tests[id]?.progress },
+                    finished: { [weak self] in self?.tests[id]?.finished ?? false },
                     action: { [weak self] in self?.perform(id, generation: generation) })
                 item.view = view
             }

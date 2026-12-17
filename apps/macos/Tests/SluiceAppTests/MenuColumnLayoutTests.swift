@@ -81,7 +81,7 @@ final class MenuColumnLayoutTests: XCTestCase {
             holder.addSubview(row); content.addSubview(holder)
             rows.append(row)
         }
-        for row in rows { row.viewDidMoveToWindow(); row.layout() }
+        for row in rows { row.viewDidMoveToWindow(); row.viewWillDraw() }
         let metrics = try XCTUnwrap(rows[0].metrics, "the system rows were not read")
         XCTAssertEqual(metrics.titleX, 28, accuracy: 1)
         for row in rows {
@@ -164,4 +164,42 @@ final class MenuColumnLayoutTests: XCTestCase {
         let leaf = MenuBarAction(title: "选择节点", action: { calls += 1 })
         leaf.run(); XCTAssertEqual(calls, 1)
     }
+
+    /// The menu's left-right jump (user, 12-17, after many patches): a value row placed its text
+    /// at a guessed or remembered edge and moved it once the system rows were read. It now draws
+    /// no text until it has read them, reads them before the frame is drawn (`viewWillDraw`, after
+    /// AppKit's layout), and never carries an edge over from another opening.
+    @MainActor func testValueRowIsPlacedBeforeItsFirstFrameAndNeverFromAnotherOpening() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 216, height: 72), styleMask: [.borderless], backing: .buffered, defer: true)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 216, height: 72))
+        window.contentView = content
+        let item = MenuRowItem(title: "出站模式", action: nil, keyEquivalent: "")
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 216, height: 24))
+        let row = MenuColumnView(item: item, name: item.title, detail: "规则", color: .secondaryLabelColor)
+        row.frame = holder.bounds
+        holder.addSubview(row); content.addSubview(holder)
+        row.viewWillDraw()
+        XCTAssertFalse(row.placed, "no system row yet: nothing drawn at a guessed edge")
+
+        func systemRow(titleX: CGFloat) -> NSView {
+            let view = NSView(frame: NSRect(x: 0, y: 48, width: 216, height: 24))
+            let label = NSTextField(labelWithString: "重载配置"); label.frame = NSRect(x: titleX, y: 4, width: 94, height: 16)
+            view.addSubview(label); content.addSubview(view)
+            return view
+        }
+        let withChecks = systemRow(titleX: 28)
+        row.viewWillDraw()
+        XCTAssertTrue(row.placed)
+        XCTAssertEqual(row.titleX, 28, accuracy: 0.5, "placed in the same pass, before the frame is drawn")
+
+        // The next opening has no check-mark column: its titles start at 14, not at last time's 28.
+        holder.removeFromSuperview(); withChecks.removeFromSuperview()
+        _ = systemRow(titleX: 14)
+        content.addSubview(holder)
+        row.viewDidMoveToWindow()
+        XCTAssertFalse(row.placed, "a new opening reads its own rows")
+        row.viewWillDraw()
+        XCTAssertEqual(row.titleX, 14, accuracy: 0.5)
+    }
+
 }

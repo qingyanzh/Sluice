@@ -34,13 +34,6 @@ public struct MenuSystemRowMetrics: Equatable {
         return max(2, (cell.cellSize(forBounds: field.bounds).width - text) / 2)
     }
 
-    /// The metrics last read for each menu (by its title), so a menu opened again lays out its
-    /// rows where they belong from the first frame: rows placed from fallback values and moved
-    /// once the system rows were read jumped as the menu appeared (2026-12-09).
-    @MainActor private static var remembered: [String: Self] = [:]
-    @MainActor public static func remembered(for menu: NSMenu?) -> Self? { remembered[menu?.title ?? ""] }
-    @MainActor public static func remember(_ metrics: Self, for menu: NSMenu?) { remembered[menu?.title ?? ""] = metrics }
-
     /// Reads the menu window's system rows, skipping `ours` (rows drawn by the app).
     @MainActor public static func read(in window: NSWindow, skipping ours: (NSView) -> Bool) -> Self? {
         guard let root = window.contentView?.superview ?? window.contentView else { return nil }
@@ -93,8 +86,15 @@ public struct MenuSystemRowMetrics: Equatable {
 /// for quantities and a tab stop cannot reach the right edge. Everything it lines up with is
 /// read from the menu's system rows (`MenuSystemRowMetrics`): the title's left edge and the row
 /// height; the value ends where a system badge would (at the arrow's image box) and the arrow is
-/// the system's own image in the system's place. Without system rows to read it falls back to
-/// the old fixed values and says so once in the log.
+/// the system's own image in the system's place.
+///
+/// When to read (design-system.md 9.5): AppKit lays out the whole menu window before it draws
+/// any of it, so `viewWillDraw` sees the system rows where this frame shows them and the row is
+/// placed before its first frame. Until it has read them the row draws no text: text drawn at a
+/// guessed edge and moved once the system rows were read was the menu's left-right jump (a
+/// remembered edge from the last opening was wrong whenever a check-mark column came or went).
+/// Without system rows to read it falls back to the old fixed values after a moment and says so
+/// once in the log.
 @MainActor public final class MenuColumnView: NSView {
     public nonisolated static let rowHeight: CGFloat = 24
     public static let leadingInset: CGFloat = 24
@@ -111,8 +111,12 @@ public struct MenuSystemRowMetrics: Equatable {
     private let titleLabel = MenuRowLabel(labelWithString: "")
     private let foreground = MenuRowForeground()
     private let font = NSFont.menuFont(ofSize: 0)
-    private var measureTimer: Timer?
+    private var retryTimer: Timer?
     private var tries = 0
+    /// No system rows to read for a while: draw at the fixed fallback values.
+    private var fellBack = false
+    /// Whether the row knows where to draw: read from the system rows, or fallen back.
+    public var placed: Bool { metrics != nil || fellBack }
     nonisolated(unsafe) private static var reportedUnmeasured = false
 
     public init(item: NSMenuItem, name: String, detail: String?, color: NSColor) {
@@ -186,41 +190,63 @@ public struct MenuSystemRowMetrics: Equatable {
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        measureTimer?.invalidate(); measureTimer = nil
-        guard window != nil else { return }
-        tries = 0
-        if metrics == nil, let known = MenuSystemRowMetrics.remembered(for: item?.menu) { apply(known) }
+        retryTimer?.invalidate(); retryTimer = nil
+        // A new opening: read this window's rows afresh, never an edge from another layout.
+        metrics = nil; fellBack = false; tries = 0
+        titleLabel.isHidden = true
+    }
+
+    /// Before each frame, after AppKit has laid out the menu window: read the system rows and
+    /// place this row's parts for the frame about to be drawn.
+    public override func viewWillDraw() {
         measure()
-        // The system rows may be laid out after this one: read again for a moment.
+        super.viewWillDraw()
+    }
+
+    /// Reads the system rows; when they are not there yet, tries again shortly and draws nothing
+    /// meanwhile, falling back to fixed values after about a second.
+    public func measure() {
+        guard let window else { return }
+        if let read = MenuSystemRowMetrics.read(in: window, skipping: { $0 is MenuColumnView || $0 is MenuLatencyTestView }) {
+            retryTimer?.invalidate(); retryTimer = nil
+            if read != metrics { apply(read) }
+            return
+        }
+        guard !placed, retryTimer == nil else { return }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self else { timer.invalidate(); return }
-                self.measure()
+                guard let self, self.window != nil, !self.placed else { timer.invalidate(); return }
                 self.tries += 1
-                if self.tries >= 20 { timer.invalidate() }
+                self.measure()
+                if !self.placed, self.tries >= 20 { timer.invalidate(); self.fallBack() }
             }
         }
-        measureTimer = timer
+        retryTimer = timer
         RunLoop.main.add(timer, forMode: .common); RunLoop.main.add(timer, forMode: .eventTracking)
     }
 
-    private func measure() {
-        guard let window else { return }
-        let read = MenuSystemRowMetrics.read(in: window) { $0 is MenuColumnView || $0 is MenuLatencyTestView }
-        if read == nil, tries >= 19, !Self.reportedUnmeasured {
+    private func fallBack() {
+        retryTimer = nil
+        fellBack = true
+        if !Self.reportedUnmeasured {
             Self.reportedUnmeasured = true
             NSLog("Sluice: menu value rows fell back to fixed insets: no system row found in the menu window")
         }
-        guard let read else { return }
-        MenuSystemRowMetrics.remember(read, for: item?.menu)
-        guard read != metrics else { return }
-        apply(read)
+        place()
     }
 
     private func apply(_ read: MenuSystemRowMetrics) {
         metrics = read
         if abs(frame.height - read.rowHeight) > 0.5 { setFrameSize(NSSize(width: frame.width, height: read.rowHeight)) }
-        needsLayout = true
+        place()
+    }
+
+    /// Puts the parts where the frame about to be drawn needs them (no later layout pass).
+    private func place() {
+        selectionBackground.frame = bounds.insetBy(dx: 5, dy: 0)
+        foreground.frame = bounds
+        titleLabel.frame = nameRect
+        titleLabel.isHidden = !placed
         foreground.needsDisplay = true
     }
 
@@ -304,9 +330,7 @@ public struct MenuSystemRowMetrics: Equatable {
 
     public override func layout() {
         super.layout()
-        selectionBackground.frame = bounds.insetBy(dx: 5, dy: 0)
-        foreground.frame = bounds
-        titleLabel.frame = nameRect
+        place()
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -325,7 +349,7 @@ public struct MenuSystemRowMetrics: Equatable {
     }
 
     fileprivate func drawContents() {
-        guard let item else { return }
+        guard let item, placed else { return }
         let ink: NSColor = selected ? .selectedMenuItemTextColor : item.isEnabled ? .labelColor : .disabledControlTextColor
         if let latency, let rect = badgeRect {
             MenuLatencyBadge.image(latency.text, milliseconds: latency.milliseconds).draw(in: rect)
