@@ -46,6 +46,7 @@ pub mod salamander;
 pub mod ss;
 pub mod stats;
 pub mod subscription;
+pub mod share_link;
 pub mod sysnet;
 pub mod transport;
 pub mod trojan;

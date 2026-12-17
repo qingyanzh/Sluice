@@ -144,3 +144,25 @@ final class NoticeCatalogTests: XCTestCase {
         ]
     }
 }
+
+/// The core's words for a group or rule naming a policy the profile lacks, as the catalog read
+/// prints them (VM 12-17), say which group and which name (todo 35: “配置无法读取”).
+final class UnknownPolicyNoticeTests: XCTestCase {
+    func testTheCatalogReadNamesTheGroupAndTheMissingPolicy() {
+        let output = """
+        error: group "手选" refers to unknown policy "Stream"
+        @problem {"code":"config.unknown_policy","subject":{"kind":"group","name":"手选"},"other":"Stream","raw":"group \\"手选\\" refers to unknown policy \\"Stream\\"","since_ms":0}
+        """
+        let notice = NoticeCatalog.explain(output)
+        XCTAssertEqual(notice.code, .configUnknownPolicy)
+        XCTAssertEqual(notice.title, L("策略组「手选」引用了不存在的策略「Stream」"))
+        XCTAssertEqual(notice.action, .editGroup("手选"))
+    }
+
+    func testARuleSaysItIsARule() {
+        let line = #"@problem {"code":"config.unknown_policy","subject":{"kind":"rule","name":"DOMAIN,a.example,Stream"},"other":"Stream","since_ms":0}"#
+        let notice = NoticeCatalog.explain(line)
+        XCTAssertEqual(notice.title, L("规则引用了不存在的策略「Stream」"))
+        XCTAssertTrue(notice.fields.contains { $0.value == L("规则「DOMAIN,a.example,Stream」") })
+    }
+}

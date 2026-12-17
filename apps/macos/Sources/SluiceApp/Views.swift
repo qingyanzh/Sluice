@@ -179,6 +179,10 @@ struct Sidebar: View {
         // The list can scroll its last row clear of the bar: the bar did not inset the list, and
         // at 692 pt tall 代理服务 stayed under 接管 even when selected (VM 12-15).
         .contentMargins(.bottom, takeoverHeight, for: .scrollContent)
+        // The system's hard edge at the bar: rows that pass under it are cut there. With the soft
+        // edge, 代理服务 showed blurred through behind 接管 at the shortest height, reading as two
+        // labels on one line (VM 12-17).
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .safeAreaBar(edge: .bottom) {
             SidebarTakeover()
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { takeoverHeight = $0 }

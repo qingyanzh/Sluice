@@ -83,11 +83,11 @@ struct NativeLogTable: NSViewRepresentable {
     static func levelText(_ level: LogLevel, tint: NSColor?, dot: Bool) -> NSAttributedString {
         let text = NSMutableAttributedString()
         if dot {
-            text.append(NSAttributedString(string: "●  ", attributes: [.font: NSFont.systemFont(ofSize: 7), // TODO(type): system text style
+            text.append(NSAttributedString(string: "●  ", attributes: [.font: NSFont.systemFont(ofSize: Self.dotSize), // a glyph, sized from the text beside it
                 .foregroundColor: tint ?? NSColor(DS.ink2), .baselineOffset: 2]))
         }
         text.append(NSAttributedString(string: level.label, attributes: [
-            .font: NSFont.systemFont(ofSize: 13), // TODO(type): system text style
+            .font: DS.appKitFont(.body),
             .foregroundColor: tint ?? NSColor(DS.ink2)]))
         return text
     }
@@ -98,7 +98,9 @@ struct NativeLogTable: NSViewRepresentable {
     static let optional = ["time", "level"]
     /// The request tables' row height (SwiftUI's `Table` at the body size), so the panel's tables match.
     static let rowHeight: CGFloat = 24
-    static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular) // TODO(type): system text style
+    static let timeFont = DS.appKitFont(.body, monospacedDigits: true)
+    /// The level's dot: about half the text's height (7 pt beside 13 pt body).
+    static var dotSize: CGFloat { (DS.appKitFont(.body).pointSize * 0.54).rounded() }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.setWrap(wrap)
         context.coordinator.update(lines: lines, follow: follow)
@@ -159,7 +161,7 @@ struct NativeLogTable: NSViewRepresentable {
             // Prose in the system's proportional face, as Finder and Claude set text; machine
             // values keep their place inside it (design-system.md 6.2).
             return NSAttributedString(string: text, attributes: [
-                .font: NSFont.systemFont(ofSize: 13), // TODO(type): system text style
+                .font: DS.appKitFont(.body),
                 .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
         }
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }

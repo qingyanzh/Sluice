@@ -20,6 +20,7 @@ module.failed
 config.line
 config.missing
 config.listen_missing
+config.unknown_policy
 listen.in_use
 rule.no_database
 dns.server_refused

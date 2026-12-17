@@ -634,6 +634,17 @@ impl GroupDef {
     }
 }
 
+/// Where a loaded rule came from: a template's source rule (`kind` "template", `id` its
+/// [`crate::profile_import::rule_id`], which `SUBSCRIPTION-RULES,…,skip=` names) or a module
+/// (`kind` "module", `id` its place among the module's rules). The app names the source; only a
+/// template's rule can be turned off from the rules page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleOrigin {
+    pub source: String,
+    pub id: String,
+    pub kind: &'static str,
+}
+
 #[derive(Debug, Default)]
 pub struct Config {
     pub scripts: Vec<crate::script::ScriptConfig>,
@@ -646,8 +657,8 @@ pub struct Config {
     /// `SUBSCRIPTION-RULES,<name>[,skip=<id>|<id>]` lines: where in `rules` that
     /// subscription's rules go, and the source rules left out (by [`crate::profile_import::rule_id`]).
     pub rule_imports: Vec<(usize, String, Vec<String>)>,
-    /// For each rule after loading: the subscription and source rule ID it came from.
-    pub rule_origins: Vec<Option<(String, String)>>,
+    /// For each rule after loading: where it came from, when not the profile itself.
+    pub rule_origins: Vec<Option<RuleOrigin>>,
     /// Confirmed exit regions of nodes, by node identity (`kind|server|port`), from
     /// `<profile>.node-regions.json`; see `GroupDef::node_region`.
     pub node_regions: HashMap<String, String>,

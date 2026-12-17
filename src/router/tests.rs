@@ -1067,3 +1067,22 @@ fn global_nodes_follow_explicit_scope_and_empty_is_not_all() {
         assert_eq!(set.status.lock().entries,0,"a reply after retirement must not publish into the retained old resource");
         assert!(tokio::time::timeout(Duration::from_millis(80),listener.accept()).await.is_err(),"retired jobs must not start another download");
     }
+
+/// A group or a rule naming a policy the profile lacks is the core's own code, with what names it
+/// and the missing name, so the app can say which (not the generic `failed`; todo 35).
+#[test]
+fn an_unknown_policy_says_what_names_it() {
+    use crate::problem::{Code, Problem};
+    let group = "[Proxy Group]\n手选 = select, DIRECT, Stream\n[Rule]\nFINAL,手选\n";
+    let error = Router::new(&Config::parse(group).unwrap()).err().expect("a group naming nothing must fail");
+    let problem = Problem::fatal(&error);
+    assert_eq!(problem.code, Code::ConfigUnknownPolicy);
+    assert_eq!(problem.subject.as_ref().map(|s| (s.kind.as_str(), s.name.as_str())), Some(("group", "手选")));
+    assert_eq!(problem.other.as_deref(), Some("Stream"));
+
+    let rule = "[Rule]\nDOMAIN,a.example,Stream\nFINAL,DIRECT\n";
+    let problem = Problem::fatal(&Router::new(&Config::parse(rule).unwrap()).err().expect("a rule naming nothing must fail"));
+    assert_eq!(problem.code, Code::ConfigUnknownPolicy);
+    assert_eq!(problem.subject.as_ref().map(|s| s.kind.as_str()), Some("rule"));
+    assert_eq!(problem.other.as_deref(), Some("Stream"));
+}

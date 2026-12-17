@@ -257,6 +257,12 @@ struct StructuredConfig {
         let imports = section == "Rule" ? indices(in: "Rule").filter { Self.trim(lines[$0].text).uppercased().hasPrefix("SUBSCRIPTION-RULES,") }.count : 0
         return indices(in: section).count - imports - (section == "Rule" ? rules.count : groups.count)
     }
+    /// A profile keeps one final rule: `rule` written at `id` (nil: added) would make a second.
+    /// The one check every way of writing a rule asks (the rules page, the profile's editor).
+    func secondFinal(_ rule: Rule, at id: Int?) -> Bool {
+        rule.isFinal && rules.contains { $0.value.isFinal && $0.id != id }
+    }
+    static let secondFinalReason = "配置已有最终规则，只能有一条"
     mutating func setRule(_ rule: Rule, at id: Int? = nil) {
         if let id {
             guard let entry = rules.first(where: { $0.id == id }), entry.value != rule else { return }

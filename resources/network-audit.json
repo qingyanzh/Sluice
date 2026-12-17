@@ -1125,6 +1125,13 @@
         [
           "async",
           "receiveSubscriptions",
+          "Task { await loadNodeCatalog(force: true) }",
+          1,
+          "d501672d0ef52ad5600f3ce6991b7d2224ed3cce5c36a286e63e8d457aed9647"
+        ],
+        [
+          "async",
+          "receiveSubscriptions",
           "if !counts.isEmpty { Task { await ReportCenter.shared.submitSubscriptionIssues(counts) } }",
           1,
           "90a5446a7aeb29c8ce77f3e55ce07257af3568d76f8e49acc3c319ad24b9b485"
@@ -1163,6 +1170,13 @@
           "if automaticLatencyEnabled { Task { await loadNodeCatalog(); scheduleAutomaticLatencyTests() } }",
           1,
           "5730e0070373687503e7b68620100969c9911fcdbf450ece99fb98f7a04e73b0"
+        ],
+        [
+          "process",
+          "shareLink",
+          "let process = Process()",
+          1,
+          "81241010fd13c16c312714fcef35a9c0329dba16e7a49855b7238c5f4d154ce6"
         ]
       ]
     },
@@ -3038,6 +3052,13 @@
           ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
           1,
           "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+        ],
+        [
+          "async",
+          "apply",
+          ".task(id: widerWidth) {",
+          1,
+          "9b696daa5513d03238e11ad89e8cb5d4c95c1afc2dcb125e8ffa589a6fb54e26"
         ],
         [
           "callback",

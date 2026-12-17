@@ -1237,6 +1237,10 @@ struct SidebarTakeover: View {
                 .toggleStyle(.switch).controlSize(.mini).labelsHidden()
                 .tint(DS.accent)
                 .disabled(!enabled)
+                // Unavailable reads as unavailable, as its label beside it does: on the dark
+                // sidebar glass the system's disabled switch kept a full white knob and read as
+                // on (VM 12-17, todo 33).
+                .opacity(enabled ? 1 : 0.45)
         }
         .padding(.leading, 4).frame(height: DS.navigationRowHeight)
         .actionHelp(title, detail: detail)

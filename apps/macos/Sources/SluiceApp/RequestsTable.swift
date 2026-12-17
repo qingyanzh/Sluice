@@ -65,6 +65,10 @@ struct DashboardRequestsView: View {
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0
+    /// A wider width waiting to hold before the table is fitted to it (`onTableWidthChange`).
+    @State private var widerWidth: CGFloat?
+    /// When the view last came back on screen (`onTableWidthChange`).
+    @State private var shownAt = Date.distantPast
     /// The width last measured, also while the view is hidden; applied only while it shows.
     @State private var measuredWidth: CGFloat = 0
     /// While the table is rebuilt for a new set of columns: the outgoing table writes back the
@@ -120,9 +124,25 @@ struct DashboardRequestsView: View {
                 // seconds while it refitted (VM 12-15).
                 .onTableWidthChange { width in
                     measuredWidth = width
-                    if pageActive || tableWidth == 0 { tableWidth = width; refit() }
+                    guard pageActive || tableWidth == 0 else { return }
+                    // Narrower at once: the table must fit. Wider only once the width has held
+                    // (`widerWidth`): back from a view without an inspector the room was briefly
+                    // the inspector's too, and the table was rebuilt at that width and again when
+                    // the inspector returned, which kept the inspector out for about 2 s (VM 12-17).
+                    // Only just after the view came back: anywhere else (the panel opening, the window
+                    // widened) a wider table refits at once, or it showed fewer columns meanwhile.
+                    let returning = Date().timeIntervalSince(shownAt) < 1
+                    if tableWidth == 0 || width < tableWidth || (width > tableWidth && !returning) { widerWidth = nil; tableWidth = width; refit() }
+                    else { widerWidth = width > tableWidth ? width : nil }
+                }
+                .task(id: widerWidth) {
+                    guard let wider = widerWidth else { return }
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled, widerWidth == wider, measuredWidth == wider, pageActive else { return }
+                    widerWidth = nil; tableWidth = wider; refit()
                 }
                 .onChange(of: pageActive) { _, active in
+                    if active { shownAt = Date() }
                     // Back on screen: refit at once only if the table would not fit (the
                     // window narrowed while it was hidden). A wider room is the moment
                     // before the inspector returns; refitting there rebuilt the 2,000-row
@@ -306,6 +326,12 @@ struct DashboardRequestsView: View {
     private func requestsTable(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
         ScrollViewReader { proxy in
             table(rows, titles: titles)
+                // 编辑 → 拷贝 (⌘C): the selected request's target, as the row menu's 拷贝 › 目标
+                // (design-system.md 3.4, the selected object's text).
+                .onCopyCommand {
+                    guard let selection, let row = rows.first(where: { $0.id == selection }) else { return [] }
+                    return [NSItemProvider(object: RequestFacts(dashboard: row).target as NSString)]
+                }
                 .onChange(of: scrollTarget) { _, id in
                     guard let id else { return }
                     DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }

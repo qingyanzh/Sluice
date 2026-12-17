@@ -278,7 +278,7 @@ private final class ActionHelpBubble: NSView {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byWordWrapping
         func text(_ value: String, weight: NSFont.Weight, color: NSColor) -> NSAttributedString {
-            NSAttributedString(string: value, attributes: [.font: NSFont.systemFont(ofSize: DS.smallPointSize, weight: weight), // TODO(type): system text style
+            NSAttributedString(string: value, attributes: [.font: DS.appKitFont(.body, weight: weight),
                                                          .foregroundColor: color, .paragraphStyle: style])
         }
         heading = text(title, weight: .medium, color: NSColor(DS.ink))

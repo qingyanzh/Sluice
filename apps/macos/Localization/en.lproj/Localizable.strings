@@ -4475,3 +4475,9 @@
 "ChatGPT 与 Claude 账号的剩余额度" = "Quota left on your ChatGPT and Claude accounts";
 "订阅与节点库：%lld 个订阅 · %lld 个节点" = "Subscriptions and node library: %lld subscriptions · %lld nodes";
 "尚未读取额度" = "Quota not read yet";
+"策略组「%@」引用了不存在的策略「%@」" = "Group “%1$@” names a policy that does not exist: “%2$@”";
+"规则引用了不存在的策略「%@」" = "A rule names a policy that does not exist: “%@”";
+"DNS 规则引用了不存在的策略「%@」" = "A DNS rule names a policy that does not exist: “%@”";
+"规则「%@」" = "Rule “%@”";
+"DNS 规则「%@」" = "DNS rule “%@”";
+"来自模块「%@」" = "From module “%@”";

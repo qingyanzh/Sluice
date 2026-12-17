@@ -57,6 +57,9 @@ codes! {
     ConfigLine = "config.line",
     ConfigMissing = "config.missing",
     ConfigListenMissing = "config.listen_missing",
+    // A group or rule names a policy the profile does not have; `subject` is the group (or the
+    // rule) and `other` the missing name.
+    ConfigUnknownPolicy = "config.unknown_policy",
     ListenInUse = "listen.in_use",
     RuleNoDatabase = "rule.no_database",
     DnsServerRefused = "dns.server_refused",
@@ -101,13 +104,15 @@ pub struct Cause {
     /// A related name, such as the protected folder holding an unreadable file.
     pub other: Option<String>,
     pub port: Option<u16>,
+    /// What the failure is about, when the code alone does not say (a group, a rule).
+    pub subject: Option<Subject>,
     message: String,
     source: Option<anyhow::Error>,
 }
 
 impl Cause {
     pub fn new(code: Code, message: impl Into<String>) -> Self {
-        Cause { code, status: None, line: None, other: None, port: None, message: message.into(), source: None }
+        Cause { code, status: None, line: None, other: None, port: None, subject: None, message: message.into(), source: None }
     }
 
     /// An HTTP answer that is not a success.
@@ -122,6 +127,7 @@ impl Cause {
 
     pub fn at_line(mut self, line: usize) -> Self { self.line = Some(line); self }
     pub fn other(mut self, other: impl Into<String>) -> Self { self.other = Some(other.into()); self }
+    pub fn about(mut self, kind: &str, name: impl Into<String>) -> Self { self.subject = Some(Subject::new(kind, name)); self }
     pub fn port(mut self, port: u16) -> Self { self.port = Some(port); self }
 
     /// Wraps `source`, keeping it as the error this cause classifies.
@@ -305,6 +311,8 @@ impl Problem {
     pub fn fatal(error: &anyhow::Error) -> Self {
         let failure = Failure::of(error);
         let mut problem = Problem::new(failure.code);
+        // The innermost cause's subject, as its code (`Failure::of`).
+        problem.subject = error.chain().filter_map(|e| e.downcast_ref::<Cause>()).last().and_then(|c| c.subject.clone());
         problem.status = failure.status;
         problem.line = failure.line;
         problem.other = failure.other;
