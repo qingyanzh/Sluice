@@ -50,7 +50,7 @@ cargo build --release
 | 路径 | 内容 |
 | --- | --- |
 | `src/` | Rust 内核（crate `sluice`）：入站、各出站协议、规则与路由、DNS、TUN、MITM、订阅、控制 API。 |
-| `apps/macos/` | SwiftUI 应用（Swift Package）。`SluiceApp` 是界面，`SluiceHelper` 是特权辅助程序（系统代理、root 内核），`SluiceTunnel` 是 Network Extension，`SluiceHelperShared` 是两者共用的 XPC 协议。 |
+| `apps/macos/` | SwiftUI 应用（Swift Package）。`SluiceApp` 是界面，`SluiceHelper` 是特权辅助程序（系统代理、root 内核），`SluiceTunnel` 是 Network Extension，`SluiceHelperShared` 是两者共用的 XPC 协议；`SluiceMenuBar` 是全屏时也能用的菜单栏程序，`SluiceWidget` 是出口守护与账号额度的系统小组件。 |
 | `server/` | 独立 Rust 项目：账户服务 `sluice-account` 与网关 `sluice-gateway`（许可证、订单、管理后台）。不参与内核构建。`entitlement.rs` 保存只追加的授权流水与重放，`licenses` 是事务内更新的投影；旧订单不能可靠重建时标 `manual_review`，不能自动退款。 |
 | `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。后台逻辑在 `assets/admin.js`，仅 `admin.html` 加载；通过 `window.SluiceSite` 复用站点工具。后台样式独立在 `assets/admin.css`，不加载 `site.css`；不要再往 `site.js` / `site.css` 加后台页面逻辑或规则。 |
 | `deploy/` | 服务器部署（Docker、Caddy、systemd）与升级手册。 |

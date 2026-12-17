@@ -198,7 +198,7 @@ ALLOW_UNLICENSED_BUILD=1 VERSION="$V" scripts/build-dmg.sh   # 开发包：不�
 
 默认打包只生成两份 DMG：`Sluice-<本版版本号>-intel.dmg`（x86_64）和 `Sluice-<本版版本号>-apple-silicon.dmg`（arm64）。
 `scripts/build-dmgs.sh` 依次构建并校验，`scripts/build-dmg.sh` 是日常入口；两个架构共用 `dist/Sluice.app`，不要并发执行应用组装。
-显式 `BUILD_ARCH=arm64` 或 `x86_64` 可只构建一个架构；`UNIVERSAL=1` 或 `BUILD_ARCH=universal` 会立即报错；封装前还核对主程序、内核、Helper 和菜单栏程序均只有指定架构，防止旧通用应用混入分包。
+显式 `BUILD_ARCH=arm64` 或 `x86_64` 可只构建一个架构；`UNIVERSAL=1` 或 `BUILD_ARCH=universal` 会立即报错；封装前还核对主程序、内核、Helper、菜单栏程序和桌面小组件均存在且只有指定架构，防止旧通用应用混入分包。
 Swift 默认构建已包含菜单栏程序，不再重复调用一次构建。
 
 可选环境变量见 `scripts/build-app.sh` 开头的注释；设置 `SIGN_IDENTITY="Developer ID Application: …"` 即可在本地用正式证书签名。
@@ -208,6 +208,8 @@ Swift 默认构建已包含菜单栏程序，不再重复调用一次构建。
 （`LSUIElement=true`，标识符 `dev.sluice.Sluice.MenuBar`，最低系统版本 macOS 26.1），由主应用启动，
 用于在其他应用全屏时显示菜单栏菜单；版本号与构建号均与主应用一致。辅助应用使用相同的签名身份和
 签名选项，在主应用之前签名，最后一并通过 `codesign --verify --deep --strict` 验证。
+
+桌面小组件 `SluiceWidget` 同样随 Swift 默认构建生成，嵌入 `Sluice.app/Contents/PlugIns/SluiceWidget.appex`（`apps/macos/Widget/Info.plist`，版本号与构建号同主应用，带中英文资源）。它按 `apps/macos/Entitlements/Widget.entitlements` 签名：App 沙盒，只读 `~/Library/Application Support/Sluice/Widgets/`（临时例外；改用应用组要团队签名）。可执行文件必须以 `_NSExtensionMain` 为入口链接（`Package.swift`），否则系统加载时崩溃、小组件库里看不到。
 
 ## Codex 账号扩展的独立发布
 

@@ -31,6 +31,7 @@
 | 辅助程序 | `apps/macos/Sources/SluiceHelper` | root，launchd | 启动内核（增强模式）、断网保护（pf）、系统代理写入 |
 | 系统扩展 | `apps/macos/Sources/SluiceTunnel` | 系统扩展沙盒 | 增强模式的另一种后端：把包交给进程内的内核（`tunnel_ffi`） |
 | 菜单栏程序 | `SluiceMenuBar`、`SluiceMenuKit` | 用户 | 全屏时也能显示的菜单 |
+| 桌面小组件 | `apps/macos/Sources/SluiceWidget`、`SluiceWidgetShared` | App 沙盒，只读应用写的快照文件夹 | 出口守护与账号额度的系统小组件；不判断，只排版应用写好的快照（`design-system.md` 9.4） |
 | 服务端 | `server/` | Linux 服务 | 账户、许可证、订单、后台、守护预设与上报 |
 | 官网 | `website/` | 静态 | 下载、文档、后台前端 |
 
