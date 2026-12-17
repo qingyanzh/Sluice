@@ -3241,7 +3241,7 @@
 "广告与本地网络" = "Ads and Local Network";
 "流媒体" = "Streaming";
 "社交" = "Social";
-"按应用或主机筛选请求的侧栏" = "Sidebar that filters requests by app or host";
+"按应用或主机筛选请求" = "Filter requests by app or host";
 "HTTPS 解密、清除请求与重载配置" = "HTTPS decryption, clearing requests and reloading the profile";
 "点按节点切换" = "Click a node to switch";
 "内核运行后可切换" = "Start the proxy to switch";
@@ -3429,7 +3429,6 @@
 "按地区筛选，按默认顺序、延迟或名称排列" = "Filter by region; sort by default order, latency or name";
 "全部节点、单个订阅、手动添加的节点或链路" = "All nodes, one subscription, nodes added by hand or chains";
 "尚未测试延迟" = "Latency not tested yet";
-"应用列表" = "App List";
 "显示" = "Show";
 "最近的请求，或当前打开的连接" = "Recent requests, or connections still open";
 "列表已暂停；点按继续更新" = "List paused; click to resume";

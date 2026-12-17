@@ -59,6 +59,24 @@ struct PanelView: View {
     /// to the per-view objects directly, the column wrote its own hiding back into the view it was
     /// leaving and turned that view's inspector off for good (VM 12-16).
     @State private var column = WindowInspector()
+    /// The sidebar column the same way: each view's own (最近 and 活动 fill theirs with the app or
+    /// host list, `PanelSidebar.swift`), the window's column showing the current view's.
+    @State private var sidebars = Dictionary(uniqueKeysWithValues: RequestsViewKind.allCases.map { ($0, WindowInspector()) })
+    @State private var sidebarColumn = WindowInspector()
+    @State private var window = WindowHandle()
+    /// What the system's split view shows. Its own state, never a computed binding: the split view
+    /// kept the binding it was first given and wrote back through it with the values of that
+    /// moment (the window's width still unknown), so people's choice was overwritten and a narrow
+    /// window was never widened (VM 12-17). `wantedSidebar` is what it should show.
+    @State private var sidebarShown = NavigationSplitViewVisibility.detailOnly
+    /// The values the app itself gave the split view and has not seen arrive yet, so their arrival
+    /// is not taken for people's choice (taken for theirs, folding it while the window widened
+    /// turned their choice off; two writes in one update came back one by one, VM 12-17).
+    @State private var sidebarWritten: [NavigationSplitViewVisibility] = []
+    /// The width of the window's content, inspector included, measured here: whether the sidebar
+    /// fits is this view's to know, not a value its host has to pass down (the snapshots render it
+    /// without one).
+    @State private var panelWidth: CGFloat = 0
     /// The width beside the inspector: the views fit their toolbar items to it, as the main
     /// window's pages do.
     @State private var contentWidth: CGFloat = .infinity
@@ -85,12 +103,23 @@ struct PanelView: View {
     var body: some View {
         let current = current
         let shown = opened.contains(current) ? opened : opened + [current]
+        // The system's sidebar column, as the main window's (3.3): its glass, full height under the
+        // window buttons, folded by the system's switch, which only a view with a list shows.
+        NavigationSplitView(columnVisibility: $sidebarShown) {
+            Group {
+                if let content = sidebarColumn.content { content } else { Color.clear }
+            }
+            .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: 320)
+            // On the sidebar's own content, where the split view reads it (on the split view the
+            // switch stayed over 日志, which has no sidebar; VM 12-17).
+            .toolbar(removing: sidebarColumn.owner == nil ? .sidebarToggle : nil)
+        } detail: {
         VStack(spacing: 0) {
-            
             ZStack(alignment: .top) {
                 ForEach(shown) { kind in
                     view(kind)
                         .environment(\.windowInspector, inspectors[kind])
+                        .environment(\.panelSidebar, sidebars[kind])
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .opacity(kind == current ? 1 : 0)
                         .allowsHitTesting(kind == current)
@@ -109,10 +138,42 @@ struct PanelView: View {
         // DNS six segments, and the controls jumped on switching (VM 12-15).
         .environment(\.panelViewsExpanded, Self.viewsFit.fits(pageWidth: windowWidth, showsText: toolbarShowsText))
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
+        }
+        .background(WindowHandleReader(handle: window))
         .themeButtons()
         .modifier(WindowInspectorColumn(inspector: column))
+        // Outside the inspector column: the whole width the sidebar, table and inspector share.
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { panelWidth = $0 }
         .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
-                                      presented: inspectors[current]?.isPresented ?? false), initial: true) { mirrorInspector() }
+                                      presented: inspectors[current]?.isPresented ?? false), initial: true) {
+            Self.mirror(inspectors[current], into: column)
+        }
+        .onChange(of: InspectorMirror(view: current, owner: sidebars[current]?.owner,
+                                      presented: sidebars[current]?.isPresented ?? false), initial: true) {
+            Self.mirror(sidebars[current], into: sidebarColumn)
+        }
+        // The app decides; the split view follows. A change from the split view that differs from
+        // what the app wants is people's (the sidebar switch, ⌃⌘S): theirs to keep.
+        .onChange(of: wantedSidebar, initial: true) { _, wanted in
+            if sidebarShown != wanted { writeSidebar(wanted) }
+        }
+        .onChange(of: sidebarShown) { _, shown in
+            if let mine = sidebarWritten.firstIndex(of: shown) {
+                sidebarWritten.remove(at: mine)
+                return
+            }
+            let wanted = wantedSidebar
+            guard shown != wanted, sidebarColumn.owner != nil else {
+                if sidebarColumn.owner == nil, shown != .detailOnly { writeSidebar(.detailOnly) }
+                return
+            }
+            let show = shown != .detailOnly
+            sidebarColumn.set(show)
+            // Asked for where it does not fit: the window widens in the same pass, so the columns
+            // are laid out once, in the wider window (VM 12-17: folding it back meanwhile fought the
+            // split view's own opening, and the screen kept the squeezed columns until an event).
+            if show { widenForSidebar() }
+        }
         // ⌘K is the main window's palette (3.3: an entry to the panel's views too): from here it
         // brings the main window forward with the palette open (VM 12-12: nothing happened).
         .focusedSceneValue(\.windowCommands, CommandSet.one(.commandPalette) {
@@ -142,10 +203,35 @@ struct PanelView: View {
         let presented: Bool
     }
 
-    /// The column takes the current view's inspector: its content, whether people keep it open,
-    /// and their choice back to that view when they toggle it. A view without one leaves it empty.
-    private func mirrorInspector() {
-        guard let source = inspectors[current], let owner = source.owner, let content = source.content else {
+    /// The sidebar shows while the view has one, people keep it open and the window has room
+    /// (`PanelSidebarRoom`): narrower, it folds by itself and their choice stays.
+    private var wantedSidebar: NavigationSplitViewVisibility {
+        sidebarColumn.owner != nil && sidebarColumn.isPresented
+            && PanelSidebarRoom.fits(windowWidth: panelWidth, inspector: column.owner != nil && column.isPresented) ? .all : .detailOnly
+    }
+
+    /// Opened by people in a window too narrow for it, the window widens to fit the sidebar, as the
+    /// system's sidebars do.
+    /// The app's own change to the split view, told apart from people's when it arrives.
+    private func writeSidebar(_ visibility: NavigationSplitViewVisibility) {
+        guard sidebarShown != visibility else { return }
+        sidebarWritten.append(visibility)
+        sidebarShown = visibility
+    }
+
+    private func widenForSidebar() {
+        let inspector = column.owner != nil && column.isPresented
+        guard let window = window.window else { return }
+        let width = window.contentLayoutRect.width
+        guard !PanelSidebarRoom.fits(windowWidth: width, inspector: inspector) else { return }
+        let frame = PanelSidebarRoom.widened(window.frame, windowWidth: width, inspector: inspector, screen: window.screen?.visibleFrame)
+        window.setFrame(frame, display: true)
+    }
+
+    /// The window's column takes the current view's: its content, whether people keep it open, and
+    /// their choice back to that view when they toggle it. A view without one leaves it empty.
+    private static func mirror(_ source: WindowInspector?, into column: WindowInspector) {
+        guard let source, let owner = source.owner, let content = source.content else {
             if let shown = column.owner { column.detach(shown) }
             return
         }
