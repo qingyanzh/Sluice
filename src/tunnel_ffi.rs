@@ -27,6 +27,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
     path: *const c_char,
     dns: *const c_char,
 ) -> i32 {
+    crate::diag::mark_started();
     let wire = std::os::unix::net::UnixStream::from_raw_fd(fd);
     let result = (|| -> Result<()> {
         let mut running = RUNNING.lock();

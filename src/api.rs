@@ -2,13 +2,15 @@
 //!
 //!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change (full URLs need the token)
 //!   POST /v1/subscriptions/update[?name=<n>] download every subscription (or the one named) now and reload
-//!   GET  /v1/scripts                        global switch, script sources/hashes and latest execution
+//!   GET  /v1/scripts                        global switch, script sources/hashes, latest execution (`last`) and the latest 20 (`history`, newest first)
 //!   GET  /v1/scripts/notifications          most recent 50 buffered script notifications
 //!   POST /v1/scripts/<name>/run             run one enabled cron script
 //!   POST /v1/scripts/<name>/enabled?enabled=true|false  toggle a script for this core lifetime
 //!   GET  /v1/modules                        each `[Module]` line: title, arguments, lines added, error or why skipped
+//!   GET  /v1/rules                          every rule in order: index, rule, policy and the connections it decided (`hits`)
 //!   GET  /v1/rulesets                       rule sets in use: source, kind, entries, last update and error, hits, using rules
-//!   POST /v1/rulesets/update                download every remote rule set now (each keeps its copy when this fails)
+//!   POST /v1/rulesets/update[?source=<s>]   download every remote rule set (or the one with that source) now; each keeps its copy when this fails
+//!   POST /v1/modules/update?name=<n>        download one remote module now, whatever its interval, and reload
 //!   GET  /v1/policies                       groups, current selection and options
 //!   POST /v1/policies/<group>?select=<opt>  switch a select group
 //!   POST /v1/policies/<group>/test          run an automatic group's health check now
@@ -28,7 +30,7 @@
 //!   GET  /v1/trace?target=<host[:port]>[&url=<url>&process=<name>&src=<ip:port>&sniffed=<name>]
 //!                                           everything that decides one request: mode, rule and its place,
 //!                                           group chain, node and its server, guard, decryption, URL rewrite and scripts
-//!   GET  /v1/status                         pid, uid, actual enhanced mode, startup readiness, `connectivity` and `path`
+//!   GET  /v1/status                         pid, uid, actual enhanced mode, startup readiness, `connectivity` and `path`, `version` and `started_ms`
 //!                                           (`netstate`: link, captive, internet and exit layers and one verdict;
 //!                                           names in `resources/network-path.txt`); `connectivity.ready` is the
 //!                                           background gate (also closed by a login page or an outage)
@@ -677,6 +679,8 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     "connectivity": crate::netstate::status_json(),
                     "path": crate::netstate::path_json(),
                     "primary_service": crate::policy::primary_service(),
+                    "version": crate::diag::VERSION,
+                    "started_ms": crate::diag::started_ms(),
                 })
             } else {
                 serde_json::json!({ "pid": crate::privileged::launcher_pid(), "ready": reloader.ready() })
@@ -688,6 +692,11 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             Err(e) => ("400 Bad Request", error_json(&e).to_string()),
         },
         ("GET", "/v1/problems") => ("200 OK", serde_json::to_string(&crate::problem::list())?),
+        ("GET", "/v1/rules") => {
+            let items: Vec<serde_json::Value> = router.rule_hits().into_iter()
+                .map(|(index, rule, policy, hits)| serde_json::json!({"index": index, "rule": rule, "policy": policy, "hits": hits})).collect();
+            ("200 OK", serde_json::to_string(&items)?)
+        }
         ("GET", "/v1/rulesets") => {
             let items: Vec<serde_json::Value> = router.rule_set_usage().into_iter().map(|(sets, rules)| {
                 let set = &sets[0];
@@ -705,7 +714,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             ("200 OK", serde_json::to_string(&items)?)
         }
         ("POST", "/v1/rulesets/update") => {
-            let (updated, failed) = reloader.update_rule_sets().await;
+            let (updated, failed) = reloader.update_rule_sets(query_param(query, "source").as_deref()).await;
             ("200 OK", serde_json::json!({ "updated": updated, "failed": failed.iter().map(|e| crate::diag::redact(e)).collect::<Vec<_>>() }).to_string())
         }
         ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/enabled") && path.len() > "/v1/scripts//enabled".len() => {
@@ -855,6 +864,13 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             ("200 OK", format!("{{\"entries\":[{}]}}", items.join(",")))
         }
         ("POST", "/v1/dns/flush") => ("200 OK", format!("{{\"flushed\":{}}}", crate::dns::flush_cache())),
+        ("POST", "/v1/modules/update") => match query_param(query, "name") {
+            Some(name) => match reloader.update_module(&name).await {
+                Ok(summary) => ("200 OK", serde_json::json!({ "ok": true, "summary": summary }).to_string()),
+                Err(e) => ("400 Bad Request", error_json(&e).to_string()),
+            },
+            None => ("400 Bad Request", serde_json::json!({ "error": "name is required" }).to_string()),
+        },
         ("POST", "/v1/reload") => match reloader.reload("API").await {
             Ok(summary) => ("200 OK", format!("{{\"reloaded\":true,\"summary\":{}}}", json_str(&summary))),
             Err(e) => ("400 Bad Request", error_json(&e).to_string()),

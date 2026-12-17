@@ -1086,3 +1086,26 @@ fn an_unknown_policy_says_what_names_it() {
     assert_eq!(problem.subject.as_ref().map(|s| s.kind.as_str()), Some("rule"));
     assert_eq!(problem.other.as_deref(), Some("Stream"));
 }
+
+/// Each rule counts the connections it decided (`GET /v1/rules`), as the rule sets count theirs:
+/// a preview (route test, trace) does not count, and a reload carries a rule's count to the same
+/// rule while a changed one starts again.
+#[tokio::test]
+async fn rules_count_the_connections_they_decide() {
+    use crate::util::Target;
+    let text = "[Rule]\nDOMAIN,a.example,REJECT\nDOMAIN-SUFFIX,b.example,DIRECT\nFINAL,DIRECT\n";
+    let router = Router::new(&Config::parse(text).unwrap()).unwrap();
+    router.decide(&Target::new("a.example", 443)).await.unwrap();
+    router.decide(&Target::new("x.b.example", 443)).await.unwrap();
+    router.decide(&Target::new("y.b.example", 443)).await.unwrap();
+    router.decide(&Target::new("other.example", 443)).await.unwrap();
+    crate::router::preview_route(router.decide(&Target::new("a.example", 443))).await.unwrap();
+    router.trace(&Target::new("a.example", 443), &crate::rule::ConnInfo::default(), None).await.unwrap();
+    let hits = |r: &Router| r.rule_hits().into_iter().map(|(_, _, _, h)| h).collect::<Vec<_>>();
+    assert_eq!(hits(&router), [1, 2, 1], "previews do not count");
+    // The second rule changes; the others keep their counts.
+    let changed = "[Rule]\nDOMAIN,a.example,REJECT\nDOMAIN-SUFFIX,b.example,REJECT\nFINAL,DIRECT\n";
+    let reloaded = Router::new(&Config::parse(changed).unwrap()).unwrap();
+    reloaded.carry_rule_hits(&router);
+    assert_eq!(hits(&reloaded), [1, 0, 1]);
+}

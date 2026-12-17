@@ -64,10 +64,10 @@ extension Core {
         return try await api.ruleSets()
     }
 
-    func updateRuleSets() async -> String? {
+    func updateRuleSets(source: String? = nil) async -> String? {
         guard state == .running, let api else { return L("规则集在内核运行时更新") }
         do {
-            let result = try await api.updateRuleSets()
+            let result = try await api.updateRuleSets(source: source)
             return result.failed.isEmpty ? nil : result.failed.joined(separator: "\n")
         } catch { return error.localizedDescription }
     }
@@ -410,13 +410,27 @@ struct RuleSetsView: View {
     }
 
     /// A rule set's menu: its address, and the rule that reads it on the rules page.
-    static let rowMenu: [CommandEntry] = [.command(.copyRuleSetAddress), .command(.showRule)]
+    static let rowMenu: [CommandEntry] = [.command(.updateNow), .separator, .command(.copyRuleSetAddress), .command(.showRule)]
 
     /// What a set's menu and the inspector can do with `chosen` (the system gives a row's menu
     /// the selection when the row is in it, else the row alone).
     private func commands(_ chosen: [RuleSetRowModel]) -> CommandSet {
         var set = CommandSet()
         let sources = chosen.map(\.source)
+        // The remote ones the running core uses, each on its own (a failed one keeps its copy).
+        let remote = chosen.filter { !$0.otherProfiles && ($0.source.hasPrefix("http://") || $0.source.hasPrefix("https://")) }.map(\.source)
+        set.set(.updateNow, enabled: core.state == .running && !updating && !remote.isEmpty && remote.count == chosen.count,
+                title: chosen.count > 1 ? String(format: L("立即更新 %lld 个规则集"), chosen.count)
+                    : remote.isEmpty ? L("立即更新（本地文件每次重载时读取）") : nil) {
+            updating = true
+            Task {
+                var failures: [String] = []
+                for source in remote { if let failure = await core.updateRuleSets(source: source) { failures.append(failure) } }
+                error = failures.isEmpty ? nil : failures.joined(separator: "\n")
+                updating = false
+                await load()
+            }
+        }
         set.set(.copyRuleSetAddress, title: chosen.count > 1 ? String(format: L("拷贝 %lld 个规则集地址"), chosen.count) : nil) {
             copyText(sources.joined(separator: "\n"))
         }
@@ -601,6 +615,10 @@ struct RuleSetsInspectorPane: View {
                         Button(L("拷贝地址")) { copy.perform() }
                     }
                     Spacer()
+                    if let update = commands[.updateNow] {
+                        Button(L(AppCommand.updateNow.title)) { update.perform() }.disabled(!update.enabled)
+                            .appHelp(update.title ?? L("立即下载这个规则集，失败时保留原有内容"))
+                    }
                 }
             }
         }

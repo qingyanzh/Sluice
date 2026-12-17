@@ -225,6 +225,13 @@
         [
           "async",
           "bytes",
+          ".task(id: core.state) {",
+          1,
+          "e72fd62c0534b9681adc03c8540a5076f1398db79396e2a094dc340b734b5dfb"
+        ],
+        [
+          "async",
+          "bytes",
           "Task { await core.refreshIPInfo(force: true) }",
           1,
           "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
@@ -2387,6 +2394,13 @@
       "sites": [
         [
           "async",
+          "commands",
+          "Task {",
+          1,
+          "a5094c57049d00e9e2819addaad9ad0d5575a5d9100a224fe20eab7b7917fe64"
+        ],
+        [
+          "async",
           "read",
           "Task {",
           1,
@@ -3197,6 +3211,13 @@
       "sites": [
         [
           "async",
+          "commands",
+          "Task {",
+          1,
+          "24b9fb03dd072d95236983e68ea6844aa3a3cdc3b8640df69a6bfd3a9e29970e"
+        ],
+        [
+          "async",
           "matches",
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") { await load() }",
           1,
@@ -3263,6 +3284,13 @@
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") {",
           1,
           "a66f499db34326920af9df4fead3f506eb79a7a4c8fa10593ca3122a6868abcc"
+        ],
+        [
+          "async",
+          "decided",
+          ".task(id: \"\\(pageActive)|\\(core.state)|\\(core.configRevision)\") {",
+          1,
+          "4b6b4c8ea96943aafde54c3cd628b0771036bcb01cb6b08a0e897591dfb43e0a"
         ],
         [
           "async",

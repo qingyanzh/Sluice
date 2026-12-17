@@ -67,6 +67,8 @@ struct RuleView: View {
     @AppStorage("rules.inspector") private var showInspector = true
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
+    /// The connections each rule decided, by row id, while the core runs and the page shows.
+    @State private var hits: [Int: UInt64] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
@@ -178,6 +180,17 @@ struct RuleView: View {
         .onChange(of: result?.rule) { _, rule in if let rule { core.focusedRule = rule } }
         // The selected rules in the window's inspector: one view for as long as the page shows,
         // only the selection changes (a new view resizes the column, see the nodes page).
+        // Hits while the page shows and the core runs: every 3 s, as the rule sets page reads its own.
+        .task(id: "\(pageActive)|\(core.state)|\(core.configRevision)") {
+            guard pageActive, core.state == .running, let api = core.api else { hits = [:]; return }
+            while !Task.isCancelled {
+                if let read = try? await api.ruleHits() {
+                    let next = RuleHits.byRow(read, rows: rules)
+                    if next != hits { hits = next; inspection.hits = next }
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
         .onChange(of: RulesInspectorKey(active: pageActive, selection: selection, rules: rules, local: Set(localLines.keys),
                                         editable: core.canChangeProfile), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
@@ -191,6 +204,7 @@ struct RuleView: View {
             inspection.hasRules = !rules.isEmpty
             inspection.rules = rules.filter { selection.contains($0.id) }
             inspection.local = key.local
+            inspection.hits = hits
             inspection.commands = { chosen in
                 guard let first = chosen.first else { return CommandSet() }
                 return rowCommands(first, targets: Set(chosen.map(\.id)))
@@ -216,7 +230,8 @@ struct RuleView: View {
     private var hasSources: Bool { rules.contains { $0.source != nil || localLines[$0.id] == nil } }
 
     /// The columns and the order they give way (design-system.md 7.2, 9.3): the source first, then
-    /// the type; the number, the target and the policy never hide. The four that stay at the
+    /// the hits (narrow, and the one reading the core adds: VM 12-17 hid it first and kept the
+    /// source), then the type; the number, the target and the policy never hide. The four that stay at the
     /// narrowest window (900 pt less the sidebar, about 680 pt of table) fit there with the
     /// table's spacing; the target takes what the window adds (the other columns stop at a
     /// maximum, so a wide window lengthens the target, not the empty end of the policy).
@@ -225,10 +240,11 @@ struct RuleView: View {
     static func columns(policy: CGFloat = 140) -> TableColumnFit {
         TableColumnFit(columns: [
             .init(id: "number", ideal: 44),
-            .init(id: "type", ideal: 112, hide: 2),
+            .init(id: "type", ideal: 112, hide: 3),
             .init(id: "target", ideal: 268),
             .init(id: "policy", ideal: policy),
             .init(id: "source", ideal: 120, hide: 1),
+            .init(id: "hits", ideal: 64, hide: 2),
         ])
     }
     /// The widest policy name in the rules, as the column draws it (body face, cell margins).
@@ -324,6 +340,12 @@ struct RuleView: View {
             }
             .width(min: 64, ideal: ideal("source"), max: 160).customizationID("source")
             .disabledCustomizationBehavior(hasSources ? [] : .visibility)
+            // The connections the rule decided while the core runs (`GET /v1/rules`).
+            TableColumn("命中") { (rule: RuleRow) in
+                Text(verbatim: hits[rule.id].map { DisplayFormat.count(Int($0)) } ?? DisplayFormat.none)
+                    .monospacedDigit().cellForeground(hits[rule.id].map { $0 > 0 } == true ? DS.ink : DS.ink3, soft: true)
+            }
+            .width(min: 48, ideal: ideal("hits"), max: 90).alignment(.trailing).customizationID("hits")
         } rows: {
             // Local rules other than FINAL move by dragging, the selection with them; the drop is
             // placed and checked by `reordered` (a slot local rules cannot take changes nothing).

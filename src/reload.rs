@@ -7,7 +7,7 @@ use std::sync::Arc;
 use parking_lot::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use log::{info, warn};
 
 use crate::config::{Config, General};
@@ -370,12 +370,14 @@ impl Reloader {
 
     /// Downloads every remote rule set of the running profile now; each keeps what it had
     /// when its download fails. Returns how many were refreshed and the failures.
-    pub async fn update_rule_sets(&self) -> (usize, Vec<String>) {
+    /// Downloads the remote rule sets now (`only`: just the one with that source); each keeps its
+    /// copy when its download fails.
+    pub async fn update_rule_sets(&self, only: Option<&str>) -> (usize, Vec<String>) {
         let path = self.path();
         let router = self.handle.current();
         let mut updated = 0;
         let mut failed = Vec::new();
-        for set in router.rule_sets().into_iter().filter(|s| s.is_remote()) {
+        for set in router.rule_sets().into_iter().filter(|s| s.is_remote() && only.is_none_or(|o| s.source == o)) {
             let max_age = if set.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
             match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::as_requested(ruleset::refresh_on(&set, config_dir(&path), max_age, Some(&router))))).await {
                 Ok(_) => updated += 1,
@@ -383,6 +385,21 @@ impl Reloader {
             }
         }
         (updated, failed)
+    }
+
+    /// Downloads one remote module now, whatever its update interval, then reloads so its new
+    /// lines apply. A download that is not a module keeps the last copy (as on every load).
+    pub async fn update_module(&self, name: &str) -> Result<String> {
+        let path = self.path();
+        let cfg = crate::config::Config::parse(&std::fs::read_to_string(&path)?)?;
+        let module = cfg.modules.iter().find(|m| m.name == name).ok_or_else(|| anyhow!("no module {name:?} in the profile"))?;
+        if !(module.location.starts_with("http://") || module.location.starts_with("https://")) {
+            bail!("module {name:?} is a local file, read again on every reload");
+        }
+        crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(
+            crate::ruleset::fetch_validated(&module.location, config_dir(&path), Duration::ZERO, None, |text| crate::module::preview(text).map(|_| ()))
+        )).await.with_context(|| format!("module {name:?}"))?;
+        self.reload(&format!("module {name} updated")).await
     }
 
     pub fn mark_ready(&self) {
@@ -536,6 +553,7 @@ impl Reloader {
         let previous_sets = self.handle.current().rule_sets();
         for set in router.rule_sets() { set.keep_previous_on_failure(&previous_sets); }
         ruleset::RuleSet::carry_hits(&router.rule_sets(), &previous_sets);
+        router.carry_rule_hits(&self.handle.current());
         let resolver = install_dns.then(|| router.dns());
         let router = Arc::new(router);
         self.carry_choices(&router, path);

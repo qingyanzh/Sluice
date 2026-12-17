@@ -13,6 +13,8 @@ import SwiftUI
     var hasRules = false
     /// The rules written in this profile (the others are a source's or a module's).
     var local: Set<Int> = []
+    /// The connections each rule decided, while the core runs (`RuleHits.byRow`).
+    var hits: [Int: UInt64] = [:]
     /// The commands for `rules` (the row menu's, from the same `rowCommands`).
     @ObservationIgnored var commands: ([RuleRow]) -> CommandSet = { _ in CommandSet() }
 }
@@ -25,7 +27,7 @@ struct RulesInspectorPane: View {
     var body: some View {
         if model.rules.count == 1, let rule = model.rules.first {
             RuleInspector(rule: rule, place: model.places[rule.id], origin: RuleOrigin(rule: rule, local: model.local.contains(rule.id)),
-                          commands: model.commands([rule]))
+                          hits: model.hits[rule.id], commands: model.commands([rule]))
         } else if model.rules.count > 1 {
             RulesSelectionInspector(rules: model.rules, local: model.local, commands: model.commands(model.rules))
         } else {
@@ -46,6 +48,8 @@ private struct RuleInspector: View {
     let rule: RuleRow
     let place: Int?
     let origin: RuleOrigin
+    /// The connections it decided since the core started; nil while none runs.
+    let hits: UInt64?
     let commands: CommandSet
     @State private var ruleSet: RuleSetStatus?
 
@@ -85,6 +89,10 @@ private struct RuleInspector: View {
             outbound
             Section("来源") {
                 LabeledContent(L("出处"), value: origin.long).appHelp(origin.help)
+                LabeledContent(L("命中")) {
+                    Text(verbatim: hits.map { String(format: L("%@ 次"), DisplayFormat.count(Int($0))) } ?? DisplayFormat.none).monospacedDigit()
+                }
+                .appHelp(L("内核本次运行以来由这条规则决定的连接数，重载后保留；规则测试与路由追踪不计"))
                 LabeledContent("配置行") {
                     // Policies by their names, hyphens that do not break (“DOMAIN-SUFFIX” stays whole).
                     Text(verbatim: RuleInspector.readableLine(rule)).font(DS.codeSmall).lineLimit(4).truncationMode(.middle)

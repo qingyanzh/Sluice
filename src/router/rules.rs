@@ -21,7 +21,10 @@ impl Router {
     /// connection", so a set inside a rule that did not decide, or under `NOT`, never counts.
     pub(super) async fn match_rule(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
         let rule = self.first_matching_rule(target, ctx).await;
-        if !PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) { rule.matcher.credit_rule_sets(); }
+        if !PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) {
+            rule.matcher.credit_rule_sets();
+            self.credit_rule(rule);
+        }
         rule
     }
 

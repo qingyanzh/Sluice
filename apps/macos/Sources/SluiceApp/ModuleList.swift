@@ -188,6 +188,13 @@ extension Core {
         return error
     }
 
+    /// One remote module downloaded now and the profile reloaded; the error in words, or nil.
+    func updateModule(_ name: String) async -> String? {
+        guard state == .running, let api else { return L("模块在内核运行时更新") }
+        do { try await api.updateModule(name: name); return nil }
+        catch { return Core.explain(error.localizedDescription, as: L("模块未更新，已保留原有内容")) }
+    }
+
     func refreshModules() async {
         if state == .running, let api {
             let path = configPath, generation = controlGeneration
@@ -301,7 +308,7 @@ struct ModulesView: View {
 
     /// A module's menu, the row's “…” and its right-click alike (3.4).
     static let rowMenu: [CommandEntry] = [
-        .command(.edit), .separator,
+        .command(.edit), .command(.updateNow), .separator,
         .command(.moveUp), .command(.moveDown), .separator,
         .command(.copyLocation), .separator,
         .command(.delete),
@@ -314,6 +321,17 @@ struct ModulesView: View {
         set.set(.moveUp, enabled: editable && index > 0) { move(index, by: -1) }
         set.set(.moveDown, enabled: editable && index < entries.count - 1) { move(index, by: 1) }
         set.set(.copyLocation) { copyText(entry.location) }
+        // A remote module downloaded now, whatever its interval; a local file is read on every reload.
+        let remote = entry.location.hasPrefix("http://") || entry.location.hasPrefix("https://")
+        set.set(.updateNow, enabled: core.state == .running && !busy && remote && entry.enabled,
+                title: remote ? nil : L("立即更新（本地模块每次重载时读取）")) {
+            busy = true
+            Task {
+                error = await core.updateModule(entry.name)
+                await core.refreshModules()
+                busy = false
+            }
+        }
         set.set(.delete, enabled: editable, title: L("移除模块…"),
                 confirm: .alert(.init(title: String(format: L("移除模块「%@」"), entry.name),
                                       message: L("模块添加的规则和重写将从此配置中移除，模块文件不会删除"), button: L("移除")))) {
