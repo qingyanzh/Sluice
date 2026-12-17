@@ -683,6 +683,8 @@
 | 测试延迟 | 自绘按钮 | 点了不关菜单，原地显示进度；行高与起点同 `MenuSystemRowMetrics` |
 
 - 共用行：左缘对齐系统标题文字框；值右缘在有子菜单时对齐系统箭头文字框左缘，否则对齐快捷键文字右缘；文字用系统语义色，高亮全部反白；读不到系统行时退回固定值并记日志。**检查**：`MenuColumnLayoutTests.testValueRowLinesUpWithTheSystemRowsWithinOnePoint`、`testValueRowEndsWhereASystemBadgeWould`、`testStatusMenuWritesNoValueIntoTitles`。
+- **读的时机**：自绘行（`MenuColumnView`、`MenuLatencyTestView`）在 `viewWillDraw` 里读系统行：AppKit 画任何一行之前已排好整个菜单窗口，所以第一帧就在系统行的位置；读到之前不画文字，每次打开都重新读，不沿用上次的位置（勾选列有无会让标题在 14 与 28 pt 间变）。先画在猜测位置、读到后再挪，就是菜单打开时文字左右跳。**检查**：`MenuColumnLayoutTests.testValueRowIsPlacedBeforeItsFirstFrameAndNeverFromAnotherOpening`。**人看**：改这两种行后在真实弹出的菜单里每 5 ms 采样文字位置，第一次显示之后不能变。
+- **测试延迟的“测试完成”来自所有者**：主应用看到测试开始又结束才算完成，随菜单数据发给辅助程序（`LatencyTest.finished`）；点按本身不算，辅助程序的点按要过一会儿才到主应用。**检查**：`MenuLatencyControlTests.testAClickAloneNeverReadsFinished`。
 - 辅助程序按数据重建同一种行（`MenuRowItem`、`MenuTint`），不读系统项的读屏标签。
 - **打开期间不动**：后台测速结果留到下次打开；只有菜单里点的测速实时更新；只改值不重建树；徽标变宽时隐藏再显示该行让系统重排（`MenuRowItem.rowBadge`）。
 
