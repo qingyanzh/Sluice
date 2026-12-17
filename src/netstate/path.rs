@@ -143,6 +143,24 @@ pub const CAPTIVE_HOST: &str = "captive.apple.com";
 pub const CAPTIVE_PATH: &str = "/hotspot-detect.html";
 const CAPTIVE_MARK: &[u8] = b"success";
 
+/// Where a login page sends the browser: the host of a redirect's `Location` or of a page's
+/// `<meta http-equiv="refresh" content="0;url=…">`, when it names one (an absolute http or
+/// https address). A relative one stays on the host that answered, which the pass has already.
+pub fn portal_location(response: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(&response[..response.len().min(16 * 1024)]);
+    let lower = text.to_ascii_lowercase();
+    let target = lower.lines().take_while(|l| !l.trim().is_empty()).position(|l| l.starts_with("location:"))
+        .and_then(|i| text.lines().nth(i)).map(|l| l["location:".len()..].trim().to_string())
+        .or_else(|| {
+            let at = lower.find("http-equiv=\"refresh\"").or_else(|| lower.find("http-equiv='refresh'"))?;
+            let url = lower[at..].find("url=")? + at + 4;
+            let end = text[url..].find(['"', '\'', '>', ' ']).map_or(text.len(), |e| url + e);
+            Some(text[url..end].to_string())
+        })?;
+    let url = url::Url::parse(&target).ok().filter(|u| matches!(u.scheme(), "http" | "https"))?;
+    url.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_string())
+}
+
 /// Reads a raw HTTP/1 response to the web-login check.
 pub fn classify_captive(response: &[u8]) -> CaptiveAnswer {
     if response.is_empty() { return CaptiveAnswer::Silent; }

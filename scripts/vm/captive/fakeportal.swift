@@ -1,10 +1,13 @@
 // A captive portal for the test VM: DNS on <ip>:53 answers every A query with <ip> (like a
 // portal that catches all names before login); HTTP on <ip>:80 serves a login page until
-// GET /login, then Apple's "Success" page. Logs every request to stdout.
+// GET /login, then Apple's "Success" page. With a third argument, a URL, the login page is a
+// redirect there instead (a portal whose page lives on another, public address). Logs every
+// request to stdout.
 import Foundation
 import Darwin
 
 let ip = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "192.168.64.250"
+let redirect = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
 var loggedIn = false
 func say(_ s: String) { print("\(Date()) \(s)"); fflush(stdout) }
 
@@ -61,7 +64,9 @@ while true {
     let body = loggedIn ? "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>"
                         : "<html><head><title>Portal</title></head><body>Captive portal login <a href=\"http://\(ip)/login\">log in</a></body></html>"
     say("HTTP \(line) \(host) -> \(loggedIn ? "Success" : "portal")")
-    let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
+    let response = !loggedIn && redirect != nil
+        ? "HTTP/1.1 302 Found\r\nLocation: \(redirect!)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        : "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
     _ = response.withCString { write(c, $0, strlen($0)) }
     close(c)
 }

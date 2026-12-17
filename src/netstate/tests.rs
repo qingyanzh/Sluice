@@ -790,13 +790,13 @@ async fn the_login_page_check_sends_plain_http_and_reads_the_answer() {
         drop(server);
         request
     });
-    assert_eq!(captive_exchange(client).await, CaptiveAnswer::Portal(Reason::CaptiveRedirect));
+    assert_eq!(captive_exchange(client).await.0, CaptiveAnswer::Portal(Reason::CaptiveRedirect));
     let request = serving.await.unwrap();
     assert!(request.starts_with(&format!("GET {} HTTP/1.1\r\nHost: {}\r\n", path::CAPTIVE_PATH, path::CAPTIVE_HOST)), "{request}");
     // Nobody answers: no evidence.
     let (client, _server) = tokio::io::duplex(64);
     tokio::time::pause();
-    assert_eq!(captive_exchange(client).await, CaptiveAnswer::Silent);
+    assert_eq!(captive_exchange(client).await.0, CaptiveAnswer::Silent);
 }
 
 /// The names the API sends are exactly `resources/network-path.txt`, which stage 2's decoder
@@ -1019,4 +1019,45 @@ fn udp_first_hops_register_their_first_reply() {
         }
     }
     assert!(missing.is_empty(), "register the first reply with `util::note_udp_reply`: {missing:?}");
+}
+
+/// Where a login page points: a redirect's or a refresh tag's absolute address, never a
+/// relative one (it stays on the host that answered).
+#[test]
+fn a_login_page_names_where_it_lives() {
+    let redirect = b"HTTP/1.1 302 Found\r\nLocation: https://login.hotel.example:8443/portal?x=1\r\n\r\n";
+    assert_eq!(path::portal_location(redirect).as_deref(), Some("login.hotel.example"));
+    let literal = b"HTTP/1.1 302 Found\r\nlocation: http://10.0.0.1/login\r\n\r\n";
+    assert_eq!(path::portal_location(literal).as_deref(), Some("10.0.0.1"));
+    let refresh = b"HTTP/1.1 200 OK\r\n\r\n<html><meta http-equiv=\"refresh\" content=\"0;url=http://203.0.113.9/auth\"></html>";
+    assert_eq!(path::portal_location(refresh).as_deref(), Some("203.0.113.9"));
+    assert_eq!(path::portal_location(b"HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n"), None);
+    assert_eq!(path::portal_location(b"HTTP/1.1 302 Found\r\nLocation: javascript:alert(1)\r\n\r\n"), None);
+    // A Location line in the body is not a header.
+    assert_eq!(path::portal_location(b"HTTP/1.1 200 OK\r\n\r\nLocation: http://evil.example/\r\n"), None);
+}
+
+/// The kill switch's web-login pass follows the verdict: only while this generation's check
+/// saw a login page, gone with the next network or once the page clears.
+#[test]
+fn the_web_login_pass_follows_the_verdict() {
+    let t = Instant::now();
+    let mut m = Machine::new(t, Duration::ZERO);
+    m.start_watching(t);
+    m.observe_network(net("en0|a"), t);
+    let portal_ip: IpAddr = "203.0.113.9".parse().unwrap();
+    let dns: Vec<IpAddr> = vec!["192.168.1.1".parse().unwrap(), "198.18.0.2".parse().unwrap()];
+    let found = (m.generation, vec![portal_ip]);
+    assert_eq!(wanted_pass(&m, "en0", &found, &dns), None, "no login page seen yet");
+    m.captive_answered(m.generation, CaptiveAnswer::Portal(Reason::CaptiveRedirect), at(t, 1));
+    let pass = wanted_pass(&m, "en0", &found, &dns).expect("a login page in the way");
+    assert_eq!(pass.portal, vec![portal_ip]);
+    assert_eq!(pass.dns, vec!["192.168.1.1".parse::<IpAddr>().unwrap()], "never Sluice's own fake DNS");
+    assert_eq!(wanted_pass(&m, "", &found, &dns), None, "no interface, nothing to pass on");
+    assert_eq!(wanted_pass(&m, "en0", &(m.generation, Vec::new()), &dns), None, "no address, nothing to pass");
+    m.captive_answered(m.generation, CaptiveAnswer::Clear, at(t, 30));
+    assert_eq!(wanted_pass(&m, "en0", &found, &dns), None, "logged in");
+    m.captive_answered(m.generation, CaptiveAnswer::Portal(Reason::CaptiveRedirect), at(t, 60));
+    m.observe_network(net("en0|b"), at(t, 61));
+    assert_eq!(wanted_pass(&m, "en0", &found, &dns), None, "another network: the old login page counts for nothing");
 }

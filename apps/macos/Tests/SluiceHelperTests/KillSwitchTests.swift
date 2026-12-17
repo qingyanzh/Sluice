@@ -6,13 +6,14 @@ final class KillSwitchTests: XCTestCase {
     func testRulesLetOnlySluicesOwnUtunAndLocalNetworksThroughAndRefuseEveryoneElse() {
         let rules = KillSwitch.rules(tunnel: "utun7")
         let lines = rules.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
-        XCTAssertEqual(lines.count, 5)
+        XCTAssertEqual(lines.count, 6)
         XCTAssertTrue(lines[0].hasPrefix("table <sluice_local> const {"))
         XCTAssertEqual(lines[1], "pass out quick on lo0 proto { tcp, udp } all flags any no state", "local listeners must also send SYN-ACK and established traffic without depending on pf's loopback state lookup")
         XCTAssertEqual(lines[2], "pass out quick on utun7 proto { tcp, udp } all flags any no state",
                        "the tunnel is named by interface: another app's tunnel on the same fake-IP range must not pass")
         XCTAssertEqual(lines[3], "pass out quick proto { tcp, udp } to <sluice_local>")
-        XCTAssertEqual(lines[4], "block return out quick proto { tcp, udp } all", "root and system accounts too")
+        XCTAssertEqual(lines[4], #"anchor "captive" all"#, "a web login's pass, which netops fills from the core's verdict, sits before the block")
+        XCTAssertEqual(lines[5], "block return out quick proto { tcp, udp } all", "root and system accounts too")
         XCTAssertFalse(rules.contains("198.18"), "no address-based tunnel exemption")
         for net in ["127.0.0.0/8", "192.168.0.0/16", "fe80::/10"] { XCTAssertTrue(lines[0].contains(net), net) }
     }
@@ -21,7 +22,7 @@ final class KillSwitchTests: XCTestCase {
     /// address rule let user traffic out through it. With no Sluice core nothing passes.
     func testWithoutARunningCoreNoTunnelPasses() {
         let lines = KillSwitch.rules(tunnel: nil).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
-        XCTAssertEqual(lines.count, 4)
+        XCTAssertEqual(lines.count, 5)
         XCTAssertFalse(lines.contains { $0.contains("utun") || $0.contains("198.18") })
         XCTAssertEqual(lines.last, "block return out quick proto { tcp, udp } all")
         XCTAssertEqual(KillSwitch.rules(tunnel: "utun7; pass out all"), KillSwitch.rules(tunnel: nil), "an invalid name is no tunnel")
@@ -32,7 +33,7 @@ final class KillSwitchTests: XCTestCase {
     func testACoreThatRunsAsAUserPassesByItsGroupOnly() {
         let group = SluiceHelperInfo.coreGroup
         let lines = KillSwitch.rules(tunnel: "utun7", group: group).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
-        XCTAssertEqual(lines.count, 6)
+        XCTAssertEqual(lines.count, 7)
         XCTAssertEqual(lines[3], "pass out quick proto { tcp, udp } all group \(group) flags any no state")
         XCTAssertEqual(lines.last, "block return out quick proto { tcp, udp } all", "the group passes before the block")
         XCTAssertEqual(KillSwitch.rules(tunnel: "utun7", group: 20), KillSwitch.rules(tunnel: "utun7"), "only the core's own group")

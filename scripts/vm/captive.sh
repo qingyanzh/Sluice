@@ -54,24 +54,25 @@ result=$(probe); info "probe: $result"
 check "without Sluice the en0-bound probe reaches the portal" "[[ '$result' == *portal* ]]" "$result"
 scutil --dns > logs/dns-without.txt
 
-for core in ${CORES:-sluice}; do
-  section "enhanced mode with $core"
+# `candidate`, not `core`: guest-common.sh's $core is the helper's core path.
+for candidate in ${CORES:-sluice}; do
+  section "enhanced mode with $candidate"
   sudo networksetup -setdnsservers "$service" "$portal"
   sleep 2
-  check "$core: before it starts the probe reaches the portal" "[[ '$(probe)' == *portal* ]]"
-  sudo "./$core" run "$here/captive.conf" > "logs/$core-core.log" 2>&1 &
-  check "$core API ready" ready
+  check "$candidate: before it starts the probe reaches the portal" "[[ '$(probe)' == *portal* ]]"
+  sudo "./$candidate" run "$here/captive.conf" > "logs/$candidate-core.log" 2>&1 &
+  check "$candidate API ready" ready
   sleep 4
-  scutil --dns > "logs/dns-$core.txt"
-  info "en0 scoped resolver: $(awk '/scoped/{s=1} s && /nameserver/{print $3; exit}' "logs/dns-$core.txt")"
+  scutil --dns > "logs/dns-$candidate.txt"
+  info "en0 scoped resolver: $(awk '/scoped/{s=1} s && /nameserver/{print $3; exit}' "logs/dns-$candidate.txt")"
   result=$(probe); info "probe: $result"
-  check "$core: the en0-bound probe still reaches the portal" "[[ '$result' == *portal* ]]" "$result"
+  check "$candidate: the en0-bound probe still reaches the portal" "[[ '$result' == *portal* ]]" "$result"
   unscoped=$(curl -s -m 10 http://captive.apple.com/hotspot-detect.html | head -c 120)
   info "unscoped fetch: $unscoped"
-  check "$core: ordinary lookups still go through Sluice" "grep -q 'captive.apple.com' 'logs/$core-core.log'"
+  check "$candidate: ordinary lookups still go through Sluice" "grep -q 'captive.apple.com' 'logs/$candidate-core.log'"
   sudo pkill -INT -f 'run .*captive.conf'
   for _ in $(seq 40); do pgrep -f 'run .*captive.conf' > /dev/null || break; sleep 0.5; done
-  check "$core stopped" "! pgrep -f 'run .*captive.conf' > /dev/null"
+  check "$candidate stopped" "! pgrep -f 'run .*captive.conf' > /dev/null"
 done
 
 # Todo 7 (docs/development.md): with the kill switch on, does the portal still reach people?
@@ -101,5 +102,66 @@ check "a request to a public address on en0 is stopped by the kill switch (repro
 if left_en0; then sent=yes; else sent=no; fi
 info "the same request without the kill switch left en0: $sent"
 check "without the kill switch it leaves en0" "[ $sent = yes ]"
+
+# The fix (docs/design-notes.md “认证网络与断网保护”): while a core runs and its web-login check
+# sees a login page, the kill switch lets through the system's check by its own account
+# (_captiveagent), the login page's addresses (here the public 203.0.113.10 the redirect names)
+# on 80/443, and nothing else: no other address, no other port, no other account.
+section "kill switch on, a core running: only the web login passes"
+public_portal=203.0.113.10
+sudo pkill -f fakeportal; sleep 1
+sudo ./fakeportal "$portal" "http://$public_portal/login" > logs/portal-redirect.log 2>&1 &
+sleep 1
+"$helper" client killswitch on; sleep 2
+"$helper" client start "$here/captive.conf" > logs/helper-start.txt 2>&1
+check "the helper started a core" "grep -q 'core pid' logs/helper-start.txt" "$(cat logs/helper-start.txt)"
+check "core API ready" ready
+pass_rules() { sudo pfctl -a com.apple/250.SluiceGuard/captive -s rules 2>/dev/null; }
+for _ in $(seq 40); do pass_rules | grep -q "$public_portal" && break; sleep 1; done
+pass_rules > logs/captive-pass.txt; info "pass: $(tr '\n' ' ' < logs/captive-pass.txt)"
+check "the core's verdict opened the pass with the login page's public address" "grep -q '$public_portal' logs/captive-pass.txt"
+sudo pfctl -a com.apple/250.SluiceGuard -s rules > logs/killswitch-rules-core.txt 2>/dev/null
+check "the kill switch mounts the pass before its block" "grep -n 'anchor \"captive\"' logs/killswitch-rules-core.txt | grep -q ." "$(cat logs/killswitch-rules-core.txt)"
+# Whether a SYN from `who` (me, root or a system account) to dst:port leaves en0.
+leaves() {
+  local who=$1 dst=$2 port=$3
+  sudo tcpdump -n -i en0 -c 1 "tcp[tcpflags] & tcp-syn != 0 and dst host $dst and dst port $port" > /tmp/syn.txt 2>/dev/null & local dump=$!
+  sleep 1
+  case $who in
+    me) curl -s -m 3 --interface en0 -o /dev/null "http://$dst:$port/" ;;
+    *) sudo -u "$who" /usr/bin/curl -s -m 3 --interface en0 -o /dev/null "http://$dst:$port/" ;;
+  esac
+  sleep 1; sudo kill "$dump" 2>/dev/null; wait "$dump" 2>/dev/null
+  grep -q "$dst" /tmp/syn.txt
+}
+expect() { # expect yes|no who dst port what
+  if leaves "$2" "$3" "$4"; then got=yes; else got=no; fi
+  check "$5 ($2 -> $3:$4 leaves en0: $got)" "[ $got = $1 ]"
+}
+expect yes _captiveagent 17.253.144.10 80 "the system's check gets out"
+expect yes _captiveagent 17.253.144.10 443 "the system's check over HTTPS gets out"
+expect yes me "$public_portal" 80 "the login window reaches the login page"
+expect yes me "$public_portal" 443 "the login page over HTTPS"
+expect no me 198.51.100.7 443 "any other public address stays shut (a guarded service's, say)"
+expect no me 17.253.144.10 80 "Apple's check address is the system account's only"
+expect no me "$public_portal" 22 "the login page on another port stays shut"
+expect no root 198.51.100.7 80 "root stays shut"
+expect no _captiveagent 198.51.100.7 22 "the system account only on 80 and 443"
+expect no _mdnsresponder 198.51.100.7 80 "mDNSResponder only to the network's DNS, on 53"
+# Logged in: the core's check sees Apple's page, the pass goes.
+curl -s -m 5 --interface en0 -o /dev/null "http://$portal/login"
+for _ in $(seq 30); do curl -s -m 5 -X POST -H "Authorization: Bearer $(token)" "http://127.0.0.1:$port/v1/network/check" > /dev/null; pass_rules | grep -q . || break; sleep 2; done
+check "logged in: the pass is cleared" "! pass_rules | grep -q ."
+expect no _captiveagent 17.253.144.10 80 "after the login nothing passes but the core"
+# A core that stops while a login page is up takes its pass with it.
+sudo pkill -f fakeportal; sleep 1
+sudo ./fakeportal "$portal" "http://$public_portal/login" > logs/portal-redirect2.log 2>&1 &
+sleep 1
+for _ in $(seq 30); do curl -s -m 5 -X POST -H "Authorization: Bearer $(token)" "http://127.0.0.1:$port/v1/network/check" > /dev/null; pass_rules | grep -q "$public_portal" && break; sleep 2; done
+check "a login page again: the pass is back" "pass_rules | grep -q '$public_portal'"
+"$helper" client stop > /dev/null 2>&1; sleep 3
+check "the core stopped: the pass is cleared" "! pass_rules | grep -q ."
+expect no me "$public_portal" 80 "no core, no pass"
+"$helper" client killswitch off; sleep 1
 sudo launchctl bootout "system/$label" 2>/dev/null
 
