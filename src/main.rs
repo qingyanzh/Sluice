@@ -151,6 +151,7 @@ macro_rules! outln {
 }
 
 fn main() {
+    sluice::diag::mark_started();
     // A script worker (`script::worker_main`) is a child of `sluice run`: no signals, logging
     // or runtime of its own, and nothing else on its command line.
     if std::env::args().nth(1).as_deref() == Some("script-worker") && std::env::args().len() == 2 {

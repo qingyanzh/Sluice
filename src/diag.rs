@@ -18,6 +18,12 @@ use regex::{Captures, Regex};
 /// stamps `SLUICE_VERSION` from the release version (`scripts/build-app.sh`), falling back
 /// to the Cargo.toml version in a plain build, so the core always matches the shipped app.
 pub const VERSION: &str = env!("SLUICE_VERSION");
+
+static STARTED_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+/// Marks when this core started (`sluice run`, the tunnel's start); the first call counts.
+pub fn mark_started() { STARTED_MS.get_or_init(crate::live::now_ms); }
+/// When this core started, in Unix milliseconds (`GET /v1/status`: the activity page's 运行时长).
+pub fn started_ms() -> u64 { *STARTED_MS.get_or_init(crate::live::now_ms) }
 const LOG_NAME: &str = "sluice.log";
 const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const LOG_KEEP: usize = 5;

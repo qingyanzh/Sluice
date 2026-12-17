@@ -73,3 +73,33 @@ for core in ${CORES:-sluice}; do
   for _ in $(seq 40); do pgrep -f 'run .*captive.conf' > /dev/null || break; sleep 0.5; done
   check "$core stopped" "! pgrep -f 'run .*captive.conf' > /dev/null"
 done
+
+# Todo 7 (docs/development.md): with the kill switch on, does the portal still reach people?
+# No core runs here, so the kill switch passes only loopback and local networks, as it does for
+# everything but the core while one runs. A portal on a local address (the gateway's, as here)
+# passes; a network that catches requests to a public address (the system's own check goes to
+# captive.apple.com, 17.253.144.10) is refused at once by pf on en0, so the check fails and the
+# login window would not come.
+section "kill switch on: the system's portal check"
+install_helper
+"$helper" client killswitch on; sleep 3
+sudo pfctl -a com.apple/250.SluiceGuard -s rules 2>/dev/null > logs/killswitch-rules.txt
+result=$(probe); info "probe with the kill switch: $result"
+check "a portal on a local address is reached through the kill switch" "[[ '$result' == *portal* ]]" "$result"
+# Whether the request leaves en0 at all: pf on macOS drops a refused outbound connection rather
+# than answering it, so curl times out either way (the guest has no internet); a capture says.
+left_en0() {
+  sudo tcpdump -n -i en0 -c 1 "tcp[tcpflags] & tcp-syn != 0 and dst host 17.253.144.10" > /tmp/syn.txt 2>/dev/null & local dump=$!
+  sleep 1; curl -s -m 4 --interface en0 -o /dev/null http://17.253.144.10/hotspot-detect.html
+  sleep 1; sudo kill "$dump" 2>/dev/null; wait "$dump" 2>/dev/null
+  grep -q "17.253.144.10" /tmp/syn.txt
+}
+if left_en0; then sent=yes; else sent=no; fi
+info "en0-bound request to a public address left en0 with the kill switch: $sent"
+check "a request to a public address on en0 is stopped by the kill switch (reproduced)" "[ $sent = no ]"
+"$helper" client killswitch off; sleep 2
+if left_en0; then sent=yes; else sent=no; fi
+info "the same request without the kill switch left en0: $sent"
+check "without the kill switch it leaves en0" "[ $sent = yes ]"
+sudo launchctl bootout "system/$label" 2>/dev/null
+

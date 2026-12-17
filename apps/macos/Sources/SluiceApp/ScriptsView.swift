@@ -399,6 +399,23 @@ struct ScriptsInspectorPane: View {
                     Text(L("尚未运行")).foregroundStyle(DS.ink2)
                 }
             }
+            // The runs before the last, newest first: when, how long, how it ended; a failure's
+            // words on hover (the last run's are above).
+            if let earlier = script.history.map({ Array($0.dropFirst()) }), !earlier.isEmpty {
+                Section(L("运行记录")) {
+                    ForEach(Array(earlier.enumerated()), id: \.offset) { _, run in
+                        LabeledContent {
+                            HStack(spacing: 8) {
+                                Text(verbatim: DisplayFormat.elapsed(milliseconds: Int64(clamping: run.ms))).monospacedDigit().foregroundStyle(DS.ink2)
+                                Text(verbatim: run.outcomeLabel).foregroundStyle(run.error != nil ? Verdict.problem.color : DS.ink2)
+                            }
+                        } label: {
+                            Text(verbatim: DisplayFormat.dateTime(Date(timeIntervalSince1970: Double(run.time_ms) / 1000))).monospacedDigit()
+                        }
+                        .appHelp(run.error.map { privacy.redact($0) } ?? "")
+                    }
+                }
+            }
             Section {
                 HStack {
                     if let run = commands[.runScript] {

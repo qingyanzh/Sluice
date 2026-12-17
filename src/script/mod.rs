@@ -29,6 +29,9 @@ pub fn parse_cron(expression: &str) -> Result<croner::Cron> {
     Ok(croner::parser::CronParser::builder().seconds(croner::parser::Seconds::Optional).build().parse(expression)?)
 }
 
+/// How many runs each script keeps (`ScriptHost::status`).
+pub const HISTORY: usize = 20;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScriptRun {
     pub name: String,
@@ -55,7 +58,8 @@ pub struct ScriptHost {
     queue: mpsc::SyncSender<Job>,
     router: RwLock<Weak<Router>>,
     store: Arc<store::Store>,
-    last: Mutex<HashMap<String, ScriptRun>>,
+    /// Each script's latest runs, oldest first, at most `HISTORY` (the scripts page's history).
+    last: Mutex<HashMap<String, std::collections::VecDeque<ScriptRun>>>,
     runtime: RwLock<Option<tokio::runtime::Handle>>,
     cron_started: std::sync::atomic::AtomicBool,
 }
@@ -124,13 +128,33 @@ impl ScriptHost {
         if !self.scripts.iter().any(|s| s.name==name) { return false; }
         self.overrides.write().insert(name.into(),enabled); true
     }
-    pub fn inherit_overrides(&self, old: &Self) { *self.overrides.write()=old.overrides.read().clone(); }
+    /// After a reload: the switches people set and the runs so far (a script keeps its history
+    /// while its name stays).
+    pub fn inherit_overrides(&self, old: &Self) {
+        *self.overrides.write()=old.overrides.read().clone();
+        let names: std::collections::HashSet<&str> = self.scripts.iter().map(|s| s.name.as_str()).collect();
+        *self.last.lock() = old.last.lock().iter().filter(|(name, _)| names.contains(name.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    }
     pub fn first_http(&self, kind: &str, url: &str) -> Option<&ScriptConfig> { self.scripts.iter().find(|s| self.enabled && self.is_enabled(s) && s.kind == kind && s.regex.as_ref().is_some_and(|r| r.is_match(url))) }
     pub fn has_http(&self) -> bool { self.enabled && self.scripts.iter().any(|s| self.is_enabled(s) && s.kind.starts_with("http-")) }
-    pub fn record(&self, run: &ScriptRun) {self.last.lock().insert(run.name.clone(),run.clone());}
+    pub fn record(&self, run: &ScriptRun) {
+        let mut last = self.last.lock();
+        let runs = last.entry(run.name.clone()).or_default();
+        if runs.len() == HISTORY { runs.pop_front(); }
+        runs.push_back(run.clone());
+    }
+    /// The scripts with their switch, their last run (`last`) and their latest runs, newest first
+    /// (`history`, at most `HISTORY`).
     pub fn status(&self) -> Value {
         let last = self.last.lock();
-        json!({"enabled": self.enabled, "scripts": self.scripts.iter().map(|s| { let mut v = serde_json::to_value(s).unwrap(); v["enabled"] = json!(self.is_enabled(s)); v["last"] = serde_json::to_value(last.get(&s.name)).unwrap(); v }).collect::<Vec<_>>()})
+        json!({"enabled": self.enabled, "scripts": self.scripts.iter().map(|s| {
+            let mut v = serde_json::to_value(s).unwrap();
+            v["enabled"] = json!(self.is_enabled(s));
+            let runs = last.get(&s.name);
+            v["last"] = serde_json::to_value(runs.and_then(|r| r.back())).unwrap();
+            v["history"] = serde_json::to_value(runs.map(|r| r.iter().rev().collect::<Vec<_>>()).unwrap_or_default()).unwrap();
+            v
+        }).collect::<Vec<_>>()})
     }
     pub async fn run_named(&self, name: &str, kind: &str, globals: Value) -> Output {
         match self.scripts.iter().find(|s| s.name == name && s.kind == kind) {
@@ -390,7 +414,7 @@ mod phase_two_tests {
         let note=tokio::time::timeout(Duration::from_secs(2),async{loop{let e=events.recv().await.unwrap();if e.kind=="notification" && e.data.contains("script-test"){break e;}}}).await.unwrap();
         assert!(note.data.contains("subtitle"));assert!(notifications().as_array().unwrap().iter().any(|n|n["title"]=="script-test"));
         tokio::time::timeout(Duration::from_secs(2),async{loop{if router.scripts.last.lock().get("listener").is_some(){break;}tokio::task::yield_now().await;}}).await.unwrap();
-        assert!(router.scripts.last.lock()["listener"].error.is_some());
+        assert!(router.scripts.last.lock()["listener"].back().is_some_and(|run| run.error.is_some()));
     }
 
     #[tokio::test]
@@ -467,5 +491,33 @@ mod capability_limit_tests {
             let host=ScriptHost::new(&crate::config::Config {scripts:vec![script.clone()],..Default::default()});
             let output=host.execute(&script,json!({})).await;assert!(output.run.error.is_some());assert_eq!(output.value,json!({}));
         }
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    /// A script keeps its latest `HISTORY` runs, newest first, and they survive a reload while
+    /// its name stays (the scripts page's run history).
+    #[test]
+    fn scripts_keep_their_latest_runs_across_a_reload() {
+        let script = ScriptConfig::parse("tick = type=cron, cronexp=\"* * * * *\", script-path=tick.js").unwrap();
+        let cfg = crate::config::Config { scripts: vec![script.clone()], ..Default::default() };
+        let host = ScriptHost::new(&cfg);
+        for i in 0..25u64 {
+            host.record(&ScriptRun { name: "tick".into(), kind: script.kind.clone(), time_ms: 1000 + i, ms: i, outcome: if i % 2 == 0 { "ok".into() } else { "error".into() }, ..Default::default() });
+        }
+        let status = host.status();
+        let runs = status["scripts"][0]["history"].as_array().unwrap();
+        assert_eq!(runs.len(), HISTORY);
+        assert_eq!(runs[0]["time_ms"], 1024, "newest first");
+        assert_eq!(runs[HISTORY - 1]["time_ms"], 1005, "the oldest kept");
+        assert_eq!(status["scripts"][0]["last"]["time_ms"], 1024);
+        let reloaded = ScriptHost::new(&cfg);
+        reloaded.inherit_overrides(&host);
+        assert_eq!(reloaded.status()["scripts"][0]["history"].as_array().unwrap().len(), HISTORY);
+        let renamed = ScriptHost::new(&crate::config::Config { scripts: vec![ScriptConfig::parse("other = type=cron, cronexp=\"* * * * *\", script-path=tick.js").unwrap()], ..Default::default() });
+        renamed.inherit_overrides(&host);
+        assert!(renamed.status()["scripts"][0]["history"].as_array().unwrap().is_empty());
     }
 }

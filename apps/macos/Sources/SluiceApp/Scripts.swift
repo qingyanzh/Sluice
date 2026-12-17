@@ -27,6 +27,8 @@ struct ScriptStatus: Decodable, Identifiable, Equatable {
     var hash: String?
     var error: String?
     var last: ScriptRunStatus?
+    /// Its latest runs, newest first (at most 20, kept across reloads; older cores send none).
+    var history: [ScriptRunStatus]? = nil
     var id: String { name }
     var condition: String { pattern ?? cronexp ?? event_name ?? "" }
     var canRun: Bool { type == "cron" && enabled }

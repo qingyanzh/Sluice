@@ -410,7 +410,13 @@ struct CoreStatus: Decodable {
     /// The network path and its one verdict (`netstate`); cores before stage 1 have none.
     var path: CoreNetworkPath? = nil
     var primaryService: Bool? = nil
-    enum CodingKeys: String, CodingKey { case pid, uid, config, ready, capabilities, connectivity, path; case enhancedMode = "enhanced_mode", primaryService = "primary_service" }
+    /// The core's version and when it started (Unix ms); older cores send neither.
+    var version: String? = nil
+    var startedMs: UInt64? = nil
+    enum CodingKeys: String, CodingKey {
+        case pid, uid, config, ready, capabilities, connectivity, path, version
+        case enhancedMode = "enhanced_mode", primaryService = "primary_service", startedMs = "started_ms"
+    }
 }
 
 /// Whether the network works, as the core judges it for its own background work (`netstate`):
@@ -923,13 +929,25 @@ struct APIClient {
         _ = try await request("POST", "/v1/reload", timeout: 120)
     }
 
+    /// Every rule the running core uses, in order, with the connections it decided (`GET /v1/rules`).
+    func ruleHits() async throws -> [RuleHits] {
+        try JSONDecoder().decode([RuleHits].self, from: await request("GET", "/v1/rules"))
+    }
+
     func ruleSets() async throws -> [RuleSetStatus] {
         try JSONDecoder().decode([RuleSetStatus].self, from: await request("GET", "/v1/rulesets"))
     }
 
     struct RuleSetUpdate: Decodable { let updated: Int; let failed: [String] }
-    func updateRuleSets() async throws -> RuleSetUpdate {
-        try JSONDecoder().decode(RuleSetUpdate.self, from: await request("POST", "/v1/rulesets/update", timeout: 180))
+    /// Every remote rule set, or only the one with `source`.
+    func updateRuleSets(source: String? = nil) async throws -> RuleSetUpdate {
+        let path = source.map { "/v1/rulesets/update?source=" + ($0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? $0) } ?? "/v1/rulesets/update"
+        return try JSONDecoder().decode(RuleSetUpdate.self, from: await request("POST", path, timeout: 180))
+    }
+
+    /// One remote module downloaded now, then the profile reloaded (`POST /v1/modules/update`).
+    func updateModule(name: String) async throws {
+        _ = try await request("POST", "/v1/modules/update?name=" + (name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? name), timeout: 180)
     }
 
     func modules() async throws -> [ModuleStatus] {
@@ -971,4 +989,25 @@ extension URLSession {
     /// list sends its own ETag, so nothing relies on the cache. Their replies also announce
     /// new releases (`ReleaseHint`).
     static let sluiceServers = URLSession(configuration: .ephemeral, delegate: ReleaseHintObserver(), delegateQueue: nil)
+}
+
+/// One rule as the running core counts it: its place (0-based), its text and policy, and how many
+/// connections it decided since the core started (carried across reloads; previews not counted).
+struct RuleHits: Decodable, Equatable {
+    let index: Int
+    let rule: String
+    let policy: String
+    let hits: UInt64
+
+    /// Each row's count, by the row's id (its 1-based place), for the rows the running core has at
+    /// that place: the profile on disk may differ from the one the core loaded.
+    static func byRow(_ hits: [RuleHits], rows: [RuleRow]) -> [Int: UInt64] {
+        let at = Dictionary(hits.map { ($0.index + 1, $0) }, uniquingKeysWith: { a, _ in a })
+        var out: [Int: UInt64] = [:]
+        for row in rows {
+            guard let hit = at[row.id], RuleView.decided(reported: hit.rule, key: row.matchKey) else { continue }
+            out[row.id] = hit.hits
+        }
+        return out
+    }
 }

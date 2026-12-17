@@ -104,6 +104,9 @@ pub struct Router {
     maintenance: Arc<Maintenance>,
     script_retests: parking_lot::Mutex<HashSet<String>>,
     rules: Vec<Rule>,
+    /// How many connections each rule decided (same order as `rules`), as the rule sets count
+    /// theirs: not previews; carried to the same rule across reloads (`carry_rule_hits`).
+    rule_hits: Vec<std::sync::atomic::AtomicU64>,
     rule_index: crate::rule_index::RuleIndex,
     sniff_tls: Vec<crate::rule::PortRange>,
     /// Who besides this Mac may use the HTTP and SOCKS5 listeners.
@@ -549,6 +552,7 @@ impl Router {
             rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()
                 .or(cfg.providers.iter().any(|p| p.template && p.path.starts_with("sluice:template/")).then_some(crate::ruleset::SLUICE_GEOSITE))),
             rule_index: Default::default(),
+            rule_hits: Vec::new(),
             connection_quality: RwLock::new(outbounds.iter().filter(|(_, out)| !matches!(out, Outbound::Reject))
                 .map(|(name, _)| (name.clone(), Arc::new(parking_lot::Mutex::new(Default::default())))).collect()),
             outbounds,
@@ -585,6 +589,7 @@ impl Router {
             },
         };
         router.rule_index = crate::rule_index::RuleIndex::build(&router.rules);
+        router.rule_hits = (0..router.rules.len()).map(|_| Default::default()).collect();
         crate::script::validate_references(cfg)?;
         router.dns.set_scripts(&router.scripts);
         router.validate_guards()?;
@@ -702,6 +707,36 @@ impl Router {
 
     /// Whether `old` routes guarded traffic exactly as this router does: the same guards, rules,
     /// groups and nodes. Selections, the mode and the global exit are carried over on reload.
+    /// Each rule with the connections it decided: (index, rule, policy, hits), in order.
+    pub fn rule_hits(&self) -> Vec<(usize, String, String, u64)> {
+        self.rules.iter().zip(&self.rule_hits).enumerate()
+            .map(|(i, (rule, hits))| (i, rule.matcher.to_string(), rule.policy.clone(), hits.load(std::sync::atomic::Ordering::Relaxed)))
+            .collect()
+    }
+
+    /// Counts a hit on the rule that decided a connection (`match_rule`).
+    pub(super) fn credit_rule(&self, rule: &Rule) {
+        let range = self.rules.as_ptr_range();
+        let ptr = rule as *const Rule;
+        if !range.contains(&ptr) { return; }
+        // SAFETY: `ptr` lies inside `self.rules` (checked above), one allocation.
+        let index = unsafe { ptr.offset_from(range.start) } as usize;
+        if let Some(hits) = self.rule_hits.get(index) { hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+    }
+
+    /// After a reload, each rule takes the hits of the same rule (text and policy) in `old`; of
+    /// rules written twice, the first takes the first's. A rule new or changed starts at 0.
+    pub fn carry_rule_hits(&self, old: &Router) {
+        let mut taken = vec![false; old.rules.len()];
+        for (rule, hits) in self.rules.iter().zip(&self.rule_hits) {
+            let key = (rule.matcher.to_string(), &rule.policy);
+            if let Some(i) = (0..old.rules.len()).find(|&i| !taken[i] && (old.rules[i].matcher.to_string(), &old.rules[i].policy) == key) {
+                taken[i] = true;
+                hits.store(old.rule_hits[i].load(std::sync::atomic::Ordering::Relaxed), std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
     pub fn routes_like(&self, old: &Router) -> bool {
         if self.scripts.enabled != old.scripts.enabled || serde_json::to_value(&self.scripts.scripts).ok() != serde_json::to_value(&old.scripts.scripts).ok() { return false; }
         let identity = |r: &Router| r.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).collect::<Vec<_>>();

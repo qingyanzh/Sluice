@@ -4481,3 +4481,14 @@
 "规则「%@」" = "Rule “%@”";
 "DNS 规则「%@」" = "DNS rule “%@”";
 "来自模块「%@」" = "From module “%@”";
+"内核本次运行以来由这条规则决定的连接数，重载后保留；规则测试与路由追踪不计" = "Connections this rule decided since the core started, kept across reloads; rule tests and traces are not counted";
+"立即更新 %lld 个规则集" = "Update %lld Rule Sets Now";
+"立即更新（本地文件每次重载时读取）" = "Update Now (a local file is read on every reload)";
+"立即下载这个规则集，失败时保留原有内容" = "Download this rule set now; its copy stays if the download fails";
+"立即更新（本地模块每次重载时读取）" = "Update Now (a local module is read on every reload)";
+"模块在内核运行时更新" = "Modules update while the core runs";
+"模块未更新，已保留原有内容" = "The module was not updated; its copy stays";
+"立即更新" = "Update Now";
+"运行记录" = "Run History";
+"%@ · 已运行 %@" = "%1$@ · running for %2$@";
+"内核" = "Core";

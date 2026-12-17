@@ -236,6 +236,9 @@ struct ThisMacInspector: View {
         }
     }
 
+    /// The running core's version and start, read when the core starts running here.
+    @State private var coreRun: (version: String, started: Date)?
+
     @ViewBuilder private var takeoverSection: some View {
         let takeover = core.takeoverDescription
         Section(L("接管")) {
@@ -245,6 +248,21 @@ struct ThisMacInspector: View {
             }
             // A state, not the button "关闭" (Close): 开启 / 未开启 read On / Off.
             LabeledContent(L("断网保护"), value: guardState.killSwitchOn ? L("开启") : L("未开启"))
+            // The running core's version and how long it has run (`GET /v1/status`; 7.4 ⑤).
+            if let run = coreRun {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    LabeledContent(L("内核")) {
+                        Text(verbatim: String(format: L("%@ · 已运行 %@"), run.version,
+                                              DisplayFormat.remaining(context.date.timeIntervalSince(run.started))))
+                            .monospacedDigit()
+                    }
+                }
+            }
+        }
+        .task(id: core.state) {
+            guard core.state == .running, let api = core.api, let status = try? await api.status(),
+                  let version = status.version, let started = status.startedMs else { coreRun = nil; return }
+            coreRun = (version, Date(timeIntervalSince1970: Double(started) / 1000))
         }
     }
 }

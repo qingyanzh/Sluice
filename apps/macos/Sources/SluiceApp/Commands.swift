@@ -132,6 +132,8 @@ extension AppCommand {
     /// A rule set's row on the rule sets page, from a rule that reads it (its one home, 5).
     static let showInRuleSets = AppCommand(id: "ruleSets.show", title: "在规则集页查看", icon: "arrow.right.circle")
     static let copyRuleSetAddress = AppCommand(id: "ruleSets.copyAddress", title: "拷贝规则集地址", icon: "doc.on.doc")
+    /// One remote rule set or module downloaded now, whatever its interval.
+    static let updateNow = AppCommand(id: "source.updateNow", title: "立即更新", icon: "arrow.down.circle")
     static let copyAnswers = AppCommand(id: "dns.copyAnswers", title: "拷贝解析结果", icon: "doc.on.doc")
 
     // 代理（续）、窗口：⌘K 也有的
@@ -164,7 +166,7 @@ extension AppCommand {
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         checkService, stopCheckingService, copyAllowedExits, removeGuard,
-        replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress,
+        replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress, updateNow,
         openPanel, gettingStarted, userGuide, reportProblem, runScript, checkGuard, events,
         showMainWindow, copyTerminalProxy, inspector,
     ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
