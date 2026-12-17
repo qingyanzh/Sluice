@@ -15,6 +15,11 @@ struct RuleRow: Identifiable, Sendable, Equatable {
     /// A managed source's rule: the subscription it loads from and its stable ID.
     var source: String? = nil
     var sourceID: String? = nil
+    /// "module" for a module's rule; a template's otherwise (`CatalogRule.Origin.kind`).
+    var sourceKind: String? = nil
+    /// A template's rule, which the profile can turn off (`SUBSCRIPTION-RULES,…,skip=`); a
+    /// module's is managed on the modules page.
+    var fromTemplate: Bool { source != nil && sourceKind != "module" }
 }
 
 struct RuleView: View {
@@ -135,6 +140,7 @@ struct RuleView: View {
                             groups: document.groups.map(\.value.name),
                             hasFinal: document.rules.contains { $0.value.isFinal }) { rule, atTop in
                 guard core.readConfig() == edit.snapshot else { return L("配置已被修改，关闭后重新打开") }
+                guard !document.secondFinal(rule, at: edit.line) else { return L(StructuredConfig.secondFinalReason) }
                 var updated = document
                 if atTop { updated.prependRule(rule) }
                 else if let before = edit.before { updated.insertRule(rule, before: before) }
@@ -535,7 +541,7 @@ struct RuleView: View {
         rows.map { row in
             guard let local = lines[row.id], local.rule.options != row.options else { return row }
             return RuleRow(id: row.id, type: row.type, value: row.value, policy: row.policy, options: local.rule.options,
-                           source: row.source, sourceID: row.sourceID)
+                           source: row.source, sourceID: row.sourceID, sourceKind: row.sourceKind)
         }
     }
 
@@ -736,7 +742,7 @@ struct RuleView: View {
                     confirm: .alert(.init(title: L("删除规则"), message: String(format: L("将从当前配置中移除规则 %@。可通过“编辑 > 撤销”恢复"), rule.matchKey),
                                           button: L("删除")))) { delete(local) }
         }
-        if let source = rule.source, let id = rule.sourceID {
+        if rule.fromTemplate, let source = rule.source, let id = rule.sourceID {
             // The final rule catches what nothing else does: turning it off is not offered.
             let final = rule.type.uppercased() == "FINAL" || rule.type.uppercased() == "MATCH"
             set.set(.toggleEnabled, enabled: editable && !final,
@@ -885,10 +891,18 @@ private struct RulesInspectorKey: Equatable {
 struct RuleOrigin {
     let rule: RuleRow
     let local: Bool
-    var isModule: Bool { rule.source == nil && !local }
-    var short: String { rule.source ?? (local ? L("本地") : L("来自模块")) }
-    var long: String { rule.source.map { L("来自「\($0)」") } ?? (local ? L("本地") : L("来自模块")) }
+    /// A module's: the core names it (12-17); one without a name is from an older core.
+    var isModule: Bool { rule.sourceKind == "module" || (rule.source == nil && !local) }
+    var short: String {
+        if isModule { return rule.source ?? L("来自模块") }
+        return rule.source ?? (local ? L("本地") : L("来自模块"))
+    }
+    var long: String {
+        if isModule { return rule.source.map { L("来自模块「\($0)」") } ?? L("来自模块") }
+        return rule.source.map { L("来自「\($0)」") } ?? (local ? L("本地") : L("来自模块"))
+    }
     var help: String {
+        if isModule { return L("由启用的模块加入，在模块页管理") }
         if rule.source != nil { return L("来源规则随来源更新，在本地只能停用") }
         return local ? L("写入此配置的规则") : L("由启用的模块加入，在模块页管理")
     }

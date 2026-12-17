@@ -13,6 +13,7 @@ enum NoticeCode: String, CaseIterable {
     case subscriptionDepleted = "subscription.depleted", subscriptionExpired = "subscription.expired"
     case groupEmpty = "group.empty", scopeMissing = "scope.missing", moduleFailed = "module.failed"
     case configLine = "config.line", configMissing = "config.missing", configListenMissing = "config.listen_missing"
+    case configUnknownPolicy = "config.unknown_policy"
     case listenInUse = "listen.in_use", ruleNoDatabase = "rule.no_database", dnsServerRefused = "dns.server_refused"
     case networkNotReady = "network.not_ready", tunNoDefaultRoute = "tun.no_default_route"
     case tunConflict = "tun.conflict", tunInterfaceGone = "tun.interface_gone"
@@ -85,9 +86,9 @@ enum NoticeCatalog {
         var fields: [AppNotice.Field] = []
         if let subject = problem.subject, subject.kind != "group" { fields.append(.init(label: L("对象"), value: thing)) }
         if let status = problem.status { fields.append(.init(label: L("HTTP 状态"), value: "\(status)")) }
-        if let at = problem.cacheAt { fields.append(.init(label: L("缓存"), value: dateText(at))) }
+        if let at = problem.cacheAt, at > 0 { fields.append(.init(label: L("缓存"), value: dateText(at))) }
         var notice = AppNotice(code: code, subject: problem.subject.map { "\($0.kind)=\($0.name)" }, level: .error, title: "", fields: fields, raw: problem.raw)
-        let fetchLevel: AppEventLevel = problem.cacheAt == nil ? .error : .warning
+        let fetchLevel: AppEventLevel = (problem.cacheAt ?? 0) > 0 ? .warning : .error
         let fix: NoticeAction? = problem.subject.flatMap { subject in
             switch subject.kind {
             case "subscription": .editSubscription(subject.name)
@@ -140,13 +141,27 @@ enum NoticeCatalog {
         case .subscriptionExpired:
             notice.set(.warning, L("订阅「\(name)」已过期"), L("其节点可能无法连接"), .showSubscriptions)
         case .groupEmpty:
-            notice.set(.warning, L("策略组「\(name)」无可用节点"), L("经该组的连接将被拒绝"), .editGroup(name))
+            // A problem, as the policy page judges the same group (`PolicyGroupFacts.problem`):
+            // its connections are refused (12-11: red there, amber here).
+            notice.set(.error, L("策略组「\(name)」无可用节点"), L("经该组的连接将被拒绝"), .editGroup(name))
         case .scopeMissing:
             notice.set(.warning, L("节点范围中 \(problem.count ?? 0) 个节点已不存在"), L("已从订阅中移除，不再参与分流"), .editNodeScope)
         case .moduleFailed:
             notice.set(.warning, L("模块「\(name)」未生效"), L("模块内容未合并到配置"), .showModules)
         case .configLine:
             notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), L("内核未载入此配置"), .openProfile)
+        case .configUnknownPolicy:
+            // Which group or rule, and the name it gives that the profile does not have (todo 35:
+            // it came as the generic “配置无法读取”).
+            let missing = problem.other ?? "?"
+            switch problem.subject?.kind {
+            case "group":
+                notice.set(.error, L("策略组「\(name)」引用了不存在的策略「\(missing)」"), L("内核未载入此配置"), .editGroup(name))
+            case "dns_rule":
+                notice.set(.error, L("DNS 规则引用了不存在的策略「\(missing)」"), L("内核未载入此配置"), .openProfile)
+            default:
+                notice.set(.error, L("规则引用了不存在的策略「\(missing)」"), L("内核未载入此配置"), .openProfile)
+            }
         case .configMissing:
             notice.set(.error, L("找不到当前配置文件"), L("文件已被移动或删除"), .chooseProfile)
         case .configListenMissing:
@@ -205,6 +220,8 @@ enum NoticeCatalog {
         case "database": return L("数据库「\(short(subject.name))」")
         case "module": return L("模块「\(subject.name)」")
         case "group": return L("策略组「\(subject.name)」")
+        case "rule": return L("规则「\(subject.name)」")
+        case "dns_rule": return L("DNS 规则「\(subject.name)」")
         default: return "「\(short(subject.name))」"
         }
     }
@@ -212,7 +229,8 @@ enum NoticeCatalog {
     /// What stands in for a failed download: today's copy by its time, an older one by its day,
     /// both as `DisplayFormat` writes them in the interface language.
     static func cachePhrase(_ at: Int?, now: Date = Date()) -> String {
-        guard let at else { return L("暂无可用副本") }
+        // 0 is “not known”, never 1970 (as `AppEvents.sync` reads the core's times).
+        guard let at, at > 0 else { return L("暂无可用副本") }
         let date = Date(timeIntervalSince1970: TimeInterval(at))
         let day = DisplayFormat.date(date, now: now)
         // The same day as now, on DisplayFormat's own calendar: a moment today is its time alone.

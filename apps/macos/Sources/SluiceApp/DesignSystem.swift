@@ -270,6 +270,12 @@ enum DS {
     static let figure = display.monospacedDigit()
     /// AppKit text drawn beside SwiftUI body text (the help panel): the body style's size.
     static var smallPointSize: CGFloat { NSFont.preferredFont(forTextStyle: .body).pointSize }
+    /// AppKit's side of the type scale (6.6): a system text style at the size the system gives it
+    /// (on macOS body is 13 pt), with a weight, or with digits of one width for times and counts.
+    static func appKitFont(_ style: NSFont.TextStyle, weight: NSFont.Weight = .regular, monospacedDigits: Bool = false) -> NSFont {
+        let size = NSFont.preferredFont(forTextStyle: style).pointSize
+        return monospacedDigits ? .monospacedDigitSystemFont(ofSize: size, weight: weight) : .systemFont(ofSize: size, weight: weight)
+    }
 }
 
 /// How strong Sluice's Liquid Glass is, from 0 to 1, set with the slider in Settings › Appearance.

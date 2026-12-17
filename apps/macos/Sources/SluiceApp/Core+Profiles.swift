@@ -291,6 +291,25 @@ extension Core {
         refreshProfiles()
     }
 
+    /// A node's share link from its proxy line, or nil when it has none: the core makes it and
+    /// reads it back (`sluice share-link`, `src/share_link.rs`). Synchronous: 编辑 › 拷贝 answers
+    /// at once; the core's own start is a few milliseconds and nothing is downloaded.
+    func shareLink(_ line: String) -> String? {
+        guard let binary = coreBinary else { return nil }
+        let process = Process()
+        process.executableURL = binary
+        process.arguments = ["share-link", line]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return nil }
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        let link = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return link.contains("://") ? link : nil
+    }
+
     func runDownloadTool(_ path: String, _ args: [String], timeout: TimeInterval? = nil) async -> (Int32, String) {
         var environment: [String: String] = [:]
         if state == .running, let listener = (runningSummary ?? summary).httpListen,
@@ -906,7 +925,7 @@ extension Core {
             let type = parts.first ?? ""
             return RuleRow(id: index + 1, type: type, value: type.uppercased() == "FINAL" ? "" : (parts.count > 1 ? parts[1] : ""),
                            policy: rule.policy, options: parts.dropFirst(2).joined(separator: ","),
-                           source: rule.origin?.source, sourceID: rule.origin?.id)
+                           source: rule.origin?.source, sourceID: rule.origin?.id, sourceKind: rule.origin?.kind)
         }, catalog.groups)
     }
 
@@ -1050,6 +1069,13 @@ extension Core {
         // Which sources filter their nodes, from their lines (`SubscriptionStatus.filtered`).
         let filtered = SubscriptionSource.filtered(library: nodeLibrary.read(), profile: readConfig())
         let fresh = fresh.map { status in var status = status; status.filtered = filtered.contains(status.group); return status }
+        // The running core fetched a subscription itself (its own schedule, the control API): the
+        // catalog the pages list and word failures from is read again, as after an update asked
+        // here. Without it the nodes page kept the first failure's words and the old nodes after
+        // the source failed otherwise, and after it recovered (VM 12-17).
+        if state == .running, catalogLoadedAt != nil, Self.catalogOutdated(by: fresh, was: subscriptions) {
+            Task { await loadNodeCatalog(force: true) }
+        }
         if subscriptions != fresh { subscriptions = fresh }
         followTemplateRenames(fresh)
         var seen = preferences.dictionary(forKey: "subscriptions.seenChanges.v1") as? [String: UInt64] ?? [:]
@@ -1075,6 +1101,17 @@ extension Core {
         }
         let counts = SkippedNode.reportCounts(fresh)
         if !counts.isEmpty { Task { await ReportCenter.shared.submitSubscriptionIssues(counts) } }
+    }
+
+    /// Whether a subscription was fetched again or failed otherwise since `old`: what the catalog
+    /// holds of it (its nodes, the failure it words) is then out of date. A source new to the list
+    /// counts; one that is gone does not (the profile changed, which reads the catalog itself).
+    nonisolated static func catalogOutdated(by fresh: [SubscriptionStatus], was old: [SubscriptionStatus]) -> Bool {
+        let before = Dictionary(old.map { ($0.group, $0) }, uniquingKeysWith: { a, _ in a })
+        return fresh.contains { status in
+            guard let was = before[status.group] else { return true }
+            return was.lastFetch != status.lastFetch || was.lastError != status.lastError
+        }
     }
 
     /// Replaces the generic first line of a check failure with one that fits the action,

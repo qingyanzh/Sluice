@@ -21,6 +21,9 @@ struct NodeRecord: Identifiable {
     let reference: String
     /// From the node library (every profile's), as opposed to one profile's own text.
     var inLibrary = false
+    /// The node's own proxy line, for those written in this Mac's profile or library (a
+    /// subscription's nodes have none here): what its share link is made from (`Core.shareLink`).
+    var line: String? = nil
     /// A program of the user's carries this node (`ExternalNode`).
     var external: ExternalNode?
     var displayName: String { subscriptionShortLabel(reference) }
@@ -44,6 +47,7 @@ struct NodeRecord: Identifiable {
     }
 
     init(line: String, id: String, section: String? = nil) {
+        self.line = line
         if let program = ExternalNode(line: line) {
             self.id = id; name = program.name; reference = program.name; external = program
             kind = L("外部程序"); endpoint = "\(program.programName) · 127.0.0.1:\(program.port)"
@@ -724,12 +728,16 @@ struct NodesView: View {
             // ⌫ runs the menu's delete, with its confirmation (3.4).
             if targets.count == 1 { rowCommands(targets)[.delete].map { if $0.enabled { $0.perform() } } }
         }
-        // 编辑 → 拷贝: the selected nodes' names, one a line.
+        // 编辑 → 拷贝 (design-system.md 3.4): each selected node's share link, one a line; a node
+        // without one (a subscription's, or one a link cannot fully say) by its name.
         .onCopyCommand {
-            let names = rows.filter { selection.contains($0.id) }.map(\.record.name)
-            return names.isEmpty ? [] : [NSItemProvider(object: names.joined(separator: "\n") as NSString)]
+            let records = rows.filter { selection.contains($0.id) }.map(\.record)
+            guard !records.isEmpty else { return [] }
+            let text = records.map { record in record.line.flatMap(core.shareLink) ?? record.name }.joined(separator: "\n")
+            return [NSItemProvider(object: text as NSString)]
         }
-        .appHelp("双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口")
+        // Only over rows, as the policy table's.
+        .appHelp(rows.isEmpty ? "" : "双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口")
         .overlay {
             if rows.isEmpty { emptyState(total: total).transition(.opacity) }
         }

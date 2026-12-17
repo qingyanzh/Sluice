@@ -27,14 +27,19 @@ final class AppPerformanceTests: XCTestCase {
         core.clearLogs(); publications = 0
         for i in 0..<500 { core.appendLog(level: "INFO", message: "Event \(i)", coalesce: true) }
         XCTAssertEqual(publications, 0)
-        try await Task.sleep(for: .milliseconds(180))
+        // Until the batch is out, not a fixed 180 ms: a loaded machine published it later (VM CI
+        // 12-16, run beside the test VM). Then a moment more, in which no second one may come.
+        let deadline = Date().addingTimeInterval(5)
+        while publications == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(publications, 1)
         XCTAssertEqual(core.logs.count, 500)
         XCTAssertEqual(core.logs.first?.message, "Event 0")
         XCTAssertEqual(core.logs.last?.message, "Event 499")
         for i in 0..<100 { core.appendLog(level: "INFO", message: "Pending \(i)", coalesce: true) }
         core.clearLogs()
-        try await Task.sleep(for: .milliseconds(180))
+        // Past any batch the pending lines could have gone out in, with room for a loaded machine.
+        try await Task.sleep(for: .seconds(1))
         XCTAssertTrue(core.logs.isEmpty)
         core.appendLog(level: "ERROR", message: "Immediate failure")
         XCTAssertEqual(core.logs.last?.message, "Immediate failure")

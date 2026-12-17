@@ -133,7 +133,7 @@ private struct RuleInspector: View {
     static func readableLine(_ rule: RuleRow) -> String {
         var shown = rule
         shown = RuleRow(id: rule.id, type: rule.type, value: rule.value, policy: subscriptionShortLabel(rule.policy), options: rule.options,
-                        source: rule.source, sourceID: rule.sourceID)
+                        source: rule.source, sourceID: rule.sourceID, sourceKind: rule.sourceKind)
         // A break is offered after each comma (zero-width space), so a long line wraps between
         // its fields, not inside a word (VM 12-12: “REJ / ECT”).
         return RuleView.line(shown).replacingOccurrences(of: "-", with: "\u{2011}").replacingOccurrences(of: ",", with: ",\u{200B}")

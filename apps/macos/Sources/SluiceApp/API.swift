@@ -38,7 +38,9 @@ extension SubscriptionNode {
 }
 
 struct CatalogRule: Decodable {
-    struct Origin: Decodable { let source: String; let id: String }
+    /// Where the core says a rule came from: a template's source rule or a module's (`kind`,
+    /// absent from older cores: a template's).
+    struct Origin: Decodable { let source: String; let id: String; var kind: String? = nil }
     let rule: String
     let policy: String
     var origin: Origin? = nil

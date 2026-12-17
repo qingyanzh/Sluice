@@ -318,6 +318,13 @@ async fn run() -> Result<()> {
                 .chain(library.groups.iter().map(|g| g.name.clone())).chain(library.providers.iter().map(|p| p.name.clone())).collect();
             outln!("{}", serde_json::to_string(&profile_import::detach_reserving(&text, &sources, &reserved)?)?);
         }
+        // One node's share link, from its proxy line (`name = type, …`), for the app's 拷贝: the
+        // link reads back as the same node or there is none (`share_link`).
+        ["share-link", line] => {
+            let cfg = config::Config::parse(&format!("[Proxy]\n{line}\n"))?;
+            let (name, def) = cfg.proxies.first().ok_or_else(|| anyhow::anyhow!("not a proxy line"))?;
+            outln!("{}", sluice::share_link::share_link(name, def)?);
+        }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {
             let (cfg, router) = sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(async {
                 let cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
@@ -338,7 +345,7 @@ async fn run() -> Result<()> {
             let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()
                 .map(|error| diag::redact(&format!("{}: {error}", s.group)))).collect();
             let rules: Vec<_> = cfg.rules.iter().enumerate().map(|(i, r)| {
-                let origin = cfg.rule_origins.get(i).cloned().flatten().map(|(source, id)| serde_json::json!({"source": source, "id": id}));
+                let origin = cfg.rule_origins.get(i).cloned().flatten().map(|o| serde_json::json!({"source": o.source, "id": o.id, "kind": o.kind}));
                 serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
             }).collect();
             outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"problems":sluice::problem::of_config(&cfg),"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status,"scripts":cfg.scripts,"scripting":cfg.general.scripting.unwrap_or(true)}));

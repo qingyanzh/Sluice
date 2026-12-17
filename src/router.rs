@@ -475,12 +475,14 @@ impl Router {
         let exists = |p: &str| outbounds.contains_key(p) || selected.contains_key(p);
         for rule in &cfg.dns_rules {
             if let Some(policy) = rule.outbound.as_deref().filter(|policy| !exists(policy)) {
-                bail!("[DNS Rule] refers to unknown policy {policy:?}");
+                return Err(crate::problem::Cause::new(crate::problem::Code::ConfigUnknownPolicy, format!("[DNS Rule] refers to unknown policy {policy:?}"))
+                    .about("dns_rule", rule.matcher.clone()).other(policy).into());
             }
         }
         for g in &cfg.groups {
             if let Some(bad) = g.options.iter().find(|o| !exists(o)) {
-                bail!("group {:?} refers to unknown policy {bad:?}", g.name);
+                return Err(crate::problem::Cause::new(crate::problem::Code::ConfigUnknownPolicy, format!("group {:?} refers to unknown policy {bad:?}", g.name))
+                    .about("group", g.name.clone()).other(bad.clone()).into());
             }
         }
         for g in &cfg.groups {
@@ -494,7 +496,8 @@ impl Router {
         }
         for rule in &cfg.rules {
             if !exists(&rule.policy) {
-                bail!("rule `{rule}` refers to unknown policy {:?}", rule.policy);
+                return Err(crate::problem::Cause::new(crate::problem::Code::ConfigUnknownPolicy, format!("rule `{rule}` refers to unknown policy {:?}", rule.policy))
+                    .about("rule", rule.to_string()).other(rule.policy.clone()).into());
             }
         }
         if !matches!(cfg.rules.last().map(|r| &r.matcher), Some(Matcher::Final)) {

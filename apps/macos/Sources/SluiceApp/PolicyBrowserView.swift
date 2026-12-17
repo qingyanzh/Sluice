@@ -474,7 +474,8 @@ struct PolicyView: View {
                 guard let id = selection, let row = find(id, in: all) else { return [] }
                 return [NSItemProvider(object: subscriptionNodeLabel(row.option?.name ?? row.group.group) as NSString)]
             }
-            .appHelp(L("双击编辑策略组，或在手动选择组中切换到此节点；右键查看更多操作"))
+            // Only over rows: over an empty table it told how to edit rows that are not there.
+            .appHelp(all.isEmpty ? "" : L("双击编辑策略组，或在手动选择组中切换到此节点；右键查看更多操作"))
             .overlay {
                 if all.isEmpty { emptyState.transition(.opacity) }
             }

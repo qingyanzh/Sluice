@@ -43,6 +43,7 @@ struct StructuredConfigEditors: View {
                                 groups: document.groups.map(\.value.name),
                                 hasFinal: document.rules.contains { $0.value.isFinal }) { rule, atTop in
                     guard text == request.snapshot else { return Self.draftChanged }
+                    guard !document.secondFinal(rule, at: request.line) else { return L(StructuredConfig.secondFinalReason) }
                     mutate { atTop ? $0.prependRule(rule) : $0.setRule(rule, at: request.line) }
                     return nil
                 }
@@ -413,6 +414,9 @@ struct RuleConfigSheet: View {
             // The system's list and selection (2026-12-09: no longer drawn rows): arrows, focus and
             // the selected row's look are the system's.
             List(selection: Binding(get: { shownCategory }, set: { category in
+                // A disabled row is still reached with the arrow keys: the final rule's category
+                // stays closed while the profile has one.
+                if category == .fallback && finalTaken { return }
                 // A category always shows one of its types: keep the current one if it belongs here.
                 if let category, kind?.category != category, let first = kinds(in: category).first { choose(first) }
             })) {
@@ -422,7 +426,7 @@ struct RuleConfigSheet: View {
                         let blocked = category == .fallback && finalTaken
                         categoryRow(category, count: count).tag(category)
                             .disabled(blocked)
-                            .appHelp(blocked ? L("配置已有最终规则，只能有一条") : "")
+                            .appHelp(blocked ? L(StructuredConfig.secondFinalReason) : "")
                     }
                 }
             }
@@ -489,7 +493,7 @@ struct RuleConfigSheet: View {
     }
 
     private func choose(_ item: RuleKind) {
-        guard item.id != kind?.id else { return }
+        guard item.id != kind?.id, !(item.category == .fallback && finalTaken) else { return }
         let wasLogical = kind?.input == .logical
         rule.type = item.id
         if item.input == .logical {

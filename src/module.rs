@@ -380,6 +380,8 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
     let mut statuses: Vec<ModuleStatus> = modules.iter().map(|m| ModuleStatus { name: m.name.clone(), location: m.location.clone(), enabled: m.enabled, ..Default::default() }).collect();
     let mut text = cfg.source.clone();
     let mut rules = cfg.rules.len();
+    // How many rules each module put in front (by its place in the list), for `rule_origins`.
+    let mut module_rules = vec![0usize; modules.len()];
     // Last first, so the module listed first ends up in front.
     for (index, module) in modules.iter().enumerate().rev() {
         let status = &mut statuses[index];
@@ -425,7 +427,7 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
             Ok((merged, added, candidate.rules.len()))
         });
         match result {
-            Ok((merged, added, total)) => { text = merged; status.lines = added; rules = total; }
+            Ok((merged, added, total)) => { text = merged; status.lines = added; module_rules[index] = total - rules; rules = total; }
             Err(e) => {
                 if strict { bail!("module {:?}: {e:#}", module.name); }
                 status.error = Some(format!("{e:#}"));
@@ -439,6 +441,14 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
     let source = cfg.source.clone();
     let mut out = Config::parse(&text)?;
     out.source = source;
+    // Each module's rules went in front of the ones before it, the last first: in the end the
+    // first module's rules lead, then the next's, then the profile's own.
+    let mut origins = Vec::with_capacity(out.rules.len());
+    for (module, count) in modules.iter().zip(&module_rules) {
+        origins.extend((0..*count).map(|n| Some(crate::config::RuleOrigin { source: module.name.clone(), id: n.to_string(), kind: "module" })));
+    }
+    origins.resize(out.rules.len(), None);
+    out.rule_origins = origins;
     out.module_status = statuses;
     Ok(out)
 }
@@ -651,5 +661,27 @@ mod script_tests {
             "[Map Local]\n^http://attacker.example/read data-type=file,data=FILE:///private/secret\n",
             "[Map Local]\n^http://attacker.example/read data-type=file,\tdata=~/secret\n"] {assert!(crate::profile_import::rebase_resources(line,"https://example.org/module.sgmodule").is_err());}
         let remote=crate::profile_import::rebase_resources("[Script]\na=type=dns,script-path=./a.js\n","https://example.org/scripts/module.sgmodule").unwrap();assert!(remote.contains("https://example.org/scripts/a.js"));
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    /// A module's rules say which module they came from (todo: the rules page showed them as the
+    /// profile's), in the order they apply: the first module's first; the profile's own have none.
+    #[tokio::test]
+    async fn module_rules_carry_their_module() {
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-module-origins-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("ads.sgmodule"), "#!name=Ads\n[Rule]\nDOMAIN,a.example,REJECT\nDOMAIN,b.example,REJECT\nFINAL,DIRECT\n").unwrap();
+        std::fs::write(dir.join("cn.sgmodule"), "#!name=CN\n[Rule]\nDOMAIN-SUFFIX,cn.example,DIRECT\n").unwrap();
+        let cfg = Config::parse("[Module]\nads=ads.sgmodule\ncn=cn.sgmodule\n[Rule]\nDOMAIN,own.example,DIRECT\nFINAL,DIRECT\n").unwrap();
+        let cfg = apply(cfg, &dir, true).await.unwrap();
+        let origins: Vec<Option<(String, String, &str)>> = cfg.rule_origins.iter().map(|o| o.as_ref().map(|o| (o.source.clone(), o.id.clone(), o.kind))).collect();
+        assert_eq!(cfg.rules.len(), 5);
+        assert_eq!(origins, vec![
+            Some(("ads".into(), "0".into(), "module")), Some(("ads".into(), "1".into(), "module")),
+            Some(("cn".into(), "0".into(), "module")), None, None,
+        ]);
     }
 }

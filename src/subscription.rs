@@ -1464,7 +1464,10 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     // Source rules go where their SUBSCRIPTION-RULES line is; the first source FINAL
     // replaces the local one, which only serves until the source has loaded once.
     // A skipped source rule is left out; skipping the source FINAL keeps the local one.
-    let mut origins: Vec<Option<(String, String)>> = vec![None; cfg.rules.len()];
+    // The modules' rules already carry theirs (`module::apply`); the profile's own have none.
+    let mut origins: Vec<Option<crate::config::RuleOrigin>> = std::mem::take(&mut cfg.rule_origins);
+    origins.resize(cfg.rules.len(), None);
+    let origin = |source: &str, id: &str| Some(crate::config::RuleOrigin { source: source.to_string(), id: id.to_string(), kind: "template" });
     let mut offset = 0;
     let mut source_final = None;
     for (index, name, skip) in std::mem::take(&mut cfg.rule_imports) {
@@ -1473,7 +1476,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         let end = kept.iter().position(|(_, rule)| matches!(rule.matcher, crate::rule::Matcher::Final)).unwrap_or(kept.len());
         let at = (index + offset).min(cfg.rules.len());
         cfg.rules.splice(at..at, kept[..end].iter().map(|(_, rule)| rule.clone()));
-        origins.splice(at..at, kept[..end].iter().map(|(id, _)| Some((name.clone(), id.clone()))));
+        origins.splice(at..at, kept[..end].iter().map(|(id, _)| origin(&name, id)));
         offset += end;
         if source_final.is_none() { source_final = kept.get(end).map(|(id, rule)| (name.clone(), id.clone(), rule.clone())); }
     }
@@ -1481,10 +1484,10 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         match cfg.rules.last_mut() {
             Some(last) if matches!(last.matcher, crate::rule::Matcher::Final) => {
                 let replaced = std::mem::replace(last, rule).policy;
-                *origins.last_mut().expect("origin per rule") = Some((name.clone(), id));
+                *origins.last_mut().expect("origin per rule") = origin(&name, &id);
                 drop_shadowed_fallback(cfg, &name, &replaced);
             }
-            _ => { cfg.rules.push(rule); origins.push(Some((name, id))); }
+            _ => { cfg.rules.push(rule); origins.push(origin(&name, &id)); }
         }
     }
     cfg.rule_origins = origins;

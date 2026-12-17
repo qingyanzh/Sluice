@@ -164,14 +164,14 @@ struct RoutingLog: Equatable {
         let out = NSMutableAttributedString()
         // The log table (`plain`) sets words in the proportional face and only machine values
         // (the target, a rule's value) in monospaced (design-system.md 6.2).
-        let words = NSFont.systemFont(ofSize: plain ? 13 : size) // TODO(type): system text style
+        let words = plain ? DS.appKitFont(.body) : NSFont.systemFont(ofSize: size)
         let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         // Grey parts in medium: regular monospaced glyphs in ink2/ink3 read as hairlines.
         let quiet = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
         let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
         // Names (an app, a policy) are words, not code: the text face, which also carries Chinese
         // at its proper weight instead of a thin fallback inside the monospaced face.
-        let name = NSFont.systemFont(ofSize: size, weight: .medium) // TODO(type): system text style
+        let name = NSFont.systemFont(ofSize: size, weight: .medium) // at the caller's size, as its other parts
         func add(_ text: String, _ color: Color, bold: Bool = false) {
             let font = bold ? strong : (color == DS.ink ? regular : quiet)
             out.append(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor(color)]))
@@ -182,7 +182,7 @@ struct RoutingLog: Equatable {
         // A small dot (about half the text height) centred on the line; the monospaced "●" at
         // full size reads as a blot beside the names.
         func dot(_ color: Color) {
-            out.append(NSAttributedString(string: "●", attributes: [.font: NSFont.systemFont(ofSize: size * 0.5), // TODO(type): system text style
+            out.append(NSAttributedString(string: "●", attributes: [.font: NSFont.systemFont(ofSize: size * 0.5),
                 .foregroundColor: NSColor(color), .baselineOffset: size * 0.2]))
             add(" ", DS.ink3)
         }
