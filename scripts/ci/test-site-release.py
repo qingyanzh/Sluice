@@ -52,6 +52,8 @@ class SiteReleaseTests(unittest.TestCase):
             shutil.copy2(ROOT / "scripts" / name, self.root / "scripts" / name)
         for name in ("download.html", "index.html", "assets/i18n.js"):
             shutil.copy2(ROOT / "website" / name, self.root / "website" / name)
+        (self.root / "apps/macos").mkdir(parents=True)
+        shutil.copy2(ROOT / "apps/macos/Package.swift", self.root / "apps/macos/Package.swift")
         (self.root / "Cargo.toml").write_text('version = "1.2.3"\n')
         for arch in ("apple-silicon", "intel"):
             shutil.copy2(self.good, self.root / f"dist/Sluice-1.2.3-{arch}.dmg")
@@ -85,6 +87,17 @@ print('sparkle:edSignature="' + base64.b64encode(bytes(64)).decode() + '" length
         self.assertNotIn("universal", (self.target / "SHA256SUMS").read_text())
         self.assertIsNone(ET.parse(self.target / "appcast.xml").find("./channel/item"))
         self.assertFalse((self.target / "templates-called").exists())
+
+    def test_previous_release_links_survive_a_new_release(self):
+        page = self.root / "website/download.html"
+        block = lambda text: text[text.index("<!-- previous-release"):text.index("<!-- /previous-release -->")]
+        before = block(page.read_text())
+        self.assertIn("Sluice-2.1.8-apple-silicon.dmg", before)
+        result = self.run_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = page.read_text()
+        self.assertEqual(block(after), before)
+        self.assertIn('href="downloads/Sluice-1.2.3-apple-silicon.dmg"', after)
 
     def test_template_publication_requires_explicit_opt_in(self):
         self.env["PUBLISH_TEMPLATES"] = "1"

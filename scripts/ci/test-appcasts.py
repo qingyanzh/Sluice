@@ -39,9 +39,20 @@ class AppcastTests(unittest.TestCase):
                 self.assertEqual(int(enclosure.attrib["length"]), index)
                 self.assertEqual(base64.b64decode(enclosure.attrib[f"{{{appcasts.SPARKLE}}}edSignature"]), bytes([index]) * 64)
                 self.assertEqual(item.find(f"{{{appcasts.SPARKLE}}}version").text, "123")
+                self.assertEqual(item.find(f"{{{appcasts.SPARKLE}}}minimumSystemVersion").text,
+                                 appcasts.minimum_system_version())
             retired = ET.parse(target / "appcast.xml")
             self.assertIsNone(retired.find("./channel/item"), "legacy clients must never receive a wrong-architecture installer")
             self.assertEqual(retired.find("./channel/link").text, "https://sluice.top/download.html")
+
+    def test_minimum_system_version_follows_the_deployment_target(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "Package.swift"
+            package.write_text('let package = Package(platforms: [.macOS("26.1")])')
+            self.assertEqual(appcasts.minimum_system_version(package), "26.1")
+            package.write_text("let package = Package()")
+            with self.assertRaises(ValueError):
+                appcasts.minimum_system_version(package)
 
     def test_later_signing_failure_preserves_all_published_feeds(self):
         with tempfile.TemporaryDirectory() as directory:

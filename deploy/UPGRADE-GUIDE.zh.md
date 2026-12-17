@@ -16,7 +16,7 @@
 
 ## 0. 生产环境
 
-线上 `https://sluice.top` 是一台 Ubuntu 主机，用 systemd 运行（不是 Docker）：
+线上 `https://sluice.top` 是一台 Ubuntu 24.04 主机，用 systemd 运行（不是 Docker）。2026-12-17 起是 Oracle Cloud 的 ARM（aarch64）机器，服务端二进制在这台机器上原生构建。登录用户是 `ubuntu`，用 `sudo` 执行；下文的 `root@SERVER` 命令改用 `ubuntu@SERVER` 并在远端命令前加 `sudo`，构建要用 `sudo -i`（Rust 工具链装在 root 的 `~/.cargo`）。同一台机器上还运行着与 Sluice 无关的 `sing-box`（TCP/UDP 8443）和 `clash-sub`（TCP 8880），部署时不要动它们，也不要占用这两个端口。
 
 ```
 互联网 ─▶ Caddy :443 ─▶ sluice-gateway :8080 ─┬─ /srv/sluice/website、/srv/sluice/downloads
@@ -26,10 +26,10 @@
 | 路径 | 用途 |
 | --- | --- |
 | `/srv/sluice/website` | 官网；`extensions/` 是独立发布的扩展，同步网站时排除 |
-| `/srv/sluice/downloads` | 安装包、更新源、`SHA256SUMS`、`templates/`；绑定挂载自数据盘 |
+| `/srv/sluice/downloads` | 安装包、更新源、`SHA256SUMS`、`templates/` |
 | `/opt/sluice-releases/<提交>` | 服务端源码快照，只在服务端变化时上传 |
-| `/opt/sluice-build` | 服务端编译缓存（数据盘），跨版本保留 |
-| `/root/sluice-upgrade-backups/` | 每次部署的回滚备份（数据盘） |
+| `/opt/sluice-build` | 服务端编译缓存，跨版本保留 |
+| `/root/sluice-upgrade-backups/` | 每次部署的回滚备份 |
 | `/var/lib/sluice/backups/` | 数据库每日备份（`sluice-backup.timer`，保留 14 份） |
 
 网关每次请求都从磁盘读网站和下载目录，**同步文件即生效，不需要重启**。账户服务只在启动时合并 `website/guard/presets.json`。
@@ -65,12 +65,12 @@ git diff --stat $PREV HEAD -- server/ website/ scripts/templates.py
 一条命令看完空间、挂载、构建任务和服务状态：
 
 ```bash
-ssh root@SERVER 'df -h / /data; mountpoint /srv/sluice/downloads; pgrep -xl "cargo|rustc" || echo no-build; systemctl is-active sluice-account sluice-gateway'
+ssh ubuntu@SERVER 'df -h /; pgrep -xl "cargo|rustc" || echo no-build; systemctl is-active sluice-account sluice-gateway caddy'
 ```
 
-预期：下载目录是挂载点，`no-build`，两个服务 `active`。
+预期：`no-build`，三个服务 `active`。这台机器没有单独的数据盘，所有目录都在系统盘上。
 
-数据盘可用空间少于 2 GB 时才清理：只删除已确认无用的失败构建残留和传输临时文件。保留编译缓存（有构建在跑时绝不清理）、当前及回滚版本、数据库与备份、历史安装包和 `website/extensions/`；不按日期批量删除下载或备份。
+系统盘可用空间少于 2 GB 时才清理：只删除已确认无用的失败构建残留和传输临时文件。保留编译缓存（有构建在跑时绝不清理）、当前及回滚版本、数据库与备份、历史安装包和 `website/extensions/`；不按日期批量删除下载或备份。
 
 ## 3. 发布新版应用
 
