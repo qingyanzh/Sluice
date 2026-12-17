@@ -118,6 +118,7 @@ struct NativeLogTable: NSViewRepresentable {
         func setWrap(_ value: Bool) {
             guard value != wrap, let table, let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) else { wrap = value; return }
             wrap = value
+            (table as? LogTableView)?.fillsLastColumn = value
             heights = [:]
             scroll?.hasHorizontalScroller = !value
             if value {
@@ -186,6 +187,11 @@ struct NativeLogTable: NSViewRepresentable {
                 cell.textField?.maximumNumberOfLines = wrap ? 0 : 1
                 cell.textField?.lineBreakMode = wrap ? .byCharWrapping : .byTruncatingTail
                 cell.textField?.cell?.wraps = wrap
+                // Wraps at the width the row's height was measured at (`heightOfRow`). Left to
+                // Auto Layout, the field kept the width of its first layout: in the panel's split
+                // view the content is first laid out at no width, so lines with mixed faces drew a
+                // line lower than their row and were cut (snapshot and VM, 12-17).
+                cell.textField?.preferredMaxLayoutWidth = max(40, column.width - LogHeaderCell.inset - 4)
             }
             cell.setHelp(readableNodeReferences(in: line.message))
             return cell
@@ -291,6 +297,35 @@ struct NativeLogTable: NSViewRepresentable {
 private final class LogTableView: NSTableView {
     var copyAction: (() -> Void)?
     @objc func copy(_ sender: Any?) { copyAction?() }
+    /// While lines wrap, the table follows what its scroll view shows, its message column filling
+    /// it, and measures its rows again whenever that column's width changes. In the panel's split
+    /// view the table is laid out at several widths before it settles; rows measured at an early
+    /// one kept its line breaks (snapshot, 12-17).
+    var fillsLastColumn = false { didSet { if fillsLastColumn { followClipView() } } }
+    private var clipObserver: NSObjectProtocol?
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) }
+        clipObserver = nil
+        guard let clip = superview as? NSClipView else { return }
+        clip.postsFrameChangedNotifications = true
+        clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followClipView() }
+        }
+        followClipView()
+    }
+    private func followClipView() {
+        guard fillsLastColumn, let clip = superview as? NSClipView else { return }
+        let width = clip.bounds.width
+        let before = tableColumns.last?.width
+        if abs(frame.width - width) > 0.5 { setFrameSize(NSSize(width: width, height: frame.height)) }
+        sizeLastColumnToFit()
+        // A wider or narrower message column: the rows' heights and the fields' wrapping width
+        // were measured at the old one (`heightOfRow`, `preferredMaxLayoutWidth`); measured at
+        // 462 pt and shown at 606 pt, lines stayed broken in two (snapshot, 12-17).
+        if tableColumns.last?.width != before { reloadData() }
+    }
+    deinit { if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) } }
 }
 
 /// The system's column title, moved in to where the column's text starts. It draws nothing of
@@ -352,3 +387,4 @@ final class LogCell: NSTableCellView {
         NSBezierPath(roundedRect: pill, xRadius: 5, yRadius: 5).fill()
     }
 }
+

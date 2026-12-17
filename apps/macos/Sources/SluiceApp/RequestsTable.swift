@@ -73,9 +73,11 @@ struct DashboardRequestsView: View {
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
     @AppStorage("dashboard.showDetails") private var showDetails = true
-    /// The app list beside the table: nil follows the width (shown from 940 pt beside the inspector).
-    @State private var showApplications: Bool?
-    @State private var roomForApplications = true
+    /// Whether people keep the app list (the panel's sidebar column, `PanelSidebar.swift`) open.
+    @AppStorage("panel.applications") private var showApplications = true
+    /// The view's sidebar, which the panel shows while this view is on screen, and what it lists.
+    @Environment(\.panelSidebar) private var panelSidebar
+    @State private var sources = RequestSources()
     @State private var mitmShown = false
     /// The window's inspector column, and what it shows for this view (`RequestInspection`).
     @Environment(\.windowInspector) private var windowInspector
@@ -106,53 +108,37 @@ struct DashboardRequestsView: View {
                 .modifier(PanelToolbar(owner: kind, selection: view,
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                                        items: toolbarItems(source: source)))
-            GeometryReader { geometry in
-                HStack(spacing: flat ? 0 : DS.gap) {
-                    // Narrow windows give the table the room; the list comes back with its button.
-                    let listShown = showApplications ?? roomForApplications
-                    if listShown {
-                        ResizablePane(key: "dashboard.applications", defaultWidth: 212,
-                                      range: 160...max(160, min(320, geometry.size.width * 0.28)), edge: .trailing) {
-                            applicationSidebar(groups: groups, titles: titles, total: matching.count)
-                        }
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                        if flat { Divider() }
-                    }
-                    VStack(spacing: 0) {
-                        // The table is built once its width is known, with only the columns that
-                        // fit: a table first laid out wider keeps that width when columns hide.
-                        Group {
-                            if tableWidth > 0 { requestsTable(rows, titles: titles) } else { Color.clear }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        // Fitted only while shown: hidden, the view lost its inspector, measured the
-                        // wider room, rebuilt with more columns, and came back scrolled sideways for
-                        // seconds while it refitted (VM 12-15).
-                        .onTableWidthChange { width in
-                            measuredWidth = width
-                            if pageActive || tableWidth == 0 { tableWidth = width; refit() }
-                        }
-                        .onChange(of: pageActive) { _, active in
-                            // Back on screen: refit at once only if the table would not fit (the
-                            // window narrowed while it was hidden). A wider room is the moment
-                            // before the inspector returns; refitting there rebuilt the 2,000-row
-                            // table twice and kept the inspector out for up to 3 s (VM 12-16).
-                            // The inspector's return changes the width, which refits as usual.
-                            guard active, measuredWidth > 0, measuredWidth < tableWidth else { return }
-                            tableWidth = measuredWidth; refit()
-                        }
-                        // Once the width has settled: widths the table recorded at another width are rebuilt.
-                        .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-                        .onChange(of: savedColumns) { refit() }
-                        Divider()
-                        footer(rows: rows, of: source.count)
-                    }
-                    .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
-                    .modifier(RequestsSurface(card: !flat))
+            VStack(spacing: 0) {
+                // The table is built once its width is known, with only the columns that
+                // fit: a table first laid out wider keeps that width when columns hide.
+                Group {
+                    if tableWidth > 0 { requestsTable(rows, titles: titles) } else { Color.clear }
                 }
-                // The width beside the system inspector: the list shows when the table keeps about 700 pt.
-                .onChange(of: geometry.size.width >= 940, initial: true) { _, wide in roomForApplications = wide }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Fitted only while shown: hidden, the view lost its inspector, measured the
+                // wider room, rebuilt with more columns, and came back scrolled sideways for
+                // seconds while it refitted (VM 12-15).
+                .onTableWidthChange { width in
+                    measuredWidth = width
+                    if pageActive || tableWidth == 0 { tableWidth = width; refit() }
+                }
+                .onChange(of: pageActive) { _, active in
+                    // Back on screen: refit at once only if the table would not fit (the
+                    // window narrowed while it was hidden). A wider room is the moment
+                    // before the inspector returns; refitting there rebuilt the 2,000-row
+                    // table twice and kept the inspector out for up to 3 s (VM 12-16).
+                    // The inspector's return changes the width, which refits as usual.
+                    guard active, measuredWidth > 0, measuredWidth < tableWidth else { return }
+                    tableWidth = measuredWidth; refit()
+                }
+                // Once the width has settled: widths the table recorded at another width are rebuilt.
+                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
+                .onChange(of: savedColumns) { refit() }
+                Divider()
+                footer(rows: rows, of: source.count)
             }
+            .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(RequestsSurface(card: !flat))
             // Edge to edge under Finder's toolbar; a card before macOS 26.1.
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
         }
@@ -173,6 +159,12 @@ struct DashboardRequestsView: View {
             }
             inspection.row = key.row
         }
+        // The app or host list in the panel's sidebar column: what it lists follows the rows, and
+        // its choices come back to this view's filters.
+        .onChange(of: sourcesState(groups: groups, titles: titles, total: matching.count), initial: true) { _, state in
+            sources.update(state)
+        }
+        .onChange(of: pageActive, initial: true) { _, shown in attachSidebar(shown) }
         .onAppear { applyFocus(core.requestFocus) }
         .onPageVisibility { visible in
             pageVisible = visible
@@ -204,34 +196,19 @@ struct DashboardRequestsView: View {
     /// notices in the content's section of the toolbar, measured in the real window, macOS 27).
     static let searchFits = ToolbarFit(iconsOnly: 840, withText: 960)
     static let viewFits = ToolbarFit(iconsOnly: 700, withText: 820)
-    /// Below this the two pane switches join the “更多” menu (Finder keeps view options there).
-    static let panesFit = ToolbarFit(iconsOnly: 450, withText: 570)
 
     /// Mail's grouping (docs/design-system.md 7.1): the app list's switch on its own; pausing and
     /// the occasional commands of the feed in one capsule; then the search. The inspector's switch
     /// is the window's, above the inspector.
     @ToolbarContentBuilder private func toolbarItems(source: [DashboardRequest]) -> some CustomizableToolbarContent {
-        let listShown = showApplications ?? roomForApplications
         let prefix = "panel.\(kind.rawValue)"
-        let panes = Self.panesFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
-        if panes {
-            PageItem("\(prefix).applications") {
-                PageStateButton(title: "应用列表", symbol: "sidebar.left", on: listShown, help: "按应用或主机筛选请求的侧栏") {
-                    withAnimation(DS.spring) { showApplications = !listShown }
-                }
-            }
-        }
         PageItem("\(prefix).pause", gap: false) {
             PageStateButton(title: AppCommand.pauseUpdates.title, symbol: AppCommand.pauseUpdates.icon, on: paused,
                             help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") {
                 togglePause(source)
             }
         }
-        if panes {
-            PageItem("\(prefix).more") { moreMenu(source: source, panes: false).menuIndicator(.hidden) }
-        } else {
-            PageItem("\(prefix).more.panes") { moreMenu(source: source, panes: true).menuIndicator(.hidden) }
-        }
+        PageItem("\(prefix).more") { moreMenu(source: source).menuIndicator(.hidden) }
         // The short field says only 搜索: “App, destination or policy” was cut to “App, destinat”
         // at the minimum width (VM 12-15); what it searches is in its help.
         let fullSearch = Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
@@ -239,13 +216,8 @@ struct DashboardRequestsView: View {
     }
 
     /// HTTPS decryption, clearing and reloading: occasional, so in one menu.
-    private func moreMenu(source: [DashboardRequest], panes: Bool) -> some View {
+    private func moreMenu(source: [DashboardRequest]) -> some View {
         Menu {
-            if panes {
-                let listShown = showApplications ?? roomForApplications
-                Toggle("应用列表", systemImage: "sidebar.left", isOn: Binding(get: { listShown }, set: { on in withAnimation(DS.spring) { showApplications = on } }))
-                Divider()
-            }
             Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
             if !active {
                 Divider()
@@ -257,55 +229,40 @@ struct DashboardRequestsView: View {
                 .disabled(core.state != .running || core.reloading)
         } label: { Label("更多", systemImage: "ellipsis") }
             .toolbarMenu(indicator: false)
-            .actionHelp("更多", detail: panes ? "应用列表、HTTPS 解密、清除请求与重载配置" : "HTTPS 解密、清除请求与重载配置")
+            .actionHelp("更多", detail: "HTTPS 解密、清除请求与重载配置")
             .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
                 MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
             }
     }
 
-    /// The app or host list beside the table (`docs/design-system.md` 7.3, the user's plan C): its
-    /// header is the app/host switch, level with the table's header; under it all requests, then
-    /// each app or host with its count, a red dot only where requests were refused or failed;
-    /// at its foot, level with the table's status line, which outcomes to show. Counts follow
-    /// that filter and the search; names keep a fixed order so live updates never reshuffle them.
-    private func applicationSidebar(groups: [String: [DashboardRequest]], titles: [String: String], total: Int) -> some View {
+    /// What the sidebar lists for these rows: all requests, then each app or host by name.
+    private func sourcesState(groups: [String: [DashboardRequest]], titles: [String: String], total: Int) -> RequestSources.State {
         let byApp = filters.grouping == .application
-        let name = { (key: String) in
-            byApp ? titles[key] ?? groups[key]?.first?.owner.name ?? key : key
+        let name = { (key: String) in byApp ? titles[key] ?? groups[key]?.first?.owner.name ?? key : key }
+        let entries = groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }.map { key in
+            let rows = groups[key] ?? []
+            return RequestSources.Entry(id: key, title: name(key), process: byApp ? rows.first?.clientIdentity : nil,
+                                        count: rows.count, failing: rows.contains(where: Self.isFailure))
         }
-        return VStack(spacing: 0) {
-            GlassSegmented(options: [(Grouping.application, L("应用"), nil), (.host, L("主机"), nil)],
-                           selection: Binding(get: { filters.grouping }, set: { filters.grouping = $0; filters.selectedGroup = nil; selection = nil }))
-                .controlSize(.small).fixedSize()
-                .frame(maxWidth: .infinity).frame(height: Self.edgeHeight)
-                .overlay(alignment: .bottom) { Divider() }
-            List(selection: Binding<SourceSelection?>(get: {
-                filters.selectedGroup.map(SourceSelection.group) ?? .all
-            }, set: { choice in
-                guard let choice else { return }
-                switch choice {
-                case .all: filters.selectedGroup = nil
-                case .group(let key): filters.selectedGroup = key
-                }
-                selection = nil
-            })) {
-                sourceRow(active ? L("全部连接") : L("全部请求"), icon: "tray.full", count: total, exception: false)
-                    .tag(SourceSelection.all)
-                ForEach(groups.keys.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }, id: \.self) { key in
-                    let rows = groups[key] ?? []
-                    sourceRow(name(key), icon: byApp ? nil : "globe", process: byApp ? rows.first?.clientIdentity : nil,
-                              count: rows.count, exception: rows.contains(where: Self.isFailure), cut: byApp ? .tail : .head)
-                        .tag(SourceSelection.group(key))
-                }
+        return RequestSources.State(active: active, grouping: filters.grouping, entries: entries, total: total,
+                                    selected: filters.selectedGroup, kind: filters.kind)
+    }
+
+    /// Gives the panel this view's list while the view is on screen; hidden, the view keeps it (one
+    /// per view, `PanelView.sidebars`), so the column shows it again at once.
+    private func attachSidebar(_ shown: Bool) {
+        guard shown, let sidebar = panelSidebar else { return }
+        let owner = "panel.\(kind.rawValue)"
+        guard sidebar.owner != owner else { return }
+        sources.change = { change in
+            switch change {
+            case .grouping(let grouping): filters.grouping = grouping; filters.selectedGroup = nil; selection = nil
+            case .select(let key): filters.selectedGroup = key; selection = nil
+            case .kind(let kind): filters.kind = kind
             }
-            .listStyle(.sidebar)
-            GlassSegmented(options: [(PanelView.OutboundKind.all, L("全部"), nil), (.proxy, L("代理"), nil), (.direct, L("直连"), nil), (.reject, L("拒绝"), nil)],
-                           selection: $filters.kind)
-                .controlSize(.small).fixedSize()
-                .frame(maxWidth: .infinity).frame(height: Self.edgeHeight)
-                .overlay(alignment: .top) { Divider() }
-                .actionHelp("按处理结果筛选", detail: "全部、经代理、直连或被拒绝的请求")
         }
+        sidebar.attach(owner, shown: showApplications, help: L("按应用或主机筛选请求")) { showApplications = $0 }
+        sidebar.show(owner, RequestSourcesList(model: sources))
     }
 
     /// The height of the table's header and of its status line, which the list's two edges match.
@@ -322,27 +279,6 @@ struct DashboardRequestsView: View {
         case .refused, .failed: true
         default: false
         }
-    }
-
-    private enum SourceSelection: Hashable { case all, group(String) }
-
-    /// A system list row: selection, focus, row height and keyboard navigation belong to List.
-    private func sourceRow(_ title: String, icon: String? = nil, process: String? = nil, count: Int, exception: Bool,
-                           cut: Text.TruncationMode = .tail) -> some View {
-        HStack(spacing: 8) {
-            if let process {
-                Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 16, height: 16)
-            } else if let icon {
-                Image(systemName: icon)
-            }
-            Text(verbatim: title).lineLimit(1).truncationMode(cut)
-            Spacer(minLength: 4)
-            if exception {
-                Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
-            }
-            Text(DisplayFormat.count(count)).monospacedDigit().foregroundStyle(.secondary)
-        }
-        .appHelp(exception ? title + L("：有连接失败的请求") : title)
     }
 
     /// Selects the request another page asked for (a refused request in the egress guard),
