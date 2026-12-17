@@ -225,9 +225,9 @@ struct PanelView: View {
         let width = window.contentLayoutRect.width
         guard !PanelSidebarRoom.fits(windowWidth: width, inspector: inspector) else { return }
         let frame = PanelSidebarRoom.widened(window.frame, windowWidth: width, inspector: inspector, screen: window.screen?.visibleFrame)
-        // At once. Known (VM 12-17): asked with ⌃⌘S the screen shows the wider window only at the
-        // next event; deferring the resize (to the next turn, to the default run-loop mode) did not
-        // change that. A click on the switch shows it at once.
+        // Known (VM 12-17): asked with ⌃⌘S the screen shows the wider window only at the next event.
+        // Tried without effect: deferring (next turn, default run-loop mode, after the sidebar's
+        // animation), drawing and flushing at once, posting an event. A click shows it at once.
         window.setFrame(frame, display: true)
     }
 
