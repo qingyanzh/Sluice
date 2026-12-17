@@ -459,6 +459,7 @@ HIG 给 macOS 的样式：Title 1 22、Title 2 17、Title 3 15、Headline 13 粗
 | 打扰 | 记录类提示也点亮铃铛、弹通知、响铃；提示关不掉，或关掉后真实问题在结论里消失 | 是否打扰只在 `NoticeCatalog.interrupts`；关闭走 `AppEvents.remove`，结论读 `hiddenProblemCount`。**检查**：`AdvancedPagesTests.testRecordsAreQuietAndClosedProblemsStayClosed`；新提示的级别要人看 | 全应用（12-12） |
 | 归属 | 应用写死内核的默认值（容差、测试地址等） | 与 `src/config.rs` 对照，能不写就写“留空使用内核默认”。**人看**：数字和地址常量很多是应用自己的，是不是内核的值要逐个对照 | 策略 |
 | 弹框 | 一个视图挂多个 `.sheet(item:)`，偶发打不开 | 合成一个枚举（样板 `StructuredConfigEditors.Editing`）。**检查**：`SpecChecklistLintTests.testOneSheetItemPerView` | 策略 |
+| 选中 | 点按多选里的一行清空整个选择（macOS 26 的 SwiftUI `Table` 本身如此，`List` 和 AppKit 表格只选中该行） | 全应用一个 `TableClickSelection` 补回系统行为，页面不各自处理。**人看**：多选后点其中一行、⌘ 与 Shift 点按、右键、双击、拖动；触控板手势待真机 | 面板 |
 | 选中 | 搜索或筛选把选中项滤掉后检查器还显示它 | 选中后搜索一个不匹配的词。**人看**：是运行时的状态变化 | 策略 |
 | 窗口 | 辅助窗口在启动时被系统恢复出来 | 只有主窗口和面板恢复。**检查**：`SpecChecklistLintTests.testAuxiliaryWindowsAreNotRestored` | 策略 |
 | 窗口 | 交给系统容器（分栏的 `columnVisibility` 等）的是现算的 `Binding`：容器留着第一次拿到的那个，回写时用的是当时的值，记错用户的选择 | 给系统容器的绑定只用 `@State`，应用想要的状态另算后用 `onChange` 同步过去；容器回写的值与想要的不同才算用户操作。**人看**：只有真实窗口里系统回写时才出现 | 面板 |
