@@ -248,7 +248,7 @@ struct ThisMacInspector: View {
             }
             // A state, not the button "关闭" (Close): 开启 / 未开启 read On / Off.
             LabeledContent(L("断网保护"), value: guardState.killSwitchOn ? L("开启") : L("未开启"))
-            // The running core's version and how long it has run (`GET /v1/status`; 7.4 ⑤).
+            // The running core's version and how long it has run (`GET /v1/status`; 7.4, the inspector of 无 selection).
             if let run = coreRun {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     LabeledContent(L("内核")) {
