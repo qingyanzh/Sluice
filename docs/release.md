@@ -61,6 +61,8 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 `SLUICE_VERSION` 戳进 Rust 内核（`build.rs` 读取），因此内核的崩溃报告、`Sluice/<版本>` 请求头都会
 与应用一致，无需额外操作。同步更新 `Cargo.lock` 中的 `sluice` 包版本及 README 当前版本；检查与官网文件生成完成后统一提交。
 
+官网写的最低系统版本要与 `apps/macos/Package.swift` 的部署目标一致（现为 macOS 26.1）：`website/index.html` 的 `home.meta`、`website/download.html` 的 `dl.r1v` 及 `website/assets/i18n.js` 的同名英文条目。`site-release.sh` 只改版本号与安装包，不改这几处；2.1.8 及以前的官网写的是 macOS 14，第一个以 26.1 为部署目标的版本发布时一并改。
+
 ### 0.2 验证
 
 发布提交要通过 CI 清单（唯一一份是 `scripts/ci/checks.sh`，`all` 即 `build` 与 `server`）。GitHub Actions 停用期间，以本机虚拟机 CI 对该提交的结果为准（`ci-logs/local-ci/<时间>-<提交>/summary.txt`，`acceptance.md` 1.1.1）；还没有结果就运行 `scripts/vm/ci-run.sh <提交>`。不在日常电脑上直接跑 `checks.sh build`：其中完整的 `swift test` 会启动真实内核（`acceptance.md` 第 2 节）。
