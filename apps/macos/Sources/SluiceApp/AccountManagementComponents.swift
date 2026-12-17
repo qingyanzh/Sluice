@@ -223,12 +223,12 @@ struct SavedAccountCard: View {
         HStack(spacing: 4) {
             if usageNote == nil && checkedAt == nil && refreshError == nil && resetCardCount == nil && resetCards == nil {
                 // Nothing read yet: one phrase, not “更新于 未获取 · 重置卡 —” (VM 12-15).
-                Text("尚未读取额度").foregroundStyle(DS.ink3)
+                Text("尚未读取额度").foregroundStyle(DS.ink2)
             } else if usageNote == nil {
-                Text("更新于").foregroundStyle(DS.ink3)
+                Text("更新于").foregroundStyle(DS.ink2)
                 updatedText
-                Text("·").foregroundStyle(DS.ink3).padding(.horizontal, 2)
-                Text("重置卡").foregroundStyle(DS.ink3)
+                Text("·").foregroundStyle(DS.ink2).padding(.horizontal, 2)
+                Text("重置卡").foregroundStyle(DS.ink2)
                 resetCardCell
             } else {
                 updatedText
@@ -246,7 +246,7 @@ struct SavedAccountCard: View {
     @ViewBuilder private var resetCardCell: some View {
         let count = resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count }
         if count == nil {
-            Text(DisplayFormat.none).foregroundStyle(DS.ink3).appHelp(L("重置卡信息未获取"))
+            Text(DisplayFormat.none).foregroundStyle(DS.inkFaint).appHelp(L("重置卡信息未获取"))
         } else if count == 0 && (resetCards ?? []).isEmpty {
             Text(String(format: L("%d 张"), 0)).monospacedDigit().foregroundStyle(DS.ink2)
         } else {
@@ -260,7 +260,7 @@ struct SavedAccountCard: View {
         Button { showingResetCards = true } label: {
             HStack(spacing: 2) {
                 Text(String(format: L("%d 张"), resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0)).monospacedDigit()
-                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(DS.ink3)
+                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(DS.ink2)
             }
         }
         .buttonStyle(.plain)
@@ -287,7 +287,7 @@ struct SavedAccountCard: View {
             Text(DisplayFormat.moment(checkedAt)).monospacedDigit().foregroundStyle(DS.ink2)
                 .appHelp(L("更新于：") + DisplayFormat.dateTime(checkedAt))
         } else {
-            Text("未获取").foregroundStyle(DS.ink3)
+            Text("未获取").foregroundStyle(DS.ink2)
         }
     }
 
@@ -381,7 +381,7 @@ struct SavedAccountQuotaCell: View {
                 // time, not the minute's start.
                 TimelineView(.everyMinute) { _ in
                     QuotaResetText(quota: quota, now: Date())
-                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
                 }
@@ -389,7 +389,7 @@ struct SavedAccountQuotaCell: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(L(quota.title))
         } else {
-            Text(DisplayFormat.none).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(DisplayFormat.none).font(DS.footnote).foregroundStyle(DS.inkFaint)
         }
     }
 
@@ -399,7 +399,7 @@ struct SavedAccountQuotaCell: View {
         } else if quota.remaining != nil {
             Text(quota.leftText).monospacedDigit()
         } else {
-            Text(DisplayFormat.none).foregroundStyle(DS.ink3)
+            Text(DisplayFormat.none).foregroundStyle(DS.inkFaint)
         }
     }
 }
@@ -418,7 +418,7 @@ struct SavedAccountsGrid<Content: View>: View {
             ForEach(quotaTitles, id: \.self) { Text($0).lineLimit(1) }
             Color.clear.frame(height: 1)
         }
-        .font(DS.footnote).foregroundStyle(DS.ink3)
+        .font(DS.footnote).foregroundStyle(DS.ink2)
         .accessibilityHidden(true)
         content.environment(\.savedAccountColumns, SavedAccountsLayout(quotaTitles: quotaTitles))
     }
@@ -530,7 +530,7 @@ struct SavedAccountQuotaRow: View {
                 if quota.remaining != nil {
                     Text(quota.leftDescription).monospacedDigit()
                 } else {
-                    Text("未获取").foregroundStyle(DS.ink3)
+                    Text("未获取").foregroundStyle(DS.ink2)
                 }
             }.font(DS.body)
             QuotaBar(remainingPercent: quota.remaining, label: quota.title)
@@ -539,7 +539,7 @@ struct SavedAccountQuotaRow: View {
                 // before a newly received quota. Countdown from the real render time.
                 TimelineView(.everyMinute) { _ in
                     QuotaResetText(quota: quota, now: Date())
-                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                         .lineLimit(1, reservesSpace: true)
                         .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
                         .accessibilityHidden(quota.resetsAt == nil)

@@ -97,22 +97,22 @@ struct PickerRow<Leading: View>: View {
             HStack(spacing: 12) {
                 leading.frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title).font(DS.body).foregroundStyle(takenNote == nil ? DS.ink : DS.ink3)
+                    Text(verbatim: title).font(DS.body).foregroundStyle(takenNote == nil ? DS.ink : DS.ink2)
                         .lineLimit(1).truncationMode(.middle)
                     if let detail, !detail.isEmpty {
-                        Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.middle)
+                        Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                     }
                 }
                 Spacer(minLength: 8)
                 if let takenNote {
-                    Text(L(takenNote)).font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text(L(takenNote)).font(DS.footnote).foregroundStyle(DS.ink2)
                 } else if let ticked {
                     // A ticked app is selected: the accent through the system tint (design-system.md 6.4).
                     Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
-                        .font(DS.body).foregroundStyle(ticked ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink3.opacity(0.7)))
+                        .font(DS.body).foregroundStyle(ticked ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink2.opacity(0.7)))
                         .contentTransition(.symbolEffect(.replace))
                 } else {
-                    Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+                    Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
                 }
             }
             .padding(.horizontal, 12).frame(minHeight: 38)
@@ -161,10 +161,10 @@ struct AppPicker: View {
                     if !runningShown.isEmpty { section("正在运行", runningShown) }
                     if !installedShown.isEmpty { section("已安装", installedShown) }
                     if loading && installedShown.isEmpty {
-                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在读取已安装的应用").font(DS.body).foregroundStyle(DS.ink3) }
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在读取已安装的应用").font(DS.body).foregroundStyle(DS.ink2) }
                             .padding(.horizontal, 4)
                     } else if runningShown.isEmpty && installedShown.isEmpty {
-                        Text(L("未找到“\(query)”")).font(DS.body).foregroundStyle(DS.ink3)
+                        Text(L("未找到“\(query)”")).font(DS.body).foregroundStyle(DS.ink2)
                             .frame(maxWidth: .infinity, alignment: .center).padding(.vertical, 32)
                     }
                 }

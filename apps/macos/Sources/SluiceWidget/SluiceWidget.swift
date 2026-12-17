@@ -47,6 +47,8 @@ enum Freshness {
     static func stale(_ snapshot: WidgetSnapshot, at date: Date) -> Bool { date.timeIntervalSince(snapshot.written) > limit }
 }
 
+// Widgets are system glass with desktop tinting (9.4): text keeps the hierarchical system styles
+// (`.secondary`), which the system redraws in its vibrant and accented modes; DS inks would not follow.
 extension WidgetTone {
     var color: Color {
         switch self {

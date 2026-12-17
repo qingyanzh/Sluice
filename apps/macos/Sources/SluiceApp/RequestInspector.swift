@@ -284,7 +284,7 @@ struct RequestInspector: View {
             Image(nsImage: AppNames.icon(row.process)).resizable().interpolation(.high).frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 4) {
                 let parts = RequestFacts.split(row.target)
-                Text("\(Text(parts.host).foregroundStyle(DS.ink))\(Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink3))" as LocalizedStringKey)
+                Text("\(Text(parts.host).foregroundStyle(DS.ink))\(Text(parts.port.map { ":\($0)" } ?? "").foregroundStyle(DS.ink2))" as LocalizedStringKey)
                     .font(DS.heading).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
                 verdictLine.padding(.top, 2)
             }
@@ -525,7 +525,7 @@ struct RequestInspector: View {
                             Capsule().fill(DS.hairline)
                                 .overlay(alignment: .leading) {
                                     if let ms = steps[i].1 {
-                                        Capsule().fill(DS.ink3)
+                                        Capsule().fill(DS.ink2)
                                             .frame(width: max(4, g.size.width * CGFloat(ms) / CGFloat(longest)))
                                     }
                                 }
@@ -538,7 +538,7 @@ struct RequestInspector: View {
             section("备注") {
                 if row.notes.isEmpty {
                     Text(L(row.id.hasPrefix("active:") ? "活动连接仅显示流量，切换到“最近请求”可查看此连接的处理过程" : "此内核未记录处理过程"))
-                        .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                        .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(row.notes.indices, id: \.self) { i in
                     let note = row.notes[i]
@@ -576,7 +576,7 @@ struct RequestInspector: View {
     @ViewBuilder private var http: some View {
         if row.httpID == nil {
             Text(L("仅明文 HTTP 或经 MITM 解密的请求提供 HTTP 详情"))
-                .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
         } else if let exchange {
             VStack(alignment: .leading, spacing: 16) {
                 section("请求头") { headers(exchange.requestHeaders) }
@@ -592,7 +592,7 @@ struct RequestInspector: View {
 
     @ViewBuilder private func headers(_ list: [HTTPExchange.Header]?) -> some View {
         let list = list ?? []
-        if list.isEmpty { Text(L("无")).font(DS.body).foregroundStyle(DS.ink3) }
+        if list.isEmpty { Text(L("无")).font(DS.body).foregroundStyle(DS.ink2) }
         else {
             ForEach(list) { header in
                 VStack(alignment: .leading, spacing: 2) {
@@ -618,17 +618,17 @@ struct RequestInspector: View {
                 }.controlSize(.small).padding(.top, 4)
             } else {
                 Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码此格式"), body.encoding ?? "") : L("非文本内容，无法显示"))
-                    .font(DS.body).foregroundStyle(DS.ink3)
+                    .font(DS.body).foregroundStyle(DS.ink2)
             }
             Text(String(format: L("正文共 %@"), DisplayFormat.bytes(Int64(body.size), precision: .detail)) + (body.truncated ? L("，仅记录前 32 KB") : ""))
-                .font(DS.footnote).foregroundStyle(DS.ink3)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
         } else {
-            Text(L("无正文")).font(DS.body).foregroundStyle(DS.ink3)
+            Text(L("无正文")).font(DS.body).foregroundStyle(DS.ink2)
         }
     }
 
     @ViewBuilder private var pending: some View {
-        if let exchangeError { Text(exchangeError).font(DS.body).foregroundStyle(DS.ink3) }
+        if let exchangeError { Text(exchangeError).font(DS.body).foregroundStyle(DS.ink2) }
         else { ProgressView().controlSize(.small) }
     }
 }

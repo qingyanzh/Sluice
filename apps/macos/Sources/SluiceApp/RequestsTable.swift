@@ -468,34 +468,41 @@ struct DashboardRequestsView: View {
         }
     }
 
-    /// Why the table is empty, in the system's empty view (`ContentUnavailableView`): nothing
+    /// Why the table is empty, in the system's empty view (`ContentUnavailableView`), title in
+    /// `ink` and reason in `ink2` (6.2; over the table the system drew both grey): nothing
     /// filtered out (the core is stopped, still loading, or nothing has passed through yet) reads
     /// differently from a filter that hides every row, which offers to clear it.
     @ViewBuilder private var emptyState: some View {
         if !source.isEmpty {
             ContentUnavailableView {
-                Label(active ? L("暂无匹配的连接") : L("暂无匹配的请求"), systemImage: "magnifyingglass")
+                Label { Text(active ? L("暂无匹配的连接") : L("暂无匹配的请求")).foregroundStyle(DS.ink) } icon: { Image(systemName: "magnifyingglass") }
             } description: {
-                Text(L("尝试其他关键词，或清除筛选"))
+                Text(L("尝试其他关键词，或清除筛选")).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("清除筛选")) { filters.reveal() }.glassButton()
             }
         } else if core.state != .running && !paused {
             ContentUnavailableView {
-                Label(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行"), systemImage: "power")
+                Label { Text(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行")).foregroundStyle(DS.ink) } icon: { Image(systemName: "power") }
             } description: {
-                Text(active ? L("内核运行后，经过 Sluice 的连接将显示在此处") : L("内核运行后，经过 Sluice 的请求将显示在此处"))
+                Text(active ? L("内核运行后，经过 Sluice 的连接将显示在此处") : L("内核运行后，经过 Sluice 的请求将显示在此处")).foregroundStyle(DS.ink2)
             }
         } else if !active && !core.connectionsLoaded && !paused {
             ContentUnavailableView {
-                Label { Text(L("正在载入请求")) } icon: { ProgressView().controlSize(.large) }
+                Label { Text(L("正在载入请求")).foregroundStyle(DS.ink) } icon: { ProgressView().controlSize(.large) }
             }
         } else if active {
-            ContentUnavailableView(L("暂无活动连接"), systemImage: "point.3.connected.trianglepath.dotted",
-                                   description: Text(L("经过 Sluice 的连接将显示在此处")))
+            ContentUnavailableView {
+                Label { Text(L("暂无活动连接")).foregroundStyle(DS.ink) } icon: { Image(systemName: "point.3.connected.trianglepath.dotted") }
+            } description: {
+                Text(L("经过 Sluice 的连接将显示在此处")).foregroundStyle(DS.ink2)
+            }
         } else {
-            ContentUnavailableView(L("暂无请求"), systemImage: "network",
-                                   description: Text(L("经过 Sluice 的请求将显示在此处，可按应用或主机筛选")))
+            ContentUnavailableView {
+                Label { Text(L("暂无请求")).foregroundStyle(DS.ink) } icon: { Image(systemName: "network") }
+            } description: {
+                Text(L("经过 Sluice 的请求将显示在此处，可按应用或主机筛选")).foregroundStyle(DS.ink2)
+            }
         }
     }
     /// The row's menu, the inspector's and the main menu's 请求: one list.
@@ -591,9 +598,10 @@ struct RequestInspectorPane: View {
             RequestInspector(row: row, active: model.active, filter: model.filter).id(row.id)
         } else {
             ContentUnavailableView {
-                Label(model.active ? L("未选择连接") : L("未选择请求"), systemImage: "sidebar.right")
+                Label { Text(model.active ? L("未选择连接") : L("未选择请求")).foregroundStyle(DS.ink) } icon: { Image(systemName: "sidebar.right") }
             } description: {
-                Text(L("选择一行，查看其经过的规则、策略组和节点"))
+                // The inspector's root ink would reach the system's description: colour it here (6.2).
+                Text(L("选择一行，查看其经过的规则、策略组和节点")).foregroundStyle(DS.ink2)
             }
         }
     }

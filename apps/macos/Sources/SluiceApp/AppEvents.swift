@@ -312,7 +312,7 @@ struct AppEventsView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 // Named as the toolbar item that opens it (通知; it said 事件, VM 12-15).
-                Text("通知").font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                Text("通知").font(DS.bodyStrong).foregroundStyle(DS.ink)
                 Spacer()
                 // An action as every link beside a list's header: theme blue (6.1, class 8).
                 Button("全部清除") { events.clear() }
@@ -325,8 +325,8 @@ struct AppEventsView: View {
                     HStack(spacing: 4) {
                         Circle().fill(item.level.color).frame(width: 6, height: 6)
                         Text(L(item.level.title)).foregroundStyle(item.level.color)
-                        Text("·").foregroundStyle(DS.ink3)
-                        Text("当前").foregroundStyle(DS.ink3)
+                        Text("·").foregroundStyle(DS.ink2)
+                        Text("当前").foregroundStyle(DS.ink2)
                     }.font(DS.footnote)
                     Text(privacy.redact(item.title)).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     if let hint = privacy.redact(item.hint) {
@@ -342,7 +342,7 @@ struct AppEventsView: View {
             }
             if !standing.isEmpty { Divider() }
             if events.items.isEmpty {
-                Text("暂无事件").font(DS.body).foregroundStyle(DS.ink3)
+                Text("暂无事件").font(DS.body).foregroundStyle(DS.ink2)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
                 ScrollViewReader { proxy in
@@ -353,15 +353,15 @@ struct AppEventsView: View {
                                 HStack(spacing: 4) {
                                     Circle().fill(event.level.color).frame(width: 6, height: 6)
                                     Text(L(event.level.title)).foregroundStyle(event.level.color)
-                                    Text("·").foregroundStyle(DS.ink3)
+                                    Text("·").foregroundStyle(DS.ink2)
                                     // A past moment (design-system.md 6.7): to the minute, today's without
                                     // the date; seconds are noise in a list of what happened.
                                     Text(verbatim: DisplayFormat.moment(event.date))
-                                        .foregroundStyle(DS.ink3)
+                                        .foregroundStyle(DS.ink2)
                                         .appHelp(DisplayFormat.dateTime(event.date))
-                                    if event.count > 1 { Text("×\(event.count)").foregroundStyle(DS.ink3) }
+                                    if event.count > 1 { Text("×\(event.count)").foregroundStyle(DS.ink2) }
                                     if let resolved = event.resolvedAt {
-                                        Text("·").foregroundStyle(DS.ink3)
+                                        Text("·").foregroundStyle(DS.ink2)
                                         // The condition is over: a confirmation that it is fine again.
                                         Text(String(format: L("已恢复 %@"), DisplayFormat.moment(resolved))).foregroundStyle(Verdict.ok.color)
                                     }
@@ -379,7 +379,7 @@ struct AppEventsView: View {
                                 Text(verbatim: Localization.sentence(event.title(privacy))).font(DS.body).foregroundStyle(event.resolvedAt == nil ? DS.ink : DS.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if let hint = event.hint(privacy) {
-                                    Text(hint).font(DS.body).foregroundStyle(DS.ink2)
+                                    Text(hint).font(DS.footnote).foregroundStyle(DS.ink2)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                                 if let detail = event.detail(privacy) {
@@ -399,7 +399,7 @@ struct AppEventsView: View {
                                     .accessibilityValue(open ? L("已展开") : L("已收起"))
                                     if open {
                                         // Prose, not code: details are sentences ("变化：新增 1 个节点").
-                                        Text(detail).font(DS.body).foregroundStyle(DS.ink2)
+                                        Text(detail).font(DS.footnote).foregroundStyle(DS.ink2)
                                             .textSelection(.enabled)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .fixedSize(horizontal: false, vertical: true)
@@ -659,12 +659,12 @@ struct NoticeStrip: View {
                     .font(DS.bodyStrong).inlineLink()
             }
             if let position {
-                Text(verbatim: position).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).fixedSize()
+                Text(verbatim: position).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).fixedSize()
                     .liveFigure(Double(position.split(separator: "/").first.map(String.init) ?? "") ?? 0)
             }
             if let id = top.eventID {
                 Button { events.markRead(id) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                    .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("好", detail: "")
+                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("好", detail: "")
             }
         }
         .padding(.horizontal, 12).frame(height: DS.toolbarControlHeight)

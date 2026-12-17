@@ -63,7 +63,7 @@ struct ConnectionQualityRow: View {
     var body: some View {
         LabeledContent(L("近 5 分钟真实连接")) {
             Text(verbatim: reading.text).monospacedDigit()
-                .foregroundStyle(reading.hasConnections ? (reading.verdict == .neutral ? DS.ink2 : reading.verdict.color) : DS.ink3)
+                .foregroundStyle(reading.hasConnections ? (reading.verdict == .neutral ? DS.ink2 : reading.verdict.color) : DS.ink2)
         }
         .appHelp(reading.hasConnections ? reading.help : "")
     }

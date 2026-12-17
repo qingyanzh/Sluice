@@ -104,15 +104,13 @@ final class ActivitySummaryTests: XCTestCase {
         }
     }
 
-    /// The sidebar's profile line and the page say the same sentence; while Sluice is stopped the
-    /// system's report leads with that, and the basis says where the conclusion comes from.
-    func testStoppedAndOfflineReadsLikeTheSidebar() {
+    /// While Sluice is stopped the system's report leads with that, and the basis says where the
+    /// conclusion comes from.
+    func testStoppedAndOfflineLeadsWithTheStoppedState() {
         let offline = NetworkVerdictPresentation.make(running: false, path: nil, connectivity: nil, link: false)
         let s = ActivitySummary.make(facts(.stopped) { $0.takingOver = false; $0.network = offline })
-        XCTAssertEqual(s.title, ProfileStatus(verdict: offline, coreState: .stopped).text)
         XCTAssertEqual(s.title, "已停止 · 等待联网")
         XCTAssertEqual(s.basis, "系统报告无可用网络，Sluice 未运行")
-        XCTAssertEqual(ProfileStatus(verdict: offline, coreState: .stopped).note, s.basis, "the sidebar's help reads the same basis")
         XCTAssertEqual(s.verdict, .attention)
     }
 

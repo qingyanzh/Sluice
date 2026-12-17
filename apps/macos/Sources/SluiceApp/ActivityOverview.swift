@@ -11,7 +11,7 @@ enum Verdict: Equatable {
         case .ok: DS.ok
         case .attention: DS.warn
         case .problem: DS.fail
-        case .neutral, .checking: DS.ink3
+        case .neutral, .checking: DS.ink2
         }
     }
 }
@@ -209,7 +209,7 @@ struct RouteChain: View {
 
     private func connector(vertical: Bool) -> some View {
         Image(systemName: vertical ? "chevron.down" : "chevron.right")
-            .font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+            .font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
             // Under the links' icons when stacked (8 pt inset + half the 16 pt icon).
             .frame(width: vertical ? 32 : 22, height: vertical ? 12 : nil)
     }
@@ -218,12 +218,12 @@ struct RouteChain: View {
         let content = HStack(alignment: .top, spacing: 8) {
             Image(systemName: step.icon).font(DS.body).foregroundStyle(DS.ink2).frame(width: 16).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
-                Text(step.label).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(step.label).font(DS.footnote).foregroundStyle(DS.ink2)
                 HStack(spacing: 4) {
                     if let verdict = step.verdict, step.value != "—" { Circle().fill(verdict.color).frame(width: 7, height: 7) }
                     Text(step.value)
                         .font(step.prominent ? DS.display.monospacedDigit() : DS.bodyStrong)
-                        .foregroundStyle(step.dimmed ? DS.ink3 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : Color.primary)
+                        .foregroundStyle(step.dimmed ? DS.ink2 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : DS.ink)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     if let copy = step.copy {
                         Button { copyText(copy) } label: { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
@@ -448,7 +448,7 @@ struct ActivityConclusion: View {
                         .frame(width: Self.markWidth).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(String(format: L("开始使用 · 第 %lld 步，共 %lld 步"), next + 1, steps.count))
-                            .font(saidAbove ? DS.body : DS.footnote).foregroundStyle(saidAbove ? DS.ink2 : DS.ink3)
+                            .font(saidAbove ? DS.body : DS.footnote).foregroundStyle(DS.ink2)
                         if !saidAbove { Text(L(steps[next].title)).font(DS.body).foregroundStyle(DS.ink) }
                     }
                     Spacer(minLength: 8)
@@ -530,11 +530,11 @@ struct ActivityConclusion: View {
     private func failingRow(_ row: ActivityFacts.FailingHold.Row) -> some View {
                 let target = row.target
                 return HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(row.live ? Verdict.attention.color : DS.ink3).accessibilityHidden(true)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(row.live ? Verdict.attention.color : DS.ink2).accessibilityHidden(true)
                     // The host may be a node's server (a node that fails): masked as one while 节点服务器 is hidden.
-                    Text(verbatim: privacy.redact(target.host)).font(DS.code).foregroundStyle(row.live ? DS.ink : DS.ink3).lineLimit(1).truncationMode(.head)
+                    Text(verbatim: privacy.redact(target.host)).font(DS.code).foregroundStyle(row.live ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.head)
                         .textSelection(.enabled)
-                    Text(verbatim: Self.failingDetail(target)).font(DS.footnote.monospacedDigit()).foregroundStyle(row.live ? DS.ink2 : DS.ink3).lineLimit(1)
+                    Text(verbatim: Self.failingDetail(target)).font(DS.footnote.monospacedDigit()).foregroundStyle(row.live ? DS.ink2 : DS.inkFaint).lineLimit(1)
                     Spacer(minLength: 8)
                     // The same standard button as the problems above it: one look per group (10.8).
                     Button("查看") {
@@ -622,7 +622,7 @@ struct ActivityConclusion: View {
         HStack {
             Text(title).font(DS.body)
             Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+            Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
         }
         .contentShape(Rectangle())
     }
@@ -729,9 +729,9 @@ struct ActivityReadingsRow: View {
     /// The first reading starts where the conclusion starts (the card's 20 pt inset).
     private func reading(_ label: String, _ value: String, _ detail: String, spoken: String? = nil, first: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(label).font(DS.footnote).foregroundStyle(DS.ink2)
             Text(verbatim: value).font(DS.bodyStrong.monospacedDigit()).foregroundStyle(DS.ink).lineLimit(1)
-            Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+            Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
         }
         .frame(minWidth: 104, alignment: .leading)
         .padding(.leading, first ? 20 : 16).padding(.trailing, 16)

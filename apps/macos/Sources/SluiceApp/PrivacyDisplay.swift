@@ -446,7 +446,7 @@ struct PrivacyCopyControl<Label: View>: View {
         let hidden = privacy.isHidden(kind)
         HStack(spacing: 4) {
             Button { copyText(value) } label: { label }.disabled(hidden)
-            if hidden { Text(L(kind.hiddenNote)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).fixedSize() }
+            if hidden { Text(L(kind.hiddenNote)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
         }
     }
 }

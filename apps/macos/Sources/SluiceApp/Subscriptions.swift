@@ -426,11 +426,11 @@ private struct SubscriptionNoticeBanner: View {
                 Image(systemName: "bell.badge").foregroundStyle(DS.ink2)
                 Text("「\(notice.source)」已更新：\(notice.summary)").font(DS.bodyStrong)
                 Text(SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(notice.change.at))))
-                    .font(DS.footnote).foregroundStyle(DS.ink3)
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
                 Spacer(minLength: 8)
                 Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
                     .inlineLink()
-                Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
+                Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
             if notice.newNodesLeftOut {
                 Text(L(SubscriptionNotice.leftOutHint)).font(DS.body).foregroundStyle(DS.ink2)
@@ -453,7 +453,7 @@ private struct SubscriptionNoticeBanner: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(title) \(names.count)").font(DS.footnote).foregroundStyle(DS.ink2)
                 ForEach(names.prefix(8), id: \.self) { Text($0).font(DS.body).lineLimit(1) }
-                if names.count > 8 { Text("等 \(names.count) 个").font(DS.body).foregroundStyle(DS.ink3) }
+                if names.count > 8 { Text("等 \(names.count) 个").font(DS.body).foregroundStyle(DS.ink2) }
             }
         }
     }
@@ -587,7 +587,7 @@ private struct SubscriptionCard: View {
             if remaining != nil {
                 QuotaBar(remaining: remaining, label: L("剩余流量"), fillsUsed: true)
             } else {
-                Text("服务商未提供流量信息").font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                Text("服务商未提供流量信息").font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
             }
         }
         .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
@@ -598,7 +598,7 @@ private struct SubscriptionCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(DS.footnote).foregroundStyle(DS.ink2)
             Text(value).font(DS.bodyStrong.monospacedDigit()).foregroundStyle(tone).lineLimit(1).minimumScaleFactor(0.85)
-            Text(note.isEmpty ? " " : note).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1).truncationMode(.tail)
+            Text(note.isEmpty ? " " : note).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail)
         }
         .appHelp(note)
         .padding(.horizontal, 12)
@@ -784,7 +784,7 @@ struct GuideStrip: View {
     var body: some View {
         // A hint, not an alert: grey text on the faintest well, no colour and no edge.
         HStack(spacing: 12) {
-            Image(systemName: icon).foregroundStyle(DS.ink3)
+            Image(systemName: icon).foregroundStyle(DS.ink2)
             Text(text).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let action { Button(action.0, action: action.1).inlineLink() }
@@ -855,7 +855,7 @@ private struct SkippedNodesRow: View {
         .padding(12)
         // A neutral wash whatever the verdict: attention colours a symbol, never a row
         // (design-system.md 6.4).
-        .background(DS.ink3.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        .background(DS.ink2.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .appHelp("Sluice 未完全识别以下节点：mihomo 同样不使用的参数和仅影响性能的参数已忽略，节点可正常使用；协议或参数不受支持的节点不会出现在策略组中。Sluice 仅统计协议和参数名称，用于确定支持优先级")
     }
 }

@@ -99,7 +99,7 @@ struct NodeChecklist: View {
                     let loose = catalog.loose.filter(matches)
                     if !loose.isEmpty { section(title: L("其他节点"), detail: nil, nodes: loose) }
                     if catalog.groups.isEmpty && catalog.loose.isEmpty {
-                        Text("配置中暂无节点").font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity).padding(.vertical, 24)
+                        Text("配置中暂无节点").font(DS.body).foregroundStyle(DS.ink2).frame(maxWidth: .infinity).padding(.vertical, 24)
                     }
                 }
                 .padding(.horizontal, DS.sheetInset).padding(.vertical, 12)
@@ -222,7 +222,7 @@ struct ExitFinder: View {
         HStack(spacing: 12) {
             switch run.phase {
             case .choosing:
-                Text(selection.selected.isEmpty ? L("未选择节点") : L("已选 \(selection.selected.count) 个节点")).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(selection.selected.isEmpty ? L("未选择节点") : L("已选 \(selection.selected.count) 个节点")).font(DS.footnote).foregroundStyle(DS.ink2)
                 Spacer()
                 Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
                 Button(selection.selected.isEmpty ? L("检测") : L("检测 \(selection.selected.count) 个节点")) { measuring?.cancel(); measuring = Task { await measure() } }
@@ -236,7 +236,7 @@ struct ExitFinder: View {
                     Text(L("\(ok) 个节点 · \(exits) 个出口"))
                     if failed > 0 { Text(L("\(failed) 个失败")).foregroundStyle(Verdict.problem.color) }
                 }
-                .font(DS.footnote).foregroundStyle(DS.ink3)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
                 PrivacyEyeButton(kind: .exitIP)
                 Spacer()
                 Button("重新选择") { run.phase = .choosing }.glassButton().disabled(run.phase == .measuring)
@@ -321,7 +321,7 @@ struct ExitFinderResults: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: subscriptionNodeLabel(result.node)).font(DS.body).foregroundStyle(DS.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     if result.running {
-                        Text("正在检测").font(DS.footnote).foregroundStyle(DS.ink3)
+                        Text("正在检测").font(DS.footnote).foregroundStyle(DS.ink2)
                     } else if !result.reached {
                         Text(verbatim: privacy.redact(result.error) ?? L("未能获取出口")).font(DS.footnote).foregroundStyle(Verdict.problem.color).lineLimit(1).appHelp(result.error ?? "")
                     }
@@ -348,8 +348,8 @@ struct ExitFinderResults: View {
 
     private func missingLine(_ label: String) -> some View {
         HStack(spacing: 8) {
-            Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
-            Text(L("无 \(label) 出口")).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2).frame(width: 34, alignment: .leading)
+            Text(L("无 \(label) 出口")).font(DS.footnote).foregroundStyle(DS.ink2)
             Spacer(minLength: 8)
         }
         .padding(.leading, 32).padding(.trailing, 12).frame(minHeight: 30)
@@ -364,15 +364,15 @@ struct ExitFinderResults: View {
             if on { chosen.remove(range) } else { chosen.insert(range) }
         } label: {
             HStack(spacing: 8) {
-                Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 34, alignment: .leading)
+                Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2).frame(width: 34, alignment: .leading)
                 Text(verbatim: privacy.exitIP(ip)).font(DS.codeStrong).foregroundStyle(DS.ink2).textSelection(.enabled).lineLimit(1).truncationMode(.middle).appHelp(privacy.exitIP(ip))
-                if actual { Text("实际出口").font(DS.footnote).foregroundStyle(DS.ink3) }
+                if actual { Text("实际出口").font(DS.footnote).foregroundStyle(DS.ink2) }
                 Spacer(minLength: 8)
                 if known {
-                    Text("已在列表中").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("已在列表中").font(DS.footnote).foregroundStyle(DS.ink2)
                 } else {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .font(DS.body).foregroundStyle(on ? AccentRole.on.color : DS.ink3.opacity(0.7))
+                        .font(DS.body).foregroundStyle(on ? AccentRole.on.color : DS.ink2.opacity(0.7))
                 }
             }
             .padding(.leading, 32).padding(.trailing, 12).frame(minHeight: 30)

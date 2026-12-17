@@ -67,9 +67,11 @@ struct EgressGuardView: View {
                 // are none yet (docs/design-system.md 7.3).
                 Section {
                     ContentUnavailableView {
-                        Label(L("尚未守护任何服务"), systemImage: "shield.lefthalf.filled")
+                        // Inks set on each text: in a grouped form the system draws the empty
+                        // state's title and description in its translucent greys (6.2).
+                        Label { Text(L("尚未守护任何服务")).foregroundStyle(DS.ink) } icon: { Image(systemName: "shield.lefthalf.filled") }
                     } description: {
-                        Text(L("选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接"))
+                        Text(L("选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接")).foregroundStyle(DS.ink2)
                     } actions: {
                         Button(L("添加守护…")) { addingFromList = true }.disabled(!core.canChangeProfile)
                     }
@@ -497,7 +499,7 @@ private struct AddGuardList: View, Equatable {
                     icon
                     Text(title).font(DS.body).foregroundStyle(secondary ? DS.ink2 : DS.ink).lineLimit(1)
                     Spacer(minLength: 6)
-                    if let trailing { Image(systemName: trailing).font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink3) }
+                    if let trailing { Image(systemName: trailing).font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink2) }
                 }
                 .padding(.horizontal, 8)
                 .frame(height: AddGuardList.rowHeight)
@@ -552,7 +554,7 @@ struct BlockFeed: View {
     var body: some View {
         if networkUnavailable {
             HStack(spacing: 8) {
-                Text(EgressGuardPresentation.pausedLine(waiting ?? "")).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(EgressGuardPresentation.pausedLine(waiting ?? "")).font(DS.footnote).foregroundStyle(DS.ink2)
                 Spacer(minLength: 4)
                 if blocks.contains(where: \.heldForConnectivity) {
                     Button(showConnectivityHistory ? "收起记录" : "查看记录") { showConnectivityHistory.toggle() }
@@ -562,8 +564,8 @@ struct BlockFeed: View {
         }
         if shownBlocks.isEmpty && !networkUnavailable {
             HStack(spacing: 8) {
-                Image(systemName: running ? "checkmark.shield" : "pause.circle").foregroundStyle(DS.ink3)
-                Text(L(running ? "暂无被拦截的请求" : "内核运行后显示")).font(DS.body).foregroundStyle(DS.ink3)
+                Image(systemName: running ? "checkmark.shield" : "pause.circle").foregroundStyle(DS.ink2)
+                Text(L(running ? "暂无被拦截的请求" : "内核运行后显示")).font(DS.body).foregroundStyle(DS.ink2)
             }
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .center)
         } else if !shownBlocks.isEmpty {
@@ -593,7 +595,7 @@ struct BlockFeed: View {
                 if let url = block.appURL {
                     Image(nsImage: AppLookup.icon(url.path)).resizable()
                 } else {
-                    Image(systemName: "app.dashed").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Image(systemName: "app.dashed").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
             .frame(width: 22, height: 22)
@@ -601,15 +603,15 @@ struct BlockFeed: View {
                 HStack(spacing: 8) {
                     Text(block.host).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                     if count > 1 {
-                        Text("×\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                        Text("×\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                             .padding(.horizontal, 4).quietPanel(in: Capsule())
                     }
                 }
                 detail(block).font(DS.footnote).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 6)
-            Text(block.time).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
-            Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3.opacity(0.7))
+            Text(block.time).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
+            Image(systemName: "chevron.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2.opacity(0.7))
         }
         .frame(height: 38)
         .appHelp(ConnectionNote.guardText(block.reason) + (block.node.map { "\n" + subscriptionNodeLabel($0) } ?? ""))
@@ -619,10 +621,10 @@ struct BlockFeed: View {
     private func detail(_ block: GuardStatus.Block) -> Text {
         var text = Text(verbatim: block.appName ?? L("未知来源")).foregroundStyle(DS.ink2)
         if let node = block.node {
-            text = Text("\(text)\(Text(verbatim: " · " + L("经 \(subscriptionShortLabel(node))")).foregroundStyle(DS.ink3))" as LocalizedStringKey)
-            if let ip = block.ips.first { text = Text("\(text)\(Text(verbatim: " · " + L("出口 ")).foregroundStyle(DS.ink3))\(Text(verbatim: privacy.exitIP(ip)).foregroundStyle(DS.ink2))" as LocalizedStringKey) }
+            text = Text("\(text)\(Text(verbatim: " · " + L("经 \(subscriptionShortLabel(node))")).foregroundStyle(DS.ink2))" as LocalizedStringKey)
+            if let ip = block.ips.first { text = Text("\(text)\(Text(verbatim: " · " + L("出口 ")).foregroundStyle(DS.ink2))\(Text(verbatim: privacy.exitIP(ip)).foregroundStyle(DS.ink2))" as LocalizedStringKey) }
         } else {
-            text = Text("\(text)\(Text(verbatim: " · " + L(block.short)).foregroundStyle(DS.ink3))" as LocalizedStringKey)
+            text = Text("\(text)\(Text(verbatim: " · " + L(block.short)).foregroundStyle(DS.ink2))" as LocalizedStringKey)
         }
         return text
     }
@@ -645,7 +647,7 @@ struct BlockDetail: View {
                 if let url = block.appURL {
                     Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 32, height: 32)
                 } else {
-                    Image(systemName: "app.dashed").font(DS.toolbarTitle).foregroundStyle(DS.ink3).frame(width: 32, height: 32)
+                    Image(systemName: "app.dashed").font(DS.toolbarTitle).foregroundStyle(DS.ink2).frame(width: 32, height: 32)
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: DS.inline) {
@@ -691,7 +693,7 @@ struct BlockDetail: View {
 
     private func row(_ label: String, _ value: String, code: Bool = false, tone: Color? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(L(label)).font(DS.body).foregroundStyle(DS.ink3).frame(width: 56, alignment: .leading)
+            Text(L(label)).font(DS.body).foregroundStyle(DS.ink2).frame(width: 56, alignment: .leading)
             Text(value.isEmpty ? "—" : value).font(code ? DS.code : DS.body).foregroundStyle(tone ?? DS.ink)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -844,7 +846,7 @@ struct EgressGuardEditor: View {
                                 Text(verbatim: privacy.exitRange(range)).font(DS.code).textSelection(.enabled)
                                 Spacer()
                                 Button { entry.expect.removeAll { $0 == range } } label: { Image(systemName: "minus.circle.fill") }
-                                    .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                             }
                             .padding(.vertical, 8)
                             Divider().opacity(0.4)
@@ -855,7 +857,7 @@ struct EgressGuardEditor: View {
                 .nestedScroll()
                 if entry.expect.count > 1 {
                     HStack {
-                        Text(L("共 \(entry.expect.count) 个出口")).font(DS.footnote).foregroundStyle(DS.ink3)
+                        Text(L("共 \(entry.expect.count) 个出口")).font(DS.footnote).foregroundStyle(DS.ink2)
                         Spacer()
                         Button(L("全部清除")) { entry.expect = [] }.buttonStyle(.plain).font(DS.footnote).foregroundStyle(DS.ink2)
                     }.padding(.top, 8)
@@ -997,13 +999,13 @@ struct EgressGuardEditor: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                    .font(DS.body).foregroundStyle(selected ? AccentRole.on.color : DS.ink3.opacity(0.7)).frame(width: 18)
+                    .font(DS.body).foregroundStyle(selected ? AccentRole.on.color : DS.ink2.opacity(0.7)).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
                         Text(verbatim: title).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
                     }
-                    Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                    Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 if let badge { StatusBadge(text: badge, tone: Verdict.attention.color) }
@@ -1021,7 +1023,7 @@ struct EgressGuardEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("节点").font(DS.bodyStrong)
-                if !customNodes.isEmpty { Text(L("\(customNodes.count) 项")).font(DS.footnote).foregroundStyle(DS.ink3) }
+                if !customNodes.isEmpty { Text(L("\(customNodes.count) 项")).font(DS.footnote).foregroundStyle(DS.ink2) }
                 Spacer()
                 Button { pickingNodes = true } label: { Label("添加节点", systemImage: "plus") }
                     .tintedButton()
@@ -1038,12 +1040,12 @@ struct EgressGuardEditor: View {
                 Divider().opacity(0.6)
                 HStack(spacing: 12) {
                     // The order only matters for 故障转移; the other ways pick among them.
-                    if ordered { Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 14) }
+                    if ordered { Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).frame(width: 14) }
                     Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
                         .font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2).frame(width: 16)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(subscriptionNodeLabel(name)).font(DS.body).lineLimit(2).truncationMode(.middle)
-                        if let group { Text(L("策略组 · \(group.nodes.count) 个节点")).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1) }
+                        if let group { Text(L("策略组 · \(group.nodes.count) 个节点")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1) }
                     }
                     Spacer()
                     HStack(spacing: 12) {
@@ -1055,20 +1057,20 @@ struct EgressGuardEditor: View {
                         }
                         Button { customNodes.remove(at: index) } label: { Image(systemName: "minus.circle") }.actionHelp("移除", detail: "")
                     }
-                    .buttonStyle(.borderless).font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
+                    .buttonStyle(.borderless).font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
                 }
                 .padding(.vertical, 8)
             }
             if customNodes.isEmpty {
                 Divider().opacity(0.6)
-                Text("暂无节点").font(DS.body).foregroundStyle(DS.ink3).padding(.vertical, 12)
+                Text("暂无节点").font(DS.body).foregroundStyle(DS.ink2).padding(.vertical, 12)
             }
             Divider().opacity(0.6)
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("调度方式").font(DS.bodyStrong)
                     Text(L(customType == "fallback" ? "按顺序选用首个已验证节点" : customType == "url-test" ? "定时测试延迟，选用延迟最低的已验证节点" : "在策略页手动选择，出口不匹配时顺延至下一节点"))
-                        .font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 GlassSegmented(options: [("fallback", L("故障转移"), nil), ("url-test", L("最低延迟"), nil), ("select", L("手动选择"), nil)],
@@ -1080,7 +1082,7 @@ struct EgressGuardEditor: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("组名").font(DS.bodyStrong)
-                    Text("写入配置，可在策略页查看").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("写入配置，可在策略页查看").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
                 Spacer(minLength: 8)
                 TextField(defaultGroupName, text: $customName)
@@ -1140,7 +1142,7 @@ struct EgressGuardEditor: View {
                     Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
                     if let badge { Text(L(badge)).font(DS.footnote).foregroundStyle(DS.ink2) }
                     Spacer(minLength: 4)
-                    Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? AccentRole.on.color : DS.ink3)
+                    Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? AccentRole.on.color : DS.ink2)
                 }
                 Text(L(detail)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1168,15 +1170,15 @@ struct EgressGuardEditor: View {
                         if let url = app.url { Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 22, height: 22) }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: app.name).font(DS.body)
-                            Text(app.id).font(DS.footnote).foregroundStyle(DS.ink3)
+                            Text(app.id).font(DS.footnote).foregroundStyle(DS.ink2)
                             if !app.parts.isEmpty {
-                                Text(L("一并守护：\(app.parts.joined(separator: "、"))")).font(DS.footnote).foregroundStyle(DS.ink3)
+                                Text(L("一并守护：\(app.parts.joined(separator: "、"))")).font(DS.footnote).foregroundStyle(DS.ink2)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Spacer()
                         Button { entry.apps.removeAll { $0 == app.id } } label: { Image(systemName: "minus.circle.fill") }
-                            .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                            .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
                     Divider().opacity(0.4)
@@ -1186,11 +1188,11 @@ struct EgressGuardEditor: View {
                         Image(systemName: "terminal").font(DS.footnote).foregroundStyle(DS.ink2).frame(width: 22, height: 22)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: tool.name).font(DS.body)
-                            Text("\(tool.id) · \(tool.how)").font(DS.footnote).foregroundStyle(DS.ink3)
+                            Text("\(tool.id) · \(tool.how)").font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                         Spacer()
                         Button { entry.apps.removeAll { $0 == tool.id } } label: { Image(systemName: "minus.circle.fill") }
-                            .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                            .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
                     Divider().opacity(0.4)
@@ -1200,7 +1202,7 @@ struct EgressGuardEditor: View {
                         Image(systemName: "checkmark.seal").font(DS.footnote).foregroundStyle(DS.ink2).frame(width: 22, height: 22)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(L("\(GuardApps.teamVendors[team] ?? team) 签名的所有程序")).font(DS.body)
-                            Text(L("开发者 Team ID \(team) · 含清单中未收录的工具")).font(DS.footnote).foregroundStyle(DS.ink3)
+                            Text(L("开发者 Team ID \(team) · 含清单中未收录的工具")).font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                         Spacer()
                     }
@@ -1210,15 +1212,15 @@ struct EgressGuardEditor: View {
                 if !apps.missing.isEmpty {
                     // Other editions of the same app a preset lists, not installed here: matched if they ever are.
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(L(apps.installed.isEmpty ? "本机未安装：" : "也匹配未安装的版本：")).font(DS.footnote).foregroundStyle(DS.ink3)
+                        Text(L(apps.installed.isEmpty ? "本机未安装：" : "也匹配未安装的版本：")).font(DS.footnote).foregroundStyle(DS.ink2)
                         FlowLayout(spacing: 8) {
                             ForEach(apps.missing, id: \.self) { id in
                                 HStack(spacing: 4) {
                                     // The product's name where it is known (Claude Duet), the id on hover.
-                                    Text(verbatim: GuardApps.names[id].map(L) ?? id).font(DS.footnote).foregroundStyle(DS.ink3)
+                                    Text(verbatim: GuardApps.names[id].map(L) ?? id).font(DS.footnote).foregroundStyle(DS.ink2)
                                         .appHelp(id)
                                     Button { entry.apps.removeAll { $0 == id } } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                                        .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                                 }
                             }
                         }
@@ -1248,7 +1250,7 @@ struct EgressGuardEditor: View {
                             HStack(spacing: 4) {
                                 Text(domain).font(DS.code).lineLimit(1)
                                 Button { entry.domains.removeAll { $0 == domain } } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                                    .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                                    .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                             }
                             .padding(.horizontal, 8).frame(height: 24).background(DS.surface, in: Capsule())
                             .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.5))
@@ -1294,7 +1296,7 @@ struct EgressGuardEditor: View {
                         Text(L(guardsMail ? "已单独守护"
                                : includeMail ? "保存后添加，沿用当前出口"
                                : "邮件中的图片与链接也可能暴露真实 IP"))
-                            .font(DS.footnote).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                            .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     if !guardsMail {
@@ -1331,7 +1333,7 @@ struct EgressGuardEditor: View {
                 }
             }
             .padding(.top, 12)
-        } label: { Text("高级").font(DS.bodyStrong).foregroundStyle(DS.ink2) }
+        } label: { Text("高级").font(DS.bodyStrong).foregroundStyle(DS.ink) }
     }
 
     // MARK: Footer
@@ -1390,7 +1392,7 @@ struct EgressGuardEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(L(title)).font(DS.bodyStrong)
-                if let hint { Text(L(hint)).font(DS.footnote).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true) }
+                if let hint { Text(L(hint)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
             }
             content()
         }
@@ -1400,7 +1402,7 @@ struct EgressGuardEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L(title)).font(DS.bodyStrong)
             content()
-            Text(L(hint)).font(DS.footnote).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            Text(L(hint)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -46,10 +46,10 @@ struct GettingStartedRows: View {
                 // Only a done step carries a colour, the verdict's tick; the next one is marked by
                 // its ink, its detail and its button, not by the accent (design-system.md 6.4).
                 Image(systemName: step.done ? "checkmark.circle.fill" : isNext ? "circle" : "circle.dotted")
-                    .foregroundStyle(step.done ? Verdict.ok.color : isNext ? DS.ink2 : DS.ink3).accessibilityHidden(true)
+                    .foregroundStyle(step.done ? Verdict.ok.color : isNext ? DS.ink2 : DS.inkFaint).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     // Done steps in the secondary ink, later ones in the hint ink (6.2).
-                    Text(L(step.title)).font(DS.body).foregroundStyle(isNext ? DS.ink : step.done ? DS.ink2 : DS.ink3)
+                    Text(L(step.title)).font(DS.body).foregroundStyle(isNext ? DS.ink : step.done ? DS.ink2 : DS.inkFaint)
                     if isNext {
                         Text(L(step.detail)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }

@@ -323,9 +323,9 @@ struct UpdateView: View {
         if case .found(let v, _, let size) = driver.phase {
             HStack(spacing: 8) {
                 chip(current, strong: false)
-                Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink3)
+                Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.bold).foregroundStyle(DS.ink2)
                 chip(v, strong: true)
-                if let size { Text(size).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit() }
+                if let size { Text(size).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit() }
             }
         }
     }
@@ -380,7 +380,7 @@ struct UpdateView: View {
         switch driver.phase {
         case .found(_, let notes, _) where !notes.isEmpty:
             VStack(alignment: .leading, spacing: 12) {
-                Label("更新内容", systemImage: "list.bullet.rectangle").font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                Label("更新内容", systemImage: "list.bullet.rectangle").font(DS.bodyStrong).foregroundStyle(DS.ink)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in
@@ -388,7 +388,7 @@ struct UpdateView: View {
                                 Text(line.text).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.top, 4)
                             } else {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Circle().fill(DS.ink3).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                                    Circle().fill(DS.ink2).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
                                     Text(line.text).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -417,7 +417,7 @@ struct UpdateView: View {
             if let value {
                 let value = SluiceUpdateDriver.progress(value)
                 ProgressView(value: value).tint(DS.accent)
-                Text(verbatim: DisplayFormat.percent(value, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                Text(verbatim: DisplayFormat.percent(value, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
             } else {
                 ProgressView().progressViewStyle(.linear).tint(DS.accent)
             }

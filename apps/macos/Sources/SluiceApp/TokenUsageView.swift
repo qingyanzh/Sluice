@@ -225,7 +225,7 @@ struct TokenUsageSection: View {
         let total = VStack(alignment: .leading, spacing: 2) {
             Text("合计").font(DS.footnote).foregroundStyle(DS.ink2)
             if shown { TokenAmount(text: TokenReport.tokens(counts.total), font: DS.display) }
-            else { Text(verbatim: DisplayFormat.none).font(DS.display).foregroundStyle(DS.ink3) }
+            else { Text(verbatim: DisplayFormat.none).font(DS.display).foregroundStyle(DS.inkFaint) }
         }
         ViewThatFits(in: .horizontal) {
             // Six equal columns: the total leads by its size, not by a wider column.
@@ -248,7 +248,7 @@ struct TokenUsageSection: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: reading.0).font(DS.footnote).foregroundStyle(DS.ink2)
             if reading.1 == DisplayFormat.none {
-                Text(verbatim: reading.1).font(DS.heading).foregroundStyle(DS.ink3)
+                Text(verbatim: reading.1).font(DS.heading).foregroundStyle(DS.inkFaint)
             } else {
                 TokenAmount(text: reading.1, font: DS.heading)
             }
@@ -258,7 +258,7 @@ struct TokenUsageSection: View {
 
     private func amount(_ tokens: Int) -> some View {
         Text(verbatim: loaded ? TokenReport.tokens(tokens) : DisplayFormat.none).monospacedDigit()
-            .foregroundStyle(loaded ? DS.ink : DS.ink3)
+            .foregroundStyle(loaded ? DS.ink : DS.inkFaint)
     }
 
     /// One bar per day, week or month, stacked by model (the largest four, the rest as one), in
@@ -346,7 +346,7 @@ struct TokenAmount: View {
     @Environment(\.onHero) private var onHero
     var body: some View {
         if let unit = text.last, "KMBT".contains(unit) {
-            Text("\(Text(verbatim: String(text.dropLast())).font(font).monospacedDigit())\(Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink3))" as LocalizedStringKey)
+            Text("\(Text(verbatim: String(text.dropLast())).font(font).monospacedDigit())\(Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink2))" as LocalizedStringKey)
         } else {
             Text(verbatim: text).font(font).monospacedDigit()
         }

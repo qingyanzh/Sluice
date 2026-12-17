@@ -346,13 +346,13 @@ struct PublicExitSection: View {
                 }
             } else {
                 // A failed check is no reading ("—"), its reason under the name, not "无".
-                Text(verbatim: loading ? L("正在检测") : DisplayFormat.none).foregroundStyle(DS.ink3).appHelp(error ?? "")
+                Text(verbatim: loading ? L("正在检测") : DisplayFormat.none).foregroundStyle(DS.ink2).appHelp(error ?? "")
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
                 if ip == nil, !loading, let reason = unchecked ?? error.map(CoreErrorSummary.text) {
-                    Text(verbatim: reason).font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text(verbatim: reason).font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -423,7 +423,7 @@ struct ExitInspector: View {
                     // “12 connections”.
                     Text(verbatim: readingLine([flowReading(theirs.reduce(0) { $0 &+ $1.rateDown }, theirs.reduce(0) { $0 &+ $1.rateUp }),
                                                 Localization.count("%lld 个连接", theirs.count)]))
-                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -515,7 +515,7 @@ struct ExitInspector: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: block.host).font(DS.code).lineLimit(1).truncationMode(.middle)
                     Text(verbatim: [block.time, block.appName, L(block.short)].compactMap { $0 }.joined(separator: " · "))
-                        .font(DS.footnote).foregroundStyle(DS.ink3)
+                        .font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -557,7 +557,7 @@ struct ExitInspector: View {
                 LabeledContent(L("来源"), value: manual.inLibrary ? L("手动添加") : L("仅此配置"))
             }
             if node == nil && manual == nil && test == nil && day.availability == nil {
-                Text(L("节点不在当前节点库中")).foregroundStyle(DS.ink3)
+                Text(L("节点不在当前节点库中")).foregroundStyle(DS.ink2)
             }
         }
     }
@@ -616,13 +616,13 @@ struct ExitInspector: View {
         let refused = model.flows.filter { $0.exit == exit.id && $0.blocked }.map(\.app).filter { app in !uses.contains { $0.app == app } }
         let sum = uses.reduce(UInt64(0)) { $0 &+ $1.rate }
         Section(L("经此出口的应用")) {
-            if uses.isEmpty && refused.isEmpty { Text(L("暂无")).foregroundStyle(DS.ink3) }
+            if uses.isEmpty && refused.isEmpty { Text(L("暂无")).foregroundStyle(DS.ink2) }
             // In the tracker's steady order (by rate, with hysteresis).
             ForEach(uses, id: \.app) { use in
                 LabeledContent {
                     Text(verbatim: use.rate == 0 ? L("无流量") : readingLine([flowReading(use.rateDown, use.rateUp),
                          sum > 0 ? DisplayFormat.percent(Double(use.rate) / Double(sum), rounding: .down) : nil]))
-                        .monospacedDigit().foregroundStyle(use.rate == 0 ? DS.ink3 : DS.ink)
+                        .monospacedDigit().foregroundStyle(use.rate == 0 ? DS.ink2 : DS.ink)
                 } label: {
                     InspectorApp(id: use.app)
                 }
@@ -738,7 +738,7 @@ struct AppInspector: View {
                     let name = id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)
                     Text(verbatim: name).font(DS.toolbarTitle).lineLimit(2).truncationMode(.middle).help(name)
                     Text(verbatim: readingLine([ActivityInspectorContent.rates(down, up), Localization.count("%lld 个连接", mine.count)]))
-                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                 }
             }
             .padding(.vertical, 4)
@@ -807,7 +807,7 @@ struct AppInspector: View {
         let total = shares.reduce(UInt64(0)) { $0 &+ $1.rate }
         let refused = model.flows.filter { $0.app == id && $0.blocked }
         Section(L("出口")) {
-            if shares.isEmpty && refused.isEmpty { Text(L("已无连接")).foregroundStyle(DS.ink3) }
+            if shares.isEmpty && refused.isEmpty { Text(L("已无连接")).foregroundStyle(DS.ink2) }
             ForEach(shares, id: \.exit) { share in
                 AppExitShareRow(share: share, total: total, guarded: Self.isGuarded(share.exit, in: model),
                                 name: core.catalogNodes.first { $0.id == share.exit }?.name)
@@ -851,12 +851,12 @@ struct AppInspector: View {
                     LabeledContent {
                         VStack(alignment: .trailing, spacing: 2) {
                             Text(verbatim: "→ " + subscriptionShortLabel(item.policy)).foregroundStyle(DS.ink2).lineLimit(1)
-                            Text(verbatim: Localization.count("%lld 个连接", item.count)).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                            Text(verbatim: Localization.count("%lld 个连接", item.count)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                         }
                     } label: {
                         Text(verbatim: reading.title).lineLimit(1).truncationMode(.middle)
                         if let detail = reading.detail {
-                            Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(2)
+                            Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2)
                         }
                     }
                     .help(item.rule)
@@ -896,7 +896,7 @@ struct AppExitShareRow: View {
                 // hover); the tag and the percent keep their width.
                 let title = share.exit == ExitFlowModel.directID ? L("直连") : ExitInspector.withoutFlag(name ?? subscriptionShortLabel(share.exit))
                 Text(verbatim: title).lineLimit(2).truncationMode(.middle).help(title)
-                if guarded { Text(L("守护")).font(DS.footnote).foregroundStyle(DS.ink3).fixedSize() }
+                if guarded { Text(L("守护")).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize() }
                 Spacer(minLength: 4)
                 Text(verbatim: total > 0 ? DisplayFormat.percent(fraction, rounding: .down) : DisplayFormat.none)
                     .monospacedDigit().foregroundStyle(DS.ink2).fixedSize()
@@ -923,7 +923,7 @@ struct InspectorHeader: View {
                     Spacer(minLength: 4)
                     if let tag { Text(verbatim: tag.0).font(DS.footnote).foregroundStyle(tag.1).lineLimit(1).fixedSize() }
                 }
-                if !detail.isEmpty { Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(2) }
+                if !detail.isEmpty { Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2) }
             }
         }
         .padding(.vertical, 4)
@@ -937,7 +937,7 @@ struct InspectorFigure: View {
     var verdict: Verdict?
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2)
             HStack(spacing: 4) {
                 if let verdict { Circle().fill(verdict.color).frame(width: 6, height: 6) }
                 Text(verbatim: value).font(DS.bodyStrong.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)

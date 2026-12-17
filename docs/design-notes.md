@@ -202,7 +202,7 @@
 | ~~活动页信号块~~ 已删 | — | 信号块早已不在页面上（`activityNetworkSignal`、`Phase.signal` 与模型的 `signal` 是死代码，一并删除）；线路与出口组按裁决：第 1–3 层出口“—”加 `waitingTitle`、节点不着色，出口失败节点红色加原因（`ExitRouteCard`） |
 | ~~通知列表“当前”项 `AppEvents.swift:368-374`~~ 已做（2026-12-07，待用户看对比） | — | 条件 `networkDown`；标题 `title`；说明 `basis`；“重新检测”只在内核裁决且有链路时出现 |
 | ~~通知 `NoticeCatalog.swift:322-328`、发出处 `NetworkReading.swift`（原 NetworkHealth.swift） `publishNetworkChange`~~ 已做（2026-12-07，待用户看对比） | — | 以 `networkDown` 判定，标题 `title`（认证网络即“需要网页认证”），说明 `basis`，字段“出口守护：未验证的连接继续暂停”；“网络已恢复”只在 `networkWorks`（正常、出口失败、仅链路已连接），确认中不发 |
-| ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`） | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时写“已停止 · 等待联网”，去掉配置类型，提示和读屏注明“系统报告，Sluice 未运行” |
+| ~~侧栏 `ProfileSwitcher.swift:75-87`~~ 已做（2026-12-06，`ProfileStatus`）；12-17 侧栏不再显示运行状态，`ProfileStatus` 已删 | — | 第 1–3 层用 `waitingTitle`（等待联网 / 需要网页认证 / 外网不通，提醒色）；出口失败红色“出口异常”，节点与原因进提示和读屏；内核未运行时写“已停止 · 等待联网”，去掉配置类型，提示和读屏注明“系统报告，Sluice 未运行” |
 | ~~守护总览与徽标 `EgressGuard.swift:1481、1488、1497、1518`~~ 已做（2026-12-07） | — | `networkDown` 与 `waitingTitle`；失败节点在 `!networkDown` 时算问题 |
 | ~~守护复检前提 `EgressGuard.swift:1201`~~ 已做（2026-12-07，`networkChangedForGuard`） | — | `!networkDown`；确认中照常复检，理由见下方“2b 收尾” |
 | ~~守护拦截记录 `EgressGuardView.swift:587、653、784`~~ 已做（2026-12-07） | — | `networkDown`；文字用 `waitingTitle` |

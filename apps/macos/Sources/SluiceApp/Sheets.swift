@@ -81,9 +81,13 @@ private struct SheetTextInput: ViewModifier {
 /// the card's tone one step up, the separator's edge, the system's focus colour as the ring.
 struct FormCardField: ViewModifier {
     @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+        // The typed value is editable, so it reads in `ink` (6.2). Set here, nearest the text:
+        // a row's value side gives `ink2` to read-only values and would otherwise reach the field.
         content.textFieldStyle(.plain)
+            .foregroundStyle(enabled ? DS.ink : DS.inkFaint)
             .focused($focused)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(DS.formField, in: shape)
@@ -234,12 +238,12 @@ struct AddNodeSheet: View {
                     }
                     ForEach(Array(result.skipped.prefix(8).enumerated()), id: \.offset) { _, node in
                         Label { Text("\(node.name)：\(node.explanation)").font(DS.body).foregroundStyle(DS.ink2) }
-                            icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink3 : Verdict.attention.color) }
+                            icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink2 : Verdict.attention.color) }
                     }
                     if result.skipped.contains(where: { $0.key == SkippedNode.externalKey }) {
                         Button("改用“外部程序”添加") { way = .external }.inlineLink()
                     }
-                    if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条"), result.skipped.count - 8)).font(DS.body).foregroundStyle(DS.ink3) }
+                    if result.skipped.count > 8 { Text(String(format: L("另有 %lld 条"), result.skipped.count - 8)).font(DS.body).foregroundStyle(DS.ink2) }
                 }
             }
             SheetFooter(error: error, example: "HK = ss, hk.example.com, 8388, encrypt-method=aes-256-gcm, password=密码",
@@ -301,7 +305,7 @@ struct AddSubscriptionSheet: View {
             SheetField(label: "订阅地址", prompt: "https://… 或 file://…", text: $url)
             if url.trimmingCharacters(in: .whitespaces).hasPrefix("file://") {
                 Text("本地文件将复制到 Sluice 的配置文件夹并使用该副本；修改原文件不会生效")
-                    .font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                    .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             HStack(alignment: .top, spacing: 12) {
                 SheetField(label: "名称", prompt: "留空使用地址的主机名", text: $name)

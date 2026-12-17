@@ -393,7 +393,7 @@ private struct ModuleCard: View {
                         StatusWords(text: state.0, tone: state.1)
                     }
                     Text(entry.isRemote ? (URL(string: entry.location)?.host ?? entry.location) : entry.location)
-                        .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 12)
                 Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).toggleStyle(.switch).labelsHidden()
@@ -405,7 +405,7 @@ private struct ModuleCard: View {
                     .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
             }
             if let description = status?.description, !description.isEmpty {
-                Text(description).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(description).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
             let arguments = status?.arguments ?? []
             if !arguments.isEmpty {
@@ -425,9 +425,9 @@ private struct ModuleCard: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "info.circle").foregroundStyle(DS.ink3)
+                            Image(systemName: "info.circle").foregroundStyle(DS.ink2)
                             Text(String(format: L("已忽略 %lld 行，其余正常生效"), ignored.count)).font(DS.body).foregroundStyle(DS.ink2)
-                            Image(systemName: showingIgnored ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(DS.ink3)
+                            Image(systemName: showingIgnored ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(DS.ink2)
                         }
                     }.buttonStyle(.plain)
                     if showingIgnored {
@@ -439,7 +439,7 @@ private struct ModuleCard: View {
             }
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink3)
+                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink2)
                     // The catalogue's sentence; the core's raw text (an HTML page at times) on hover.
                     Text(status?.error != nil ? NoticeCatalog.shortReason(message) : message).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true).appHelp(message)
@@ -477,7 +477,7 @@ struct AddModuleSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(preview.title ?? L("未命名模块")).font(DS.bodyStrong)
                     if let description = preview.description { Text(description).font(DS.body).foregroundStyle(DS.ink2) }
-                    Text(String(format: L("%lld 行：%@"), preview.lines, preview.sections.joined(separator: L("、")))).font(DS.body).foregroundStyle(DS.ink3)
+                    Text(String(format: L("%lld 行：%@"), preview.lines, preview.sections.joined(separator: L("、")))).font(DS.body).foregroundStyle(DS.ink2)
                 }
                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                 .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))

@@ -96,9 +96,7 @@ struct WideRowLabeledContent: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                configuration.label
-                    .foregroundStyle(DS.ink)
-                    .wideRowDescriptions()
+                configuration.label.wideRowDescriptions()
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
@@ -122,7 +120,7 @@ struct WideRowToggle: ToggleStyle {
         var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                configuration.label.foregroundStyle(enabled ? DS.ink : DS.ink3).wideRowDescriptions(enabled: enabled)
+                configuration.label.wideRowDescriptions(enabled: enabled)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
@@ -132,15 +130,19 @@ struct WideRowToggle: ToggleStyle {
 }
 
 private extension View {
-    /// The second and later texts of a label are its description: footnote, secondary ink (hint
-    /// ink when the row cannot be used).
+    /// The first text of a label is its title, in the title ink; the second and later are its
+    /// description: footnote, ink2 (a row that cannot be used says so by its title in ink2; the
+    /// system's tertiary label colour left its description unreadable). Each part gets
+    /// its own colour here: a colour on the whole label sits nearer the texts than the one given
+    /// to a part, and the descriptions read as black as the titles (Duet comparison, 12-17).
     func wideRowDescriptions(enabled: Bool = true) -> some View {
         Group(subviews: self) { parts in
             ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
-                // The system's secondary and tertiary label colours: the theme's ink2 is nearly the
-                // title's black, and a page of rows read heavy and grey (review 12-17).
-                if index == 0 { part } else {
-                    part.font(DS.footnote).foregroundStyle(Color(nsColor: enabled ? .secondaryLabelColor : .tertiaryLabelColor))
+                // Two inks, as Duet's rows (12-17, measured #262626 over #6B6B6B): the title's, and
+                // ink2 under it. The system's secondary label colour (#929292 on the card) blurs at
+                // the footnote size.
+                if index == 0 { part.foregroundStyle(enabled ? DS.ink : DS.ink2) } else {
+                    part.font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
         }

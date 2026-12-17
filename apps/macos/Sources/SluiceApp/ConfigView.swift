@@ -348,7 +348,7 @@ final class LineNumberRuler: NSRulerView {
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let tv = clientView as? NSTextView else { return }
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(DS.ink3)]
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(DS.ink2)]
         for marker in Self.markers(in: tv) where marker.rect.intersects(tv.visibleRect) {
             // Convert the whole fragment, including the text inset and scroll offset.
             let fragment = convert(marker.rect, from: tv)
@@ -461,7 +461,7 @@ struct ConfigEditor: NSViewRepresentable {
                 let t = line.trimmingCharacters(in: .whitespaces)
                 let l = line as NSString
                 if t.hasPrefix("#") || t.hasPrefix(";") || t.hasPrefix("//") {
-                    storage.addAttribute(.foregroundColor, value: NSColor(DS.ink3), range: range)
+                    storage.addAttribute(.foregroundColor, value: NSColor(DS.ink2), range: range)
                 } else if t.hasPrefix("["), t.hasSuffix("]") {
                     storage.addAttributes([.font: header, .foregroundColor: NSColor(DS.ink)], range: range)
                 } else if case let eq = l.range(of: "=").location, eq != NSNotFound {

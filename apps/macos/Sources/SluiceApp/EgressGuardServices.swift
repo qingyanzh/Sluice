@@ -31,7 +31,7 @@ struct GuardServicesList: View {
             Text("已拦截").frame(maxWidth: .infinity, alignment: .trailing)
             Text("状态")
         }
-        .font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
         .accessibilityHidden(true)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         ForEach(entries) { entry in row(entry) }
@@ -55,7 +55,7 @@ struct GuardServicesList: View {
             if !folded { route }
             // The node's name gives way first; "等 N 个" always shows whole.
             HStack(spacing: 4) {
-                Text(exit.name).lineLimit(1).truncationMode(.tail).foregroundStyle(exit.known ? DS.ink : DS.ink3)
+                Text(exit.name).lineLimit(1).truncationMode(.tail).foregroundStyle(exit.known ? DS.ink : DS.ink2)
                 if let more = exit.more { Text(more).foregroundStyle(DS.ink2).fixedSize() }
             }
             .appHelp(Self.routeHelp(entry, core: core))
@@ -135,7 +135,7 @@ struct GuardInspectorPane: View {
             ContentUnavailableView {
                 Label(L("未选择服务"), systemImage: "sidebar.right")
             } description: {
-                Text(L("选择服务以查看出口检测与最近拦截"))
+                Text(L("选择服务以查看出口检测与最近拦截")).foregroundStyle(DS.ink2)
             }
         }
     }
@@ -194,7 +194,7 @@ struct GuardServiceDetail: View {
                 Text("出口检测")
                 Spacer()
                 let passed = nodes.filter(\.allowed).count
-                if !nodes.isEmpty { Text(L("\(passed) / \(nodes.count) 已验证")).monospacedDigit().foregroundStyle(DS.ink3) }
+                if !nodes.isEmpty { Text(L("\(passed) / \(nodes.count) 已验证")).monospacedDigit().foregroundStyle(DS.ink2) }
                 PrivacyEyeButton(kind: .exitIP)
             }
         }
@@ -213,7 +213,7 @@ struct GuardServiceDetail: View {
             HStack {
                 Text("允许的出口")
                 Spacer()
-                Text(L(entry.exitFamily == "ipv4" ? "仅 IPv4" : entry.exitFamily == "ipv6" ? "仅 IPv6" : "IPv4 与 IPv6")).foregroundStyle(DS.ink3)
+                Text(L(entry.exitFamily == "ipv4" ? "仅 IPv4" : entry.exitFamily == "ipv6" ? "仅 IPv6" : "IPv4 与 IPv6")).foregroundStyle(DS.ink2)
             }
         }
         Section {
@@ -290,7 +290,7 @@ struct GuardServiceDetail: View {
         return LabeledContent {
             Text(matching.isEmpty ? L(core.state != .running ? "内核运行后检测" : state.statusError != nil ? "状态读取失败" : state.checking || nodes.contains(where: \.checking) ? "检测中" : "暂无已验证节点")
                  : matching.map { subscriptionShortLabel($0.node) }.joined(separator: "、"))
-                .font(DS.footnote).foregroundStyle(matching.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1).truncationMode(.tail)
+                .font(DS.footnote).foregroundStyle(matching.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1).truncationMode(.tail)
                 .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
         } label: {
             // A single address (what the exit finder adds) is an exit IP: masked while hidden.

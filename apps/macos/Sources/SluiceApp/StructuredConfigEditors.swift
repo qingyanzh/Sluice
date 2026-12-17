@@ -451,6 +451,7 @@ struct RuleConfigSheet: View {
     private var finalTaken: Bool { hasFinal && !startedFinal }
 
     private func categoryRow(_ category: RuleKind.Category, count: Int) -> some View {
+        // Rows of a system sidebar list: `.secondary` stays so the selected row turns it white (6.2).
         Label {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
@@ -525,7 +526,7 @@ struct RuleConfigSheet: View {
                             }
                         }
                         Text(L(kind.summary)).font(DS.bodyStrong).foregroundStyle(DS.ink)
-                        Text(L(kind.detail)).font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+                        Text(L(kind.detail)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 section("匹配内容") { valueEditor(kind) }
@@ -549,7 +550,7 @@ struct RuleConfigSheet: View {
             if !otherOptions.wrappedValue.isEmpty {
                 section("其他选项") {
                     TextField("", text: otherOptions).textFieldStyle(.sheetCode)
-                    Text("配置中已有的附加参数，保持不变").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("配置中已有的附加参数，保持不变").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
             if isNew && kind?.id != "FINAL" {
@@ -559,7 +560,7 @@ struct RuleConfigSheet: View {
                         .frame(width: 300, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(atTop ? "位于规则开头，先于所有已有规则" : "位于已有规则之后、最终规则之前")
-                        .font(DS.footnote).foregroundStyle(DS.ink3)
+                        .font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
             Divider().overlay(DS.hairline)
@@ -637,7 +638,7 @@ struct RuleConfigSheet: View {
                     QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? ""))
                         .textFieldStyle(.sheetCode)
                     Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除条件", detail: "")
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除条件", detail: "")
                         .disabled(conditions.count <= 1)
                 }
                 .padding(.vertical, 8)
@@ -667,7 +668,7 @@ struct RuleConfigSheet: View {
             .frame(width: 320, alignment: .leading)
             Text(L(rule.policy == "DIRECT" ? "不经代理，直接连接" : rule.policy == "REJECT" ? "拒绝连接，常用于广告和追踪"
                    : groups.contains(rule.policy) ? "由策略组选择节点" : "固定使用此节点"))
-                .font(DS.footnote).foregroundStyle(DS.ink3)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 
@@ -689,7 +690,7 @@ struct ExampleChips: View {
     let pick: (String) -> Void
     var body: some View {
         HStack(spacing: 8) {
-            Text("示例").font(DS.footnote).foregroundStyle(DS.ink3)
+            Text("示例").font(DS.footnote).foregroundStyle(DS.ink2)
             ForEach(examples, id: \.self) { example in
                 Button { pick(example) } label: {
                     Text(verbatim: example).font(DS.codeSmall).foregroundStyle(DS.ink2)
@@ -711,11 +712,11 @@ extension RuleConfigSheet {
                 Image(nsImage: AppLookup.icon(url.path)).resizable().frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: AppNames.appName(at: url)).font(DS.body)
-                    Text(verbatim: rule.value).font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text(verbatim: rule.value).font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             } else {
                 IconTile(symbol: "app.dashed", size: 28)
-                Text(rule.value.isEmpty ? "未选择应用" : "本机未安装 · \(rule.value)").font(DS.body).foregroundStyle(DS.ink3)
+                Text(rule.value.isEmpty ? "未选择应用" : "本机未安装 · \(rule.value)").font(DS.body).foregroundStyle(DS.ink2)
             }
             Spacer()
             Button(rule.value.isEmpty ? "选择应用…" : "更换…") { pickingApp = true }.glassButton()

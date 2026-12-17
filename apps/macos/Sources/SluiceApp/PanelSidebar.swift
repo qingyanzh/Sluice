@@ -160,6 +160,7 @@ struct RequestSourcesList: View {
             if failing {
                 Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
             }
+            // System sidebar List: the system style turns the count white on the selected row (6.2).
             Text(DisplayFormat.count(count)).monospacedDigit().foregroundStyle(.secondary)
         }
         .appHelp(failing ? title + L("：有连接失败的请求") : title)

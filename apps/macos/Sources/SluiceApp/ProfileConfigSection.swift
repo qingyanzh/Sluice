@@ -99,7 +99,7 @@ private struct EntryRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .appHelp(columns[column])
                 }
-                Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 12)
+                Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink2).frame(width: 12)
             }
             .contentShape(Rectangle())
         }

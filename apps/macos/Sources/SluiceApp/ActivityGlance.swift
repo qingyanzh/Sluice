@@ -86,11 +86,11 @@ struct ActivityGlanceRow: View {
         // “另有 N 个” behind a larger plan (VM round 13).
         let list = SubscriptionHealth.byUrgency(core.realSubscriptions)
         if list.isEmpty {
-            Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink2)
         }
         ForEach(list.prefix(3)) { subscription in GlanceSubscription(status: subscription) }
         if list.count > 3 {
-            Text(String(format: L("另有 %lld 个订阅"), list.count - 3)).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(String(format: L("另有 %lld 个订阅"), list.count - 3)).font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 
@@ -111,7 +111,7 @@ struct ActivityGlanceRow: View {
                 TrafficSourceRow(share: TrafficSourceShare(name: String(format: L("其他 %lld 项"), shares.count - 3), kind: .other, bytes: rest), total: total)
             }
         } else {
-            Text(L(core.state == .running ? "暂无流量" : "内核运行后显示本次运行的流量与去向")).font(DS.footnote).foregroundStyle(DS.ink3)
+            Text(L(core.state == .running ? "暂无流量" : "内核运行后显示本次运行的流量与去向")).font(DS.footnote).foregroundStyle(DS.ink2)
         }
     }
 }
@@ -159,7 +159,7 @@ struct TrafficSourceRow: View {
                 Text(verbatim: share.name).font(DS.body).foregroundStyle(share.kind == .subscription ? DS.ink : DS.ink2).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes, precision: .detail)).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
-                Text(verbatim: DisplayFormat.percent(fraction, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                Text(verbatim: DisplayFormat.percent(fraction, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                     .frame(minWidth: 32, alignment: .trailing)
             }
             ShareBar(fraction: fraction).accessibilityHidden(true)
@@ -199,7 +199,7 @@ struct GlanceRow<Value: View>: View {
     init(_ name: String, @ViewBuilder value: () -> Value) { self.name = name; self.value = value() }
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(verbatim: name).font(DS.body).foregroundStyle(DS.ink3)
+            Text(verbatim: name).font(DS.body).foregroundStyle(DS.ink2)
             Spacer(minLength: 8)
             value.font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
         }
@@ -219,12 +219,12 @@ struct GlanceSubscription: View {
                 if titled {
                     Text(verbatim: subscriptionShortLabel(status.group)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
                 }
-                Text(Localization.count("%lld 个节点", status.nodeCount)).font(titled ? DS.footnote : DS.body).foregroundStyle(titled ? DS.ink3 : DS.ink2)
+                Text(Localization.count("%lld 个节点", status.nodeCount)).font(titled ? DS.footnote : DS.body).foregroundStyle(DS.ink2)
                 Spacer(minLength: 8)
                 if health.verdict != .ok {
                     Text(verbatim: health.word).font(DS.footnote).foregroundStyle(health.verdict.color)
                 } else if let date = status.expiryDate {
-                    Text(verbatim: SubscriptionHealth.expiryText(date)).font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text(verbatim: SubscriptionHealth.expiryText(date)).font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
             if let remaining {
@@ -234,9 +234,9 @@ struct GlanceSubscription: View {
                     Spacer()
                     Text(String(format: L("剩余 %@"), status.remainingPercent))
                 }
-                .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
             } else {
-                Text(L("订阅未提供流量信息")).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(L("订阅未提供流量信息")).font(DS.footnote).foregroundStyle(DS.ink2)
             }
         }
         .accessibilityElement(children: .combine)

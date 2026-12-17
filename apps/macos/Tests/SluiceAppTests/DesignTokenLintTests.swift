@@ -618,15 +618,15 @@ final class DesignTokenLintTests: XCTestCase {
             why: "format numbers and dates with DisplayFormat (design-system.md 6.7)")
     }
 
-    /// A control that works is never drawn in hint grey (`ink3`, design-system.md 6.2): a text
-    /// button in `ink3`, a style that rests in `ink3` until hovered, or the faint link once
-    /// drawn in it read as disabled (the panel review, 2026-12-06). Hint grey is for
+    /// A control that works is never drawn in the faint ink (`inkFaint`, design-system.md 6.2): a
+    /// text button in it, a style that rests in it until hovered, or the faint link once
+    /// drawn in it read as disabled (the panel review, 2026-12-06). The faint ink is for
     /// placeholders, empty states and a disabled control.
     func testWorkingControlsAreNotHintGrey() throws {
         try assertOnlyRegistered(
-            check: "提示灰控件", pattern: #"Button\((L\()?"[^"]*"\)?.*DS\.ink3|hovering[^?]*\? *\(?(hovering \? )?DS\.ink : DS\.ink3"#,
+            check: "提示灰控件", pattern: #"Button\((L\()?"[^"]*"\)?.*DS\.inkFaint|hovering[^?]*\? *\(?(hovering \? )?DS\.ink2? : DS\.inkFaint"#,
             owners: [],
-            why: "draw a working control in ink or ink2; ink3 is for hints and disabled controls (design-system.md 6.2)")
+            why: "draw a working control in ink or ink2; inkFaint is for empty and unavailable (design-system.md 6.2)")
     }
 
     /// A selected row's colour is the system's (design-system.md 6.8): text in a row that is

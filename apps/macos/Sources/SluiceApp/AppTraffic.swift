@@ -144,7 +144,7 @@ struct AppTrafficView: View {
                 .width(min: 140, ideal: 200).customizationID("app").disabledCustomizationBehavior(.visibility)
                 TableColumn("出口", value: \.exitKey) { row in
                     if let exit = row.exit { OutboundTag(name: exit) }
-                    else { Text(String(format: L("%lld 个出口"), row.exits)).cellForeground(DS.ink3) }
+                    else { Text(String(format: L("%lld 个出口"), row.exits)).cellForeground(DS.ink2) }
                 }
                 .width(min: 100, ideal: 150).customizationID("exit").disabledCustomizationBehavior(.visibility)
                 TableColumn("策略组") { row in Text(verbatim: row.policy.map(subscriptionShortLabel) ?? "").lineLimit(1).cellForeground(DS.ink2) }
@@ -162,7 +162,7 @@ struct AppTrafficView: View {
                 TableColumn("当前速率", value: \.rateDown) { row in
                     // The larger direction, as the status menu and the exit cards write it.
                     Text(row.rateDown + row.rateUp == 0 ? DisplayFormat.none : flowReading(row.rateDown, row.rateUp))
-                        .monospacedDigit().cellForeground(row.rateDown + row.rateUp == 0 ? DS.ink3 : DS.ink)
+                        .monospacedDigit().cellForeground(row.rateDown + row.rateUp == 0 ? DS.ink2 : DS.ink)
                 }
                 .width(min: 70, ideal: 96).alignment(.trailing).customizationID("rate")
             }
@@ -193,7 +193,7 @@ struct AppTrafficView: View {
         let up = all.reduce(0) { ByteCount.adding($0, $1.up) }
         let down = all.reduce(0) { ByteCount.adding($0, $1.down) }
         return HStack(spacing: 12) {
-            Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计")).foregroundStyle(DS.ink3)
+            Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计")).foregroundStyle(DS.ink2)
             Spacer()
             Text(L("\(all.count) 个应用")).monospacedDigit()
             Text(verbatim: readingLine(["↓ " + DisplayFormat.bytes(unsigned: down), "↑ " + DisplayFormat.bytes(unsigned: up)])).monospacedDigit()

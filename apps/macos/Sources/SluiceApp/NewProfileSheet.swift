@@ -265,7 +265,7 @@ struct ProfileNodeScopeSection: View {
             HStack(spacing: 12) {
                 Button(L("添加订阅…")) { known = Set(sources); adding = true }.glassButton()
                 Spacer(minLength: 8)
-                Text("节点由所有配置共用").font(DS.footnote).foregroundStyle(DS.ink3)
+                Text("节点由所有配置共用").font(DS.footnote).foregroundStyle(DS.ink2)
             }
             .padding(.horizontal, 12).padding(.vertical, 4)
         }
@@ -335,7 +335,7 @@ struct FormSection<Content: View>: View {
                 .background(DS.controlOnCard, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
             if let note {
-                Text(L(note)).font(DS.footnote).foregroundStyle(DS.ink3).padding(.leading, 4)
+                Text(L(note)).font(DS.footnote).foregroundStyle(DS.ink2).padding(.leading, 4)
                     .lineLimit(1).truncationMode(.tail)
                     .contentTransition(.opacity)
             }
@@ -364,7 +364,7 @@ struct CheckRow: View {
             }
             .toggleStyle(.checkbox)
             Spacer(minLength: 8)
-            Text(detail).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+            Text(detail).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
         }
         .padding(.leading, 32).padding(.trailing, 12).frame(height: 32)
         .disabled(!enabled)

@@ -129,7 +129,7 @@ struct ScriptsView: View {
             }
             .width(min: 120, ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
             TableColumn("条件") { script in
-                Text(verbatim: script.condition.isEmpty ? DisplayFormat.none : script.condition).font(DS.code).cellForeground(DS.ink2)
+                Text(verbatim: script.condition.isEmpty ? DisplayFormat.none : script.condition).font(DS.code).cellForeground(script.condition.isEmpty ? DS.inkFaint : DS.ink2)
                     .lineLimit(1).truncationMode(.middle).appHelp(script.condition)
             }
             .width(min: 90, ideal: 180).customizationID("condition")
@@ -300,7 +300,7 @@ struct ScriptLastRunCell: View {
                 }
                 .cellForeground(DS.ink2).lineLimit(1).monospacedDigit()
             } else {
-                Text(L("尚未运行")).cellForeground(DS.ink3)
+                Text(L("尚未运行")).cellForeground(DS.ink2)
             }
         }
         .opacity(running ? 0.55 : 1)
@@ -344,7 +344,7 @@ struct ScriptsInspectorPane: View {
             ContentUnavailableView {
                 Label(L("未选择脚本"), systemImage: "sidebar.right")
             } description: {
-                Text(L("选择脚本以查看条件、文件与最近一次运行"))
+                Text(L("选择脚本以查看条件、文件与最近一次运行")).foregroundStyle(DS.ink2)
             }
         }
     }

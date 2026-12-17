@@ -276,7 +276,7 @@ final class PageSnapshotTests: XCTestCase {
             ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
                 Text("UDP 与 HTTP/3").font(DS.body)
                 GuardUDPModePicker(mode: .constant(.quic))
-                Text("UDP 出口独立验证，与 TCP 不一致时拦截").font(DS.footnote).foregroundStyle(DS.ink3)
+                Text("UDP 出口独立验证，与 TCP 不一致时拦截").font(DS.footnote).foregroundStyle(DS.ink2)
             }.frame(width: 380).padding(20))),
             ("guard-protocols", AnyView(Self.guardProtocols(width: 520))),
             ("guard-protocols-narrow", AnyView(Self.guardProtocols(width: 300))),
@@ -449,7 +449,7 @@ final class PageSnapshotTests: XCTestCase {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
                 HStack(spacing: 14) {
-                    StateOrb(symbol: "lock.shield", tone: DS.ink3)
+                    StateOrb(symbol: "lock.shield", tone: DS.ink2)
                     Text("未守护").font(DS.display)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
@@ -569,7 +569,7 @@ final class PageSnapshotTests: XCTestCase {
         return HStack(alignment: .top, spacing: 24) {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, title in
-                    HStack { Text(verbatim: "\(index + 1)").font(DS.codeSmall).foregroundStyle(DS.ink3).frame(width: 24, alignment: .leading)
+                    HStack { Text(verbatim: "\(index + 1)").font(DS.codeSmall).foregroundStyle(DS.ink2).frame(width: 24, alignment: .leading)
                         Text(verbatim: title).font(DS.code); Spacer() }
                         .padding(.horizontal, 12).frame(height: 30)
                         .background(index % 2 == 1 ? DS.zebra : .clear)
@@ -629,7 +629,7 @@ final class PageSnapshotTests: XCTestCase {
     static func interactionStates() -> some View {
         func set(_ hover: Bool) -> some View {
             VStack(alignment: .leading, spacing: 16) {
-                Text(hover ? "悬停" : "静止").font(DS.bodyStrong).foregroundStyle(DS.ink3)
+                Text(hover ? "悬停" : "静止").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                 HStack(spacing: 10) {
                     Button("添加订阅") {}.glassButton(prominent: true)
                     Button("编辑") {}.glassButton()
@@ -646,10 +646,10 @@ final class PageSnapshotTests: XCTestCase {
                         IconTile(symbol: "square.and.pencil", size: 28)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("自定义").font(DS.body)
-                            Text("自定义应用与域名").font(DS.footnote).foregroundStyle(DS.ink3)
+                            Text("自定义应用与域名").font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                         Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3)
+                        Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink2)
                     }
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading).glass()
                 }
@@ -663,7 +663,7 @@ final class PageSnapshotTests: XCTestCase {
                                 Text("HK").font(DS.bodyStrong)
                             }
                             Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink3)
+                            Image(systemName: "chevron.right").font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 12).contentShape(Rectangle())
                     }

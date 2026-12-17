@@ -264,9 +264,9 @@ struct MitmPopover: View {
             }
             certificateRow
             VStack(alignment: .leading, spacing: 8) {
-                Text(L("解密的主机")).font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                Text(L("解密的主机")).font(DS.bodyStrong).foregroundStyle(DS.ink)
                 if settings.hostnames.isEmpty {
-                    Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.footnote).foregroundStyle(DS.ink2)
                 } else {
                     let apis = settings.listedAPIExclusions
                     HostChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
@@ -310,7 +310,7 @@ struct MitmPopover: View {
         case (true, _): ("checkmark.seal", DS.ink2, L("使用配置中指定的证书"))
         case (_, .trusted): ("checkmark.seal.fill", DS.ink2, L("证书已生成并受信任"))
         case (_, .untrusted): ("exclamationmark.triangle.fill", Verdict.attention.color, L("证书未受信任，HTTPS 请求将出现证书错误"))
-        case (_, .missing): ("seal", DS.ink3, L("暂无证书"))
+        case (_, .missing): ("seal", DS.ink2, L("暂无证书"))
         }
         HStack(spacing: 12) {
             Image(systemName: icon).foregroundStyle(tone)
@@ -367,7 +367,7 @@ struct HostChips: View {
                 HStack(spacing: 4) {
                     Text(host).font(DS.code).lineLimit(1)
                     Button { remove(host) } label: { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("移除", detail: "")
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                 }
                 .padding(.horizontal, 8).frame(height: 24)
                 .modifier(HostChipSurface(excluded: host.hasPrefix("-")))
@@ -381,7 +381,7 @@ private struct HostChipSurface: ViewModifier {
     let excluded: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if excluded {
-            content.overlay(Capsule().strokeBorder(DS.ink3, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+            content.overlay(Capsule().strokeBorder(DS.ink2, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
         } else {
             content.quietPanel(in: Capsule())
         }

@@ -137,7 +137,7 @@ struct ProxyServicePage: View {
     /// This Mac's LAN addresses with one port, each with its copy button.
     @ViewBuilder private func lanAddresses(port: String) -> some View {
         if addresses.isEmpty {
-            Text(L("无局域网地址")).foregroundStyle(DS.ink3)
+            Text(L("无局域网地址")).foregroundStyle(DS.ink2)
         } else {
             VStack(alignment: .trailing, spacing: 4) {
                 ForEach(addresses, id: \.self) { address in
@@ -163,7 +163,7 @@ struct ProxyServicePage: View {
                     // The host and the port read as one address: the prefix right against the
                     // field (it never wraps, VM round 26 stacked "127.0.0.1" a character per line).
                     HStack(spacing: 2) {
-                        AddressText(text: host + ":", tone: DS.ink2)
+                        AddressText(text: host + ":")
                         TextField(L("端口"), text: port, prompt: Text(L("端口"))).labelsHidden().textFieldStyle(.sheet)
                             .multilineTextAlignment(.leading).frame(width: 64).monospacedDigit()
                     }
@@ -234,7 +234,8 @@ extension Core {
 }
 
 /// An address as a value: the body face with even digits (not the code face, whose wide letter
-/// spacing broke "127.0.0.1" into loose characters), selectable, never wrapped.
+/// spacing broke "127.0.0.1" into loose characters), selectable, never wrapped. The value the
+/// row is about, so the title ink (6.2, the approved 12-17 sample); a prefix before a field passes ink2.
 private struct AddressText: View {
     let text: String
     var tone: Color = DS.ink
@@ -251,7 +252,7 @@ private struct CopyValueButton: View {
     var body: some View {
         Button { copyText(value) } label: {
             Image(systemName: "doc.on.doc").font(DS.footnote)
-                .foregroundStyle(hover ? DS.ink2 : DS.ink3)
+                .foregroundStyle(hover ? DS.ink : DS.ink2)
                 .accessibilityLabel(L(help))
         }
         .buttonStyle(.plain).onHover { hover = $0 }

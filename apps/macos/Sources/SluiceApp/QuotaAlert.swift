@@ -118,7 +118,7 @@ struct QuotaAlertNotice: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(String(format: L(advice.exhausted ? "%@已用完" : "%@即将用完"), L(quota.title)))
                         .font(DS.bodyStrong).foregroundStyle(DS.ink)
-                    Text(label(advice.account)).font(DS.body).foregroundStyle(DS.ink3)
+                    Text(label(advice.account)).font(DS.body).foregroundStyle(DS.ink2)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 HStack(spacing: 12) {
@@ -126,7 +126,7 @@ struct QuotaAlertNotice: View {
                     Text(String(format: L("剩余 %@"), DisplayFormat.percent(left / 100, rounding: .down)))
                         .font(DS.bodyStrong.monospacedDigit()).foregroundStyle(tone)
                     if let reset = quota.resetText(at: now) {
-                        Text(reset).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink3).lineLimit(1)
+                        Text(reset).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
                     }
                 }
             }
@@ -169,6 +169,8 @@ struct QuotaAlertEditor: View {
     @State private var draft: Int?
 
     private var on: Bool { threshold > 0 }
+    /// The words around the line: the second ink, faint while alerts are off.
+    private var words: Color { on ? DS.ink2 : DS.inkFaint }
     private var line: Int {
         draft ?? (on ? QuotaAlertLine.clamped(threshold)
                      : QuotaAlertLine.clamped(UserDefaults.standard.integer(forKey: QuotaAlertLine.lineKey(storageKey))).nonZero
@@ -182,7 +184,7 @@ struct QuotaAlertEditor: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("额度提醒").font(DS.bodyStrong).foregroundStyle(DS.ink)
                     Text("当前账号任一额度达到提醒线时提醒，并推荐剩余额度最多的账号")
-                        .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                        .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Toggle("额度提醒", isOn: Binding(get: { on }, set: { setOn($0) }))
@@ -192,20 +194,20 @@ struct QuotaAlertEditor: View {
             Divider().overlay(DS.hairline)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("用量达到").font(DS.bodyStrong).foregroundStyle(DS.ink2)
-                    Text("\(Text(verbatim: "\(line)").font(DS.figure).foregroundStyle(on ? DS.ink : DS.ink3))\(Text(verbatim: "%").font(DS.body).fontWeight(.semibold).foregroundStyle(DS.ink2))" as LocalizedStringKey)
+                    Text("用量达到").font(DS.bodyStrong).foregroundStyle(words)
+                    Text("\(Text(verbatim: "\(line)").font(DS.figure).foregroundStyle(on ? DS.ink : DS.inkFaint))\(Text(verbatim: "%").font(DS.body).fontWeight(.semibold).foregroundStyle(words))" as LocalizedStringKey)
                         .liveFigure(Double(line))
-                    Text("时提醒").font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                    Text("时提醒").font(DS.bodyStrong).foregroundStyle(words)
                     Spacer(minLength: 8)
                     // A setting, not a reading: no verdict colour (design-system.md 6.4).
                     Text(String(format: L("剩余不足 %@"), QuotaAlertLine.percent(100 - line)))
-                        .font(DS.body.monospacedDigit()).foregroundStyle(on ? DS.ink2 : DS.ink3)
+                        .font(DS.body.monospacedDigit()).foregroundStyle(on ? DS.ink2 : DS.inkFaint)
                 }
                 IntegerSlider(value: Binding(get: { line }, set: { draft = $0 }), range: QuotaAlertLine.range,
                              label: L("额度提醒线")) { value in commit(value) }
                 // Common values remain one click away, independently of the system slider.
                 HStack(spacing: 4) {
-                    Text("常用").font(DS.footnote).foregroundStyle(DS.ink3).padding(.trailing, 2)
+                    Text("常用").font(DS.footnote).foregroundStyle(words).padding(.trailing, 2)
                     Picker(L("常用"), selection: Binding(get: { line }, set: { commit($0) })) {
                         ForEach(QuotaAlertLine.choices, id: \.self) { choice in
                             Text(verbatim: QuotaAlertLine.percent(choice)).tag(choice)
@@ -214,12 +216,12 @@ struct QuotaAlertEditor: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()
                     Spacer(minLength: 8)
                     Text(String(format: L("可设 %@–%@"), QuotaAlertLine.percent(QuotaAlertLine.range.lowerBound), QuotaAlertLine.percent(QuotaAlertLine.range.upperBound)))
-                        .font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                        .font(DS.footnote.monospacedDigit()).foregroundStyle(words)
                 }
             }
             .padding(.top, 16)
+            // Off: the controls dim themselves; the words go to `inkFaint`, no opacity on text (6.2).
             .disabled(!on)
-            .opacity(on ? 1 : 0.45)
             .animation(DS.highlight, value: on)
         }
         .padding(16)

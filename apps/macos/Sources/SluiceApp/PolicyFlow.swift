@@ -327,7 +327,7 @@ struct PolicyFlowCanvas: View {
         let title = index == count - 1 ? L("出口") : index == 0 ? L("规则选中的策略组") : count > 3 ? String(format: L("第 %lld 层成员"), index) : L("成员策略组")
         return HStack(spacing: 8) {
             Text(title).font(DS.captionStrong).foregroundStyle(DS.ink2)
-            Text("\(items)").font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+            Text("\(items)").font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
         }
         .padding(.leading, 4).padding(.bottom, 2)
     }
@@ -363,7 +363,7 @@ struct PolicyFlowCanvas: View {
                     // Names are not cut (6.7 rule 1): a long one wraps in the box.
                     Text(box.title).font(DS.bodyStrong).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     // Two lines at most beside a wide badge (one line cut it: "手动选择 · 8…").
-                    Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 if box.rules > 0 {

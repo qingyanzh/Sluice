@@ -358,7 +358,7 @@ struct SettingsWindow: View {
                             .sidebarListRow(item)
                     }
                     if listed.isEmpty {
-                        Text("无匹配的设置").font(DS.body).foregroundStyle(DS.ink3)
+                        Text("无匹配的设置").font(DS.body).foregroundStyle(DS.ink2)
                             .selectionDisabled()
                     }
                 }
