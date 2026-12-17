@@ -19,6 +19,9 @@ and update the blob/hash/date here. Run the offline routing tests before shippin
 - [Online region translations](#online-region-translations)
 - [Name sources and regeneration](#name-sources-and-regeneration)
 - [Problem codes](#problem-codes)
+- [连接失败代码](#连接失败代码)
+- [服务检测特征（K3）](#服务检测特征k3)
+- [其他生成或登记的文件](#其他生成或登记的文件)
 <!-- /toc -->
 
 ## Simplified Chinese subdivision names
@@ -152,3 +155,15 @@ this file, so a code added on one side only fails the build.
 | Gemini、Disney+ | 暂无经复核的匿名小 GET 明确受限特征，`features=[]`，只做可达性判断；不从支持地区表、IP 属地或未公开 RPC 标记猜测。 |
 
 维护时逐条打开来源，核对服务主机、确切文字/跳转路径和含义；来源变更或特征失效时删除或收紧，不能用普通 403/验证码代替。新增来源、适用范围和最小正反样例，更新 `updated`；仅 schema 不兼容时增加 `version` 并同步解析器。运行 `CARGO_TARGET_DIR=/Users/aurora/Code/Sluice/target cargo test --lib k3_ --offline` 与严格 clippy；回环测试必须在允许 bind(127.0.0.1) 的环境补跑。纯内存的数据唯一性/来源、分类和限频测试可单独用 `-- --skip k3_loopback` 运行。
+
+## 其他生成或登记的文件
+
+不是第三方数据，由本仓库生成或维护；不要手改生成的文件。
+
+| 文件 | 内容 | 来源与更新 |
+| --- | --- | --- |
+| `templates/smart-{cn,global}.yaml` | 智能配置模板，内置在内核里 | `python3 -I scripts/templates.py` 从同一份定义生成，`--check` 核对；发布见 `scripts/publish-templates.sh`，设计见 `docs/design-notes.md`“导入、模板与兼容” |
+| `mihomo-node-options.json` | mihomo 各类节点读取的参数，订阅导入的兼容契约 | `scripts/ci/mihomo_options.py <mihomo 源码> --write` 从 mihomo 源码生成，`--check` 核对（每周节点兼容任务） |
+| `network-path.txt` | 网络路径各层、状态与代码的名称（`/v1/status` 的 `path`） | 手写；内核测试 `the_path_tables_match_the_contract` 与应用解码共用 |
+| `network-audit.json` | 联网、子进程、回调等生产调用点的归属登记 | `python3 -I scripts/ci/network_inventory.py --record-reviewed`，只在逐个审过改动的调用点后运行；提交前检查核对 |
+| `sparkle-public-key.txt` | Sparkle 更新与模板签名的公钥 | 密钥记录见 `docs/release.md` 第 3 节；打包可用 `SPARKLE_ED_PUBLIC_KEY` 覆盖 |

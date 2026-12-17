@@ -46,6 +46,8 @@
 //!   GET  /v1/dns/privacy                    observed DNS resolution paths and local causes
 //!   GET  /v1/dns                            cached DNS answers with their remaining TTL
 //!   POST /v1/dns/flush                      empty the DNS cache
+//!   GET  /v1/ip-info[?policy=&family=4|6&lang=]  the exit address through one policy (default: the global
+//!                                           policy, DIRECT in direct mode), with place and provider (ipwho.is)
 //!   GET  /v1/connections                    recent routing decisions, newest last (`rate_up`/`rate_down`
 //!                                           in bytes per second while open, `null` once ended; `failure` and
 //!                                           `failure_stage` always present, `null` without a failure)

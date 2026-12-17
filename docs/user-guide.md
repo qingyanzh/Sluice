@@ -1286,6 +1286,8 @@ FINAL,Proxy
 | `MRS-SET` / `SRS-SET` | mihomo / sing-box 二进制规则集，写作 `MRS-SET,地址或文件,策略`；只接受内核能够完整表达的匹配条件 |
 | `GEOSITE` | 域名分类，例如 `GEOSITE,category-ads-all,REJECT`；原生读取 `geosite.dat`，支持 `google@cn` 属性筛选及 `!category` 取反 |
 | `GEOIP` / `IP-ASN` | 国家或 ASN；分别需要 `[General]` 的 `geoip-db` / `asn-db` 指向有效 MaxMind 数据库，否则相应规则不会命中 |
+| `GEOIP-DAT` | v2ray 格式的 `geoip.dat` 里某个标签的网段，写作 `GEOIP-DAT,地址或文件\|标签,策略`（如 `…/geoip.dat\|cn`），像规则集一样下载与缓存 |
+| `OUTBOUND-MODE` | 当前出站模式是否为 `rule`、`direct` 或 `global`，多用在 `AND` 组合里 |
 | `PROCESS-NAME` | 客户端进程名；TUN 模式识别其他用户的进程需要 root |
 | `PROCESS-BUNDLE` | 客户端所属应用的标识（如 `com.tencent.meeting`，不区分大小写），应用包内的辅助进程也匹配；在规则编辑里可以用“选择应用…”挑选，规则列表显示应用图标和名称 |
 | `DST-PORT` / `IN-PORT` | 目标端口 / 本地代理入口端口；入口端口条件不适用于 TUN |
@@ -1485,6 +1487,8 @@ DNS 缓存在面板的“DNS”视图：域名搜索、每秒刷新和清空缓�
 
 - IPv4 的 `0.0.0.0/1`、`128.0.0.0/1` 路由进入 TUN；默认 TUN 地址为 `198.18.0.1`；系统 DNS 经隧道自己的网络服务指向 `198.18.0.2`，Wi-Fi、有线等物理网络服务的 DNS 设置保持不变。所以只走物理网卡的查询（例如 macOS 检测公共 Wi-Fi 是否需要网页认证）仍用网络自己的 DNS，这避免了物理网卡查询被引到 utun DNS 的已复现问题；真实 Wi-Fi 及断网保护开启时的认证仍需专用机确认。
 - `tun-included-routes` 可将更具体的 CIDR（例如本地网段）加入 TUN；`tun-excluded-routes` 把 CIDR 交还给系统默认路由，不经过 Sluice；连着其他 VPN 时，这些网段走该 VPN。
+- `sniff-tls`、`sniff-http`、`sniff-quic`（端口列表，可写范围，如 `443, 8443, 9000-9100`；缺省为空）：以真实 IP 进入隧道、发往这些端口的连接先读出 TLS 或 QUIC 握手里的服务器名、HTTP 的 `Host`，按域名匹配规则。出口守护与 MITM 需要时另会读 80/443，不受这三项限制。
+- `dns-ipv6 = false`：Sluice 的 DNS 对 AAAA 查询一律回空（缺省跟随 `ipv6`）。
 - 普通 A 查询返回 fake IP，内核再将它映射回域名，使域名规则可用于 TUN 流量。普通 AAAA 查询返回空结果，使域名连接使用 IPv4；`[Host]` 指定的静态或分域 DNS 答案优先，不遵循这套普通 fake-IP 回答流程。
 - fake IP 对应的域名由一张表统一记录，所有入口都按同一套规则把目标还原：经隧道（TCP、UDP、ICMP）、经本机 HTTP/SOCKS5 代理（含 SOCKS5 UDP）、系统扩展都一样。
   所以先用系统 DNS 解析、再通过系统代理连接 fake IP 的应用（例如 Gemini 桌面应用）同样按域名分流，规则、出口守护和 MITM 看到的都是域名。
@@ -1493,7 +1497,7 @@ DNS 缓存在面板的“DNS”视图：域名搜索、每秒刷新和清空缓�
 - 这张表保存在配置所属用户的缓存目录（`~/Library/Caches/Sluice/fake-ip.tsv`），增强模式再次启动时读回，所以内核重启后应用缓存的旧 fake IP 仍对应原来的域名；地址用完时回收最久没用过的那个。“设置 → 诊断与反馈 → 内核实际状态”的“虚拟地址表”显示它是否能跨重启保留，控制 API `GET /v1/status` 的 `fake_ip` 给出条目数、读回数、按名字恢复和被拒绝的次数。增强模式没有运行时，198.18.0.0/15 可能属于其他程序的隧道，Sluice 不把这个网段当作自己的。
 - 经代理连接一个真实 IP、而握手里的名字属于出口守护覆盖的服务（或 MITM 要解密的主机）时，与隧道一样改为连接那个名字（由节点解析），守护和 MITM 按名字判断。
 - 物理网络同时有 IPv6 路由和可用的非链路本地地址时，接管 `::/1` 和 `8000::/1`；没有可用 IPv6（含只有路由没有地址）或配置关闭 IPv6 时，按保护策略阻断绕行，让连接得到无路由并回退 IPv4，而不是把不存在的 IPv6 网络报告为可用。不要将此理解为 fake-IP DNS 会生成 IPv6 地址。
-- 默认接管进入 TUN 的 UDP 53 端口 DNS 查询。应用自带的 DoH/DoT 等加密 DNS 不会因此被解密；若目标以真实 IP 进入 TUN，域名规则可能无法匹配。
+- 默认接管进入 TUN 的 UDP 53 端口 DNS 查询；`hijack-dns = 8.8.8.8:53, *:5353` 改为只接管列出的地址与端口（`*` 为任意地址，端口缺省 53；发往隧道 DNS 地址的总是接管）。应用自带的 DoH/DoT 等加密 DNS 不会因此被解密；若目标以真实 IP 进入 TUN，域名规则可能无法匹配。
 - 内核自身连接（直连流量、连接代理服务器、上游 DNS 查询）绑定物理接口，避免流量回到 TUN。即使另一个 VPN 或代理的 Network Extension 占着系统默认路由，也按服务顺序选用第一个物理网络（Wi-Fi 或有线），使用它的网关和 DNS，不经过对方的隧道，与谁先启动无关。
 - 因此连着公司 VPN 时，Sluice 判为 `DIRECT` 的流量也不经过公司 VPN。需要经公司 VPN 访问的内网，用绑定网卡的直连策略，再用规则把内网分给它（见下）；也可以把内网网段写入 `tun-excluded-routes`，按 IP 访问时交给系统路由。
 - 其他代理软件的增强模式与 Sluice 同时运行仍会争抢路由和 DNS，应先停止其中一个。
@@ -1905,7 +1909,7 @@ DNS 分流写在 `[DNS Rule]`。每行是一个 JSON 对象，可用 `match` 指
 最近请求、DNS 缓存和事件流相当于浏览记录，本机其他程序和这台 Mac 的其他用户不能读取。
 只有 `GET /v1/status` 不需要令牌，这时只返回进程号和是否就绪（带令牌时另有内核版本 `version` 与启动时刻 `started_ms`，活动页“这台 Mac”的“内核”一行即此）；`HEAD /v1/status` 返回 200，可以当作本机的测速目标。
 带 `Origin` 头或 `Host` 不是本机地址的请求一律拒绝，网页读不到这些接口。
-脚本和命令行可以这样调用：
+全部接口与参数的清单在 `src/api.rs` 开头的注释（随代码维护，本手册只写各功能常用的几个）。脚本和命令行可以这样调用：
 
 ```sh
 curl -H "Authorization: Bearer $(cat "$HOME/Library/Application Support/Sluice/api-token-6170")" http://127.0.0.1:6170/v1/connections

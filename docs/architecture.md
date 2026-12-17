@@ -26,7 +26,7 @@
 | 部分 | 位置 | 运行身份 | 职责 |
 | --- | --- | --- | --- |
 | 内核 | `src/`（Rust） | 普通进程（系统代理）；增强模式下由辅助程序启动，降为配置所属用户（`privileged::prepare`） | 入站、出站协议、规则与路由、DNS、fake IP、MITM、脚本、订阅、守护、网络状态判定、控制 API |
-| netops | 同一个可执行文件的 `netops` 模式 | root | 只执行白名单里的系统命令（`privileged::check`），代建出站套接字，内核异常退出时还原 |
+| netops | 同一个可执行文件的 `netops` 模式 | root | 只执行白名单里的系统命令（`privileged::check`），代建出站套接字，按固定模板写断网保护的网页认证放行（`privileged::captive_rules`），内核异常退出时还原 |
 | 应用 | `apps/macos/Sources/SluiceApp`（SwiftUI） | 用户 | 界面、配置编辑、节点库、系统代理接管、通知、账号扩展 |
 | 辅助程序 | `apps/macos/Sources/SluiceHelper` | root，launchd | 启动内核（增强模式）、断网保护（pf）、系统代理写入 |
 | 系统扩展 | `apps/macos/Sources/SluiceTunnel` | 系统扩展沙盒 | 增强模式的另一种后端：把包交给进程内的内核（`tunnel_ffi`） |
@@ -69,13 +69,14 @@
 | 模板服务的候选地区排除 | 模板声明、内核subscription展开 | GroupDef动态来源过滤，native/YAML同一模型 | 已确认地区优先，未知才按模板正则；空拒绝，固定自定义成员不受来源过滤 |
 | 要告诉用户的问题 | 内核 `problem` 代码，应用 `NoticeCatalog` 文案 | `/v1/problems`、事件 `problems` | 已统一 |
 | 断网保护开关及 NE 全网接管要求 | 应用 `KillSwitchPolicy`，执行在辅助程序或系统扩展 | XPC / NE 连接选项；升级退出保留，IPv6 防绕行也要求全网接管 | 已统一 |
+| 是否处在网页认证、断网保护为认证放行什么 | 内核 `netstate`（判定与认证页地址，`sync_pass`），netops 按固定模板写 pf 子锚点 `com.apple/250.SluiceGuard/captive` | Helper 的断网保护只挂载这个子锚点，内核消失与 Helper 启动时清空 | 已统一（12-17，`design-notes.md`“认证网络与断网保护”） |
 | 系统代理接管 | 应用 `Core.takeoverSystem`，执行在辅助程序 | XPC | 已统一 |
 | 内核意外退出后是否重启 | 应用网络恢复 `Core.networkEnvironmentChanged`，条件 `NetworkRecoveryGate.recovers`，退避 `NetworkRecoveryGate` | 应用内部；内核在失去 netops、通道丢帧或守卫被触发时自行退出，交由这里重启 | 已统一（2026-12-05 补上只开增强模式的情况）；应用未运行时没有人重启 |
 | 内核实际能力 | 内核 `capability` | `/v1/status`、`capabilities.json` | 已统一 |
 
 ## 4. 目标架构
 
-不推倒重写。11 万行代码一次重写会把已修好的问题重新引入，而且没有可靠的自动验证兜底。目标是在现有结构上，把“判断”和“执行”分开，把系统状态的维护统一成同一种做法。
+不推倒重写。约 17 万行 Rust 与 Swift（2026-12-17）一次重写会把已修好的问题重新引入，而且没有可靠的自动验证兜底。目标是在现有结构上，把“判断”和“执行”分开，把系统状态的维护统一成同一种做法。
 
 ### 4.1 判断在内核，外壳只执行和显示
 
@@ -140,9 +141,10 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | --- | --- | --- | --- |
 | Mac 对外表现的 IPv6 能力不超过真实网络：没有可用 IPv6（含只有路由没有地址）或配置关闭 IPv6 时，应用连 IPv6 立即得到“无路由” | `ipv6net`、`sysnet::Ipv6Routes`、系统扩展 `followIPv6` | `ipv6net::tests`、`sysnet::tests::ipv6_follows_the_network`、T-87 | 规划 |
 | 停止增强模式后，系统的路由、DNS、转发与开启前一致；内核或 netops 被强制结束时由另一方或下次启动还原 | `SystemGuard` 的 `Drop`、`privileged::Ledger::undo`、DNS 恢复记录 | T-13、T-16、T-86，`scripts/tun-check.sh after` | — |
-| 任何连接都不发往 fake IP | `Router::refuse_fake_dial` | `router::destination::tests` | `fake_ip.dial_refused` 为 0（规划上报） |
+| 任何连接都不发往 fake IP | `Router::refuse_fake_dial` | `router::destination::tests` | 计数已上报（鉴权 `/v1/status` 的 `fake_ip.dial_refused`，应为 0）；不作 `self_checks` 项 |
 | 受守护的流量不直连，经过的节点出口在允许范围内 | `Router::guard_route` / `guard_watch`、`Guard::audit`、`Guard::sweep` | `the_audit_and_the_routing_decision_agree`、T-56、T-73–T-75 | 已有（`audit`、`sweep` 每 4 秒） |
 | 维护中的 Held 路由与替换屏障始终保持 BLACKHOLE，接管路由没有 REJECT；查不到不能报告健康 | sysnet 的路由预期与 `audit_routes`；停止先撤销审计代次 | 故障/取消并发夹具、T-87 删除阻断路由恢复 | `self_checks.tunnel-routes`，失败为结构化问题 |
+| 断网保护开着、处在网页认证时只多放行认证：`_captiveagent` 的 80/443、认证页地址的 80/443、`_mdnsresponder` 到该网络 DNS 的 53，都限物理网卡；判定变为已登录、换网络、内核退出时撤下 | `netstate::sync_pass`、`privileged::captive_rules` 与 `Ledger`、`KillSwitch.clearCaptive` | `the_web_login_pass_is_only_its_template`、`netops_clears_a_pass_its_core_left`、`the_web_login_pass_follows_the_verdict`、T-90 | — |
 | 断网保护“已开启”须确认 pf Enabled、锚点规则、local 表、主规则调用及非 lo0 接口未 skip；状态文件只表示意图 | Helper KillSwitch 的串行维护器、限时工具运行器 | 纯验证表、超时/满管道、VM 清空锚点/关闭 pf/移除父调用/非 lo0 skip | Helper 每 2 秒对照，失败保留意图并重试；他方 skip 仅报告，不擅自撤销 |
 | 守护 UDP 发送前独立检测出口并固定地址族，ECH 查询只经已验证代理且不下发真实地址 hints | Router 的 UDP 发送路径、Guard 检测、FakeDns | UDP/STUN 与 HTTPS/SVCB 夹具、T-86 隐私回归 | 过期与网络变化重新检测 |
 | IPv6 受保护状态替换期间不撤空保护；失败保留阻断并重试 | `Ipv6Routes` 的临时 `/2` 阻断、NE 串行设置与 `includeAllNetworks` | `ipv6_stays_covered_at_every_step_and_after_every_failure`、`NetworkSettingsUpdateTests`、T-87 路由连续采样 | 维护循环 |
@@ -163,7 +165,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 | 行为 | 辅助程序（utun） | 系统扩展 |
 | --- | --- | --- |
 | IPv6 跟随网络 | 接管 / 阻断 / 不动，原地切换 | 有 IPv6 时带 IPv6 设置，没有时不带；只确认成功应用，失败定期重试；防绕行开启时同时启用 `includeAllNetworks` |
-| 断网保护 | pf 锚点，只放行内核自己的 utun（`KillSwitch.swift`） | 系统的 `includeAllNetworks`（`NetworkExtensionController`，改动时重启隧道）；与“没有 IPv6 时不带 IPv6 设置”合用时应用连 IPv6 得到什么回应，待核对 |
+| 断网保护 | pf 锚点，只放行内核自己的 utun 与专用组（`KillSwitch.swift`）；网页认证时多一个由内核判定、netops 写入的子锚点 | 系统的 `includeAllNetworks`（`NetworkExtensionController`，改动时重启隧道）；与“没有 IPv6 时不带 IPv6 设置”合用时应用连 IPv6 得到什么回应，待核对 |
 | 网关模式（IP 转发） | 支持 | 不支持，内核上报 `GatewayNeedsHelper` |
 | 虚拟地址表跨重启保留 | 支持 | 支持 |
 | 隧道路由被占时夺回 | 支持 | 由系统管理，不适用 |
@@ -247,6 +249,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 
 - 配置属于普通用户时，内核在启动任何线程前拆成两个进程（`privileged::prepare`）：root 的 netops，和降为配置所属用户的内核本体。内核本体的有效组是专用组号 `privileged::CORE_GID`（系统里没有这个组，只有 root 能给），断网保护据此放行它自己的连接。
 - 路由、DNS、IP 转发、utun、53 端口和读取其他进程的套接字都经 netops，命令按白名单检查（`privileged::check`）。内核自己出站用的空套接字也由 netops 建好交给内核：开着隧道时，macOS 的“本地网络”隐私会拒绝普通用户进程自己建的套接字连接局域网，root 建的不受限。
+- 断网保护的网页认证放行也经 netops（`Op::CaptivePass`）：内核只给接口名和地址，netops 检查后套进固定模板（`privileged::captive_rules`），写不出模板以外的规则。
 - netops 记下内核做过的系统改动（`Ledger`）；内核没有自己还原就退出时，由 netops 还原后再退出。netops 不在了，内核本体立即退出。
 - 内核本体与 netops 之间的三个描述符（通道、生命管道、出站套接字通道）由系统守卫（`fdguard::guard`）：任何代码关闭或替换它们，内核先把那次关闭的调用栈写进日志，再被系统结束，由应用重启（第 3 节“内核意外退出后是否重启”）。通道一次读失败只坏这一次调用（`privileged.rs · exchange` 跳过无人读的回复）；读到半帧即视为通道失效，内核退出。
 - Helper 只看到一个进程：停止请求发给 netops，由它转给内核。
@@ -261,7 +264,7 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 ### 8.4 崩溃、退出与断网保护
 
 - App 崩溃或被强杀时，增强模式的内核继续运行，路由、DNS、断网保护和系统代理保持原样，等重新打开的 App 用 `adopt` 接管（同一配置、同一 PID 才接管）。没有 Helper 内核时（普通系统代理），App 结束立即恢复系统代理。
-- 断网保护是 pf 锚点 `com.apple/250.SluiceGuard`（规则见 `KillSwitch.rules`）：用户进程（uid ≥ 501）的 TCP、UDP 只能经内核自己的 utun（`TunnelOwner.core` 从进程持有的控制套接字读出）或发往本机、私有网段、组播与广播。pf 的 `user` 条件只对 TCP 和 UDP 生效，ICMP 不在保护范围内。保护只由用户的操作解除；Helper 每两秒对照 pf 的实际状态，偏差重新加载并确认（不变量见第 6.1 节）。
+- 断网保护是 pf 锚点 `com.apple/250.SluiceGuard`（规则见 `KillSwitch.rules`）：所有进程（含 root 与系统账户）的 TCP、UDP 只能经内核自己的 utun（`TunnelOwner.core` 从进程持有的控制套接字读出）、以内核专用组发出，或发往本机、私有网段、组播与广播；网页认证期间另有子锚点放行系统检测与认证页（见第 6.1 节）。pf 的 `user` 条件只对 TCP 和 UDP 生效，ICMP 不在保护范围内。保护只由用户的操作解除；Helper 每两秒对照 pf 的实际状态，偏差重新加载并确认（不变量见第 6.1 节）。
 - 休眠不停代理：系统代理、隧道和路由保留，内核按休眠时钟识别唤醒后重建会话。
 
 ### 8.5 受保护日志

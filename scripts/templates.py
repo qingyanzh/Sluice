@@ -5,7 +5,7 @@ definition, so the two variants cannot drift apart.
     python3 -I scripts/templates.py           write both templates
     python3 -I scripts/templates.py --check   fail if a written template is out of date
 
-Design (see docs/development.md "智能配置模板"): a group exists only when users switch it
+Design (see docs/design-notes.md "导入、模板与兼容", 分组原则): a group exists only when users switch it
 for a real reason and switching it really moves that traffic. Groups follow what the
 traffic needs from its exit, not what kind of site it is:
 
