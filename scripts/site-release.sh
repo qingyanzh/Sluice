@@ -57,7 +57,32 @@ for arch in apple-silicon intel; do
   chmod 644 "$target/$(basename "$dmg")"
   files+=("Sluice-$version-$arch.dmg")
 done
-(cd "$target" && shasum -a 256 "${files[@]}" > SHA256SUMS)
+# Installers the download page still offers for older macOS (its previous-release block) keep
+# their checksums: computed when the file is here, else carried from the published list.
+python3 -I - "$target" "${files[@]}" > "$target/SHA256SUMS.new" <<'PY'
+import hashlib, pathlib, re, sys
+target, current = pathlib.Path(sys.argv[1]), sys.argv[2:]
+page = pathlib.Path("website/download.html").read_text(encoding="utf-8")
+blocks = re.findall(r"<!-- previous-release.*?<!-- /previous-release -->", page, flags=re.S)
+previous = sorted({name for block in blocks for name in re.findall(r"Sluice-[0-9][0-9.]*-[a-z-]+\.dmg", block)} - set(current))
+published = {}
+sums = target / "SHA256SUMS"
+if sums.is_file():
+    for line in sums.read_text().splitlines():
+        digest, _, name = line.partition("  ")
+        if name:
+            published[name] = digest
+for name in [*current, *previous]:
+    path = target / name
+    if path.is_file():
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    elif name in published:
+        digest = published[name]
+    else:
+        sys.exit(f"{name} is offered on website/download.html but is neither in {target} nor in its SHA256SUMS")
+    print(f"{digest}  {name}")
+PY
+mv "$target/SHA256SUMS.new" "$target/SHA256SUMS"
 chmod 644 "$target/SHA256SUMS"
 
 # Publish two native feeds and retire the old package feed without sending a wrong-architecture DMG.

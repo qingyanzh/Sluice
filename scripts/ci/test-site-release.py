@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a release using tiny fixture DMGs and a fake signer, never a real build."""
 import base64
+import hashlib
 import os
 import plistlib
 from pathlib import Path
@@ -74,6 +75,10 @@ print('sparkle:edSignature="' + base64.b64encode(bytes(64)).decode() + '" length
         # The expected key is given, so the test never asks the live site for it.
         self.env.update(VERSION="1.2.3", BUILD_NUMBER="123", PUBLISH_TEMPLATES="0", LICENSE_PUBLIC_KEY=KEY)
         self.target = self.root / "downloads"
+        # The published list a release starts from, holding the installers the page still offers.
+        self.target.mkdir()
+        self.previous = {"Sluice-2.1.8-apple-silicon.dmg": "a" * 64, "Sluice-2.1.8-intel.dmg": "b" * 64}
+        (self.target / "SHA256SUMS").write_text("".join(f"{d}  {n}\n" for n, d in self.previous.items()))
 
     def run_release(self):
         return subprocess.run(["bash", str(self.root / "scripts/site-release.sh"), str(self.target)],
@@ -98,6 +103,30 @@ print('sparkle:edSignature="' + base64.b64encode(bytes(64)).decode() + '" length
         after = page.read_text()
         self.assertEqual(block(after), before)
         self.assertIn('href="downloads/Sluice-1.2.3-apple-silicon.dmg"', after)
+
+    def sums(self):
+        return dict(reversed(line.split("  ")) for line in (self.target / "SHA256SUMS").read_text().splitlines())
+
+    def test_previous_release_checksums_are_carried_forward(self):
+        result = self.run_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sums = self.sums()
+        for name, digest in self.previous.items():
+            self.assertEqual(sums[name], digest)
+        self.assertEqual(sorted(sums), sorted([*self.previous, "Sluice-1.2.3-apple-silicon.dmg", "Sluice-1.2.3-intel.dmg"]))
+
+    def test_previous_release_checksum_is_computed_when_the_installer_is_present(self):
+        (self.target / "Sluice-2.1.8-intel.dmg").write_bytes(b"older installer")
+        result = self.run_release()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sums()["Sluice-2.1.8-intel.dmg"], hashlib.sha256(b"older installer").hexdigest())
+
+    def test_previous_release_without_a_checksum_stops_the_release(self):
+        (self.target / "SHA256SUMS").write_text(f"{'a' * 64}  Sluice-2.1.8-apple-silicon.dmg\n")
+        result = self.run_release()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Sluice-2.1.8-intel.dmg", result.stderr)
+        self.assertFalse((self.target / "appcast-arm64.xml").exists(), "no feed may be published without every checksum")
 
     def test_template_publication_requires_explicit_opt_in(self):
         self.env["PUBLISH_TEMPLATES"] = "1"
