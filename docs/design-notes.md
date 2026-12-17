@@ -693,6 +693,7 @@
 2. ✅ `sluice netops --fd <n>`（`privileged::serve`，长度前缀 JSON）逐条按 `privileged::check` 白名单校验后执行：路由只能指向它自己建的 utun 或带 `-ifscope` 的接口，不改未限定网卡的默认路由，必须 `-n`；`ifconfig` 只能给自己的 utun 加 IPv6 地址；DNS 只能设为地址或 `Empty`；`sysctl` 只能改两个转发键。
   `sluice run --privileged-fd <n> <配置>` 连接后全部特权操作走 netops。
   用真实二进制验证过拒绝路径（`/bin/sh`、未限定默认路由被拒，非 root 建 utun 失败），未在 root 下端到端跑过。
+（2026-12-17 起 netops 另有一项：按固定模板写断网保护的网页认证放行，见“认证网络与断网保护”。）
 3. ✅ 文件描述符传递（`SCM_RIGHTS`）：`OpenUtun` 由 netops 建好并配置 utun 后把描述符交给内核（`tun::create` 用 `raw_fd`），netops 自己也保留一份；`BindUdp` 只给 53 端口（网关模式 DNS）。
 4. ✅（2026-11-28，单元测试通过，未上真机）接入 Helper：
    - **启动**：Helper（协议 9）运行 `run --as-owner <配置>`。

@@ -46,6 +46,7 @@ codesign --force -s - --entitlements apps/macos/Entitlements/Widget.entitlements
 codesign --force -s - "$app" 2>/dev/null
 cp target/release/sluice scripts/vm/verdict/*.sh scripts/vm/verdict/*.conf scripts/vm/verdict/*.py "$out/"
 swiftc -O -o "$out/fakeportal" scripts/vm/captive/fakeportal.swift
+swiftc -O -o "$out/mouse" scripts/vm/verdict/mouse.swift
 vm_start; vm_wait_ssh
 vm_ssh 'rm -rf ~/verdict.new && mkdir -p ~/verdict.new'
 tar -C "$out" -cf - . | vm_ssh 'tar -C ~/verdict.new -xf - && mkdir -p ~/verdict/shots && rsync -a ~/verdict.new/ ~/verdict/ && rm -rf ~/verdict.new'

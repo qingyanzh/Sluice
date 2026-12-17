@@ -44,7 +44,7 @@ GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单�
 在测试虚拟机里造出五层裁决的每种状态，看侧栏、出口守护页、桌面守护小组件、通知列表“当前”项与节点页的真实窗口（2026-12-07 起）。只在虚拟机里改网络，宿主机不动。
 
 - 准备：`SLUICE_VM=sluice-test scripts/vm/verdict.sh`（`NO_BUILD=1` 跳过构建）。它构建内核与应用，拼一个只为看界面的测试包 `SluiceCheck.app`（带 `en.lproj`，所以能看英文；带桌面小组件，标识符 `dev.sluice.Sluice.vmcheck.Widget`；不是发布包：没有 Helper、菜单栏程序和签名身份），连同 `scripts/vm/verdict/` 与假门户复制到虚拟机 `~/verdict`。
-- 启动：虚拟机里 `~/verdict/app.sh start verdict.conf zh|en light|dark`。内核由脚本启动，应用用 CI 附着模式连上（`-SluiceE2ECards 1` 让附着模式也给桌面小组件写快照；普通启动不能在未安装的 Sluice.app 里启动内核，它要找 Helper）。不接管系统代理、不开增强模式。
+- 启动：虚拟机里 `~/verdict/app.sh start verdict.conf zh|en light|dark [页面]`（页面如 `rules`、`scripts`、`activity`）。内核由脚本启动，应用用 CI 附着模式连上（`-SluiceE2ECards 1` 让附着模式也给桌面小组件写快照；普通启动不能在未安装的 Sluice.app 里启动内核，它要找 Helper）。不接管系统代理、不开增强模式。
 - 造状态：`~/verdict/state.sh normal|exit|internet|captive|login|offline|confirm|restore`，`state.sh verdict` 打印内核裁决。虚拟机没有真外网（宿主机 NAT 被挡，见 1.1），所以：
   - 正常：把内核的探测地址 1.1.1.1 挂在 en0 上，内核对它的第一跳被拒绝即证实外网（拒绝也算到达）；pf 锚点 `com.apple/verdict` 挡掉 en0 上发往虚拟机网段以外的一切，使外网不通与宿主机无关。
   - 出口异常：策略组选 `HK 01`（指向 TEST-NET 地址 203.0.113.9，没人回应），经它发三次请求，节点阶段两次失败即出口失败。
@@ -56,6 +56,8 @@ GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单�
 - 整轮：`nohup ~/verdict/tour.sh <名字> zh|en light|dark &`，依次正常 → 出口异常 → 外网不通 → 恢复 → 网页认证 → 登录 → 断网 → 确认中 → 恢复，每个状态截整屏（守护页加桌面小组件）和打开通知列表的一张，裁决记在 `shots/<名字>/verdicts.txt`，跑完生成 `shots/<名字>.done`，约 8 分钟。
 - 节点页“无法读取订阅节点”：`app.sh start nodes.conf zh light nodes`（订阅地址 `127.0.0.1:8099` 此时没人监听），截图后 `python3 ~/verdict/serve.py &` 再点“重试”。
 - 延迟读数（2026-12-11）：`~/verdict/latency.sh start zh|en light|dark nodes|policy` 起本地节点（`latency.py`：三档往返延迟约 30/140/260 ms、一个通过但关闭连接的“没有往返延迟”、一个拒绝连接），并经 API 先做几轮测试（含 `日本 01` 一段失败），再用 `app.sh shot` 截图。虚拟机无外网，读数是本地夹具，不代表真实节点的分布。
+- 点按与拖动：`~/verdict/mouse click x y [cmd]`、`mouse drag x1 y1 x2 y2`（`scripts/vm/verdict/mouse.swift`，`verdict.sh` 编译）；System Events 的 `click at` 点不中 SwiftUI 表格的行，也拖不动。坐标是屏幕点（截图像素的一半，屏幕宽 1792 点）；经 ssh 运行时用 `sudo launchctl asuser 501 sudo -u admin` 进入登录会话。
+- 用完关掉虚拟机（`tart stop sluice-test`）：本机虚拟机 CI 等测试机停下才跑。
 - `-SluiceE2ECards 1` 让测试包写 `~/Library/Application Support/Sluice/Widgets/snapshot.json`，与已安装的 Sluice 共用这份快照，只在测试虚拟机里用；只看快照内容用截图命令 `widget-snapshot`（写成 JSON）。
 - 做不到：真外网（“正常”是本地拒绝模拟的）；Wi-Fi 换网与休眠唤醒；系统代理与增强模式下的同一组状态（附着模式不接管）。
 
@@ -132,7 +134,7 @@ FINAL,REJECT
 | --- | --- | --- | --- | --- | --- |
 | T-11 | 全新机器首次开启系统代理或增强模式 | 直接进入安装修复；需要权限时只有系统的一次管理员授权，后续切换不再要密码；取消后可从事件重试 | 否 | `apps/macos/Sources/SluiceApp/Helper.swift` `HelperPrompt.ask` |  |
 | T-12 | 在系统设置的登录项中拒绝、再批准辅助程序 | 设置页依次显示待批准、就绪；“打开系统设置”“刷新状态”“重试”可用 | 否 | `apps/macos/Sources/SluiceApp/Helper.swift` `HelperStatus.action` |  |
-| T-13 | 开启、关闭增强模式 | 创建 utun 和 `0.0.0.0/1`、`128.0.0.0/1` 路由，DNS 指向 `198.18.0.2`；关闭后用 `scripts/tun-check.sh after` 确认路由和 DNS 恢复 | 否 | `apps/macos/Sources/SluiceApp/Components.swift` `SidebarTakeover`、`EnhancedModeToolbarSwitch` |  |
+| T-13 | 开启、关闭增强模式 | 创建 utun 和 `0.0.0.0/1`、`128.0.0.0/1` 路由，系统默认解析器（`scutil --dns`）指向 `198.18.0.2`，物理网络服务的 DNS 不变；关闭后用 `scripts/tun-check.sh after` 确认路由和 DNS 恢复 | 否 | `apps/macos/Sources/SluiceApp/Components.swift` `SidebarTakeover`、`EnhancedModeToolbarSwitch` |  |
 | T-14 | 增强模式下验证不走系统代理的程序 | TCP、UDP、fake-IP DNS 和域名规则生效；Sluice 自身连接不回环 | 否 | `src/tun.rs` |  |
 | T-15 | 有可用 IPv6（有路由器，且有链路本地以外的地址）的网络开启增强模式 | 额外捕获 `::/1`、`8000::/1`，隧道带 `fdfe:dcba:9876::1`；AAAA 为空；直连 IPv6 地址经过 Sluice；“内核实际状态”的 IPv6 为“经隧道” | 是 | `src/ipv6net.rs` · `usable`<br>`src/sysnet.rs` · `Ipv6Routes::follow` |  |
 | T-16 | 增强模式运行中强制结束内核，再次启动 | 系统 DNS 的临时键随进程消失，DNS 立即回到网络自己的设置；旧版本留下的 `/var/tmp/sluice-dns-backup` 仍在下次启动时恢复 | 否 | `src/sysnet.rs` |  |
@@ -159,7 +161,7 @@ FINAL,REJECT
 | T-25 | 分别隐藏菜单栏图标和 Dock 图标 | 立即生效；隐藏最后一个入口时另一个自动显示；重启应用后保持 | 否 | `apps/macos/Sources/SluiceApp/ApplicationVisibility.swift` `ApplicationVisibilitySettingsCard` |  |
 | T-26 | 设置和菜单栏中“检查更新…” | Sparkle 读取 appcast，签名校验通过，能下载并安装新版本 | 是 | `apps/macos/Sources/SluiceApp/Updater.swift` `CheckForUpdatesButton.body` |  |
 | T-27 | 打包安装旧版本并开着，发布更高构建号的更新源；分别在关、开自动更新时观察，点按系统通知 | 约 10 分钟内收到一次系统通知，点按打开更新内容（自动更新时先询问再安装重启）；同一版本不再重复通知 | 否 | `apps/macos/Sources/SluiceApp/ReleaseHint.swift` · `ReleaseHintObserver`<br>`server/src/gateway.rs` · `announce_release` |  |
-| T-27 | 导出诊断信息（设置和菜单栏） | 生成的文件包含日志和配置摘要，不含节点凭据 | 否 | `apps/macos/Sources/SluiceApp/DiagnosticsExport.swift` `DiagnosticsExporter` |  |
+| T-30 | 导出诊断信息（设置和菜单栏） | 生成的文件包含日志和配置摘要，不含节点凭据 | 否 | `apps/macos/Sources/SluiceApp/DiagnosticsExport.swift` `DiagnosticsExporter` |  |
 | T-28 | 账户登录、席位占满、离线超过令牌有效期 | 登录占用席位；席位满时提示；许可证失效后关闭接管 | 是 | `apps/macos/Sources/SluiceApp/License.swift` `LicenseManager` |  |
 | T-29 | 在 macOS 26 保持 Sluice 的 Dock 图标可见，让另一个应用全屏，点 Sluice 菜单栏图标并切换菜单栏显示模式；退出 Sluice；重新打开后用 `kill -9` 结束 SluiceMenuBar | 全屏应用上方正常显示菜单，所选显示模式生效；退出 Sluice 后图标消失；辅助程序被结束后主应用自己的图标恢复，辅助程序重启成功后由它继续显示 | 否 | `apps/macos/Sources/SluiceMenuBar/main.swift` · `MenuBarHelper.menuNeedsUpdate`、`MenuBarHelper.perform`、`MenuBarHelper.applicationDidFinishLaunching`<br>`apps/macos/Sources/SluiceApp/MenuBarBridge.swift` · `MenuBarBridge.checkHelper`<br>`apps/macos/Sources/SluiceApp/MenuBar.swift` · `MenuBarStatusItem.helperConnectionChanged` |  |
 
@@ -240,7 +242,7 @@ FINAL,REJECT
 
 ### JavaScript 脚本
 
-自动测试不依赖回环套接字：`src/script/mod.rs` · `tests`、`phase_two_tests`、`boundary_tests`、`capability_limit_tests` 验证严格参数/引用、首次 `$done`、异常（含未处理 Promise）、超时和内存炸弹后恢复、Realm 隔离、存储的作用域/持久化/1 MiB 单键与 16 MiB 总上限、64 个定时器/20 个 HTTP 回调、200 并发/满队列、取消执行、cron 固定时钟及通知防递归。
+自动测试不依赖回环套接字：`src/script/mod.rs` · `tests`、`phase_two_tests`、`boundary_tests`、`capability_limit_tests`、`history_tests`（每个脚本最近 20 次运行、重载后保留）验证严格参数/引用、首次 `$done`、异常（含未处理 Promise）、超时和内存炸弹后恢复、Realm 隔离、存储的作用域/持久化/1 MiB 单键与 16 MiB 总上限、64 个定时器/20 个 HTTP 回调、200 并发/满队列、取消执行、cron 固定时钟及通知防递归。
 `tests/fixtures/scripts/` 是本仓库原创的客户端检测、嵌套回调/Promise、JSON 改写、存储、DNS 与通知样例。
 
 `src/mitm_script.rs` · `tests`、`integration_tests` 使用内存正文和 `tokio::io::duplex` 验证 URL/头/正文顺序、模拟响应、gzip、超限原样继续、二进制/多值头、非法返回不产生部分修改、内部请求跳过及 abort 关闭连接并保留记录。
@@ -253,7 +255,7 @@ FINAL,REJECT
 
 应用的 `ScriptTests` 验证保留引用参数的配置编辑、状态与 HTTP 执行记录解码、旧内核兼容、通知 SSE/缓冲去重、只允许用户点击打开 Web 链接，以及命令面板的 cron 状态筛选；相关 `ModuleConfigTests`、`CommandPaletteTests`、`HTTPExchangeTests` 一起运行。不申请系统通知权限、不运行应用、不写用户 Library。
 
-复现：`cargo test --lib -- script --skip reload:: --skip api::tests::subscriptions_endpoint`（本机已知回环测试见 development）；另跑 `cargo test --lib config::tests`、`rule::tests`、`module::tests` 和 clippy。
+复现：`cargo test --lib -- script`；另跑 `cargo test --lib config::tests`、`rule::tests`、`module::tests` 和 clippy。
 Swift：`swift build`、`swift test --filter 'ScriptTests|CommandPaletteTests|ModuleConfigTests|HTTPExchangeTests'`。
 NE 只编译/链接：先按 macOS 26.1 的 C/Rust deployment target 构建 staticlib，再用 `SLUICE_BUILD_EXTENSION=1 SLUICE_CORE_LIB_DIR=<target/release 的绝对路径> swift build --product SluiceTunnel`；外部静态库变化时须让 Tunnel 源码重新编译以触发链接。
 
@@ -274,7 +276,7 @@ NE 只编译/链接：先按 macOS 26.1 的 C/Rust deployment target 构建 stat
 - Codex 账号扩展的正式下载源部署、真实 OAuth、钥匙串授权、真实账号用量，以及跨账号重启桌面后的实际登录与原会话续接。保留文件的离线测试不能证明原对话在另一个账号下可继续，也不能证明云端历史可用。
 
 - Network Extension 的签名激活、真实 VPN 路由、与其他 VPN 共存，以及睡眠和唤醒后的行为。
-- 出口守护的断网保护（pf 规则与 `user` 匹配）尚未在真实机器上验证，Network Extension 的 `includeAllNetworks` 同样依赖签名激活；已有证据包括规则/判定测试及部分 Helper 虚拟机场景，不能替代专用机保护连续性和原生 NE 验收；具体结果按源码批次见开发记录。
+- 出口守护的断网保护（pf 规则与 `user` 匹配，含网页认证放行在真实 Wi-Fi 上让系统弹出登录窗口）尚未在真实机器上验证，Network Extension 的 `includeAllNetworks` 同样依赖签名激活；已有证据包括规则/判定测试及部分 Helper 虚拟机场景，不能替代专用机保护连续性和原生 NE 验收；具体结果按源码批次见开发记录。
 - 与 Cloudflare 真实设备账号的 MASQUE 互通；通用 CONNECT-IP / mTLS 测试不能证明某个厂商账户服务兼容。旧版 Snell v1/v2/v3 的官方历史安装包未取得，使用独立 Mihomo 服务端验证，不标为官方二进制验证。
 - QUIC v2 的原生终结和 ECH 隐藏的 SNI；MITM 不会绕过 ECH。
 - 与其他代理客户端的同机速度、稳定性和功耗对比。
