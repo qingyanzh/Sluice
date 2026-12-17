@@ -213,10 +213,15 @@ Swift 默认构建已包含菜单栏程序，不再重复调用一次构建。
 
 ```sh
 cd apps/macos
-swift build -c release --product SluiceCodexExtension --arch arm64
-# 在独立输出目录构建 x86_64，避免覆盖上一架构的产物。
-swift build -c release --product SluiceCodexExtension --arch x86_64 --scratch-path .build-codex-intel
+# 在线清单由所有应用版本共用：官网仍提供 2.1.8（macOS 14）时，扩展也以 macOS 14 为目标构建。
+swift build -c release --product SluiceCodexExtension --arch arm64 \
+  --scratch-path /tmp/codex-arm64 -Xswiftc -target -Xswiftc arm64-apple-macosx14.0
+swift build -c release --product SluiceCodexExtension --arch x86_64 \
+  --scratch-path /tmp/codex-x86_64 -Xswiftc -target -Xswiftc x86_64-apple-macosx14.0
+vtool -show-build <产物> | grep minos   # 14.0
 ```
+
+不要把 DMG“扩展”文件夹里的文件用于在线发布：它们随应用以 macOS 26.1 为目标构建，macOS 14 上无法运行。
 
 `scripts/release-codex-extension.py` 接收已经构建、签名的文件，校验架构与签名，准备静态下载文件及清单，不构建应用或 DMG。例如在仓库根目录运行（路径替换为 `swift build --show-bin-path` 对应的实际签名产物）：
 
