@@ -81,7 +81,7 @@ struct ClaudeAccountsView: View {
     var body: some View {
         // The system's grouped form, as the ChatGPT page (`ExtensionsView`).
         // The page's width is the window's (`WideForm`), not the grouped form's 630 pt.
-        WideForm(twoColumnsFrom: part == .tokens ? 900 : .infinity) { sections }
+        WideForm { sections }
         .disabled(opening)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,

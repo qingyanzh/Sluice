@@ -246,8 +246,12 @@ struct ModulesView: View {
                     Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
                 }
             } else {
-                // One list across the window (`WideForm`), the order is its meaning.
-                WideForm(twoColumnsFrom: .infinity) { moduleList }
+                // One list across the window (`WideForm`), the order is its meaning; what modules
+                // are and how their order counts is the page's one line.
+                WideForm {
+                    PageLead(text: L("模块按配置启用，叠加在本配置的规则之前，不修改配置文件；列表中靠前的模块优先。"))
+                    moduleList
+                }
             }
         }
         .disabled(busy)
@@ -289,8 +293,6 @@ struct ModulesView: View {
                                     },
                                     preview: { _ in ReorderPreview(title: entry.name, count: 1) })
                 }
-        } footer: {
-            Text(L("模块是可复用的规则、重写、本地映射、Host 和 HTTPS 解密主机名，按配置启用。启用后位于本配置的规则之前，不修改配置文件。列表中靠前的模块优先"))
         }
     }
 

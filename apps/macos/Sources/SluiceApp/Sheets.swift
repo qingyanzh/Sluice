@@ -65,12 +65,40 @@ struct SheetTextFieldStyle: TextFieldStyle {
 private struct SheetTextInput: ViewModifier {
     let code: Bool
     @Environment(\.sheetInputInvalid) private var invalid
+    @Environment(\.onFormCard) private var onFormCard
 
     func body(content: Content) -> some View {
-        content.textFieldStyle(.roundedBorder)
-            .font(code ? DS.code : DS.body)
-            .accessibilityHint(invalid ? L("输入无效") : "")
+        Group {
+            if onFormCard { content.modifier(FormCardField()) } else { content.textFieldStyle(.roundedBorder) }
+        }
+        .font(code ? DS.code : DS.body)
+        .accessibilityHint(invalid ? L("输入无效") : "")
     }
+}
+
+/// A field on a form's white card (visual direction 7, 12-17): the system's rounded field drew
+/// the text background, near black in dark mode, a hole in the lighter card. Drawn here instead:
+/// the card's tone one step up, the separator's edge, the system's focus colour as the ring.
+struct FormCardField: ViewModifier {
+    @FocusState private var focused: Bool
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
+        content.textFieldStyle(.plain)
+            .focused($focused)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(DS.formField, in: shape)
+            .overlay(shape.strokeBorder(focused ? SystemMark.focus : DS.fieldStroke, lineWidth: focused ? 2 : 1))
+    }
+}
+
+/// Any text field in a `WideForm` that names no style of its own.
+struct FormCardFieldStyle: TextFieldStyle {
+    func _body(configuration: TextField<Self._Label>) -> some View { configuration.modifier(FormCardField()) }
+}
+
+extension EnvironmentValues {
+    /// Inside a `WideForm` card: fields draw as `FormCardField`.
+    @Entry var onFormCard = false
 }
 
 extension TextFieldStyle where Self == SheetTextFieldStyle {

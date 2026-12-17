@@ -127,7 +127,7 @@ struct ExtensionsView: View {
             ClaudeAccountsView(part: part)
         } else {
             // The page's width is the window's (`WideForm`), not the grouped form's 630 pt.
-            WideForm(twoColumnsFrom: part == .tokens ? 900 : .infinity) { codexContent }
+            WideForm { codexContent }
         }
     }
 

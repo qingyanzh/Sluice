@@ -465,7 +465,7 @@ struct SettingsPaneContent: View {
     var body: some View {
         // One column at the window's width for every category (VM 12-12: the grouped form's cap
         // left some categories narrow and others full), the same container as the main window.
-        WideForm(twoColumnsFrom: .infinity) {
+        WideForm {
             if pane == .appearance {
                 Section { AppearancePicker().frame(maxWidth: .infinity) }
             }

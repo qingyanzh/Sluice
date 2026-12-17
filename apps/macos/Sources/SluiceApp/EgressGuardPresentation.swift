@@ -8,6 +8,9 @@ import SwiftUI
         var tone: Color { verdict.color }
         let icon: String
         let subline: String
+        /// The same line without the refusal count, for a place that shows the count as its
+        /// own figure (the desktop widget: it said the count three times, user 12-17).
+        let sublineWithoutCount: String
         /// Working: the state mark pulses.
         var protecting: Bool { verdict == .ok }
     }
@@ -52,7 +55,9 @@ import SwiftUI
             : core.state == .running && core.guardCoverageGap != nil && !core.summary.enhancedMode
                 ? [L("\(settings.entries.count) 个服务"), L("仅经系统代理"), L(killSwitch)].joined(separator: " · ")
             : [L("\(settings.entries.count) 个服务"), L("已拦截 \(blocked) 次"), L(killSwitch)].joined(separator: " · ")
-        return Overall(title: title, verdict: verdict, icon: icon, subline: subline)
+        let counted = subline.contains(L("已拦截 \(blocked) 次"))
+        let withoutCount = counted ? [L("\(settings.entries.count) 个服务"), L(killSwitch)].joined(separator: " · ") : subline
+        return Overall(title: title, verdict: verdict, icon: icon, subline: subline, sublineWithoutCount: withoutCount)
     }
 
     /// One guard's state in two words, and its colour.

@@ -15,86 +15,94 @@ struct ProxyServicePage: View {
     @State private var busy = false
 
     private var running: Bool { core.state == .running }
-    private var addresses: [String] { LanSettings.localAddresses() }
-    private var profileName: String {
-        core.activeProfileName ?? URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent
+    /// This Mac's IPv4 addresses other devices can reach, from the one source the app reads
+    /// interfaces through (`Core.localAddresses`, injectable; a second reader here showed this
+    /// Mac's real address in the review renders).
+    private var addresses: [String] {
+        var out: [String] = []
+        for entry in core.localAddresses() where entry.family == .ipv4 && !entry.address.hasPrefix("169.254.") && !out.contains(entry.address) {
+            out.append(entry.address)
+        }
+        return out
     }
 
     var body: some View {
-        // The window's width (`WideForm`): who can connect across the top, the two kinds of
-        // access side by side, the devices and the save row across the bottom.
+        // Duet's row rules in one column (user 12-17): the page says what is in effect in one
+        // line under the title, each group is rows of title + description at the left and one
+        // value or control at the right, and each fact is said once (the old summary card
+        // repeated the ports and the address shown below it).
         WideForm {
-                Section {
-                    hero
-                    if let error { ErrorText(raw: error) }
-                }
-                .wideSection()
+                PageLead(text: lead)
                 SettingsGroup(title: L("本机代理")) {
                     listenRow(title: "HTTP 代理", scheme: "http", listen: core.summary.httpListen,
-                              detail: "浏览器、命令行和系统代理使用，支持 HTTPS 隧道", port: $httpPort)
+                              detail: "浏览器、命令行和系统代理使用", port: $httpPort)
                     listenRow(title: "SOCKS5 代理", scheme: "socks5", listen: core.summary.socksListen,
-                              detail: "TCP 与 UDP，适合游戏、终端和不支持 HTTP 代理的程序", port: $socksPort)
-                    SettingsRow(title: L("控制 API"), detail: L("Sluice 应用通过此接口切换策略、读取流量，仅监听本机")) {
+                              detail: "支持 TCP 与 UDP，适合游戏和终端", port: $socksPort)
+                    SettingsRow(title: L("控制 API"), detail: L("供 Sluice 应用控制内核，仅限本机")) {
                         // One unbroken address (it wrapped into fragments at 1180, VM 12-15).
-                        Text(core.summary.apiPort.map { "127.0.0.1:\($0)" } ?? L("未配置")).font(DS.codeStrong).foregroundStyle(DS.ink2)
-                            .lineLimit(1).fixedSize().textSelection(.enabled)
+                        if let port = core.summary.apiPort {
+                            HStack(spacing: 8) {
+                                AddressText(text: "127.0.0.1:\(port)")
+                                CopyValueButton(help: "拷贝地址", value: "127.0.0.1:\(port)")
+                            }
+                        } else {
+                            Text(L("未配置")).foregroundStyle(DS.ink2)
+                        }
                     }
                 }
                 SettingsGroup(title: L("局域网共享")) {
                     SettingsRow(title: L("允许局域网设备连接"),
-                                detail: L("同一网络中的手机、电脑、电视可将本机设为代理")) {
+                                detail: L("同一网络的手机、电脑在代理设置中填写下面的地址")) {
                         Toggle(L("允许局域网设备连接"), isOn: Binding(get: { lan.allowLan }, set: { on in
                             lan.allowLan = on
                             if !on { lan.gatewayMode = false }
                         })).labelsHidden().toggleStyle(.switch)
                     }
                     if lan.allowLan {
-                        SettingsRow(title: L("连接地址"), detail: L("在其他设备的代理设置中填写")) {
-                            VStack(alignment: .trailing, spacing: 8) {
-                                if addresses.isEmpty {
-                                    Text("无局域网地址").font(DS.body).foregroundStyle(DS.ink3)
-                                }
-                                ForEach(addresses, id: \.self) { address in
-                                    HStack(spacing: 8) {
-                                        ForEach(ports, id: \.0) { scheme, port in
-                                            Text(verbatim: "\(scheme) \(address):\(port)").font(DS.code).monospacedDigit().textSelection(.enabled)
-                                            Button { copyText("\(address):\(port)") } label: {
-                                                Label(L("拷贝地址"), systemImage: "doc.on.doc").labelStyle(.iconOnly)
-                                            }
-                                            .buttonStyle(.borderless).actionHelp("拷贝地址", detail: "\(address):\(port)")
-                                        }
-                                    }
-                                }
+                        // One kind of address per row, the address and its copy button as the
+                        // row's one value (the two used to share a row and squeeze its words).
+                        ForEach(ports, id: \.0) { entry in
+                            SettingsRow(title: String(format: L("%@ 地址"), entry.0), detail: "") {
+                                lanAddresses(port: entry.1)
                             }
                         }
-                        SettingsRow(title: L("认证"), detail: L("留空则无需认证，本机连接始终无需认证")) {
+                    }
+                }
+                if lan.allowLan {
+                    SettingsGroup(title: L("访问控制")) {
+                        SettingsRow(title: L("认证"), detail: L("留空则不认证；本机连接从不需要认证")) {
                             HStack(spacing: 8) {
-                                TextField(L("用户名"), text: $lan.user, prompt: Text(L("用户名"))).labelsHidden().textFieldStyle(.sheet).frame(width: 130)
-                                SecureField(L("密码"), text: $lan.password, prompt: Text(L("密码"))).labelsHidden().textFieldStyle(.sheet).frame(width: 130)
+                                TextField(L("用户名"), text: $lan.user, prompt: Text(L("用户名"))).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
+                                SecureField(L("密码"), text: $lan.password, prompt: Text(L("密码"))).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
                             }
                         }
                         SettingsRow(title: L("允许的地址"),
-                                    detail: L("留空时仅接受私有地址（10/8、172.16/12、192.168/16、100.64/10），拒绝公网地址")) {
-                            TextField(L("允许的地址"), text: $lan.allowedIPs, prompt: Text(verbatim: "192.168.1.0/24, 10.0.0.0/8"))
-                                .labelsHidden().textFieldStyle(.sheet).frame(width: 268)
+                                    detail: L("留空时只接受局域网私有地址")) {
+                            TextField(L("允许的地址"), text: $lan.allowedIPs, prompt: Text(L("例如 192.168.1.0/24")))
+                                .labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 248)
                         }
+                        // Takes effect only with enhanced mode (`Core.enhancedModeOn` is the one
+                        // judgement): the row says so in its words when it is on but not in effect.
                         SettingsRow(title: L("网关模式"),
-                                    detail: L("其他设备将路由器和 DNS 设为本机地址，需开启增强模式")) {
+                                    detail: lan.gatewayMode && !core.enhancedModeOn
+                                        ? L("开启增强模式后生效")
+                                        : L("其他设备将路由器和 DNS 设为本机地址"),
+                                    status: lan.gatewayMode && !core.enhancedModeOn ? ("未生效", Verdict.attention.color) : nil) {
                             Toggle(L("网关模式"), isOn: $lan.gatewayMode)
                                 .labelsHidden().toggleStyle(.switch)
                         }
                     }
+                    LANDevicesSection()
                 }
-                if lan.allowLan { LANDevicesSection().wideSection() }
-                Section {
-                    if changes > 0 {
-                        FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running,
-                                    revert: load, save: save)
+                if changes > 0 || error != nil {
+                    Section {
+                        if let error { ErrorText(raw: error) }
+                        if changes > 0 {
+                            FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running,
+                                        revert: load, save: save)
+                        }
                     }
-                } footer: {
-                    Text(String(format: L("这些设置属于配置「%@」，切换配置时随之切换"), profileName))
                 }
-                .wideSection()
         }
         .paneHeader {
             PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
@@ -117,30 +125,29 @@ struct ProxyServicePage: View {
 
     // MARK: parts
 
-    /// Who can connect, in one row: the state, then the ports and the address to use.
-    private var hero: some View {
+    /// The page's one line under the title: who can connect now, and whose settings these are.
+    private var lead: String {
         let on = running && (core.summary.httpListen != nil || core.summary.socksListen != nil)
-        return HStack(alignment: .center, spacing: DS.inline) {
-            // What is in effect: the saved settings, not the unsaved edits below (VM 12-12).
-            Image(systemName: saved.allowLan ? "wifi" : "laptopcomputer").font(DS.heading)
-                .foregroundStyle(on ? Verdict.ok.color : DS.ink3).frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(on ? (saved.allowLan ? L("允许本机与局域网设备连接") : L("仅允许本机连接")) : L("代理服务未运行"))
-                    .font(DS.heading)
-                Text(on ? summaryLine : L("开启系统代理或增强模式后，本机代理开始监听"))
-                    .font(DS.footnote).foregroundStyle(DS.ink2)
-            }
-            Spacer(minLength: DS.inline)
-            if saved.allowLan, saved.gatewayMode { Text(L("网关模式")).foregroundStyle(DS.ink2) }
-            if saved.allowLan, !saved.user.isEmpty { Text(L("需要认证")).foregroundStyle(DS.ink2) }
-        }
-        .padding(.vertical, 4)
+        // What is in effect: the saved settings, not the unsaved edits below (VM 12-12).
+        let state = !on ? L("代理服务未运行，开启系统代理或增强模式后开始监听。")
+            : saved.allowLan ? L("本机和局域网设备可以连接。") : L("只有本机可以连接。")
+        return state + core.profileScope
     }
 
-    private var summaryLine: String {
-        var parts = ports.map { "\($0.0) :\($0.1)" }
-        if saved.allowLan, let first = addresses.first { parts.append(String(format: L("局域网地址 %@"), first)) }
-        return parts.joined(separator: " · ")
+    /// This Mac's LAN addresses with one port, each with its copy button.
+    @ViewBuilder private func lanAddresses(port: String) -> some View {
+        if addresses.isEmpty {
+            Text(L("无局域网地址")).foregroundStyle(DS.ink3)
+        } else {
+            VStack(alignment: .trailing, spacing: 4) {
+                ForEach(addresses, id: \.self) { address in
+                    HStack(spacing: 8) {
+                        AddressText(text: "\(address):\(port)")
+                        CopyValueButton(help: "拷贝地址", value: "\(address):\(port)")
+                    }
+                }
+            }
+        }
     }
 
     private var ports: [(String, String)] {
@@ -153,13 +160,14 @@ struct ProxyServicePage: View {
         SettingsRow(title: L(title), detail: L(detail)) {
             HStack(spacing: 8) {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
-                    // An address never wraps (VM round 26 stacked "127.0.0.1" a character per line).
-                    Text(host).font(DS.code).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
-                    TextField(L("端口"), text: port, prompt: Text(L("端口"))).labelsHidden().textFieldStyle(.sheet).frame(width: 76).monospacedDigit()
-                    Button { copyText("\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)") } label: {
-                        Label(L("拷贝代理地址"), systemImage: "doc.on.doc").labelStyle(.iconOnly)
+                    // The host and the port read as one address: the prefix right against the
+                    // field (it never wraps, VM round 26 stacked "127.0.0.1" a character per line).
+                    HStack(spacing: 2) {
+                        AddressText(text: host + ":", tone: DS.ink2)
+                        TextField(L("端口"), text: port, prompt: Text(L("端口"))).labelsHidden().textFieldStyle(.sheet)
+                            .multilineTextAlignment(.leading).frame(width: 64).monospacedDigit()
                     }
-                    .buttonStyle(.borderless).actionHelp("拷贝代理地址", detail: "\(scheme)://\(host):\(value)")
+                    CopyValueButton(help: "拷贝代理地址", value: "\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)")
                 } else {
                     Text(running ? L("未开启") : L("内核运行后可修改")).font(DS.body).foregroundStyle(DS.ink2)
                 }
@@ -222,5 +230,31 @@ extension Core {
         for (key, value) in listens { updated = ConfigText.setGeneral(key, value, in: updated) }
         guard updated != text else { return nil }
         return Core.explain(await saveConfig(updated, expected: text), as: "代理服务设置未保存，配置未修改")
+    }
+}
+
+/// An address as a value: the body face with even digits (not the code face, whose wide letter
+/// spacing broke "127.0.0.1" into loose characters), selectable, never wrapped.
+private struct AddressText: View {
+    let text: String
+    var tone: Color = DS.ink
+    var body: some View {
+        Text(verbatim: text).monospacedDigit().foregroundStyle(tone).lineLimit(1).fixedSize().textSelection(.enabled)
+    }
+}
+
+/// A small copy button after a value: quiet until the pointer is on it.
+private struct CopyValueButton: View {
+    let help: String
+    let value: String
+    @State private var hover = false
+    var body: some View {
+        Button { copyText(value) } label: {
+            Image(systemName: "doc.on.doc").font(DS.footnote)
+                .foregroundStyle(hover ? DS.ink2 : DS.ink3)
+                .accessibilityLabel(L(help))
+        }
+        .buttonStyle(.plain).onHover { hover = $0 }
+        .actionHelp(help, detail: value)
     }
 }

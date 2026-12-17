@@ -25,7 +25,9 @@ import SwiftUI
         if verdict.networkDown, let waiting = verdict.waitingTitle {
             return EgressGuardPresentation.pausedLine(waiting)
         }
-        return GuardStatus.heldDetail(UInt64(max(0, held))) ?? L("近期无拦截")
+        // Nothing held and nothing refused: no line. The count beside it already says 0
+        // (the widget said it three times, user 12-17).
+        return GuardStatus.heldDetail(UInt64(max(0, held))) ?? ""
     }
 }
 

@@ -68,7 +68,7 @@ import WidgetKit
         words.noGuard = L("未设置出口守护"); words.noGuardDetail = L("在 Sluice 中选择服务并指定允许的出口")
         words.accountsTitle = L("账号额度"); words.noAccounts = L("未开启账号扩展"); words.notRunning = L("Sluice 未运行")
         words.noSavedAccounts = L("暂无已保存账号"); words.noSavedAccountsDetail = L("在 Sluice 的账号切换页保存账号后显示额度")
-        words.more = L("另有 %d 个服务")
+        words.more = L("另有 %d 个服务"); words.resets = L("%@ 重置"); words.left = L("剩余")
         return WidgetSnapshot(written: now, guardStatus: guardSnapshot(core: core, guards: guards),
                               accounts: OptionalFeature.accounts.isOn(defaults) ? accountsSnapshot(defaults: defaults) : nil,
                               words: words)
@@ -97,7 +97,7 @@ import WidgetKit
             .sorted { $0.timeMs > $1.timeMs }
             .prefix(3)
             .map { GuardWidgetSnapshot.Refusal(id: $0.id, host: $0.host, at: $0.date) }
-        return GuardWidgetSnapshot(title: L(overall.title), subline: overall.subline, symbol: overall.icon, tone: tone(overall.verdict),
+        return GuardWidgetSnapshot(title: L(overall.title), subline: overall.sublineWithoutCount, symbol: overall.icon, tone: tone(overall.verdict),
                                    refusals: Int(clamping: guards.status?.totalRefusals ?? 0), services: services, latest: Array(latest),
                                    quietLine: GuardDesktopLines.quietLine(core.networkVerdict, held: held))
     }
@@ -124,8 +124,11 @@ import WidgetKit
                 }
             } ?? []
             services.append(.init(id: "chatgpt", name: "ChatGPT",
-                                  account: current.map { privacy.account($0.label) } ?? L(snapshot == nil ? "正在读取…" : "当前账号未保存"),
-                                  plan: current?.plan, status: codex.error.map { L($0) } ?? (current == nil ? L("当前账号未保存") : nil),
+                                  // One line for a missing account, never a loading word on a widget
+                                  // beside it (it read 正在读取… over 当前账号未保存, user 12-17).
+                                  account: current.map { privacy.account($0.label) } ?? "",
+                                  plan: current?.plan,
+                                  status: codex.error.map { L($0) } ?? (current == nil ? L(snapshot == nil ? "打开 Sluice 后读取账号" : "当前账号未保存") : nil),
                                   quotas: quotas.prefix(3).map(quota)))
         }
         let claude = CodexExtensionManager.claude

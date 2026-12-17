@@ -513,8 +513,12 @@ struct MainView: View {
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         // With the inspector open the window keeps room for the sidebar, the page's minimum and
         // the inspector's: the split view does not count the inspector in the window's minimum.
+        // The window's width has a ceiling too (user 12-17: “直接限制窗口最窄和最宽宽度”): past
+        // it the rows of a page only drift apart; an open inspector adds its own width.
         .frame(minWidth: windowInspector.owner != nil && windowInspector.isPresented
-               ? max(900, DS.sidebarWidth + DS.pageMinWidth + DS.inspectorWidth) : 900, minHeight: 640)
+               ? max(900, DS.sidebarWidth + DS.pageMinWidth + DS.inspectorWidth) : 900,
+               maxWidth: DS.windowMaxWidth + (windowInspector.owner != nil && windowInspector.isPresented ? DS.inspectorWidth : 0),
+               minHeight: 640)
         // Settings are a window of their own: asking for the settings page opens it and
         // leaves the page shown where it was (E2E screenshots still show the page).
         .modifier(PageFollowsSelection(selection: $selection, pane: $pane))

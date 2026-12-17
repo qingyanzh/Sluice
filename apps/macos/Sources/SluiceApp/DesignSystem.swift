@@ -25,6 +25,8 @@ enum DS {
     static let tableRowPadding: CGFloat = 8
     /// The narrowest a page gets beside the sidebar and the inspector (`MainView`'s detail column).
     static let pageMinWidth: CGFloat = 480
+    /// The main window's widest, without an inspector (user 12-17).
+    static let windowMaxWidth: CGFloat = 1280
     /// The window inspector's width as the split view first gives it (it does not shrink it to
     /// its minimum when the window is narrow, so the window's minimum counts this).
     static let inspectorWidth: CGFloat = 300
@@ -171,6 +173,9 @@ enum DS {
     static let trafficDown = series[0]
     /// Upload beside download: the accent, lighter.
     static let trafficUp = accent.opacity(0.5)
+    /// Chart marks that are not chosen: a quiet neutral, so the chosen one in the accent is the
+    /// only colour (user 12-17: faded hues read as lilac and pink).
+    static let chartRest = Color(nsColor: .tertiaryLabelColor).opacity(0.55)
 
     static let off = ink2
     /// A quiet inset fill: the system's.
@@ -214,6 +219,21 @@ enum DS {
     /// The window's background: the system's (design-system.md 6.3).
     static let page = Color(nsColor: .windowBackgroundColor)
     static let pageDeep = page
+    /// A settings-style page (`WideForm`, user 12-17 after Claude Duet's settings): a light grey
+    /// page so the groups stand out as white cards; in dark mode the page is the window's dark
+    /// and the cards one step lighter, as in System Settings.
+    static let formPage = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.11, alpha: 1) : NSColor(srgbRed: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF7 / 255, alpha: 1)
+    })
+    /// A text field on a form card: white on the white card (its edge marks it); one step above
+    /// the card in dark mode, never the near-black text background.
+    static let formField = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.235, alpha: 1) : .white
+    })
+    /// A group's card on `formPage`: white, with the hairline edge.
+    static let formCard = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.185, alpha: 1) : .white
+    })
     static let surface = Color(nsColor: .controlBackgroundColor)
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.

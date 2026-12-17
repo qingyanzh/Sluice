@@ -1,55 +1,60 @@
 import SwiftUI
 
-/// A settings-style page that uses the window's width (12-12, user: “为什么要限制宽度”): the
-/// system's grouped form caps its content at about 630 pt, which left wide windows mostly empty.
-/// It takes the same `Section`s (header, rows, footer) as `Form { … }.formStyle(.grouped)` and draws
-/// each as a grouped card across the page; on a wide page the groups sit in two columns, in order,
-/// in rows of two in the page's order; a group marked `.wideSection()` spans both (charts,
-/// tables, the page's conclusion). Rows are the system's controls laid out as a grouped form's:
-/// the title (and its description) at the left, the value or control at the right.
+/// A settings-style page (visual direction, `docs/design-system.md`, 12-17): the same `Section`s
+/// as `Form { … }.formStyle(.grouped)` (header, rows, footer), each a white card on the grey
+/// page, in one column across the window. The window's own width is capped
+/// (`DS.windowMaxWidth`), so the column never grows past a readable width; there is no second
+/// column (user 12-17: “如果两列乱的话 就限制一列”). A section with only a footer is a line of
+/// text on the page (the page's one line at the top). Rows are the system's controls laid out as
+/// a grouped form's: the title (and its description) at the left, the value or control at the right.
 struct WideForm<Content: View>: View {
-    /// Below this content width there is one column.
-    var twoColumnsFrom: CGFloat = 900
     @ViewBuilder var content: Content
-    @State private var width: CGFloat = 0
 
     var body: some View {
         ScrollView {
-            WideSectionsLayout(columns: width >= twoColumnsFrom ? 2 : 1, spacing: DS.wideGap) {
+            VStack(alignment: .leading, spacing: DS.wideGap) {
                 ForEach(sections: content) { section in
                     WideSectionCard(section: section)
                 }
             }
             .padding(.horizontal, DS.gutter).padding(.vertical, DS.wideGap)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width - 2 * DS.gutter } action: { width = $0 }
         }
         // A bare ScrollView gets no scroll edge under the toolbar (VM 12-10, the activity page):
         // the system's own hard edge, as on the activity page and the grouped forms.
         .scrollEdgeEffectStyle(.hard, for: .top)
+        .background(DS.formPage)
         .pageScroll()
+        .environment(\.onFormCard, true)
+        .textFieldStyle(FormCardFieldStyle())
         .labeledContentStyle(WideRowLabeledContent())
         .toggleStyle(WideRowToggle())
         .themeButtons()
     }
 }
 
+/// The page's one line at the top (visual direction 3): what is in effect now, then whose
+/// settings these are, in the body face and the secondary ink, on the page, not in a card.
+struct PageLead: View {
+    let text: String
+    var body: some View { Section {} footer: { Text(text).font(DS.body) } }
+}
+
+extension Core {
+    /// The current profile's name as the pages say it.
+    var profileTitle: String {
+        activeProfileName ?? URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent
+    }
+
+    /// The sentence every profile page ends its lead with.
+    var profileScope: String { String(format: L("这些设置属于配置「%@」，切换配置时随之切换。"), profileTitle) }
+}
+
 extension DS {
-    /// The space between a wide form's groups, and above the first.
+    /// The space between a form's groups, and above the first.
     static let wideGap: CGFloat = 20
 }
 
-private struct WideSpan: LayoutValueKey { static let defaultValue = false }
-
-extension View {
-    /// The group spans both columns of a `WideForm` (a chart, a table, the conclusion).
-    func wideSection() -> some View { containerValue(\.wideSpan, true) }
-}
-
-extension ContainerValues {
-    @Entry var wideSpan = false
-}
-
-/// One group: its header, its rows in one card with separators between them, its footer.
+/// One group: its header, its rows in one white card with separators between them, its footer.
 private struct WideSectionCard: View {
     let section: SectionConfiguration
 
@@ -64,14 +69,15 @@ private struct WideSectionCard: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(subviews: section.content) { row in
                         if row.id != section.content.first?.id {
-                            Divider().padding(.leading, 12)
+                            Divider().padding(.horizontal, 16)
                         }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .padding(.horizontal, 16).padding(.vertical, 12)
                     }
                 }
-                .background(Color(nsColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
             }
             if !section.footer.isEmpty {
                 section.footer
@@ -80,59 +86,7 @@ private struct WideSectionCard: View {
                     .padding(.horizontal, 4)
             }
         }
-        .layoutValue(key: WideSpan.self, value: section.containerValues.wideSpan)
-    }
-}
-
-/// The groups in one or two columns, in rows: the first two groups side by side, then the next
-/// two, each row starting below the taller of the row above, so the reading order is the page's
-/// order (left, right, then down) and the groups of a row start level. A spanning group takes a
-/// row of its own. (Until 12-15 each group went under the shorter column: 本地映射 landed under
-/// MITM on 重写与解密 and 监测与共享 under DNS on 出口守护, user: “宽窗口布局很乱”.)
-private struct WideSectionsLayout: Layout {
-    let columns: Int
-    let spacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 600
-        return CGSize(width: width, height: frames(width: width, subviews: subviews).height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let placed = frames(width: bounds.width, subviews: subviews)
-        for (index, frame) in placed.frames.enumerated() {
-            subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                                  proposal: ProposedViewSize(width: frame.width, height: frame.height))
-        }
-    }
-
-    private func frames(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], height: CGFloat) {
-        let count = max(1, columns)
-        let column = (width - spacing * CGFloat(count - 1)) / CGFloat(count)
-        var top: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var slot = 0
-        var out: [CGRect] = []
-        func endRow() {
-            guard slot > 0 else { return }
-            top += rowHeight + spacing; rowHeight = 0; slot = 0
-        }
-        for view in subviews {
-            if count == 1 || view[WideSpan.self] {
-                endRow()
-                let height = view.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
-                out.append(CGRect(x: 0, y: top, width: width, height: height))
-                top += height + spacing
-            } else {
-                let height = view.sizeThatFits(ProposedViewSize(width: column, height: nil)).height
-                out.append(CGRect(x: CGFloat(slot) * (column + spacing), y: top, width: column, height: height))
-                rowHeight = max(rowHeight, height)
-                slot += 1
-                if slot == count { endRow() }
-            }
-        }
-        endRow()
-        return (out, max(0, top - spacing))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -148,7 +102,9 @@ struct WideRowLabeledContent: LabeledContentStyle {
             }
             .layoutPriority(1)
             Spacer(minLength: 8)
-            configuration.content.foregroundStyle(DS.ink2).multilineTextAlignment(.trailing)
+            // Values sit at the trailing edge by the row's layout; a text field's own words
+            // (and its prompt) start at the leading edge, so a prompt never reads as a value.
+            configuration.content.foregroundStyle(DS.ink2).multilineTextAlignment(.leading)
         }
     }
 }
@@ -181,7 +137,11 @@ private extension View {
     func wideRowDescriptions(enabled: Bool = true) -> some View {
         Group(subviews: self) { parts in
             ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
-                if index == 0 { part } else { part.font(DS.footnote).foregroundStyle(enabled ? DS.ink2 : DS.ink3) }
+                // The system's secondary and tertiary label colours: the theme's ink2 is nearly the
+                // title's black, and a page of rows read heavy and grey (review 12-17).
+                if index == 0 { part } else {
+                    part.font(DS.footnote).foregroundStyle(Color(nsColor: enabled ? .secondaryLabelColor : .tertiaryLabelColor))
+                }
             }
         }
     }
