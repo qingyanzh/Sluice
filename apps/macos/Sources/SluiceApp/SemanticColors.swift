@@ -166,7 +166,7 @@ struct RoutingLog: Equatable {
         // (the target, a rule's value) in monospaced (design-system.md 6.2).
         let words = plain ? DS.appKitFont(.body) : NSFont.systemFont(ofSize: size)
         let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        // Grey parts in medium: regular monospaced glyphs in ink2/ink3 read as hairlines.
+        // Grey parts in medium: regular monospaced glyphs in ink2 read as hairlines.
         let quiet = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
         let strong = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
         // Names (an app, a policy) are words, not code: the text face, which also carries Chinese
@@ -184,23 +184,23 @@ struct RoutingLog: Equatable {
         func dot(_ color: Color) {
             out.append(NSAttributedString(string: "●", attributes: [.font: NSFont.systemFont(ofSize: size * 0.5),
                 .foregroundColor: NSColor(color), .baselineOffset: size * 0.2]))
-            add(" ", DS.ink3)
+            add(" ", DS.ink2)
         }
         func addWords(_ text: String, _ color: Color) {
             out.append(NSAttributedString(string: text, attributes: [.font: words, .foregroundColor: NSColor(color)]))
         }
         if plain {
-            if let network { addWords(network + "  ", DS.ink3) }
-        } else if let network { add(network.padding(toLength: 6, withPad: " ", startingAt: 0), DS.ink3) }
+            if let network { addWords(network + "  ", DS.ink2) }
+        } else if let network { add(network.padding(toLength: 6, withPad: " ", startingAt: 0), DS.ink2) }
         add(target, DS.ink, bold: true)
-        if let process { add("  ", DS.ink3); if plain { addWords(AppNames.display(process), DS.ink2) } else { addName(AppNames.display(process), DS.ink2) } }
-        add("   ", DS.ink3)
+        if let process { add("  ", DS.ink2); if plain { addWords(AppNames.display(process), DS.ink2) } else { addName(AppNames.display(process), DS.ink2) } }
+        add("   ", DS.ink2)
         let category = Semantic.ruleType(ruleType)
         if !plain && category != DS.ink2 { dot(category) }
         if plain { addWords(ruleType, DS.ink2) } else { add(ruleType, DS.ink2) }
         if !ruleValue.isEmpty { add(" " + ruleValue, DS.ink2) }
-        add("  →  ", DS.ink3)
-        if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { addName(subscriptionNodeLabel(policy), DS.ink2); add(" › ", DS.ink3) }
+        add("  →  ", DS.ink2)
+        if subscriptionNodeLabel(policy) != subscriptionNodeLabel(outbound) { addName(subscriptionNodeLabel(policy), DS.ink2); add(" › ", DS.ink2) }
         // Policy actions are names, without a verdict dot, including REJECT.
         addName(subscriptionNodeLabel(outbound), DS.ink)
         return out

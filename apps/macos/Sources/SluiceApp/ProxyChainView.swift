@@ -150,7 +150,7 @@ struct ProxyChainEditor: View {
                         ForEach($hops) { $hop in
                             let index = hops.firstIndex(where: { $0.id == hop.id }) ?? 0
                             HStack(spacing: 12) {
-                                Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
+                                Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink2)
                                     .frame(width: 28, height: 40).contentShape(Rectangle()).appHelp("拖动调整顺序")
                                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("proxyChainHops"))
                                         .onChanged { value in
@@ -167,7 +167,7 @@ struct ProxyChainEditor: View {
                                 VStack(spacing: 4) {
                                     // A hop's place is a label: secondary ink, not the accent (design-system.md 6.4).
                                     Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.ink2)
-                                    Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.body).foregroundStyle(DS.ink3)
+                                    Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.body).foregroundStyle(DS.ink2)
                                 }.frame(width: 40)
                                 SheetPicker(selection: $hop.node, choices:
                                     choices.filter { candidate in candidate.id == hop.node || !hops.contains(where: { $0.node == candidate.id }) }
@@ -203,7 +203,7 @@ struct ProxyChainEditor: View {
                         protocolScope("任意一跳", value: "SOCKS5 · HTTP(S)/HTTP2 CONNECT · SSH · Shadowsocks · Trojan · VMess · VLESS · AnyTLS · Hysteria2 · TUIC · WireGuard · Snell · TrustTunnel · MASQUE")
                     }.padding(.top, 8)
                 }.font(DS.body)
-                Text(L("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP")).font(DS.body).foregroundStyle(DS.ink3)
+                Text(L("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP")).font(DS.body).foregroundStyle(DS.ink2)
                 if let error { ErrorText(raw: error) }
                 HStack(spacing: 12) {
                     if inLibrary, let originalName {
@@ -226,7 +226,7 @@ struct ProxyChainEditor: View {
     private func protocolScope(_ scope: String, value: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text(L(scope)).font(DS.bodyStrong).foregroundStyle(DS.ink2).frame(width: 64, alignment: .leading)
-            Text(value).font(DS.body).foregroundStyle(DS.ink3).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text(value).font(DS.body).foregroundStyle(DS.ink2).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
         }
     }
     private func load() async {

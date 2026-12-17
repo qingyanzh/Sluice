@@ -155,7 +155,7 @@ struct RouteTraceView: View {
                                 Text(step.0).font(DS.body).foregroundStyle(DS.ink2).frame(width: 90, alignment: .leading)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(step.1).font(DS.code).textSelection(.enabled)
-                                    if !step.2.isEmpty { Text(step.2).font(DS.body).foregroundStyle(DS.ink3).textSelection(.enabled) }
+                                    if !step.2.isEmpty { Text(step.2).font(DS.body).foregroundStyle(DS.ink2).textSelection(.enabled) }
                                 }
                                 Spacer(minLength: 0)
                             }

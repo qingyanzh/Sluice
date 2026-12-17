@@ -339,17 +339,17 @@ struct ExitRouteCard: View {
                         HStack(spacing: 4) {
                             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                                 if index > 0 {
-                                    Image(systemName: "chevron.forward").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+                                    Image(systemName: "chevron.forward").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
                                 }
                                 Text(step.value).font(DS.body).lineLimit(1)
-                                    .foregroundStyle(step.dimmed ? DS.ink3 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : DS.ink)
+                                    .foregroundStyle(step.dimmed ? DS.ink2 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : DS.ink)
                             }
                         }
                         if let detail = steps.last?.detail, steps.count > 1 {
                             Text(detail).font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                     }
-                    Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink3)
+                    Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
                 }
             } label: {
                 Text("线路")
@@ -380,19 +380,19 @@ struct ExitRouteCard: View {
                 if let info {
                     // An old reading while a new one is taken: the hint colour, not transparency (6.2).
                     // Masked while 出口 IP is hidden; the copy then is off and says so (`PrivacyDisplay`).
-                    Text(verbatim: privacy.exitIP(info.ip)).font(DS.code).foregroundStyle(checking ? DS.ink3 : DS.ink).textSelection(.enabled)
+                    Text(verbatim: privacy.exitIP(info.ip)).font(DS.code).foregroundStyle(checking ? DS.ink2 : DS.ink).textSelection(.enabled)
                     PrivacyCopyControl(kind: .exitIP, value: info.ip) { Image(systemName: "doc.on.doc").font(DS.footnote).foregroundStyle(DS.ink2) }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2)
                         .actionHelp("拷贝", detail: privacy.exitIP(info.ip))
                 } else {
-                    Text(verbatim: "—").font(DS.body).foregroundStyle(DS.ink2)
+                    Text(verbatim: "—").font(DS.body).foregroundStyle(DS.inkFaint)
                 }
                 // 检测中 in one place and one style, with or without an old reading.
                 if checking {
-                    Text("正在检测").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("正在检测").font(DS.footnote).foregroundStyle(DS.ink2)
                 } else if info != nil, let at = core.ipInfoLoadedAt[family] {
                     // A past moment as a time, never a ticking “3 分钟前” (6.7).
-                    Text(DisplayFormat.moment(at)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                    Text(DisplayFormat.moment(at)).font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                         .help(DisplayFormat.dateTime(at))
                 }
             }

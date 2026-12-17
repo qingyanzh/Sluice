@@ -335,12 +335,13 @@ struct RuleSetsView: View {
             }
             .width(min: 80, ideal: Self.ideal("origin"), max: 240).customizationID("origin")
             TableColumn("条目") { row in
-                Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit().cellForeground(DS.ink)
+                Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
+                    .cellForeground(row.entries == nil ? DS.inkFaint : DS.ink2)
             }
             .width(min: 56, ideal: Self.ideal("entries"), max: 110).alignment(.trailing).customizationID("entries")
             TableColumn("命中") { row in
                 Text(row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
-                    .cellForeground((row.hits ?? 0) > 0 ? DS.ink : DS.ink2, soft: true)
+                    .cellForeground(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2, soft: true)
             }
             .width(min: 48, ideal: Self.ideal("hits"), max: 100).alignment(.trailing).customizationID("hits")
             TableColumn("更新") { row in
@@ -353,13 +354,13 @@ struct RuleSetsView: View {
                     .padding(.leading, 12)
                     .appHelp(row.health.reason ?? "")
                 } else {
-                    Text(row.updated ?? DisplayFormat.none).cellForeground(DS.ink2, soft: true).lineLimit(1).padding(.leading, 12)
+                    Text(row.updated ?? DisplayFormat.none).cellForeground(row.updated == nil ? DS.inkFaint : DS.ink2, soft: true).lineLimit(1).padding(.leading, 12)
                 }
             }
             // A gap after the right-aligned 命中 figures (they touched the update word, VM 12-15).
             .width(min: 108, ideal: Self.ideal("updated") + 12, max: 172).customizationID("updated")
             TableColumn("规则与策略") { row in
-                Text(row.uses ?? DisplayFormat.none).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
+                Text(row.uses ?? DisplayFormat.none).cellForeground(row.uses == nil ? DS.inkFaint : DS.ink).lineLimit(1).truncationMode(.tail)
             }
             .width(min: 120, ideal: Self.ideal("uses"), max: 360).customizationID("uses")
             TableColumn("配置") { row in
@@ -550,7 +551,7 @@ struct RuleSetsInspectorPane: View {
             ContentUnavailableView {
                 Label(model.hasRows ? L("未选择规则集") : L("暂无规则集"), systemImage: "sidebar.right")
             } description: {
-                Text(model.hasRows ? L("选择规则集以查看内容、来源与引用") : L("规则引用规则集后，在此处查看其详情"))
+                Text(model.hasRows ? L("选择规则集以查看内容、来源与引用") : L("规则引用规则集后，在此处查看其详情")).foregroundStyle(DS.ink2)
             }
         }
     }

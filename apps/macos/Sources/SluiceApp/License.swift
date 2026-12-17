@@ -634,11 +634,11 @@ struct AccountSignInView: View {
                     benefit("wifi.slash", "离线可用 7 天")
                 }
                 HStack(spacing: 8) {
-                    Text("尚无账户").foregroundStyle(DS.ink3)
+                    Text("尚无账户").foregroundStyle(DS.ink2)
                     Button("注册账户") { NSWorkspace.shared.open(website.appendingPathComponent("signup.html")) }
-                    Text("·").foregroundStyle(DS.ink3)
+                    Text("·").foregroundStyle(DS.ink2)
                     Button("找回密钥") { NSWorkspace.shared.open(website.appendingPathComponent("recover.html")) }
-                    Text("·").foregroundStyle(DS.ink3)
+                    Text("·").foregroundStyle(DS.ink2)
                     Button("稍后") { LicenseManager.shared.abandonSignIn(); done() }.keyboardShortcut(.cancelAction)
                 }
                 .inlineLink()
@@ -655,9 +655,9 @@ struct AccountSignInView: View {
 
     private func field<F: View>(_ title: String, icon: String, focused: Field, @ViewBuilder _ content: () -> F) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink2)
+            Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink)
             HStack(spacing: 8) {
-                Image(systemName: icon).font(DS.footnote).foregroundStyle(DS.ink3).frame(width: 16)
+                Image(systemName: icon).font(DS.footnote).foregroundStyle(DS.ink2).frame(width: 16)
                 content().textFieldStyle(.plain).font(DS.body)
             }
             .padding(.horizontal, 12).frame(height: DS.largeControlHeight)

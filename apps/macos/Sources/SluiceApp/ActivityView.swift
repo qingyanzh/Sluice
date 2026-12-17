@@ -187,7 +187,7 @@ struct DashboardCard<Content: View>: View {
             HStack(spacing: 8) {
                 CardTitle(text: title, icon: icon, tint: tint)
                 Spacer(minLength: 8)
-                if !note.isEmpty { Text(note).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                if !note.isEmpty { Text(note).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                     .fixedSize(horizontal: false, vertical: true) }
                 if let action {
                     Button(L(action.title), systemImage: action.icon, action: action.perform)

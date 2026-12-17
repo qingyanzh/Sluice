@@ -45,7 +45,7 @@ struct UpdateSettingsCard: View {
             }
             if updater.sessionInProgress { Text("软件更新正在进行，查看更新窗口") }
         }
-        .font(DS.footnote).foregroundStyle(DS.ink3)
+        .font(DS.footnote).foregroundStyle(DS.ink2)
     }
 }
 
@@ -82,7 +82,7 @@ struct HelperSettingsCard: View {
 
     private var tone: Color {
         switch helper.status {
-        case .notInstalled: DS.ink3
+        case .notInstalled: DS.ink2
         case .needsApproval: Verdict.attention.color
         case .needsUpdate: Verdict.attention.color
         case .ready: DS.ink2
@@ -129,7 +129,7 @@ struct DiagnosticsSettingsCard: View {
                         }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         Button(action: exporter.dismiss) {
                             Image(systemName: "xmark").font(DS.footnote).fontWeight(.semibold)
-                                .foregroundStyle(DS.ink3).frame(width: 28, height: 28)
+                                .foregroundStyle(DS.ink2).frame(width: 28, height: 28)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("关闭提示", detail: "关闭导出成功提示，保留已保存的文件")
@@ -172,7 +172,7 @@ struct DiagnosticsSettingsCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("已导出 · \(file.lastPathComponent)").font(DS.body).lineLimit(2).truncationMode(.middle).textSelection(.enabled).appHelp(file.lastPathComponent)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(file.deletingLastPathComponent().path).font(DS.footnote).foregroundStyle(DS.ink3)
+                Text(file.deletingLastPathComponent().path).font(DS.footnote).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).appHelp(file.path)
             }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }

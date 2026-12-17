@@ -67,7 +67,7 @@ struct ServicesGroup: View {
     var body: some View {
         Section {
             if services.isEmpty {
-                Text(L("暂无检测的服务")).foregroundStyle(DS.ink3)
+                Text(L("暂无检测的服务")).foregroundStyle(DS.ink2)
             }
             ForEach(services) { service in
                 let result = results[service.id]
@@ -93,12 +93,12 @@ struct ServicesGroup: View {
                 // live ones read as a third button style). Waiting for the network or the core's
                 // minute, the wait in words; with no core to ask, nothing.
                 if let recheck, !recheck.ready, !recheck.waiting.isEmpty {
-                    Text(recheck.waiting).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                    Text(recheck.waiting).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                 } else if let recheck, recheck.ready {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
                         if let wait = recheck.next.flatMap({ $0 > context.date ? $0 : nil }) {
                             Text(String(format: L("%lld 秒后可重新检测"), Int(ceil(wait.timeIntervalSince(context.date)))))
-                                .font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                                .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                         } else {
                             Button(L("重新检测服务"), action: recheck.action).controlSize(.small)
                         }
@@ -142,7 +142,7 @@ struct ServiceRow: View {
         LabeledContent {
             HStack(spacing: 4) {
                 Text(verbatim: word)
-                    .foregroundStyle(faded ? DS.ink3 : reading.verdict?.color ?? DS.ink2)
+                    .foregroundStyle(faded ? DS.ink2 : reading.verdict?.color ?? DS.ink2)
                     .multilineTextAlignment(.trailing)
                     .appHelp(reading.help(redact: { privacy.redact($0) }))
                 Menu {
@@ -159,7 +159,7 @@ struct ServiceRow: View {
                 // Only where there is a line: an empty timeline still took a row's spacing.
                 if Self.detail(reading) != nil {
                     TimelineView(.everyMinute) { context in
-                        Text(verbatim: Self.detail(reading, now: context.date) ?? "").font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                        Text(verbatim: Self.detail(reading, now: context.date) ?? "").font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                     }
                 }
             }

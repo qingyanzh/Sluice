@@ -26,7 +26,7 @@ struct ActivityExitFlowSection: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("本机出口").font(DS.heading)
                 if !model.exits.isEmpty {
-                    Text(verbatim: summary(model)).font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text(verbatim: summary(model)).font(DS.footnote).foregroundStyle(DS.ink2)
                 }
                 Spacer()
                 let modes = [(ExitFlowModel.Mode.automatic.rawValue, L("自动")), (ExitFlowModel.Mode.guardedOnly.rawValue, L("仅显示守护")),
@@ -43,11 +43,11 @@ struct ActivityExitFlowSection: View {
                 if model.apps.isEmpty && model.exits.isEmpty {
                     // Nothing to draw yet: one line, not an empty diagram.
                     Text(emptyText)
-                        .font(DS.body).foregroundStyle(DS.ink3)
+                        .font(DS.body).foregroundStyle(DS.ink2)
                         .frame(maxWidth: .infinity, minHeight: 64)
                 } else if compact {
                     VStack(alignment: .leading, spacing: 12) {
-                        if model.apps.isEmpty { Text(emptyText).font(DS.body).foregroundStyle(DS.ink3) }
+                        if model.apps.isEmpty { Text(emptyText).font(DS.body).foregroundStyle(DS.ink2) }
                         ExitFlowList(model: model, selection: $selection, showConnections: { core.showPanel(.active) })
                     }
                 } else {
@@ -58,7 +58,7 @@ struct ActivityExitFlowSection: View {
                     .overlay(alignment: .leading) {
                         if model.apps.isEmpty {
                             Text(emptyText)
-                                .font(DS.body).foregroundStyle(DS.ink3)
+                                .font(DS.body).foregroundStyle(DS.ink2)
                                 .frame(width: ExitFlowDiagram.minAppColumn + 90, alignment: .leading)
                         }
                     }
@@ -74,7 +74,7 @@ struct ActivityExitFlowSection: View {
             // first read, so it never flashes on a page that has a guard.
             if inspection.guarded == false {
                 HStack(spacing: 8) {
-                    Image(systemName: "lock.shield").foregroundStyle(DS.ink3).accessibilityHidden(true)
+                    Image(systemName: "lock.shield").foregroundStyle(DS.ink2).accessibilityHidden(true)
                     Text(L("设置出口守护，固定 AI 等服务的出口")).font(DS.footnote).foregroundStyle(DS.ink2)
                     Spacer()
                     Button(L("添加守护…")) { core.requestedPane = .egressGuard }.controlSize(.small)
@@ -483,7 +483,7 @@ struct ExitFlowLayout {
         switch tone {
         case .guarded: AccentRole.guarded.color
         case .mismatch, .blocked: Verdict.problem.color
-        case .plain: DS.ink3
+        case .plain: DS.ink2
         }
     }
 
@@ -604,7 +604,7 @@ struct ExitFlowAppRow: View {
         HStack(spacing: 8) {
             Group {
                 if app.folded > 0 {
-                    Image(systemName: "ellipsis.circle").font(DS.body).imageScale(.large).foregroundStyle(DS.ink3)
+                    Image(systemName: "ellipsis.circle").font(DS.body).imageScale(.large).foregroundStyle(DS.ink2)
                 } else {
                     Image(nsImage: AppNames.icon(app.id == ExitFlowModel.unknownApp ? nil : app.id)).resizable()
                 }
@@ -624,7 +624,7 @@ struct ExitFlowAppRow: View {
             } else {
                 // A fixed width for the reading: as its digits changed, the room left for the name
                 // changed with them, and a cut name changed every second.
-                Text(verbatim: reading).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3)
+                Text(verbatim: reading).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                     .lineLimit(1).frame(width: Self.readingWidth, alignment: .trailing)
                     .contentTransition(.identity)
             }
@@ -673,9 +673,9 @@ struct ExitFlowCard: View {
     @PrivacySetting private var privacy
 
     private var titleText: some View { Text(verbatim: Self.title(exit)).font(DS.bodyStrong).foregroundStyle(DS.ink) }
-    private func routeText(_ route: String) -> some View { Text(verbatim: route).font(DS.footnote).foregroundStyle(DS.ink3) }
+    private func routeText(_ route: String) -> some View { Text(verbatim: route).font(DS.footnote).foregroundStyle(DS.ink2) }
     private var rateText: some View {
-        Text(verbatim: flowReading(exit.rateDown, exit.rateUp)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink3).fixedSize()
+        Text(verbatim: flowReading(exit.rateDown, exit.rateUp)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2).fixedSize()
     }
     private func tagText(_ tag: (String, Color)) -> some View {
         Text(verbatim: tag.0).font(DS.footnote).foregroundStyle(tag.1).lineLimit(1).fixedSize()
@@ -708,10 +708,10 @@ struct ExitFlowCard: View {
         case .guarded:
             exit.guardWord.map { state in
                 (String(format: L("守护 · %@"), state.word),
-                 state.verdict == .problem || state.verdict == .attention ? state.verdict.color : DS.ink3)
+                 state.verdict == .problem || state.verdict == .attention ? state.verdict.color : DS.ink2)
             }
-        case .default: (L("默认"), DS.ink3)
-        case .direct: exit.isDefault ? (L("默认"), DS.ink3) : nil
+        case .default: (L("默认"), DS.ink2)
+        case .direct: exit.isDefault ? (L("默认"), DS.ink2) : nil
         case .policy, .folded: nil
         }
     }
@@ -762,7 +762,7 @@ struct ExitFlowCard: View {
     private func roleTag(_ role: String) -> some View {
         Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
             .padding(.horizontal, 8).padding(.vertical, 2)
-            .overlay(Capsule().strokeBorder(DS.ink3, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(DS.ink2, lineWidth: 1))
     }
 
     /// Line 2: “策略组 › 节点 · 出口 IP” as one line, cut in the middle when it does not fit; the

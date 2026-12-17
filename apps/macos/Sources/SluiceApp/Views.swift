@@ -42,7 +42,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .scripts: "chevron.left.forwardslash.chevron.right"
         case .rewrite: "pencil.line"
         case .dns: "globe"
-        case .profile: "curlybraces.square"
+        case .profile: "doc.text"
         case .egressGuard: "lock.shield"
         case .service: "dot.radiowaves.left.and.right"
         case .tokenUsage: "chart.bar.xaxis"
@@ -135,7 +135,7 @@ enum OutboundMode: String, CaseIterable, Identifiable {
 
 /// The main window's sidebar, on the system sidebar list (`List(selection:)`, docs/design-system.md
 /// 3.1): the system gives row metrics, selection, keyboard navigation, the collapsible 高级
-/// group and accessibility. The profile in use is its first row; the takeover switches stay
+/// group and accessibility. The profile page heads the 代理 group; the takeover switches stay
 /// pinned below while the list scrolls.
 struct Sidebar: View {
     /// The takeover bar's height, kept clear at the end of the list.
@@ -152,15 +152,22 @@ struct Sidebar: View {
 
     var body: some View {
         SidebarList(selection: $pane) {
-            // The profile in use: the first row, a page entry like the rows under it (3.1).
-            if draft != nil {
-                Section { SidebarProfileRow().sidebarListRow(Pane.profile) }
-            }
             ForEach(Pane.sections.map { ($0.0, $0.1.filter { $0.isAvailable(core.preferences) }) }.filter { !$0.1.isEmpty }, id: \.0) { title, panes in
                 if panes == Pane.advanced {
                     Section(isExpanded: $advancedExpanded) { rows(panes) } header: { Text(L(title)) }
                 } else if title.isEmpty {
                     Section { rows(panes) }
+                } else if panes.contains(.policy) {
+                    // The profile page heads the proxy's pages, an ordinary row (3.1, user 12-17).
+                    Section {
+                        if draft != nil {
+                            SidebarRow(icon: Pane.profile.icon, title: Pane.profile.title, selected: pane == .profile)
+                                .appHelp(String(format: L("当前配置「%@」决定策略组和规则，节点由所有配置共用。切换配置在“代理”菜单和菜单栏"),
+                                                core.activeProfileName ?? core.profileNames.first ?? ""))
+                                .sidebarListRow(Pane.profile)
+                        }
+                        rows(panes)
+                    } header: { Text(L(title)) }
                 } else {
                     Section { rows(panes) } header: { Text(L(title)) }
                 }

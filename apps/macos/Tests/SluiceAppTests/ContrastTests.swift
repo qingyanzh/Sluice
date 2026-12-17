@@ -29,15 +29,15 @@ final class ContrastTests: XCTestCase {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             for (surfaceName, surface) in [("page", DS.page), ("surface", DS.surface)] {
                 let back = resolved(surface, appearance)
-                for (inkName, ink) in [("ink", DS.ink), ("ink2", DS.ink2), ("ink3", DS.ink3)] {
+                for (inkName, ink) in [("ink", DS.ink), ("ink2", DS.ink2)] {
                     let value = ratio(resolved(ink, appearance), back)
                     XCTAssertGreaterThanOrEqual(value, 4.5, "\(inkName) on \(surfaceName), \(appearance.rawValue): \(value)")
                 }
             }
             let page = resolved(DS.page, appearance)
-            let tones = [DS.ink, DS.ink2, DS.ink3].map { ratio(resolved($0, appearance), page) }
-            XCTAssertGreaterThan(tones[0], tones[1] * 1.2, "ink and ink2 stay apart, \(appearance.rawValue)")
-            XCTAssertGreaterThan(tones[1], tones[2] * 1.1, "ink2 and ink3 stay apart, \(appearance.rawValue)")
+            let tones = [DS.ink, DS.ink2, DS.inkFaint].map { ratio(resolved($0, appearance), page) }
+            XCTAssertGreaterThan(tones[0], tones[1] * 1.5, "ink and ink2 read as two levels, \(appearance.rawValue)")
+            XCTAssertGreaterThan(tones[1], tones[2] * 1.3, "ink2 and the faint ink stay apart, \(appearance.rawValue)")
         }
     }
 

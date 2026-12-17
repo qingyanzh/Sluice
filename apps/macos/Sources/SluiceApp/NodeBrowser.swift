@@ -654,7 +654,7 @@ struct NodesView: View {
             TableColumn("地区", value: \.region) { (node: NodeRow) in
                 if node.heading == nil {
                     Text(verbatim: node.region.isEmpty ? DisplayFormat.none : node.region)
-                        .cellForeground(node.region.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1)
+                        .cellForeground(node.region.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1)
                 }
             }
             // Never narrower than its widest region name: the table gave the room to the name column and
@@ -665,7 +665,7 @@ struct NodesView: View {
                 // a direct node) reads "—" (6.7 #2): its hops or interface are in the inspector.
                 if node.heading == nil {
                     let shown = node.record.shownEndpoint(privacy)
-                    Text(verbatim: node.server.isEmpty ? DisplayFormat.none : shown).cellForeground(node.server.isEmpty ? DS.ink3 : DS.ink2).lineLimit(1)
+                    Text(verbatim: node.server.isEmpty ? DisplayFormat.none : shown).cellForeground(node.server.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1)
                         .truncationMode(.head).appHelp(shown)
                 }
             }
@@ -1582,7 +1582,7 @@ struct NodesInspectorPane: View {
             ContentUnavailableView {
                 Label(L("未选择节点"), systemImage: "sidebar.right")
             } description: {
-                Text(L("选择订阅或节点以查看详情"))
+                Text(L("选择订阅或节点以查看详情")).foregroundStyle(DS.ink2)
             }
         }
     }
@@ -1692,7 +1692,7 @@ struct NodeInspector: View {
                 // no test in that time the row reads "—" and no cells; the last two weeks day by day
                 // on hover, as the badge showed them.
                 if day.availability == nil {
-                    LabeledContent("24 小时可用率") { Text(verbatim: DisplayFormat.none).foregroundStyle(DS.ink3) }
+                    LabeledContent("24 小时可用率") { Text(verbatim: DisplayFormat.none).foregroundStyle(DS.inkFaint) }
                         .appHelp(NodeTestHistory.noRecordHelp(coreRunning: core.state == .running))
                 }
                 if let availability = day.availability {
@@ -1814,7 +1814,7 @@ struct LatencyReadingRow: View {
                     Circle().fill(verdict.color).frame(width: 8, height: 8)
                 } else if reading.state == .noRoundTrip {
                     // Passed without a round trip: a neutral dot, so it reads apart from "never tested".
-                    Circle().fill(DS.ink3).frame(width: 8, height: 8)
+                    Circle().fill(DS.ink2).frame(width: 8, height: 8)
                 }
                 Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? (reading.state == .noRoundTrip ? DS.ink2 : DS.ink))
             }
@@ -1904,7 +1904,7 @@ struct NodeHourlyBars: View {
                 Spacer()
                 Text(L("现在"))
             }
-            .font(DS.footnote).foregroundStyle(DS.ink3)
+            .font(DS.footnote).foregroundStyle(DS.ink2)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("近 24 小时每小时的测试结果"))

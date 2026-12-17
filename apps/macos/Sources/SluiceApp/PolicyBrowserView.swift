@@ -286,7 +286,7 @@ struct PolicyView: View {
     }
 
     private var separator: some View {
-        Text(verbatim: "›").foregroundStyle(DS.ink3).accessibilityHidden(true)
+        Text(verbatim: "›").foregroundStyle(DS.ink2).accessibilityHidden(true)
     }
 
     /// The groups and the node after the mode; folded, only the last group and the node, the
@@ -411,7 +411,7 @@ struct PolicyView: View {
                 .width(min: min(currentWidth, 140), ideal: currentWidth, max: 320).customizationID("current")
                 TableColumn("延迟", value: \.latencyKey) { (row: PolicyRow) in
                     if row.facts?.spreads == true {
-                        Text(verbatim: DisplayFormat.none).cellForeground(DS.ink3)
+                        Text(verbatim: DisplayFormat.none).cellForeground(DS.inkFaint)
                     } else {
                         LatencyCell(milliseconds: row.latency, testing: row.testing, absence: absence)
                     }
@@ -830,7 +830,7 @@ private struct PolicyCurrentCell: View {
                 .disabled(!core.canChangeRouting || core.reloading || core.restarting)
                 .actionHelp(subscriptionNodeLabel(group.selected), detail: "切换此策略组使用的节点")
             } else {
-                Text(verbatim: facts.compactCurrent).cellForeground(group.selected.isEmpty ? DS.ink3 : DS.ink).lineLimit(1).truncationMode(.tail)
+                Text(verbatim: facts.compactCurrent).cellForeground(group.selected.isEmpty ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.tail)
                     .appHelp(group.isSelectable && core.state != .running ? L("启动内核后可切换") : subscriptionNodeLabel(group.selected))
             }
         }
@@ -1030,7 +1030,7 @@ private struct PolicyMemberCell: View {
                     Text(verbatim: flag).accessibilityHidden(true)
                 } else {
                     Image(systemName: Outbound.isDirect(name) ? "arrow.left.and.right" : Outbound.isReject(name) ? "nosign" : "globe")
-                        .cellForeground(DS.ink3).accessibilityHidden(true)
+                        .cellForeground(DS.ink2).accessibilityHidden(true)
                 }
             }
             .frame(width: 18)
@@ -1079,7 +1079,7 @@ struct PolicyInspectorPane: View {
             ContentUnavailableView {
                 Label(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"), systemImage: "sidebar.right")
             } description: {
-                Text(unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情"))
+                Text(unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情")).foregroundStyle(DS.ink2)
             }
         }
     }

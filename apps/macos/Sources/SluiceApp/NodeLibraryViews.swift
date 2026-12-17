@@ -112,7 +112,7 @@ struct LibraryRemovalSheet: View {
         VStack(alignment: .leading, spacing: 4) {
             Label { Text(title).font(DS.body) } icon: { Image(systemName: icon).foregroundStyle(verdict?.color ?? DS.ink2) }
             ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 20) }
-            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.body).foregroundStyle(DS.ink3).padding(.leading, 20) }
+            if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.body).foregroundStyle(DS.ink2).padding(.leading, 20) }
         }
     }
 }

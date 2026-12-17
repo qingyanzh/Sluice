@@ -199,21 +199,21 @@ struct CommandPalette: View {
                 .accessibilityHidden(true)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Image(systemName: "command").font(DS.body).fontWeight(.medium).foregroundStyle(DS.ink3)
+                    Image(systemName: "command").font(DS.body).fontWeight(.medium).foregroundStyle(DS.ink2)
                     TextField("搜索页面、节点、配置或操作", text: $query)
                         .textFieldStyle(.plain).font(DS.searchField).focused($focused)
                         .onSubmit { run(results) }
                         .onKeyPress(.downArrow) { move(1, in: results); return .handled }
                         .onKeyPress(.upArrow) { move(-1, in: results); return .handled }
                         .onExitCommand { close() }
-                    Text("esc").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("esc").font(DS.footnote).foregroundStyle(DS.ink2)
                         .padding(.horizontal, 8).frame(height: 20)
                         .quietPanel(in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 }
                 .padding(.horizontal, 16).frame(height: 44)
                 Divider().opacity(0.6)
                 if results.isEmpty {
-                    Text("无匹配的结果").font(DS.body).foregroundStyle(DS.ink3)
+                    Text("无匹配的结果").font(DS.body).foregroundStyle(DS.ink2)
                         .frame(maxWidth: .infinity).padding(.vertical, 24)
                 } else {
                     ScrollViewReader { proxy in
@@ -221,7 +221,7 @@ struct CommandPalette: View {
                             LazyVStack(alignment: .leading, spacing: 2) {
                                 ForEach(Array(results.enumerated()), id: \.element.id) { index, command in
                                     if index == 0 || results[index - 1].section != command.section {
-                                        Text(verbatim: L(command.sectionTitle)).font(DS.footnote.weight(.medium)).foregroundStyle(DS.ink3)
+                                        Text(verbatim: L(command.sectionTitle)).font(DS.footnote.weight(.medium)).foregroundStyle(DS.ink2)
                                             .padding(.horizontal, 12).padding(.top, index == 0 ? 2 : 12).padding(.bottom, 2)
                                     }
                                     row(command, on: index == highlighted)
@@ -243,7 +243,7 @@ struct CommandPalette: View {
                 HStack(spacing: 12) {
                     hint("↑↓", "选择"); hint("↩", "执行"); hint("esc", "关闭")
                     Spacer()
-                    Text("⌘K").font(DS.footnote).foregroundStyle(DS.ink3)
+                    Text("⌘K").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
                 .padding(.horizontal, 12).frame(height: 30)
             }
@@ -293,7 +293,7 @@ struct CommandPalette: View {
                 }
             }
             Spacer(minLength: 8)
-            if on { Image(systemName: "return").font(DS.footnote).foregroundStyle(DS.ink3) }
+            if on { Image(systemName: "return").font(DS.footnote).foregroundStyle(DS.ink2) }
         }
         .padding(.horizontal, 12).frame(height: 36)
         .rowHighlight(selected: on, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))

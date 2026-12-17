@@ -210,7 +210,7 @@ struct ProfileHistorySheet: View {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(ProfileHistory.days(entries), id: \.day) { day in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(ProfileHistory.dayTitle(day.day)).font(DS.bodyStrong).foregroundStyle(DS.ink2).padding(.horizontal, 4)
+                        Text(ProfileHistory.dayTitle(day.day)).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.horizontal, 4)
                         VStack(spacing: 0) {
                             ForEach(Array(day.entries.enumerated()), id: \.element.id) { index, entry in
                                 // No hairline against a lifted row: the highlight is its own edge.
@@ -283,7 +283,7 @@ struct ProfileHistorySheet: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(Array(shown.enumerated()), id: \.element) { position, index in
                             if position > 0, shown[position - 1] != index - 1 {
-                                Text("⋯").font(DS.codeSmall).foregroundStyle(DS.ink3).padding(.leading, 24).padding(.vertical, 2)
+                                Text("⋯").font(DS.codeSmall).foregroundStyle(DS.ink2).padding(.leading, 24).padding(.vertical, 2)
                             }
                             DiffLine(line: lines[index])
                         }
@@ -339,7 +339,7 @@ private struct ChangeCount: View {
         HStack(spacing: 8) {
             if let change {
                 if change.added == 0, change.removed == 0 {
-                    Text("相同").foregroundStyle(DS.ink3)
+                    Text("相同").foregroundStyle(DS.ink2)
                 } else {
                     if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(Color.green) }
                     if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(Color.red) }
@@ -358,7 +358,7 @@ private struct DiffLine: View {
         let tone: Color? = line.change == .added ? .green : line.change == .removed ? .red : nil
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(verbatim: line.change == .added ? "+" : line.change == .removed ? "−" : "")
-                .foregroundStyle(tone ?? DS.ink3)
+                .foregroundStyle(tone ?? DS.ink2)
                 .frame(width: 30)
             // Long lines wrap inside the card rather than scrolling sideways.
             Text(verbatim: line.text.isEmpty ? " " : line.text)

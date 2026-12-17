@@ -88,7 +88,7 @@ struct AccountExtensionCard: View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "trash", title: manager.kind == .codex ? "卸载 ChatGPT 账号管理" : "卸载 Claude 账号管理", detail: "删除扩展，默认保留账号")
             if manager.kind == .codex { Toggle("同时清除账号与凭据", isOn: $eraseAccounts) }
-            Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.body).foregroundStyle(DS.ink3)
+            Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.body).foregroundStyle(DS.ink2)
             HStack {
                 Spacer()
                 Button("取消") { uninstalling = false }.keyboardShortcut(.cancelAction)

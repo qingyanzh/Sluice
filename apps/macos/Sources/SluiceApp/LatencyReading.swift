@@ -56,7 +56,7 @@ struct LatencyReading: Equatable {
         switch state {
         case .normal: DS.ink
         case .judged(let verdict): verdict.color
-        case .none: DS.ink3
+        case .none: DS.ink2
         case .noRoundTrip, .testing: DS.ink2
         }
     }
@@ -88,9 +88,9 @@ struct LatencyCell: View {
             // Passed without a round trip: a neutral dot, apart from "—" before any test (6.4).
             // In the selection-aware ink: on a selected row it turns white with the words (it
             // nearly vanished on the blue, VM 12-15).
-            else if reading.state == .noRoundTrip { Circle().fill(SelectionInk(base: DS.ink3)).frame(width: 7, height: 7) }
+            else if reading.state == .noRoundTrip { Circle().fill(SelectionInk(base: DS.ink2)).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
-                .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.ink3)
+                .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
         }
         .latencyRefreshing(reading)
         .animation(.easeOut(duration: 0.2), value: testing)
@@ -139,7 +139,7 @@ struct CoreAbsenceStatus: View {
 
     var body: some View {
         if starting { ProgressView().controlSize(.mini) }
-        else { Image(systemName: "power").foregroundStyle(DS.ink3).accessibilityHidden(true) }
+        else { Image(systemName: "power").foregroundStyle(DS.ink2).accessibilityHidden(true) }
         Text(verbatim: absence).lineLimit(1)
             .appHelp(starting ? L("内核就绪后显示延迟读数，可切换节点") : L("内核未运行：读数为上次测试的结果或“—”，切换节点需先启动内核"))
     }

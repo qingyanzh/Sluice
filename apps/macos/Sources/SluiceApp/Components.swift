@@ -36,7 +36,7 @@ extension Core.State {
 ///
 /// - Lit (a state colour): tinted glass. Light: the colour as a solid lens under a white symbol.
 ///   Dark: a deep translucent lens with the symbol in the colour, so it never turns pastel-on-white.
-/// - Off (`DS.off` / `DS.ink3`): clear glass with the symbol in quiet ink — nothing lit.
+/// - Off (`DS.off` / `DS.ink2`): clear glass with the symbol in quiet ink — nothing lit.
 /// - Working (`pulsing`): a still ring of the colour around the lens; when it starts working, one
 ///   sweep of light crosses the lens and stops. Nothing loops (see `StatusDot`).
 struct StateOrb: View {
@@ -50,7 +50,7 @@ struct StateOrb: View {
     @State private var sweeps = 0
 
     private var dark: Bool { colorScheme == .dark }
-    private var lit: Bool { tone != DS.off && tone != DS.ink3 }
+    private var lit: Bool { tone != DS.off && tone != DS.ink2 }
     /// The lens colour. Amber text is deepened for contrast and goes muddy as a fill; the fill
     /// takes its brighter step.
     private var lens: Color { tone }
@@ -66,7 +66,7 @@ struct StateOrb: View {
             GlassLens(tint: lit ? lens : nil, size: size, sweeps: sweeps)
             Image(systemName: symbol)
                 .font(.system(size: size * 0.4, weight: .semibold))
-                .foregroundStyle(lit ? (dark ? lens : Color.white) : DS.ink3)
+                .foregroundStyle(lit ? (dark ? lens : Color.white) : DS.ink2)
                 .shadow(color: lit && !dark ? Color.black.opacity(0.18) : .clear, radius: 0.5, y: 0.5)
                 .contentTransition(.symbolEffect(.replace))
         }
@@ -196,7 +196,7 @@ struct TogglePill: View {
                     .symbolEffect(.bounce, value: on)
                 // The system button font (13 pt regular), as every glass button's title.
                 Text(title)
-                Circle().fill(on || warning ? tone : DS.ink3.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
+                Circle().fill(on || warning ? tone : DS.ink2.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
             }
             .foregroundStyle(on || warning ? tone : DS.ink)
             .animation(DS.highlight, value: on)
@@ -232,7 +232,7 @@ struct AnyButtonStyle: ButtonStyle {
 func latencyStyle(_ latency: Int?) -> (String, Color) {
     let color: Color
     switch LatencyClassification(milliseconds: latency) {
-    case .untested, .noRoundTrip: color = DS.ink3
+    case .untested, .noRoundTrip: color = DS.ink2
     case .good: color = Verdict.ok.color
     case .ok: color = Verdict.attention.color
     case .slow, .timeout: color = Verdict.problem.color
@@ -257,7 +257,7 @@ struct LatencyBadge: View {
                 // The dot carries the state; the figure stays in text colour so a long list of
                 // ordinary latencies reads calm. Only a failure turns the words red.
                 Text(untested ? "—" : text).font(DS.footnote.monospacedDigit())
-                    .foregroundStyle(untested ? DS.ink3.opacity(0.7) : LatencyClassification(milliseconds: latency) == .timeout ? Verdict.problem.color : DS.ink2)
+                    .foregroundStyle(untested ? DS.ink2.opacity(0.7) : LatencyClassification(milliseconds: latency) == .timeout ? Verdict.problem.color : DS.ink2)
                     .liveFigure(Double(latency ?? -1))
             }
         }
@@ -677,7 +677,7 @@ struct CardTitle: View {
             if let tint {
                 ThemedGlyph(symbol: icon, tint: tint, size: 22)
             } else {
-                Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink3)
+                Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
             }
         }
         .labelStyle(BadgeLabelStyle())
@@ -700,7 +700,7 @@ struct PageFootnote: View {
     var action: (String, () -> Void)? = nil
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(L(text)).font(DS.body).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            Text(L(text)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             if let action { Button(L(action.0), action: action.1).inlineLink() }
         }
         .padding(.horizontal, 4).padding(.top, 2)
@@ -1175,7 +1175,7 @@ struct TakeoverToolbarButton: View {
                 // warning colour when on but not doing its job; the words alone read too faint.
                 // The theme blue itself: in the window toolbar `.tint` resolves to the system
                 // accent, not the theme's (user, 12-12).
-                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(DS.ink3.opacity(0.5)))
+                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(DS.ink2.opacity(0.5)))
                     .frame(width: 6, height: 6).frame(width: 10, height: 10)
                     .accessibilityHidden(true)
             }
@@ -1435,7 +1435,7 @@ struct LoadingRows: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(L(label)).font(DS.body).foregroundStyle(DS.ink3)
+                Text(L(label)).font(DS.body).foregroundStyle(DS.ink2)
             }
             .padding(.horizontal, 12).frame(height: rowHeight)
             GeometryReader { geometry in

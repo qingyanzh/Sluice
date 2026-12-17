@@ -274,7 +274,7 @@ struct GroupConfigSheet: View {
                 }
             }.scrollBarRoom()
             Text("系统可能要求定位权限以提供 Wi-Fi 名称，无法读取的条件不会匹配，可改用路由器地址或本地 IP 网段作为条件")
-                .font(DS.footnote).foregroundStyle(DS.ink3)
+                .font(DS.footnote).foregroundStyle(DS.ink2)
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -298,7 +298,7 @@ struct GroupConfigSheet: View {
 
     private func networkConditionRow(_ index: Int) -> some View {
         HStack(spacing: 12) {
-            Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20)
+            Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).frame(width: 20)
             SheetPicker(selection: mappingBinding(index, \.kind),
                         choices: StructuredConfig.Group.NetworkMapping.kinds.map { SheetChoice(value: $0, title: $0) }, placeholder: "条件类型")
                 .frame(width: 130)
@@ -357,7 +357,7 @@ struct GroupConfigSheet: View {
             }
             let visible = visibleCandidates
             HStack {
-                Text("\(visible.count) 项").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3)
+                Text("\(visible.count) 项").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2)
                 Spacer()
                 Button(choosingNodes ? "完成选择" : "批量选择") { choosingNodes.toggle(); nodeSelection = [] }
                     .inlineLink()
@@ -400,13 +400,13 @@ struct GroupConfigSheet: View {
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(candidate.title).lineLimit(2).truncationMode(.middle)
-                            Text(candidate.detail).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                            Text(candidate.detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                         }
                         Spacer(minLength: 6)
                         // Whether the candidate is in the group: the "on" state of the row's
                         // add/remove toggle, the accent's own use (6.4).
                         Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
-                            .foregroundStyle(added ? AccentRole.on.color : DS.ink3)
+                            .foregroundStyle(added ? AccentRole.on.color : DS.ink2)
                             .contentTransition(.symbolEffect(.replace))
                     }
                         .contentShape(Rectangle())
@@ -419,7 +419,7 @@ struct GroupConfigSheet: View {
             .overlay {
                 if visible.isEmpty && !loadingNodes {
                     // The glossary's empty-list form (第 8 节: “暂无…”).
-                    Text(search.isEmpty ? "此来源暂无节点" : "暂无匹配的节点").font(DS.body).foregroundStyle(DS.ink3)
+                    Text(search.isEmpty ? "此来源暂无节点" : "暂无匹配的节点").font(DS.body).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -451,7 +451,7 @@ struct GroupConfigSheet: View {
             HStack {
                 Text("成员").font(DS.heading)
                 // Only where the order matters: the type's own explanation is under 类型.
-                if !choosingMembers && group.type.lowercased() == "fallback" { Text(L("按列表顺序决定优先级，可拖动排序")).font(DS.footnote).foregroundStyle(DS.ink3) }
+                if !choosingMembers && group.type.lowercased() == "fallback" { Text(L("按列表顺序决定优先级，可拖动排序")).font(DS.footnote).foregroundStyle(DS.ink2) }
                 Spacer()
                 Button(choosingMembers ? "完成选择" : "批量选择") { choosingMembers.toggle(); memberSelection = [] }
                     .inlineLink().disabled(group.members.isEmpty)
@@ -509,7 +509,7 @@ struct GroupConfigSheet: View {
             .overlay {
                 if group.members.isEmpty && group.sources.isEmpty {
                     VStack(spacing: 8) {
-                        Image(systemName: "tray").font(DS.display).foregroundStyle(DS.ink3)
+                        Image(systemName: "tray").font(DS.display).foregroundStyle(DS.ink2)
                         Text("从左侧添加节点或策略组").font(DS.body).foregroundStyle(DS.ink2)
                     }
                 }
@@ -536,13 +536,13 @@ struct GroupConfigSheet: View {
                     if value { memberSelection.insert(member) } else { memberSelection.remove(member) }
                 })).toggleStyle(.checkbox).labelsHidden()
             }
-            Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink3).frame(width: 20, alignment: .trailing)
-            Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink3)
+            Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).frame(width: 20, alignment: .trailing)
+            Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink2)
             VStack(alignment: .leading, spacing: 2) {
                 Text(node?.name ?? (Outbound.isBuiltIn(member) ? Outbound.title(member) : subscriptionNodeLabel(member)))
                     .lineLimit(2).truncationMode(.middle)
                 Text(node?.source ?? (chains.contains(member) ? "链路节点" : localGroups.contains(member) ? "策略组" : Outbound.isBuiltIn(member) ? "内置" : "本地节点"))
-                    .font(DS.footnote).foregroundStyle(DS.ink3)
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
             }
             Spacer(minLength: 6)
             if missing {

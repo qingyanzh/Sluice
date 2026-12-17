@@ -212,7 +212,7 @@ struct NodeQualityDetail: View {
                             Text(DisplayFormat.latency(milliseconds: entry.summary.averageMs))
                                 .font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).fixedSize()
                         } else {
-                            Text("未测试").font(DS.body).foregroundStyle(DS.ink3).gridCellColumns(3)
+                            Text("未测试").font(DS.body).foregroundStyle(DS.ink2).gridCellColumns(3)
                         }
                     }
                 }

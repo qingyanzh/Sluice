@@ -458,8 +458,8 @@ struct SendDiagnosticsSheet: View {
                         Button("使用账户邮箱") { useAccountEmail = true }.inlineLink().disabled(sending)
                     }
                 }
-                Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.body)
-                    .foregroundStyle(contactValid ? DS.ink3 : Verdict.problem.color)
+                Text(contactValid ? "回复将发至此邮箱，留空则不回复" : "邮箱格式不正确").font(DS.footnote)
+                    .foregroundStyle(contactValid ? DS.ink2 : Verdict.problem.color)
             }
             VStack(alignment: .leading, spacing: 8) {
                 Button("添加附件…", systemImage: "paperclip") { choosingAttachments = true }
@@ -479,7 +479,7 @@ struct SendDiagnosticsSheet: View {
                     .font(DS.body).disabled(sending)
                 }
                 Text("最多 5 个图片或文件，附件按原样发送，发送前遮盖敏感信息，附件原始大小与最终报告均不超过 8 MB")
-                    .font(DS.body).foregroundStyle(DS.ink3)
+                    .font(DS.footnote).foregroundStyle(DS.ink2)
             }
             SheetFooter(error: formError, primary: sending ? "正在发送…" : "发送", enabled: !sending && contactValid,
                         cancelEnabled: !sending, cancel: { dismiss() }) {

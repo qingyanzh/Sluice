@@ -76,8 +76,8 @@ enum DS {
     //   well         #E8EBEF    #202328    0.938 / 0.255   grouped content inside a card
     //   wellStrong   #DFE3E9    #282C31    0.915 / 0.290   hover, pressed
     //   ink          #1D232C    #E9EBEF    titles, labels, every number
-    //   ink2         #454A52    #B9C0CC    supporting text, units
-    //   ink3         #5A5F66    #9AA2B3    hints, placeholders
+    //   ink2         #5A5F66    #9AA2B3    descriptions, details, units, hints
+    //   inkFaint     #8C9096    #6E7480    empty and unavailable
     //   accent       #3464C1    #84ACF5    action, selection, current page, proxied traffic
     //   ok           #1B7A4E    #68C894    a check passed, health
     //   warn         #9C5E07    #EFB05C    needs attention
@@ -109,10 +109,14 @@ enum DS {
     /// stays readable on every surface (the system's translucent label colours read too faint).
     /// Primary text: titles, names and every important word.
     static let ink = tone(light: 0x1D232C, dark: 0xE9EBEF)
-    /// Secondary text: details under a name, other columns, helper text.
-    static let ink2 = tone(light: 0x454A52, dark: 0xB9C0CC)
-    /// The faintest text allowed: hints, placeholders, "—"; still above 4.5:1.
-    static let ink3 = tone(light: 0x5A5F66, dark: 0x9AA2B3)
+    /// The second ink, the only other one for text that works (user 12-17, after Claude Duet,
+    /// which measures two: #262626 and #6B6B6B): descriptions, details under a name, other
+    /// columns, units, read-only values, hints. Still above 4.5:1. The 2.1.8 ink between this
+    /// and the title's (#454A52) is gone: with three near-black inks every line read alike.
+    static let ink2 = tone(light: 0x5A5F66, dark: 0x9AA2B3)
+    /// Empty and unavailable: a "—" with nothing behind it, a step not reached, a switch that is
+    /// off (Duet's disabled rows measure #939393). Never for words that must be read.
+    static let inkFaint = tone(light: 0x8C9096, dark: 0x6E7480)
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
@@ -208,12 +212,10 @@ enum DS {
     static let fieldHighlight = Color.white.opacity(0.12)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
-    /// Informational tone: secondary text.
-    static let info = Color(nsColor: .secondaryLabelColor)
     /// Icons beside titles and options are bare symbols, no tile: the IP card's globe sets the
-    /// size (`iconGlyph`, 15 pt semibold). At rest they take this calm slate blue; on, active or
-    /// selected the accent (or their state colour); a card may give its icon a category hue.
-    static let iconRest = info
+    /// size (`iconGlyph`, 15 pt semibold). At rest they take the second ink; on, active or
+    /// selected the accent (or their state colour).
+    static let iconRest = ink2
     static let iconGlyph = Font.body.weight(.semibold)
 
     /// The window's background: the system's (design-system.md 6.3).
@@ -516,9 +518,11 @@ struct EmptyState: View {
     var secondary: (String, () -> Void)?
     var body: some View {
         ContentUnavailableView {
-            Label { Text(title) } icon: { Image(systemName: icon) }
+            // Each text its own ink (design-system.md 6.2): left to the system, the title drew grey
+            // on a table and the inspector's root ink turned the description black.
+            Label { Text(title).foregroundStyle(DS.ink) } icon: { Image(systemName: icon).foregroundStyle(DS.ink2) }
         } description: {
-            if !detail.isEmpty { Text(detail) }
+            if !detail.isEmpty { Text(detail).foregroundStyle(DS.ink2) }
         } actions: {
             if let action { Button(action.0, action: action.1) }
             if let secondary { Button(secondary.0, action: secondary.1) }
@@ -532,7 +536,7 @@ struct EmptyState: View {
 /// capsule or wash turns a normal count or setting into a verdict.
 struct StatusBadge: View {
     let text: String
-    var tone: Color = .secondary
+    var tone: Color = DS.ink2
     @Environment(\.onHero) private var onHero
     var body: some View {
         Text(text)

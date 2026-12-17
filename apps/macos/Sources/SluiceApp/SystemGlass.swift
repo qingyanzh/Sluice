@@ -207,8 +207,8 @@ private struct SystemGlassMenu: ViewModifier {
             content
                 .menuStyle(.borderlessButton).menuIndicator(.visible)
                 .font(.body)
-                .foregroundStyle(!enabled ? DS.ink3 : prominent ? Color.white : DS.accent)
-                .tint(!enabled ? DS.ink3 : prominent ? Color.white : DS.accent)
+                .foregroundStyle(!enabled ? DS.ink2 : prominent ? Color.white : DS.accent)
+                .tint(!enabled ? DS.ink2 : prominent ? Color.white : DS.accent)
                 .frame(minHeight: GlassButtonSize.content)
                 .padding(.horizontal, 12).padding(.vertical, 4)
                 .background { ThemeCapsule(prominent: prominent, destructive: false, enabled: enabled, pressed: false) }
@@ -287,7 +287,7 @@ struct ThemeButtonStyle: ButtonStyle {
         configuration.label
             .font(small ? DS.footnote : DS.body)
             .lineLimit(1)
-            .foregroundStyle(!enabled ? DS.ink3 : prominent ? Color.white : hue)
+            .foregroundStyle(!enabled ? DS.ink2 : prominent ? Color.white : hue)
             .padding(.horizontal, size == .large ? 16 : small ? 8 : 12)
             .frame(minHeight: height)
             .background { ThemeCapsule(prominent: prominent, destructive: destructive, enabled: enabled, pressed: configuration.isPressed) }

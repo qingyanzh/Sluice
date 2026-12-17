@@ -67,12 +67,12 @@ enum GuardPrivacyText {
 extension GuardStatus.Node {
     var udpText: String { GuardPrivacyText.udp(capability: udpCapability, exit: udpExit) }
     var udpTone: Color {
-        guard udpCapability == "supported" else { return DS.ink3 }
+        guard udpCapability == "supported" else { return DS.ink2 }
         switch udpExit?.state {
         case "verified": return DS.ink2
         case "mismatch", "unstable", "leak": return Verdict.problem.color
         case "failed", "expired": return Verdict.attention.color
-        default: return DS.ink3
+        default: return DS.ink2
         }
     }
 }
@@ -104,8 +104,8 @@ struct GuardProtocolSummary: View {
                     .font(DS.footnote).foregroundStyle(node.udpTone).fixedSize(horizontal: false, vertical: true)
                     .appHelp(node.udpExit?.error ?? "")
             }
-            if nodes.count > 4 { Text("另有 \(nodes.count - 4) 个节点").font(DS.footnote).foregroundStyle(DS.ink3) }
-            Text(ech).font(DS.footnote).foregroundStyle(DS.ink3).fixedSize(horizontal: false, vertical: true)
+            if nodes.count > 4 { Text("另有 \(nodes.count - 4) 个节点").font(DS.footnote).foregroundStyle(DS.ink2) }
+            Text(ech).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
         }
         .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
         .frame(maxWidth: alignment == .leading ? .infinity : nil, alignment: alignment == .leading ? .leading : .trailing)

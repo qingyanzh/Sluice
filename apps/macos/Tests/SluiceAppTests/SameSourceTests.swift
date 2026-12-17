@@ -97,10 +97,10 @@ final class SameSourceTests: XCTestCase {
         // The tag: one word per state, the same as the inspector's; neutral unless an exception.
         let tag = ExitFlowCard.tag(exit(passed))
         XCTAssertEqual(tag?.0, String(format: L("守护 · %@"), L("已核实")))
-        XCTAssertEqual(tag?.1, DS.ink3, "已核实 is not drawn in the accent colour (7.4)")
+        XCTAssertEqual(tag?.1, DS.ink2, "已核实 is not drawn in the accent colour (7.4)")
         for unknown in [node(nil).verdict, node(nil, checking: true).verdict] {
             XCTAssertEqual(ExitFlowCard.tag(exit(unknown))?.0, String(format: L("守护 · %@"), L("检测中")))
-            XCTAssertEqual(ExitFlowCard.tag(exit(unknown))?.1, DS.ink3)
+            XCTAssertEqual(ExitFlowCard.tag(exit(unknown))?.1, DS.ink2)
         }
         XCTAssertEqual(ExitFlowCard.tag(exit(nil))?.0, String(format: L("守护 · %@"), L("检测中")))
         XCTAssertEqual(ExitFlowCard.tag(exit(node("mismatch").verdict))?.1, Verdict.problem.color)

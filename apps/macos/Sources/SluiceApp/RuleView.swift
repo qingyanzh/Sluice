@@ -316,7 +316,7 @@ struct RuleView: View {
         let reorderable = filter.isEmpty && core.canChangeProfile
         return Table(of: RuleRow.self, selection: $selection, columnCustomization: columnCustomization) {
             TableColumn("序号") { (rule: RuleRow) in
-                Text(verbatim: "\(place[rule.id] ?? rule.id)").monospacedDigit().cellForeground(DS.ink3, soft: true)
+                Text(verbatim: "\(place[rule.id] ?? rule.id)").monospacedDigit().cellForeground(DS.ink2, soft: true)
             }
             .width(min: 36, ideal: ideal("number"), max: 60).alignment(.trailing)
             .customizationID("number").disabledCustomizationBehavior(.visibility)
@@ -343,7 +343,7 @@ struct RuleView: View {
             // The connections the rule decided while the core runs (`GET /v1/rules`).
             TableColumn("命中") { (rule: RuleRow) in
                 Text(verbatim: hits[rule.id].map { DisplayFormat.count(Int($0)) } ?? DisplayFormat.none)
-                    .monospacedDigit().cellForeground(hits[rule.id].map { $0 > 0 } == true ? DS.ink : DS.ink3, soft: true)
+                    .monospacedDigit().cellForeground(hits[rule.id] == nil ? DS.inkFaint : hits[rule.id].map { $0 > 0 } == true ? DS.ink : DS.ink2, soft: true)
             }
             .width(min: 48, ideal: ideal("hits"), max: 90).alignment(.trailing).customizationID("hits")
         } rows: {
@@ -515,8 +515,8 @@ struct RuleView: View {
                     // One run of words that wraps: rule · group → exit, whole (VM 12-15: the rule and the
                     // group were cut on one line, and nothing stood between the group and the node).
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink3)
-                        Text("\(Text(verbatim: result.rule).font(DS.bodyStrong)) \(Text(verbatim: "·").foregroundStyle(DS.ink3)) \(Text(verbatim: subscriptionNodeLabel(result.policy)).foregroundStyle(DS.ink2)) \(Text(verbatim: "→").foregroundStyle(DS.ink3)) \(Text(verbatim: Outbound.title(result.outbound)))",
+                        Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
+                        Text("\(Text(verbatim: result.rule).font(DS.bodyStrong)) \(Text(verbatim: "·").foregroundStyle(DS.ink2)) \(Text(verbatim: subscriptionNodeLabel(result.policy)).foregroundStyle(DS.ink2)) \(Text(verbatim: "→").foregroundStyle(DS.ink2)) \(Text(verbatim: Outbound.title(result.outbound)))",
                              tableName: "RuleTestLine")
                             .font(DS.body).fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
@@ -949,7 +949,7 @@ struct RuleTargetCell: View {
                     .lineLimit(1).truncationMode(.tail).appHelp(rule.value)
             }
             if !rule.options.isEmpty {
-                Text(verbatim: rule.options).font(DS.codeSmall).cellForeground(DS.ink3, soft: true).lineLimit(1).layoutPriority(-1)
+                Text(verbatim: rule.options).font(DS.codeSmall).cellForeground(DS.ink2, soft: true).lineLimit(1).layoutPriority(-1)
             }
         }
     }

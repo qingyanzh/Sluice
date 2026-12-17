@@ -56,7 +56,7 @@ struct UndoToast: View {
                     Button("撤销") { Task { await core.undo(offer) } }
                         .glassButton()
                     Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.footnote) }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink3).actionHelp("关闭", detail: "不撤销")
+                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("关闭", detail: "不撤销")
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(DS.floating, in: Capsule())
