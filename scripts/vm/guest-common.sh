@@ -70,6 +70,8 @@ install_helper() {
   <key>StandardErrorPath</key><string>$here/logs/helper-daemon.log</string>
 </dict></plist>
 PLIST
+  # A helper an earlier run left loaded would answer instead, with its own core path.
+  sudo launchctl bootout "system/$label" 2>/dev/null && sleep 1
   sudo launchctl bootstrap system "$plist" || fail "launchctl bootstrap"
   hello=$("$helper" client hello); echo "$hello"
   check "helper protocol 10 answers as root" "[[ '$hello' == *'version 10'* && '$hello' == *'uid 0'* ]]"

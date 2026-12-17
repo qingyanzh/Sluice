@@ -26,6 +26,11 @@ enum KillSwitch {
     /// nothing leaves). Touched only on the helper's kill-switch queue.
     nonisolated(unsafe) static var core: TunnelOwner.Core?
     static var tokenFile: String { directory + "/kill-switch.token" }
+    /// The sub-anchor the core fills while the network wants a web login (`privileged::
+    /// CAPTIVE_ANCHOR`): only the system's check by its own account, the login page's addresses
+    /// and the network's DNS for mDNSResponder, written by netops from the core's verdict.
+    /// The helper only mounts it and empties it whenever no core runs.
+    static var captiveAnchor: String { anchor + "/captive" }
 
     /// Never blocked: loopback, private and link-local ranges, multicast and broadcast.
     static let localNetworks = [
@@ -64,6 +69,8 @@ enum KillSwitch {
         # miss the listener's SYN-ACK and let the rule below block it.
         pass out quick on lo0 proto { tcp, udp } all flags any no state
         \(pass)pass out quick proto { tcp, udp } to <sluice_local>
+        # A web login while it lasts (empty otherwise; see `captiveAnchor`).
+        anchor "captive" all
         block return out quick proto { tcp, udp } all
 
         """
@@ -183,6 +190,8 @@ enum KillSwitch {
     static func adopt(core found: TunnelOwner.Core?) {
         guard core != found else { return }
         core = found
+        // A core that is gone no longer vouches for a web login in progress.
+        if found == nil { clearCaptive() }
         log(found.map { "kill switch lets through tunnel \($0.tunnel ?? "none")\($0.group.map { ", group \($0)" } ?? "")" }
             ?? "kill switch core gone; nothing leaves through a tunnel")
         guard engaged else { return }
@@ -220,6 +229,7 @@ enum KillSwitch {
     }
 
     static func release() throws {
+        clearCaptive()
         try discardStaleToken(tokenFile, boot: bootIdentifier)
         try release(stateFile: stateFile, tokenFile: tokenFile, run: { pfctl($0) })
         log("kill switch off")
@@ -250,9 +260,16 @@ enum KillSwitch {
     /// No core runs when the helper starts, so no tunnel is let through. Older helpers wrote
     /// the fake-IP range here; any content means on.
     static func restoreAtLaunch() {
+        clearCaptive()
         guard engaged else { return }
         core = nil
         do { try engage() } catch { log("kill switch restore failed: \(error.localizedDescription)") }
+    }
+
+    /// Empties the web-login sub-anchor; an anchor that was never loaded is already empty.
+    static func clearCaptive() {
+        let (status, output) = pfctl(["-a", captiveAnchor, "-F", "rules"], input: nil)
+        if status != 0, !output.contains("does not exist") { log("could not clear the web-login pass: \(output)") }
     }
 
     struct Reference: Codable { let boot: String; let token: String }

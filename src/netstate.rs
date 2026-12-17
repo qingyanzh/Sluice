@@ -486,13 +486,22 @@ impl Machine {
 /// What was last published, and since when each layer has been in its state.
 struct Published { generation: u64, state: State, reports: [LayerReport; 4] }
 
-struct Shared { machine: Machine, dark: Option<(Instant, bool)>, published: Option<Published>, since: [Instant; 4], dns: Vec<IpAddr> }
+struct Shared {
+    machine: Machine, dark: Option<(Instant, bool)>, published: Option<Published>, since: [Instant; 4], dns: Vec<IpAddr>,
+    /// The physical interface the network is on.
+    interface: String,
+    /// The login page's addresses the web-login check found, with the generation it ran in.
+    portal: (u64, Vec<IpAddr>),
+    /// The kill switch's web-login pass as last asked of netops (`privileged::captive_pass`).
+    pass: Option<crate::privileged::CaptivePass>,
+}
 
 fn shared() -> &'static Mutex<Shared> {
     static SHARED: std::sync::OnceLock<Mutex<Shared>> = std::sync::OnceLock::new();
     SHARED.get_or_init(|| {
         let now = Instant::now();
-        Mutex::new(Shared { machine: Machine::new(now, asleep_so_far()), dark: None, published: None, since: [now; 4], dns: Vec::new() })
+        Mutex::new(Shared { machine: Machine::new(now, asleep_so_far()), dark: None, published: None, since: [now; 4], dns: Vec::new(),
+            interface: String::new(), portal: (0, Vec::new()), pass: None })
     })
 }
 
@@ -774,9 +783,10 @@ async fn watch() {
                 let m = &shared.machine;
                 log::info!("network {} (generation {}{})", m.state.name(), m.generation, if woke { ", after sleep" } else { "" });
             }
-            if let Some(network) = network { shared.dns = network.dns; }
+            if let Some(network) = network { shared.dns = network.dns; shared.interface = network.interface; }
             let due = shared.machine.due(now, dark);
             publish_changes(&mut shared, now);
+            sync_pass(&mut shared);
             (due, shared.dns.clone())
         };
         start_probes(due, dns);
@@ -794,8 +804,13 @@ fn start_probes(due: Due, dns: Vec<IpAddr>) {
     }
     if let Some(generation) = due.captive {
         tokio::spawn(async move {
-            let answer = tokio::time::timeout(CAPTIVE_TIMEOUT * 4, captive_probe(dns)).await.unwrap_or(CaptiveAnswer::Silent);
+            let (answer, portal) = tokio::time::timeout(CAPTIVE_TIMEOUT * 4, captive_probe(dns)).await.unwrap_or((CaptiveAnswer::Silent, Vec::new()));
             finish(|m, now| m.captive_answered(generation, answer, now));
+            if matches!(answer, CaptiveAnswer::Portal(_)) {
+                let mut shared = shared().lock();
+                shared.portal = (generation, portal);
+                sync_pass(&mut shared);
+            }
         });
     }
     if let (Some(generation), Some(source)) = (due.exit, exit_source()) {
@@ -813,6 +828,34 @@ fn finish(f: impl FnOnce(&mut Machine, Instant) -> bool) {
     let mut shared = shared().lock();
     f(&mut shared.machine, now);
     publish_changes(&mut shared, now);
+    sync_pass(&mut shared);
+}
+
+/// The web-login pass this state calls for (docs/design-notes.md “认证网络与断网保护”): while
+/// this generation's check found a login page, its addresses on this interface and the
+/// network's own DNS; otherwise none. The verdict is this module's; netops only writes it.
+fn wanted_pass(machine: &Machine, interface: &str, portal: &(u64, Vec<IpAddr>), dns: &[IpAddr]) -> Option<crate::privileged::CaptivePass> {
+    if !machine.portal() || portal.0 != machine.generation || portal.1.is_empty() || interface.is_empty() { return None; }
+    let fake = |ip: &IpAddr| crate::fakeip::is_ours(ip) || matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 198 && v4.octets()[1] & 0xfe == 18);
+    Some(crate::privileged::CaptivePass {
+        interface: interface.to_string(),
+        portal: portal.1.iter().copied().take(8).collect(),
+        dns: dns.iter().copied().filter(|ip| !fake(ip)).take(4).collect(),
+    })
+}
+
+/// Asks netops for the pass the state calls for when it differs from the last one asked.
+fn sync_pass(shared: &mut Shared) {
+    let wanted = wanted_pass(&shared.machine, &shared.interface, &shared.portal, &shared.dns);
+    if wanted == shared.pass { return; }
+    shared.pass = wanted.clone();
+    match &wanted {
+        Some(pass) => log::info!("web login: the kill switch lets the login page {:?} and the system's check through on {}", pass.portal, pass.interface),
+        None => log::info!("web login over: the kill switch's pass is cleared"),
+    }
+    tokio::task::spawn_blocking(move || {
+        if let Err(e) = crate::privileged::captive_pass(wanted) { log::warn!("web-login pass: {e:#}"); }
+    });
 }
 
 /// Interface and routers of the primary physical service; `None` without an IPv4 router or
@@ -845,29 +888,43 @@ async fn probe_once() -> bool {
 /// The web-login check: `path::CAPTIVE_HOST` resolved by the physical network's own DNS
 /// (a login page often answers for every name) and asked over the physical interface. Without
 /// the network's own DNS servers there is nothing to ask that is not Sluice's: no answer.
-async fn captive_probe(dns: Vec<IpAddr>) -> CaptiveAnswer {
+/// With a login page, also its addresses: the one that answered and those its redirect names.
+async fn captive_probe(dns: Vec<IpAddr>) -> (CaptiveAnswer, Vec<IpAddr>) {
     let servers: Vec<SocketAddr> = dns.into_iter().map(|ip| SocketAddr::new(ip, 53)).collect();
-    if servers.is_empty() { return CaptiveAnswer::Silent; }
+    if servers.is_empty() { return (CaptiveAnswer::Silent, Vec::new()); }
     let addresses = crate::dns::lookup_physical(path::CAPTIVE_HOST, &servers).await.unwrap_or_default();
     // Sluice's own fake addresses lead back into Sluice; a private one may be the login page.
     let fake = |ip: &IpAddr| crate::fakeip::is_ours(ip) || matches!(ip, IpAddr::V4(v4) if v4.octets()[0] == 198 && v4.octets()[1] & 0xfe == 18);
     for ip in addresses.into_iter().filter(|ip| !fake(ip) && !ip.is_loopback() && !ip.is_unspecified()).take(2) {
         let Ok(stream) = crate::util::connect_physical(SocketAddr::new(ip, 80), CAPTIVE_TIMEOUT).await else { continue };
-        let answer = captive_exchange(stream).await;
-        if answer != CaptiveAnswer::Silent { return answer; }
+        let (answer, response) = captive_exchange(stream).await;
+        if !matches!(answer, CaptiveAnswer::Portal(_)) {
+            if answer != CaptiveAnswer::Silent { return (answer, Vec::new()); }
+            continue;
+        }
+        let mut portal = vec![ip];
+        if let Some(host) = path::portal_location(&response) {
+            let named = match host.parse::<IpAddr>() {
+                Ok(literal) => vec![literal],
+                Err(_) => tokio::time::timeout(CAPTIVE_TIMEOUT, crate::dns::lookup_physical(&host, &servers)).await.ok().and_then(Result::ok).unwrap_or_default(),
+            };
+            portal.extend(named.into_iter().filter(|ip| !fake(ip) && !ip.is_loopback() && !ip.is_unspecified()));
+        }
+        portal.dedup();
+        return (answer, portal);
     }
-    CaptiveAnswer::Silent
+    (CaptiveAnswer::Silent, Vec::new())
 }
 
 /// One plain-HTTP request for the web-login page, and what came back within the time limit.
-async fn captive_exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S) -> CaptiveAnswer {
+async fn captive_exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S) -> (CaptiveAnswer, Vec<u8>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     // No User-Agent: on the plain-HTTP wire the request must not say which software sent it.
     let request = format!("GET {} HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
                           path::CAPTIVE_PATH, path::CAPTIVE_HOST);
     let deadline = tokio::time::Instant::now() + CAPTIVE_TIMEOUT;
     if tokio::time::timeout_at(deadline, stream.write_all(request.as_bytes())).await.map_or(true, |r| r.is_err()) {
-        return CaptiveAnswer::Silent;
+        return (CaptiveAnswer::Silent, Vec::new());
     }
     let mut response = Vec::new();
     let mut buffer = [0u8; 4096];
@@ -877,7 +934,7 @@ async fn captive_exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpi
             Ok(Ok(n)) => response.extend_from_slice(&buffer[..n]),
         }
     }
-    path::classify_captive(&response)
+    (path::classify_captive(&response), response)
 }
 
 /// Time this machine has spent asleep since boot. `Instant` (and every timeout built on it)

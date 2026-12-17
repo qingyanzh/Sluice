@@ -4985,6 +4985,13 @@
           "start_probes",
           "tokio::spawn(async move {",
           1,
+          "37c268dea4379d68240770119f1ea8f55e4cb142f4fb28523ed8e91cbffa1767"
+        ],
+        [
+          "async",
+          "start_probes",
+          "tokio::spawn(async move {",
+          1,
           "b098b02bce102b7e838b26045a035b53176662a2102603e6609f9ddf5508017a"
         ],
         [
@@ -4996,10 +5003,10 @@
         ],
         [
           "async",
-          "start_probes",
-          "tokio::spawn(async move {",
+          "sync_pass",
+          "tokio::task::spawn_blocking(move || {",
           1,
-          "e826f4d87993d0f9d7694dc7711113d57f25c528341855b838bb2ca555b1dea3"
+          "1d0fc1ec9db068b04abafda9c56f08c05539d99465b6372e8fdb34df26abcbfd"
         ],
         [
           "async",
@@ -5091,6 +5098,13 @@
       "sites": [
         [
           "async",
+          "captive_pf_local",
+          "let mut child = command.spawn().context(\"run pfctl\")?;",
+          1,
+          "de643b9d5124417e046d333c03a90d995e9fc70aa9382c5e24d07a606ae7fd23"
+        ],
+        [
+          "async",
           "connect_child",
           "std::thread::spawn(move || {",
           1,
@@ -5116,6 +5130,13 @@
           "std::thread::spawn(move || serve_sockets(sockets_ours));",
           1,
           "8642a75d1acc7a2b59f92184286ed009c34edf2cbcce277552fc3fcdf61aa0e6"
+        ],
+        [
+          "process",
+          "captive_pf_local",
+          "let mut command = Command::new(\"/sbin/pfctl\");",
+          1,
+          "f5600a2fa3c27cfbeffbb5d81c6bc20f8872700dbad0cf90c155ad7ef8417deb"
         ],
         [
           "process",

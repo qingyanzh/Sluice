@@ -44,6 +44,80 @@ pub enum Op {
     /// “认证网络与系统 DNS”): a temporary configd key of netops' session, gone when netops is.
     /// No servers removes it. Physical services' DNS is never changed.
     TunnelDns { interface: String, servers: Vec<IpAddr> },
+    /// While the network wants a web login (`netstate` decides): what the kill switch lets
+    /// leave besides the core, in the sub-anchor it mounts (`CAPTIVE_ANCHOR`). `None` clears it.
+    /// netops writes only its own template from checked addresses (`captive_rules`).
+    CaptivePass(Option<CaptivePass>),
+}
+
+/// The kill switch's sub-anchor for a web login (SluiceHelper `KillSwitch.rules` mounts it
+/// as `anchor "captive"` before its final block).
+pub const CAPTIVE_ANCHOR: &str = "com.apple/250.SluiceGuard/captive";
+
+/// What a web login needs to leave this Mac while the kill switch holds everything else
+/// (docs/design-notes.md “认证网络与断网保护”): the system's own check (`captiveagent`, its own
+/// account) and the login page the network showed. Nothing a person's apps send to anywhere
+/// else, so a guarded service never leaves from the real address.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptivePass {
+    /// The physical interface the network is on (`en0`).
+    pub interface: String,
+    /// The login page's addresses: those that answered the web-login check with a login page
+    /// and those its redirect named, resolved through the network's own DNS. Ports 80 and 443.
+    pub portal: Vec<IpAddr>,
+    /// The network's own DNS servers, for `mDNSResponder`'s lookups scoped to the interface
+    /// (the login window and `captiveagent` resolve through them). Port 53.
+    pub dns: Vec<IpAddr>,
+}
+
+/// The pf rules for `pass`, or why it is refused: an interface name, at most eight login page
+/// and four DNS addresses, each a single unicast address. `captiveagent` and `mdns` are the
+/// two system accounts' ids (`_captiveagent`, `_mdnsresponder`); a missing one adds no rule.
+pub fn captive_rules(pass: &CaptivePass, captiveagent: Option<u32>, mdns: Option<u32>) -> Result<String> {
+    let name = &pass.interface;
+    ensure!(!name.is_empty() && name.len() <= 15 && name.bytes().all(|b| b.is_ascii_alphanumeric()) && !name.starts_with("utun") && !name.starts_with("lo"),
+            "not a physical interface: {name:?}");
+    ensure!(!pass.portal.is_empty() && pass.portal.len() <= 8, "one to eight login page addresses");
+    ensure!(pass.dns.len() <= 4, "at most four DNS servers");
+    for ip in pass.portal.iter().chain(&pass.dns) {
+        let single = match ip {
+            IpAddr::V4(v4) => !(v4.is_unspecified() || v4.is_loopback() || v4.is_multicast() || v4.is_broadcast()
+                || (v4.octets()[0] == 198 && v4.octets()[1] & 0xfe == 18)),
+            IpAddr::V6(v6) => !(v6.is_unspecified() || v6.is_loopback() || v6.is_multicast()),
+        };
+        ensure!(single, "not a single host address: {ip}");
+    }
+    let list = |ips: &[IpAddr]| ips.iter().map(|ip| ip.to_string()).collect::<Vec<_>>().join(", ");
+    let mut rules = String::from("# Sluice: a web login while the kill switch is on (netops, from the core's verdict).\n");
+    if let Some(uid) = captiveagent {
+        rules += &format!("pass out quick on {name} proto tcp to any port {{ 80, 443 }} user {uid} flags any no state\n");
+    }
+    rules += &format!("pass out quick on {name} proto tcp to {{ {} }} port {{ 80, 443 }} flags any no state\n", list(&pass.portal));
+    if let (Some(uid), false) = (mdns, pass.dns.is_empty()) {
+        rules += &format!("pass out quick on {name} proto {{ tcp, udp }} to {{ {} }} port 53 user {uid} flags any no state\n", list(&pass.dns));
+    }
+    Ok(rules)
+}
+
+/// A system account's id, if this Mac has it.
+fn account_id(name: &str) -> Option<u32> {
+    let name = std::ffi::CString::new(name).ok()?;
+    // SAFETY: getpwnam takes a NUL-terminated name; its result is read at once.
+    let entry = unsafe { libc::getpwnam(name.as_ptr()) };
+    (!entry.is_null()).then(|| unsafe { (*entry).pw_uid })
+}
+
+/// Loads (`Some`) or clears (`None`) the web-login sub-anchor on this Mac (root).
+pub fn captive_pf_local(rules: Option<&str>) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new("/sbin/pfctl");
+    command.args(["-a", CAPTIVE_ANCHOR]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+    match rules { Some(_) => { command.args(["-f", "-"]); } None => { command.args(["-F", "rules"]); } }
+    let mut child = command.spawn().context("run pfctl")?;
+    if let (Some(text), Some(mut stdin)) = (rules, child.stdin.take()) { stdin.write_all(text.as_bytes())?; }
+    let output = child.wait_with_output()?;
+    ensure!(output.status.success(), "pfctl: {}", String::from_utf8_lossy(&output.stderr).trim());
+    Ok(())
 }
 
 /// What a core that runs as a user asks of the DNS journal netops keeps for it.
@@ -302,6 +376,8 @@ pub type OpenUtunFn = Box<dyn Fn(Ipv4Addr, Ipv4Addr, u16) -> Result<(OwnedFd, St
 pub type BindUdpFn = Box<dyn Fn(SocketAddr) -> Result<OwnedFd> + Send>;
 /// Publishes (Some) or removes (None) the tunnel's DNS key.
 pub type TunnelDnsFn = Box<dyn Fn(Option<(&str, &[IpAddr])>) -> Result<()> + Send>;
+/// Loads (Some rules) or clears (None) the kill switch's web-login sub-anchor.
+pub type CaptivePfFn = Box<dyn Fn(Option<&str>) -> Result<()> + Send>;
 
 /// How netops carries out a checked operation: the real system, or a test's stand-in.
 pub struct Host {
@@ -310,6 +386,7 @@ pub struct Host {
     pub bind_udp: BindUdpFn,
     pub journal: crate::sysnet::DnsJournal,
     pub tunnel_dns: TunnelDnsFn,
+    pub captive_pf: CaptivePfFn,
 }
 
 impl Host {
@@ -327,6 +404,7 @@ impl Host {
             }),
             journal: crate::sysnet::DnsJournal::system(),
             tunnel_dns: Box::new(crate::sysnet::tunnel_dns_local),
+            captive_pf: Box::new(captive_pf_local),
         }
     }
 }
@@ -378,6 +456,8 @@ struct Ledger {
     tunnel_dns: bool,
     /// Forwarding keys with the value each had before the core first changed it.
     forwarding: Vec<(String, String)>,
+    /// The web-login pass is loaded: a core that is gone no longer vouches for the network.
+    captive: bool,
 }
 
 impl Ledger {
@@ -406,6 +486,10 @@ impl Ledger {
     /// Puts back what the core left: DNS first (nothing resolves while it points at the
     /// stopped fake-IP listener), then forwarding, then routes, newest first.
     fn undo(&mut self, host: &Host, journal_held: bool) {
+        if std::mem::take(&mut self.captive) {
+            report(format_args!("the core ended with a web-login pass; clearing it"));
+            if let Err(e) = (host.captive_pf)(None) { report(format_args!("clear the web-login pass: {e:#}")); }
+        }
         if std::mem::take(&mut self.tunnel_dns) {
             report(format_args!("the core ended without removing its DNS; removing it"));
             if let Err(e) = (host.tunnel_dns)(None) { report(format_args!("remove the tunnel's DNS: {e:#}")); }
@@ -509,6 +593,17 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
                     } else {
                         (host.tunnel_dns)(Some((&interface, &servers)))?;
                         ledger.tunnel_dns = true;
+                    }
+                    Ok(String::new())
+                }
+                Op::CaptivePass(pass) => {
+                    match pass {
+                        Some(pass) => {
+                            let rules = captive_rules(&pass, account_id("_captiveagent"), account_id("_mdnsresponder"))?;
+                            (host.captive_pf)(Some(&rules))?;
+                            ledger.captive = true;
+                        }
+                        None => { (host.captive_pf)(None)?; ledger.captive = false; }
                     }
                     Ok(String::new())
                 }
@@ -656,6 +751,19 @@ pub fn tunnel_dns(interface: &str, servers: &[IpAddr]) -> Result<()> {
         return crate::sysnet::tunnel_dns_local((!servers.is_empty()).then_some((interface, servers)));
     }
     call(Op::TunnelDns { interface: interface.to_string(), servers: servers.to_vec() }).map(|_| ())
+}
+
+/// Sets (`Some`) or clears (`None`) the kill switch's web-login pass: through netops, or
+/// here when this core is root; a core that is neither (the CLI as a user, the Network
+/// Extension) has no kill switch to open and does nothing.
+pub fn captive_pass(pass: Option<CaptivePass>) -> Result<()> {
+    if remote() { return call(Op::CaptivePass(pass)).map(|_| ()); }
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 { return Ok(()); }
+    match pass {
+        Some(pass) => captive_pf_local(Some(&captive_rules(&pass, account_id("_captiveagent"), account_id("_mdnsresponder"))?)),
+        None => captive_pf_local(None),
+    }
 }
 
 /// A DNS journal operation in netops; only for a core connected to it.
@@ -890,6 +998,66 @@ pub fn connect_child() -> Result<()> {
 mod tests {
     use super::*;
 
+    /// netops writes only its template: the system's check by its account, the login page's
+    /// addresses on 80/443, the network's DNS for mDNSResponder; anything wider is refused.
+    #[test]
+    fn the_web_login_pass_is_only_its_template() {
+        let ip = |a: &str| a.parse::<IpAddr>().unwrap();
+        let pass = CaptivePass { interface: "en0".into(), portal: vec![ip("203.0.113.9"), ip("2001:db8::9")], dns: vec![ip("192.168.1.1")] };
+        let rules = captive_rules(&pass, Some(258), Some(65)).unwrap();
+        assert_eq!(rules.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>(), [
+            "pass out quick on en0 proto tcp to any port { 80, 443 } user 258 flags any no state",
+            "pass out quick on en0 proto tcp to { 203.0.113.9, 2001:db8::9 } port { 80, 443 } flags any no state",
+            "pass out quick on en0 proto { tcp, udp } to { 192.168.1.1 } port 53 user 65 flags any no state",
+        ]);
+        let without = captive_rules(&pass, None, None).unwrap();
+        assert!(!without.contains("user"), "a missing account adds no rule, never one for everyone: {without}");
+        let refused = |change: &dyn Fn(&mut CaptivePass)| { let mut p = pass.clone(); change(&mut p); captive_rules(&p, Some(258), Some(65)).is_err() };
+        assert!(refused(&|p| p.interface = "utun4".into()), "never Sluice's tunnel");
+        assert!(refused(&|p| p.interface = "en0 all".into()), "an interface is one name");
+        assert!(refused(&|p| p.interface = "lo0".into()));
+        assert!(refused(&|p| p.portal.clear()), "a pass needs a login page");
+        assert!(refused(&|p| p.portal = vec![ip("0.0.0.0")]), "not every address");
+        assert!(refused(&|p| p.portal = vec![ip("::")]));
+        assert!(refused(&|p| p.portal = vec![ip("224.0.0.1")]));
+        assert!(refused(&|p| p.portal = vec![ip("198.18.0.5")]), "never Sluice's fake range");
+        assert!(refused(&|p| p.portal = (1..=9).map(|n| ip(&format!("203.0.113.{n}"))).collect()), "at most eight");
+        assert!(refused(&|p| p.dns = (1..=5).map(|n| ip(&format!("192.0.2.{n}"))).collect()), "at most four DNS servers");
+    }
+
+    /// A core that ends with the pass loaded leaves it to netops, which clears it.
+    #[test]
+    fn netops_clears_a_pass_its_core_left() {
+        let (core, ops) = UnixStream::pair().unwrap();
+        let calls = std::sync::Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let log = calls.clone();
+        let server = std::thread::spawn(move || serve(ops, Host {
+            exec: Box::new(|_, _| bail!("unused")),
+            open_utun: Box::new(|_, _, _| bail!("unused")),
+            bind_udp: Box::new(|_| bail!("unused")),
+            journal: crate::sysnet::DnsJournal::at(std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy()),
+            tunnel_dns: Box::new(|_| Ok(())),
+            captive_pf: Box::new(move |rules| { log.lock().push(rules.map(str::to_string)); Ok(()) }),
+        }));
+        let remote = Remote::new(core, false);
+        let call = |op: Op| -> Result<String> {
+            let stream = remote.stream.lock();
+            let id = remote.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            send(&stream, &Request { id, op }, None)?;
+            let (reply, _): (Reply, Option<OwnedFd>) = receive(&stream)?;
+            reply.result.map_err(|e| anyhow!(e))
+        };
+        let pass = CaptivePass { interface: "en0".into(), portal: vec!["203.0.113.9".parse().unwrap()], dns: vec![] };
+        assert!(call(Op::CaptivePass(Some(CaptivePass { interface: "utun3".into(), ..pass.clone() }))).is_err());
+        call(Op::CaptivePass(Some(pass))).unwrap();
+        drop(remote);
+        server.join().unwrap().unwrap();
+        let calls = calls.lock();
+        assert_eq!(calls.len(), 2, "loaded once, cleared once: {calls:?}");
+        assert!(calls[0].as_deref().is_some_and(|r| r.contains("203.0.113.9")));
+        assert_eq!(calls[1], None, "the core is gone: its pass goes with it");
+    }
+
     fn s(args: &[&str]) -> Vec<String> { args.iter().map(|a| a.to_string()).collect() }
 
     #[test]
@@ -990,6 +1158,7 @@ mod tests {
             bind_udp: Box::new(|addr| Ok(OwnedFd::from(std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), 0))?))),
             journal: crate::sysnet::DnsJournal::at(std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy()),
             tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
+            captive_pf: Box::new(|_| Ok(())),
         }));
         let remote = Remote::new(core, false);
         let call = |op: Op| -> Result<(String, Option<OwnedFd>)> {
@@ -1114,6 +1283,7 @@ mod tests {
             bind_udp: Box::new(|_| bail!("unused")),
             journal: crate::sysnet::DnsJournal::at(at),
             tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
+            captive_pf: Box::new(|_| Ok(())),
         }));
         let remote = Remote::new(core, false);
         let call = |op: Op| -> Result<String> {
