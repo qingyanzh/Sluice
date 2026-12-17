@@ -378,6 +378,10 @@ struct ExitFlowLayout {
         /// The dots' speed and number, in three steps: a rate that wobbles does not move them.
         let speed: Double
         let count: Int
+        /// Some of this app's requests to this exit were refused: a red mark where the line
+        /// ends, instead of a second, broken line over it (review 12-17).
+        var refused = false
+        var end: CGPoint = .zero
     }
     let lines: [Line]
 
@@ -429,7 +433,13 @@ struct ExitFlowLayout {
             guard let y = exitY[exit] else { continue }
             ends.merge(stack(list.sorted { (appIndex[$0.app] ?? 0) < (appIndex[$1.app] ?? 0) }, center: y, gap: 3)) { a, _ in a }
         }
+        // One line per app and exit: a refusal beside traffic that passed is a mark on that line;
+        // a refusal alone keeps its broken red line, which shows where it was going.
+        let passed = Set(model.flows.filter { !$0.blocked }.map { "\($0.app)→\($0.exit)" })
+        let refused = Set(model.flows.filter(\.blocked).map { "\($0.app)→\($0.exit)" })
         lines = model.flows.compactMap { f in
+            let pair = "\(f.app)→\(f.exit)"
+            if f.blocked && passed.contains(pair) { return nil }
             guard let y0 = starts[f.id], let y1 = ends[f.id] else { return nil }
             let from = CGPoint(x: x0, y: y0), to = CGPoint(x: x1, y: y1), mx = (x0 + x1) / 2
             var path = Path()
@@ -439,7 +449,8 @@ struct ExitFlowLayout {
             let megabytes = Double(f.rate) / 1_000_000
             let step = megabytes < 0.1 ? 0 : megabytes < 1 ? 1 : 2
             return Line(flow: f, path: path, width: Self.width(f), tone: tone,
-                        samples: Self.samples(from: from, to: to, mx: mx), speed: [0.08, 0.13, 0.2][step], count: [1, 2, 4][step])
+                        samples: Self.samples(from: from, to: to, mx: mx), speed: [0.08, 0.13, 0.2][step], count: [1, 2, 4][step],
+                        refused: !f.blocked && refused.contains(pair), end: to)
         }
     }
 
@@ -490,6 +501,10 @@ struct ExitFlowLayout {
                 context.stroke(line.path, with: .color(Self.ink(line.tone).opacity(0.45 * alpha)), style: StrokeStyle(lineWidth: line.width, lineCap: .butt))
             case .plain:
                 context.stroke(line.path, with: .color(Self.ink(.plain).opacity((dark ? 0.34 : 0.16) * alpha)), style: StrokeStyle(lineWidth: line.width, lineCap: .butt))
+            }
+            if line.refused {
+                let mark = CGRect(x: line.end.x - 4, y: line.end.y - 4, width: 8, height: 8)
+                context.fill(Path(ellipseIn: mark), with: .color(Self.ink(.blocked).opacity(alpha)))
             }
         }
     }

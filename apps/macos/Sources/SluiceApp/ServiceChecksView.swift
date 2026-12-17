@@ -89,12 +89,19 @@ struct ServicesGroup: View {
             HStack {
                 Text(L("服务"))
                 Spacer()
-                if let recheck {
-                    // Counts down to the core's minute (“N 秒后可重新检测”).
+                // Only an action that can be taken now (review 12-17: a greyed capsule beside the
+                // live ones read as a third button style). Waiting for the network or the core's
+                // minute, the wait in words; with no core to ask, nothing.
+                if let recheck, !recheck.ready, !recheck.waiting.isEmpty {
+                    Text(recheck.waiting).font(DS.footnote).foregroundStyle(DS.ink3).lineLimit(1)
+                } else if let recheck, recheck.ready {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let wait = recheck.next.flatMap { $0 > context.date ? $0 : nil }
-                        Button(L("重新检测服务"), action: recheck.action).controlSize(.small).disabled(!recheck.ready || wait != nil)
-                            .appHelp(wait.map { String(format: L("%lld 秒后可重新检测"), Int(ceil($0.timeIntervalSince(context.date)))) } ?? recheck.waiting)
+                        if let wait = recheck.next.flatMap({ $0 > context.date ? $0 : nil }) {
+                            Text(String(format: L("%lld 秒后可重新检测"), Int(ceil(wait.timeIntervalSince(context.date)))))
+                                .font(DS.footnote).foregroundStyle(DS.ink3).monospacedDigit()
+                        } else {
+                            Button(L("重新检测服务"), action: recheck.action).controlSize(.small)
+                        }
                     }
                 }
             }

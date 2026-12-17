@@ -52,11 +52,13 @@ struct EgressGuardView: View {
 
     var body: some View {
         let settings = core.guardSettings
-        // One column (`WideForm`): notices, the conclusion, the services table, then the options.
+        // One column (`WideForm`): the state card (the conclusion, then each exception as a row
+        // of it with its fix: 12-17 review, a notice card above the state card said the same
+        // thing twice), the services table, then the options.
         WideForm {
-            notices
             Section {
                 conclusion(settings)
+                notices
                 LabeledContent("本机 IP") { realAddress }
                 statusProblems
             }
@@ -160,55 +162,45 @@ struct EgressGuardView: View {
 
     // MARK: State
 
-    /// What needs doing before anything else, each its own group with its fix (6.4: the colour on
-    /// the symbol only).
+    /// What needs doing before anything else, each a row of the state card with its fix (6.4: the
+    /// colour on the symbol only).
     @ViewBuilder private var notices: some View {
         if let error {
-            Section {
-                FormNotice(verdict: .problem, icon: "exclamationmark.triangle", title: L("出口守护未能应用"), detail: error) {
-                    Button("关闭") { self.error = nil }
-                }
+            FormNotice(verdict: .problem, icon: "exclamationmark.triangle", title: L("出口守护未能应用"), detail: error) {
+                Button("关闭") { self.error = nil }
             }
         }
-        // The state row below already says what is missing; a separate call-out is only worth
-        // its group when it carries the fix (turning on enhanced mode).
+        // The state row above already says what is missing; this row is only worth showing when
+        // it carries the fix (turning on enhanced mode).
         if let gap = core.guardCoverageGap, !core.summary.enhancedMode {
-            Section {
-                FormNotice(verdict: .attention, icon: "exclamationmark.shield",
-                           title: core.strictModeGap != nil ? L("严格模式尚未完全生效") : L("出口守护部分生效"), detail: gap) {
-                    Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }
-                }
+            FormNotice(verdict: .attention, icon: "exclamationmark.shield",
+                       title: core.strictModeGap != nil ? L("严格模式尚未完全生效") : L("出口守护部分生效"), detail: gap) {
+                Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }
             }
         }
         if let leak = state.recentLeaks.first {
             let more = state.recentLeaks.count - 1
-            Section {
-                FormNotice(verdict: .problem, icon: "exclamationmark.octagon",
-                           title: L("\(leak.displayName) 未经 Sluice 连接 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
-                           detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("，另有 \(more) 处") : "")
-                            + (core.summary.enhancedMode ? L("。该连接绕过了隧道，开启严格模式和断网保护可阻止。") : L("。该程序不使用系统代理，需开启增强模式。"))) {
-                    if !core.summary.enhancedMode {
-                        Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }
-                    }
+            FormNotice(verdict: .problem, icon: "exclamationmark.octagon",
+                       title: L("\(leak.displayName) 未经 Sluice 连接 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
+                       detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("，另有 \(more) 处") : "")
+                        + (core.summary.enhancedMode ? L("。该连接绕过了隧道，开启严格模式和断网保护可阻止。") : L("。该程序不使用系统代理，需开启增强模式。"))) {
+                if !core.summary.enhancedMode {
+                    Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }
                 }
             }
         }
         if let confirmation = state.confirmation {
-            Section {
-                FormNotice(verdict: .ok, icon: "checkmark.shield", title: confirmation, detail: L("其全部连接将按该服务守护")) {
-                    Button("好") { state.confirmation = nil }
-                }
+            FormNotice(verdict: .ok, icon: "checkmark.shield", title: confirmation, detail: L("其全部连接将按该服务守护")) {
+                Button("好") { state.confirmation = nil }
             }
         }
         ForEach(state.suspects) { suspect in
-            Section {
-                FormNotice(verdict: .attention, icon: "questionmark.app.dashed",
-                           title: L("\(suspect.displayName) 访问 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),
-                           detail: L("该程序不在守护列表中（\(suspect.path)）。加入后持续守护，不属于该服务时可忽略")) {
-                    Button("忽略") { Task { await core.dismissSuspect(suspect) } }
-                    Button("加入守护") { Task { error = await core.confirmSuspect(suspect) } }
-                        .disabled(!core.canChangeProfile)
-                }
+            FormNotice(verdict: .attention, icon: "questionmark.app.dashed",
+                       title: L("\(suspect.displayName) 访问 \(EgressGuardSettings.Entry(name: suspect.guard).title)，已临时守护"),
+                       detail: L("该程序不在守护列表中（\(suspect.path)）。加入后持续守护，不属于该服务时可忽略")) {
+                Button("忽略") { Task { await core.dismissSuspect(suspect) } }
+                Button("加入守护") { Task { error = await core.confirmSuspect(suspect) } }
+                    .disabled(!core.canChangeProfile)
             }
         }
     }
