@@ -449,7 +449,7 @@ struct RuleView: View {
 
     /// Mail's grouping (docs/design-system.md 7.1): testing on its own; editing, adding and the
     /// occasional restore in one capsule; then the search.
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         let disabled = skipped.values.map(\.count).reduce(0, +)
         PageItem("rules.test") {
             Button { testShown.toggle() } label: { CommandLabel(.testRule) }
@@ -499,8 +499,8 @@ struct RuleView: View {
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
                 // The system's text field (2026-12-09: no longer a plain field on drawn glass).
-                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")))
-                    .textFieldStyle(.roundedBorder).onSubmit(check)
+                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.inkFaint))
+                    .textFieldStyle(FormCardFieldStyle()).onSubmit(check)
                     .accessibilityLabel("测试主机")
                     .frame(minWidth: 180, maxWidth: .infinity)
                 Button(testing ? "正在测试…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)

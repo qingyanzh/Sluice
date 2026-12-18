@@ -224,8 +224,8 @@ struct TokenUsageSection: View {
         ]
         let total = VStack(alignment: .leading, spacing: 2) {
             Text("合计").font(DS.footnote).foregroundStyle(DS.ink2)
-            if shown { TokenAmount(text: TokenReport.tokens(counts.total), font: DS.display) }
-            else { Text(verbatim: DisplayFormat.none).font(DS.display).foregroundStyle(DS.inkFaint) }
+            if shown { TokenAmount(text: TokenReport.tokens(counts.total), font: DS.leadFigure) }
+            else { Text(verbatim: DisplayFormat.none).font(DS.leadFigure).foregroundStyle(DS.inkFaint) }
         }
         ViewThatFits(in: .horizontal) {
             // Six equal columns: the total leads by its size, not by a wider column.

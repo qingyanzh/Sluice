@@ -220,7 +220,7 @@ struct DashboardRequestsView: View {
     /// Mail's grouping (docs/design-system.md 7.1): the app list's switch on its own; pausing and
     /// the occasional commands of the feed in one capsule; then the search. The inspector's switch
     /// is the window's, above the inspector.
-    @ToolbarContentBuilder private func toolbarItems(source: [DashboardRequest]) -> some CustomizableToolbarContent {
+    @ViewBuilder private func toolbarItems(source: [DashboardRequest]) -> some View {
         let prefix = "panel.\(kind.rawValue)"
         PageItem("\(prefix).pause", gap: false) {
             PageStateButton(title: AppCommand.pauseUpdates.title, symbol: AppCommand.pauseUpdates.icon, on: paused,
@@ -232,7 +232,7 @@ struct DashboardRequestsView: View {
         // The short field says only 搜索: “App, destination or policy” was cut to “App, destinat”
         // at the minimum width (VM 12-15); what it searches is in its help.
         let fullSearch = Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
-        PageSearch(id: prefix, prompt: fullSearch ? "应用、目标或策略" : "搜索", text: $filters.query, full: fullSearch)
+        PageSearch(id: prefix, prompt: "应用、目标或策略", text: $filters.query)
     }
 
     /// HTTPS decryption, clearing and reloading: occasional, so in one menu.

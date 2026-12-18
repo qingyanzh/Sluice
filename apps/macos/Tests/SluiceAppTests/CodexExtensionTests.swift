@@ -152,17 +152,21 @@ final class CodexExtensionTests: XCTestCase {
         return CodexExtensionManager.preview(CodexSnapshot(accounts: [account, other], currentID: account.id, desktopRunning: true, credentialWarning: nil))
     }
 
-    /// The saved accounts' commands fit one row at the common page widths and wrap to two rows,
-    /// never overflow, at the narrowest page (`DS.pageMinWidth`, less the form's margins).
-    @MainActor func testAccountCommandsFitThePageWithoutHorizontalOverflow() {
-        let header = SavedAccountsHeader(openTitle: "打开 ChatGPT", capture: {}, add: {}, refresh: { .refreshed }, open: {},
-                                         extra: AnyView(QuotaAlertMenu(threshold: .constant(90), storageKey: "test.quota") {}))
-        for width: CGFloat in [DS.pageMinWidth - 60, 620, 820] {
-            let size = NSHostingController(rootView: header.frame(width: width)).sizeThatFits(in: NSSize(width: width, height: 400))
-            XCTAssertLessThanOrEqual(size.width, width + 1, "commands at \(width)")
+    /// The accounts page's one line (12-18, after Claude's usage page): how many accounts and the
+    /// one open now; while the open one is past the alert line, the alert's sentence alone.
+    @MainActor func testTheAccountsLineSaysWhatIsInEffect() {
+        func header(_ count: Int, _ summary: String?, alerting: Bool = false) -> SavedAccountsHeader {
+            SavedAccountsHeader(openTitle: "打开 ChatGPT", count: count, summary: summary, alerting: alerting,
+                                capture: {}, add: {}, refresh: { .refreshed }, open: {})
         }
-        let wide = NSHostingController(rootView: header.frame(width: 820)).sizeThatFits(in: NSSize(width: 820, height: 400)).height
-        XCTAssertLessThan(wide, 40, "one row at a common width")
+        XCTAssertEqual(header(0, nil).line, L("还没有保存的账号"))
+        XCTAssertEqual(header(2, "当前 a@example.com").line, String(format: L("%lld 个账号"), 2) + " · 当前 a@example.com")
+        XCTAssertEqual(header(2, "五小时额度即将用完", alerting: true).line, "五小时额度即将用完")
+        let advice = QuotaAdvice(account: "a", window: "session", title: "五小时额度", windowMinutes: 300, used: 93,
+                                 resetsAt: Date(timeIntervalSince1970: 1_800_005_430), target: nil, targetRemaining: nil)
+        XCTAssertEqual(advice.sentence(label: "a@example.com", now: Date(timeIntervalSince1970: 1_800_000_000)),
+                       String(format: L("%@即将用完"), L("五小时额度")) + " · a@example.com " + String(format: L("剩余 %@"), "7%")
+                       + L("，") + String(format: L("%lld 小时 %lld 分钟后重置"), 1, 31))
     }
 
     /// Refreshing reads the quotas again in place: the extension's rows and an account's rows keep
@@ -178,13 +182,9 @@ final class CodexExtensionTests: XCTestCase {
                        height(AccountExtensionCard(manager: .preview(snapshot, refreshing: true), tool: .chatGPT), width: 620))
         XCTAssertEqual(height(AccountExtensionCard(manager: .claudePreview(), tool: .claude), width: 620),
                        height(AccountExtensionCard(manager: .claudePreview(refreshing: true), tool: .claude), width: 620))
-        func accountCard(error: String?) -> some View {
-            SavedAccountCard(label: "personal@example.com", detail: "", quotas: [],
-                             usageError: error, checkedAt: Date(timeIntervalSince1970: 1_800_000_000),
-                             refresh: {}, rename: {}, remove: {}, activate: {})
-        }
-        XCTAssertEqual(height(accountCard(error: nil), width: 460),
-                       height(accountCard(error: "无法刷新用量，检查授权和网络后重试"), width: 460))
+        // A quota's row keeps its height read or not (the reset line keeps its room).
+        XCTAssertEqual(height(SavedAccountQuotaLine(quota: SavedAccountQuota(title: "五小时额度", remaining: nil)), width: 620),
+                       height(SavedAccountQuotaLine(quota: SavedAccountQuota(title: "五小时额度", remaining: 40, resetsAt: Date(), windowMinutes: 300)), width: 620))
     }
 
     @MainActor func testRenderExtensionCenter() async throws {

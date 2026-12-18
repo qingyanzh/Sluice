@@ -25,33 +25,70 @@ extension EnvironmentValues {
     }
 }
 
-/// When the sidebar fits beside the table and, while it shows, the inspector: by the width of the
-/// window's content, which the panel measures itself. Narrower, the column folds by itself and
-/// comes back as the window widens, keeping people's choice; showing it where it does not fit
-/// widens the window, as the system's sidebars do. Below this the window laid the columns out
-/// wider than itself and pushed the inspector past its edge (VM 12-17). The split view's own width
-/// is no measure: in a narrow window the system squeezes the inspector (680 pt measured 600 pt).
-enum PanelSidebarRoom {
-    /// The narrowest the request table stays readable beside the sidebar: time, client and URL.
-    static let table: CGFloat = 420
-    static func needed(inspector: Bool) -> CGFloat {
-        DS.sidebarWidth + table + (inspector ? DS.inspectorWidth : 0)
-    }
-    static func fits(windowWidth: CGFloat, inspector: Bool) -> Bool {
-        windowWidth >= needed(inspector: inspector)
-    }
-    /// The frame that gives the sidebar its room: wider by what is missing, kept on the screen
-    /// (moved left where the right edge would leave it).
-    static func widened(_ frame: NSRect, windowWidth: CGFloat, inspector: Bool, screen: NSRect?) -> NSRect {
-        let missing = needed(inspector: inspector) - windowWidth
-        guard missing > 0 else { return frame }
-        var out = frame
-        out.size.width += missing.rounded(.up)
-        if let screen {
-            out.size.width = min(out.size.width, screen.width)
-            if out.maxX > screen.maxX { out.origin.x = max(screen.minX, screen.maxX - out.width) }
+/// The panel's sidebar column (design-system.md 3.3): its band (window buttons, the switch at the
+/// right edge) and the search at the top, the six views as rows, and under them the list the view
+/// on screen gives (最近 and 活动: apps or hosts).
+struct PanelSidebarColumn: View {
+    let selection: Binding<RequestsViewKind>
+    /// Each view's own list (`RequestSourcesList`), empty for the views without one. Every list
+    /// once shown stays in the column and is only shown or hidden: swapping one in on each switch
+    /// put its table back in the window and laid the column out again (profiled 12-18: most of a
+    /// 200–260 ms switch to 最近 or 活动).
+    let sources: [RequestsViewKind: WindowInspector]
+    @Environment(\.windowSidebar) private var sidebar
+    @Environment(\.windowSearch) private var search
+
+    var body: some View {
+        let current = selection.wrappedValue
+        VStack(spacing: 0) {
+            SidebarList(selection: Binding(get: { selection.wrappedValue }, set: { if let new = $0 { selection.wrappedValue = new } })) {
+                ForEach(RequestsViewKind.allCases) { kind in
+                    SidebarRow(icon: kind.icon, title: kind.title, selected: current == kind)
+                        .appHelp(kind.destinationTitle)
+                        .sidebarListRow(kind)
+                }
+            }
+            .scrollDisabled(true)
+            .frame(height: Self.viewsHeight)
+            ZStack(alignment: .top) {
+                ForEach(RequestsViewKind.allCases) { kind in
+                    if let list = sources[kind], list.owner != nil, let content = list.content {
+                        content
+                            .opacity(kind == current ? 1 : 0)
+                            .allowsHitTesting(kind == current)
+                            .accessibilityHidden(kind != current)
+                    }
+                }
+            }
+            .frame(maxHeight: .infinity)
         }
-        return out
+        // One width whatever the view: the column took its content's width, narrower for the views
+        // without a list, and the table's left edge moved on each switch (review 12-18).
+        .frame(width: DS.sidebarWidth)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if let sidebar { SidebarBand(sidebar: sidebar) } else { Color.clear.frame(height: DS.barHeight) }
+                if let search { SidebarSearchField(search: search) }
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    /// Six system sidebar rows and the list's own margins (measured, macOS 27).
+    static let viewsHeight: CGFloat = CGFloat(RequestsViewKind.allCases.count) * DS.navigationRowHeight + 20
+}
+
+extension RequestsViewKind {
+    /// The view's symbol in the panel's sidebar.
+    var icon: String {
+        switch self {
+        case .recent: "clock"
+        case .active: "bolt.horizontal"
+        case .dns: "globe"
+        case .clients: "desktopcomputer"
+        case .traffic: "chart.bar"
+        case .logs: "doc.plaintext"
+        }
     }
 }
 
@@ -142,9 +179,9 @@ struct RequestSourcesList: View {
                            selection: Binding(get: { state.kind }, set: { model.change(.kind($0)) }))
                 .controlSize(.small).fixedSize()
                 .frame(maxWidth: .infinity).frame(height: DashboardRequestsView.edgeHeight)
-                // Clear of the sidebar's rounded foot: level with the table's status line it sat in
-                // the corner, cramped against the window's edge (user 12-17).
-                .padding(.bottom, 8)
+                // Clear of the sidebar's rounded foot and its edges (review 12-18: flush with the
+                // window's corner).
+                .padding(.horizontal, 12).padding(.bottom, 12)
                 .actionHelp("按处理结果筛选", detail: "全部、经代理、直连或被拒绝的请求")
         }
     }

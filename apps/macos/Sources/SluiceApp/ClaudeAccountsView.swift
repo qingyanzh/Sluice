@@ -175,11 +175,6 @@ struct ClaudeAccountsView: View {
                     }
                 }
             }
-            if enabled && extensionManager.installed, pendingLogin == nil, let advice = quotaAdvice {
-                Section {
-                    ClaudeQuotaNotice(advice: advice, label: { privacy.account(displayLabel(destination(forKey: $0))) })
-                }
-            }
             if pendingLogin != nil {
                 Section {
                     FormNotice(verdict: .neutral, icon: "person.crop.circle", title: L("在 Claude 中完成登录"),
@@ -189,28 +184,23 @@ struct ClaudeAccountsView: View {
                 }
             }
             if enabled && extensionManager.installed {
-                Section {
-                    SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号将重新打开 Claude，先保存工作"),
-                                        refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
-                                        count: (defaultSaved ? 1 : 0) + profiles.count, summary: summary,
-                                        capture: { Task { await captureAccount() } },
-                                        add: { Task { await addAccount() } },
-                                        refresh: { try await refreshStatus() },
-                                        open: { openClaude() },
-                                        extra: AnyView(quotaMenu),
-                                        settings: { showingSettings = true })
-                    if !defaultSaved && profiles.isEmpty {
-                        Text("保存 Claude 当前登录的账号，或添加其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
-                    } else {
-                        // The accounts as one list in the same group, under shared column titles.
-                        SavedAccountsGrid {
-                            if defaultSaved {
-                                accountCard(destination: .standard, profile: nil)
-                            }
-                            ForEach(profiles) { profile in
-                                accountCard(destination: .saved(profile.id), profile: profile)
-                            }
-                        }
+                SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号将重新打开 Claude，先保存工作"),
+                                    refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
+                                    count: (defaultSaved ? 1 : 0) + profiles.count, summary: alertLine ?? summary, alerting: alertLine != nil,
+                                    capture: { Task { await captureAccount() } },
+                                    add: { Task { await addAccount() } },
+                                    refresh: { try await refreshStatus() },
+                                    open: { openClaude() },
+                                    extra: AnyView(quotaMenu),
+                                    settings: { showingSettings = true })
+                    .disabled(pendingLogin != nil || extensionManager.blocksInput)
+                // Each account its own group, its quotas in aligned rows.
+                Group {
+                    if defaultSaved {
+                        accountCard(destination: .standard, profile: nil)
+                    }
+                    ForEach(profiles) { profile in
+                        accountCard(destination: .saved(profile.id), profile: profile)
                     }
                 }
                 .disabled(pendingLogin != nil || extensionManager.blocksInput)
@@ -230,7 +220,13 @@ struct ClaudeAccountsView: View {
             return String(format: L("当前 %@"), name)
         }
         let quota = quota(title: L("五小时额度"), window: session, windowMinutes: 300)
-        return String(format: L("当前 %@ · 五小时额度%@"), name, quota.leftDescription)
+        return String(format: L("当前 %@，五小时额度%@"), name, quota.leftDescription)
+    }
+
+    /// The account open now past the alert line, said as the page's line.
+    private var alertLine: String? {
+        guard pendingLogin == nil, let advice = quotaAdvice else { return nil }
+        return advice.general.sentence(label: privacy.account(displayLabel(destination(forKey: advice.account))))
     }
 
     /// Brings Claude forward (reading which account it has open), or opens it on the last one.
@@ -292,7 +288,9 @@ struct ClaudeAccountsView: View {
         let remark = profile?.label ?? defaultNote
         let detail = remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan,
-                                currentBadge: current == destination && refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : nil,
+                                // The account open now says so on both services' pages (review 12-18: a faded 切换 here,
+                                // 当前登录 on ChatGPT's); 当前账号 while its sign-in is not confirmed yet.
+                                currentBadge: current == destination ? (refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : "当前账号") : nil,
                                 quotas: entry?.usesAPIBilling == true ? [] : [
                                     quota(title: L("五小时额度"), window: snapshot?.session, windowMinutes: 300),
                                     quota(title: L("周额度"), window: snapshot?.week, windowMinutes: 10_080),

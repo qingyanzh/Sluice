@@ -17,7 +17,7 @@ struct ExtensionPageView: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         PageChoice(id: "extensions.\(part.rawValue).tool", title: "应用",
                    options: [(ExtensionPage.chatGPT, "ChatGPT"), (ExtensionPage.claude, "Claude")],
                    selection: $tool, expanded: true,

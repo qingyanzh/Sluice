@@ -67,7 +67,7 @@ struct NewProfileSheet: View {
                     .contentTransition(.opacity)
             }
             FormSection("名称") {
-                QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")))
+                QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")).foregroundStyle(DS.inkFaint))
                     .textFieldStyle(.plain).font(DS.body)
                     .padding(.horizontal, 12).frame(height: 36)
                     .accessibilityLabel(L("配置名称"))
@@ -114,7 +114,7 @@ struct NewProfileSheet: View {
 
             if libraryEmpty {
                 FormSection("订阅", note: "节点库为空，先添加一个订阅，之后可在“节点”页继续添加") {
-                    QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…"))
+                    QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…").foregroundStyle(DS.inkFaint))
                         .textFieldStyle(.plain).font(DS.code)
                         .padding(.horizontal, 12).frame(height: 36)
                         .accessibilityLabel(L("订阅地址"))

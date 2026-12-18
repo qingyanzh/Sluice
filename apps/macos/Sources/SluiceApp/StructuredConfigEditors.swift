@@ -602,7 +602,7 @@ struct RuleConfigSheet: View {
             conditionEditor(kind)
             problemLine
         case .text:
-            QuietTextField(text: $rule.value, prompt: Text(kind.placeholder))
+            QuietTextField(text: $rule.value, prompt: Text(kind.placeholder).foregroundStyle(DS.inkFaint))
                 .textFieldStyle(.sheetCode)
                 .sheetInvalid(!rule.value.isEmpty && problem != nil)
             problemLine
@@ -635,7 +635,7 @@ struct RuleConfigSheet: View {
                         RuleKind.nestableKinds.filter { $0.category == category }
                             .map { SheetChoice(value: $0.id, title: "\($0.localizedTitle)  \($0.id)", section: category.title) }
                     }, placeholder: "条件类型").frame(width: 240)
-                    QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? ""))
+                    QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? "").foregroundStyle(DS.inkFaint))
                         .textFieldStyle(.sheetCode)
                     Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除条件", detail: "")

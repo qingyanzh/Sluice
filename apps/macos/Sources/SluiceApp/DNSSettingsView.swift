@@ -35,7 +35,7 @@ struct DNSSettingsView: View {
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
     }
     /// The cache is the panel's DNS view; its button is a toolbar item (docs/design-system.md 7.3).
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         PageItem("dns.cache") {
             Button { showCache() } label: { Label(LocalizedStringKey(AppCommand.panelView(.dns).title), systemImage: "list.bullet.rectangle") }
                 .actionHelp(AppCommand.panelView(.dns).title, detail: "在面板的 DNS 视图中查看和清空内核的 DNS 缓存")
@@ -76,7 +76,7 @@ struct DNSSettingsView: View {
                 LabeledContent {
                     // The prompt is words (“系统 DNS”) in the body face; the address typed is code. Both start
                     // at the leading edge, so the prompt never reads as a value (visual direction 7).
-                    TextField(L(label), text: binding(key), prompt: Text(L(placeholder)))
+                    TextField(L(label), text: binding(key), prompt: Text(L(placeholder)).foregroundStyle(DS.inkFaint))
                         .labelsHidden().codeInput(binding(key).wrappedValue)
                         // One width for every address field, at the row's trailing edge: the
                         // fields grew to the column (about 540 pt) and started wherever their

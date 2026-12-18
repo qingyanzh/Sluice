@@ -210,14 +210,11 @@ struct EgressGuardView: View {
     /// Tier 1, as on the activity page: whether the guard is protecting right now, in one row.
     private func conclusion(_ settings: EgressGuardSettings) -> some View {
         let overall = EgressGuardPresentation.overall(settings, core: core, state: state)
-        return HStack(spacing: DS.inline) {
-            // The size of the service icons below (28 pt) and of the activity page's state: at the
-            // heading's 13 pt it sat small beside its two lines and the page's switches (user 12-17).
-            Image(systemName: overall.icon).font(.title2).symbolRenderingMode(.hierarchical)
-                .foregroundStyle(overall.tone)
-                .frame(width: 28, height: 28).contentTransition(.symbolEffect(.replace))
+        return HStack(spacing: 12) {
+            // The activity page's lead: the same mark and title size (`LeadMark`, `DS.display`).
+            LeadMark(symbol: overall.icon, tone: overall.tone)
             VStack(alignment: .leading, spacing: 2) {
-                Text(L(overall.title)).font(DS.heading).contentTransition(.opacity).animation(DS.spring, value: overall.title)
+                Text(L(overall.title)).font(DS.display).contentTransition(.opacity).animation(DS.spring, value: overall.title)
                 Text(overall.subline).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -254,7 +251,7 @@ struct EgressGuardView: View {
     }
 
     /// 立即检测 and 添加守护, as Finder's toolbar items (docs/design-system.md 7.3).
-    @ToolbarContentBuilder fileprivate func toolbarItems(_ settings: EgressGuardSettings) -> some CustomizableToolbarContent {
+    @ViewBuilder fileprivate func toolbarItems(_ settings: EgressGuardSettings) -> some View {
         PageItem("guard.check") {
             Button { Task { await core.refreshGuardFully() } } label: {
                 Label("立即检测", systemImage: state.checking ? "hourglass" : "arrow.clockwise")

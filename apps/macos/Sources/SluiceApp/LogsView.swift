@@ -120,7 +120,7 @@ struct LogsView: View {
 
     /// The page's items in Finder's order: filter, follow, more, then the search field; each
     /// its own capsule (a `ToolbarSpacer` between).
-    @ToolbarContentBuilder private func toolbarItems(_ lines: [LogLine]) -> some CustomizableToolbarContent {
+    @ViewBuilder private func toolbarItems(_ lines: [LogLine]) -> some View {
         PageChoice(id: "panel.logs.kind", title: "筛选", options: Kind.allCases.map { ($0, $0.title) }, selection: $kind,
                    expanded: Self.kindsFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                    help: "全部、路由、系统或仅警告与错误")

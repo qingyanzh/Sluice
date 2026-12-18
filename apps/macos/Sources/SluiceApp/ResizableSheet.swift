@@ -12,7 +12,7 @@ extension View {
                         minHeight: CGFloat = 280, idealHeight: CGFloat = 440, inset: Bool = true) -> some View {
         let content = padding(inset ? DS.sheetInset : 0).frame(minWidth: minWidth ?? min(width, 480), idealWidth: width, maxWidth: .infinity,
               minHeight: minHeight, idealHeight: idealHeight, maxHeight: .infinity, alignment: .topLeading)
-            .background(DS.sheet).environment(\.onCard, true)
+            .background(DS.sheet).environment(\.onCard, true).environment(\.onFormCard, true).textFieldStyle(FormCardFieldStyle())
         Group {
             content.presentationSizing(.fitted)
         }
@@ -48,7 +48,7 @@ private struct FittedSheet<Content: View>: View {
         }
             .frame(minWidth: min(width, 480), idealWidth: width, maxWidth: .infinity)
             .frame(height: height > 0 ? min(height, maximumHeight) : nil)
-            .background(DS.sheet).environment(\.onCard, true)
+            .background(DS.sheet).environment(\.onCard, true).environment(\.onFormCard, true).textFieldStyle(FormCardFieldStyle())
             .background(SheetHeightFollower(height: height) { limit in
                 if abs(maximumHeight - limit) > 0.5 { maximumHeight = limit }
             })

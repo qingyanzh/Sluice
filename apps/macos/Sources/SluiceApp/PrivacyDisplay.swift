@@ -415,7 +415,7 @@ struct PrivacyEyeButton: View {
         Button { $privacy.set(kind, !hidden) } label: {
             Image(systemName: hidden ? "eye.slash" : "eye").foregroundStyle(DS.ink2)
         }
-        .buttonStyle(.borderless)
+        .modifier(BandOrBorderless())
         .actionHelp(hidden ? kind.showTitle : kind.hideTitle, detail: "与设置中的“隐私”同步，作用于页面、菜单、事件与日志；已送达的系统通知、配置文本编辑器与诊断导出按各自规则处理")
     }
 }

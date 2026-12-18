@@ -196,10 +196,10 @@ struct CoreCapabilitiesCard: View {
             SettingsRow(title: L("内核实际状态"),
                         detail: capabilities.isEmpty ? L("内核运行时显示脚本、权限、增强模式、网关、HTTPS 解密、上游 DNS 和虚拟地址表的实际情况")
                                                      : L("内核报告的实际状态，诊断信息中亦包含")) {
-                // Symbol only: borderless, neutral ink (design-system.md 6.1, class 7).
-                Button { Task { await refresh() } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).foregroundStyle(DS.ink2)
-                    .actionHelp("刷新", detail: "").disabled(core.state != .running)
+                // Words, as every other row's button (user 12-18: a bare symbol beside washed
+                // buttons in the same list was a third kind).
+                Button("刷新") { Task { await refresh() } }
+                    .appHelp("读取内核报告的实际状态").disabled(core.state != .running)
             }
             // A grid: the states line up in one column whatever the titles' lengths (fixed 96 pt
             // wrapped “Enhanced / Mode”; titles at their own width broke the column, VM 12-15).

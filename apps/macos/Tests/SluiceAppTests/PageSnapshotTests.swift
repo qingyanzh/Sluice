@@ -317,7 +317,9 @@ final class PageSnapshotTests: XCTestCase {
             // Each fixture window its own toolbar identifier: windows sharing one form a toolbar
             // family, which AppKit keeps in step (a page's inspector separator went in twice).
             let host = NSHostingView(rootView: page.environment(\.windowToolbarID, "snapshot.\(name).\(dark)").environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
-            let window = SnapshotBaseline.window(width: name == "settings" ? max(860, pageWidth) : pageWidth, height: 640)
+            // The settings window and the panel are never narrower than 860 pt (the panel since its
+            // sidebar is always there, 12-18).
+            let window = SnapshotBaseline.window(width: name == "settings" || name.hasPrefix("requests") || name == "logs" ? max(860, pageWidth) : pageWidth, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             // Until the IP lookup a page started has answered: `重新检测` is disabled while it runs.

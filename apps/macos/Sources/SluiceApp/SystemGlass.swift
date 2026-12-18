@@ -54,6 +54,7 @@ private struct SystemGlassButton: View {
     @Environment(\.isEnabled) private var enabled
 
     @Environment(\.glassControls) private var glassControls
+    @Environment(\.formRows) private var inRows
 
     var body: some View {
         // Glass only on the control layer (docs/design-system.md 0.3, 6.1, 2026-12-09): the window
@@ -89,8 +90,11 @@ private struct SystemGlassButton: View {
             button.buttonStyle(.bordered).tint(nil)
         } else {
             // The theme's buttons in content (12-12, user: the grey bezels read as unfinished):
-            // the main action solid theme blue, the others theme-blue words on a faint wash.
-            button.buttonStyle(ThemeButtonStyle(prominent: role == .prominent, size: size))
+            // the main action solid theme blue, the others theme-blue words on a faint wash. In a
+            // page's or the settings' rows there is no main action: each row's button is the
+            // wash (user 12-18: “设置里面还存在多种样式的按钮”, solid, washed and bare symbols in
+            // one list); the solid one is a dialog's confirming button.
+            button.buttonStyle(ThemeButtonStyle(prominent: role == .prominent && !inRows, size: inRows ? .regular : size))
         }
     }
 
@@ -258,7 +262,11 @@ struct ThemeCapsule: View {
     let pressed: Bool
     var body: some View {
         let hue = destructive ? Verdict.problem.color : DS.accent
-        Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill))
+        // Disabled: the same capsule, faded (user 12-18: a grey capsule read as another kind of
+        // button beside the washed ones).
+        // A disabled main action is the washed one faded too: a faded solid blue with white words
+        // still read as usable in dark mode (review 12-18).
+        Capsule().fill(!enabled ? AnyShapeStyle(hue.opacity(0.06))
                        : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
                        // A destructive one: red words on the neutral fill, never a pink capsule (user 12-18).
                        : destructive ? AnyShapeStyle(Color(nsColor: pressed ? .tertiarySystemFill : .quaternarySystemFill))
@@ -293,7 +301,7 @@ struct ThemeButtonStyle: ButtonStyle {
             .labelStyle(.titleOnly)
             .font(small ? DS.footnote : DS.body)
             .lineLimit(1)
-            .foregroundStyle(!enabled ? DS.ink2 : prominent ? Color.white : hue)
+            .foregroundStyle(!enabled ? AnyShapeStyle(hue.opacity(0.45)) : prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(hue))
             .padding(.horizontal, size == .large ? 16 : small ? 8 : 12)
             .frame(minHeight: height)
             .background { ThemeCapsule(prominent: prominent, destructive: destructive, enabled: enabled, pressed: configuration.isPressed) }
@@ -419,5 +427,27 @@ struct ThemePicker<Value: Hashable>: View {
         // switch style turned every choice into a greyed, empty row that did nothing (VM 12-15).
         .labelsVisibility(.visible)
         .toggleStyle(.automatic)
+    }
+}
+
+extension EnvironmentValues {
+    /// Inside a page's or the settings' rows (`WideForm`): buttons there are all the washed kind.
+    @Entry var formRows = false
+}
+
+/// Every control in a band, buttons and menus alike: the system's glass in a capsule, 36 pt
+/// tall, the symbol or words in the body ink. One drawing: the system's glass button and its
+/// menu drew two different shapes (a clear capsule, a grey pill; measured 12-18).
+struct BandButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(DS.body)
+            .foregroundStyle(enabled ? DS.ink : DS.inkFaint)
+            .frame(minWidth: 20, minHeight: 20)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .contentShape(Capsule())
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }

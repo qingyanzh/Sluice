@@ -2260,7 +2260,7 @@
         [
           "async",
           "revealButton",
-          "Button { Task { await refresh() } } label: { Image(systemName: \"arrow.clockwise\") }",
+          "Button(\"刷新\") { Task { await refresh() } }",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
         ]
@@ -2743,7 +2743,7 @@
           "pageAppeared",
           "DispatchQueue.main.async {",
           1,
-          "b9d525fb6aec917dfbf721bfb50902aed039269c1e9511fecf9f8f09244faf30"
+          "ea2287bdb09d602d54f6589e6297ccdad22e7934fe3abe7e01f8529852dd43a0"
         ]
       ]
     },
@@ -3978,14 +3978,14 @@
         ],
         [
           "system-write",
-          "inspectorOwner",
+          "body",
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton()",
           1,
           "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
         ],
         [
           "system-write",
-          "inspectorOwner",
+          "body",
           "Button(\"重新开启系统代理\") { core.setSystemProxy(true) }.glassButton(prominent: true)",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
@@ -4016,6 +4016,19 @@
           "if core.state == .running { Task { await core.refreshGuardStatus() } }",
           1,
           "6b9579225aebb6bd709e5f2be9839de50e2f72429b1d232eced17dea4c06e844"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/WindowChrome.swift": {
+      "owner": "WindowChrome",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "DispatchQueue.main.async { self?.apply() }",
+          1,
+          "df1302f7675b7d160cf833beb2bb16e59e83f90443997614f86c189302772942"
         ]
       ]
     },

@@ -135,7 +135,7 @@ struct DNSCacheView: View {
 
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         // The cache refreshes itself every second, so no refresh item (design-system.md 3.3).
         PageItem("panel.dns.flush") {
             Button {

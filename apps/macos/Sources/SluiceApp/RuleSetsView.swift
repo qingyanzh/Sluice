@@ -425,7 +425,7 @@ struct RuleSetsView: View {
         .id(TableIdentity(fitted: fitted, generation: tableGeneration))
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         PageItem("ruleSets.update") {
             Button(action: updateAll) { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
                 .actionHelp("全部更新", detail: updating ? "正在更新…" : core.state != .running ? "内核运行时才能更新规则集"

@@ -238,7 +238,13 @@ final class RichPageSnapshotTests: XCTestCase {
         case "tokens":
             core.requestedPane = .tokenUsage
             TokenUsageStore.shared = TokenUsageStore(events: [.codex: PageSnapshotTests.tokenEvents()], now: PageSnapshotTests.tokenNow)
-        case "accounts": core.requestedPane = .accounts
+        case "accounts", "accounts-claude":
+            // Two saved accounts each, the ChatGPT one in use near its five-hour line.
+            core.requestedPane = .accounts
+            CodexExtensionManager.reviewCodex = .preview(PageSnapshotTests.codexNearLimit())
+            CodexExtensionManager.reviewClaude = .claudePreview()
+            try PageSnapshotTests.fillAccounts(defaults, hidden: false, defaultEmail: true, legacyDefaultLabel: nil, now: Date())
+            defaults.set(ProcessInfo.processInfo.environment["SLUICE_REVIEW_PANE"] == "accounts-claude" ? "claude" : "chatGPT", forKey: "extensions.tool")
         // Any other page by its name (`egressGuard`, `ruleSets`, `modules`, `scripts`, `rewrite`,
         // `dns`, `service`, `profile`).
         case let name?: core.requestedPane = Pane(rawValue: name) ?? .nodes
@@ -361,10 +367,8 @@ final class RichPageSnapshotTests: XCTestCase {
             let order: [Pane] = ProcessInfo.processInfo.environment["SLUICE_REVIEW_SWITCH_ORDER"].map { $0.split(separator: ",").compactMap { Pane(rawValue: String($0)) } } ?? [.policy, .nodes, .rule, .egressGuard, .activity]
             for round in 1...(ProcessInfo.processInfo.environment["SLUICE_REVIEW_SWITCH"].flatMap(Int.init) ?? 2) {
                 for pane in order {
-                    // The page's toolbar items arrive with the page.
-                    var adds = 0
-                    let added = NotificationCenter.default.addObserver(forName: NSToolbar.willAddItemNotification, object: nil, queue: nil) { _ in adds += 1 }
-                    defer { NotificationCenter.default.removeObserver(added) }
+                    // The page is in the view tree (`PerformanceProbe.pageAppeared`), then drawn.
+                    PerformanceProbe.lastAppeared = nil
                     let start = CACurrentMediaTime()
                     core.requestedPane = pane
                     // The frame that answers the click (the sidebar's row), then the page itself:
@@ -372,12 +376,29 @@ final class RichPageSnapshotTests: XCTestCase {
                     RunLoop.main.run(until: Date().addingTimeInterval(0.001))
                     window.displayIfNeeded()
                     let feedback = CACurrentMediaTime()
-                    while adds == 0, CACurrentMediaTime() - start < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+                    while PerformanceProbe.lastAppeared != pane.rawValue, CACurrentMediaTime() - start < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
                     window.contentView?.layoutSubtreeIfNeeded()
                     window.displayIfNeeded()
                     let end = CACurrentMediaTime()
                     print("SWITCH", round, pane.rawValue, Int((end - start) * 1000), "ms: row drawn after", Int((feedback - start) * 1000))
                     RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+                }
+            }
+            return
+        }
+        // SLUICE_REVIEW_SWITCH with SLUICE_REVIEW_PANEL: switch the panel's views in turn and print
+        // how long each takes to be drawn.
+        if let rounds = ProcessInfo.processInfo.environment["SLUICE_REVIEW_PANEL_SWITCH"].flatMap(Int.init), panelView != nil {
+            for round in 1...rounds {
+                for view in [RequestsViewKind.active, .dns, .clients, .traffic, .logs, .recent] {
+                    PerformanceProbe.lastAppeared = nil
+                    let start = CACurrentMediaTime()
+                    core.requestedPanelView = view
+                    while PerformanceProbe.lastAppeared != "panel.\(view.rawValue)", CACurrentMediaTime() - start < 2 { RunLoop.main.run(until: Date().addingTimeInterval(0.001)) }
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    print("PANEL-SWITCH", round, view.rawValue, Int((CACurrentMediaTime() - start) * 1000), "ms")
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
                 }
             }
             return

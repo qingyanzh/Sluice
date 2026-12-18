@@ -300,7 +300,7 @@ struct ModulesView: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         PageItem("modules.refresh") {
             Button { Task { await core.refreshModules() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
                 .actionHelp("刷新", detail: "重新读取模块，远程模块按更新间隔下载")
