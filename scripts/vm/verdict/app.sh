@@ -13,7 +13,12 @@ A() { sudo -n launchctl asuser 501 sudo -n -u admin "$@"; }
 P() { pgrep -x SluiceApp | tail -1; }
 SE() { echo "tell application \"System Events\" to tell (first process whose unix id is $(P))"; }
 domain=dev.sluice.Sluice.vmcheck
-stop() { sudo -n pkill -x SluiceApp; sudo -n pkill -f "sluice run"; sleep 1; }
+# MENUBAR=1: a bundle built with MENUBAR=1 verdict.sh (id dev.sluice.Sluice, menu bar helper).
+helper_env=()
+if [[ ${MENUBAR:-} == 1 ]]; then domain=dev.sluice.Sluice; helper_env=(SLUICE_E2E_MENUBAR_HELPER=1); fi
+# PERF=1: page switch times and main-thread stalls in app.log (PerformanceProbe.swift; perf.sh).
+if [[ ${PERF:-} == 1 ]]; then helper_env+=(SLUICE_PERF=1); fi
+stop() { sudo -n pkill -x SluiceApp; sudo -n pkill -x SluiceMenuBar; sudo -n pkill -f "sluice run"; sleep 1; }
 case "${1:-}" in
   start)
     conf=${2:?profile}; lang=${3:-zh}; look=${4:-light}; pane=${5:-guard}
@@ -28,7 +33,7 @@ case "${1:-}" in
     A defaults write $domain appearance -string "$look"
     case $lang in en) languages='(en)' ;; *) languages='("zh-Hans")' ;; esac
     rm -f /tmp/sluice-ready.json
-    A env GITHUB_ACTIONS=true SLUICE_E2E=1 SLUICE_CORE="$here/sluice" "$here/SluiceCheck.app/Contents/MacOS/SluiceApp" \
+    A env ${helper_env[@]+"${helper_env[@]}"} GITHUB_ACTIONS=true SLUICE_E2E=1 SLUICE_CORE="$here/sluice" "$here/SluiceCheck.app/Contents/MacOS/SluiceApp" \
       -SluiceE2EAPI 127.0.0.1:6170 -SluiceE2EConfig "$conf" -SluiceE2EPane "$pane" -SluiceE2EReady /tmp/sluice-ready.json \
       -SluiceE2ECards 1 -AppleLanguages "$languages" -appearance "$look" > app.log 2>&1 < /dev/null &
     for _ in $(seq 45); do [ -f /tmp/sluice-ready.json ] && break; sleep 1; done

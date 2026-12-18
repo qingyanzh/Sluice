@@ -224,11 +224,17 @@ struct Sidebar: View {
 struct SidebarList<Selection: Hashable, Content: View>: View {
     @Binding var selection: Selection?
     @ViewBuilder var content: Content
+    /// The row the list itself chose (a click, the arrow keys): it is in view already. Known from
+    /// the list's own write, not guessed from `NSApp.currentEvent` when the change arrives, which
+    /// by then was often another event, so a clicked row was scrolled to the middle and the
+    /// sidebar moved under the pointer (user 12-17: “侧边栏还会自己动”).
+    @State private var chosenInList: Selection?
 
     var body: some View {
         ScrollViewReader { proxy in
-            List(selection: $selection) { content }
+            List(selection: Binding(get: { selection }, set: { chosenInList = $0; selection = $0 })) { content }
                 .listStyle(.sidebar)
+                .background(SidebarStartsUnfocused())
                 // A sidebar is a short list that just overruns the window: its bar ran nearly the
                 // window's height (user, 12-15: “侧边滑动条还是太长”), as the page bars did before
                 // `pageScroll`. Scrolling still works; selection keeps the chosen row in view.
@@ -237,16 +243,36 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
                 // that is only now opening. Scroll again once the list has made that row.
                 .onChange(of: selection, initial: true) { _, new in
                     guard let new else { return }
-                    // A clicked row is in view already: leave the list still. Any other way there
-                    // (launch, ⌘K, a menu, a link) brings the row to the middle, clear of the 接管
-                    // bar at the foot, where "into view" left 代理服务 at 692 pt tall (VM 12-15).
-                    // Arrow keys move through the list, which keeps the row in view itself.
-                    if let event = NSApp.currentEvent,
-                       event.type == .leftMouseDown || event.type == .leftMouseUp || (event.type == .keyDown && [125, 126].contains(event.keyCode)) { return }
+                    // A row the list chose is in view already: leave the list still. Any other way
+                    // there (launch, ⌘K, a menu, a link) brings the row to the middle, clear of the
+                    // 接管 bar at the foot, where "into view" left 代理服务 at 692 pt tall (VM 12-15).
+                    if new == chosenInList { return }
                     proxy.scrollTo(new, anchor: .center)
                     DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }
                 }
         }
+    }
+}
+
+/// The window's first key focus is not the sidebar: AppKit gave the list the keyboard when the
+/// window first came forward, and its selection drew in the focused blue until a click turned it
+/// grey (user 12-17, the main and settings windows). The focus goes where a click puts it.
+private struct SidebarStartsUnfocused: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
+    /// The window's initial first responder: an empty view that takes the keyboard, so AppKit does
+    /// not hand it to the first key view, the list (resigning it afterwards came too late at launch,
+    /// and the row drew blue). A click or the arrow keys still give the list the keyboard.
+    final class Probe: NSView {
+        override var acceptsFirstResponder: Bool { true }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            window.initialFirstResponder = self
+            if window.firstResponder is NSTableView { window.makeFirstResponder(self) }
+        }
+        override func drawFocusRingMask() {}
+        override var focusRingMaskBounds: NSRect { .zero }
     }
 }
 
@@ -327,6 +353,7 @@ private struct PageFollowsSelection: ViewModifier {
             }
         }
         .onChange(of: selection) { old, new in
+            if let new { PerformanceProbe.selectionChanged(to: new.rawValue) }
             // Settings are a window of their own: asking for the settings page opens it and
             // leaves the page shown where it was (E2E screenshots still show the page).
             if let new, new == .overview, E2ELaunch.current == nil {
@@ -367,6 +394,8 @@ struct MainView: View {
     /// The page on screen declares the whole toolbar row (`PageOwnsToolbar`).
     @State private var pageOwnsToolbar = false
     @State private var keptPanes: [Pane] = []
+    /// The sidebar shown or folded (`SidebarSwitch`, ⌃⌘S).
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
     @AppStorage("appearance") private var appearance = Appearance.system
 
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
@@ -423,9 +452,13 @@ struct MainView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             Sidebar(pane: $selection, draft: configDraft)
-                .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: DS.sidebarWidth + 40)
+                .navigationSplitViewColumnWidth(DS.sidebarWidth)
+                // One width: with a range the split view squeezed the sidebar under its minimum
+                // when the window was made narrow and never gave it back ("Egress Gu…", "Syst…",
+                // VM 12-18). The page takes every change of the window's width.
+                .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: true))
         } detail: {
             VStack(spacing: 0) {
                 if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
@@ -472,6 +505,7 @@ struct MainView: View {
                     }
                 }
                 .onChange(of: current, initial: true) {
+                    PerformanceProbe.pageAppeared(current.rawValue)
                     ActionHelpPresenter.shared.hide()
                     if Self.keptAlive.contains(current) && !keptPanes.contains(current) { keptPanes.append(current) }
                 }
@@ -486,6 +520,7 @@ struct MainView: View {
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right (docs/design-system.md 6.1); a page with its own items declares the row.
+            .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: false))
             .modifier(MainWindowToolbar(pageOwnsToolbar: pageOwnsToolbar,
                                         takeover: (pane ?? .activity) == .activity,
                                         openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } }))
@@ -514,18 +549,20 @@ struct MainView: View {
             withAnimation(.easeOut(duration: 0.12)) { paletteShown = true }
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
+        .background(SplitColumnsKeepWindow(generation: AnyHashable(pane)))
         .hidingSystemToolbarTitle()
         .themeRoot()
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
-        // With the inspector open the window keeps room for the sidebar, the page's minimum and
-        // the inspector's: the split view does not count the inspector in the window's minimum.
-        // The window's width has a ceiling too (user 12-17: “直接限制窗口最窄和最宽宽度”): past
-        // it the rows of a page only drift apart; an open inspector adds its own width.
-        .frame(minWidth: windowInspector.owner != nil && windowInspector.isPresented
-               ? max(900, DS.sidebarWidth + DS.pageMinWidth + DS.inspectorWidth) : 900,
-               maxWidth: DS.windowMaxWidth + (windowInspector.owner != nil && windowInspector.isPresented ? DS.inspectorWidth : 0),
-               minHeight: 640)
+        // The window's width limits are fixed (user 12-17: “直接限制窗口最窄和最宽宽度”) and the
+        // window keeps them itself (`.windowResizability(.contentSize)` on the scene). They never
+        // follow the inspector: limits that changed with it made AppKit resize the window as a
+        // page with an inspector was left, and the split view gave the sidebar a new width
+        // (user 12-17: “侧边栏还会自己动”); limits the window did not keep left the content
+        // centred in a wider window with blank sides (“宽窗口时两边怎么是空白”). The minimum
+        // has room for the sidebar, the page's minimum and the inspector, so opening it never
+        // widens the window; it takes its width from the page.
+        .frame(minWidth: DS.windowMinWidth, maxWidth: DS.windowMaxWidth, minHeight: 640)
         // Settings are a window of their own: asking for the settings page opens it and
         // leaves the page shown where it was (E2E screenshots still show the page).
         .modifier(PageFollowsSelection(selection: $selection, pane: $pane))

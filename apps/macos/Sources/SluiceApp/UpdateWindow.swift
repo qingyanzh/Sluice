@@ -265,8 +265,9 @@ struct UpdateView: View {
             }
             .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 20)
         }
-        .frame(width: 500)
-        .background(DS.page)
+        .frame(width: 480)
+        // The app's form surface: light grey, the notes a white card on it (visual direction 2).
+        .background(DS.formPage)
         .animation(DS.spring, value: driver.phase)
     }
 
@@ -277,14 +278,14 @@ struct UpdateView: View {
     private var header: some View {
         VStack(spacing: 12) {
             ZStack {
-                Circle().fill(tint.opacity(0.14)).frame(width: 104, height: 104).blur(radius: 18)
+                // No coloured glow behind the icon: “up to date” is the quiet state (user 12-18).
                 Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!)
                     .resizable().frame(width: 72, height: 72)
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
                 if let badge {
                     Image(systemName: badge.0).font(DS.footnote).fontWeight(.bold).foregroundStyle(.white)
                         .frame(width: 26, height: 26).background(badge.1, in: Circle())
-                        .overlay(Circle().strokeBorder(DS.page, lineWidth: 2.5))
+                        .overlay(Circle().strokeBorder(DS.formPage, lineWidth: 2.5))
                         .offset(x: 28, y: 28)
                         .transition(.float)
                 }
@@ -295,9 +296,8 @@ struct UpdateView: View {
             Text(subtitle).font(DS.body).foregroundStyle(DS.ink2).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20)
         }
-        .padding(.top, 32).padding(.bottom, 4)
+        .padding(.top, 24).padding(.bottom, 4)
         .frame(maxWidth: .infinity)
-        .background(LinearGradient(colors: [tint.opacity(0.10), DS.page], startPoint: .top, endPoint: .bottom))
     }
 
     /// How the check came out, once it has: up to date or installed is fine, an update that
@@ -314,8 +314,9 @@ struct UpdateView: View {
     private var tint: Color { verdict?.color ?? .clear }
 
     /// The verdict's symbol on the app icon.
+    /// Only a failure marks the icon; the title says the rest.
     private var badge: (String, Color)? {
-        verdict.map { ($0 == .ok ? "checkmark" : "exclamationmark", $0.color) }
+        verdict == .attention ? ("exclamationmark", Verdict.attention.color) : nil
     }
 
     /// "1.4.0 → 1.5.0" for a found update, with the download size.
@@ -380,7 +381,7 @@ struct UpdateView: View {
         switch driver.phase {
         case .found(_, let notes, _) where !notes.isEmpty:
             VStack(alignment: .leading, spacing: 12) {
-                Label("更新内容", systemImage: "list.bullet.rectangle").font(DS.bodyStrong).foregroundStyle(DS.ink)
+                Text("更新内容").font(DS.bodyStrong).foregroundStyle(DS.ink)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in
@@ -398,9 +399,9 @@ struct UpdateView: View {
                 }.scrollBarRoom()
                 .frame(maxHeight: 200)
             }
-            .padding(12)
-            .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.stroke, lineWidth: 0.5))
+            .padding(16)
+            .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
         case .downloading(let progress):
             progressBar(progress)
         case .extracting(let progress):
@@ -416,52 +417,51 @@ struct UpdateView: View {
         VStack(spacing: 8) {
             if let value {
                 let value = SluiceUpdateDriver.progress(value)
-                ProgressView(value: value).tint(DS.accent)
+                // The app's one bar (`ThemeBar`): the system's bar drew grey here.
+                ThemeBar(fraction: value, fill: AccentRole.progress.color)
                 Text(verbatim: DisplayFormat.percent(value, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
             } else {
                 ProgressView().progressViewStyle(.linear).tint(DS.accent)
             }
         }
-        .padding(12)
-        .quietPanel(in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .padding(16)
+        .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
     }
 
-    /// Dialog actions: full-width, equal buttons, the main one on the right.
+    /// Dialog actions as every sheet has them (`SheetFooter`): at the right, the main one last;
+    /// 跳过此版本 at the left. Full-width equal capsules set this window apart from the others.
     @ViewBuilder private var buttons: some View {
-        let primary = PrimaryCapsuleStyle(large: true, fill: true)
-        let secondary = SecondaryCapsuleStyle(large: true, fill: true)
-        VStack(spacing: 12) {
+        HStack(spacing: DS.inline) {
+            if case .found = driver.phase {
+                Button("跳过此版本") { driver.skip() }.inlineLink(faint: true)
+            }
+            Spacer(minLength: 0)
             switch driver.phase {
             case .found:
-                HStack(spacing: 12) {
-                    Button("稍后") { driver.later() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
-                    Button("下载并安装") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
-                }
-                Button("跳过此版本") { driver.skip() }.inlineLink(faint: true)
+                Button("稍后") { driver.later() }.glassButton().keyboardShortcut(.cancelAction)
+                Button("下载并安装") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
             case .checking, .downloading:
-                Button("取消") { driver.cancelDownload() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
+                Button("取消") { driver.cancelDownload() }.glassButton().keyboardShortcut(.cancelAction)
             case .ready:
-                HStack(spacing: 12) {
-                    Button("稍后") { driver.later() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
-                    Button("安装并重新打开") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
-                }
+                Button("稍后") { driver.later() }.glassButton().keyboardShortcut(.cancelAction)
+                Button("安装并重新打开") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
             case .upToDate, .installed:
-                Button("完成") { driver.done() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
+                Button("完成") { driver.done() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
             case .failed:
-                HStack(spacing: 12) {
-                    Button("关闭") { driver.done() }.buttonStyle(secondary).keyboardShortcut(.cancelAction)
-                    Button("前往下载页") {
-                        NSWorkspace.shared.open(LicenseManager.shared.website.appendingPathComponent("download.html"))
-                        driver.done()
-                    }.buttonStyle(primary).keyboardShortcut(.defaultAction)
-                }
+                Button("关闭") { driver.done() }.glassButton().keyboardShortcut(.cancelAction)
+                Button("前往下载页") {
+                    NSWorkspace.shared.open(LicenseManager.shared.website.appendingPathComponent("download.html"))
+                    driver.done()
+                }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
             case .installing:
                 if driver.retryTermination != nil {
-                    Button("安装并重新打开") { driver.install() }.buttonStyle(primary).keyboardShortcut(.defaultAction)
+                    Button("安装并重新打开") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
                 }
             case .extracting:
                 EmptyView()
             }
         }
+        .padding(.top, 4)
     }
 }

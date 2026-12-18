@@ -67,7 +67,7 @@ import WidgetKit
         words.guardTitle = L("出口守护"); words.refusals = L("次拦截"); words.latest = L("最近拦截")
         words.noGuard = L("未设置出口守护"); words.noGuardDetail = L("在 Sluice 中选择服务并指定允许的出口")
         words.accountsTitle = L("账号额度"); words.noAccounts = L("未开启账号扩展"); words.notRunning = L("Sluice 未运行")
-        words.noSavedAccounts = L("暂无已保存账号"); words.noSavedAccountsDetail = L("在 Sluice 的账号切换页保存账号后显示额度")
+        words.noSavedAccounts = L("还没有保存的账号"); words.noSavedAccountsDetail = L("在 Sluice 的账号切换页保存账号后显示额度")
         words.more = L("另有 %d 个服务"); words.resets = L("%@ 重置"); words.left = L("剩余")
         return WidgetSnapshot(written: now, guardStatus: guardSnapshot(core: core, guards: guards),
                               accounts: OptionalFeature.accounts.isOn(defaults) ? accountsSnapshot(defaults: defaults) : nil,
@@ -99,7 +99,7 @@ import WidgetKit
             .map { GuardWidgetSnapshot.Refusal(id: $0.id, host: $0.host, at: $0.date) }
         return GuardWidgetSnapshot(title: L(overall.title), subline: overall.sublineWithoutCount, symbol: overall.icon, tone: tone(overall.verdict),
                                    refusals: Int(clamping: guards.status?.totalRefusals ?? 0), services: services, latest: Array(latest),
-                                   quietLine: GuardDesktopLines.quietLine(core.networkVerdict, held: held))
+                                   quietLine: GuardDesktopLines.quietLine(core.networkVerdict, held: held, total: Int(clamping: guards.status?.totalRefusals ?? 0)))
     }
 
     // MARK: Accounts
@@ -155,8 +155,8 @@ import WidgetKit
                 quotas = [SavedAccountQuota(title: L("五小时额度"), remaining: snapshot?.session?.remaining, resetsAt: snapshot?.session?.reset, windowMinutes: 300),
                           SavedAccountQuota(title: L("周额度"), remaining: snapshot?.week?.remaining, resetsAt: snapshot?.week?.reset, windowMinutes: 10_080)]
             }
-            services.append(.init(id: "claude", name: "Claude", account: key.map(label) ?? L("暂无已保存账号"),
-                                  plan: key.flatMap { usage[$0]?.plan }, status: key == nil ? L("暂无已保存账号") : nil,
+            services.append(.init(id: "claude", name: "Claude", account: key.map(label) ?? L("还没有保存的账号"),
+                                  plan: key.flatMap { usage[$0]?.plan }, status: key == nil ? L("还没有保存的账号") : nil,
                                   quotas: quotas.map(quota)))
         }
         return AccountsWidgetSnapshot(services: services)

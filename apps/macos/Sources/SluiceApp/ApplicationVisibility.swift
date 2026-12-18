@@ -37,12 +37,12 @@ struct ApplicationVisibilitySettingsCard: View {
             SettingsRow(title: "显示菜单栏图标", detail: "在屏幕顶部保留代理状态和快捷操作入口") {
                 Toggle("显示菜单栏图标", isOn: Binding(get: { showMenuBar }, set: {
                     ApplicationVisibility(defaults: core.preferences).settingMenuBar($0).save(to: core.preferences)
-                })).labelsHidden().toggleStyle(.switch)
+                })).labelsHidden().sluiceSwitch()
             }
             SettingsRow(title: "显示 Dock 图标", detail: "在 Dock 中显示 Sluice，方便打开主窗口") {
                 Toggle("显示 Dock 图标", isOn: Binding(get: { showDock }, set: {
                     ApplicationVisibility(defaults: core.preferences).settingDock($0).save(to: core.preferences)
-                })).labelsHidden().toggleStyle(.switch)
+                })).labelsHidden().sluiceSwitch()
             }
             Text("至少保留一个入口，关闭最后一个时将自动显示另一个").font(DS.footnote).foregroundStyle(DS.ink2)
         }

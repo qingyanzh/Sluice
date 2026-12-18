@@ -21,10 +21,13 @@ import SwiftUI
     /// (`NetworkVerdictPresentation.waitingTitle`) and what the guard does meanwhile. A failed
     /// exit is not a network outage: the held part of the refusals is said instead
     /// (`GuardStatus.heldDetail`, the same words as the guard page).
-    static func quietLine(_ verdict: NetworkVerdictPresentation, held: Int) -> String {
+    static func quietLine(_ verdict: NetworkVerdictPresentation, held: Int, total: Int? = nil) -> String {
         if verdict.networkDown, let waiting = verdict.waitingTitle {
             return EgressGuardPresentation.pausedLine(waiting)
         }
+        // Every refusal was a hold: the count beside it already gives the number, the line only
+        // says why (“436 次拦截 … 其中 436 次…” said it twice, user 12-17).
+        if held > 0, let total, held >= total { return L("均因出口未验证而暂停") }
         // Nothing held and nothing refused: no line. The count beside it already says 0
         // (the widget said it three times, user 12-17).
         return GuardStatus.heldDetail(UInt64(max(0, held))) ?? ""

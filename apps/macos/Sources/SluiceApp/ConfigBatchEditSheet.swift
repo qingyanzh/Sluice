@@ -69,7 +69,7 @@ struct ConfigBatchEditSheet: View {
             HStack {
                 Text(L(title)).font(DS.body).foregroundStyle(enabled.wrappedValue ? DS.ink : DS.ink2)
                 Spacer()
-                Toggle("", isOn: enabled).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
+                Toggle("", isOn: enabled).sluiceSwitch().labelsHidden().tint(DS.accent)
             }
             content().disabled(!enabled.wrappedValue)
                 .frame(maxWidth: .infinity, alignment: .leading)

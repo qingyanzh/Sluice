@@ -166,7 +166,7 @@ struct AppTrafficView: View {
                 }
                 .width(min: 70, ideal: 96).alignment(.trailing).customizationID("rate")
             }
-            .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+            .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
             .overlay {
                 if rows.isEmpty {
                     if core.state != .running {

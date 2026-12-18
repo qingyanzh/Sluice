@@ -130,7 +130,10 @@ struct GuardInspectorPane: View {
     var body: some View {
         if let name = model.name, let entry = core.guardSettings.entries.first(where: { $0.name == name }) {
             Form { GuardServiceDetail(core: core, entry: entry, edit: model.edit, remove: model.remove) }
-                .formStyle(.grouped)
+                .formStyle(.cards)
+        } else if core.guardSettings.entries.isEmpty {
+            // The page's own empty state says what to do (user 12-17: two empty states side by side).
+            Color.clear
         } else {
             ContentUnavailableView {
                 Label(L("未选择服务"), systemImage: "sidebar.right")
@@ -224,7 +227,7 @@ struct GuardServiceDetail: View {
                      : String(format: L("共 %@ 次"), DisplayFormat.count(Int(clamping: status?.refusals ?? 0))))
                     .monospacedDigit()
             }
-            if core.state == .running, let held = status.flatMap({ GuardStatus.heldDetail($0.held) }) {
+            if core.state == .running, let held = status.flatMap({ GuardStatus.heldDetail($0.held, total: $0.refusals) }) {
                 Text(held).font(DS.footnote).foregroundStyle(DS.ink2)
             }
             if !recent.isEmpty || core.networkVerdict.networkDown {
@@ -293,8 +296,10 @@ struct GuardServiceDetail: View {
                 .font(DS.footnote).foregroundStyle(matching.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1).truncationMode(.tail)
                 .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
         } label: {
-            // A single address (what the exit finder adds) is an exit IP: masked while hidden.
+            // A single address (what the exit finder adds) is an exit IP: masked while hidden. Whole
+            // on one line, the nodes beside it giving way (it broke as “…116/3” over “2”, user 12-17).
             Text(verbatim: privacy.exitRange(range)).font(DS.code).monospacedDigit().textSelection(.enabled)
+                .lineLimit(1).fixedSize().layoutPriority(1)
         }
     }
 

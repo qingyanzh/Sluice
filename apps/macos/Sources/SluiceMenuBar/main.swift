@@ -145,6 +145,8 @@ final class MenuBarHelper: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// New values for the open menu: in place when its rows are the same, else rebuilt.
     private func show(_ document: MenuDocument) {
         guard let menu = openMenu else { return }
+        // The next opening starts from what this one showed last, not from the copy sent before it.
+        if prefetched != nil { prefetched = document }
         if let shown, document.sameShape(as: shown) {
             MenuKitText.configure(translations: document.translations)
             self.shown = document

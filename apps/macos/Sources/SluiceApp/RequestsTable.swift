@@ -452,7 +452,7 @@ struct DashboardRequestsView: View {
                     .width(min: 52, ideal: Self.ideal("duration")).alignment(.trailing).customizationID("duration")
             }
         }
-        .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
         // A new set of fitted columns builds a new table: cells made for the old layout were
         // left clipped or blank when SwiftUI showed a column again (seen in the test VM).
         .id(TableIdentity(fitted: fitted, generation: tableGeneration))

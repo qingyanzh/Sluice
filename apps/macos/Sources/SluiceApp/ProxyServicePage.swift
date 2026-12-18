@@ -56,7 +56,7 @@ struct ProxyServicePage: View {
                         Toggle(L("允许局域网设备连接"), isOn: Binding(get: { lan.allowLan }, set: { on in
                             lan.allowLan = on
                             if !on { lan.gatewayMode = false }
-                        })).labelsHidden().toggleStyle(.switch)
+                        })).labelsHidden().sluiceSwitch()
                     }
                     if lan.allowLan {
                         // One kind of address per row, the address and its copy button as the
@@ -89,7 +89,7 @@ struct ProxyServicePage: View {
                                         : L("其他设备将路由器和 DNS 设为本机地址"),
                                     status: lan.gatewayMode && !core.enhancedModeOn ? ("未生效", Verdict.attention.color) : nil) {
                             Toggle(L("网关模式"), isOn: $lan.gatewayMode)
-                                .labelsHidden().toggleStyle(.switch)
+                                .labelsHidden().sluiceSwitch()
                         }
                     }
                     LANDevicesSection()

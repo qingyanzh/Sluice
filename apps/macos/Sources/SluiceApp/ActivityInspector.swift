@@ -124,7 +124,7 @@ struct ActivityInspectorContent: View {
                 ThisMacInspector(stats: stats, pane: $pane)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
         // A new selection starts at the top, not where the last one was scrolled to.
         .id(selection)
         // Under the inspector's own toolbar section, the same edge as the page's (12-10 in the VM:

@@ -112,7 +112,7 @@ struct PanelView: View {
             .navigationSplitViewColumnWidth(min: DS.sidebarMinWidth, ideal: DS.sidebarWidth, max: 320)
             // On the sidebar's own content, where the split view reads it (on the split view the
             // switch stayed over 日志, which has no sidebar; VM 12-17).
-            .toolbar(removing: sidebarColumn.owner == nil ? .sidebarToggle : nil)
+            .modifier(SidebarSwitch(visibility: $sidebarShown, inSidebar: true, available: sidebarColumn.owner != nil))
         } detail: {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
@@ -138,6 +138,7 @@ struct PanelView: View {
         // DNS six segments, and the controls jumped on switching (VM 12-15).
         .environment(\.panelViewsExpanded, Self.viewsFit.fits(pageWidth: windowWidth, showsText: toolbarShowsText))
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
+        .modifier(SidebarSwitch(visibility: $sidebarShown, inSidebar: false, available: sidebarColumn.owner != nil))
         }
         .background(WindowHandleReader(handle: window))
         .themeButtons()
@@ -442,7 +443,7 @@ private struct RequestsClientsView: View {
                 TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
                     .width(min: 72, ideal: 110, max: 160).alignment(.trailing).customizationID("down")
             }
-            .font(DS.body).alternatingRowBackgrounds(clients.isEmpty ? .disabled : .enabled)
+            .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(clients.count))
             .overlay {
                 if clients.isEmpty {
                     if total > 0 {

@@ -60,7 +60,7 @@ struct FeatureCard: View {
                         .frame(minWidth: 60, maxWidth: 210, alignment: .trailing).layoutPriority(-1).appHelp(status)
                 }
                 if let accessory { accessory.fixedSize() }
-                if let isOn { Toggle(title, isOn: isOn).toggleStyle(.switch).labelsHidden().tint(DS.accent) }
+                if let isOn { Toggle(title, isOn: isOn).sluiceSwitch().labelsHidden().tint(DS.accent) }
             }
         }
     }
@@ -180,11 +180,11 @@ struct MenuBarSettingsCard: View {
                             choices: MenuBarDisplayMode.allCases.map { ThemeChoice(value: $0, title: L($0.title)) })
             }
             SettingsRow(title: "出站模式", detail: "在菜单栏图标上标出当前的出站模式") {
-                Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().toggleStyle(.switch)
+                Toggle("显示当前的出站模式", isOn: $showOutboundMode).labelsHidden().sluiceSwitch()
             }
             SettingsRow(title: "停用时变灰", detail: "未启用系统代理和增强模式时，将图标显示为灰色") {
                 Toggle("未启用系统代理和增强模式时，将图标显示为灰色", isOn: $dimWhenNotProxying)
-                    .labelsHidden().toggleStyle(.switch).disabled(!displayMode.showsIcon)
+                    .labelsHidden().sluiceSwitch().disabled(!displayMode.showsIcon)
             }
         }
     }
@@ -325,6 +325,7 @@ struct SettingsWindow: View {
 
     @State private var focusRequest = 0
     @State private var blurRequest = 0
+    @State private var columnVisibility = NavigationSplitViewVisibility.all
 
     private var listed: [SettingsWindowPane] {
         let words = query.trimmingCharacters(in: .whitespaces)
@@ -334,7 +335,7 @@ struct SettingsWindow: View {
     var body: some View {
         // The main window's split view: the same system sidebar, as the system draws it; a
         // fixed column width.
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             VStack(alignment: .leading, spacing: 0) {
                 // The system's search field (2026-12-09: no longer a drawn glass capsule).
                 SystemSearchField(prompt: "搜索设置", text: $query,
@@ -369,10 +370,13 @@ struct SettingsWindow: View {
             // the list was not yet the first responder, and kept the focused blue; VM 12-15).
             .onChange(of: stored) { Sidebar.handKeyboardOnAfterClick() }
             .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
+            // The main window's sidebar switch, one glass circle (the system's drew two shapes).
+            .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: true))
         } detail: {
             SettingsPaneContent(pane: pane)
                 .id(pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: false))
             }
         .hidingSystemToolbarTitle()
         .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
@@ -522,8 +526,9 @@ struct AppearancePicker: View {
     }
 
     private func window(dark: Bool) -> some View {
-        let page = dark ? Color(red: 0.11, green: 0.11, blue: 0.12) : Color(red: 0.96, green: 0.96, blue: 0.95)
-        let card = dark ? Color(red: 0.16, green: 0.16, blue: 0.18) : .white
+        // The app's own two surfaces, neutral: a page and its cards (design-system 6.0 rule 2).
+        let page = dark ? Color(white: 0.11) : Color(white: 0xF7 / 255)
+        let card = dark ? Color(white: 0.17) : .white
         let line = dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10)
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
@@ -537,7 +542,7 @@ struct AppearancePicker: View {
             .padding(8).frame(width: 40, alignment: .leading).frame(maxHeight: .infinity)
             .background(dark ? Color.white.opacity(0.04) : Color.black.opacity(0.03))
             VStack(alignment: .leading, spacing: 8) {
-                RoundedRectangle(cornerRadius: 4).fill(dark ? AnyShapeStyle(HeroTone.violet.gradient) : AnyShapeStyle(card))
+                RoundedRectangle(cornerRadius: 4).fill(card)
                     .frame(height: 22)
                 HStack(spacing: 8) {
                     RoundedRectangle(cornerRadius: 4).fill(card)

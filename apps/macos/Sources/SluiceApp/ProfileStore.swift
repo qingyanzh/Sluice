@@ -53,7 +53,7 @@ final class ProfileStore {
               name.rangeOfCharacter(from: forbidden) == nil else { throw StoreError.invalidName }
     }
 
-    private func profileFiles() throws -> [URL] {
+    func profileFiles() throws -> [URL] {
         try files.contentsOfDirectory(at: baseDirectory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             .filter { url in
                 guard url.pathExtension.lowercased() == "conf",

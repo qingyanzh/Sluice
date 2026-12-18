@@ -52,17 +52,40 @@ private struct PageActiveReader: View {
     private var subscription: AnyCancellable?
     private var active = true
     private var missed = false
+    /// At most one redraw per `interval`: the feed changes on every connection that opens or
+    /// closes, dozens of times a second under traffic, and each change made the requests table
+    /// and the activity page diff and lay out again — a window kept busy laying out (56% CPU for
+    /// minutes on 3.0.3-test1, user's Mac 12-17). The first change shows at once; changes within
+    /// the interval are folded into one redraw at its end, so the last state is never lost.
+    static let interval: TimeInterval = 0.5
+    private var lastSent = Date.distantPast
+    private var pending = false
     func attach(_ live: LiveFeed) {
         guard subscription == nil else { return }
         subscription = live.objectWillChange.sink { [weak self] _ in
             guard let self else { return }
-            if self.active { self.objectWillChange.send() } else { self.missed = true }
+            if self.active { self.request() } else { self.missed = true }
         }
+    }
+    private func request() {
+        guard !pending else { return }
+        let wait = Self.interval - Date().timeIntervalSince(lastSent)
+        if wait <= 0 { send(); return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self else { return }
+            self.pending = false
+            if self.active { self.send() } else { self.missed = true }
+        }
+    }
+    private func send() {
+        lastSent = Date()
+        objectWillChange.send()
     }
     func setActive(_ now: Bool) {
         guard now != active else { return }
         active = now
-        if now && missed { missed = false; objectWillChange.send() }
+        if now && missed { missed = false; send() }
     }
 }
 
@@ -228,6 +251,9 @@ final class Core {
     }
     /// Node changes not yet dismissed on the subscription page, newest first.
     var subscriptionNotices: [SubscriptionNotice] = []
+    /// Subscriptions deleted here that the running core may still report until its reload has
+    /// finished: left out of `subscriptions` until the core stops naming them (`forgetSubscription`).
+    @ObservationIgnored var removedSubscriptions: Set<String> = []
     /// `path|from|to` of template renames already applied to local group versions this launch.
     var templateRenamesTried: Set<String> = []
     var updatingSubscriptions = false

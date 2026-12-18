@@ -81,7 +81,7 @@ struct DNSCacheView: View {
                 .width(min: 85, ideal: 100).customizationID("ttl")
             }
             .frame(maxHeight: .infinity)
-            .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+            .alternatingRowBackgrounds(TableStripes.shown(rows.count))
             .opacity(rows.isEmpty ? 0 : 1)
             .animation(DS.highlight, value: rows.isEmpty)
             .overlay {

@@ -297,8 +297,14 @@ struct NodeLibrary {
         var blocks: Bool { !rules.isEmpty || !networkPolicies.isEmpty }
     }
 
-    static func impact(ofRemoving item: Item, in profiles: [(profile: String, text: String)]) -> [Impact] {
+    /// `library` is the node library as it is now: a group with `use=*` takes every node, so it
+    /// loses the item without its text changing, and is left with nothing when the item was the
+    /// last node anywhere (the sheet said 未被任何配置使用 and the group turned to REJECT; user 12-17).
+    /// Without the library, `use=*` groups are left out (nothing to count what remains).
+    static func impact(ofRemoving item: Item, in profiles: [(profile: String, text: String)], library: String? = nil) -> [Impact] {
         let reference = map(item, to: nil)
+        let left = library.map { contents(of: editingLibrary(item, to: nil, in: $0)) }
+        let libraryLeft = left.map { $0.subscriptions.count + $0.nodes.count + $0.chains.count }
         return profiles.compactMap { profile, text in
             var impact = Impact(profile: profile)
             let before = StructuredConfig(text)
@@ -306,6 +312,14 @@ struct NodeLibrary {
             for (old, new) in zip(before.groups.map(\.value), after.groups.map(\.value)) where old != new {
                 impact.groups.append(old.name)
                 if new.members.isEmpty && new.sources.isEmpty { impact.emptied.append(old.name) }
+            }
+            if let libraryLeft {
+                let ownLeft = ConfigText.lines(of: "Proxy", in: text).count + ConfigText.lines(of: "Subscription", in: text).count
+                for group in after.groups.map(\.value) where group.sources.contains("*") && !impact.groups.contains(group.name) {
+                    impact.groups.append(group.name)
+                    let others = group.members.isEmpty && group.sources.allSatisfy { $0 == "*" }
+                    if others && libraryLeft + ownLeft == 0 { impact.emptied.append(group.name) }
+                }
             }
             impact.rules = before.rules.map(\.value).filter { reference($0.policy) == nil }.map(\.serialised)
             for group in before.groups.map(\.value) where group.isSubnet {
@@ -654,7 +668,8 @@ extension Core {
 
     /// What removing `item` would do: per profile, and the library chains through it.
     func libraryImpact(ofRemoving item: NodeLibrary.Item) -> (profiles: [NodeLibrary.Impact], chains: [String]) {
-        (NodeLibrary.impact(ofRemoving: item, in: profileTexts()), NodeLibrary.chains(through: item, in: nodeLibrary.read()))
+        let library = nodeLibrary.read()
+        return (NodeLibrary.impact(ofRemoving: item, in: profileTexts(), library: library), NodeLibrary.chains(through: item, in: library))
     }
 
     /// Renames a library item and every reference to it, in every profile, with saved
@@ -736,9 +751,11 @@ extension Core {
             for done in saved.reversed() { _ = await saveProfileText(done.0, done.1, expected: done.2, choices: nil) }
             return error
         }
+        if case .subscription(let name) = item { forgetSubscription(name) }
         libraryChanged()
         offerUndo(String(format: L("已删除%@「%@」"), item.kind, item.name)) { [weak self] in
-            await self?.restoreLibraryRemoval(library: (original, edited), profiles: saved)
+            if case .subscription(let name) = item { self?.rememberSubscription(name) }
+            return await self?.restoreLibraryRemoval(library: (original, edited), profiles: saved)
         }
         return nil
     }

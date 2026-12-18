@@ -88,7 +88,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         public var noGuardDetail = "在 Sluice 中选择服务并指定允许的出口"
         public var accountsTitle = "账号额度"
         public var noAccounts = "未开启账号扩展"
-        public var noSavedAccounts = "暂无已保存账号"
+        public var noSavedAccounts = "还没有保存的账号"
         public var noSavedAccountsDetail = "在 Sluice 的账号切换页保存账号后显示额度"
         public var notRunning = "Sluice 未运行"
         public var more = "另有 %d 个服务"

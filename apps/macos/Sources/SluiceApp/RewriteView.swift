@@ -79,6 +79,8 @@ private struct RewriteMitmSection: View {
                 } else {
                     let apis = settings.listedAPIExclusions
                     HostChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in change { $0.hostnames.removeAll { $0 == host } } }
+                        // Chips draw their own surface, which does not grey with the row.
+                        .opacity(settings.enabled ? 1 : 0.5)
                     if !apis.isEmpty {
                         HStack(spacing: 8) {
                             Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -89,13 +91,14 @@ private struct RewriteMitmSection: View {
                 }
                 HStack(spacing: 8) {
                     TextField(L("添加主机"), text: $newHost, prompt: Text(L("例如 *.example.com、-skip.example.com、host:8443")))
-                        .labelsHidden().textFieldStyle(.roundedBorder).font(DS.code).onSubmit(addTyped)
-                    Button(L("添加"), action: addTyped).disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .labelsHidden().textFieldStyle(.roundedBorder).codeInput(newHost).onSubmit(addTyped)
+                    Button(L("添加"), action: addTyped).glassButton()
+                        .disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            // Off, the controls grey as the system draws them; the words stay readable (user
+            // 12-17: the whole block at half opacity read as broken).
             .disabled(!settings.enabled)
-            // Chips draw their own surface, which does not grey with the row: dim the whole list.
-            .opacity(settings.enabled ? 1 : 0.5)
             Toggle(isOn: Binding(get: { settings.httpCapture }, set: { on in change { $0.httpCapture = on } })) {
                 Text(L("HTTP 抓包"))
                 Text(L("记录所有明文 HTTP 请求的头和正文，无需证书"))

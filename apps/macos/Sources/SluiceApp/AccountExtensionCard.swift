@@ -5,6 +5,10 @@ struct AccountExtensionCard: View {
     let tool: AccountTool
     var feedback: String? = nil
     var operationInProgress = false
+    /// In its own sheet (扩展设置…): the whole card. On the page, once installed and on, only
+    /// what is happening (progress, the last result): the switch, version and location sat above
+    /// the accounts every time (user 12-17).
+    var inSheet = false
     @State private var showingExtensionSettings = false
     @State private var uninstalling = false
     @State private var eraseAccounts = false
@@ -13,11 +17,36 @@ struct AccountExtensionCard: View {
     /// its switch; under it its state, and its install, update and location rows (folded once it
     /// is installed, as they are seldom needed).
     var body: some View {
+        if inSheet || !manager.installed || !manager.enabled { card } else { activity }
+    }
+
+    /// Progress and the last result, while there are any.
+    @ViewBuilder private var activity: some View {
+        let busy = (manager.busy && !manager.isRefreshing) || operationInProgress
+        let said = feedback ?? manager.feedback
+        if busy || said != nil {
+            Section {
+                if busy {
+                    HStack(spacing: DS.inline) {
+                        ProgressView().controlSize(.small)
+                        Text(L(manager.busy ? manager.progressMessage : "正在处理…")).foregroundStyle(DS.ink2)
+                        Spacer(minLength: DS.inline)
+                        if manager.busy && manager.canCancel { Button("取消操作") { manager.cancel() } }
+                    }
+                }
+                if let said {
+                    Label(L(said), systemImage: "checkmark.circle").foregroundStyle(Verdict.ok.color).textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private var card: some View {
         Section {
             LabeledContent {
                 if manager.installed {
                     Toggle("启用扩展", isOn: Binding(get: { manager.enabled }, set: { manager.setEnabled($0) }))
-                        .labelsHidden().toggleStyle(.switch).disabled(manager.blocksInput || operationInProgress)
+                        .labelsHidden().sluiceSwitch().disabled(manager.blocksInput || operationInProgress)
                 } else {
                     Text("未安装").foregroundStyle(DS.ink2)
                 }
@@ -41,7 +70,7 @@ struct AccountExtensionCard: View {
             if let feedback = feedback ?? manager.feedback {
                 Label(L(feedback), systemImage: "checkmark.circle").foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             }
-            if manager.installed {
+            if manager.installed && !inSheet {
                 DisclosureGroup("扩展设置", isExpanded: $showingExtensionSettings) { settingsRows }
             } else {
                 settingsRows
@@ -100,4 +129,24 @@ struct AccountExtensionCard: View {
         }.fittedSheet(width: 480)
     }
 
+}
+
+/// 账号切换 → ⋯ → 扩展设置…: the extension's switch, version, permissions, location and updates.
+struct AccountExtensionSettingsSheet: View {
+    @ObservedObject var manager: CodexExtensionManager
+    let tool: AccountTool
+    let done: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Form { AccountExtensionCard(manager: manager, tool: tool, inSheet: true) }
+                .formStyle(.cards).themeButtons()
+            HStack {
+                Spacer()
+                Button("完成", action: done).glassButton(prominent: true).keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 20).padding(.bottom, 16)
+        }
+        .frame(width: 560)
+        .background(DS.formPage)
+    }
 }

@@ -114,7 +114,7 @@ private struct RuleInspector: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
         .task(id: "\(rule.matchKey)|\(core.state)") { await loadRuleSet() }
     }
 
@@ -245,7 +245,7 @@ private struct RulesSelectionInspector: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 
     /// Each name once with how many rules have it, most first, ties in list order.

@@ -358,7 +358,7 @@ struct RuleView: View {
             }
             .dropDestination(for: String.self) { index, lines in dropLines(lines, at: index) }
         }
-        .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
         // A rule's row as a node's (`DS.tableRowHeight`); the table has no parent rows.
         .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
         // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).

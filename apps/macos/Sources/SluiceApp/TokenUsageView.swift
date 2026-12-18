@@ -283,7 +283,9 @@ struct TokenUsageSection: View {
         .chartXAxis {
             AxisMarks { value in
                 if let label = value.as(String.self), shownLabels.contains(label) {
-                    AxisValueLabel(label)
+                    // At its own width: a bar's band is narrower than "Today", which the system
+                    // label cut to "Tod…" (English, VM 12-18).
+                    AxisValueLabel(collisionResolution: .disabled) { Text(verbatim: label).fixedSize() }
                 }
             }
         }

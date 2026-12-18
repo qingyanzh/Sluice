@@ -33,6 +33,16 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         }
     }
 
+    /// A deleted subscription's days go with it (user 12-17: deleting left its traffic behind).
+    /// The run's counter baseline stays, so connections still open count nothing twice.
+    mutating func remove(_ source: String) {
+        let source = canonicalSource(source)
+        for day in Array(days.keys) {
+            days[day]?.removeValue(forKey: source)
+            if days[day]?.isEmpty == true { days.removeValue(forKey: day) }
+        }
+    }
+
     /// A day key a machine reads (`MachineFormat.dayKey`), never shown: a day people read is
     /// `DisplayFormat.date`.
     static func day(_ date: Date = Date()) -> String { MachineFormat.dayKey(date) }

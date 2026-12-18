@@ -459,7 +459,7 @@ struct PrivacySettingsGroup: View {
         Section {
             ForEach(PrivacyDisplay.Kind.allCases) { kind in
                 SettingsRow(title: L(kind.hideTitle), detail: L(kind.detail)) {
-                    Toggle(L(kind.hideTitle), isOn: $privacy.binding(kind)).labelsHidden().toggleStyle(.switch)
+                    Toggle(L(kind.hideTitle), isOn: $privacy.binding(kind)).labelsHidden().sluiceSwitch()
                 }
             }
         } footer: {

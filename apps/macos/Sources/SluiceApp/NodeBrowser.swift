@@ -695,7 +695,7 @@ struct NodesView: View {
         }
         // The system's alternating rows. The base row height is a source's, so its disclosure
         // triangle stays centred; node rows are taller (`DS.tableRowHeight`).
-        .font(DS.body).alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
         .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
         // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
         .id(TableIdentity(fitted: fitted, generation: tableGeneration))
@@ -1527,7 +1527,7 @@ struct SubscriptionInspector: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 
     static func symbol(_ verdict: Verdict) -> String {
@@ -1632,7 +1632,7 @@ struct NodesSelectionInspector: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 }
 
@@ -1777,7 +1777,7 @@ struct NodeInspector: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
         // The core's records for this node, again after each result the app sees.
         .task(id: "\(node.reference)\u{1F}\(core.latencyRevision)\u{1F}\(core.state == .running)") { await history.load(node.reference, core: core) }
     }

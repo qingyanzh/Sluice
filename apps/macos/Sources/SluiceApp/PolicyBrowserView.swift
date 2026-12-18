@@ -445,7 +445,7 @@ struct PolicyView: View {
                     }
                 }
             }
-            .font(DS.body).alternatingRowBackgrounds(all.isEmpty ? .disabled : .enabled)
+            .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(all.count))
             // The base row height is a group's, so its disclosure triangle stays centred; member
             // rows are taller (`DS.tableRowHeight`), as nodes on the nodes page.
             .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
@@ -1154,7 +1154,7 @@ private struct PolicyGroupInspector: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 }
 
@@ -1220,6 +1220,6 @@ private struct PolicyMemberInspector: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 }

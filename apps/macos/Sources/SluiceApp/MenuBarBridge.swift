@@ -150,16 +150,37 @@ struct MenuSerializer {
     private var next = 0
     private(set) var generation = UUID()
     private var documentItems: [NSMenuItem] = []
+    private var documentSignature: [String] = []
 
+    /// The generation names what a row id means. It stays while the rows are the same objects
+    /// (an open menu whose values change) and also when a rebuilt menu has the same rows in the
+    /// same places (`signature`): the helper then updates its open menu in place instead of
+    /// replacing it, and a click on the copy it showed still reaches the row it named.
     mutating func document(_ menu: NSMenu) -> MenuDocument {
         func identity(_ menu: NSMenu) -> [NSMenuItem] {
             menu.items.flatMap { [$0] + ($0.submenu.map(identity) ?? []) }
         }
         let current = identity(menu)
-        if current.count != documentItems.count || !zip(current, documentItems).allSatisfy({ $0 === $1 }) { generation = UUID(); documentItems = current }
         actions = [:]; next = 0
-        return MenuDocument(rows: rows(menu), minimumWidth: menu.minimumWidth, generation: generation,
+        let rows = rows(menu)
+        if current.count != documentItems.count || !zip(current, documentItems).allSatisfy({ $0 === $1 }) {
+            let signature = Self.signature(rows)
+            if signature != documentSignature { generation = UUID(); documentSignature = signature }
+            documentItems = current
+        }
+        return MenuDocument(rows: rows, minimumWidth: menu.minimumWidth, generation: generation,
                             translations: Dictionary(uniqueKeysWithValues: MenuKitText.controlKeys.map { ($0, L($0)) }))
+    }
+
+    /// What a row id means, row by row: its kind and renderer, and the name of a row that runs
+    /// something (a process, a profile, a node), so an id is never sent to a different action.
+    static func signature(_ rows: [MenuRowData]) -> [String] {
+        rows.flatMap { row -> [String] in
+            let line = [row.kind.rawValue, row.actionable ? "a" : "", row.column == nil ? "" : "c",
+                        (row.titleColor != nil || row.titleTint != nil) ? "t" : "",
+                        row.actionable && row.kind == .item ? row.title : ""].joined(separator: "|")
+            return [line] + (row.submenu.map { ["["] + signature($0) + ["]"] } ?? [])
+        }
     }
 
     func perform(_ id: Int, generation: UUID) {
@@ -227,6 +248,18 @@ struct MenuSerializer {
     /// The image as the menu draws it: its point size (at most 32 pt) at 2x, as PNG. An app
     /// icon's TIFF carries every size up to 1024 px, megabytes per row.
     static func png(_ image: NSImage) -> Data? {
+        // The menu is rebuilt while closed (MenuBarStatusItem.prefetchInterval) with the same
+        // image objects (`menuIcon`): their PNG is made once.
+        let key = ObjectIdentifier(image)
+        if let cached = pngCache[key], cached.image === image { return cached.data }
+        let data = renderPNG(image)
+        if pngCache.count > 64 { pngCache.removeAll() }
+        pngCache[key] = (image, data)
+        return data
+    }
+    private static var pngCache: [ObjectIdentifier: (image: NSImage, data: Data?)] = [:]
+
+    private static func renderPNG(_ image: NSImage) -> Data? {
         let size = NSSize(width: min(max(image.size.width, 1), 32), height: min(max(image.size.height, 1), 32))
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

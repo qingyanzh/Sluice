@@ -20,7 +20,7 @@ struct SheetSwitchRow: View {
                 }
             }
             Spacer(minLength: 12)
-            Toggle(L(title), isOn: $isOn).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(DS.accent)
+            Toggle(L(title), isOn: $isOn).sluiceSwitch().labelsHidden().tint(DS.accent)
         }
         .padding(.horizontal, 12).padding(.vertical, 12)
         .frame(minHeight: 40)
