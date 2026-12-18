@@ -137,10 +137,11 @@ struct ActivitySummary: Equatable {
         }
         if f.state != .running || !f.takingOver {
             // The ports are the 本机网络 card's (7.4 一个事实只出现一次).
+            // Not running: the sentence alone (the profile's name after it read as a second reason).
             let basis = f.state == .running && !f.listening.isEmpty
-                ? L("系统代理与增强模式均未开启，应用可手动设置代理") : f.profile
+                ? L("系统代理与增强模式均未开启，应用可手动设置代理") : ""
             return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
-                         next: L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流"))
+                         next: L("开启侧栏的“系统代理”后，流量经 Sluice 分流"))
         }
         // 9.4: while the core is still proving the network there is no conclusion to state, so
         // the page says that it is confirming, in grey, instead of “运行正常”.
@@ -149,9 +150,12 @@ struct ActivitySummary: Equatable {
         }
         // “已联网” only when every layer is fine (a link-only report names its source instead).
         let basis = f.network.basis
+        // The network is fine: the conclusion says so in its own colour. Something to watch (a
+        // subscription ending) is the line under it with its button, not a warning on the whole
+        // page (12-18: “运行正常，1 项需要注意” over “无待处理的问题” said two things at once).
         if let first = f.attention.first {
-            let title = f.attention.count == 1 ? L("运行正常，1 项需要注意") : String(format: L("运行正常，%d 项需要注意"), f.attention.count)
-            return .init(title: title, basis: basis, verdict: .attention, action: .showSubscriptions, next: first)
+            // “无待处理的问题” would contradict the line under it: the network only.
+            return .init(title: L("运行正常"), basis: f.network.basisBesideATask, verdict: .ok, action: .showSubscriptions, next: first)
         }
         return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
     }
@@ -369,7 +373,9 @@ struct ActivityConclusion: View {
         let problems = events.standingProblems
         let summary = ActivitySummary.make(core.activityFacts(problems: problems, privacy: privacy))
         let steps = GettingStartedStep.current(core, customChosen: customChosen)
-        let setup = !setupHidden && steps.contains { !$0.done }
+        // No setup row on the activity page (user 12-18: “引导删除了吧”): the lead already says the
+        // next step with its one button; the guide stays in the Help menu.
+        let setup = part == .card ? false : !setupHidden && steps.contains { !$0.done }
         if part == .card {
             card(summary: summary, problems: problems, steps: steps, setup: setup)
         } else {
@@ -377,92 +383,44 @@ struct ActivityConclusion: View {
         }
     }
 
-    /// The activity page's status band (design-system.md 7.4): the verdict, its basis and the
-    /// next step at the left, the readings at the right; the problems, the failing targets and
-    /// the setup steps under them in the same card, each only when there is something to show.
+    /// The activity page's lead as Claude's usage page writes its own (12-18): one sentence of
+    /// what is in effect (the verdict, its basis, the rate and how traffic is taken over), the one
+    /// thing to watch under it in grey, its quiet button; the problems as plain lines after, no
+    /// card. No mark and no separate readings: the sentence says it.
     private func card(summary: ActivitySummary, problems: [AppEvent], steps: [GettingStartedStep], setup: Bool) -> some View {
-        // While the setup steps show, the next step is theirs: the conclusion's own next-step row
-        // (add a node, turn on the proxy) would say it twice.
-        let showsNext = !(setup && summary.action == .turnOnProxy)
-        let verdict = VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                LeadMark(symbol: ConclusionHeader<EmptyView>.symbol(summary.verdict), tone: summary.verdict.color)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(summary.title).font(DS.display)
-                        .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                    if !summary.basis.isEmpty {
-                        Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
-                            .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
-                    }
+        let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: leadSentence(summary))
+                    .font(DS.usageLead).foregroundStyle(summary.verdict == .problem ? Verdict.problem.color : DS.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(summary.help ?? "")
+                if let next = summary.next {
+                    Text(verbatim: next).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if showsNext, let next = summary.next {
-                HStack(spacing: 8) {
-                    Text(next).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                    actions(summary.action)
-                }
+            HStack(spacing: 8) {
+                actions(summary.action)
+                if summary.problemLed, let only = problems.first { problemButton(only) }
             }
-            if summary.problemLed, let only = problems.first {
-                HStack(spacing: 8) { problemButton(only) }.padding(.leading, Self.markWidth + 12)
-            }
+            .buttonStyle(UsageButtonStyle())
+            if untakenRow(summary) { untakenProblemRow }
+            ForEach(listed.prefix(3)) { problem in problemRow(problem) }
+            failingRows
         }
-        .padding(20)
-        return VStack(alignment: .leading, spacing: 0) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 0) {
-                    verdict.frame(minWidth: 320, alignment: .leading)
-                    Spacer(minLength: 16)
-                    if let readings { ActivityReadingsRow(readings: readings) }
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    verdict
-                    if let readings { Divider().padding(.horizontal, 20); ActivityReadingsRow(readings: readings) }
-                }
-            }
-            let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
-            if !listed.isEmpty || !failing.isEmpty || untakenRow(summary) {
-                Divider().padding(.horizontal, 20)
-                VStack(alignment: .leading, spacing: 12) {
-                    if untakenRow(summary) { untakenProblemRow }
-                    ForEach(listed.prefix(3)) { problem in problemRow(problem) }
-                    if listed.count > 3 {
-                        Button { core.requestedEvents = true } label: {
-                            rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    failingRows
-                }
-                .padding(.horizontal, 20).padding(.vertical, 16)
-            }
-            if setup, let next = steps.firstIndex(where: { !$0.done }) {
-                // One line, not a list: the guide holds the steps; the page says where you are. When
-                // the conclusion above already gives this step with its buttons, only the progress.
-                let saidAbove = showsNext && summary.next != nil
-                Divider().padding(.horizontal, 20)
-                HStack(alignment: .center, spacing: 12) {
-                    Image(systemName: "checklist").font(DS.body).imageScale(.large).foregroundStyle(DS.ink2)
-                        .frame(width: Self.markWidth).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(String(format: L("开始使用 · 第 %lld 步，共 %lld 步"), next + 1, steps.count))
-                            .font(saidAbove ? DS.body : DS.footnote).foregroundStyle(DS.ink2)
-                        if !saidAbove { Text(L(steps[next].title)).font(DS.body).foregroundStyle(DS.ink) }
-                    }
-                    Spacer(minLength: 8)
-                    Button("打开引导") { AppWindows.showGuide?() }.controlSize(.small).focusEffectDisabled()
-                    Button { setupHidden = true } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink2)
-                        .actionHelp("不再显示", detail: L("隐藏“开始使用”；仍可从帮助菜单打开引导"))
-                }
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                .accessibilityElement(children: .contain)
-            }
-        }
-        // A row coming or going moves what is below smoothly, not in one jump (9.2).
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: failing.rows.map(\.host))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: failing.more > 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: problems.count)
-        .activityCard()
+    }
+
+    /// “运行正常，已联网。当前下载 3.4 MB/s，经系统代理。”
+    private func leadSentence(_ summary: ActivitySummary) -> String {
+        // Whole sentences as translators see them.
+        let state = summary.basis.isEmpty ? String(format: L("%@。"), summary.title)
+            : String(format: L("%@，%@。"), summary.title, summary.basis)
+        guard let readings else { return state }
+        let rate = DisplayFormat.rate(readings.down)
+        let now = readings.takeover.map { String(format: L("当前下载 %@，经%@。"), rate, $0) } ?? String(format: L("当前下载 %@。"), rate)
+        // Chinese sentences follow each other; English ones take a space.
+        return Localization.isEnglish ? state + " " + now : state + now
     }
 
     /// The verdict's mark and the setup row's mark share one width, so their texts start together.
@@ -538,7 +496,7 @@ struct ActivityConclusion: View {
                         core.requestFocus = RequestFocus(requestID: nil, host: target.host, failedOnly: true)
                         core.showPanel(.recent)
                     }
-                    .glassButton()
+                    .buttonStyle(UsageButtonStyle())
                     .actionHelp("查看", detail: L("在面板中列出此主机被拒绝或失败的请求"))
                 }
     }
@@ -591,11 +549,11 @@ struct ActivityConclusion: View {
     /// A problem's one action: its own, its notice's, or the event list.
     @ViewBuilder private func problemButton(_ problem: AppEvent) -> some View {
         if let custom = problem.custom {
-            Button(custom.title) { custom.perform() }.glassButton()
+            Button(custom.title) { custom.perform() }.buttonStyle(UsageButtonStyle())
         } else if let action = problem.notice.action {
-            Button(action.title) { events.perform?(action) }.glassButton()
+            Button(action.title) { events.perform?(action) }.buttonStyle(UsageButtonStyle())
         } else {
-            Button("查看") { core.requestedEvents = true }.glassButton()
+            Button("查看") { core.requestedEvents = true }.buttonStyle(UsageButtonStyle())
         }
     }
 
@@ -610,8 +568,9 @@ struct ActivityConclusion: View {
         HStack(spacing: 8) {
             Image(systemName: "circle.dashed").foregroundStyle(DS.ink2).accessibilityHidden(true)
             Text(L("未接管流量")).font(DS.body)
-            Text(L("开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+            Text(L("开启系统代理后，流量经 Sluice 分流")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
             Spacer(minLength: 8)
+            Button("开启系统代理") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)
         }
     }
 
@@ -629,17 +588,18 @@ struct ActivityConclusion: View {
         switch action {
         case .startCore:
             if core.proxyWithoutCore {
-                Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)
+                Button("关闭系统代理") { core.setSystemProxy(false) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)
             }
-            Button("启动内核") { core.restart() }.glassButton()
+            Button("启动内核") { core.restart() }.buttonStyle(UsageButtonStyle())
         case .turnOnProxy:
-            // The switch is the toolbar's 系统代理 (docs/design-system.md 3).
-            EmptyView()
+            // The page says it and offers it; the switch itself is the sidebar's (12-18: the
+            // activity bar no longer repeats the takeover switches).
+            Button("开启系统代理") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)
         case .addSubscription:
-            Button("添加订阅") { nodesIntent = .subscription; pane = .nodes }.glassButton()
-            Button("添加节点") { nodesIntent = .node; pane = .nodes }.glassButton()
+            // One button (4: at most one in the lead); a single node is added from the nodes page.
+            Button("添加订阅…") { nodesIntent = .subscription; pane = .nodes }.buttonStyle(UsageButtonStyle())
         case .showSubscriptions:
-            Button("查看订阅") { pane = .nodes }.glassButton()
+            Button("查看订阅") { pane = .nodes }.buttonStyle(UsageButtonStyle())
         case nil:
             EmptyView()
         }
@@ -703,34 +663,6 @@ struct ActivityReadings: Equatable {
     /// nil when nothing is taken over: the conclusion says that, and no reading repeats it.
     var takeover: String?
     var coverage: String
-}
-
-struct ActivityReadingsRow: View {
-    let readings: ActivityReadings
-    var body: some View {
-        HStack(spacing: 0) {
-            reading(L("总速率"), "↓ " + DisplayFormat.rate(readings.down), "↑ " + DisplayFormat.rate(readings.up),
-                    spoken: "\(L("下载")) \(DisplayFormat.rate(readings.down))，\(L("上传")) \(DisplayFormat.rate(readings.up))", first: true)
-            Divider().frame(height: 44)
-            reading(L("活跃应用"), DisplayFormat.count(readings.apps), Localization.count("%lld 个连接", readings.connections))
-            if let takeover = readings.takeover {
-                Divider().frame(height: 44)
-                reading(L("接管"), takeover, readings.coverage)
-            }
-        }
-        .padding(.vertical, 16).padding(.trailing, 4)
-    }
-
-    /// The first reading starts where the conclusion starts (the card's 20 pt inset).
-    private func reading(_ label: String, _ value: String, _ detail: String, spoken: String? = nil, first: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(DS.footnote).foregroundStyle(DS.ink2)
-            Text(verbatim: value).font(DS.bodyStrong.monospacedDigit()).foregroundStyle(DS.ink).lineLimit(1)
-            Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
-        }
-        .frame(minWidth: 104, alignment: .leading)
-        .padding(.leading, first ? 20 : 16).padding(.trailing, 16)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label)，\(spoken ?? value + "，" + detail)")
-    }
+    /// The last minute's total rate, a point a second (`Core.rateHistory`), for the lead's trace.
+    var history: [Double] = []
 }

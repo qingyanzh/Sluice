@@ -136,6 +136,8 @@ struct AppTrafficView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 .modifier(PanelToolbar(owner: .traffic, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "panel.traffic", prompt: "应用、出口或订阅", text: $query))
             Table(rows, children: \.children, selection: $selection, sortOrder: $sortOrder,
                   columnCustomization: StoredColumns.binding($savedColumns)) {
                 TableColumn("应用", value: \.appKey) { row in
@@ -203,7 +205,5 @@ struct AppTrafficView: View {
     }
 
     @ViewBuilder private var toolbarItems: some View {
-        PageSearch(id: "panel.traffic", prompt: "应用、出口或订阅", text: $query,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 }

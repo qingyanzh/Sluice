@@ -134,6 +134,8 @@ struct RuleView: View {
         .paneHeader {
             PaneHeader(title: "规则", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "rules", prompt: "搜索规则", text: $filter))
         }
         .sheet(isPresented: $editingRules, onDismiss: { Task { await load() } }) { LocalRulesSheet() }
         .sheet(item: $ruleEdit) { edit in
@@ -478,8 +480,6 @@ struct RuleView: View {
                 .actionHelp("更多", detail: "重新启用所有已在本地停用的来源规则")
             }
         }
-        PageSearch(id: "rules", prompt: "搜索规则", text: $filter,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     /// The rule test as one compact toolbar row; its answer sits on the same line.

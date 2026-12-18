@@ -478,9 +478,8 @@ extension View {
 
     /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow
     /// says it opens a choice (hidden for an actions menu such as 更多).
-    /// A menu in a window's band (`PageBar`): the band's glass, as its buttons.
     func toolbarMenu(indicator: Bool = true) -> some View {
-        menuStyle(.button).buttonStyle(BandButtonStyle()).menuIndicator(indicator ? .visible : .hidden)
+        menuStyle(.automatic).menuIndicator(indicator ? .visible : .hidden)
     }
 
     func roundMenu() -> some View {
@@ -939,12 +938,12 @@ struct ToolbarShowsTextReader: NSViewRepresentable {
     }
 }
 
-/// The window's own items at the end of a page's bar (`PageBar`), the same on every page: the
-/// notices; on 活动 also the panel and the takeover switches, the enhanced mode last.
+/// The window's own items at the end of a page's bar (`PageBar`): on 活动 the panel, then the
+/// notices. The takeover switches are the sidebar's on every page (12-18: the activity bar repeated
+/// them, and the page said the takeover state four times).
 struct WindowBarItems: View {
     let core: Core
-    /// The panel and the takeover switches too: on the activity page only (elsewhere the
-    /// takeover is in the sidebar).
+    /// The panel button too: on the activity page only.
     var takeover = false
     var body: some View {
         if takeover {
@@ -953,10 +952,6 @@ struct WindowBarItems: View {
                 .actionHelp("面板", detail: "在单独的窗口中查看请求、DNS、客户端、流量与日志  ⌥⌘R")
         }
         NoticeStrip(events: core.events, toolbarButton: true)
-        if takeover {
-            SystemProxyToolbarSwitch()
-            EnhancedModeToolbarSwitch()
-        }
     }
 }
 
@@ -1155,56 +1150,35 @@ struct InkLabeledContent: LabeledContentStyle {
     }
 }
 
-/// The window's inspector column: beside the content, inside the window's frame, its width taken
-/// from the page (docs/design-system.md 3.2). Not the system's `.inspector`: on macOS that
-/// column widened the window as it opened (1000 → 1280 pt in the test VM), and coming and going
-/// with the page it laid the whole window out again on every page switch, the sidebar and the
-/// toolbar included (user 12-17: “侧边栏还会自己动”“界面切换起来全部卡顿”). The main window and the
-/// panel use the same one; its switch is one of the toolbar's last items (`WindowToolbarTail`).
+/// The window's inspector: the system's inspector column on the window's split view, so the
+/// toolbar gives it a section of its own with its switch alone in it (docs/design-system.md 3.2).
+/// Attached to the split view, not to the detail column: there (before 12-18) its section of the
+/// toolbar took the page's items, it widened the window as it opened, and every page switch laid
+/// the window out again. The main window and the panel use the same one, filled by the page on
+/// screen (`WindowInspector`).
 struct WindowInspectorColumn: ViewModifier {
     let inspector: WindowInspector
-    /// The width people dragged the column to (260–420 pt, the system inspector's range before).
-    @AppStorage("windowInspector.width") private var storedWidth = Double(DS.inspectorWidth)
-    @State private var dragStart: Double?
 
     static let widthRange: ClosedRange<Double> = 260...420
 
     func body(content: Content) -> some View {
-        let shown = inspector.owner != nil && inspector.isPresented
-        GeometryReader { proxy in
-            // In the split view's content column (outside it the system drew its title bar over
-            // the column's band): the page keeps its minimum; the column gives way first.
-            let room = Double(proxy.size.width - DS.pageMinWidth)
-            let width = max(Self.widthRange.lowerBound, min(storedWidth, Self.widthRange.upperBound, room))
-            HStack(spacing: 0) {
-                content
-                    .environment(\.windowInspector, inspector)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if shown {
-                    column
-                        .frame(width: width)
-                        .frame(maxHeight: .infinity)
-                        .overlay(alignment: .leading) { edge(width: width) }
-                        .transition(.move(edge: .trailing))
-                }
+        content
+            .environment(\.windowInspector, inspector)
+            .inspector(isPresented: Binding(
+                get: { inspector.owner != nil && inspector.isPresented },
+                set: { shown in if inspector.owner != nil, shown != inspector.isPresented { inspector.set(shown) } })) {
+                column
+                    .inspectorColumnWidth(min: Self.widthRange.lowerBound, ideal: Double(DS.inspectorWidth), max: Self.widthRange.upperBound)
+                    .toolbar {
+                        ToolbarSpacer(.flexible)
+                        ToolbarItem(placement: .primaryAction) { InspectorSwitchButton(inspector: inspector) }
+                    }
             }
-            // The column comes and goes with the page in the frame that swaps the page; only the
-            // switch (`toggle`, which keeps the owner) animates it (user 12-17: “界面动起来很不协调”).
-            .animation(nil, value: inspector.owner)
-        }
     }
 
     private var column: some View {
-        VStack(spacing: 0) {
-            // Its own band at the window's top: the switch alone, over the column (user 12-18).
-            InspectorBand(inspector: inspector).zIndex(1)
-            Group {
-                if let content = inspector.content { content } else { Color.clear }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // A form's scroll view reaches up under a toolbar by itself; here the band is the
-            // column's own, and the form drew over its switch.
-            .clipped()
+        Group {
+            if let content = inspector.content { content } else { Color.clear }
         }
         // The inks of the page beside it (design-system.md 6.2).
         .foregroundStyle(DS.ink)
@@ -1212,32 +1186,12 @@ struct WindowInspectorColumn: ViewModifier {
         .themeButtons()
         // The inspector scrolls without a bar, as the pages do (`pageScroll`).
         .pageScroll()
-        // The column's width is the column's, never its content's: content that sized it
-        // would resize the page beside it as the selection changes.
+        // The column's width is the column's, never its content's.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The page's own background under the column, its groups drawn as the page's
         // (user, 12-15: “右侧边栏背景能否和主窗口的一致”).
         .scrollContentBackground(.hidden)
         .background { InspectorSurface().ignoresSafeArea() }
-        .ignoresSafeArea(.container, edges: .top)
-    }
-
-    /// The column's leading edge: the separator line, and a strip that drags its width.
-    private func edge(width: Double) -> some View {
-        // Below the toolbar only: up through it, the line ran between the toolbar's items.
-        Rectangle().fill(DS.stroke).frame(width: 1)
-            .overlay {
-                Color.clear.frame(width: 8).contentShape(Rectangle())
-                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
-                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                        .onChanged { value in
-                            let start = dragStart ?? width
-                            if dragStart == nil { dragStart = width }
-                            storedWidth = max(Self.widthRange.lowerBound, min(Self.widthRange.upperBound, start - value.translation.width))
-                        }
-                        .onEnded { _ in dragStart = nil })
-                    .accessibilityHidden(true)
-            }
     }
 }
 
@@ -1256,7 +1210,7 @@ private struct WindowTitle: ViewModifier {
     let active: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if active {
-            content.navigationTitle(L(title)).preference(key: PageBarKey.self, value: PageBarContent(title: title))
+            content.navigationTitle(L(title))
         } else {
             content
         }

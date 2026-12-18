@@ -225,6 +225,13 @@
         [
           "async",
           "bytes",
+          ".task {",
+          1,
+          "18293b06cd6b1af67d90b8942262a16cf71ed062871638f7169846b676a0ecf5"
+        ],
+        [
+          "async",
+          "bytes",
           ".task { await core.refreshIPInfo() }",
           1,
           "5aead87a82d47484a6784cd5c2b379c67b46bf8115cb8767e62a7111bc0a2c72"
@@ -294,9 +301,23 @@
         [
           "system-write",
           "actions",
-          "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)",
+          "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)",
           1,
           "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
+        ],
+        [
+          "system-write",
+          "actions",
+          "Button(\"开启系统代理\") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)",
+          1,
+          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
+        ],
+        [
+          "system-write",
+          "untakenRow",
+          "Button(\"开启系统代理\") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)",
+          1,
+          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
         ]
       ]
     },
@@ -4016,19 +4037,6 @@
           "if core.state == .running { Task { await core.refreshGuardStatus() } }",
           1,
           "6b9579225aebb6bd709e5f2be9839de50e2f72429b1d232eced17dea4c06e844"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/WindowChrome.swift": {
-      "owner": "WindowChrome",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "callback",
-          "viewDidMoveToWindow",
-          "DispatchQueue.main.async { self?.apply() }",
-          1,
-          "df1302f7675b7d160cf833beb2bb16e59e83f90443997614f86c189302772942"
         ]
       ]
     },

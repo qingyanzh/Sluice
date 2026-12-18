@@ -271,6 +271,6 @@ private extension Int {
 private struct QuotaAlertButtonStyle: ViewModifier {
     @Environment(\.inBand) private var inBand
     func body(content: Content) -> some View {
-        if inBand { content.buttonStyle(BandButtonStyle()) } else { content.buttonStyle(RoundIconStyle()) }
+        if inBand { content } else { content.buttonStyle(RoundIconStyle()) }
     }
 }

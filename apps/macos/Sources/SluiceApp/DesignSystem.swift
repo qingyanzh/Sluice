@@ -303,6 +303,14 @@ enum DS {
     /// stand about 0.7 em tall and Chinese 0.88 em, so a total at 17 pt read a size smaller than
     /// the activity page's 17 pt title beside it (user 12-18: “大小也不统一”); 22 pt matches it.
     static let leadFigure = Font.title.weight(.semibold).monospacedDigit()
+    /// The activity page's lead sentence and section titles (Claude's usage page: 15 medium).
+    static let usageLead = Font.title3.weight(.medium)
+    /// The usage rows' bar track: the reference's pale blue-grey, a step lighter in dark mode.
+    static let usageTrack = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.1) : NSColor(srgbRed: 0.91, green: 0.93, blue: 0.965, alpha: 1)
+    })
+    /// The activity page's surface: white as the reference's, the card colour in dark mode.
+
     /// AppKit text drawn beside SwiftUI body text (the help panel): the body style's size.
     static var smallPointSize: CGFloat { NSFont.preferredFont(forTextStyle: .body).pointSize }
     /// AppKit's side of the type scale (6.6): a system text style at the size the system gives it

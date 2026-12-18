@@ -101,7 +101,6 @@ struct PanelView: View {
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
             PanelSidebarColumn(selection: selection, sources: sidebars)
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
-                .toolbar(removing: .sidebarToggle)
         } detail: {
             ZStack(alignment: .top) {
                 ForEach(shown) { kind in
@@ -117,17 +116,15 @@ struct PanelView: View {
                 }
             }
             .transaction { $0.animation = nil }
-            .ignoresSafeArea(.container, edges: .top)
             // The tables keep their own minimum (`DashboardRequestsView`).
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.pageWidth, contentWidth)
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
-            .modifier(WindowInspectorColumn(inspector: column))
         }
+        .modifier(WindowInspectorColumn(inspector: column))
         .themeButtons()
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
-        .background(WindowBand(id: "panel"))
         .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
                                       presented: inspectors[current]?.isPresented ?? false), initial: true) {
             Self.mirror(inspectors[current], into: column)
@@ -203,8 +200,9 @@ struct PanelToolbar<Items: View>: ViewModifier {
     let items: Items
     @Environment(\.pageActive) private var active
     func body(content: Content) -> some View {
-        content.preference(key: PageBarKey.self, value: active
-            ? PageBarContent(title: owner.title, items: AnyView(items)) : PageBarContent())
+        content
+            .navigationTitle(L(owner.title))
+            .modifier(PageToolbar(items: items))
     }
 }
 
@@ -251,7 +249,7 @@ struct PanelWindow: View {
             // window narrowed) and reports it as its minimum, so the panel could not be narrowed
             // (`DashboardTests`, about half the runs; CI 12-14/15). Given the window's size, the
             // split view lays its panes out again.
-            .modifier(PanelMinimumSize(width: 860, height: 480))
+            .modifier(PanelMinimumSize(width: 880, height: 480))
     }
 }
 
@@ -308,6 +306,8 @@ private struct RequestsClientsView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 .modifier(PanelToolbar(owner: .clients, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "panel.clients", prompt: "来源地址", text: $query))
             Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder,
                   columnCustomization: StoredColumns.binding($savedColumns)) {
                 // The address takes the room; the figures keep a reading's width at the trailing
@@ -343,8 +343,6 @@ private struct RequestsClientsView: View {
     }
 
     @ViewBuilder private var toolbarItems: some View {
-        PageSearch(id: "panel.clients", prompt: "来源地址", text: $query,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 }
 

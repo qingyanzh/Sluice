@@ -53,6 +53,8 @@ struct DNSCacheView: View {
                 .modifier(PanelToolbar(owner: .dns, selection: view,
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                                        items: toolbarItems))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "panel.dns", prompt: "域名、类型或解析结果", text: $search))
             if let loadError, !entries.isEmpty {
                 ErrorText(raw: loadError)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -145,8 +147,6 @@ struct DNSCacheView: View {
                 .actionHelp("清空缓存", detail: "清空内核 DNS 缓存，下次访问时重新解析")
                 .disabled(core.state != .running || working || entries.isEmpty)
         }
-        PageSearch(id: "panel.dns", prompt: "域名、类型或解析结果", text: $search,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     @MainActor

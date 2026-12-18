@@ -199,14 +199,10 @@ struct Sidebar: View {
             SidebarTakeover()
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { takeoverHeight = $0 }
         }
-        // The column's band at the window's top (its switch at the right edge), then the search.
+        // The search at the top of the sidebar, under the toolbar.
         .safeAreaBar(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                if let sidebar { SidebarBand(sidebar: sidebar) } else { Color.clear.frame(height: DS.barHeight) }
-                if let search { SidebarSearchField(search: search, openCommands: openCommands) }
-            }
+            if let search { SidebarSearchField(search: search, openCommands: openCommands) }
         }
-        .ignoresSafeArea(.container, edges: .top)
         .modifier(NewProfileSheetHost())
     }
 
@@ -500,7 +496,6 @@ struct MainView: View {
                 // One width: with a range the split view squeezed the sidebar under its minimum
                 // when the window was made narrow and never gave it back ("Egress Gu…", "Syst…",
                 // VM 12-18). The page takes every change of the window's width.
-                .toolbar(removing: .sidebarToggle)
         } detail: {
             VStack(spacing: 0) {
                 // The heaviest, most visited pages stay alive once opened and are only shown or
@@ -537,9 +532,6 @@ struct MainView: View {
                 // The sidebar switches panes inside withAnimation; the swap itself is never animated.
                 .transaction { $0.animation = nil }
             }
-            // Each page has its own bar at the window's top (`PageBarHost`), in the band the
-            // empty system toolbar keeps (`WindowBand`); the inspector its own band beside it.
-            .ignoresSafeArea(.container, edges: .top)
             // The page keeps the room its table needs: with the inspector open as well the split
             // view makes the window wider (AppKit's minimum), it never squeezes the page under the
             // inspector (a table scrolled sideways, its disclosure triangles out of sight).
@@ -549,8 +541,6 @@ struct MainView: View {
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right (docs/design-system.md 6.1); a page with its own items declares the row.
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
-            // The inspector beside the page, in the content column, its band at the window's top.
-            .modifier(WindowInspectorColumn(inspector: windowInspector))
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
             .environment(\.overlayShown, paletteShown)
@@ -560,9 +550,9 @@ struct MainView: View {
         // The inspector on the split view itself: a trailing column the full height of the window,
         // its own section of the toolbar above it, where its switch sits (Apple's inspector
         // guidance). On the detail column instead, the toolbar over it stayed the page's.
+        .modifier(WindowInspectorColumn(inspector: windowInspector))
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
-        .background(WindowBand())
         .overlay { UndoToast() }
         // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window (design-system.md 3.4).
         .focusedSceneValue(\.windowCommands, windowCommands)
@@ -577,7 +567,6 @@ struct MainView: View {
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .background(SplitColumnsKeepWindow(generation: AnyHashable(pane)))
-        .hidingSystemToolbarTitle()
         .themeRoot()
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }

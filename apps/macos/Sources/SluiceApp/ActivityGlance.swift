@@ -1,8 +1,9 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The activity page's third row (design-system.md 7.4, 2026-12-09): the facts behind the flow,
-/// three cards of one height: this Mac's network, the subscriptions' traffic, this run's traffic by source.
+/// The activity page's third row (design-system.md 7.4): the facts behind the flow, two cards of
+/// one height: the subscriptions' traffic and this run's traffic by source. This Mac's network is
+/// the inspector's “这台 Mac” since 12-18.
 struct ActivityGlanceRow: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
@@ -17,10 +18,16 @@ struct ActivityGlanceRow: View {
 
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 16) { cards }
-            VStack(spacing: 16) { cards }
+        // Two sections of the usage page's rows under the exits, apart by space (12-18).
+        VStack(alignment: .leading, spacing: 16) {
+            UsageSection(title: L("订阅"), detail: L("各订阅的流量余量与到期"), action: (L("在节点页查看"), { core.requestedPane = .nodes })) {
+                subscriptionRows
+            }
+            UsageSection(title: L("本次流量"), detail: L("本次运行经各来源的流量"), action: (L("按应用查看"), { core.showPanel(.traffic) })) {
+                trafficRows
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\.name)) }
         // Local addresses change only with the network: read on appearing and every half minute.
         .task(id: pageActive) {
@@ -32,12 +39,9 @@ struct ActivityGlanceRow: View {
     }
 
     @ViewBuilder private var cards: some View {
-        GlanceCard(title: L("本机网络"), action: (L("网络设置…"), { openNetworkSettings() })) { network }
-            .frame(minWidth: 200)
-        GlanceCard(title: L("订阅"), action: (L("在节点页查看"), { core.requestedPane = .nodes })) { subscriptions }
-            .frame(minWidth: 240)
-        GlanceCard(title: L("本次流量"), action: (L("按应用查看"), { core.showPanel(.traffic) })) { traffic }
-            .frame(minWidth: 200)
+        GlancePart(title: L("订阅"), action: (L("在节点页查看"), { core.requestedPane = .nodes })) { subscriptions }
+        Rectangle().fill(DS.hairline).frame(height: 1)
+        GlancePart(title: L("本次流量"), action: (L("按应用查看"), { core.showPanel(.traffic) })) { traffic }
     }
 
     // MARK: This Mac's network
@@ -79,6 +83,40 @@ struct ActivityGlanceRow: View {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") { NSWorkspace.shared.open(url) }
     }
 
+    // MARK: Usage rows
+
+    @ViewBuilder private var subscriptionRows: some View {
+        let list = SubscriptionHealth.byUrgency(core.realSubscriptions)
+        if list.isEmpty {
+            Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.body).foregroundStyle(DS.ink2)
+        }
+        ForEach(list.prefix(4)) { status in
+            let health = SubscriptionHealth(status)
+            let expiry: String? = health.verdict != .ok ? health.word : status.expiryDate.map { SubscriptionHealth.expiryText($0) }
+            let detail = Text(Localization.count("%lld 个节点", status.nodeCount))
+                + Text(verbatim: expiry.map { " · " + $0 } ?? "").foregroundStyle(health.verdict == .ok ? DS.ink2 : health.verdict.color)
+            UsageRow(title: Text(verbatim: subscriptionShortLabel(status.group)), detail: detail,
+                     fraction: status.remainingFraction.map { 1 - $0 },
+                     value: Text(verbatim: status.remainingFraction == nil ? DisplayFormat.none
+                                 : DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0)))
+        }
+    }
+
+    @ViewBuilder private var trafficRows: some View {
+        if let stats, stats.up > 0 || stats.down > 0 {
+            let sources = Dictionary(core.catalogNodes.map { ($0.id, $0.source) }, uniquingKeysWith: { first, _ in first })
+            let shares = TrafficSourceShare.make(stats, sources: sources, chains: chains)
+            let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
+            ForEach(shares.prefix(4)) { share in
+                UsageRow(title: Text(verbatim: share.name),
+                         fraction: total > 0 ? Double(share.bytes) / Double(total) : 0,
+                         value: Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes, precision: .detail)))
+            }
+        } else {
+            Text(L(core.state == .running ? "暂无流量" : "内核运行后显示本次运行的流量与去向")).font(DS.body).foregroundStyle(DS.ink2)
+        }
+    }
+
     // MARK: Subscriptions
 
     @ViewBuilder private var subscriptions: some View {
@@ -88,7 +126,10 @@ struct ActivityGlanceRow: View {
         if list.isEmpty {
             Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink2)
         }
-        ForEach(list.prefix(3)) { subscription in GlanceSubscription(status: subscription) }
+        // Apart by more than their own lines are, so two plans do not read as one (review 12-18).
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(list.prefix(3)) { subscription in GlanceSubscription(status: subscription) }
+        }
         if list.count > 3 {
             Text(String(format: L("另有 %lld 个订阅"), list.count - 3)).font(DS.footnote).foregroundStyle(DS.ink2)
         }
@@ -165,6 +206,27 @@ struct TrafficSourceRow: View {
             ShareBar(fraction: fraction).accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A part of the facts card: its title, a quiet action at its right, its rows.
+struct GlancePart<Content: View>: View {
+    let title: String
+    var action: (String, () -> Void)?
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: title).font(DS.heading)
+                Spacer(minLength: 8)
+                if let action {
+                    Button(action.0, action: action.1).buttonStyle(.plain).font(DS.footnote).foregroundStyle(.tint)
+                }
+            }
+            .padding(.bottom, 4)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

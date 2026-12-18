@@ -177,6 +177,8 @@ struct PolicyView: View {
             // outbound mode is the route's first step on the page (docs/design-system.md 7.3).
             PaneHeader(title: "策略", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "policy", prompt: "节点或策略组", text: $filter))
         }
         .onPageVisibility { if $0 { refreshText() } }
         // The selected group or member in the window's inspector: one view for as long as the
@@ -623,8 +625,6 @@ struct PolicyView: View {
             Button { openWindow(id: "policy-flow") } label: { CommandLabel(.policyFlow) }
                 .actionHelp(AppCommand.policyFlow.shortTitle, detail: "规则、策略组和节点之间的引用关系")
         }
-        PageSearch(id: "policy", prompt: "节点或策略组", text: $filter,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     private var finderStyle: Bool { true }

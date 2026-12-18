@@ -211,6 +211,8 @@ struct RuleSetsView: View {
         .paneHeader {
             PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { await load() }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.profileNames)") { await loadElsewhere() }
@@ -432,8 +434,6 @@ struct RuleSetsView: View {
                             : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
                 .disabled(updating || core.state != .running)
         }
-        PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter,
-                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     /// A rule set's menu: its address, and the rule that reads it on the rules page.

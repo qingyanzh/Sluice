@@ -451,3 +451,20 @@ struct BandButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
 }
+
+/// The quiet button of the activity page's lead (Claude's usage page: “Buy usage credits”): words
+/// in the body ink on a pale grey, 7 pt corners.
+struct UsageButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.titleOnly)
+            .font(DS.body)
+            .foregroundStyle(enabled ? DS.ink : DS.inkFaint)
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .frame(minHeight: 24)
+            .background(Color(nsColor: configuration.isPressed ? .tertiarySystemFill : .quaternarySystemFill),
+                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+    }
+}

@@ -28,10 +28,12 @@ final class ActivitySummaryTests: XCTestCase {
 
     func testSubscriptionsNearTheirEndAreNotedWithoutBreakingNormal() {
         let s = ActivitySummary.make(facts { $0.attention = ["订阅“机场 B”3 天后到期"] })
-        XCTAssertEqual(s.verdict, .attention)
+        // The network is fine, so the conclusion is too (12-18): the subscription is the line
+        // under it with its button, not a warning over the whole page.
+        XCTAssertEqual(s.verdict, .ok)
         XCTAssertEqual(s.action, .showSubscriptions)
         XCTAssertEqual(s.next, "订阅“机场 B”3 天后到期")
-        XCTAssertTrue(s.title.contains("1"))
+        XCTAssertEqual(s.basis, "已联网")
         // A core problem still comes first; its own row carries its action.
         let withProblem = ActivitySummary.make(facts { $0.attention = ["x"]; $0.problems = [("y", true)] })
         XCTAssertEqual(withProblem.verdict, .problem)

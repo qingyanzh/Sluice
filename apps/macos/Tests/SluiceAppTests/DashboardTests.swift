@@ -81,8 +81,8 @@ final class DashboardTests: XCTestCase {
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
         panel.contentView = controller.view
-        // The panel's minimum is 860 pt since its sidebar is always there (12-18).
-        for width: CGFloat in [860, 960, 1280, 1640, 960] {
+        // The panel's minimum is 880 pt: its sidebar and the system inspector beside the table (12-18).
+        for width: CGFloat in [880, 960, 1280, 1640, 960] {
             panel.setContentSize(NSSize(width: width, height: 720))
             controller.view.layoutSubtreeIfNeeded()
             // The fit converges over a few run-loop turns after a large jump (1280 → 1640 was
