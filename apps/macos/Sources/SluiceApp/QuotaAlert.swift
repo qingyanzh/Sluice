@@ -147,11 +147,14 @@ struct QuotaAlertMenu: View {
 
     var body: some View {
         let line = QuotaAlertLine.clamped(threshold)
+        // A bell beside the page's one button: the line in its help, not a button of words that
+        // read as an action (“额度提醒已关闭”, user 12-17).
+        let words = line > 0 ? String(format: L("额度提醒 %@"), QuotaAlertLine.percent(line)) : L("额度提醒已关闭")
         Button { shown.toggle() } label: {
-            Text(line > 0 ? String(format: L("额度提醒 %@"), QuotaAlertLine.percent(line)) : L("额度提醒已关闭")).monospacedDigit()
+            Label(words, systemImage: line > 0 ? "bell" : "bell.slash").labelStyle(.iconOnly)
         }
-        .fixedSize()
-        .appHelp("设置当前账号额度用量的提醒阈值")
+        .buttonStyle(RoundIconStyle())
+        .actionHelp(words, detail: L("设置当前账号额度用量的提醒阈值"))
         .solidPopover(isPresented: $shown, arrowEdge: .bottom) {
             QuotaAlertEditor(threshold: $threshold, storageKey: storageKey, changed: changed)
         }
@@ -188,7 +191,7 @@ struct QuotaAlertEditor: View {
                 }
                 Spacer(minLength: 8)
                 Toggle("额度提醒", isOn: Binding(get: { on }, set: { setOn($0) }))
-                    .toggleStyle(.switch).controlSize(.small).tint(DS.accent).labelsHidden()
+                    .sluiceSwitch().tint(DS.accent).labelsHidden()
             }
             .padding(.bottom, 16)
             Divider().overlay(DS.hairline)

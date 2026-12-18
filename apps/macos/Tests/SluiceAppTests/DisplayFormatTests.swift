@@ -93,9 +93,9 @@ final class DisplayFormatTests: XCTestCase {
         XCTAssertEqual(DisplayFormat.bytes(2_355, precision: .detail), "2.3 KB")
         XCTAssertEqual(DisplayFormat.bytes(2_355), "2 KB")
         XCTAssertEqual(DisplayFormat.bytes(100 * 1_073_741_824), "100 GB")
-        XCTAssertEqual(DisplayFormat.bytes(300), "300字节")
+        XCTAssertEqual(DisplayFormat.bytes(300), "300 B")
         english()
-        XCTAssertEqual(DisplayFormat.bytes(300), "300 bytes")
+        XCTAssertEqual(DisplayFormat.bytes(300), "300 B")
     }
 
     func testUnsignedByteCountersKeepTheirFullRangeInBothLanguages() {

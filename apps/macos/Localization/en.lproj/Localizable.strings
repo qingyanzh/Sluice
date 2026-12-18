@@ -1225,7 +1225,6 @@
 "账号备注" = "Account label";
 "账号操作失败，检查文件权限、钥匙串授权或重新安装扩展" = "The account operation failed. Check file permissions and Keychain authorization, or reinstall the extension.";
 "账号路径包含符号链接，已停止操作以保护原文件" = "The account path contains a symbolic link. The operation was stopped to protect the original file.";
-"暂无已保存账号" = "No Saved Accounts";
 "重置：" = "Resets: ";
 
 /* Extension locations and compact account cards. */
@@ -2053,7 +2052,7 @@
 "开启后阻止流量直连，关闭后撤销系统断网保护" = "Blocks direct traffic while on. Turning it off removes the system kill switch";
 "正在检测出口" = "Checking exits";
 "正在检测" = "Checking";
-"暂无可检测节点" = "No nodes available to check";
+"暂无可检测节点" = "No node to check";
 "选择要加入的出口" = "Choose exits to allow";
 "%lld 个节点 · %lld 个出口" = "%lld nodes · %lld exits";
 "%@ 个节点 · %@ 个出口" = "%@ nodes · %@ exits";
@@ -3504,6 +3503,8 @@
 "在右侧显示选中请求的决定链与详情" = "Shows the selected request's decision chain and details on the right";
 "应用列表、检查器、HTTPS 解密、清除请求与重载配置" = "App list, inspector, HTTPS decryption, clearing requests and reloading the profile";
 "隐藏检查器" = "Hide Inspector";
+"显示边栏" = "Show Sidebar";
+"隐藏边栏" = "Hide Sidebar";
 "显示检查器" = "Show Inspector";
 "选择一行，查看其经过的规则、策略组和节点" = "Select a row to see the rule, groups and node it went through";
 "未选择请求" = "No request selected";
@@ -4497,3 +4498,14 @@
 "打开 Sluice 后读取账号" = "Open Sluice to read the account";
 "续费" = "Renew";
 "当前配置「%@」决定策略组和规则，节点由所有配置共用。切换配置在“代理”菜单和菜单栏" = "The profile “%@” defines the policy groups and rules; nodes are shared by all profiles. Switch profiles from the Proxy menu or the menu bar";
+"均因出口未验证而暂停" = "All held until the exit is verified";
+"还没有保存的账号" = "No saved accounts yet";
+"当前 %@ · 五小时额度%@" = "Now %@ · 5-hour quota %@";
+"当前 %@ · %@%@" = "Now %@ · %@ %@";
+"%@ 更新" = "updated %@";
+"扩展设置…" = "Extension Settings…";
+"保存 Claude 当前登录的账号，或添加其他账号" = "Save the account Claude is signed in to, or add another";
+"保存 ChatGPT 当前登录的账号，或添加其他账号" = "Save the account ChatGPT is signed in to, or add another";
+"保存当前账号、刷新状态、打开应用与扩展设置" = "Save the current account, refresh, open the app and extension settings";
+"其他配置 · %lld" = "Other Profiles · %lld";
+"只有这一个配置。新建配置后，可在这里切换" = "This is the only profile. New profiles appear here to switch to.";

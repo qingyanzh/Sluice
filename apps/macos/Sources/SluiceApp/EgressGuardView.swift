@@ -211,8 +211,11 @@ struct EgressGuardView: View {
     private func conclusion(_ settings: EgressGuardSettings) -> some View {
         let overall = EgressGuardPresentation.overall(settings, core: core, state: state)
         return HStack(spacing: DS.inline) {
-            Image(systemName: overall.icon).font(DS.heading).foregroundStyle(overall.tone)
-                .frame(width: 28).contentTransition(.symbolEffect(.replace))
+            // The size of the service icons below (28 pt) and of the activity page's state: at the
+            // heading's 13 pt it sat small beside its two lines and the page's switches (user 12-17).
+            Image(systemName: overall.icon).font(.title2).symbolRenderingMode(.hierarchical)
+                .foregroundStyle(overall.tone)
+                .frame(width: 28, height: 28).contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 2) {
                 Text(L(overall.title)).font(DS.heading).contentTransition(.opacity).animation(DS.spring, value: overall.title)
                 Text(overall.subline).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
@@ -592,10 +595,16 @@ struct BlockFeed: View {
     private func line(_ block: GuardStatus.Block, count: Int) -> some View {
         HStack(spacing: 12) {
             Group {
-                if let url = block.appURL {
+                // An app's own icon; a command-line program or an unknown process one tile, the
+                // same for all (they showed the system's grey document and a dashed square).
+                if let url = block.appURL, url.pathExtension == "app" {
                     Image(nsImage: AppLookup.icon(url.path)).resizable()
                 } else {
-                    Image(systemName: "app.dashed").font(DS.footnote).foregroundStyle(DS.ink2)
+                    RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous).fill(.quaternary)
+                        .overlay {
+                            Image(systemName: block.appURL == nil ? "questionmark" : "terminal")
+                                .font(DS.footnote).imageScale(.small).foregroundStyle(DS.ink2)
+                        }
                 }
             }
             .frame(width: 22, height: 22)

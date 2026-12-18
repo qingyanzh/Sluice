@@ -45,6 +45,7 @@ struct ClaudeAccountsView: View {
     @State private var label = ""
     @State private var noteDraft = AccountNoteDraft(note: "", privacy: .init())
     @State private var pendingLogin: UUID?
+    @State private var showingSettings = false
     @ObservedObject private var tokens = TokenUsageStore.shared
     @AppStorage(OptionalFeature.accounts.key) private var accountsFeature = OptionalFeature.onByDefault
 
@@ -114,6 +115,9 @@ struct ClaudeAccountsView: View {
         }
         .onChange(of: enabled) { _, enabled in
             if !enabled { pendingLogin = nil }
+        }
+        .sheet(isPresented: $showingSettings) {
+            AccountExtensionSettingsSheet(manager: extensionManager, tool: .claude) { showingSettings = false }
         }
         .sheet(item: $editing) { profile in nameSheet(profile) }
         .sheet(isPresented: $renamingDefault) {
@@ -188,16 +192,15 @@ struct ClaudeAccountsView: View {
                 Section {
                     SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号将重新打开 Claude，先保存工作"),
                                         refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
+                                        count: (defaultSaved ? 1 : 0) + profiles.count, summary: summary,
                                         capture: { Task { await captureAccount() } },
                                         add: { Task { await addAccount() } },
                                         refresh: { try await refreshStatus() },
                                         open: { openClaude() },
-                                        extra: AnyView(quotaMenu))
+                                        extra: AnyView(quotaMenu),
+                                        settings: { showingSettings = true })
                     if !defaultSaved && profiles.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("暂无已保存账号")
-                            Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
-                        }
+                        Text("保存 Claude 当前登录的账号，或添加其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
                     } else {
                         // The accounts as one list in the same group, under shared column titles.
                         SavedAccountsGrid {
@@ -209,8 +212,6 @@ struct ClaudeAccountsView: View {
                             }
                         }
                     }
-                } header: {
-                    HStack(spacing: DS.inline) { Text("已保存账号"); Spacer(minLength: DS.inline); PrivacyEyeButton(kind: .account) }
                 }
                 .disabled(pendingLogin != nil || extensionManager.blocksInput)
             }
@@ -219,6 +220,17 @@ struct ClaudeAccountsView: View {
         if part == .tokens {
             TokenUsageSection(tool: .claude, report: claudeTokens, loading: tokens.loading, loaded: tokens.updatedAt != nil, titled: false)
         }
+    }
+
+    /// The page's one line: the account open now and what its five hours have left.
+    private var summary: String? {
+        guard let current else { return nil }
+        let name = privacy.account(displayLabel(current))
+        guard let entry = usage[current.storageKey], entry.usesAPIBilling != true, let session = entry.snapshot?.session else {
+            return String(format: L("当前 %@"), name)
+        }
+        let quota = quota(title: L("五小时额度"), window: session, windowMinutes: 300)
+        return String(format: L("当前 %@ · 五小时额度%@"), name, quota.leftDescription)
     }
 
     /// Brings Claude forward (reading which account it has open), or opens it on the last one.

@@ -439,7 +439,7 @@ struct GroupConfigSheet: View {
                 Text("订阅更新后自动跟随节点变化").font(DS.footnote).foregroundStyle(DS.ink2)
             }
         }
-        .toggleStyle(.switch).controlSize(.small)
+        .sluiceSwitch()
         .padding(12)
         .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
     }

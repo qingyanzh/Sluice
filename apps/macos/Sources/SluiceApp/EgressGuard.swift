@@ -646,8 +646,12 @@ struct GuardStatus: Decodable, Equatable {
 
     /// Where the detail is shown, the part of the refusals held for an unverified exit
     /// (“其中 3 次因出口未验证而暂停”); nil when none was.
-    static func heldDetail(_ held: UInt64) -> String? {
-        held > 0 ? String(format: L("其中 %@ 次因出口未验证而暂停"), DisplayFormat.count(Int(clamping: held))) : nil
+    /// `total`: the refusals the line sits under. All of them held, the number is already said
+    /// beside it (“共 191 次 · 其中 191 次…” said it twice, user 12-17).
+    static func heldDetail(_ held: UInt64, total: UInt64? = nil) -> String? {
+        guard held > 0 else { return nil }
+        if let total, held >= total { return L("均因出口未验证而暂停") }
+        return String(format: L("其中 %@ 次因出口未验证而暂停"), DisplayFormat.count(Int(clamping: held)))
     }
 
     func status(of name: String) -> Guard? { guards.first { $0.name == name } }

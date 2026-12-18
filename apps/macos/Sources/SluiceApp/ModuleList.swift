@@ -245,6 +245,10 @@ struct ModulesView: View {
                 } actions: {
                     Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
                 }
+                // In the middle of the page, as every other page's empty state (it sat at the top),
+                // on the grey the page has once it lists modules (it was white while empty).
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(DS.formPage)
             } else {
                 // One list across the window (`WideForm`), the order is its meaning; what modules
                 // are and how their order counts is the page's one line.
@@ -396,7 +400,7 @@ private struct ModuleCard: View {
                         .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 12)
-                Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).toggleStyle(.switch).labelsHidden()
+                Toggle("", isOn: Binding(get: { entry.enabled }, set: { _ in toggle() })).sluiceSwitch().labelsHidden()
                     .appHelp(entry.enabled ? "停用此模块" : "启用此模块")
                 Menu {
                     ContextCommands(ModulesView.rowMenu, commands)

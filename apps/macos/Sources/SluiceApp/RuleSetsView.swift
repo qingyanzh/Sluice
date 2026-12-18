@@ -73,6 +73,13 @@ extension Core {
     }
 }
 
+/// A rule set another profile names, and the profiles that name it.
+struct RuleSetElsewhere: Sendable {
+    let kind: String
+    let source: String
+    var profiles: [String]
+}
+
 struct RuleSetsView: View {
     @Environment(Core.self) var core
     @Environment(\.pageWidth) private var pageWidth
@@ -83,18 +90,36 @@ struct RuleSetsView: View {
     @State private var filter = ""
 
     /// Rule sets other profiles name, with the profiles that name them.
-    private var elsewhere: [(kind: String, source: String, profiles: [String])] {
-        var out: [(kind: String, source: String, profiles: [String])] = []
-        for (profile, text) in core.profileTexts() where profile != core.activeProfileName {
-            for item in RuleSetSources.sources(in: text) {
-                if let i = out.firstIndex(where: { $0.kind == item.kind && $0.source == item.source }) { out[i].profiles.append(profile) }
-                else { out.append((item.kind, item.source, [profile])) }
-            }
-        }
-        return out
-    }
+    /// Read off the main thread when the page opens and when the profiles change (`loadElsewhere`):
+    /// read in the body, every profile file was opened and parsed on each render, twice per page
+    /// switch (test VM 12-17).
+    @State private var elsewhere: [RuleSetElsewhere] = []
+    @State private var stoppedSources: [(kind: String, source: String)] = []
 
-    private var stoppedSources: [(kind: String, source: String)] { RuleSetSources.sources(in: core.readConfig()) }
+    /// Rule sets the other profiles name, with the profiles that name them; the active profile's
+    /// own, for when the core is not running.
+    private func loadElsewhere() async {
+        let files = ((try? core.profiles().profileFiles()) ?? [])
+        let active = core.activeProfileName
+        let configPath = core.configPath
+        let (others, own) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)]) in
+            var out: [RuleSetElsewhere] = []
+            var seen = Set<String>()
+            for file in files {
+                let profile = file.deletingPathExtension().lastPathComponent
+                guard profile != active, seen.insert(profile).inserted,
+                      let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+                for item in RuleSetSources.sources(in: text) {
+                    if let i = out.firstIndex(where: { $0.kind == item.kind && $0.source == item.source }) { out[i].profiles.append(profile) }
+                    else { out.append(RuleSetElsewhere(kind: item.kind, source: item.source, profiles: [profile])) }
+                }
+            }
+            let own = RuleSetSources.sources(in: (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? "")
+            return (out, own)
+        }.value
+        elsewhere = others
+        stoppedSources = own
+    }
 
     private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
 
@@ -188,6 +213,7 @@ struct RuleSetsView: View {
                 .modifier(PageToolbar(items: toolbarItems))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { await load() }
+        .task(id: "\(core.configPath)|\(core.reloading)|\(core.profileNames)") { await loadElsewhere() }
         // A rule's 在规则集页查看: that set selected and in view, the search cleared.
         // Taken as pending, then answered once the core's sets have loaded with that row: the
         // request comes before the page has read them (VM 12-12: nothing was selected).
@@ -375,7 +401,7 @@ struct RuleSetsView: View {
         }
         .font(DS.body)
         .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-        .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .alternatingRowBackgrounds(TableStripes.shown(rows.count))
         .overlay {
             if rows.isEmpty {
                 if filter.isEmpty {
@@ -547,11 +573,14 @@ struct RuleSetsInspectorPane: View {
             single(row, status: model.statuses[row.id], commands: model.commands([row]))
         } else if model.rows.count > 1 {
             several(model.rows, commands: model.commands(model.rows))
+        } else if !model.hasRows {
+            // The page's own empty state is enough (user 12-17: two empty states side by side).
+            Color.clear
         } else {
             ContentUnavailableView {
-                Label(model.hasRows ? L("未选择规则集") : L("暂无规则集"), systemImage: "sidebar.right")
+                Label(L("未选择规则集"), systemImage: "sidebar.right")
             } description: {
-                Text(model.hasRows ? L("选择规则集以查看内容、来源与引用") : L("规则引用规则集后，在此处查看其详情")).foregroundStyle(DS.ink2)
+                Text(L("选择规则集以查看内容、来源与引用")).foregroundStyle(DS.ink2)
             }
         }
     }
@@ -623,7 +652,7 @@ struct RuleSetsInspectorPane: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 
     private func several(_ rows: [RuleSetRowModel], commands: CommandSet) -> some View {
@@ -649,6 +678,6 @@ struct RuleSetsInspectorPane: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 }

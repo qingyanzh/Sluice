@@ -78,14 +78,21 @@
           "file",
           ".task(id: result) {",
           1,
+          "70da579e1ef7acef397c758cd1c5118a4caf012a051b4eae85b06868bef51c61"
+        ],
+        [
+          "async",
+          "runRefresh",
+          ".task(id: result) {",
+          1,
           "97d3aa3e9841aac3da2d8b40934226f521eb2d778721bd892c64a55940fc35c0"
         ],
         [
           "async",
-          "file",
+          "runRefresh",
           "Task {",
           1,
-          "80742f2e83866da16162e5a8931047d447fb1a787fd9ef2918da92634924780e"
+          "167e6935363259f5e37264e5d8b467a5504882ff65c6d5d6e3818b387952eb3b"
         ],
         [
           "async",
@@ -93,6 +100,13 @@
           "Task {",
           1,
           "6752ca16d6c2566fc777ab1abbf5a682c44e3ed277bef3e651f35b74cf568505"
+        ],
+        [
+          "async",
+          "runRefresh",
+          "Task {",
+          1,
+          "80742f2e83866da16162e5a8931047d447fb1a787fd9ef2918da92634924780e"
         ]
       ]
     },
@@ -1342,6 +1356,13 @@
           "ipRegionTranslationTasks[family] = Task { [weak self] in",
           1,
           "ff7b379b8686a95833ae9a6e7fa3b98bb9059bb51562f6ba3ae7f19dbb8c5697"
+        ],
+        [
+          "callback",
+          "request",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in",
+          1,
+          "3f1222a8469c3bbcc50ab2242f2e5db34889cf718cef3b7f38d481462d41ab53"
         ]
       ]
     },
@@ -2294,9 +2315,9 @@
         [
           "callback",
           "prefetchSoon",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)",
           1,
-          "87a9d1790545aec01dc4a701a384645b0348cf810495fb1c03ad21ef48c874ea"
+          "4bbd6e1b3fdaff2179aeec0fa7b6a95b34a1e4dec3d41d6294b21fbf40a0ce54"
         ],
         [
           "callback",
@@ -2710,6 +2731,19 @@
           "DispatchQueue.main.async { AppWindows.showPanel?() }",
           1,
           "25d1b01f53187b31420fb2f8ad92c352085f903395b80873354bf1b9d7339fba"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/PerformanceProbe.swift": {
+      "owner": "PerformanceProbe",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "pageAppeared",
+          "DispatchQueue.main.async {",
+          1,
+          "b9d525fb6aec917dfbf721bfb50902aed039269c1e9511fecf9f8f09244faf30"
         ]
       ]
     },
@@ -3215,6 +3249,20 @@
           "Task {",
           1,
           "24b9fb03dd072d95236983e68ea6844aa3a3cdc3b8640df69a6bfd3a9e29970e"
+        ],
+        [
+          "async",
+          "loadElsewhere",
+          "let (others, own) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)]) in",
+          1,
+          "50c6c9ceb64fbe75ce5f1a274ff59d55bbe2dc97e44614c51e4d2d2a308f06a2"
+        ],
+        [
+          "async",
+          "matches",
+          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.profileNames)\") { await loadElsewhere() }",
+          1,
+          "435d85bcb80e2b846e332ab5f97736812c521287ce7e0fb52a8dda9dd0e21fdc"
         ],
         [
           "async",
@@ -3975,6 +4023,13 @@
       "owner": "WindowVisibility",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "callback",
+          "updateNSView",
+          "DispatchQueue.main.async { [weak view] in",
+          1,
+          "18aacc58b6a728b4d9332bd0423d67feb1c16c0b183b0933d42cf0e9eed96526"
+        ],
         [
           "callback",
           "viewDidMoveToWindow",

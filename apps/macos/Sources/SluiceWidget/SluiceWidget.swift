@@ -6,7 +6,9 @@ import WidgetKit
 // and backs them; Sluice only lays out what the app wrote (`WidgetSnapshotStore`). Every word
 // and judgement comes from the app (docs/architecture.md section 3, design-system.md 9.4).
 
+#if !WIDGET_RENDER
 @main
+#endif
 struct SluiceWidgets: WidgetBundle {
     var body: some Widget {
         GuardWidget()
@@ -52,7 +54,8 @@ enum Freshness {
 extension WidgetTone {
     var color: Color {
         switch self {
-        case .ok: .green
+        // Fine is the quiet state: ink, not green (user 12-18). Colour marks only what needs a look.
+        case .ok: .secondary
         case .attention: .orange
         case .problem: .red
         case .neutral: .secondary
@@ -67,7 +70,7 @@ extension WidgetTone {
 struct GuardWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSnapshotStore.kinds.guardStatus, provider: SnapshotProvider()) { entry in
-            GuardWidgetView(entry: entry)
+            FamilyReader { GuardWidgetView(entry: entry, family: $0) }
                 .containerBackground(.fill.tertiary, for: .widget)
                 .widgetURL(URL(string: "sluice://open/egressGuard"))
         }
@@ -79,83 +82,116 @@ struct GuardWidget: Widget {
 
 struct GuardWidgetView: View {
     let entry: SnapshotEntry
-    @Environment(\.widgetFamily) private var family
+    /// Passed in (`FamilyReader`), so the card can also be drawn outside the desktop
+    /// (scripts/ui/widgets.sh renders every size for review).
+    let family: WidgetFamily
 
     var body: some View {
         if let snapshot = entry.snapshot, let state = snapshot.guardStatus {
             let words = snapshot.words
             let stale = Freshness.stale(snapshot, at: entry.date)
-            VStack(alignment: .leading, spacing: family == .systemSmall ? 6 : 10) {
-                header(state, words: words, stale: stale)
-                switch family {
-                case .systemSmall:
+            // The refusals are the card's one figure; the state and the services read around it
+            // (user 12-17: the large card was a short list over an empty field, the count a
+            // corner label).
+            switch family {
+            case .systemSmall:
+                VStack(alignment: .leading, spacing: 2) {
+                    title(state, words: words, stale: stale)
                     Spacer(minLength: 0)
-                    count(state, words: words)
-                case .systemMedium:
-                    services(state.services, columns: 2, limit: 4, words: words)
-                    Spacer(minLength: 0)
-                    latestLine(state, words: words)
-                default:
-                    services(state.services, columns: 1, limit: 5, words: words)
-                    Spacer(minLength: 0)
-                    latestList(state, words: words)
+                    figure(state, words: words, size: 40)
+                    Text(words.refusals).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            case .systemMedium:
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        title(state, words: words, stale: stale)
+                        Spacer(minLength: 0)
+                        figure(state, words: words, size: 36)
+                        Text(words.refusals).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(width: 120, alignment: .leading)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                    VStack(alignment: .leading, spacing: 0) {
+                        serviceRows(state.services, limit: 4, words: words, rowHeight: 22)
+                        Spacer(minLength: 4)
+                        if !state.latest.isEmpty || !state.quietLine.isEmpty { latestLine(state, words: words) }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            default:
+                VStack(alignment: .leading, spacing: 12) {
+                    title(state, words: words, stale: stale)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        figure(state, words: words, size: 44)
+                        Text(words.refusals).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if state.latest.isEmpty && !state.quietLine.isEmpty {
+                        Text(state.quietLine).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Divider().opacity(0.6)
+                    // Rows sized to the large card: the list fills it instead of a gap under it.
+                    serviceRows(state.services, limit: 6, words: words, rowHeight: 38)
+                    Spacer(minLength: 0)
+                    if !state.latest.isEmpty { latestList(state, words: words) }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
             EmptyWidget(symbol: "shield", title: entry.snapshot?.words.noGuard ?? "未设置出口守护",
                         detail: entry.snapshot?.words.noGuardDetail ?? "在 Sluice 中选择服务并指定允许的出口")
         }
     }
 
-    private func header(_ state: GuardWidgetSnapshot, words: WidgetSnapshot.Words, stale: Bool) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+    /// The shield and the card's name, the state under it in the verdict's colour when it is one.
+    private func title(_ state: GuardWidgetSnapshot, words: WidgetSnapshot.Words, stale: Bool) -> some View {
+        HStack(alignment: .top, spacing: 6) {
             Image(systemName: stale ? "shield.slash" : state.symbol)
-                .font(.title3)
-                .foregroundStyle(stale ? .secondary : state.tone.color)
-                .widgetAccentable()
+                .font(.system(size: 17)).symbolRenderingMode(.hierarchical)
+                .foregroundStyle(stale ? .secondary : state.tone.color).widgetAccentable()
             VStack(alignment: .leading, spacing: 1) {
-                Text(words.guardTitle).font(.caption).foregroundStyle(.secondary)
+                Text(words.guardTitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Text(stale ? words.notRunning : state.title).font(.headline).lineLimit(1)
-                if family != .systemSmall, !stale, !state.subline.isEmpty {
+                    .foregroundStyle(stale || state.tone == .ok ? .primary : state.tone.color)
+                if family == .systemLarge, !stale, !state.subline.isEmpty {
                     Text(state.subline).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            Spacer(minLength: 4)
-            if family != .systemSmall { count(state, words: words) }
         }
     }
 
-    private func count(_ state: GuardWidgetSnapshot, words: WidgetSnapshot.Words) -> some View {
-        VStack(alignment: family == .systemSmall ? .leading : .trailing, spacing: 0) {
-            Text(state.refusals, format: .number)
-                .font(.system(family == .systemSmall ? .largeTitle : .title2, design: .rounded).weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(state.refusals > 0 ? .primary : .secondary)
-                .contentTransition(.numericText())
-            Text(words.refusals).font(.caption).foregroundStyle(.secondary)
-        }
+    private func figure(_ state: GuardWidgetSnapshot, words: WidgetSnapshot.Words, size: CGFloat) -> some View {
+        Text(state.refusals, format: .number)
+            .font(.system(size: size, weight: .semibold, design: .rounded))
+            .monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+            .foregroundStyle(state.refusals > 0 ? .primary : .secondary)
+            .contentTransition(.numericText())
     }
 
+    /// The services one per line: the tone's dot, the name, and the word when it is not plain.
     @ViewBuilder
-    private func services(_ services: [GuardWidgetSnapshot.Service], columns: Int, limit: Int, words: WidgetSnapshot.Words) -> some View {
+    private func serviceRows(_ services: [GuardWidgetSnapshot.Service], limit: Int, words: WidgetSnapshot.Words, rowHeight: CGFloat) -> some View {
         let overflow = services.count > limit
         let shown = Array(services.prefix(overflow ? limit - 1 : limit))
-        let grid = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .leading), count: columns)
-        LazyVGrid(columns: grid, alignment: .leading, spacing: columns == 1 ? 6 : 4) {
+        // A dot only on a service that needs a look; the others keep its place, and with none to
+        // mark there is no place, so the names line up with the text above.
+        let marks = shown.contains { $0.tone.flagged }
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(shown) { service in
-                HStack(spacing: 6) {
-                    Circle().fill(service.tone.color).frame(width: 6, height: 6).widgetAccentable()
-                    Text(service.name).font(.subheadline).lineLimit(1)
-                    Spacer(minLength: 4)
-                    if columns == 1 || service.tone.flagged {
-                        Text(service.word).font(.caption)
-                            .foregroundStyle(service.tone.flagged ? service.tone.color : .secondary).lineLimit(1)
+                HStack(spacing: 7) {
+                    if marks {
+                        Circle().fill(service.tone.flagged ? service.tone.color : .clear).frame(width: 6, height: 6).widgetAccentable()
                     }
+                    Text(service.name).font(family == .systemLarge ? .body : .subheadline).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(service.word).font(.caption)
+                        .foregroundStyle(service.tone.flagged ? service.tone.color : .secondary).lineLimit(1)
                 }
+                .frame(height: rowHeight)
             }
             if overflow {
-                Text(String(format: words.more, services.count - shown.count)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(String(format: words.more, services.count - shown.count)).font(.caption).foregroundStyle(.secondary)
+                    .frame(height: rowHeight)
             }
         }
     }
@@ -181,9 +217,11 @@ struct GuardWidgetView: View {
     private func latestList(_ state: GuardWidgetSnapshot, words: WidgetSnapshot.Words) -> some View {
         if !state.latest.isEmpty || !state.quietLine.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
-            Text(words.latest).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            // The title only over refusals; the held line alone reads as it is.
             if state.latest.isEmpty {
                 Text(state.quietLine).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(words.latest).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
             ForEach(state.latest.prefix(3)) { refusal in
                 HStack(spacing: 6) {
@@ -202,7 +240,7 @@ struct GuardWidgetView: View {
 struct AccountsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSnapshotStore.kinds.accounts, provider: SnapshotProvider()) { entry in
-            AccountsWidgetView(entry: entry)
+            FamilyReader { AccountsWidgetView(entry: entry, family: $0) }
                 .containerBackground(.fill.tertiary, for: .widget)
                 .widgetURL(URL(string: "sluice://open/accounts"))
         }
@@ -214,7 +252,7 @@ struct AccountsWidget: Widget {
 
 struct AccountsWidgetView: View {
     let entry: SnapshotEntry
-    @Environment(\.widgetFamily) private var family
+    let family: WidgetFamily
 
     var body: some View {
         if let snapshot = entry.snapshot, let accounts = snapshot.accounts, !accounts.services.isEmpty {
@@ -230,28 +268,31 @@ struct AccountsWidgetView: View {
             if family == .systemMedium && services.count > 1 {
                 // Medium with two services: side by side, the name and the gauges only; stacked,
                 // the second was cut off (VM 12-15). The account and plan are in the large size.
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 14) {
                     ForEach(services.prefix(2)) { service in
                         ServiceBlock(service: service, family: family, date: entry.date, words: snapshot.words, compact: true)
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         if service.id != services.prefix(2).last?.id { Divider() }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                VStack(alignment: .leading, spacing: family == .systemLarge ? 16 : 10) {
+                VStack(alignment: .leading, spacing: family == .systemLarge ? 14 : 10) {
                     ForEach(services) { service in
-                        // A medium widget has room for the name and the rings, not the account line.
+                        // Each service its share of the height, its lines spread over it.
                         ServiceBlock(service: service, family: family, date: entry.date, words: snapshot.words,
                                      compact: family == .systemMedium)
+                            // Each service in the middle of its share of the height: the card's room
+                            // goes round the groups, not into one empty band at the foot (user 12-17).
+                            .frame(maxHeight: .infinity, alignment: .center)
                         if service.id != services.last?.id { Divider() }
                     }
                     ForEach(footnotes) { service in
                         Text("\(service.name) · \(service.status ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // One service in the small card sits in its middle; stacked ones share the height.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: family == .systemSmall ? .leading : .topLeading)
             }
         } else if let snapshot = entry.snapshot, snapshot.accounts != nil {
             // The extension is on but nothing is saved yet: say that, not “not enabled” (VM 12-15).
@@ -263,34 +304,44 @@ struct AccountsWidgetView: View {
     }
 }
 
+/// One service: its name and plan (the account too in the large size), then a ring per quota.
+/// A ring is the glance (user 12-17): the share left as the figure inside a thin ring, the
+/// window's name and its reset under it, the reset line kept for every ring so they line up.
 private struct ServiceBlock: View {
     let service: AccountsWidgetSnapshot.Service
     let family: WidgetFamily
     let date: Date
     let words: WidgetSnapshot.Words
-    /// Name and gauges only (a medium widget with two services).
+    /// Half a medium widget.
     var compact = false
 
+    private var diameter: CGFloat { family == .systemLarge ? 78 : family == .systemSmall ? 54 : 52 }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(service.name).font(.headline).lineLimit(1)
-                if !compact, let plan = service.plan {
-                    Text(plan).font(.caption2).foregroundStyle(.secondary)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(.quaternary, in: Capsule())
+        VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(service.name).font(.headline).lineLimit(1)
+                    if let plan = service.plan, family != .systemSmall {
+                        Text(plan.prefix(1).uppercased() + plan.dropFirst()).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    // Where the rings are too small to say it inside, once in the heading.
+                    if service.status == nil, let left = words.left, family != .systemLarge {
+                        Text(left).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                Spacer(minLength: 0)
-            }
-            if family != .systemSmall && !compact && !service.account.isEmpty {
-                Text(service.account).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                if family == .systemLarge && !service.account.isEmpty {
+                    Text(service.account).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
             }
             if let status = service.status {
                 Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             } else {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(service.quotas.prefix(family == .systemSmall || compact ? 2 : 3)) { quota in
-                        QuotaGaugeView(quota: quota, showsReset: family != .systemSmall, resets: words.resets ?? "%@", left: words.left, large: family == .systemLarge, short: compact)
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(service.quotas.prefix(family == .systemLarge ? 3 : 2)) { quota in
+                        QuotaRing(quota: quota, diameter: diameter, resets: words.resets ?? "%@",
+                                  showsReset: family != .systemSmall, short: compact, caption: words.left)
                     }
                 }
             }
@@ -298,39 +349,55 @@ private struct ServiceBlock: View {
     }
 }
 
-private struct QuotaGaugeView: View {
+private struct QuotaRing: View {
     let quota: AccountsWidgetSnapshot.Quota
-    let showsReset: Bool
+    let diameter: CGFloat
     let resets: String
-    /// Said under each ring with the window's name (“5 小时 剩余”): the ring shows what is left.
-    var left: String?
-    var large = false
-    /// Half a medium widget: a later day by its weekday alone, so the line fits.
+    var showsReset = true
+    /// Half a medium widget: a later day by its weekday alone.
     var short = false
+    /// What the figure counts (“剩余”), inside the ring where it has room.
+    var caption: String? = nil
 
-    /// The ring with the share left in it (“70%”), then the window's name and when it resets as
-    /// a time, all centred on the ring: one unit (user 12-17: a bare “70” read as used or left,
-    /// and the countdown sat left of the ring).
+    /// As the Claude usage rings measure: the line about 8.5% of the ring, the track the bar's
+    /// colour made pale and plainly a whole circle, the figure and its “%” one size and weight.
+    private var line: CGFloat { (diameter * 0.085).rounded() }
+    private var tint: Color { quota.remaining == nil ? .secondary : quota.tone.color }
+
     var body: some View {
         VStack(spacing: 3) {
-            Gauge(value: min(100, max(0, quota.remaining ?? 0)), in: 0...100) {
-                Text(quota.title)
-            } currentValueLabel: {
-                Text(quota.remaining.map { "\(Int($0.rounded()))%" } ?? "—").monospacedDigit()
+            ZStack {
+                Circle().stroke(tint.opacity(0.2), lineWidth: line)
+                Circle().trim(from: 0, to: min(1, max(0, (quota.remaining ?? 0) / 100)))
+                    .stroke(tint, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .widgetAccentable()
+                VStack(spacing: 0) {
+                    Text(quota.remaining.map { "\(Int($0.rounded(.down)))%" } ?? "—")
+                        .font(.system(size: diameter * 0.23, weight: .semibold))
+                        .monospacedDigit().minimumScaleFactor(0.7).lineLimit(1)
+                        .contentTransition(.numericText())
+                    if let caption, diameter >= 64 {
+                        Text(caption).font(.system(size: diameter * 0.12)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, line + 2)
             }
-            .gaugeStyle(.accessoryCircularCapacity)
-            .tint(quota.remaining == nil ? .secondary : quota.tone.color)
-            .widgetAccentable()
-            // The large size has the room: the rings grow instead of leaving it empty.
-            .scaleEffect(large ? 1.3 : 1).padding(.vertical, large ? 8 : 0)
-            Text(left.map { "\(quota.title) \($0)" } ?? quota.title).font(.caption2.weight(.medium)).lineLimit(1)
-            if showsReset, let reset = quota.resetsAt, reset > Date() {
-                Text(String(format: resets, Self.when(reset, short: short))).font(.caption2).foregroundStyle(.secondary)
-                    .monospacedDigit().lineLimit(1)
+            .frame(width: diameter, height: diameter)
+            .padding(.bottom, 4)
+            Text(quota.title).font(diameter >= 64 ? .subheadline.weight(.semibold) : .caption.weight(.semibold)).lineLimit(1)
+            if showsReset {
+                // Kept when there is no reset, so the rings beside it stay level.
+                Text(reset ?? " ").font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
             }
         }
-        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var reset: String? {
+        guard let date = quota.resetsAt, date > Date() else { return nil }
+        return String(format: resets, Self.when(date, short: short))
     }
 
     /// A time today, else the weekday and time: a moment, not a countdown that is stale the
@@ -343,6 +410,13 @@ private struct QuotaGaugeView: View {
 }
 
 // MARK: Shared
+
+/// The size the system gives the widget, handed to its view.
+struct FamilyReader<Content: View>: View {
+    @Environment(\.widgetFamily) private var family
+    @ViewBuilder let content: (WidgetFamily) -> Content
+    var body: some View { content(family) }
+}
 
 private struct EmptyWidget: View {
     let symbol: String

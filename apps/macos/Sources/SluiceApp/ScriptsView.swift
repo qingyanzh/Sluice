@@ -116,7 +116,7 @@ struct ScriptsView: View {
         Table(rows, selection: $selection, columnCustomization: columnCustomization) {
             TableColumn("启用") { script in
                 Toggle(L("启用脚本"), isOn: Binding(get: { switches[script.name] ?? script.enabled }, set: { on in set([script], on: on) }))
-                    .toggleStyle(.switch).controlSize(.small).labelsHidden().disabled(busy || !core.canChangeProfile)
+                    .sluiceSwitch().labelsHidden().disabled(busy || !core.canChangeProfile)
                     .appHelp(configured.contains(script.name) ? "" : L("来自模块，开关状态在内核重启前有效"))
             }
             .width(52).customizationID("enabled")
@@ -142,7 +142,7 @@ struct ScriptsView: View {
         }
         .font(DS.body)
         .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-        .alternatingRowBackgrounds(rows.isEmpty ? .disabled : .enabled)
+        .alternatingRowBackgrounds(TableStripes.shown(rows.count))
         .contextMenu(forSelectionType: ScriptStatus.ID.self) { ids in
             if !ids.isEmpty {
                 ContextCommands(Self.rowMenu, commands(core.scriptStatus.filter { ids.contains($0.id) }))
@@ -338,9 +338,11 @@ struct ScriptsInspectorPane: View {
             single(script, commands: model.commands([script]))
         } else if model.scripts.count > 1 {
             several(model.scripts, commands: model.commands(model.scripts))
+        } else if core.scriptStatus.isEmpty {
+            // The page says there are no scripts; a second empty state beside it said nothing
+            // more (user 12-17: two empty states side by side).
+            Color.clear
         } else {
-            // Always about the selection: the page already says there are no scripts (the
-            // inspector said 暂无脚本 a second time, VM 12-15).
             ContentUnavailableView {
                 Label(L("未选择脚本"), systemImage: "sidebar.right")
             } description: {
@@ -431,7 +433,7 @@ struct ScriptsInspectorPane: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 
     private func several(_ scripts: [ScriptStatus], commands: CommandSet) -> some View {
@@ -457,7 +459,7 @@ struct ScriptsInspectorPane: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.cards)
     }
 
     private func problem(_ title: String, detail: String) -> some View {

@@ -60,6 +60,7 @@ struct ExtensionsView: View {
     @State private var removing: CodexAccount?
     @State private var renaming: CodexAccount?
     @State private var newLabel = ""
+    @State private var showingSettings = false
     @State private var noteDraft = AccountNoteDraft(note: "", privacy: .init())
     @State private var page = ExtensionPage.chatGPT
     /// The extension this view is.
@@ -164,6 +165,14 @@ struct ExtensionsView: View {
     }
 
     private var savedAccounts: [CodexAccount] { manager.snapshot?.accounts ?? [] }
+
+    /// The page's one line: the account open now and what its first quota has left.
+    private var codexSummary: String? {
+        guard let snapshot = manager.snapshot, let account = snapshot.accounts.first(where: { $0.id == snapshot.currentID }) else { return nil }
+        let name = privacy.account(account.label)
+        guard let first = quotas(account).first, first.remaining != nil, !account.usesAPIKey else { return String(format: L("当前 %@"), name) }
+        return String(format: L("当前 %@ · %@%@"), name, first.title, first.leftDescription)
+    }
     /// The accounts the tokens are told apart by: the saved ones while the accounts extension is
     /// on (the token page's 账号 list), none while it is off (totals only).
     private var attributedAccounts: [CodexAccount] { accountsFeature ? savedAccounts : [] }
@@ -188,19 +197,18 @@ struct ExtensionsView: View {
         Section {
             SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号将重新打开 ChatGPT，先保存工作"),
                                 refreshHelp: L("检查登录并刷新已保存账号的额度和重置卡"),
+                                count: savedAccounts.count, summary: codexSummary,
                                 capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
                                 add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },
                                 refresh: { try await manager.refreshStatus(); return .refreshed },
                                 open: { manager.openDesktop() },
-                                extra: AnyView(QuotaAlertMenu(threshold: $quotaThreshold, storageKey: CodexQuotaAdvisor.thresholdKey) { manager.checkQuota() }))
+                                extra: AnyView(QuotaAlertMenu(threshold: $quotaThreshold, storageKey: CodexQuotaAdvisor.thresholdKey) { manager.checkQuota() }),
+                                settings: { showingSettings = true })
             if let warning = manager.snapshot?.credentialWarning {
                 Label(L(warning), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).textSelection(.enabled)
             }
             if let snapshot = manager.snapshot, snapshot.accounts.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("暂无已保存账号")
-                    Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
-                }
+                Text("保存 ChatGPT 当前登录的账号，或添加其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
             }
             // The accounts as one list in the same group, under shared column titles.
             if let snapshot = manager.snapshot, !snapshot.accounts.isEmpty {
@@ -208,10 +216,11 @@ struct ExtensionsView: View {
                     ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot) }
                 }
             }
-        } header: {
-            HStack(spacing: DS.inline) { Text("已保存账号"); Spacer(minLength: DS.inline); PrivacyEyeButton(kind: .account) }
         }
         .disabled(manager.blocksInput)
+        .sheet(isPresented: $showingSettings) {
+            AccountExtensionSettingsSheet(manager: manager, tool: .chatGPT) { showingSettings = false }
+        }
     }
 
     /// An account's quotas as the list shows them (none for API billing; the two usual windows,

@@ -67,7 +67,7 @@ struct OptionalFeatureSettings: View {
         Section {
             ForEach(OptionalFeature.allCases) { feature in
                 SettingsRow(title: feature.title, detail: feature.detail) {
-                    Toggle(L(feature.title), isOn: binding(feature)).labelsHidden().toggleStyle(.switch)
+                    Toggle(L(feature.title), isOn: binding(feature)).labelsHidden().sluiceSwitch()
                 }
             }
         } footer: {

@@ -484,7 +484,8 @@ extension View {
 
     func roundMenu() -> some View {
         // The system's borderless pull-down: a bare symbol, as a row's "…" menu in Finder.
-        menuStyle(.button).buttonStyle(.borderless).foregroundStyle(DS.ink2).tint(DS.ink2).menuIndicator(.hidden).fixedSize()
+        // Its symbol only, whatever label it is given (a Label without a style drew “… 更多”).
+        menuStyle(.button).buttonStyle(.borderless).labelStyle(.iconOnly).foregroundStyle(DS.ink2).tint(DS.ink2).menuIndicator(.hidden).fixedSize()
     }
 
     /// A popover on the sheet surface instead of the system's frosted material, so lists and
@@ -856,6 +857,7 @@ struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var active
     @Environment(\.windowToolbarID) private var toolbarID
+    @Environment(\.windowInspector) private var inspector
     func body(content: Content) -> some View {
         // One branch whatever `active` is: an if/else here gave the page a new identity each time
         // it was shown or hidden, so a page kept alive (`MainView.keptAlive`, the panel's views)
@@ -869,7 +871,7 @@ struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
                     // Identifiers of their own: while the pages swap, the main window's items and
                     // these are both in the toolbar for a moment, and one identifier twice is an
                     // AppKit exception.
-                    WindowToolbarTail(core: core, owner: "page", takeover: false)
+                    WindowToolbarTail(core: core, owner: "page", takeover: false, inspector: inspector)
                 }
             }
             .preference(key: PageOwnsToolbar.self, value: active)
@@ -892,6 +894,7 @@ struct MainWindowToolbar: ViewModifier {
     var takeover = false
     let openCommands: () -> Void
     @Environment(Core.self) private var core
+    @Environment(\.windowInspector) private var inspector
     @ViewBuilder func body(content: Content) -> some View {
         content.toolbar(id: Self.id) {
             if !pageOwnsToolbar {
@@ -917,7 +920,7 @@ struct MainWindowToolbar: ViewModifier {
                     }
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                 }
-                WindowToolbarTail(core: core, owner: "window", takeover: takeover)
+                WindowToolbarTail(core: core, owner: "window", takeover: takeover, inspector: inspector)
             }
         }
     }
@@ -1126,7 +1129,20 @@ struct WindowToolbarTail: CustomizableToolbarContent {
     let owner: String
     /// The takeover switches too: on the activity page only (elsewhere they are in the sidebar).
     var takeover = true
+    /// The window's inspector: its switch comes first here, on a page that has one. Part of the
+    /// page's own row (a separate toolbar's item was put beside the title by the system).
+    var inspector: WindowInspector? = nil
     var body: some CustomizableToolbarContent {
+        if let inspector, inspector.owner != nil {
+            ToolbarItem(id: "\(owner).inspector", placement: .primaryAction) {
+                Button { withAnimation(DS.spring) { inspector.toggle() } } label: {
+                    Label(L("检查器"), systemImage: "sidebar.right")
+                }
+                .buttonStyle(.automatic)
+                .actionHelp(inspector.isPresented ? "隐藏检查器" : "显示检查器", detail: inspector.help)
+            }
+            ToolbarSpacer(.fixed, placement: .primaryAction)
+        }
         ToolbarItem(id: "\(owner).notices", placement: .primaryAction) { NoticeStrip(events: core.events, toolbarButton: true).buttonStyle(.automatic) }
             .visibilityPriority(.high)
         // The takeover switches leave the toolbar for its overflow menu last.
@@ -1234,7 +1250,7 @@ struct SidebarTakeover: View {
                 .foregroundStyle(!enabled ? AnyShapeStyle(.tertiary) : appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)).lineLimit(1)
             Spacer(minLength: 0)
             Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: set))
-                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
+                .sluiceSwitch().labelsHidden()
                 .tint(DS.accent)
                 .disabled(!enabled)
                 // Unavailable reads as unavailable, as its label beside it does: on the dark
@@ -1314,49 +1330,78 @@ struct InkLabeledContent: LabeledContentStyle {
     }
 }
 
+/// The window's inspector column: beside the content, inside the window's frame, its width taken
+/// from the page (docs/design-system.md 3.2). Not the system's `.inspector`: on macOS that
+/// column widened the window as it opened (1000 → 1280 pt in the test VM), and coming and going
+/// with the page it laid the whole window out again on every page switch, the sidebar and the
+/// toolbar included (user 12-17: “侧边栏还会自己动”“界面切换起来全部卡顿”). The main window and the
+/// panel use the same one; its switch is one of the toolbar's last items (`WindowToolbarTail`).
 struct WindowInspectorColumn: ViewModifier {
     let inspector: WindowInspector
+    /// The width people dragged the column to (260–420 pt, the system inspector's range before).
+    @AppStorage("windowInspector.width") private var storedWidth = Double(DS.inspectorWidth)
+    @State private var dragStart: Double?
+
+    static let widthRange: ClosedRange<Double> = 260...420
+
     func body(content: Content) -> some View {
-        content
-            .environment(\.windowInspector, inspector)
-            .inspector(isPresented: Binding(get: { inspector.owner != nil && inspector.isPresented },
-                                            set: { inspector.set($0) })) {
-                Group {
-                    if let content = inspector.content { content } else { Color.clear }
+        let shown = inspector.owner != nil && inspector.isPresented
+        GeometryReader { proxy in
+            // The page keeps its minimum beside the sidebar; the column gives way first.
+            let room = Double(proxy.size.width - DS.sidebarWidth - DS.pageMinWidth)
+            let width = max(Self.widthRange.lowerBound, min(storedWidth, Self.widthRange.upperBound, room))
+            HStack(spacing: 0) {
+                content
+                    .environment(\.windowInspector, inspector)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if shown {
+                    column
+                        .frame(width: width)
+                        .frame(maxHeight: .infinity)
+                        .overlay(alignment: .leading) { edge(width: width) }
+                        .transition(.move(edge: .trailing))
                 }
-                // The inks of the page beside it (design-system.md 6.2): the column is the system's
-                // material, where text in the system's label colours is drawn vibrant and reads a
-                // weight heavier than the same 13 pt beside it (checked 2026-12-09); the opaque inks
-                // draw it as the page does.
-                .foregroundStyle(DS.ink)
-                .labeledContentStyle(InkLabeledContent())
-                .themeButtons()
-                // The inspector scrolls without a bar, as the pages do (`pageScroll`).
-                .pageScroll()
-                // The column's width is the column's, never its content's: content that sized it
-                // would resize the page beside it as the selection changes.
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // The page's own background under the column, its groups drawn as the page's
-                // (user, 12-15: “右侧边栏背景能否和主窗口的一致”; the system's inspector material
-                // read as a duller grey strip, its groups darker than it).
-                .scrollContentBackground(.hidden)
-                .background { InspectorSurface().ignoresSafeArea() }
-                .inspectorColumnWidth(min: 260, ideal: DS.inspectorWidth, max: 420)
-                .toolbar {
-                    // Only on a page that has an inspector. While it shows, the space before the
-                    // switch keeps the page's items over the content and the switch over the column;
-                    // while it is hidden the switch follows the page's items at the window's end.
-                    if inspector.owner != nil {
-                        if inspector.isPresented { ToolbarSpacer(.flexible) }
-                        ToolbarItem {
-                            Button { withAnimation(DS.spring) { inspector.toggle() } } label: {
-                                Label(L("检查器"), systemImage: "sidebar.right")
-                            }
-                            .buttonStyle(.automatic)
-                            .actionHelp(inspector.isPresented ? "隐藏检查器" : "显示检查器", detail: inspector.help)
+            }
+            // The column comes and goes with the page in the frame that swaps the page; only the
+            // switch (`toggle`, which keeps the owner) animates it (user 12-17: “界面动起来很不协调”).
+            .animation(nil, value: inspector.owner)
+        }
+    }
+
+    private var column: some View {
+        Group {
+            if let content = inspector.content { content } else { Color.clear }
+        }
+        // The inks of the page beside it (design-system.md 6.2).
+        .foregroundStyle(DS.ink)
+        .labeledContentStyle(InkLabeledContent())
+        .themeButtons()
+        // The inspector scrolls without a bar, as the pages do (`pageScroll`).
+        .pageScroll()
+        // The column's width is the column's, never its content's: content that sized it
+        // would resize the page beside it as the selection changes.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The page's own background under the column, its groups drawn as the page's
+        // (user, 12-15: “右侧边栏背景能否和主窗口的一致”).
+        .scrollContentBackground(.hidden)
+        .background { InspectorSurface().ignoresSafeArea() }
+    }
+
+    /// The column's leading edge: the separator line, and a strip that drags its width.
+    private func edge(width: Double) -> some View {
+        // Below the toolbar only: up through it, the line ran between the toolbar's items.
+        Rectangle().fill(DS.stroke).frame(width: 1)
+            .overlay {
+                Color.clear.frame(width: 8).contentShape(Rectangle())
+                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            let start = dragStart ?? width
+                            if dragStart == nil { dragStart = width }
+                            storedWidth = max(Self.widthRange.lowerBound, min(Self.widthRange.upperBound, start - value.translation.width))
                         }
-                    }
-                }
+                        .onEnded { _ in dragStart = nil })
+                    .accessibilityHidden(true)
             }
     }
 }
@@ -1495,7 +1540,8 @@ struct InspectorSurface: View {
     static let darkLift = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.022) : .clear
     })
-    var body: some View { DS.page.overlay(Self.darkLift) }
+    // The settings pages' light grey: the inspector's groups are white cards on it (`CardFormStyle`).
+    var body: some View { DS.formPage }
 }
 
 
@@ -1504,4 +1550,35 @@ extension View {
     /// shows its prompt, which is words (“系统 DNS”, “IP 或网段”); the field's font is the prompt's
     /// too, and Chinese in the code face read oddly spaced (VM 12-15).
     func codeInput(_ text: String) -> some View { font(text.isEmpty ? DS.body : DS.code) }
+}
+
+/// The sidebar's switch, drawn as every other toolbar item: one glass circle with the icon in the
+/// toolbar's ink. The system's own switch is a toggle, and on (the sidebar shown) it drew a
+/// tinted capsule inside its circle, which the window's theme tint turned blue: two shapes, one
+/// over the other (user 12-17: “隐藏边栏的按钮怎么设计成两个叠加了”). It sits over the sidebar
+/// while the sidebar shows, and at the start of the content's toolbar while it is folded.
+struct SidebarSwitch: ViewModifier {
+    @Binding var visibility: NavigationSplitViewVisibility
+    /// On the sidebar column (shown while it is open) or the content column (while folded).
+    let inSidebar: Bool
+    /// The window has a sidebar now (the panel's views without one show no switch).
+    var available = true
+    func body(content: Content) -> some View {
+        let folded = visibility == .detailOnly
+        content
+            .toolbar(removing: .sidebarToggle)
+            .toolbar {
+                if available && inSidebar != folded {
+                    ToolbarItem(placement: inSidebar ? .automatic : .navigation) {
+                        Button {
+                            withAnimation(DS.spring) { visibility = folded ? .all : .detailOnly }
+                        } label: {
+                            Label(L(folded ? "显示边栏" : "隐藏边栏"), systemImage: "sidebar.left")
+                        }
+                        .buttonStyle(.automatic)
+                        .actionHelp(folded ? "显示边栏" : "隐藏边栏", detail: "⌃⌘S")
+                    }
+                }
+            }
+    }
 }

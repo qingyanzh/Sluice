@@ -2,38 +2,83 @@ import SwiftUI
 import SluiceClaudeShared
 import SluiceMenuKit
 
-/// The saved accounts' commands, a row at the top of their group: adding and saving on the left,
-/// the alert line, refreshing and opening the app on the right (design-system.md 7.3, 扩展页).
+/// The top row of the saved accounts (design-system.md 7.3, 扩展页): how many there are and, in one
+/// line, the account open now and what it has left; on the right only what people reach for — add
+/// an account, the alert line, and a menu with the rest. It replaced a row of five equal buttons
+/// under the extension's switch and version, which put the machinery before the accounts (user
+/// 12-17: “账号切换你设计的什么玩意”).
 struct SavedAccountsHeader: View {
     let openTitle: LocalizedStringKey
     var addHelp = ""
     var refreshHelp: String? = nil
+    /// The accounts saved.
+    var count = 0
+    /// One line under the count: the account open now and what it has left.
+    var summary: String? = nil
     let capture: () -> Void
     let add: () -> Void
     let refresh: () async throws -> AccountRefreshResult
     let open: () -> Void
-    /// A control placed before the refresh button (the quota alert line).
+    /// The alert line's control (`QuotaAlertMenu`, as a bell).
     var extra: AnyView? = nil
+    /// Opens the extension's own settings (switch, version, location, update).
+    var settings: (() -> Void)? = nil
+    @State private var refreshing = false
+    @State private var result: String?
+    @State private var error: String?
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DS.inline) { leading; Spacer(minLength: DS.inline); trailing }
-            VStack(alignment: .leading, spacing: DS.inline) {
-                HStack(spacing: DS.inline) { leading }
-                HStack(spacing: DS.inline) { trailing }
+        HStack(alignment: .center, spacing: DS.inline) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(count == 0 ? L("还没有保存的账号") : String(format: L("%lld 个账号"), count)).font(DS.bodyStrong)
+                if let summary {
+                    Text(summary).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        .appHelp(summary)
+                }
             }
+            Spacer(minLength: DS.inline)
+            // How a refresh went, for a moment, where it was asked for.
+            if refreshing {
+                ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…"))
+            } else if let result {
+                Text(L(result)).font(DS.footnote).foregroundStyle(error == nil ? DS.ink2 : Verdict.attention.color)
+                    .appHelp(error ?? "")
+            }
+            PrivacyEyeButton(kind: .account)
+            if let extra { extra }
+            Button("添加账号…", action: add).appHelp(addHelp)
+            Menu {
+                Button("保存当前账号", action: capture)
+                Button("刷新状态") { runRefresh() }.disabled(refreshing).appHelp(refreshHelp ?? "")
+                Button(action: open) { Text(openTitle) }
+                if let settings {
+                    Divider()
+                    Button("扩展设置…", action: settings)
+                }
+            } label: {
+                Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly)
+            }
+            .roundMenu()
+            .actionHelp("更多", detail: "保存当前账号、刷新状态、打开应用与扩展设置")
+        }
+        .task(id: result) {
+            guard result != nil else { return }
+            do { try await Task.sleep(for: .seconds(error == nil ? 3 : 8)) } catch { return }
+            result = nil; error = nil
         }
     }
 
-    @ViewBuilder private var leading: some View {
-        Button("添加账号…", action: add).appHelp(addHelp)
-        Button("保存当前账号", action: capture)
-    }
-
-    @ViewBuilder private var trailing: some View {
-        if let extra { extra }
-        AccountRefreshButton(title: "刷新状态", idleHelp: refreshHelp, refresh: refresh)
-        Button(action: open) { Text(openTitle) }
+    private func runRefresh() {
+        refreshing = true; result = nil; error = nil
+        Task {
+            do {
+                result = try await refresh() == .checkedLocally ? "已检查" : "已刷新"
+            } catch {
+                result = error is AccountRefreshPartialFailure ? "部分成功" : "刷新失败"
+                self.error = L((error as? ClaudeUsage.Failure)?.message ?? error.localizedDescription)
+            }
+            refreshing = false
+        }
     }
 }
 
@@ -195,7 +240,7 @@ struct SavedAccountCard: View {
                 }
                 actions
             }
-            factsLine
+            if showsFacts { factsLine }
         }
         .padding(.vertical, 4)
         .contextMenu { commands }
@@ -208,36 +253,47 @@ struct SavedAccountCard: View {
         VStack(alignment: .leading, spacing: 2) {
             // Emails masked when 账号 is hidden (`PrivacyDisplay`), the help too: hover never reveals.
             let label = privacy.account(self.label)
-            Text(label).font(DS.bodyStrong).lineLimit(1).truncationMode(.middle).appHelp(label)
-            let second = [privacy.account(detail), plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? ""].filter { !$0.isEmpty }
-            if !second.isEmpty {
-                Text(second.joined(separator: " · ")).font(DS.footnote).foregroundStyle(DS.ink2)
+            Text(label).font(DS.body).lineLimit(1).truncationMode(.middle).appHelp(label)
+            // The plan, the note and when the figures were read: one quiet line (the reading
+            // time had a line of its own with 重置卡 0 张, which said nothing).
+            // Nothing read yet says so here, on the row's second line (a line of its own made
+            // the row taller than the others).
+            let unread = usageNote == nil && checkedAt == nil && resetCardCount == nil && resetCards == nil
+            let updated = checkedAt.map { String(format: L("%@ 更新"), DisplayFormat.moment($0)) } ?? (unread ? L("尚未读取额度") : nil)
+            let second = [plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? "", privacy.account(detail),
+                          usageNote == nil ? updated ?? "" : ""].filter { !$0.isEmpty }
+            // A failed refresh takes this line's place: the row keeps its height.
+            if let usageError {
+                Label(L(usageError), systemImage: "exclamationmark.triangle.fill").labelStyle(.titleAndIcon)
+                    .font(DS.footnote).foregroundStyle(Verdict.attention.color)
+                    .lineLimit(1).truncationMode(.tail).appHelp(L(usageError))
+            } else if !second.isEmpty {
+                Text(second.joined(separator: " · ")).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(second.joined(separator: " · "))
             }
         }
     }
 
-    /// When the figures were read, the reset cards and a failed refresh: one line across the
-    /// row, the labels written out (they are not under a column title).
+    /// Reset cards there are, a refresh in progress or what it came to, a failure: a line under
+    /// the row only then (the reading time is on the account's second line).
+    private var showsFacts: Bool {
+        let cards = resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0
+        return cards > 0 || refreshing || refreshResult != nil
+    }
+
     private var factsLine: some View {
         HStack(spacing: 4) {
-            if usageNote == nil && checkedAt == nil && refreshError == nil && resetCardCount == nil && resetCards == nil {
+            if usageNote == nil && checkedAt == nil && refreshError == nil && resetCardCount == nil && resetCards == nil && !refreshing && refreshResult == nil {
                 // Nothing read yet: one phrase, not “更新于 未获取 · 重置卡 —” (VM 12-15).
                 Text("尚未读取额度").foregroundStyle(DS.ink2)
-            } else if usageNote == nil {
-                Text("更新于").foregroundStyle(DS.ink2)
-                updatedText
-                Text("·").foregroundStyle(DS.ink2).padding(.horizontal, 2)
-                Text("重置卡").foregroundStyle(DS.ink2)
-                resetCardCell
             } else {
-                updatedText
+                if refreshing || refreshResult != nil { updatedText }
+                if (resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0) > 0 {
+                    Text("重置卡").foregroundStyle(DS.ink2)
+                    resetCardButton
+                }
             }
-            if let usageError {
-                Label(L(usageError), systemImage: "exclamationmark.triangle.fill").labelStyle(.titleAndIcon)
-                    .foregroundStyle(Verdict.attention.color).lineLimit(1).truncationMode(.tail)
-                    .appHelp(L(usageError)).padding(.leading, 8)
-            }
+
             Spacer(minLength: 0)
         }
         .font(DS.footnote).lineLimit(1)
@@ -294,8 +350,7 @@ struct SavedAccountCard: View {
     private var actions: some View {
         HStack(spacing: DS.inline) {
             if let currentBadge {
-                Label(L(currentBadge), systemImage: "checkmark").labelStyle(.titleAndIcon)
-                    .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize()
+                Text(L(currentBadge)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize()
             } else {
                 Button("切换", action: activate).disabled(!canSwitch).appHelp("退出并切换账号")
             }
@@ -393,13 +448,19 @@ struct SavedAccountQuotaCell: View {
         }
     }
 
+    /// The quota's name and what is left on one line: each cell says what it is, so the list
+    /// needs no row of column titles above it.
     @ViewBuilder private func figure(_ quota: SavedAccountQuota) -> some View {
-        if let left = quota.remaining, left <= 0 {
-            Text("已用完").foregroundStyle(Verdict.problem.color)
-        } else if quota.remaining != nil {
-            Text(quota.leftText).monospacedDigit()
-        } else {
-            Text(DisplayFormat.none).foregroundStyle(DS.inkFaint)
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(quota.title).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+            Spacer(minLength: 4)
+            if let left = quota.remaining, left <= 0 {
+                Text("已用完").foregroundStyle(Verdict.problem.color)
+            } else if quota.remaining != nil {
+                Text(quota.leftText).monospacedDigit()
+            } else {
+                Text(DisplayFormat.none).foregroundStyle(DS.inkFaint)
+            }
         }
     }
 }
@@ -412,14 +473,8 @@ struct SavedAccountsGrid<Content: View>: View {
     var quotaTitles: [String] = [L("五小时额度"), L("周额度")]
     @ViewBuilder var content: Content
 
+    /// No row of column titles: each quota cell names itself (`SavedAccountQuotaCell`).
     var body: some View {
-        SavedAccountColumns(quotaCount: quotaTitles.count) {
-            Text("账号")
-            ForEach(quotaTitles, id: \.self) { Text($0).lineLimit(1) }
-            Color.clear.frame(height: 1)
-        }
-        .font(DS.footnote).foregroundStyle(DS.ink2)
-        .accessibilityHidden(true)
         content.environment(\.savedAccountColumns, SavedAccountsLayout(quotaTitles: quotaTitles))
     }
 
@@ -450,7 +505,7 @@ struct SavedAccountColumns<Content: View>: View {
     let quotaCount: Int
     @ViewBuilder var content: Content
     var body: some View {
-        RowColumns(columns: [.flex(1.2)] + Array(repeating: .flex(1), count: quotaCount) + [.fixed(132)]) { content }
+        RowColumns(columns: [.flex(1.3)] + Array(repeating: .flex(1), count: quotaCount) + [.fixed(120)]) { content }
     }
 }
 
@@ -574,7 +629,7 @@ struct ThemeBar: View {
 
     var body: some View {
         GeometryReader { geometry in
-            Capsule().fill(Color(nsColor: .quaternaryLabelColor))
+            Capsule().fill(DS.barTrack)
                 .overlay(alignment: .leading) {
                     let share = min(1, max(0, fraction))
                     if share > 0 {
@@ -582,7 +637,8 @@ struct ThemeBar: View {
                     }
                 }
         }
-        .frame(height: 6)
+        // Thin, as a measure beside its figure rather than a block of colour.
+        .frame(height: 4)
         .animation(.easeOut(duration: 0.2), value: fraction)
     }
 }

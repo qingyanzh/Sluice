@@ -120,7 +120,7 @@ public enum DisplayFormat {
 
     /// Bytes, 1024 to the unit (a 100 GB plan reads 100 GB), in the app's one spelling KB, MB,
     /// GB, TB, as the rates and the menu bar write them: "117 KB" in a list, "2.3 KB" in detail;
-    /// under 1 KB "300字节" / "300 bytes"; zero is "0". The system's `ByteCountFormatStyle` is not
+    /// under 1 KB "300 B"; zero is "0". The system's `ByteCountFormatStyle` is not
     /// used: on macOS 27 it writes "kB" and picks its own digits ("2 MB" for 2.1 MB).
     public static func bytes(_ count: Int64?, precision: BytePrecision = .list) -> String {
         guard let count, count >= 0 else { return none }
@@ -132,7 +132,9 @@ public enum DisplayFormat {
         guard let count else { return none }
         guard count > 0 else { return "0" }
         guard count >= 1024 else {
-            return count.formatted(.number.grouping(.never).locale(locale)) + (english ? " bytes" : "字节")
+            // “824 B”, the same unit set as KB and MB beside it (“824字节” over “12 MB” read as two
+            // kinds of figure in one column, user 12-17).
+            return count.formatted(.number.grouping(.never).locale(locale)) + " B"
         }
         var value = Double(count) / 1024, unit = 0
         let units = ["KB", "MB", "GB", "TB"]

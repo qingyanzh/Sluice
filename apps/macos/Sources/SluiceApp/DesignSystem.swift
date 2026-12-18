@@ -25,8 +25,11 @@ enum DS {
     static let tableRowPadding: CGFloat = 8
     /// The narrowest a page gets beside the sidebar and the inspector (`MainView`'s detail column).
     static let pageMinWidth: CGFloat = 480
-    /// The main window's widest, without an inspector (user 12-17).
+    /// The main window's widest, with or without the inspector (user 12-17).
     static let windowMaxWidth: CGFloat = 1280
+    /// The main window's narrowest: the sidebar, the page's minimum and the inspector, so the
+    /// inspector opens without widening the window.
+    static let windowMinWidth: CGFloat = sidebarWidth + pageMinWidth + inspectorWidth
     /// The window inspector's width as the split view first gives it (it does not shrink it to
     /// its minimum when the window is narrow, so the window's minimum counts this).
     static let inspectorWidth: CGFloat = 300
@@ -108,15 +111,17 @@ enum DS {
     /// Text inks, the released 2.1.8's (design-system.md 6.2): opaque and deep, so secondary text
     /// stays readable on every surface (the system's translucent label colours read too faint).
     /// Primary text: titles, names and every important word.
-    static let ink = tone(light: 0x1D232C, dark: 0xE9EBEF)
+    // Neutral greys, as the Claude settings measure (#181818 / #646464 at the glyphs' darkest pixels, user 12-17): the blue-tinted
+    // inks before (#1D232C / #5A5F66) read colder and harder beside the white cards.
+    static let ink = tone(light: 0x1A1A1A, dark: 0xE8E8E8)
     /// The second ink, the only other one for text that works (user 12-17, after Claude Duet,
     /// which measures two: #262626 and #6B6B6B): descriptions, details under a name, other
     /// columns, units, read-only values, hints. Still above 4.5:1. The 2.1.8 ink between this
     /// and the title's (#454A52) is gone: with three near-black inks every line read alike.
-    static let ink2 = tone(light: 0x5A5F66, dark: 0x9AA2B3)
+    static let ink2 = tone(light: 0x646464, dark: 0x9E9E9E)
     /// Empty and unavailable: a "—" with nothing behind it, a step not reached, a switch that is
     /// off (Duet's disabled rows measure #939393). Never for words that must be read.
-    static let inkFaint = tone(light: 0x8C9096, dark: 0x6E7480)
+    static let inkFaint = tone(light: 0x9B9B9B, dark: 0x6E6E6E)
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
@@ -179,7 +184,11 @@ enum DS {
     static let trafficUp = accent.opacity(0.5)
     /// Chart marks that are not chosen: a quiet neutral, so the chosen one in the accent is the
     /// only colour (user 12-17: faded hues read as lilac and pink).
-    static let chartRest = Color(nsColor: .tertiaryLabelColor).opacity(0.55)
+    /// The other bars of a chart: the data colour, light (grey bars read as switched off; the Claude
+    /// settings' quota track is the blue made pale, #E6EEFA, user 12-17).
+    static let chartRest = accent.opacity(0.24)
+    /// A bar's empty track: the data colour, faint.
+    static let barTrack = accent.opacity(0.13)
 
     static let off = ink2
     /// A quiet inset fill: the system's.
@@ -225,7 +234,7 @@ enum DS {
     /// page so the groups stand out as white cards; in dark mode the page is the window's dark
     /// and the cards one step lighter, as in System Settings.
     static let formPage = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.11, alpha: 1) : NSColor(srgbRed: 0xF5 / 255, green: 0xF5 / 255, blue: 0xF7 / 255, alpha: 1)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.11, alpha: 1) : NSColor(white: 0xF7 / 255.0, alpha: 1)
     })
     /// A text field on a form card: white on the white card (its edge marks it); one step above
     /// the card in dark mode, never the near-black text background.
@@ -251,7 +260,7 @@ enum DS {
     static let sheetInset: CGFloat = 20
     /// The card edge: a hairline, darker on light, lighter on dark.
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.07) : NSColor(srgbRed: 0x10 / 255, green: 0x18 / 255, blue: 0x28 / 255, alpha: 0.075)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.06)
     })
     static let rimTop = hairline
     /// The selected sidebar row on the sidebar glass: translucent, so it never shows as a
@@ -613,3 +622,11 @@ extension AnyTransition {
     }
 }
 
+
+/// A table's alternating rows, only for a long list: under a few rows they filled the rest of the
+/// page with empty stripes that read as a list still loading (user 12-18). A long list is where
+/// they help the eye along a row, and there the rows cover the page.
+enum TableStripes {
+    static let from = 12
+    static func shown(_ rows: Int) -> AlternatingRowBackgroundBehavior { rows >= from ? .enabled : .disabled }
+}

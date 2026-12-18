@@ -41,7 +41,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     private let menuModel: MenuBarModel
     private let showWindow: (Pane?) -> Void
     private let showPanel: (RequestsViewKind?) -> Void
-    private let menu = NSMenu()
+    /// Internal for tests: opening must keep these rows (MenuOpeningTests).
+    let menu = NSMenu()
     private let fallback = MenuBarFallback()
     private var layout: MenuBarLayout
     private var subscriptions = Set<AnyCancellable>()
@@ -59,6 +60,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     private var serializer = MenuSerializer()
     private var sentDocument: MenuDocument?
     private var prefetchWork: DispatchWorkItem?
+    private var prefetchTimer: Timer?
+    /// The copy the helper holds and opens with (`prefetch`), nil before one was sent.
+    private var prefetched: MenuDocument?
+    /// The menu's latency test rows, told when the menu opens again without a rebuild.
+    private var testViews: [MenuLatencyTestView] = []
     /// Building the menu ahead of a click: no latency tests start.
     private var prefetching = false
 
@@ -101,42 +107,71 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     func helperConnectionChanged() {
         if bridge?.connected != true {
             prefetchWork?.cancel()
+            prefetchTimer?.invalidate(); prefetchTimer = nil
+            prefetched = nil
             helperMenuDidClose()
+        } else if prefetchTimer == nil {
+            // The closed menu follows its readings (busiest processes, latencies, subscriptions)
+            // so the copy the helper opens with is never more than this old; a copy that did not
+            // change is not sent.
+            let timer = Timer(timeInterval: Self.prefetchInterval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshPrefetch() }
+            }
+            prefetchTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
         }
         refreshSettings()
     }
 
-    /// The helper's menu is opening: build the menu as for our own status item and send it.
+    /// The helper's menu is opening. It already shows the copy sent ahead (`prefetch`), so the
+    /// menu is not rebuilt here: a rebuild made new rows, the helper replaced the whole open menu
+    /// and its text moved after it appeared (user, 12-17). The same rows are sent back, with
+    /// their identity unchanged; only a menu never sent ahead is built now.
     func helperMenuWillOpen() -> MenuDocument? {
         prefetchWork?.cancel()
         menuIsTracking = false
-        menuNeedsUpdate(menu)
+        if prefetched == nil {
+            menuNeedsUpdate(menu)
+        } else {
+            core.scheduleAutomaticLatencyTests()
+            testViews.forEach { $0.resetForOpening() }
+        }
         menuWillOpen(menu)
         let document = serializer.document(menu)
         sentDocument = document
         return document
     }
 
-    /// The menu the helper shows the moment it is clicked, rebuilt shortly after its choices
-    /// change (not its live rates and latencies, which the open menu receives as updates).
+    /// The menu the helper shows the moment it is clicked: rebuilt shortly after its choices
+    /// change and every `prefetchInterval` while closed; the open menu receives values as updates.
     func prefetchSoon() {
         guard bridge?.connected == true, sentDocument == nil else { return }
         prefetchWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, let bridge = self.bridge, bridge.connected, self.sentDocument == nil else { return }
-                let menu = self.menu
-                self.prefetching = true
-                self.menuNeedsUpdate(menu)
-                self.prefetching = false
-                var serializer = self.serializer
-                let document = serializer.document(menu)
-                self.serializer = serializer
-                bridge.sendPrefetch(document)
-            }
+            MainActor.assumeIsolated { self?.refreshPrefetch() }
         }
         prefetchWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    nonisolated static let prefetchInterval: TimeInterval = 2
+
+    /// Rebuilds the closed menu and sends it ahead when it changed.
+    private func refreshPrefetch() {
+        guard let bridge, bridge.connected, sentDocument == nil else { return }
+        if let document = buildPrefetch() { bridge.sendPrefetch(document) }
+    }
+
+    /// The closed menu as the helper will open it; nil when it is the copy already sent.
+    func buildPrefetch() -> MenuDocument? {
+        guard sentDocument == nil else { return nil }
+        prefetching = true
+        menuNeedsUpdate(menu)
+        prefetching = false
+        let document = serializer.document(menu)
+        guard document != prefetched else { return nil }
+        prefetched = document
+        return document
     }
 
     func helperPerform(_ id: Int, generation: UUID) {
@@ -145,6 +180,8 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
 
     func helperMenuDidClose() {
         menuDidClose(menu)
+        // What the helper last showed is its copy now (it keeps the open menu's updates).
+        if let sentDocument, prefetched != nil { prefetched = sentDocument }
         sentDocument = nil
         prefetchSoon()
     }
@@ -282,6 +319,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard !menuIsTracking else { return }
         measurementRefreshers = []
+        testViews = []
         if !prefetching { core.scheduleAutomaticLatencyTests() }
         // Freeze menu choices during tracking; the fixed-width status label
         // continues receiving live rates independently.
@@ -350,6 +388,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                     }
                 }
                 testView.refreshResults = { [core] in refresh(core.latencyLookup) }
+                testViews.append(testView)
                 measurementRefreshers.append(refresh)
             }
         } else if state.mode == .global {
@@ -373,6 +412,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
                 for node in nodes { node.item.rowBadge = Self.latencyBadge(lookup.latency(node.name), testing: core.isGlobalNodeTesting(node.name)) }
             }
             tester.refreshResults = { [core] in refreshGlobal(core.latencyLookup) }
+            testViews.append(tester)
             measurementRefreshers.append(refreshGlobal)
         } else if state.mode == .rule {
             menu.addItem(info("暂无策略组 · 可在「策略」页新建"))
@@ -569,11 +609,18 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// The process's icon as the request lists show it (`AppNames.icon`: the app bundle on the
     /// reported executable path, a stand-in for tools and helpers), at menu size. The cached
     /// image is shared with every list, so the menu resizes a copy, never the original.
+    /// The same image object for a process every time, so the helper's copy reuses its PNG
+    /// (`MenuSerializer.png`) when the closed menu is rebuilt.
     static func menuIcon(_ process: String?) -> NSImage {
+        let key = process ?? ""
+        if let cached = menuIcons[key] { return cached }
         let icon = (AppNames.icon(process).copy() as? NSImage) ?? AppNames.icon(process)
         icon.size = NSSize(width: 16, height: 16)
+        if menuIcons.count > 64 { menuIcons.removeAll() }
+        menuIcons[key] = icon
         return icon
     }
+    private static var menuIcons: [String: NSImage] = [:]
 
     /// A non-interactive line (status, rates, hints).
     private func info(_ title: String) -> NSMenuItem {

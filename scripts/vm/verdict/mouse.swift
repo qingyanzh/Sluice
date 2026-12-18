@@ -2,6 +2,8 @@
 // `click at` does not reach SwiftUI table rows or drags, a CGEvent does. Built by verdict.sh.
 //   mouse click x y [cmd]   — a left click at screen points, ⌘ held when asked
 //   mouse drag x1 y1 x2 y2  — press, move in steps, release
+//   mouse move x y          — the pointer only (hover a menu row)
+//   mouse rclick x y        — a right click (a row's context menu)
 import CoreGraphics
 import Foundation
 let a = CommandLine.arguments
@@ -17,6 +19,17 @@ case "click":
     post(.mouseMoved, p); usleep(80_000)
     post(.leftMouseDown, p, flags: flags); usleep(60_000)
     post(.leftMouseUp, p, flags: flags)
+case "rclick":
+    let p = CGPoint(x: Double(a[2])!, y: Double(a[3])!)
+    func postRight(_ type: CGEventType) {
+        let e = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: p, mouseButton: .right)
+        e?.post(tap: .cghidEventTap)
+    }
+    post(.mouseMoved, p); usleep(80_000)
+    postRight(.rightMouseDown); usleep(60_000)
+    postRight(.rightMouseUp)
+case "move":
+    post(.mouseMoved, CGPoint(x: Double(a[2])!, y: Double(a[3])!))
 case "drag":
     let from = CGPoint(x: Double(a[2])!, y: Double(a[3])!), to = CGPoint(x: Double(a[4])!, y: Double(a[5])!)
     post(.mouseMoved, from); usleep(100_000)
@@ -28,5 +41,5 @@ case "drag":
     }
     usleep(300_000)
     post(.leftMouseUp, to)
-default: FileHandle.standardError.write(Data("usage: mouse click x y [cmd] | mouse drag x1 y1 x2 y2\n".utf8)); exit(2)
+default: FileHandle.standardError.write(Data("usage: mouse click x y [cmd] | mouse rclick x y | mouse move x y | mouse drag x1 y1 x2 y2\n".utf8)); exit(2)
 }

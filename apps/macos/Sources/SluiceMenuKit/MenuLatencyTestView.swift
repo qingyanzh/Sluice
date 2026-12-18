@@ -141,6 +141,12 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
         RunLoop.main.add(timer, forMode: .common)
         RunLoop.main.add(timer, forMode: .eventTracking)
     }
+    /// The menu opens again with this row (the app keeps a closed menu's rows between openings):
+    /// a test that ended during an earlier opening is not this opening's result.
+    public func resetForOpening() {
+        sawTesting = isTesting()
+        resultRefreshed = false
+    }
     @objc public func runTest() {
         guard !isTesting() else { return }
         resultRefreshed = false

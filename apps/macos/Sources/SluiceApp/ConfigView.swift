@@ -35,7 +35,9 @@ struct ConfigView: View {
                    selection: Binding(get: { textShown }, set: { showText = $0 }), expanded: true,
                    help: draft.text != draft.saved || draft.changedOnDisk ? "有未保存的修改时仅显示配置文本" : "配置的概况，或配置文本",
                    symbol: "doc.text", enabled: draft.text == draft.saved && !draft.changedOnDisk)
-        if narrow {
+        // The overview lists the other profiles itself; the text keeps the list beside it (or here,
+        // on a narrow window).
+        if narrow && textShown {
             PageItem("profile.list") {
                 Button { managingProfiles = true } label: { Label("全部配置", systemImage: "list.bullet") }
                     .actionHelp("全部配置", detail: "切换、编辑或删除配置")
@@ -104,7 +106,7 @@ struct ConfigView: View {
                     }.padding(.horizontal, DS.gutter).padding(.bottom, 12)
                 }
                 HStack(alignment: .top, spacing: 0) {
-                    if geometry.size.width >= 940 {
+                    if geometry.size.width >= 940 && textShown {
                         ResizablePane(key: "config.profiles", defaultWidth: 260, range: 220...400, edge: .trailing) {
                             ConfigPageProfileList(busy: draft.busy, unsaved: draft.hasChanges, switchProfile: requestSwitch,
                                               edit: { profileEdit = $0 }, delete: { pendingDelete = $0 }, detach: { pendingDetach = $0 })
@@ -119,9 +121,15 @@ struct ConfigView: View {
                         // pages (docs/design-system.md 3.2, 7.3): they are in the sidebar.
                         // One column across the page: the overview reads top to bottom (VM 12-12:
                         // its one group sat in the left column of two).
+                        // One column (user 12-17: “配置界面也是一坨”): the profile in use, then the
+                        // others to switch to. It was a pane of identical badges, each with its own
+                        // “…”, beside one small card in a field of grey.
                         WideForm {
                             ProfileOverviewCard(text: draft.saved, scope: { scoping = core.activeProfileName },
                                                 detach: { pendingDetach = core.activeProfileName })
+                            OtherProfilesSection(busy: draft.busy, switchProfile: requestSwitch,
+                                                 edit: { profileEdit = $0 }, delete: { pendingDelete = $0 },
+                                                 detach: { pendingDetach = $0 }, scope: { scoping = $0 })
                         }
                     }
                 }
@@ -565,5 +573,105 @@ private struct ConfigPageProfileList: View {
         // The reason in the title, as every disabled menu item says it (a menu shows no help).
         Button(active ? "删除（正在使用）" : "删除…", role: .destructive) { delete(name) }.disabled(active)
             .appHelp(active ? L("正在使用的配置不能删除") : "")
+    }
+}
+
+/// 配置 → 概况: the profiles not in use, to switch to. A quiet row each: the kind's symbol, the
+/// name and what kind it is; 切换 and the row's menu show under the pointer, the row's
+/// right-click has the same menu, and a double-click switches.
+private struct OtherProfilesSection: View {
+    @Environment(Core.self) var core
+    let busy: Bool
+    let switchProfile: (String) -> Void
+    let edit: (ProfileEdit) -> Void
+    let delete: (String) -> Void
+    let detach: (String) -> Void
+    let scope: (String) -> Void
+
+    var body: some View {
+        let others = core.profileNames.filter { $0 != core.activeProfileName }
+        Section {
+            if others.isEmpty {
+                Text("只有这一个配置。新建配置后，可在这里切换").font(DS.footnote).foregroundStyle(DS.ink2)
+            }
+            ForEach(others, id: \.self) { name in
+                OtherProfileRow(name: name, kind: core.profileKinds[name] ?? .custom, busy: busy || !core.canChangeProfile,
+                                switchProfile: { switchProfile(name) }) {
+                    ProfileCommands(name: name, active: false, edit: edit, delete: delete, detach: detach, scope: scope)
+                }
+            }
+        } header: {
+            Text(others.isEmpty ? L("其他配置") : String(format: L("其他配置 · %lld"), others.count))
+                .appHelp(L("文件夹中的 .conf 配置将自动加入列表。切换时恢复该配置的节点选择，监听地址或增强模式变化时将重启内核"))
+        }
+    }
+}
+
+private struct OtherProfileRow<Commands: View>: View {
+    let name: String
+    let kind: ProfileKind
+    let busy: Bool
+    let switchProfile: () -> Void
+    @ViewBuilder let commands: () -> Commands
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: DS.inline) {
+            Image(systemName: kind.symbol).font(DS.body).foregroundStyle(DS.ink2).frame(width: 22)
+            // One line: the kind said where it differs (a smart profile updates itself); “自定义配置”
+            // under every name said the same thing twenty times.
+            Text(name).font(DS.body).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: DS.inline)
+            if case .smart = kind {
+                Text(kind.caption).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                    .opacity(hovered ? 0 : 1)
+            }
+        }
+        // Under the pointer only, over the row's end: a 切换 and a “…” on every row made a column
+        // of controls, and hidden they still held the caption away from the edge.
+        .overlay(alignment: .trailing) {
+            if hovered {
+                HStack(spacing: DS.inline) {
+                    Button("切换", action: switchProfile).disabled(busy)
+                    Menu { commands() } label: { Label(L("配置操作"), systemImage: "ellipsis") }
+                        .roundMenu().disabled(busy)
+                        .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
+                }
+            }
+        }
+        .frame(minHeight: 26)
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .onTapGesture(count: 2) { if !busy { switchProfile() } }
+        .contextMenu { commands() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: Text(L("切换"))) { if !busy { switchProfile() } }
+    }
+}
+
+/// A profile's commands, for its row's “…” menu and its right-click alike (3.4).
+private struct ProfileCommands: View {
+    @Environment(Core.self) var core
+    let name: String
+    let active: Bool
+    let edit: (ProfileEdit) -> Void
+    let delete: (String) -> Void
+    let detach: (String) -> Void
+    let scope: (String) -> Void
+    var body: some View {
+        Button("复制…") { edit(.duplicate(name)) }
+        Button("重命名…") { edit(.rename(name)) }
+            .disabled(active && !core.canChangeProfile)
+        Button("使用的节点…") { scope(name) }.disabled(active && !core.canChangeProfile)
+        if case .smart = core.profileKinds[name] ?? .custom {
+            Button("取消托管…") { detach(name) }.disabled(active && !core.canChangeProfile)
+        }
+        Divider()
+        Button("在访达中显示") {
+            if let url = core.profileStore?.url(for: name) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+        Divider()
+        // The reason in the title, as every disabled menu item says it (a menu shows no help).
+        Button(active ? "删除（正在使用）" : "删除…", role: .destructive) { delete(name) }.disabled(active)
     }
 }

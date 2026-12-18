@@ -22,7 +22,7 @@ struct UpdateSettingsCard: View {
             if updater.lastCheck != nil || updater.sessionInProgress { lastCheck }
             SettingsRow(title: "自动更新",
                         detail: updater.automaticUpdates ? "在后台下载新版本，下次退出 Sluice 时自动安装" : "发现新版本时在应用内提示，手动选择安装时机") {
-                Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().toggleStyle(.switch).tint(DS.accent)
+                Toggle("自动更新", isOn: $updater.automaticUpdates).labelsHidden().sluiceSwitch().tint(DS.accent)
                     .disabled(!updater.isAvailable)
             }
         }
@@ -30,7 +30,8 @@ struct UpdateSettingsCard: View {
     }
 
     private var checkButton: some View {
-        Button(updater.availableVersion == nil ? "检查更新…" : "查看更新…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
+        // Words only, as every content button (the main window's have no icons; user 12-17).
+        Button(updater.availableVersion == nil ? "检查更新…" : "查看更新…") { updater.checkForUpdates() }
             .glassButton(prominent: true)
             .disabled(!updater.canCheck)
             .appHelp(updater.isAvailable ? "打开软件更新窗口" : "此构建未配置软件更新")
@@ -203,15 +204,22 @@ struct CoreCapabilitiesCard: View {
             // A grid: the states line up in one column whatever the titles' lengths (fixed 96 pt
             // wrapped “Enhanced / Mode”; titles at their own width broke the column, VM 12-15).
             if !capabilities.isEmpty {
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 8) {
+                // Name on the left, state on the right, as every other settings row reads; the
+                // detail, when there is one, under the name (a grid of three left-aligned columns
+                // sat apart from the rows around it, user 12-17).
+                VStack(spacing: 8) {
                     ForEach(capabilities.keys.sorted(), id: \.self) { name in
                         let item = capabilities[name]!
-                        GridRow {
-                            Text(L(CoreCapability.title(name))).font(DS.body).lineLimit(1).fixedSize()
-                            StatusBadge(text: L(item.stateText), tone: item.needsAttention ? Verdict.attention.color : DS.ink2)
-                            Text(item.readableDetail ?? "").font(DS.body).foregroundStyle(DS.ink2).lineLimit(2)
-                                .textSelection(.enabled).gridColumnAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L(CoreCapability.title(name))).font(DS.body).lineLimit(1)
+                                if let detail = item.readableDetail, !detail.isEmpty {
+                                    Text(detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
+                                }
+                            }
+                            Spacer(minLength: 12)
+                            Text(L(item.stateText)).font(DS.body)
+                                .foregroundStyle(item.needsAttention ? Verdict.attention.color : DS.ink2)
                         }
                         .appHelp(item.detail ?? "")
                     }

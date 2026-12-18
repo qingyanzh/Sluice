@@ -204,6 +204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let preferences = core?.preferences ?? E2ELaunch.current.flatMap { UserDefaults(suiteName: $0.preferenceDomain) } ?? .standard
         MainActor.assumeIsolated { applyVisibility(preferences: preferences) }
+        MainActor.assumeIsolated { PerformanceProbe.startStallWatch() }
+        MainActor.assumeIsolated { SplitColumnsKeepWindow.forgetSavedSidebar() }
         // SwiftUI tables select the clicked row inside a multi-selection, as AppKit's do.
         MainActor.assumeIsolated { TableClickSelection.install() }
         if let iconURL = Bundle.main.url(forResource: "Sluice", withExtension: "icns"),
@@ -330,7 +332,8 @@ struct SluiceApp: App {
                 .task { if let launch = E2ELaunch.current { await launch.prepareWindow(core: core) } }
         }
         .defaultSize(width: 1120, height: 860)
-        .windowResizability(.contentMinSize)
+        // The window keeps the content's minimum and maximum width itself (`MainView`).
+        .windowResizability(.contentSize)
         // Finder's toolbar: icon items the system draws, their names under them when the
         // toolbar shows text (right-click the toolbar to choose) (docs/design-system.md 6.1).
         .windowToolbarStyle(.unified)

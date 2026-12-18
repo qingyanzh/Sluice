@@ -260,7 +260,7 @@ struct MitmPopover: View {
                 }
                 Spacer()
                 Toggle("", isOn: Binding(get: { settings.enabled }, set: { on in apply { $0.enabled = on } }))
-                    .toggleStyle(.switch).labelsHidden().disabled(busy)
+                    .sluiceSwitch().labelsHidden().disabled(busy)
             }
             certificateRow
             VStack(alignment: .leading, spacing: 8) {
@@ -296,7 +296,7 @@ struct MitmPopover: View {
                 }
                 Spacer()
                 Toggle("", isOn: Binding(get: { settings.httpCapture }, set: { on in apply { $0.httpCapture = on } }))
-                    .toggleStyle(.switch).labelsHidden().disabled(busy)
+                    .sluiceSwitch().labelsHidden().disabled(busy)
             }
             if let error { Text(error).font(DS.footnote).foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true) }
             if busy { ProgressView().controlSize(.small) }

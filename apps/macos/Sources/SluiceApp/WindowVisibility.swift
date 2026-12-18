@@ -57,3 +57,77 @@ struct WindowVisibilityObserver: NSViewRepresentable {
         deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }
+
+/// Keeps the window's frame when one of its split view's columns opens or closes: the sidebar
+/// and the inspector take their width from the page beside them. AppKit's default grows the
+/// window for an inspector that opens (the test VM's window went from 1180 to 1280 pt on the
+/// first page with an inspector), and the sidebar and page moved with it (user 12-17: “侧边栏
+/// 还会自己动”). The split view items are SwiftUI's, made as columns first appear, so they are
+/// set again on each `generation` (a page change).
+struct SplitColumnsKeepWindow: NSViewRepresentable {
+    let generation: AnyHashable
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { [weak view] in
+            guard let window = view?.window else { return }
+            Self.apply(window)
+            if PerformanceProbe.enabled { Self.dump(window) }
+        }
+    }
+
+    /// The split view controllers under the window's content view (SwiftUI's are not in the
+    /// window's view controller tree; each is its split view's delegate).
+    static func controllers(in window: NSWindow) -> [NSSplitViewController] {
+        var found: [NSSplitViewController] = []
+        // The window's split views sit near the top of its tree: no deeper than this, and never
+        // inside a page's scroll views (tables with thousands of rows).
+        func walk(_ view: NSView, _ depth: Int) {
+            if let split = view as? NSSplitView, let controller = split.delegate as? NSSplitViewController,
+               !found.contains(where: { $0 === controller }) { found.append(controller) }
+            guard depth < 12, !(view is NSScrollView) else { return }
+            for child in view.subviews { walk(child, depth + 1) }
+        }
+        if let content = window.contentView { walk(content.superview ?? content, 0) }
+        return found
+    }
+
+    static func dump(_ window: NSWindow) {
+        for split in controllers(in: window) {
+            let items = split.splitViewItems.map { "\($0.behavior.rawValue)/\($0.collapseBehavior.rawValue)/\($0.isCollapsed)/\(Int($0.minimumThickness))-\(Int($0.maximumThickness))/\(Int($0.viewController.view.frame.width))" }
+            FileHandle.standardError.write(Data("perf split \(items.joined(separator: ","))\n".utf8))
+        }
+    }
+
+    static func apply(_ window: NSWindow) {
+        for split in controllers(in: window) {
+            for item in split.splitViewItems where item.behavior != .default
+                && item.collapseBehavior != .preferResizingSiblingsWithFixedSplitView {
+                item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+            }
+            keepSidebarWidth(split)
+        }
+    }
+
+    /// The main window's sidebar has one width (`DS.sidebarWidth`); this helper is the main window's only. AppKit saves the divider under
+    /// the split view's autosave name and restores it past the column's limits: a sidebar once
+    /// squeezed to 140 pt by a narrow window came back at 140 on every launch, its rows cut to
+    /// "Egress Gu…" (VM 12-18). Not saving it, and setting the divider back where it moved.
+    static func keepSidebarWidth(_ split: NSSplitViewController) {
+        guard let index = split.splitViewItems.firstIndex(where: { $0.behavior == .sidebar }) else { return }
+        let item = split.splitViewItems[index]
+        guard !item.isCollapsed else { return }
+        // SwiftUI leaves the item at AppKit's defaults (140 pt minimum, no maximum) whatever the
+        // column's width says (VM 12-18), so the limits are set here.
+        if item.minimumThickness != DS.sidebarWidth { item.minimumThickness = DS.sidebarWidth }
+        if item.maximumThickness != DS.sidebarWidth { item.maximumThickness = DS.sidebarWidth }
+        split.splitView.autosaveName = nil
+        if abs(item.viewController.view.frame.width - DS.sidebarWidth) > 0.5 {
+            split.splitView.setPosition(DS.sidebarWidth, ofDividerAt: index)
+        }
+    }
+
+    /// Forgets the main window's saved divider (see `keepSidebarWidth`), before the window is made.
+    static func forgetSavedSidebar(_ defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: "NSSplitView Subview Frames main, SidebarNavigationSplitView")
+    }
+}

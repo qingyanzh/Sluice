@@ -5,7 +5,9 @@ import SwiftUI
     struct Overall: Equatable {
         let title: String
         let verdict: Verdict
-        var tone: Color { verdict.color }
+        /// Colour only when something is wrong: protecting is the quiet state, in ink (a green
+        /// shield was the loudest thing on the page while nothing needed attention, user 12-18).
+        var tone: Color { verdict == .ok ? DS.ink2 : verdict.color }
         let icon: String
         let subline: String
         /// The same line without the refusal count, for a place that shows the count as its

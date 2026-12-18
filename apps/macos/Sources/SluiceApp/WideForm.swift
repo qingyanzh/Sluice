@@ -57,9 +57,12 @@ extension DS {
 /// One group: its header, its rows in one white card with separators between them, its footer.
 private struct WideSectionCard: View {
     let section: SectionConfiguration
+    /// The inspector's and sheets' narrower cards (`CardFormStyle`).
+    var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let inset: CGFloat = compact ? 12 : 16
+        VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             if !section.header.isEmpty {
                 section.header
                     .font(DS.bodyStrong).foregroundStyle(DS.ink)
@@ -69,11 +72,13 @@ private struct WideSectionCard: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(subviews: section.content) { row in
                         if row.id != section.content.first?.id {
-                            Divider().padding(.horizontal, 16)
+                            // The rows' rule as faint as the card's edge (the system divider was
+                            // darker than both, user 12-17).
+                            Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, inset)
                         }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .padding(.horizontal, inset).padding(.vertical, compact ? 10 : 12)
                     }
                 }
                 .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
@@ -88,6 +93,33 @@ private struct WideSectionCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// `Form { … }.formStyle(.cards)`: the grouped form drawn as the settings pages are, white cards on
+/// the light grey (`WideSectionCard`), for the inspector column and sheets. The system's grouped
+/// form drew grey groups on white, the reverse of the pages beside it, so the window had both
+/// (user 12-17: “有的地方是白卡灰背景，有的是灰色白色背景，乱糟糟的”).
+struct CardFormStyle: FormStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(sections: configuration.content) { section in
+                    WideSectionCard(section: section, compact: true)
+                }
+            }
+            .padding(12)
+        }
+        .scrollEdgeEffectStyle(.hard, for: .top)
+        .background(DS.formPage)
+        .environment(\.onFormCard, true)
+        .textFieldStyle(FormCardFieldStyle())
+        .toggleStyle(WideRowToggle())
+    }
+}
+
+extension FormStyle where Self == CardFormStyle {
+    /// White cards on the light grey, as `WideForm` (`CardFormStyle`).
+    static var cards: CardFormStyle { CardFormStyle() }
 }
 
 /// A row as a grouped form lays it out: the title (and a description under it, the system's
@@ -123,7 +155,7 @@ struct WideRowToggle: ToggleStyle {
                 configuration.label.wideRowDescriptions(enabled: enabled)
             }
             Spacer(minLength: 8)
-            Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
+            Toggle("", isOn: configuration.$isOn).labelsHidden().sluiceSwitch()
         }
         }
     }

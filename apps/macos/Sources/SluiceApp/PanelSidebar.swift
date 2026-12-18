@@ -142,6 +142,9 @@ struct RequestSourcesList: View {
                            selection: Binding(get: { state.kind }, set: { model.change(.kind($0)) }))
                 .controlSize(.small).fixedSize()
                 .frame(maxWidth: .infinity).frame(height: DashboardRequestsView.edgeHeight)
+                // Clear of the sidebar's rounded foot: level with the table's status line it sat in
+                // the corner, cramped against the window's edge (user 12-17).
+                .padding(.bottom, 8)
                 .actionHelp("按处理结果筛选", detail: "全部、经代理、直连或被拒绝的请求")
         }
     }

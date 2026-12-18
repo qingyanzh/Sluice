@@ -575,6 +575,20 @@ extension Core {
         } catch { return error.localizedDescription }
     }
 
+    /// A deleted subscription leaves the pages, the menu and the notices at once: its status
+    /// came from the core and stayed until the core had reloaded and was asked again, so the
+    /// nodes page kept an empty 机场 Alpha row for up to half a minute (user 12-17: “删除不彻底”).
+    func forgetSubscription(_ name: String) {
+        removedSubscriptions.insert(name)
+        subscriptions.removeAll { $0.group == name }
+        subscriptionNotices.removeAll { $0.source == name }
+        subscriptionTraffic.remove(name)
+        saveSubscriptionTraffic()
+    }
+
+    /// An undone deletion: the core's reports of it count again.
+    func rememberSubscription(_ name: String) { removedSubscriptions.remove(name) }
+
     func saveSubscriptionTraffic() {
         if let data = try? JSONEncoder().encode(subscriptionTraffic) { preferences.set(data, forKey: "subscriptionTraffic.v1") }
     }
@@ -899,7 +913,17 @@ extension Core {
         guard updated != text else { return "配置中找不到「\(name)」" }
         let error = Core.explain(await saveConfig(updated, expected: text),
                                  as: "「\(name)」未删除，仍有规则直接引用它，需先在配置中修改这些规则")
-        if error == nil { offerUndo("已删除「\(name)」", before: text, after: updated) }
+        if error == nil {
+            if isSubscription { forgetSubscription(name) }
+            let path = configPath
+            offerUndo("已删除「\(name)」") { [weak self] in
+                guard let self else { return nil }
+                guard self.configPath == path else { return L("已切换到其他配置，无法撤销") }
+                guard self.readConfig() == updated else { return L("配置在删除后又被修改，无法撤销") }
+                if isSubscription { self.rememberSubscription(name) }
+                return await self.saveConfig(text, expected: updated)
+            }
+        }
         return error
     }
 
@@ -1066,9 +1090,12 @@ extension Core {
     /// The first sighting of a source only records its last change, so launching
     /// the app does not replay old notices.
     func receiveSubscriptions(_ fresh: [SubscriptionStatus]) {
+        // A subscription deleted here stays gone while the core, still reloading, reports it.
+        removedSubscriptions.formIntersection(fresh.map(\.group))
         // Which sources filter their nodes, from their lines (`SubscriptionStatus.filtered`).
         let filtered = SubscriptionSource.filtered(library: nodeLibrary.read(), profile: readConfig())
-        let fresh = fresh.map { status in var status = status; status.filtered = filtered.contains(status.group); return status }
+        let fresh = fresh.filter { !removedSubscriptions.contains($0.group) }
+            .map { status in var status = status; status.filtered = filtered.contains(status.group); return status }
         // The running core fetched a subscription itself (its own schedule, the control API): the
         // catalog the pages list and word failures from is read again, as after an update asked
         // here. Without it the nodes page kept the first failure's words and the old nodes after

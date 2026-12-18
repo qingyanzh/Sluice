@@ -285,6 +285,10 @@ struct ThemeButtonStyle: ButtonStyle {
         let small = controlSize == .small || controlSize == .mini
         let height: CGFloat = size == .large ? 28 : small ? 20 : 24
         configuration.label
+            // Words only in content: “导出诊断信息…” and “描述问题并发送…” carried symbols while every
+            // other content button did not (user 12-17). A label that chose its own style (an
+            // icon-only button) keeps it; menus are not drawn by this style.
+            .labelStyle(.titleOnly)
             .font(small ? DS.footnote : DS.body)
             .lineLimit(1)
             .foregroundStyle(!enabled ? DS.ink2 : prominent ? Color.white : hue)
@@ -296,6 +300,11 @@ struct ThemeButtonStyle: ButtonStyle {
 }
 
 extension View {
+    /// Every switch in the app: the system's, at its mini size, in the theme blue. Rows mixed the
+    /// regular, small and mini sizes, and a regular switch beside 13 pt text and a 14 pt symbol read
+    /// as oversized (user 12-17: “上面图标这么小 下面的开关这么大”). One size, as System Settings.
+    func sluiceSwitch() -> some View { toggleStyle(.switch).controlSize(.mini).tint(DS.accent) }
+
     /// Content buttons drawn by the theme (`ThemeButtonStyle`): for a page's form, an inspector,
     /// a sheet. Not for the window toolbar, which keeps the system's glass items.
     func themeButtons() -> some View { buttonStyle(ThemeButtonStyle()) }
