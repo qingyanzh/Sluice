@@ -3306,7 +3306,7 @@
 "未开启增强模式：不读取系统代理的程序将绕过守护，仅能事后检测" = "Enhanced mode is off: programs that ignore the system proxy go around the guard and are only caught afterwards";
 "出口守护部分生效" = "Egress guard partly in effect";
 "仅经系统代理" = "System proxy only";
-"开启侧栏或工具栏中的“系统代理”，使浏览器和大多数应用经过 Sluice；首次需批准辅助程序" = "Turn on System Proxy in the sidebar or toolbar to send browsers and most apps through Sluice; the first time, approve the helper";
+"开启侧栏中的“系统代理”，使浏览器和大多数应用经过 Sluice；首次需批准辅助程序" = "Turn on System Proxy in the sidebar to send browsers and most apps through Sluice; the first time, approve the helper";
 "%@已用完" = "%@ used up";
 "%@即将用完" = "%@ almost used up";
 "%@ 剩余 %lld%%，可切换使用" = "%@ has %lld%% left and can take over";
@@ -3524,7 +3524,7 @@
 "其余 %d 个见通知列表" = "%d more in the notifications";
 "所有流量直连" = "All traffic goes direct";
 "订阅可批量导入节点" = "A subscription imports many nodes at once";
-"开启侧栏或工具栏的“系统代理”后，流量经 Sluice 分流" = "Turn on System Proxy in the sidebar or toolbar to route traffic through Sluice";
+"开启侧栏的“系统代理”后，流量经 Sluice 分流" = "Turn on System Proxy in the sidebar to route traffic through Sluice";
 "已联网，无待处理的问题" = "Online, nothing to fix";
 "运行正常，1 项需要注意" = "Running normally, 1 item needs attention";
 "运行正常，%d 项需要注意" = "Running normally, %d items need attention";
@@ -4514,3 +4514,16 @@
 "搜索页面与操作  ⌘K" = "Search pages and actions  ⌘K";
 "读取内核报告的实际状态" = "Read the state the core reports";
 "通用、网络接管、外观、菜单栏与桌面、扩展、隐私、账户与诊断  ⌘," = "General, network takeover, appearance, menu bar and desktop, extensions, privacy, account and diagnostics  ⌘,";
+"另 %lld 个" = "%lld more";
+"各出口的当前速率、例外与使用它的应用" = "Each exit's current rate, exceptions and the apps using it";
+"各订阅的流量余量与到期" = "Data left and expiry of each subscription";
+"在检查器中查看此应用" = "Show This App in the Inspector";
+"在面板中查看全部活动连接" = "Show All Active Connections in the Panel";
+"已联网" = "Online";
+"已被出口守护拦截" = "Blocked by Exit Guard";
+"开启系统代理后，流量经 Sluice 分流" = "Turn on the system proxy to route traffic through Sluice";
+"当前下载 %@。" = "Downloading %@.";
+"当前下载 %@，经%@。" = "Downloading %@ through %@.";
+"%@。" = "%@.";
+"%@，%@。" = "%@, %@.";
+"本次运行经各来源的流量" = "Traffic through each source in this session";

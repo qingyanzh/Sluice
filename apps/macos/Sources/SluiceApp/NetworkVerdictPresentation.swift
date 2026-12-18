@@ -206,6 +206,12 @@ struct NetworkVerdictPresentation: Equatable {
 
     /// The hover text and VoiceOver detail of the basis: which layer decided and which check saw
     /// it (“链路层 · 系统网络服务与路由器”); nil when every layer is fine.
+    /// The basis without “no tasks”: on the activity page a line under it names one (a subscription ending).
+    var basisBesideATask: String {
+        if case .normal = conclusion { return L("已联网") }
+        return basis
+    }
+
     var basisHelp: String? {
         switch conclusion {
         case .normal: return nil

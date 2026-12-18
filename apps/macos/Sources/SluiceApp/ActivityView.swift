@@ -101,10 +101,13 @@ struct ActivityColumns: View {
             VStack(alignment: .leading, spacing: 16) {
                 ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: inspection.failing, part: .card,
                                    readings: readings)
-                ActivityExitFlowSection(selection: $selection, inspection: inspection, live: live)
+                    .modifier(UsageCard())
+                UsageSection(title: L("出口"), detail: L("各出口的当前速率、例外与使用它的应用")) {
+                    ActivityExitFlowSection(selection: $selection, inspection: inspection, live: live)
+                }
                 ActivityGlanceRow(stats: stats)
             }
-            .padding(20)
+            .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 32)
             .frame(maxWidth: 1320)
             .frame(maxWidth: .infinity)
         }
@@ -112,7 +115,8 @@ struct ActivityColumns: View {
         // own (a bare ScrollView here got none: cards and the title overlapped, 12-10 in the VM).
         .scrollEdgeEffectStyle(.hard, for: .top)
         .pageScroll()
-        .background(Self.pageBackground)
+        // The settings pages' grey under white cards (12-18).
+        .background(DS.formPage)
     }
 
     /// The same surfaces as every settings page (visual direction 2, 12-17): white cards on the
@@ -137,7 +141,8 @@ struct ActivityColumns: View {
                                 up: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateUp }),
                                 // Moving real traffic (as a row needs, 1 KB/s): a reconnect's few bytes are not activity.
                                 apps: rates.filter { Double($0.rate) >= ExitFlowTracker.runBytes }.count, connections: leaving.count,
-                                takeover: shown ? takeover.title : nil, coverage: coverage)
+                                takeover: shown ? takeover.title : nil, coverage: coverage,
+                                history: core.rateHistory.map { $0.down + $0.up })
     }
 }
 

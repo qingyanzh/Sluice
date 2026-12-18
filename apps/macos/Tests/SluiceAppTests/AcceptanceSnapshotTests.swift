@@ -50,9 +50,9 @@ final class AcceptanceSnapshotTests: XCTestCase {
                         let host = NSHostingView(rootView: view.environment(\.windowToolbarID, "acceptance.\(UUID().uuidString)").environment(core).defaultAppStorage(defaults)
                             .environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light)
                             .tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
-                        // The panel is never narrower than 860 pt (its sidebar is always there, 12-18).
+                        // The panel is never narrower than 880 pt (its sidebar and the system inspector, 12-18).
                         let panel = ["requests", "logs", "dns-cache"].contains(name)
-                        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: panel ? max(860, width) : width, height: 640),
+                        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: panel ? max(880, width) : width, height: 640),
                                               styleMask: [.titled], backing: .buffered, defer: false)
                         window.appearance = NSApplication.shared.appearance
                         window.contentView = host

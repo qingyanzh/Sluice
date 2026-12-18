@@ -21,68 +21,24 @@ struct ActivityExitFlowSection: View {
 
     var body: some View {
         let model = inspection.model
-        let pinned = Self.set(pinnedRaw)
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("本机出口").font(DS.heading)
-                if !model.exits.isEmpty {
-                    Text(verbatim: summary(model)).font(DS.footnote).foregroundStyle(DS.ink2)
-                }
-                Spacer()
-                let modes = [(ExitFlowModel.Mode.automatic.rawValue, L("自动")), (ExitFlowModel.Mode.guardedOnly.rawValue, L("仅显示守护")),
-                             (ExitFlowModel.Mode.all.rawValue, L("全部应用"))]
-                ThemePicker(title: L("显示"), selection: $modeRaw, choices: modes.map { ThemeChoice(value: $0.0, title: $0.1) }, placeholder: L("自动"))
-                .help(L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
-                PrivacyEyeButton(kind: .exitIP)
-                if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
-                    Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }.controlSize(.small)
-                        .help(L("清除“始终显示”和“不再显示”设置"))
-                }
-            }
             Group {
                 if model.apps.isEmpty && model.exits.isEmpty {
                     // Nothing to draw yet: one line, not an empty diagram.
                     Text(emptyText)
                         .font(DS.body).foregroundStyle(DS.ink2)
                         .frame(maxWidth: .infinity, minHeight: 64)
-                } else if compact {
+                } else {
                     VStack(alignment: .leading, spacing: 12) {
                         if model.apps.isEmpty { Text(emptyText).font(DS.body).foregroundStyle(DS.ink2) }
-                        ExitFlowList(model: model, selection: $selection, showConnections: { core.showPanel(.active) })
-                    }
-                } else {
-                    ExitFlowDiagram(model: model, selection: $selection, active: pageActive && live,
-                                    pin: { Self.toggle($0, in: &pinnedRaw) }, hide: { Self.toggle($0, in: &hiddenRaw) },
-                                    isPinned: { pinned.contains($0) })
-                    // Exits but no app yet (the default route before traffic): say why the left is empty.
-                    .overlay(alignment: .leading) {
-                        if model.apps.isEmpty {
-                            Text(emptyText)
-                                .font(DS.body).foregroundStyle(DS.ink2)
-                                .frame(width: ExitFlowDiagram.minAppColumn + 90, alignment: .leading)
-                        }
+                        ExitUsageRows(model: model, selection: $selection)
                     }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            // Lines need room; with hysteresis, so a scroller appearing near the edge does not flip it back and forth.
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width in
-                if width > 0, width < ExitFlowDiagram.minWidth, !compact { compact = true } else if width > ExitFlowDiagram.minWidth + 40, compact { compact = false }
-            }
-            // Without a guard, say what one is for: a setting, shown with or without traffic. Read
-            // with the flow (the same second's guards), so the two never disagree; not before the
-            // first read, so it never flashes on a page that has a guard.
-            if inspection.guarded == false {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield").foregroundStyle(DS.ink2).accessibilityHidden(true)
-                    Text(L("设置出口守护，固定 AI 等服务的出口")).font(DS.footnote).foregroundStyle(DS.ink2)
-                    Spacer()
-                    Button(L("添加守护…")) { core.requestedPane = .egressGuard }.controlSize(.small)
-                }
-            }
         }
-        .padding(20)
-        .activityCard()
+        // On the page itself, no card (the usage page's rows sit on its white surface).
+        .modifier(PageToolbar(items: barItems))
         // Esc clears the selection (7.4) and the inspector goes back to this Mac, by the one rule
         // the table pages use (`escapeClearsSelection`: wherever the focus is in the window; not
         // while text is edited, a sheet or the command palette is up, or the page is hidden).
@@ -102,6 +58,27 @@ struct ActivityExitFlowSection: View {
             inspection.display = (ExitFlowModel.Mode(rawValue: modeRaw) ?? .automatic, Self.set(pinnedRaw), Self.set(hiddenRaw))
             if live { refresh() }
         }
+    }
+
+    /// What the list shows and the exit addresses' eye, in the page's bar.
+    @ViewBuilder private var barItems: some View {
+        Menu {
+            Picker(L("显示"), selection: $modeRaw) {
+                Text(L("自动")).tag(ExitFlowModel.Mode.automatic.rawValue)
+                Text(L("仅显示守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
+                Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
+            }
+            .pickerStyle(.inline).labelsHidden()
+            if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
+                Divider()
+                Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }
+            }
+        } label: {
+            Label(L("显示"), systemImage: "line.3.horizontal.decrease")
+        }
+        .toolbarMenu(indicator: false)
+        .actionHelp("显示", detail: L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
+        PrivacyEyeButton(kind: .exitIP)
     }
 
     /// Reads only references (core, the guard's state, the inspection, the selection's binding):
@@ -267,7 +244,7 @@ struct ExitFlowDiagram: View {
     private func exitCard(_ exit: ExitFlowModel.Exit) -> some View {
         let selected = selection == .exit(exit.id)
         return Button { select(.exit(exit.id)) } label: {
-            ExitFlowCard(exit: exit, selected: selected, activeWindow: appearsActive)
+            ExitFlowCard(exit: exit, selected: selected, activeWindow: appearsActive, first: exit.id == model.exits.first?.id)
         }
         .buttonStyle(.plain)
         .contentShape(.focusEffect, RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -643,7 +620,9 @@ struct ExitFlowAppRow: View {
 /// One way to write a rate on this page: the larger direction with its arrow ("↓ 1.3 MB/s",
 /// "↑ 384 KB/s" for an app that only uploads), "无流量" when there is none either way.
 func flowReading(_ down: UInt64, _ up: UInt64) -> String {
-    if down == 0 && up == 0 { return L("无流量") }
+    // No reading is “—” (6.7): “无流量” on every quiet row said the same words seven times on one
+    // page (review 12-18).
+    if down == 0 && up == 0 { return DisplayFormat.none }
     return unbroken(down >= up ? "↓ " + DisplayFormat.rate(Double(down)) : "↑ " + DisplayFormat.rate(Double(up)))
 }
 
@@ -670,6 +649,8 @@ struct ExitFlowCard: View {
     let exit: ExitFlowModel.Exit
     var selected = false
     var activeWindow = true
+    /// The list's first exit draws no line above it.
+    var first = true
     @PrivacySetting private var privacy
 
     private var titleText: some View { Text(verbatim: Self.title(exit)).font(DS.bodyStrong).foregroundStyle(DS.ink) }
@@ -756,13 +737,16 @@ struct ExitFlowCard: View {
         case .guarded: exit.isDefault
         case .policy, .folded: false
         }
-        let words = [isDefault ? L("默认") : nil, guarded ? L("守护") : nil].compactMap { $0 }
+        // An exit already named 默认 does not say 默认 again (“默认 （默认）”, review 12-18).
+        // A display decision on purpose: the same word is not shown twice in one line.
+        let defaultWord = L("默认")
+        let words = [isDefault && title(exit) != defaultWord ? defaultWord : nil, guarded ? L("守护") : nil].compactMap { $0 }
         return words.isEmpty ? nil : words.joined(separator: " · ")
     }
+    /// The role in the name's line as plain words: an outlined capsule was a third kind of tag on
+    /// the page (review 12-18).
     private func roleTag(_ role: String) -> some View {
-        Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .overlay(Capsule().strokeBorder(DS.ink2, lineWidth: 1))
+        Text(verbatim: "· " + role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
     }
 
     /// Line 2: “策略组 › 节点 · 出口 IP” as one line, cut in the middle when it does not fit; the
@@ -850,8 +834,11 @@ struct ExitFlowCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // A tile inside the card, the system's fill (no second card of the same colour, no edge).
-        .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+        // Rows of the card, not tiles inside it (review 12-18: a grey box in a white card): the
+        // exits are a list, a hairline between them.
+        .overlay(alignment: .top) {
+            if !first { Rectangle().fill(DS.hairline).frame(height: 1).padding(.horizontal, 12).offset(y: -4) }
+        }
         .overlay {
             if selected { ExitFlowSelection(activeWindow: activeWindow) }
             else if exit.problem != nil {

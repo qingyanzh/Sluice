@@ -198,13 +198,40 @@ struct ThisMacInspector: View {
             Task { await core.refreshIPInfo(force: true) }
         }
         .task { await core.refreshIPInfo() }
+        localNetworkSection
         takeoverSection
         DNSPrivacySection(fakeIPRange: core.summary.fakeIPRange)
         ServicesSection()
-        // One fact once (7.4): the session's totals are the 本次流量 card's, the proxy ports the
-        // 本机网络 card's; the profile is its own group here.
-        Section(L("配置")) {
-            LabeledContent(L("当前配置"), value: core.activeProfileName ?? DisplayFormat.none)
+        // No 配置 group: the profile is the sidebar's 配置 row and its page (one fact once, 12-18).
+    }
+
+    /// This Mac's own network, here with the rest of “这台 Mac” (12-18: a card of its own on the
+    /// page said the same kind of facts as this inspector, in two places). Addresses in the body
+    /// face with even digits, not the code face (visual direction 6).
+    @State private var local: [LocalIPAddress]?
+    @ViewBuilder private var localNetworkSection: some View {
+        let local = local ?? []
+        let v4 = local.first { $0.family == .ipv4 }
+        let v6 = local.first { $0.family == .ipv6 }
+        Section(L("本机网络")) {
+            LabeledContent(L("网络")) {
+                Text(verbatim: core.networkVerdict.title).foregroundStyle(ActivityGlanceRow.tone(core.networkVerdict.severity))
+            }
+            LabeledContent(L("接口"), value: v4?.displayName ?? DisplayFormat.none)
+            LabeledContent(L("本机 IPv4")) { Text(verbatim: v4?.address ?? DisplayFormat.none).monospacedDigit().textSelection(.enabled) }
+            LabeledContent(L("本机 IPv6")) {
+                Text(verbatim: v6?.address ?? L("无")).monospacedDigit().lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            }
+            if let ports = ActivityGlanceRow.ports(core.summary) {
+                LabeledContent(L("代理端口")) { Text(verbatim: ports).monospacedDigit() }
+            }
+        }
+        // Addresses change only with the network: read on showing and every half minute.
+        .task {
+            while !Task.isCancelled {
+                self.local = core.localAddresses()
+                try? await Task.sleep(for: .seconds(30))
+            }
         }
     }
 
@@ -242,10 +269,8 @@ struct ThisMacInspector: View {
     @ViewBuilder private var takeoverSection: some View {
         let takeover = core.takeoverDescription
         Section(L("接管")) {
-            LabeledContent(L("方式"), value: takeover.title)
-            if takeover.on {
-                LabeledContent(L("覆盖"), value: core.displayedEnhancedModeOn ? L("全部流量") : L("读取系统代理的应用"))
-            }
+            // No method or coverage: the page's lead says both, on or off (one fact once, 12-18).
+            let _ = takeover
             // A state, not the button "关闭" (Close): 开启 / 未开启 read On / Off.
             LabeledContent(L("断网保护"), value: guardState.killSwitchOn ? L("开启") : L("未开启"))
             // The running core's version and how long it has run (`GET /v1/status`; 7.4, the inspector of 无 selection).
@@ -339,7 +364,7 @@ struct PublicExitSection: View {
             if let ip {
                 HStack(spacing: 4) {
                     // Masked while 出口 IP is hidden; the copy then is off and says so (`PrivacyDisplay`).
-                    Text(verbatim: privacy.exitIP(ip)).font(DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    Text(verbatim: privacy.exitIP(ip)).monospacedDigit().lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     PrivacyCopyControl(kind: .exitIP, value: ip) { Image(systemName: "doc.on.doc").font(DS.footnote) }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2)
                         .actionHelp("拷贝", detail: privacy.exitIP(ip))

@@ -89,6 +89,8 @@ struct ScriptsView: View {
         .paneHeader {
             PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "scripts", prompt: "搜索脚本", text: $filter))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { guard !core.reloading else { return }; await refresh() }
         .onPageVisibility { active in if active { Task { await refresh() } } }
@@ -215,8 +217,6 @@ struct ScriptsView: View {
                 .actionHelp("刷新", detail: "重新读取当前配置的脚本状态与执行结果")
                 .disabled(busy)
         }
-        PageSearch(id: "scripts", prompt: "搜索脚本", text: $filter,
-                   full: ToolbarFit(iconsOnly: 760, withText: 860).fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     /// A script's menu, in groups (3.4).

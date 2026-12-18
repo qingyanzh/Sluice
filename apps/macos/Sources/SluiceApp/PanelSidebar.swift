@@ -35,7 +35,6 @@ struct PanelSidebarColumn: View {
     /// put its table back in the window and laid the column out again (profiled 12-18: most of a
     /// 200–260 ms switch to 最近 or 活动).
     let sources: [RequestsViewKind: WindowInspector]
-    @Environment(\.windowSidebar) private var sidebar
     @Environment(\.windowSearch) private var search
 
     var body: some View {
@@ -66,12 +65,8 @@ struct PanelSidebarColumn: View {
         // without a list, and the table's left edge moved on each switch (review 12-18).
         .frame(width: DS.sidebarWidth)
         .safeAreaBar(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                if let sidebar { SidebarBand(sidebar: sidebar) } else { Color.clear.frame(height: DS.barHeight) }
-                if let search { SidebarSearchField(search: search) }
-            }
+            if let search { SidebarSearchField(search: search) }
         }
-        .ignoresSafeArea(.container, edges: .top)
     }
 
     /// Six system sidebar rows and the list's own margins (measured, macOS 27).

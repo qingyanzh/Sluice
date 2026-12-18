@@ -398,8 +398,6 @@ struct NodesView: View {
         }
         // The system's search field as the page's last item, as on the other table pages: over
         // the content, not at the window's far end over the inspector (`.searchable` goes there).
-        PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     // MARK: page
@@ -458,6 +456,8 @@ struct NodesView: View {
             // items, as Finder's (docs/design-system.md 7.3).
             PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search))
         }
         // A selected subscription's details in the window's inspector (`WindowInspector`, at the
         // split view's detail column so its switch sits above it): the plan, the nodes by verdict,

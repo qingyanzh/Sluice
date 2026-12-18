@@ -55,6 +55,8 @@ struct LogsView: View {
                 .modifier(PanelToolbar(owner: .logs, selection: view,
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                                        items: toolbarItems(lines)))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "panel.logs", prompt: "搜索日志", text: $filter))
             NativeLogTable(lines: lines, follow: follow, wrap: wrap)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
@@ -126,8 +128,6 @@ struct LogsView: View {
                    help: "全部、路由、系统或仅警告与错误")
         PageItem("panel.logs.follow") { followButton }
         PageItem("panel.logs.more") { moreMenu(lines, toolbar: true) }
-        PageSearch(id: "panel.logs", prompt: "搜索日志", text: $filter,
-                   full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }
 
     private func exportLogs(_ lines: [LogLine]) {

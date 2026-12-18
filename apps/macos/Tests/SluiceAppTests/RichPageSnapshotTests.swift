@@ -252,18 +252,28 @@ final class RichPageSnapshotTests: XCTestCase {
         }
         // SLUICE_REVIEW_FLOW: live connections and a guard for the activity page's exit flow
         // (Chrome split between two exits, guarded AI apps, one refusal).
+        // The live mode's second count: each connection has moved its rate's bytes per second.
+        var liveTick = 0
+        var rebuildFlow: (() throws -> Void)?
         if ProcessInfo.processInfo.environment["SLUICE_REVIEW_FLOW"] != nil {
             func conn(_ id: Int, _ app: String, _ policy: String, _ out: String, _ down: Int) -> String {
                 let rule = ["AI": "RULE-SET,ai", "DIRECT": "GEOIP,CN", "媒体": "RULE-SET,streaming"][policy] ?? "MATCH"
                 let target = ["Google Chrome": policy == "AI" ? "gemini.google.com:443" : "www.youtube.com:443", "ChatGPT": "chatgpt.com:443",
                               "Claude": "claude.ai:443", "YouTube": "rr3.googlevideo.com:443", "WeChat": "weixin.qq.com:443"][app] ?? "example.com:443"
-                return #"{"id":\#(id),"start_ms":0,"network":"tcp","target":"\#(target)","rule":"\#(rule)","policy":"\#(policy)","chain":["\#(policy)","\#(out)"],"outbound":"\#(out)","process":"\#(app)","up":0,"down":0,"rate_up":\#(down / 40),"rate_down":\#(down)}"#
+                return #"{"id":\#(id),"start_ms":0,"network":"tcp","target":"\#(target)","rule":"\#(rule)","policy":"\#(policy)","chain":["\#(policy)","\#(out)"],"outbound":"\#(out)","process":"\#(app)","up":\#(liveTick * down / 40),"down":\#(liveTick * down),"rate_up":\#(down / 40),"rate_down":\#(down)}"#
             }
             let list = [conn(1, "Google Chrome", "Proxy", "🇭🇰 香港 01", 2_900_000), conn(2, "Google Chrome", "AI", "🇺🇸 美国 02", 200_000),
                         conn(3, "ChatGPT", "AI", "🇺🇸 美国 02", 860_000), conn(4, "Claude", "AI", "🇺🇸 美国 02", 310_000),
                         conn(5, "YouTube", "媒体", "🇯🇵 日本 03", 820_000), conn(6, "WeChat", "DIRECT", "DIRECT", 240_000),
                         conn(7, "Slack", "Proxy", "🇭🇰 香港 01", 90_000), conn(8, "Mail", "Proxy", "🇭🇰 香港 01", 40_000)]
             core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data(("[" + list.joined(separator: ",") + "]").utf8))
+            rebuildFlow = {
+                let list = [conn(1, "Google Chrome", "Proxy", "🇭🇰 香港 01", 2_900_000), conn(2, "Google Chrome", "AI", "🇺🇸 美国 02", 200_000),
+                            conn(3, "ChatGPT", "AI", "🇺🇸 美国 02", 860_000), conn(4, "Claude", "AI", "🇺🇸 美国 02", 310_000),
+                            conn(5, "YouTube", "媒体", "🇯🇵 日本 03", 820_000), conn(6, "WeChat", "DIRECT", "DIRECT", 240_000),
+                            conn(7, "Slack", "Proxy", "🇭🇰 香港 01", 90_000), conn(8, "Mail", "Proxy", "🇭🇰 香港 01", 40_000)]
+                core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data(("[" + list.joined(separator: ",") + "]").utf8))
+            }
             // The requests the core keeps, for the panel's traffic table: the open ones above plus
             // some that ended, with their bytes.
             func request(_ id: Int, _ app: String, _ policy: String, _ out: String, _ down: Int, open: Bool = false) -> String {
@@ -313,6 +323,25 @@ final class RichPageSnapshotTests: XCTestCase {
             core.rateHistory = history
             core.stats = try JSONDecoder().decode(TrafficStats.self, from: Data(#"{"up":860000000,"down":12400000000,"active":23,"policies":[{"name":"Proxy","up":500000000,"down":8800000000},{"name":"AI","up":300000000,"down":1900000000},{"name":"DIRECT","up":60000000,"down":1700000000}],"nodes":[{"name":"🇺🇸 美国 02","up":210000000,"down":3800000000}],"history":[]}"#.utf8))
         }
+        // SLUICE_REVIEW_LIVE (with SLUICE_REVIEW_FLOW): the page as it is used: nodes in the profile,
+        // the system proxy on, the network fine, and the connections' bytes growing each second
+        // while the window shows (the exit list reads growth, so a fixed list reads zero).
+        var liveTicks: (() -> Void)?
+        if ProcessInfo.processInfo.environment["SLUICE_REVIEW_LIVE"] != nil {
+            core.state = .running
+            try (String(contentsOfFile: core.configPath, encoding: .utf8) + "\n[Proxy]\nHK = socks5, 127.0.0.1, 1080\n")
+                .write(toFile: core.configPath, atomically: true, encoding: .utf8)
+            core.refreshSummary()
+            core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
+            core.systemProxyOn = true
+            core.receiveCoreNetwork(connectivity: nil, path: NetworkPathTests.path(verdict: .init(layer: nil, state: .ok)))
+            liveTicks = {
+                liveTick += 1
+                try? rebuildFlow?()
+                core.activeConnectionsAt = Date()
+                core.systemProxyOn = true
+            }
+        }
         // SLUICE_REVIEW_COLLAPSED: every source folded, to check the source rows alone.
         if ProcessInfo.processInfo.environment["SLUICE_REVIEW_COLLAPSED"] != nil {
             defaults.set(["sub:RESIP", "sub:魔戒", "manual", "chains", "own"].joined(separator: "\n"), forKey: "nodes.collapsed")
@@ -351,6 +380,7 @@ final class RichPageSnapshotTests: XCTestCase {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        if let liveTicks { for _ in 0..<6 { liveTicks(); RunLoop.main.run(until: Date().addingTimeInterval(1)) } }
         // SLUICE_REVIEW_SIDEBAR_FOCUS: keyboard focus in the sidebar, for its emphasised (blue) selection.
         if ProcessInfo.processInfo.environment["SLUICE_REVIEW_SIDEBAR_FOCUS"] != nil {
             func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
@@ -501,6 +531,8 @@ final class RichPageSnapshotTests: XCTestCase {
             for width in [1300.0, 900.0] {
                 place(width: width)
                 RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+                // Live traffic kept flowing for every shot, dark ones too.
+                if let liveTicks { for _ in 0..<3 { liveTicks(); RunLoop.main.run(until: Date().addingTimeInterval(1)) } }
                 let name = "nodes-\(Int(width))\(dark ? "-dark" : "")"
                 if !dark {
                     func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }

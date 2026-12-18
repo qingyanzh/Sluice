@@ -112,6 +112,8 @@ struct DashboardRequestsView: View {
                 .modifier(PanelToolbar(owner: kind, selection: view,
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                                        items: toolbarItems(source: source)))
+                // The page's search, in the field at the top of the sidebar.
+                .background(PageSearch(id: "panel.\(kind.rawValue)", prompt: "应用、目标或策略", text: $filters.query))
             VStack(spacing: 0) {
                 // The table is built once its width is known, with only the columns that
                 // fit: a table first laid out wider keeps that width when columns hide.
@@ -229,10 +231,6 @@ struct DashboardRequestsView: View {
             }
         }
         PageItem("\(prefix).more") { moreMenu(source: source).menuIndicator(.hidden) }
-        // The short field says only 搜索: “App, destination or policy” was cut to “App, destinat”
-        // at the minimum width (VM 12-15); what it searches is in its help.
-        let fullSearch = Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText)
-        PageSearch(id: prefix, prompt: "应用、目标或策略", text: $filters.query)
     }
 
     /// HTTPS decryption, clearing and reloading: occasional, so in one menu.
