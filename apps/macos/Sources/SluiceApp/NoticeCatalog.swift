@@ -54,7 +54,7 @@ enum NoticeCode: String, CaseIterable {
     static var core: [NoticeCode] { allCases.filter { !$0.rawValue.hasPrefix("app.") } }
 }
 
-/// The one place notice text is written. Rules (docs/design-system.md 8.1):
+/// The one place notice text is written. Rules:
 /// the title is the subject and its outcome, at most 20 characters besides names, no full
 /// stop and no 请; the reason is one sentence, what was done first and then why, at most 40
 /// characters; the action is a 2–4 character verb; the raw error is only a detail field.
@@ -423,7 +423,7 @@ enum NoticeCatalog {
     // MARK: connectivity
 
     /// The network itself is down (layers 1–3): the verdict's conclusion and its basis, in the
-    /// words of `NetworkVerdictPresentation` (design-system 9.4); the guard's consequence as a field.
+    /// words of `NetworkVerdictPresentation`; the guard's consequence as a field.
     static func networkOffline(_ verdict: NetworkVerdictPresentation) -> AppNotice {
         AppNotice(code: .networkOffline, subject: "connectivity", level: .warning, title: verdict.title, reason: verdict.basis,
                   fields: [.init(label: L("出口守护"), value: L("未验证的连接继续暂停"))])

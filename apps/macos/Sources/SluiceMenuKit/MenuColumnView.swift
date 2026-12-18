@@ -3,7 +3,7 @@ import AppKit
 /// Where AppKit lays out the standard rows of an open menu, read from those rows: AppKit has no
 /// public interface for a menu's title inset, row height or arrow position (macOS 27 SDK), and
 /// they change with the menu's contents (a check-mark column moves titles from 14 to 28 pt).
-/// Our rows read them so they line up with the system's (design-system.md 9.5).
+/// Our rows read them so they line up with the system's.
 public struct MenuSystemRowMetrics: Equatable {
     /// The left edge of a system title field, in window coordinates. A row of ours draws its
     /// title in the same kind of field at the same edge, so the field's text padding matches.
@@ -81,14 +81,13 @@ public struct MenuSystemRowMetrics: Equatable {
     }
 }
 
-/// A row with a value at the right (design-system.md 9.5: the outbound mode, a policy group's
-/// choice, the network reading): the one kind of row the system cannot draw, since its badge is
+/// A row with a value at the right: the one kind of row the system cannot draw, since its badge is
 /// for quantities and a tab stop cannot reach the right edge. Everything it lines up with is
 /// read from the menu's system rows (`MenuSystemRowMetrics`): the title's left edge and the row
 /// height; the value ends where a system badge would (at the arrow's image box) and the arrow is
 /// the system's own image in the system's place.
 ///
-/// When to read (design-system.md 9.5): AppKit lays out the whole menu window before it draws
+/// When to read: AppKit lays out the whole menu window before it draws
 /// any of it, so `viewWillDraw` sees the system rows where this frame shows them and the row is
 /// placed before its first frame. Until it has read them the row draws no text: text drawn at a
 /// guessed edge and moved once the system rows were read was the menu's left-right jump (a

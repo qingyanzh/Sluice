@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// One row of the policy table: a group, or one member of a group (design-system.md 7.3).
+/// One row of the policy table: a group, or one member of a group.
 struct PolicyRow: Identifiable {
     let id: String
     /// The group this row is, or the group the member belongs to.
@@ -34,7 +34,7 @@ struct PolicyRow: Identifiable {
 }
 
 /// The rows of the policy table, from the core's groups: a pure function so the latency a
-/// group leads to and what a search keeps are testable (design-system.md 4.8).
+/// group leads to and what a search keeps are testable.
 enum PolicyRows {
     /// The latency `name` leads to: a node's own, or for a group the one its choice leads to.
     /// REJECT goes nowhere: it has no latency to measure, so it is neither 未测试 nor 失败 in a
@@ -174,7 +174,7 @@ struct PolicyView: View {
         }
         .paneHeader {
             // The title alone; the actions are the window's toolbar items, as Finder's; the
-            // outbound mode is the route's first step on the page (docs/design-system.md 7.3).
+            // outbound mode is the route's first step on the page.
             PaneHeader(title: "策略", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
@@ -326,7 +326,7 @@ struct PolicyView: View {
     /// Whether some group comes from a template or source: only then is 来源 offered.
     private var hasSources: Bool { core.strategyGroups.contains { PolicyOrganization.importedSource(of: $0.group) != nil } }
 
-    /// The columns (design-system.md 5, 7.2): what choosing and comparing need, nothing the nodes
+    /// The columns: what choosing and comparing need, nothing the nodes
     /// page owns. This page answers "which node does each group use now, and is it fast": the
     /// name, the current choice and the latency, none of which hides. A node's server, protocol
     /// and transport are the nodes page's (“在节点页查看”); the server column here repeated them.
@@ -574,7 +574,7 @@ struct PolicyView: View {
     }
 
     /// The status line, as Activity Monitor's: the count and the groups whose node does not
-    /// answer on the right, what is going on on the left (design-system.md 7.2 5).
+    /// answer on the right, what is going on on the left.
     /// `all`: every group, whatever the search shows: the groups that time out are a fact of the
     /// profile, not of the search (it disappeared while searching).
     private func footer(rows: [PolicyRow], all: [PolicyRow]) -> some View {
@@ -613,7 +613,7 @@ struct PolicyView: View {
 
     @ViewBuilder private var toolbarItems: some View {
         // The outbound mode is the first step of the route on the page; occasional views go
-        // into 更多, so the toolbar holds three actions at most (docs/design-system.md 7.1).
+        // into 更多, so the toolbar holds three actions at most.
         PageItem("policy.test") { TestAllLatencyButton(help: "测试当前配置的所有策略组", toolbar: true) }
         PageItem("policy.new") {
             Button { edit(nil) } label: { CommandLabel(.newGroup) }
@@ -1174,8 +1174,7 @@ struct PolicyGroupMembersSection: View {
 }
 
 /// A node member in the window's inspector: what choosing and comparing need, not the node's
-/// own details, which are the nodes page's (design-system.md 5: “每个组现在选的是谁、快不快”
-/// here, “哪些节点能用” there). The reading comes from the one lookup (`PolicyLatencyLookup`), a
+/// own details, which are the nodes page's. The reading comes from the one lookup (`PolicyLatencyLookup`), a
 /// failure keeps its reason, the groups are the nodes page's own section (each opens the group,
 /// “当前” only where the group uses it now), and “在节点页查看” opens its row there.
 private struct PolicyMemberInspector: View {

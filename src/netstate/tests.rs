@@ -234,8 +234,8 @@ fn time_asleep_never_goes_back() {
     assert_eq!(woke_from_sleep(Duration::from_secs(100), Duration::from_secs(50)), None);
 }
 
-// The path: one test per row of the state and transition table in `docs/design-notes.md`
-// ("网络结论的归属"). Clocks, readings and probe results are all given; nothing here reads
+// The path: one test per row of the state and transition table of the
+// network path. Clocks, readings and probe results are all given; nothing here reads
 // this Mac's network or sends a probe.
 
 use path::{CaptiveAnswer, Verdict};
@@ -840,7 +840,7 @@ fn the_path_tables_match_the_contract() {
     assert_eq!(fine["verdict"], serde_json::json!({"layer": null, "state": "ok"}));
 }
 
-// Source checks: the path has one owner (`docs/design-notes.md`, "自动检查").
+// Source checks: the path has one owner.
 
 /// Every Rust source with its lines, comments dropped, paths relative to the crate.
 fn sources() -> Vec<(String, Vec<String>)> {

@@ -2,7 +2,7 @@ import SluiceMenuKit
 import Charts
 import SwiftUI
 
-/// The activity page (`docs/design-system.md` 7.4, 2026-12-09): is it working (the status band),
+/// The activity page: is it working (the status band),
 /// and which apps leave through which exit (the exit flow); the selected exit or app, or the
 /// default exit, in the window's inspector.
 struct ActivityView: View {
@@ -79,7 +79,7 @@ struct ActivityView: View {
     }
 }
 
-/// The page's layout (`design-system.md` 7.4, 2026-12-09): the status band, the exit flow, and a
+/// The page's layout: the status band, the exit flow, and a
 /// row of three facts (this Mac's network, the subscriptions, this run's traffic), cards on the
 /// window's background; details are in the window's inspector.
 struct ActivityColumns: View {
@@ -94,7 +94,7 @@ struct ActivityColumns: View {
     var live = true
 
     var body: some View {
-        // Two cards on the window's background (design-system.md 7.4, 2026-12-09): the status
+        // Two cards on the window's background: the status
         // band and the exit flow. Details of what is selected (and of the default exit) are in
         // the window's inspector, not in more groups down the page.
         ScrollView {
@@ -147,7 +147,7 @@ struct ActivityColumns: View {
 }
 
 /// A section's title: the category's coloured line symbol and the name, in the system's section
-/// header style (`design-system.md` 7: the coloured line icons stay; no filled tiles), with
+/// header style, with
 /// the section's one action on the right.
 struct FormSectionTitle<Trailing: View>: View {
     let text: String

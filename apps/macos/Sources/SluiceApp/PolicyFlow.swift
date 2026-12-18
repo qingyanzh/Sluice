@@ -52,7 +52,7 @@ struct PolicyFlowWindow: View {
                         withAnimation(DS.spring) { focus = match }
                     }
                 // Category colours only: groups and nodes by their hue; DIRECT and REJECT are
-                // policy actions, which take no colour (design-system.md 6.4).
+                // policy actions, which take no colour.
                 HStack(spacing: 12) {
                     legend("signpost.right", PolicyGroupKind.tint("select"), "策略组")
                     legend("server.rack", DS.teal, "节点")
@@ -83,7 +83,7 @@ struct PolicyFlowWindow: View {
             try? await Task.sleep(for: .milliseconds(80))
             if query.isEmpty, let window = NSApp.keyWindow, window.firstResponder is NSText { window.makeFirstResponder(nil) }
         }
-        // No backdrop of its own: the window keeps the system's background (design-system.md 6.3, 6.8).
+        // No backdrop of its own: the window keeps the system's background.
         .task(id: core.configPath) {
             do { (rules, loadedGroups) = try await core.loadedRulesAndGroups(path: core.configPath) } catch { self.error = error.localizedDescription }
             loading = false

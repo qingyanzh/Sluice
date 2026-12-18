@@ -1,7 +1,6 @@
 import XCTest
 
-/// The rows of `docs/design-system.md` 6.9 (逐页检查清单) and 7.2 that can be decided from the
-/// sources. Each test names the row it keeps; the rest of the checklist needs a person (or the
+/// The interface rules that can be decided from the sources. Each test names the row it keeps; the rest of the checklist needs a person (or the
 /// VM) and stays prose. Exceptions are registered, with a reason and an exit, in
 /// `apps/macos/Tests/design-token-backlog.md` (counted per file) or in the lists below.
 final class SpecChecklistLintTests: XCTestCase {
@@ -113,7 +112,7 @@ final class SpecChecklistLintTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(found.sorted(), [], "a view in a table column or a menu takes Core (or what it needs) as a parameter (design-system.md 6.9 崩溃)")
+        XCTAssertEqual(found.sorted(), [], "a view in a table column or a menu takes Core (or what it needs) as a parameter")
     }
 
     // MARK: 6.9 弹框
@@ -135,7 +134,7 @@ final class SpecChecklistLintTests: XCTestCase {
             if count > 1, Self.severalSheets[name] == nil { found.append("\(type.file): \(name) has \(count)") }
             if count <= 1, Self.severalSheets[name] != nil { stale.append(name) }
         }
-        XCTAssertEqual(found, [], "merge the sheets into one enum .sheet(item:) (design-system.md 6.9 弹框)")
+        XCTAssertEqual(found, [], "merge the sheets into one enum .sheet(item:)")
         XCTAssertEqual(stale, [], "remove these from severalSheets: they have one sheet now")
     }
 
@@ -173,7 +172,7 @@ final class SpecChecklistLintTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(scenes, 5, "the app's window scenes were not found")
-        XCTAssertEqual(found, [], "auxiliary windows say .restorationBehavior(.disabled); a window that is restored is listed in `restored` (design-system.md 6.9 窗口)")
+        XCTAssertEqual(found, [], "auxiliary windows say .restorationBehavior(.disabled); a window that is restored is listed in `restored`")
     }
 
     // MARK: 6.9 数据
@@ -185,7 +184,7 @@ final class SpecChecklistLintTests: XCTestCase {
         try SpecLint.assertOnlyRegistered(
             check: "显示文字比较",
             pattern: #"(?:==|!=)\s*(?:L\(\s*)?"[^"]*\p{Han}|(?:(?<![\w.])L\([^)]*\)|"[^"]*\p{Han}[^"]*")\s*(?:==|!=)"#,
-            owners: [], why: "compare a fact (a code, a flag), not display text (design-system.md 6.9 数据)")
+            owners: [], why: "compare a fact (a code, a flag), not display text")
     }
 
     // MARK: 6.9 英文
@@ -198,7 +197,7 @@ final class SpecChecklistLintTests: XCTestCase {
             check: "未经 L",
             pattern: #"(?:NSMenuItem\(title: *|\.(?:title|toolTip|messageText|informativeText|placeholderString|prompt|message|label|stringValue) = *|addButton\(withTitle: *|Text\(verbatim: *)"[^"]*\p{Han}"#,
             owners: [], folders: ["SluiceApp", "SluiceMenuBar", "SluiceMenuKit"],
-            why: "wrap text people read in L(…) (design-system.md 6.9 英文)")
+            why: "wrap text people read in L(…)")
     }
 
     // MARK: 6.9 数字
@@ -212,7 +211,7 @@ final class SpecChecklistLintTests: XCTestCase {
         try SpecLint.assertOnlyRegistered(
             check: "百分比", pattern: #"%(?:d|ld|lld|@|\.\d+f|f)%%|\* *100(?![\d.])|(?<![\w.])100(?:\.0)? *\*"#,
             owners: [], folders: ["SluiceApp", "SluiceMenuBar"],
-            why: "write percentages with DisplayFormat.percent (design-system.md 6.7, 6.9 数字)")
+            why: "write percentages with DisplayFormat.percent")
     }
 
     // MARK: 7.2 表格页第 2 条
@@ -242,28 +241,27 @@ final class SpecChecklistLintTests: XCTestCase {
             }
         }
         try SpecLint.assertRegistered(check: "列可选", found: found,
-                                      why: "give each TableColumn a customizationID (design-system.md 7.2)")
+                                      why: "give each TableColumn a customizationID")
     }
 
     // MARK: 6.9 文案
 
-    /// A tool's neutral voice (design-system.md 8): no "请" in what the interface says ("草稿已更新，
+    /// A tool's neutral voice: no "请" in what the interface says ("草稿已更新，
     /// 请关闭后重新编辑" was such a line). Existing ones are registered per file and come down as
     /// each page is reworked; a new one fails.
     func testTextDoesNotSayPlease() throws {
         try SpecLint.assertOnlyRegistered(
             check: "请", pattern: #""(?:[^"\\\n]|\\.)*请(?!求)(?:[^"\\\n]|\\.)*""#,
             owners: [], folders: ["SluiceApp", "SluiceMenuBar", "SluiceMenuKit"],
-            why: "state what happened and what to do without 请 (design-system.md 8)")
+            why: "state what happened and what to do without 请")
     }
 
-    /// 本机 is this Mac (its network, address, logs); what the user owns is 本地 (design-system.md
-    /// 8). The word alone as a label or a fallback ("来源 · 本机", `?? L("本机")`) read as "the
+    /// 本机 is this Mac (its network, address, logs); what the user owns is 本地. The word alone as a label or a fallback ("来源 · 本机", `?? L("本机")`) read as "the
     /// user's own" on the rules and policy pages (12-11). A bare "本机" literal is registered with
     /// what it labels; "本机网络", "本机 IP" and other phrases say which sense they mean.
     func testThisMacIsNotTheUsersOwn() throws {
         try SpecLint.assertOnlyRegistered(
             check: "本机", pattern: #""本机""#, owners: [], folders: ["SluiceApp", "SluiceMenuBar", "SluiceMenuKit"],
-            why: "write 本地 for the user's own rules, groups, nodes and files (design-system.md 8)")
+            why: "write 本地 for the user's own rules, groups, nodes and files")
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The core's two built-in outbounds, read in one place (`docs/design-system.md` 6.9 同源):
+/// The core's two built-in outbounds, read in one place:
 /// whether a request was refused or went direct, and the word people read for an outbound.
 /// Pages, the panel, the activity page and the inspectors ask here instead of comparing names.
 enum Outbound {

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Guest-only check of the protected log store (docs/design-notes.md “受保护的日志库”): runs the
+# Guest-only check of the protected log store: runs the
 # helper as root and confirms that its logs survive `rm -rf` and `sudo rm -rf`, that only the
 # helper removes archives, and that retention keeps 72 hours and drops what is past 7 days.
 set -u

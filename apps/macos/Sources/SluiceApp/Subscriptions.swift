@@ -27,9 +27,7 @@ struct SubscriptionNotice: Identifiable, Hashable {
     }
 }
 
-/// How a subscription is doing, the one judgement every page reads (design-system.md 4.8, 6.4,
-/// 6.9 同源: the nodes page's row and inspector, the subscription card, the activity page's card
-/// and attention lines, the status menu): an update failure or a plan run out or expired is a
+/// How a subscription is doing, the one judgement every page reads: an update failure or a plan run out or expired is a
 /// problem, a failure with the last nodes still in use, a plan with less than 20% left (`lowRemaining`), ending
 /// within 7 days or a filter that leaves no node needs attention.
 struct SubscriptionHealth: Equatable {
@@ -264,7 +262,7 @@ struct SubscriptionSource: Identifiable {
     }
 }
 
-/// A subscription's figures, written by `DisplayFormat` (design-system.md 6.7).
+/// A subscription's figures, written by `DisplayFormat`.
 enum SubscriptionFormat {
     /// Bytes, 1024 to the unit, as lists write them: a 100 GB plan reads "100 GB".
     static func bytes(_ value: UInt64) -> String {
@@ -277,7 +275,7 @@ enum SubscriptionFormat {
     }
 
     /// A moment in the past (last updated): "14:58" today, "昨天 14:58", then the day and time.
-    /// Never a ticking "3 分钟前" (design-system.md 6.7).
+    /// Never a ticking "3 分钟前".
     static func relative(_ date: Date) -> String {
         DisplayFormat.moment(date)
     }
@@ -447,7 +445,7 @@ private struct SubscriptionNoticeBanner: View {
     }
 
     /// Added and removed nodes are a change, not a verdict, and their counts no reading to
-    /// judge: secondary ink (design-system.md 6.4).
+    /// judge: secondary ink.
     @ViewBuilder private func changeList(_ title: String, _ names: [String]) -> some View {
         if !names.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
@@ -853,8 +851,7 @@ private struct SkippedNodesRow: View {
             }
         }
         .padding(12)
-        // A neutral wash whatever the verdict: attention colours a symbol, never a row
-        // (design-system.md 6.4).
+        // A neutral wash whatever the verdict: attention colours a symbol, never a row.
         .background(DS.ink2.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
         .appHelp("Sluice 未完全识别以下节点：mihomo 同样不使用的参数和仅影响性能的参数已忽略，节点可正常使用；协议或参数不受支持的节点不会出现在策略组中。Sluice 仅统计协议和参数名称，用于确定支持优先级")
     }

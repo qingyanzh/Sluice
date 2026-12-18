@@ -165,7 +165,7 @@ struct ProxyChainEditor: View {
                                             _ = ProxyChainReorder.move(hop.id, onto: target, in: &hops)
                                         })
                                 VStack(spacing: 4) {
-                                    // A hop's place is a label: secondary ink, not the accent (design-system.md 6.4).
+                                    // A hop's place is a label: secondary ink, not the accent.
                                     Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.ink2)
                                     Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.body).foregroundStyle(DS.ink2)
                                 }.frame(width: 40)

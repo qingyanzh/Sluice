@@ -12,8 +12,7 @@ struct StructuredConfigEditors: View {
     @State private var anchor: Int?
     /// A drag reordering rows (`ListReorder`).
     @State private var reorder = ReorderState()
-    /// One sheet at a time, through one `.sheet(item:)` (design-system.md 6.9: several on one
-    /// view sometimes failed to open).
+    /// One sheet at a time, through one `.sheet(item:)`.
     @State private var editing: Editing?
     @State private var batchError: String?
 
@@ -277,7 +276,7 @@ struct StructuredConfigEditors: View {
         batchError = nil
     }
     /// The draft changed behind an open editor (another edit, an undo): saving it would write
-    /// over that change. Neutral voice, no 请 (design-system.md 8).
+    /// over that change. Neutral voice, no 请.
     private static var draftChanged: String { L("草稿已在别处更改，关闭后重新编辑") }
 
     private enum Editing: Identifiable {

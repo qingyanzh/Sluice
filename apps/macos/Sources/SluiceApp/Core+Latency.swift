@@ -221,7 +221,7 @@ extension Core {
     }
 
     /// The core's state for the pages that show its readings and commands (nodes, policy), in
-    /// the glossary's words (design-system.md 8): nil while it runs. `state` is the one judge;
+    /// the glossary's words: nil while it runs. `state` is the one judge;
     /// pages write this, they do not read `state` to word it themselves.
     var coreAbsence: String? {
         switch state {
@@ -262,7 +262,7 @@ extension Core {
     }
     var networkLatency: Int? { latencyLookup.latency(currentPolicyReference) }
     /// A node's reading (or a group's, by the node it uses now): `latencyLookup.latency`, the one
-    /// lookup every page uses (design-system.md 6.9 同源). Pass one `latencyLookup` for a whole table.
+    /// lookup every page uses. Pass one `latencyLookup` for a whole table.
     func nodeLatency(_ name: String) -> Int? { latencyLookup.latency(name) }
     /// Shows a policy group selected on the policy page.
     func reveal(policyGroup name: String) {

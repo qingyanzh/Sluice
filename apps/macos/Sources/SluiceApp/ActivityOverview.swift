@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The one vocabulary of judgements (`docs/design-system.md` 4.2): every verdict a page shows is
+/// The one vocabulary of judgements: every verdict a page shows is
 /// one of these, and its colour comes only from here.
 enum Verdict: Equatable {
     case ok, attention, problem, neutral, checking
@@ -35,7 +35,7 @@ extension Verdict {
 }
 
 /// The activity page's conclusion: one sentence answering "is it working?", the line it rests
-/// on, and the one thing to do when something needs the user (`design-system.md` 4.1).
+/// on, and the one thing to do when something needs the user.
 /// A pure reading of facts other owners decide (core state, takeover, the core's network
 /// verdict as `NetworkVerdictPresentation`, the core's problem board); it adds no judgement of
 /// its own.
@@ -189,7 +189,7 @@ struct RouteStep: Identifiable {
     var help: String? = nil
 }
 
-/// How traffic leaves, left to right, each link opening where it is set (`design-system.md` 4.4).
+/// How traffic leaves, left to right, each link opening where it is set.
 /// The request inspector's decision chain uses the same part.
 struct RouteChain: View {
     let steps: [RouteStep]
@@ -257,7 +257,7 @@ struct RouteChain: View {
 }
 
 /// A link whose value is picked in place: a popover list of its choices (many nodes read
-/// better in a list than in a menu, `design-system.md` 6.1).
+/// better in a list than in a menu).
 private struct RouteChoiceLink<Label: View>: View {
     let step: RouteStep
     @ViewBuilder let label: () -> Label
@@ -277,7 +277,7 @@ private struct RouteChoiceLink<Label: View>: View {
                                 } label: {
                                     HStack(spacing: 8) {
                                         // The choice in use: a selection mark, in the accent through the
-                                        // system tint (design-system.md 6.4), as the policy page's.
+                                        // system tint, as the policy page's.
                                         Image(systemName: "checkmark").font(DS.footnote.weight(.semibold))
                                             .foregroundStyle(.tint).opacity(step.chosen == choice ? 1 : 0)
                                         Text(step.choiceLabel(choice)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
@@ -348,7 +348,7 @@ extension Core {
     }
 }
 
-/// The activity page's first section (`design-system.md` 7.4): the conclusion; each standing
+/// The activity page's first section: the conclusion; each standing
 /// problem with its own action; the targets that keep failing; the setup steps while they are
 /// unfinished. When everything is fine it is one row.
 struct ActivityConclusion: View {
@@ -606,7 +606,7 @@ struct ActivityConclusion: View {
     }
 }
 
-/// A page's conclusion (design-system.md 4.1) as form rows, the way System Settings opens a
+/// A page's conclusion as form rows, the way System Settings opens a
 /// status page: the verdict's symbol, the sentence and the line it rests on; then, only when
 /// the user has something to do, a row saying what the buttons cannot, with the buttons.
 struct ConclusionHeader<Actions: View>: View {

@@ -107,7 +107,7 @@ struct PickerRow<Leading: View>: View {
                 if let takenNote {
                     Text(L(takenNote)).font(DS.footnote).foregroundStyle(DS.ink2)
                 } else if let ticked {
-                    // A ticked app is selected: the accent through the system tint (design-system.md 6.4).
+                    // A ticked app is selected: the accent through the system tint.
                     Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
                         .font(DS.body).foregroundStyle(ticked ? AnyShapeStyle(.tint) : AnyShapeStyle(DS.ink2.opacity(0.7)))
                         .contentTransition(.symbolEffect(.replace))
@@ -174,7 +174,7 @@ struct AppPicker: View {
                 Button {
                     if let app = EgressGuardView.pickApp() { multiple ? toggle(app) : done([app]) }
                 } label: { Label("其他位置…", systemImage: "folder") }
-                    // Opens a file panel in place: a system push button, not accent words (design-system.md 6.1).
+                    // Opens a file panel in place: a system push button, not accent words.
                     .glassButton()
                 Spacer()
                 Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)

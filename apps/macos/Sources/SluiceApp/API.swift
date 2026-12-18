@@ -442,8 +442,7 @@ struct CoreConnectivityEvent: Decodable, Equatable {
 
 /// The network path as the core judges it (`/v1/status` `path`, the `connectivity` event,
 /// `POST /v1/network/check`): link, captive, internet and exit layers and one verdict, the
-/// lowest failed layer. The app shows it and never recomputes it (docs/design-notes.md,
-/// “网络结论的归属”). The names are `resources/network-path.txt`; `NetworkPathContractTests`
+/// lowest failed layer. The app shows it and never recomputes it. The names are `resources/network-path.txt`; `NetworkPathContractTests`
 /// keeps these tables equal to it. A name a newer core adds decodes as unknown, never as a
 /// failure, and never makes the whole status unreadable.
 struct CoreNetworkPath: Decodable, Equatable {

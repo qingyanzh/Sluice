@@ -2,8 +2,7 @@ import SwiftUI
 import SluiceClaudeShared
 import SluiceMenuKit
 
-/// The saved accounts' head (design-system.md 7.3, 扩展页; after Claude's Settings › Usage, user
-/// 12-18: “账号切换页面…太拥挤 太小气”): the page's one line, what is in effect now, and under it
+/// The saved accounts' head: the page's one line, what is in effect now, and under it
 /// the one button people come for, adding an account. The rest (hide addresses, the alert line,
 /// save the current account, refresh, open the app, the extension's settings) are the page's bar
 /// items, not a row of controls above the accounts.
@@ -183,7 +182,7 @@ struct SavedAccountQuota {
         DS.quotaTint(remaining: (remaining.flatMap { $0.isFinite ? $0 : nil } ?? 100) / 100)
     }
 
-    /// What is left as a percentage (`DisplayFormat`, design-system.md 6.7): rounded down, so it
+    /// What is left as a percentage (`DisplayFormat`): rounded down, so it
     /// never reads 0% or 100% before it is; "—" before it is read.
     var leftText: String { DisplayFormat.percent(remaining.map { $0 / 100 }, rounding: .down) }
 
@@ -199,7 +198,7 @@ struct SavedAccountQuota {
     var leftDescription: String { remaining == nil ? L("未获取") : String(format: L("剩余 %@"), leftText) }
 }
 
-/// One saved account as one row of the accounts page's list (design-system.md 7.3, 扩展页): the
+/// One saved account as one row of the accounts page's list: the
 /// account, each quota in its column (what is left over its bar, and when it resets), the reset
 /// cards, when the figures were read, and the switch (or 当前登录) with the account's other
 /// commands in its menu. Every row of a list lines up under the same column titles

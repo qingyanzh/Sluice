@@ -335,10 +335,10 @@ struct SluiceApp: App {
         // The window keeps the content's minimum and maximum width itself (`MainView`).
         .windowResizability(.contentSize)
         // Finder's toolbar: icon items the system draws, their names under them when the
-        // toolbar shows text (right-click the toolbar to choose) (docs/design-system.md 6.1).
+        // toolbar shows text (right-click the toolbar to choose).
         .windowToolbarStyle(.unified)
         .commands {
-            // The one complete list of commands (design-system.md 3.4).
+            // The one complete list of commands.
             MainMenuCommands(core: core)
             if E2ELaunch.current != nil {
                 CommandMenu("界面检查") {
@@ -379,7 +379,7 @@ struct SluiceApp: App {
         // A view opened from the policy page for a look, not a place to come back to: it came
         // back by itself at every launch (12-11).
         .restorationBehavior(.disabled)
-        // Requests, DNS, clients, traffic and the log: their one home, one window (design-system.md 3.3).
+        // Requests, DNS, clients, traffic and the log: their one home, one window.
         Window("面板", id: PanelWindow.id) {
             PanelWindow().foregroundStyle(DS.ink).environment(core).defaultAppStorage(core.preferences)
         }

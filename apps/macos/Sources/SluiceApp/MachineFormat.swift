@@ -1,6 +1,6 @@
 import Foundation
 
-/// The one place dates are written and read for machines (design-system.md 6.7): file and folder
+/// The one place dates are written and read for machines: file and folder
 /// names, ledger keys, other programs' log stamps. Fixed `en_US_POSIX` and the Gregorian
 /// calendar, never shown to people; a date people read is `DisplayFormat`'s.
 enum MachineFormat {

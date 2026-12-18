@@ -4,7 +4,7 @@ import SwiftUI
 /// The last row of a settings group edited in place (DNS, 代理服务, HTTPS 解密): how many settings
 /// are changed, 还原, and 保存并应用 (⌘S; “保存” while the core is not running, since nothing is
 /// applied then). One batch of changes is written, and the core reloaded, once. Shown only while
-/// something is changed (design-system.md 7.3).
+/// something is changed.
 struct FormSaveRow: View {
     let changes: Int
     let saving: Bool
@@ -61,7 +61,7 @@ extension Core {
 }
 
 /// A table's column choices (shown, order, widths) kept in `@AppStorage` data, one key per view
-/// (design-system.md 7.2 第 2 条), for tables that do not fit columns to the width.
+///, for tables that do not fit columns to the width.
 enum StoredColumns {
     static func binding<Row>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
         Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },

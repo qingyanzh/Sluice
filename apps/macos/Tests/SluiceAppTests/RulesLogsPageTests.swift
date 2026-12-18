@@ -154,7 +154,7 @@ final class RulesLogsPageTests: XCTestCase {
         let level = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[1], row: 1999) as? NSTableCellView)
         let message = try XCTUnwrap(coordinator.tableView(tableView, viewFor: tableView.tableColumns[2], row: 1999) as? NSTableCellView)
         // Warnings stand out by a dot and their word in the warning colour; colour means a
-        // state and nothing else (docs/design-system.md 6.4).
+        // state and nothing else.
         let levelText = try XCTUnwrap(level.textField?.attributedStringValue)
         var coloured = false
         levelText.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: levelText.length)) { value, _, _ in

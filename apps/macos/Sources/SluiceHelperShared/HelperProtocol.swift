@@ -34,8 +34,7 @@ import Foundation
     func appendLog(stream: String, data: Data, reply: @escaping (_ error: String?) -> Void)
 }
 
-/// The streams of the protected log store in `/Library/Logs/Sluice` (docs/design-notes.md
-/// “受保护的日志库”): each is `<name>.log` plus its `<name>-<UTC>.log.gz` archives.
+/// The streams of the protected log store in `/Library/Logs/Sluice`: each is `<name>.log` plus its `<name>-<UTC>.log.gz` archives.
 public enum HelperLogStream: String, CaseIterable, Sendable {
     case core, events
     public static let directory = "/Library/Logs/Sluice"

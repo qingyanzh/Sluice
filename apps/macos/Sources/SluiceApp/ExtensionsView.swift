@@ -31,7 +31,7 @@ enum AccountTool: Hashable {
                 Image(nsImage: AppLookup.icon(url.path)).resizable().scaledToFit()
             } else {
                 // An ordinary icon in secondary ink (white on a hero card): the accent is for
-                // selection, switches and links (design-system.md 6.4).
+                // selection, switches and links.
                 Image(systemName: "person.crop.rectangle.stack").font(.system(size: size * 0.65)).heroSecondary()
             }
         }
@@ -44,7 +44,7 @@ enum AccountTool: Hashable {
 enum ExtensionPage: String, Hashable { case chatGPT, claude }
 
 /// Which optional extension a page is: each its own page in the main window's sidebar (扩展),
-/// independent of the other (design-system.md 7.3).
+/// independent of the other.
 enum ExtensionPart: String, Hashable {
     /// 账号切换: saved accounts, their quotas, switching, the extension's install.
     case accounts
@@ -285,7 +285,7 @@ struct ExtensionsView: View {
 }
 
 /// 设置 → 扩展: a switch for each optional extension. What they show is each its own page in the
-/// main window's sidebar (扩展), there while it is on (design-system.md 7.3).
+/// main window's sidebar (扩展), there while it is on.
 struct ExtensionsSettings: View {
     var body: some View {
         OptionalFeatureSettings()

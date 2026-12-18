@@ -6,7 +6,7 @@ struct DNSView: View {
     var body: some View { DNSSettingsView() }
 }
 
-/// The resolver's cache: the panel's DNS view (design-system.md 3.3).
+/// The resolver's cache: the panel's DNS view.
 struct DNSCacheView: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
@@ -138,7 +138,7 @@ struct DNSCacheView: View {
     }
 
     @ViewBuilder private var toolbarItems: some View {
-        // The cache refreshes itself every second, so no refresh item (design-system.md 3.3).
+        // The cache refreshes itself every second, so no refresh item.
         PageItem("panel.dns.flush") {
             Button {
                 flushRequested = true

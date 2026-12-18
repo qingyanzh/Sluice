@@ -19,7 +19,7 @@ let coreBinary = env["SLUICE_HELPER_CORE"]
 let allowedClient = env["SLUICE_HELPER_CLIENT"] ?? selfDir.appendingPathComponent("Sluice").path
 
 /// Where the core's output goes; overridable only through the daemon's own plist.
-/// The protected log store (docs/design-notes.md “受保护的日志库”): `SLUICE_HELPER_LOG` names
+/// The protected log store: `SLUICE_HELPER_LOG` names
 /// its `core.log` for tests; the store is that file's folder.
 let logDirectory = URL(fileURLWithPath: env["SLUICE_HELPER_LOG"] ?? SluiceHelperInfo.logPath).deletingLastPathComponent().path
 let coreLog = LogStreams.path(.core, directory: logDirectory)

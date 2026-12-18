@@ -1,6 +1,6 @@
 import XCTest
 
-/// “网络结论的归属” rule 1 (docs/design-notes.md, stage 3): the core is the only judge of the
+/// “网络结论的归属” rule 1: the core is the only judge of the
 /// network. The app sends no network health request of its own, reads the system's link in one
 /// fallback place, and words the core's verdict in one model. These scans keep a second judge
 /// from coming back, the way `the_ipv6_answer_has_one_source` does in the core.
@@ -65,7 +65,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
         XCTAssertTrue(monitors.first?.hasPrefix("SluiceApp/SluiceApp.swift:") == true, "\(monitors)")
     }
 
-    /// Pages stage 2b has moved to the verdict (docs/design-notes.md, “阶段 2b 交接清单”) read
+    /// Pages stage 2b has moved to the verdict read
     /// only `Core.networkVerdict`: not the old phase, its title or attention flag, nor the
     /// system's link report, and they write none of the network's words themselves (those come
     /// from `NetworkVerdictPresentation`, so the sidebar and the activity page cannot disagree).
@@ -128,7 +128,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
         XCTAssertEqual(offenders, [], "read `Core.networkVerdict` (NetworkVerdictPresentation) instead")
     }
 
-    /// Stage 2b's last step (docs/design-notes.md, “网络结论的归属”): the app's old network phase
+    /// Stage 2b's last step: the app's old network phase
     /// (`NetworkHealth`, its `Phase`, `title`, `needsAttention`, and the names built on it) is
     /// deleted, not kept beside the verdict. Nothing in the app, its tests, the scripts or the
     /// audit register names it again; a page that needs the network's state reads

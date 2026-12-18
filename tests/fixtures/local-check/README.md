@@ -18,7 +18,7 @@ tool caches. The app check builds the host architecture; the dmg check builds an
 VLESS (TLS and Reality), Trojan, Hysteria2 (both spellings), and AnyTLS.
 The credentials are fake and all endpoints are loopback. The parser also supports
 TUIC and SOCKS/HTTP share links; this fixture is not a complete protocol matrix.
-WireGuard native/YAML/share-link import and SSR support are defined by the current parser and protocol guide; their absence from `links.txt` is a fixture coverage limit, not lack of product support. See the [protocol guide](../../../docs/user-guide.md#协议与链式能力).
+WireGuard native/YAML/share-link import and SSR support are defined by the current parser and protocol guide; their absence from `links.txt` is a fixture coverage limit, not lack of product support.
 `clash.yaml` and `surge.conf` exercise file subscription imports through CLI
 `check` and `route`.
 

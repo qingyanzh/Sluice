@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The activity page's third row (design-system.md 7.4): the facts behind the flow, two cards of
+/// The activity page's third row: the facts behind the flow, two cards of
 /// one height: the subscriptions' traffic and this run's traffic by source. This Mac's network is
 /// the inspector's “这台 Mac” since 12-18.
 struct ActivityGlanceRow: View {
@@ -137,7 +137,7 @@ struct ActivityGlanceRow: View {
 
     // MARK: Traffic
 
-    /// This run's traffic by whose it was (design-system.md 7.4, 2026-12-09): the share of each
+    /// This run's traffic by whose it was: the share of each
     /// subscription, the hand-added nodes and direct, so it reads beside the subscriptions' quotas.
     /// The total each way is the inspector's 本次运行, the rate the status bar's, per app the panel's.
     @ViewBuilder private var traffic: some View {

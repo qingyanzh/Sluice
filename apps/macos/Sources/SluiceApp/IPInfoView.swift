@@ -189,7 +189,7 @@ struct LocalIPAddress: Identifiable, Equatable {
     }
 }
 
-/// The activity page's default route and exit (`design-system.md` 7.4): the route as one row
+/// The activity page's default route and exit: the route as one row
 /// (outbound mode › group › node, the node's measurement under it), the IPv4 and IPv6 exits,
 /// and what the takeover covers. One 重新检测 for the whole page; nothing folded away.
 struct ExitRouteCard: View {

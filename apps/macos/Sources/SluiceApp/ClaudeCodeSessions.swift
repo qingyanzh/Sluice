@@ -307,7 +307,7 @@ struct ClaudeCodeSessions {
         !text.isEmpty && text.count <= 128 && text.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }
     }
 
-    /// A backup folder's name: a machine format (design-system.md 6.7).
+    /// A backup folder's name: a machine format.
     private static func stamp(_ date: Date) -> String { MachineFormat.compactStamp(date) }
 }
 
@@ -322,7 +322,7 @@ enum ClaudeSessionSaveLog {
 
     /// Lines reporting a failed save logged at or after `since` (local time, as Claude writes).
     static func failures(in text: String, since: Date) -> [String] {
-        // Reads Claude's log stamps: a machine format (design-system.md 6.7).
+        // Reads Claude's log stamps: a machine format.
         return text.split(separator: "\n").compactMap { line -> String? in
             guard line.contains("[error] Failed to save session"), line.count > 19,
                   let date = MachineFormat.logStamp(String(line.prefix(19))), date >= since else { return nil }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The main menu (design-system.md 3.4): the one complete list of commands. Menus run from the
+/// The main menu: the one complete list of commands. Menus run from the
 /// most general to the most specific: 代理 (the whole running state), 规则与策略 (this profile's
 /// objects), 请求 (one piece of traffic). A command that cannot run now is disabled, not hidden.
 struct MainMenuCommands: Commands {

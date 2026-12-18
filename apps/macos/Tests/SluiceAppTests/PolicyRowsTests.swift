@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// The policy table's rows (design-system.md 7.3): what a group leads to and what a search keeps.
+/// The policy table's rows: what a group leads to and what a search keeps.
 final class PolicyRowsTests: XCTestCase {
     private func group(_ name: String, _ type: String = "select", selected: String, _ options: [(String, Int?)]) -> PolicyGroup {
         PolicyGroup(group: name, type: type, selected: selected, options: options.map { GroupOption(name: $0.0, latencyMs: $0.1) })

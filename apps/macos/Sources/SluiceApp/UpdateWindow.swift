@@ -302,7 +302,7 @@ struct UpdateView: View {
 
     /// How the check came out, once it has: up to date or installed is fine, an update that
     /// could not finish needs attention. Checking, an update found and its download are no
-    /// verdict, so they carry no colour (design-system.md 6.4).
+    /// verdict, so they carry no colour.
     private var verdict: Verdict? {
         switch driver.phase {
         case .failed: .attention
@@ -332,7 +332,7 @@ struct UpdateView: View {
     }
 
     /// A version: the new one in primary ink and a heavier weight, not in the accent (a capsule
-    /// is no place for it, design-system.md 6.4).
+    /// is no place for it).
     private func chip(_ text: String, strong: Bool) -> some View {
         Text(text).font(strong ? DS.captionStrong : DS.footnote).monospacedDigit()
             .foregroundStyle(strong ? DS.ink : DS.ink2)

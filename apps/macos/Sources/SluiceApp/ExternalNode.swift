@@ -160,8 +160,7 @@ struct ExternalNodeForm: View {
                 SheetSwitchRow(title: "经此程序转发 UDP", detail: "程序的 SOCKS5 不支持 UDP 转发时关闭", isOn: $node.udp)
             }
             if core.networkExtensionUsed {
-                // A caution: the verdict colours its symbol, the sentence stays in ink
-                // (design-system.md 6.4, attention colours only a reading or a symbol).
+                // A caution: the verdict colours its symbol, the sentence stays in ink.
                 Label {
                     Text("当前通过系统扩展接管网络，系统扩展无法启动程序；外部程序节点需使用辅助程序方式")
                         .foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)

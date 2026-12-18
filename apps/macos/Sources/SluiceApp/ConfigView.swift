@@ -29,7 +29,7 @@ struct ConfigView: View {
     private var textShown: Bool { showText || draft.text != draft.saved || draft.changedOnDisk }
 
     /// 概况 / 配置文本, the profile list on a narrow window, 新建配置 and the occasional actions,
-    /// as Finder's toolbar items (docs/design-system.md 7.3).
+    /// as Finder's toolbar items.
     @ViewBuilder private func toolbarItems(narrow: Bool) -> some View {
         PageChoice(id: "profile.view", title: "显示", options: [(false, "概况"), (true, "配置文本")],
                    selection: Binding(get: { textShown }, set: { showText = $0 }), expanded: true,
@@ -49,7 +49,7 @@ struct ConfigView: View {
                     }
             }
         }
-        // The text's own commands, only while it shows (docs/design-system.md 7.3): 还原, 检查,
+        // The text's own commands, only while it shows: 还原, 检查,
         // 保存并应用 (⌘S), as a document window's toolbar.
         if textShown {
             PageItem("profile.revert") {
@@ -118,7 +118,7 @@ struct ConfigView: View {
                         ConfigEditor(text: $draft.text, errorLine: errorLine, jump: errorJump)
                     } else {
                         // The profile's overview as a grouped form; it does not list the other
-                        // pages (docs/design-system.md 3.2, 7.3): they are in the sidebar.
+                        // pages: they are in the sidebar.
                         // One column across the page: the overview reads top to bottom (VM 12-12:
                         // its one group sat in the left column of two).
                         // One column (user 12-17: “配置界面也是一坨”): the profile in use, then the

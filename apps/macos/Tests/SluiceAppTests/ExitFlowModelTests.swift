@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// The activity page's exit flow (docs/design-system.md 7.4, 2026-12-10): the tracker keeps the
+/// The activity page's exit flow: the tracker keeps the
 /// structure (rows, cards, order) steady and only the readings follow the traffic. Each test
 /// drives it second by second, as the page does.
 final class ExitFlowModelTests: XCTestCase {

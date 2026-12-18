@@ -2,7 +2,7 @@ import SluiceMenuKit
 import AppKit
 import SwiftUI
 
-/// The panel's six views (docs/design-system.md 3.3): five looks at one live feed and the core's
+/// The panel's six views: five looks at one live feed and the core's
 /// log. The panel is their only home; the main window shows state and configuration.
 enum RequestsViewKind: String, CaseIterable, Identifiable {
     case recent, active, dns, clients, traffic, logs
@@ -218,7 +218,7 @@ extension Core {
     }
 }
 
-/// The panel window: requests, DNS, clients, traffic and the log (design-system.md 3.3). One of
+/// The panel window: requests, DNS, clients, traffic and the log. One of
 /// it; it keeps updating after the main window closes, and its jumps (rules, groups, nodes) open
 /// the main window.
 struct PanelWindow: View {
@@ -347,14 +347,13 @@ private struct RequestsClientsView: View {
 }
 
 /// The one outbound label, the same on every page (rules, requests, details): the policy action's
-/// short name in body ink, no colour and no symbol (`docs/design-system.md` 6.4: DIRECT, REJECT and
-/// a proxy are actions, not verdicts; a red dot reads as "this rule is broken"). Never bold: the
+/// short name in body ink, no colour and no symbol. Never bold: the
 /// name is a value in the row, not its title. A selected row gives it the system's selected colour.
 /// DIRECT and REJECT read as people say them (`Outbound.title`: 直连, 拒绝), the keyword in the help.
 struct OutboundTag: View {
     let name: String
     var body: some View {
-        // Node and group names are not cut in the middle (design-system.md 6.7); a column too
+        // Node and group names are not cut in the middle; a column too
         // narrow for them hides first.
         Text(Outbound.title(name)).font(DS.body)
             .cellForeground(DS.ink)

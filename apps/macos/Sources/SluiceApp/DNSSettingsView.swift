@@ -34,7 +34,7 @@ struct DNSSettingsView: View {
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
     }
-    /// The cache is the panel's DNS view; its button is a toolbar item (docs/design-system.md 7.3).
+    /// The cache is the panel's DNS view; its button is a toolbar item.
     @ViewBuilder private var toolbarItems: some View {
         PageItem("dns.cache") {
             Button { showCache() } label: { Label(LocalizedStringKey(AppCommand.panelView(.dns).title), systemImage: "list.bullet.rectangle") }

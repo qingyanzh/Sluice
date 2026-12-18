@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import SluiceApp
 
-/// The panel's sidebar column (`PanelSidebar.swift`, design-system.md 3.3).
+/// The panel's sidebar column (`PanelSidebar.swift`).
 final class PanelSidebarTests: XCTestCase {
     func testTheSidebarListsEveryViewOnce() {
         // The six views are the sidebar's rows (12-18), each with its own symbol.

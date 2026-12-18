@@ -1,5 +1,5 @@
 #!/bin/bash
-# Guest-only checks of the core's network path (docs/design-notes.md "网络结论的归属", stage 1):
+# Guest-only checks of the core's network path:
 # the rows of its state table the test VM can show. The guest reaches no public address (its
 # NAT through this Mac is blocked), so the network stays unproven here: idle it must never read
 # "internet down", a broken node is evidence only, and a fake portal must read "web login

@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The activity page's exits (design-system.md 7.4, 12-18): one row per exit in use, the apps
+/// The activity page's exits: one row per exit in use, the apps
 /// leaving through it under it. It replaced the curve diagram: with few apps the curves were one
 /// line and an empty half card, with many they tangled; they carried one fact (connected or not)
 /// and could not line up with the page. People look here for the exception (a guarded app on the

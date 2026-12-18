@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// One row of the panel's traffic table (design-system.md 3.3, 2026-12-09): an app and the bytes it
+/// One row of the panel's traffic table: an app and the bytes it
 /// moved, and through which exit, policy group and subscription. An app that used one exit is
 /// one row; an app that used several is a parent row with one child row per exit.
 struct AppTraffic: Identifiable, Equatable {

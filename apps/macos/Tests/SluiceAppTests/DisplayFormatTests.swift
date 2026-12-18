@@ -2,7 +2,7 @@ import Foundation
 import SluiceMenuKit
 import XCTest
 
-/// The table in `docs/design-system.md` 6.7 ("数字与时间的写法"), both language columns, with a
+/// How numbers and times are written, in both languages, with a
 /// fixed clock, time zone and locale so the result never depends on the machine running it.
 final class DisplayFormatTests: XCTestCase {
     private var savedLocale = DisplayFormat.locale

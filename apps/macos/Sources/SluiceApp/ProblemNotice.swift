@@ -7,7 +7,7 @@ struct ProblemNotice: Identifiable {
 
 /// Immediate attention for failures that can leave network settings unrestored.
 ///
-/// Built like every other dialog (docs/design-system.md 9.3): the header in the
+/// Built like every other dialog: the header in the
 /// warning tone, what to do on one card, the raw error on a second card that can be copied,
 /// then the footer. The sheet supplies its own margin.
 struct ProblemNoticeView: View {
@@ -52,7 +52,7 @@ struct ProblemNoticeView: View {
             SheetLabel("排查与解决")
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 // An ordinary symbol, in the text's ink: the header's symbol already says how
-                // serious it is (design-system.md 6.5).
+                // serious it is.
                 Image(systemName: "wrench.and.screwdriver").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
                 Text(privacy.redact(notice.notice.reason) ?? L("具体原因见错误详情与日志"))
                     .font(DS.body).foregroundStyle(DS.ink)

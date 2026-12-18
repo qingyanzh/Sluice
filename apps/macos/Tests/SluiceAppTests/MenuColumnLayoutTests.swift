@@ -3,7 +3,7 @@ import AppKit
 import XCTest
 @testable import SluiceApp
 
-/// The status menu's rows (design-system.md 9.5): quantities are system badges (C1, E1, G2);
+/// The status menu's rows: quantities are system badges (C1, E1, G2);
 /// the outbound mode, a group's choice and the network reading stand at the right in the one
 /// shared value row (`MenuColumnView`), which reads its edges from the system rows.
 final class MenuColumnLayoutTests: XCTestCase {
@@ -34,8 +34,7 @@ final class MenuColumnLayoutTests: XCTestCase {
     }
 
     /// A value written into the title at a tab stop is measured from the left: once the longest
-    /// row widens the menu it ends far from the arrow (design-system.md 9.5,
-    /// 2026-12-07). The status menu's code writes no tab stops.
+    /// row widens the menu it ends far from the arrow. The status menu's code writes no tab stops.
     func testStatusMenuWritesNoValueIntoTitles() throws {
         let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources")

@@ -2,7 +2,7 @@ import AppKit
 import SluiceMenuKit
 import SwiftUI
 
-// The panel's sidebar (design-system.md 3.3): the system's sidebar column at the window's root,
+// The panel's sidebar: the system's sidebar column at the window's root,
 // as the main window's, so it has the same glass, reaches the window's top edge under the window
 // buttons and folds with the system's switch. The request views (最近, 活动) fill it with their
 // app or host list, as they fill the inspector column (`WindowInspector`, the same object: who
@@ -25,7 +25,7 @@ extension EnvironmentValues {
     }
 }
 
-/// The panel's sidebar column (design-system.md 3.3): its band (window buttons, the switch at the
+/// The panel's sidebar column: its band (window buttons, the switch at the
 /// right edge) and the search at the top, the six views as rows, and under them the list the view
 /// on screen gives (最近 and 活动: apps or hosts).
 struct PanelSidebarColumn: View {
@@ -136,7 +136,7 @@ struct WindowHandleReader: NSViewRepresentable {
     func update(_ new: State) { if state != new { state = new } }
 }
 
-/// The app or host list (the user's plan C, design-system.md 3.3): at its top the app/host switch,
+/// The app or host list (the user's plan C): at its top the app/host switch,
 /// level with the table's header; under it all requests, then each app or host with its count, a
 /// red dot only where a connection failed; at its foot, level with the table's status line, which
 /// outcomes to show. Names keep one order so live updates never reshuffle them.

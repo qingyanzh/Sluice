@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// The windows' top band (docs/design-system.md 3.2): the system's toolbar.
+// The windows' top band: the system's toolbar.
 //
 // 12-18 the band was drawn by the app for a day: the system toolbar had laid the page's items over
 // the inspector, and switching pages was slow. Both came from where the inspector was attached
@@ -140,7 +140,7 @@ struct PageSearch: View {
 
 // MARK: the page's items
 
-/// The page's own items in the window's toolbar (docs/design-system.md 3.2), at the trailing edge
+/// The page's own items in the window's toolbar, at the trailing edge
 /// of the page's section. Only the page on screen declares any: pages kept alive behind it add none.
 struct PageToolbar<Items: View>: ViewModifier {
     let items: Items

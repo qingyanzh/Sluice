@@ -56,8 +56,7 @@ struct NewProfileSheet: View {
             SheetHeader(icon: "doc.badge.plus", title: "新建配置",
                         detail: "配置决定流量如何分流，节点由所有配置共用")
             // One choice of two: the system's segmented control, as "添加节点" switches its ways,
-            // with one line on what the chosen kind means (design-system.md 6.1, 6.8: no
-            // hand-drawn choice cards).
+            // with one line on what the chosen kind means.
             VStack(alignment: .leading, spacing: 8) {
                 // Its own width, at the leading edge (in a fixed frame it sits centred).
                 GlassSegmented(options: [(NewProfileMode.smart, L("智能配置"), nil), (.custom, L("自定义配置"), nil)], selection: $mode)

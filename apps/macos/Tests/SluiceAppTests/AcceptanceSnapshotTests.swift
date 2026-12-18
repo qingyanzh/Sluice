@@ -27,7 +27,7 @@ final class AcceptanceSnapshotTests: XCTestCase {
         core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
         for state in ["empty", "loading", "error"] {
             // The error state has a subscription in the profile itself: with none, a failed catalog
-            // read hides no node and the nodes page still leads with adding nodes (design-system 9.2).
+            // read hides no node and the nodes page still leads with adding nodes.
             if state == "error" {
                 try "[General]\n[Subscription]\n机场 = policy-path=\"https://sub.example/nodes\"\n[Rule]\nFINAL,DIRECT\n"
                     .write(toFile: core.configPath, atomically: true, encoding: .utf8)

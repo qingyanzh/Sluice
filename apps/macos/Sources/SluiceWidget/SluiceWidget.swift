@@ -4,7 +4,7 @@ import WidgetKit
 
 // Sluice's desktop and Notification Center widgets (WidgetKit). The system places, sizes, tints
 // and backs them; Sluice only lays out what the app wrote (`WidgetSnapshotStore`). Every word
-// and judgement comes from the app (docs/architecture.md section 3, design-system.md 9.4).
+// and judgement comes from the app (docs/architecture.md section 3).
 
 #if !WIDGET_RENDER
 @main

@@ -5,7 +5,7 @@ import Foundation
 // the quotas and their reset lines are written here already worded in the app's language; the
 // widget only lays them out. One file, rewritten when what it says changes.
 
-/// A judgement colour by meaning (design-system.md 6.4); the widget maps it to its colours.
+/// A judgement colour by meaning; the widget maps it to its colours.
 public enum WidgetTone: String, Codable, Sendable {
     /// `accent`: a quota with room left, drawn in the theme's blue as on the account page.
     case ok, attention, problem, neutral, accent

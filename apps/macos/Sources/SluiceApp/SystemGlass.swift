@@ -8,7 +8,7 @@ import SwiftUI
 //
 // Sizes are the system's control sizes (measured from AppKit on macOS 26): small 20 pt,
 // regular 24 pt, large 28 pt, extra large 36 pt (toolbar items, as Finder's); the title is
-// the system font at 13 pt regular in every size. See docs/design-system.md 6.
+// the system font at 13 pt regular in every size.
 
 /// The control size a Sluice button asks the system for.
 enum GlassButtonSize {
@@ -27,7 +27,7 @@ enum GlassButtonSize {
         switch self {
         case .regular: .regular
         case .large: .large
-        case .toolbar: .large  // 28 pt: one height for the whole toolbar, near 13 pt text (docs/design-system.md 6.1)
+        case .toolbar: .large  // 28 pt: one height for the whole toolbar, near 13 pt text
         }
     }
 }
@@ -57,7 +57,7 @@ private struct SystemGlassButton: View {
     @Environment(\.formRows) private var inRows
 
     var body: some View {
-        // Glass only on the control layer (docs/design-system.md 0.3, 6.1, 2026-12-09): the window
+        // Glass only on the control layer: the window
         // toolbar and what floats over content (desktop cards). In content, rows and dialogs a
         // button is the system's bordered push button, so its look, press and inactive-window
         // state are the system's own, as in System Settings and Finder.
@@ -83,7 +83,7 @@ private struct SystemGlassButton: View {
         .controlSize(size.control)
         .buttonBorderShape(circle ? .circle : .automatic)
         if circle {
-            // A symbol alone in content: borderless, neutral ink (design-system.md 6.1, class 7);
+            // A symbol alone in content: borderless, neutral ink;
             // as a washed capsule it read as an action (VM 12-15, the group editor's “−”).
             button.buttonStyle(.borderless).foregroundStyle(DS.ink2)
         } else if onHero {
@@ -276,7 +276,7 @@ struct ThemeCapsule: View {
 }
 
 
-/// The theme's push button in content (design-system.md 6.1, 12-12): the user found the
+/// The theme's push button in content: the user found the
 /// system's grey bezel heavy and unfinished beside the theme blue. A capsule of the system's
 /// height: a page's main action is solid theme blue with white words; every other action is
 /// theme-blue words on a faint theme wash; a destructive one the same in the error red; a
@@ -320,7 +320,7 @@ extension View {
     func themeButtons() -> some View { buttonStyle(ThemeButtonStyle()) }
 }
 
-/// The theme blue's roles (design-system.md 6.4): the only ways a view outside the shared styles
+/// The theme blue's roles: the only ways a view outside the shared styles
 /// takes the accent, each named for what it marks, as `Verdict` names the judgement colours.
 /// System controls take it through `.tint(DS.accent)` at the window root; links through
 /// `inlineLink()` or `InspectorLink`; buttons through `ThemeButtonStyle`. Labels, counts, ordinary
@@ -348,7 +348,7 @@ enum AccentRole {
 }
 
 /// What the system itself marks, in the system's colours, which follow the user's system accent
-/// rather than the theme blue (design-system.md 3.1, 6.4).
+/// rather than the theme blue.
 enum SystemMark {
     /// A row or tile selected in a list drawn by hand, as a table's selected row: the system's
     /// selection colour, its unemphasised grey while the window is not in front.
@@ -370,7 +370,7 @@ struct ThemeChoice<Value: Hashable> {
     var help: String? = nil
 }
 
-/// A choice of one value shown as its current value (design-system.md 6.1, class 4): the theme's
+/// A choice of one value shown as its current value: the theme's
 /// capsule, as the push buttons and pull-downs beside it, in place of the system pop-up, which drew
 /// a grey bezel in content and a blue one where a window tint reached it (user, 12-15: grey, blue
 /// and white buttons side by side). Each choice is a menu toggle, ticked when chosen; keyboard and

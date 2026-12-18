@@ -5,7 +5,6 @@ import SwiftUI
 // Every view in the app draws from these; nothing else defines colours or surfaces.
 
 /// Shared layout, colour, type and motion tokens for the macOS interface.
-/// See docs/design-system.md for the rules that use them.
 enum DS {
     static let gutter: CGFloat = 20
     static let gap: CGFloat = 12
@@ -51,7 +50,7 @@ enum DS {
     /// regular 24 pt, large 28 pt, and 36 pt for window toolbar items, as in Finder.
     static let controlHeight: CGFloat = 24
     static let largeControlHeight: CGFloat = 28
-    /// Every control in the window toolbar: one height, near 13 pt text (docs/design-system.md 6.1).
+    /// Every control in the window toolbar: one height, near 13 pt text.
     static let toolbarControlHeight: CGFloat = 28
     static let legacyCompactControlHeight: CGFloat = 24
     static let legacyLargeControlHeight: CGFloat = 30
@@ -69,7 +68,7 @@ enum DS {
     // lightness steps, so layers read as one family; sapphire is the single action colour;
     // state colours share one lightness and chroma band per mode, so none shouts. Text colours
     // hold 4.5:1 on every surface they sit on; chart series were checked for colour-blind
-    // separation (docs/design-system.md 6).
+    // separation.
     //
     //   layer        light      dark       OKLCH L light / dark
     //   page         #ECEFF3    #0E1114    0.950 / 0.175   window background
@@ -90,7 +89,7 @@ enum DS {
     //
     // State colours colour text and dots, and fill a surface only for a real alert.
 
-    /// Sluice's sapphire, the released 2.1.8's (design-system.md 6.4, 2026-12-09): the theme blue
+    /// Sluice's sapphire, the released 2.1.8's: the theme blue
     /// whatever accent the system has, applied to every window with `.tint(DS.accent)`.
     static let accent = tone(light: 0x3464C1, dark: 0x7DA2FF)
     /// Category hue: the system purple.
@@ -108,7 +107,7 @@ enum DS {
                            blue: CGFloat(v & 0xFF) / 255, alpha: 1)
         })
     }
-    /// Text inks, the released 2.1.8's (design-system.md 6.2): opaque and deep, so secondary text
+    /// Text inks, the released 2.1.8's: opaque and deep, so secondary text
     /// stays readable on every surface (the system's translucent label colours read too faint).
     /// Primary text: titles, names and every important word.
     // Neutral greys, as the Claude settings measure (#181818 / #646464 at the glyphs' darkest pixels, user 12-17): the blue-tinted
@@ -125,7 +124,7 @@ enum DS {
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
-    /// Verdict colours: the released 2.1.8's green, amber and red (design-system.md 6.4); views take
+    /// Verdict colours: the released 2.1.8's green, amber and red; views take
     /// them through `Verdict.color`.
     static let ok = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 91 / 255, green: 212 / 255, blue: 160 / 255, alpha: 1) : NSColor(srgbRed: 27 / 255, green: 122 / 255, blue: 78 / 255, alpha: 1) })
     /// Attention: amber.
@@ -175,7 +174,7 @@ enum DS {
         }
     }
 
-    /// Chart series in a fixed order: system colours (design-system.md 6.4).
+    /// Chart series in a fixed order: system colours.
     static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
     /// Traffic is one thing in two directions: download in sapphire, upload in a lighter
     /// sapphire (labelled with its figure, so it may sit under 3:1).
@@ -226,7 +225,7 @@ enum DS {
     static let iconRest = ink2
     static let iconGlyph = Font.body.weight(.semibold)
 
-    /// The window's background: the system's (design-system.md 6.3).
+    /// The window's background: the system's.
     static let page = Color(nsColor: .windowBackgroundColor)
     static let pageDeep = page
     /// A settings-style page (`WideForm`, user 12-17 after Claude Duet's settings): a light grey
@@ -273,7 +272,7 @@ enum DS {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF6 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
     })
 
-    /// Type: macOS text styles only (Apple HIG → Typography; docs/design-system.md 6.6).
+    /// Type: macOS text styles only (Apple HIG → Typography).
     /// Roles map to `Font.TextStyle`; the old names below are aliases until every call site
     /// uses a role name. No view writes a point size.
     static let display = Font.title2.weight(.semibold)          // 17: the one headline reading per screen
@@ -539,7 +538,7 @@ struct EmptyState: View {
     var secondary: (String, () -> Void)?
     var body: some View {
         ContentUnavailableView {
-            // Each text its own ink (design-system.md 6.2): left to the system, the title drew grey
+            // Each text its own ink: left to the system, the title drew grey
             // on a table and the inspector's root ink turned the description black.
             Label { Text(title).foregroundStyle(DS.ink) } icon: { Image(systemName: icon).foregroundStyle(DS.ink2) }
         } description: {
@@ -576,7 +575,7 @@ struct StatusBadge: View {
 //
 // No grey wells, no light-blue washes: a group inside a card is set off by a hairline, a tile
 // or a highlighted row by Liquid Glass. Colour appears only where it means something (state
-// badges, alerts, bars in their hue). See docs/design-system.md 6.
+// badges, alerts, bars in their hue).
 extension View {
     /// A group, code block or chip inside a card: the card's white with a hairline edge.
     func quietPanel<S: InsettableShape>(in shape: S) -> some View {
@@ -613,7 +612,7 @@ private struct RowHighlight<S: InsettableShape>: ViewModifier {
                 .animation(motion, value: selected || hovering)
         }
         .overlay {
-            // The system's selection colour, as a table's selected row (design-system.md 3.1).
+            // The system's selection colour, as a table's selected row.
             shape.strokeBorder(SystemMark.selection(activeWindow: appearsActive).opacity(0.45), lineWidth: 1)
                 .opacity(selected ? 1 : 0)
                 .animation(motion, value: selected)

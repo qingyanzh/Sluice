@@ -16,7 +16,7 @@
 //!   the monitor opens a TCP connection to a few public resolvers on port 443 itself.
 //! - `Unknown`: the monitor is not running (tests, the CLI) or the store cannot be read.
 //!
-//! The path (`path`, `docs/design-notes.md` "网络结论的归属"): the same evidence, split into
+//! The path (`path`): the same evidence, split into
 //! layers each with one owner, and one verdict, the lowest failed layer.
 //! - link: the reading above (`Offline` fails it).
 //! - captive: once a generation, a plain-HTTP request over the physical interface; a redirect
@@ -831,7 +831,7 @@ fn finish(f: impl FnOnce(&mut Machine, Instant) -> bool) {
     sync_pass(&mut shared);
 }
 
-/// The web-login pass this state calls for (docs/design-notes.md “认证网络与断网保护”): while
+/// The web-login pass this state calls for: while
 /// this generation's check found a login page, its addresses on this interface and the
 /// network's own DNS; otherwise none. The verdict is this module's; netops only writes it.
 fn wanted_pass(machine: &Machine, interface: &str, portal: &(u64, Vec<IpAddr>), dns: &[IpAddr]) -> Option<crate::privileged::CaptivePass> {

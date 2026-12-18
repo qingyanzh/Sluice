@@ -1,7 +1,6 @@
 import Foundation
 
-/// Readings the activity page derives from what the core already reports
-/// (`docs/design-system.md` 7.4). Pure functions: the page only shows their results.
+/// Readings the activity page derives from what the core already reports. Pure functions: the page only shows their results.
 enum ActivityFacts {
     struct FailingTarget: Equatable {
         /// Why a target fails: the core's code and stage (K4), or, from a core older than K4,

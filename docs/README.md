@@ -10,9 +10,7 @@
 | `AGENTS.md` | 现行 | 会话入口、硬约束、工作约定、常用命令 |
 | `docs/development.md` | 现行 | 当前状态、当前任务、唯一待办表、需要真机确认的清单 |
 | `docs/architecture.md` | 现行 | 产品定位、组成、事实与决定的归属、不变量、两种后端、隐患清单、特权边界与安全模型 |
-| `docs/design-system.md` | 现行 | 界面规则（按 Apple HIG 与系统接口）、逐页方案、文案、交互约定 |
 | `docs/acceptance.md` | 现行 | 测试环境、开发机约束、发版前手工用例、目前做不到的验证 |
-| `docs/user-guide.md` | 现行 | 使用与配置参考（开发、测试与高级配置用）：功能、配置语法、控制 API、兼容范围与行为边界 |
 | `docs/release.md` | 现行 | 打包、签名、公证、发布清单与门槛、发布历史 |
 | `deploy/README.md` | 现行 | 服务器首次部署 |
 | `deploy/UPGRADE-GUIDE.zh.md` | 现行 | 生产升级：按改动选择步骤、检查与回滚 |
@@ -26,7 +24,6 @@
 | `vendor/h3-quinn/SLUICE-PATCH.md` | 现行 | h3-quinn 的本地补丁范围与来源 |
 | `vendor/ipstack/SLUICE-PATCH.md` | 现行 | ipstack 的本地补丁范围与来源 |
 | `vendor/quinn-proto/SLUICE-PATCH.md` | 现行 | quinn-proto 的本地补丁与回归入口 |
-| `docs/design-notes.md` | 记录 | 内核与网络的设计记录（带日期）：当时的问题、规则、状态表与验证方案；代码注释引用它解释为什么 |
 
 第三方 README 保留上游原文，本地差异只写在对应的补丁说明里。
 

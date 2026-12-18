@@ -2,7 +2,7 @@ import SluiceMenuKit
 import SwiftUI
 
 /// One outbound's real connections over five minutes (K1), in words and a colour: the only place
-/// the activity page writes them (`design-system.md` 6.9 “同源”). The judgement is the core's
+/// the activity page writes them. The judgement is the core's
 /// `verdict` (`stats::quality`, its 300/500 ms and 90/98% bounds); nothing here compares a
 /// figure with a bound. Both figures are written together, since the core does not say which
 /// one decided.

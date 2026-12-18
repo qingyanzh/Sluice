@@ -12,7 +12,7 @@ struct NodeRecord: Identifiable {
     let filter: String
     let interval: String
     /// The subscription an imported node comes from; nil for any other node. Grouping and
-    /// filtering compare this, never a display string (design-system.md 6.9 数据).
+    /// filtering compare this, never a display string.
     var source: String? = nil
     /// A chain's hops, in order; empty for any other node.
     var hops: [String] = []
@@ -453,7 +453,7 @@ struct NodesView: View {
         }
         .paneHeader {
             // The title alone; source, filter, actions and search are the window's toolbar
-            // items, as Finder's (docs/design-system.md 7.3).
+            // items, as Finder's.
             PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
                 // The page's search, in the field at the top of the sidebar.
@@ -573,7 +573,7 @@ struct NodesView: View {
 
     // MARK: table
 
-    /// The columns and the order they give way (design-system.md 7.2, 9.3): the region first, then
+    /// The columns and the order they give way: the region first, then
     /// the protocol; the name and the latency never hide. The name's ideal is the longest name
     /// shown, so a long name sends the other columns away before it is cut.
     private var columns: TableColumnFit {
@@ -728,7 +728,7 @@ struct NodesView: View {
             // ⌫ runs the menu's delete, with its confirmation (3.4).
             if targets.count == 1 { rowCommands(targets)[.delete].map { if $0.enabled { $0.perform() } } }
         }
-        // 编辑 → 拷贝 (design-system.md 3.4): each selected node's share link, one a line; a node
+        // 编辑 → 拷贝: each selected node's share link, one a line; a node
         // without one (a subscription's, or one a link cannot fully say) by its name.
         .onCopyCommand {
             let records = rows.filter { selection.contains($0.id) }.map(\.record)
@@ -836,7 +836,7 @@ struct NodesView: View {
     }
 
     /// The status line, as Activity Monitor's: the count and the exceptions on the right, what is
-    /// going on (testing, reading, a failed read) on the left (design-system.md 7.2 5).
+    /// going on (testing, reading, a failed read) on the left.
     private func footer(rows: [NodeRow], total: Int) -> some View {
         let counts = NodeVerdicts(rows.filter { $0.heading == nil && !$0.record.isSubscription && PolicyRows.isMeasurable($0.record.reference) }.map(\.latency))
         let count = rows.count == total ? L("\(DisplayFormat.count(total)) 个节点")

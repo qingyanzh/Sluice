@@ -68,7 +68,7 @@ enum CommandPaletteModel {
     }
 
     static func commands(_ s: Snapshot) -> [PaletteCommand] {
-        // Every action is a main-menu command, named by `AppCommand` (design-system.md 3.4).
+        // Every action is a main-menu command, named by `AppCommand`.
         func command(_ c: AppCommand, _ action: PaletteCommand.Action, subtitle: String = "", keywords: String = "", section: PaletteCommand.Section = .action, title: String? = nil) -> PaletteCommand {
             PaletteCommand(id: c.id, section: section, title: title ?? c.shortTitle, subtitle: subtitle, icon: c.icon, keywords: keywords, action: action)
         }

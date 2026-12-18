@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// One policy group's facts (`PolicyGroupFacts`, design-system.md 6.9 同源): every place reads them
+/// One policy group's facts (`PolicyGroupFacts`): every place reads them
 /// and none works them out itself. A group row's exceptions keep one colour per meaning (6.4):
 /// "失败" is an error whether some or all members timed out; only a note on the group is for
 /// attention.

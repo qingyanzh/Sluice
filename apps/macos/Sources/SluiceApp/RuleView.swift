@@ -166,7 +166,7 @@ struct RuleView: View {
         }
         .onChange(of: target) { result = nil; error = nil }
         .onChange(of: testShown) { _, shown in if !shown { tableFocused = true } }
-        // The main menu acts on the selected rule (design-system.md 3.4).
+        // The main menu acts on the selected rule.
         .escapeClearsSelection(!selection.isEmpty) { selection = [] }
         .focusedSceneValue(\.pageCommands, pageCommands)
         .onChange(of: core.requestedPageAction, initial: true) { _, action in
@@ -231,7 +231,7 @@ struct RuleView: View {
     /// column was hidden and a module's rule read as local).
     private var hasSources: Bool { rules.contains { $0.source != nil || localLines[$0.id] == nil } }
 
-    /// The columns and the order they give way (design-system.md 7.2, 9.3): the source first, then
+    /// The columns and the order they give way: the source first, then
     /// the hits (narrow, and the one reading the core adds: VM 12-17 hid it first and kept the
     /// source), then the type; the number, the target and the policy never hide. The four that stay at the
     /// narrowest window (900 pt less the sidebar, about 680 pt of table) fit there with the
@@ -449,7 +449,7 @@ struct RuleView: View {
     /// The search field shortens on a narrow page (measured in the running window, macOS 27).
     static let searchFits = ToolbarFit(iconsOnly: 530, withText: 630)
 
-    /// Mail's grouping (docs/design-system.md 7.1): testing on its own; editing, adding and the
+    /// Mail's grouping: testing on its own; editing, adding and the
     /// occasional restore in one capsule; then the search.
     @ViewBuilder private var toolbarItems: some View {
         let disabled = skipped.values.map(\.count).reduce(0, +)
@@ -750,7 +750,7 @@ struct RuleView: View {
         let editable = core.canChangeProfile
         let local = localLines[rule.id]
         let several = deletable(targets)
-        // The requests this rule decided, in the panel (design-system.md 3.3).
+        // The requests this rule decided, in the panel.
         set.set(.showHitRequests) {
             core.requestFocus = RequestFocus(requestID: nil, host: rule.matchKey, rule: rule.matchKey)
             core.showPanel(.recent)

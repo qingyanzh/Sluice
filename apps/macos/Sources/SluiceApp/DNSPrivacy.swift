@@ -67,7 +67,7 @@ struct DNSPrivacy: Decodable, Equatable {
     enum CodingKeys: String, CodingKey { case verdict, facts; case localCauses = "local_causes" }
 }
 
-/// K2 in words (design-notes “活动页接入 K1–K4”): the “这台 Mac” DNS group's rows, all neutral. It
+/// K2 in words: the “这台 Mac” DNS group's rows, all neutral. It
 /// never feeds the activity page's conclusion: sending DNS directly is a rule's intent, not a failure.
 struct DNSPrivacyReading: Equatable {
     let privacy: DNSPrivacy

@@ -329,7 +329,7 @@ extension EnvironmentValues {
 }
 
 /// Page widths at which a toolbar item takes its wider form, one for each display mode (icons
-/// only; icons and names), measured in the running window (docs/design-system.md 7.1).
+/// only; icons and names), measured in the running window.
 struct ToolbarFit {
     let iconsOnly: CGFloat
     let withText: CGFloat
@@ -404,7 +404,7 @@ struct GlassSegmented<T: Hashable>: View {
 }
 
 extension View {
-    /// Every segmented control in content (design-system.md 6.1, class 选择): the chosen segment
+    /// Every segmented control in content: the chosen segment
     /// lifted on the grey track, as Finder's. In content the system fills it with the accent (the
     /// window's tint or the system blue); `.controlColor` kept it grey in light only and turned
     /// system blue in dark (VM 12-15: the panel's 应用/主机, settings' 中/大). One neutral lift
@@ -489,7 +489,7 @@ extension View {
     }
 
     /// A popover on the sheet surface instead of the system's frosted material, so lists and
-    /// details that open from a page look like the page (docs/design-system.md 6).
+    /// details that open from a page look like the page.
     func solidPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge = .top,
                                      @ViewBuilder content: @escaping () -> Content) -> some View {
         popover(isPresented: isPresented, arrowEdge: arrowEdge) {
@@ -560,7 +560,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     var subtitle: String?
     var compact = false
     /// The filters and actions go into the window toolbar, beside the title: one toolbar per
-    /// window, no row of controls in the page (docs/design-system.md 3, 6.1). Pages move here
+    /// window, no row of controls in the page. Pages move here
     /// one by one.
     var inToolbar = false
     @ViewBuilder var leading: Leading
@@ -624,7 +624,7 @@ struct CardModifier: ViewModifier {
     }
 }
 
-/// A block drawn on the page itself (design-system.md 4.7): no fill, no shadow; a hairline
+/// A block drawn on the page itself: no fill, no shadow; a hairline
 /// above it and the page's own spacing set it apart. Pages migrated to the flat look set
 /// `flatSurfaces`, and their `card()` and dashboard blocks draw this way.
 private struct FlatSurfacesKey: EnvironmentKey { static let defaultValue = false }
@@ -884,7 +884,7 @@ struct SystemSearchField: NSViewRepresentable {
 
 /// A state that is on or off (follow the latest, pause updates, show a pane): a plain button,
 /// its symbol in the accent while on and in the text colour while off; never greyed like a
-/// disabled control, never a solid fill (docs/design-system.md 7.1).
+/// disabled control, never a solid fill.
 struct PageStateButton: View {
     let title: String
     let symbol: String
@@ -956,7 +956,7 @@ struct WindowBarItems: View {
 }
 
 /// System Proxy as a toolbar switch: the system's toggle, filled with the accent when on (the
-/// takeover is the one solid accent the design keeps, docs/design-system.md 6.4), with the warning
+/// takeover is the one solid accent the design keeps), with the warning
 /// colour when it is on but the core is not running.
 struct SystemProxyToolbarSwitch: View {
     @Environment(Core.self) private var core
@@ -970,7 +970,7 @@ struct SystemProxyToolbarSwitch: View {
 }
 
 /// A takeover switch in the activity page's toolbar, as the released 2.1.8 drew it
-/// (design-system.md 3.2, 2026-12-09): the toolbar's own capsule, never filled; on, its icon,
+///: the toolbar's own capsule, never filled; on, its icon,
 /// name and the state dot after it take the theme blue, the warning colour when it is on but not
 /// doing its job; off, the dot is grey.
 struct TakeoverToolbarButton: View {
@@ -993,7 +993,7 @@ struct TakeoverToolbarButton: View {
                     .frame(width: 6, height: 6).frame(width: 10, height: 10)
                     .accessibilityHidden(true)
             }
-                // 13 pt regular, as every other word in the window (docs/design-system.md 6.2);
+                // 13 pt regular, as every other word in the window;
                 // the toolbar would otherwise set its titles heavier.
                 .font(DS.body)
                 .foregroundStyle(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(DS.ink))
@@ -1014,7 +1014,7 @@ struct SidebarTakeover: View {
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        // Lined up with the system list above, measured on macOS 27 (design-system.md 3.1): group
+        // Lined up with the system list above, measured on macOS 27: group
         // titles from 14 pt, row icons centred on 29 pt, row text from 46 pt, rows 32 pt tall.
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
@@ -1047,7 +1047,7 @@ struct SidebarTakeover: View {
         HStack(spacing: 4) {
             // The system's label levels, as the list's rows and titles use: a level lighter in a
             // window that is not in front, and unavailable reads as unavailable, as the toolbar's
-            // switches do (docs/design-system.md 6.1). The icons are drawn as the list's above
+            // switches do. The icons are drawn as the list's above
             // (13 pt, quiet ink); never blue: these are switches, not places.
             Image(systemName: icon).font(DS.body)
                 .foregroundStyle(enabled ? AnyShapeStyle(DS.ink.opacity(0.72)) : AnyShapeStyle(.tertiary)).frame(width: 26)
@@ -1151,7 +1151,7 @@ struct InkLabeledContent: LabeledContentStyle {
 }
 
 /// The window's inspector: the system's inspector column on the window's split view, so the
-/// toolbar gives it a section of its own with its switch alone in it (docs/design-system.md 3.2).
+/// toolbar gives it a section of its own with its switch alone in it.
 /// Attached to the split view, not to the detail column: there (before 12-18) its section of the
 /// toolbar took the page's items, it widened the window as it opened, and every page switch laid
 /// the window out again. The main window and the panel use the same one, filled by the page on
@@ -1180,7 +1180,7 @@ struct WindowInspectorColumn: ViewModifier {
         Group {
             if let content = inspector.content { content } else { Color.clear }
         }
-        // The inks of the page beside it (design-system.md 6.2).
+        // The inks of the page beside it.
         .foregroundStyle(DS.ink)
         .labeledContentStyle(InkLabeledContent())
         .themeButtons()

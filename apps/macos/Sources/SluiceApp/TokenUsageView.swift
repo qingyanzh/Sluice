@@ -142,7 +142,7 @@ final class TokenUsageStore: ObservableObject {
     }
 }
 
-/// Token 用量 as groups of the extension's form (design-system.md 7.3, 扩展页): the period
+/// Token 用量 as groups of the extension's form: the period
 /// (day, week or month, the system's segmented control in the group's header) with its total and
 /// its kinds of tokens, a Swift Charts bar chart stacked by model (click a bar to make it the
 /// period), then the models, the sources and, while the accounts extension is on, the accounts.

@@ -61,7 +61,7 @@ final class PolicyFlowLayoutTests: XCTestCase {
 }
 
 final class SidebarOrderTests: XCTestCase {
-    /// docs/design-system.md 3.1: activity alone and untitled, then 代理 and 高级 (last); ⌘1–⌘5 for
+    /// Activity alone and untitled, then 代理 and 高级 (last); ⌘1–⌘5 for
     /// the pages above 高级. Requests and the log are the panel window's, not pages here.
     func testTheSidebarHoldsActivityThenTwoGroupsWithAdvancedLast() {
         XCTAssertEqual(Pane.sections.map(\.1), [[.activity], [.policy, .nodes, .rule, .egressGuard], [.tokenUsage, .accounts],

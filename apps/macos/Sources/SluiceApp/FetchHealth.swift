@@ -1,8 +1,7 @@
 import Foundation
 import SluiceMenuKit
 
-/// A downloaded resource's last update (a rule set, a module), read once (`docs/design-system.md`
-/// 6.9 失败, 同源): the old content still in use is “更新未完成” (attention), nothing ever fetched
+/// A downloaded resource's last update (a rule set, a module), read once: the old content still in use is “更新未完成” (attention), nothing ever fetched
 /// is “尚无可用内容” (problem); the reason is the catalog's short sentence and the raw text stays
 /// on hover. The rule sets table, its inspector and footer, the rule inspector and the modules
 /// list read it; subscriptions say the same through `SubscriptionHealth`.

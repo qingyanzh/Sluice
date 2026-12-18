@@ -2,7 +2,7 @@
 import XCTest
 
 /// The activity page's conclusion reads facts other owners decide, in a fixed order of what the
-/// user must know first (`docs/design-system.md` 4.1, 4.7).
+/// user must know first.
 final class ActivitySummaryTests: XCTestCase {
     typealias Path = CoreNetworkPath
 
@@ -130,8 +130,7 @@ final class ActivitySummaryTests: XCTestCase {
         XCTAssertEqual(ActivitySummary.make(facts { $0.network = legacy }).basis, "内核版本较旧，仅报告链路层")
     }
 
-    /// Several problems are counted, each its own row with its own action (`design-system.md`
-    /// 7.4); one problem is the conclusion itself (12-12) and keeps only its own button.
+    /// Several problems are counted, each its own row with its own action; one problem is the conclusion itself (12-12) and keeps only its own button.
     func testProblemsAreCountedAndListedBelowNotInTheConclusion() {
         let warnings = ActivitySummary.make(facts { $0.problems = [("订阅即将到期", false)] })
         XCTAssertEqual(warnings.verdict, .attention)

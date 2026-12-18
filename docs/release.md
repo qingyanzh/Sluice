@@ -259,7 +259,7 @@ LICENSE_PUBLIC_KEY=… NETWORK_EXTENSION=1 scripts/build-app.sh
 
 Network Extension 权限属于受限制权限，ad-hoc 签名的主应用携带这些权限会被 macOS 拒绝启动，即使 `codesign --verify` 通过。构建脚本会拒绝缺少正式签名参数或配置文件的扩展打包；本地安装使用默认的 `scripts/build-dmg.sh`，通过 helper 提供增强模式。
 
-配置和运行行为见[使用与配置参考](user-guide.md#network-extension-与-icmp)。当前已通过类型检查和静态库链接；签名安装、真实路由接管、其他 VPN 共存与睡眠唤醒仍需实际环境验证，记录统一维护在[测试矩阵](acceptance.md)。
+当前已通过类型检查和静态库链接；签名安装、真实路由接管、其他 VPN 共存与睡眠唤醒仍需实际环境验证，记录统一维护在[测试矩阵](acceptance.md)。
 
 ## 发布历史
 

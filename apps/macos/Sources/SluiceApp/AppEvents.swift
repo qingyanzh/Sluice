@@ -13,7 +13,7 @@ enum AppEventLevel: String {
         case .critical: "紧急"
         }
     }
-    /// The level as a judgement (design-system.md 6.4): a warning needs attention, an error is a
+    /// The level as a judgement: a warning needs attention, an error is a
     /// problem; information and status are neutral, so they carry no colour of their own.
     var verdict: Verdict {
         switch self {
@@ -354,7 +354,7 @@ struct AppEventsView: View {
                                     Circle().fill(event.level.color).frame(width: 6, height: 6)
                                     Text(L(event.level.title)).foregroundStyle(event.level.color)
                                     Text("·").foregroundStyle(DS.ink2)
-                                    // A past moment (design-system.md 6.7): to the minute, today's without
+                                    // A past moment: to the minute, today's without
                                     // the date; seconds are noise in a list of what happened.
                                     Text(verbatim: DisplayFormat.moment(event.date))
                                         .foregroundStyle(DS.ink2)
@@ -616,7 +616,7 @@ struct NoticeStrip: View {
     @ViewBuilder private func toolbarLabel(unread: Bool) -> some View {
         if unread {
             // The badge says how serious (the worst item's verdict); with nothing to judge it is
-            // the plain unread mark, in the accent (design-system.md 6.4). The bell itself stays
+            // the plain unread mark, in the accent. The bell itself stays
             // the text colour.
             let badge = Self.worst(items)?.color ?? AccentRole.unread.color
             Label("通知", systemImage: "bell.badge")

@@ -3,7 +3,7 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-// Shared labels and controls for sheets (docs/design-system.md 9.3). Input backgrounds,
+// Shared labels and controls for sheets. Input backgrounds,
 // focus rings, menus, disabled states and keyboard traversal all come from the system.
 
 /// Header shared by every sheet: an accent tile, a title and one line on what to do; a

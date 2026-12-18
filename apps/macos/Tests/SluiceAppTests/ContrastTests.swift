@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-/// The text inks are the released 2.1.8's opaque tones (design-system.md 6.2): every tone meets
+/// The text inks are the released 2.1.8's opaque tones: every tone meets
 /// WCAG AA for small text (4.5:1) on the window and on a table's background, in both appearances,
 /// and the three stay apart. The window colour is the system's.
 final class ContrastTests: XCTestCase {

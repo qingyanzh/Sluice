@@ -1,7 +1,6 @@
 import Foundation
 
-/// The one place the network's conclusion is put into words (docs/design-notes.md,
-/// “网络结论的归属”): the owner's verdict, its evidence and where it comes from. While the core
+/// The one place the network's conclusion is put into words: the owner's verdict, its evidence and where it comes from. While the core
 /// runs that is its `path` verdict; the app never combines layer states itself. Without a core
 /// (or with a core older than the path) only the link is known, and the source says so.
 ///
@@ -183,7 +182,7 @@ struct NetworkVerdictPresentation: Equatable {
     }
 
     /// The basis under the conclusion: one sentence, the symptom and then its key evidence, no
-    /// subject and no full stop (`design-system.md` 7.4 “依据用语”). The layer's name and the
+    /// subject and no full stop. The layer's name and the
     /// check that saw it are in `basisHelp`. “已联网” only when every layer is fine.
     var basis: String {
         switch conclusion {
@@ -224,7 +223,7 @@ struct NetworkVerdictPresentation: Equatable {
         }
     }
 
-    /// The table in `design-system.md` 7.4 (“依据用语”): each code the core sends for a failed
+    /// The evidence wording: each code the core sends for a failed
     /// layer, as the basis says it. A code or layer the table does not name falls back to the
     /// layer's own sentence, never to the core's name.
     static func failureText(layer: CoreNetworkPath.Layer, code: CoreNetworkPath.Code?, node: String?) -> String {

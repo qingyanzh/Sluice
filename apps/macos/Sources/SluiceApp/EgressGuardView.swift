@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The egress guard page: the guard's state, one group per guarded service, then the
-/// protection options, as one system grouped form (docs/design-system.md 7.3).
+/// protection options, as one system grouped form.
 struct EgressGuardPage: View {
     var body: some View {
         EgressGuardView()
@@ -64,7 +64,7 @@ struct EgressGuardView: View {
             }
             if settings.entries.isEmpty {
                 // The services to pick are the toolbar's 添加守护 list: the page only says there
-                // are none yet (docs/design-system.md 7.3).
+                // are none yet.
                 Section {
                     ContentUnavailableView {
                         // Inks set on each text: in a grouped form the system draws the empty
@@ -250,7 +250,7 @@ struct EgressGuardView: View {
         }
     }
 
-    /// 立即检测 and 添加守护, as Finder's toolbar items (docs/design-system.md 7.3).
+    /// 立即检测 and 添加守护, as Finder's toolbar items.
     @ViewBuilder fileprivate func toolbarItems(_ settings: EgressGuardSettings) -> some View {
         PageItem("guard.check") {
             Button { Task { await core.refreshGuardFully() } } label: {

@@ -1,6 +1,6 @@
 # 架构：现状、目标与重构路线
 
-这份文档写 Sluice 由哪些部分组成、每个事实和决定归谁、必须始终成立的规则、特权与安全边界、要演进到什么结构。这里只写现行规则；内核与网络的规则当初为什么这样定，见 `design-notes.md` 里带日期的设计记录。怎么开发在 `AGENTS.md`，进度在 `development.md`。代码在哪里，用搜索定位，不另写代码地图。
+这份文档写 Sluice 由哪些部分组成、每个事实和决定归谁、必须始终成立的规则、特权与安全边界、要演进到什么结构。这里只写现行规则；规则当初为什么这样定，看 git 历史。怎么开发在 `AGENTS.md`，进度在 `development.md`。代码在哪里，用搜索定位，不另写代码地图。
 
 <!-- toc -->
 - [0. 产品定位（2026-11-20 定）](#0-产品定位2026-11-20-定)
@@ -31,7 +31,7 @@
 | 辅助程序 | `apps/macos/Sources/SluiceHelper` | root，launchd | 启动内核（增强模式）、断网保护（pf）、系统代理写入 |
 | 系统扩展 | `apps/macos/Sources/SluiceTunnel` | 系统扩展沙盒 | 增强模式的另一种后端：把包交给进程内的内核（`tunnel_ffi`） |
 | 菜单栏程序 | `SluiceMenuBar`、`SluiceMenuKit` | 用户 | 全屏时也能显示的菜单 |
-| 桌面小组件 | `apps/macos/Sources/SluiceWidget`、`SluiceWidgetShared` | App 沙盒，只读应用写的快照文件夹 | 出口守护与账号额度的系统小组件；不判断，只排版应用写好的快照（`design-system.md` 9.4） |
+| 桌面小组件 | `apps/macos/Sources/SluiceWidget`、`SluiceWidgetShared` | App 沙盒，只读应用写的快照文件夹 | 出口守护与账号额度的系统小组件；不判断，只排版应用写好的快照 |
 | 服务端 | `server/` | Linux 服务 | 账户、许可证、订单、后台、守护预设与上报 |
 | 官网 | `website/` | 静态 | 下载、文档、后台前端 |
 
@@ -69,7 +69,7 @@
 | 模板服务的候选地区排除 | 模板声明、内核subscription展开 | GroupDef动态来源过滤，native/YAML同一模型 | 已确认地区优先，未知才按模板正则；空拒绝，固定自定义成员不受来源过滤 |
 | 要告诉用户的问题 | 内核 `problem` 代码，应用 `NoticeCatalog` 文案 | `/v1/problems`、事件 `problems` | 已统一 |
 | 断网保护开关及 NE 全网接管要求 | 应用 `KillSwitchPolicy`，执行在辅助程序或系统扩展 | XPC / NE 连接选项；升级退出保留，IPv6 防绕行也要求全网接管 | 已统一 |
-| 是否处在网页认证、断网保护为认证放行什么 | 内核 `netstate`（判定与认证页地址，`sync_pass`），netops 按固定模板写 pf 子锚点 `com.apple/250.SluiceGuard/captive` | Helper 的断网保护只挂载这个子锚点，内核消失与 Helper 启动时清空 | 已统一（12-17，`design-notes.md`“认证网络与断网保护”） |
+| 是否处在网页认证、断网保护为认证放行什么 | 内核 `netstate`（判定与认证页地址，`sync_pass`），netops 按固定模板写 pf 子锚点 `com.apple/250.SluiceGuard/captive` | Helper 的断网保护只挂载这个子锚点，内核消失与 Helper 启动时清空 | 已统一（12-17） |
 | 系统代理接管 | 应用 `Core.takeoverSystem`，执行在辅助程序 | XPC | 已统一 |
 | 内核意外退出后是否重启 | 应用网络恢复 `Core.networkEnvironmentChanged`，条件 `NetworkRecoveryGate.recovers`，退避 `NetworkRecoveryGate` | 应用内部；内核在失去 netops、通道丢帧或守卫被触发时自行退出，交由这里重启 | 已统一（2026-12-05 补上只开增强模式的情况）；应用未运行时没有人重启 |
 | 内核实际能力 | 内核 `capability` | `/v1/status`、`capabilities.json` | 已统一 |

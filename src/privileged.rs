@@ -1,5 +1,4 @@
-//! The few things the core does that need root, behind one boundary (see "内核降权" in
-//! `docs/design-notes.md`).
+//! The few things the core does that need root, behind one boundary.
 //!
 //! Every system change the core makes is one of: a network tool that changes the system
 //! (`route add|delete|change`, `ifconfig <utun> inet6 …`, `networksetup -setdnsservers`,
@@ -40,8 +39,7 @@ pub enum Op {
     /// A raw ICMP (or ICMPv6) socket for DIRECT queries other than Echo; the reply carries its
     /// fd. The core already holds the utun, so this gives it nothing it could not send anyway.
     RawIcmp { v6: bool },
-    /// The system's default resolver through the core's own utun (docs/design-notes.md
-    /// “认证网络与系统 DNS”): a temporary configd key of netops' session, gone when netops is.
+    /// The system's default resolver through the core's own utun: a temporary configd key of netops' session, gone when netops is.
     /// No servers removes it. Physical services' DNS is never changed.
     TunnelDns { interface: String, servers: Vec<IpAddr> },
     /// While the network wants a web login (`netstate` decides): what the kill switch lets
@@ -55,7 +53,7 @@ pub enum Op {
 pub const CAPTIVE_ANCHOR: &str = "com.apple/250.SluiceGuard/captive";
 
 /// What a web login needs to leave this Mac while the kill switch holds everything else
-/// (docs/design-notes.md “认证网络与断网保护”): the system's own check (`captiveagent`, its own
+///: the system's own check (`captiveagent`, its own
 /// account) and the login page the network showed. Nothing a person's apps send to anywhere
 /// else, so a guarded service never leaves from the real address.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

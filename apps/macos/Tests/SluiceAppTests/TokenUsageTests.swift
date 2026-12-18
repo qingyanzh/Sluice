@@ -374,7 +374,7 @@ final class TokenUsageTests: XCTestCase {
     }
 
     func testMillionsAndSourceNames() {
-        // DisplayFormat.large (design-system.md 6.7): three significant digits, K to T.
+        // DisplayFormat.large: three significant digits, K to T.
         XCTAssertEqual(TokenReport.tokens(0), "0", "no tokens is 0, not a reading such as 0.00M")
         XCTAssertEqual(TokenReport.tokens(-5), "0")
         XCTAssertEqual(TokenReport.tokens(950), "950")

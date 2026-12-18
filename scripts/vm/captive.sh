@@ -1,6 +1,5 @@
 #!/bin/bash
-# Guest-only reproduction of “the login window of a captive network never appears”
-# (docs/design-notes.md “认证网络与系统 DNS”). A fake portal on an alias address of en0 answers
+# Guest-only reproduction of “the login window of a captive network never appears”. A fake portal on an alias address of en0 answers
 # DNS for every name and serves a login page; the service's DNS points at it, as a portal
 # network's DHCP would. macOS checks for a portal with a connection bound to en0, so its
 # lookup uses en0's scoped resolver: `scopedprobe` does the same. Each core in CORES runs
@@ -103,7 +102,7 @@ if left_en0; then sent=yes; else sent=no; fi
 info "the same request without the kill switch left en0: $sent"
 check "without the kill switch it leaves en0" "[ $sent = yes ]"
 
-# The fix (docs/design-notes.md “认证网络与断网保护”): while a core runs and its web-login check
+# The fix: while a core runs and its web-login check
 # sees a login page, the kill switch lets through the system's check by its own account
 # (_captiveagent), the login page's addresses (here the public 203.0.113.10 the redirect names)
 # on 80/443, and nothing else: no other address, no other port, no other account.

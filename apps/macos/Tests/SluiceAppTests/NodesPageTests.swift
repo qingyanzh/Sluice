@@ -2,7 +2,7 @@ import XCTest
 import SluiceMenuKit
 @testable import SluiceApp
 
-/// The nodes page (design-system.md 7.3): one reading per node everywhere, rows held while a test
+/// The nodes page: one reading per node everywhere, rows held while a test
 /// runs, the inspector's hours and groups.
 final class NodesPageTests: XCTestCase {
     private func group(_ name: String, _ type: String = "select", selected: String, _ options: [(String, Int?)]) -> PolicyGroup {

@@ -8,18 +8,7 @@ Custom profiles are the main workflow: define policy groups, ordered rules, DNS,
 
 Download the Apple Silicon or Intel installer from the [official download page](https://sluice.top/download.html). Published versions, signing state and accepted verification limits are recorded in the [release history](docs/release.md#发布历史). Unreleased source changes are tracked separately in [development status](docs/development.md).
 
-End users read the help on the website (`website/help.html`, `website/guide.html`). The [usage and configuration reference](docs/user-guide.md) (Chinese) is the complete record of features, configuration syntax, control API and behaviour limits, for development, testing and advanced configuration:
-
-| Task | Reference |
-| --- | --- |
-| Install, add nodes and enable a proxy | [Installation and first run](docs/user-guide.md#1-安装) |
-| Choose protocols or build proxy chains | [Protocols and chain capabilities](docs/user-guide.md#协议与链式能力) |
-| Import subscriptions or use managed templates | [Subscriptions](docs/user-guide.md#4-添加和更新订阅) |
-| Define rules and outbound modes | [Routing](docs/user-guide.md#5-规则与出站模式) |
-| Capture traffic with the helper or Network Extension | [Enhanced mode](docs/user-guide.md#6-增强模式tun) |
-| Configure service exit protection | [Egress Guard](docs/user-guide.md#出口守护) |
-| Decrypt HTTPS, rewrite requests or run scripts | [MITM and automation](docs/user-guide.md#7-mitm重写与脚本) |
-| Diagnose a problem | [Troubleshooting](docs/user-guide.md#9-故障排查) |
+End users read the help on the website (`website/help.html`, `website/guide.html`).
 
 ## Capabilities and boundaries
 
@@ -29,7 +18,7 @@ End users read the help on the website (`website/help.html`, `website/guide.html
 - System proxy and enhanced-mode capture; observed egress guards, runtime checks and redacted diagnostics.
 - Optional desktop account and Token-usage extensions, with separate extension installation and data-access boundaries.
 
-The [protocol matrix and compatibility limits](docs/user-guide.md#10-兼容范围与未实现功能) distinguish configuration support from independently tested interoperability. [Acceptance](docs/acceptance.md) lists what still needs a VM or a dedicated machine. Neither a successful build nor one protocol run proves every backend or network scenario.
+[Acceptance](docs/acceptance.md) lists what still needs a VM or a dedicated machine. Neither a successful build nor one protocol run proves every backend or network scenario.
 
 ## Build and contribute
 
@@ -64,7 +53,6 @@ cargo build --release
 | Product architecture, ownership, invariants and the privileged helper's trust boundaries | [Architecture](docs/architecture.md) |
 | Current work and the ordered backlog | [Development status](docs/development.md) |
 | How work is done | [AGENTS.md](AGENTS.md) |
-| UI rules, the user's decisions and copy | [Design standard](docs/design-system.md) |
 | Test environments and manual acceptance cases | [Acceptance](docs/acceptance.md) |
 | Account service and API | [Server](server/README.md), [account contract](website/AUTH.md) |
 | Website development | [Website](website/README.md) |

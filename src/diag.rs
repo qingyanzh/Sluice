@@ -563,7 +563,7 @@ fn copy_dir_redacted(src: &Path, dst: &Path, keep: impl Fn(&str) -> bool) -> Res
     Ok(n)
 }
 
-/// The helper's protected log store (docs/design-notes.md “受保护的日志库”).
+/// The helper's protected log store.
 const PROTECTED_LOGS: &str = "/Library/Logs/Sluice";
 /// How far back a bundle reaches into the store's archives.
 const BUNDLE_ARCHIVE_WINDOW: Duration = Duration::from_secs(72 * 3600);

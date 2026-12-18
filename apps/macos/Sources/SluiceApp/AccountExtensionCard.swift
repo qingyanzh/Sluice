@@ -13,7 +13,7 @@ struct AccountExtensionCard: View {
     @State private var uninstalling = false
     @State private var eraseAccounts = false
 
-    /// The extension as the first group of its page (design-system.md 7.3, 扩展页): what it is and
+    /// The extension as the first group of its page: what it is and
     /// its switch; under it its state, and its install, update and location rows (folded once it
     /// is installed, as they are seldom needed).
     var body: some View {

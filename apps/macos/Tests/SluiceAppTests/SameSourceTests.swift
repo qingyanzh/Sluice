@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-/// One fact, one owner (`docs/design-system.md` 6.9 同源): each owner below is the only place its
+/// One fact, one owner: each owner below is the only place its
 /// fact is decided; these pin what it says so the pages that read it agree.
 @MainActor
 final class SameSourceTests: XCTestCase {

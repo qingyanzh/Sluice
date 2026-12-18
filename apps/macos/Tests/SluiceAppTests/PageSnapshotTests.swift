@@ -119,12 +119,12 @@ final class PageSnapshotTests: XCTestCase {
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsMixed, fakeIPRange: "198.18.0.0/15")
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsQuiet, fakeIPRange: nil)
             }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top))),
-            // The route section as the page draws it, in the system grouped form (design-system.md 7.4).
+            // The route section as the page draws it, in the system grouped form.
             ("activity-route", AnyView(Form { ExitRouteCard(pane: .constant(.activity)) }.formStyle(.grouped)
                 .frame(width: 820, alignment: .top))),
             // Every conclusion the page can draw, so states the fixture cannot reach are seen too.
             ("activity-conclusions", AnyView(Self.activityConclusions())),
-            // The panel window's six views (design-system.md 3.3).
+            // The panel window's six views.
             ("requests", AnyView(PanelView(pinned: .recent))),
             ("requests-active", AnyView(PanelView(pinned: .active))),
             ("requests-dns", AnyView(PanelView(pinned: .dns))),

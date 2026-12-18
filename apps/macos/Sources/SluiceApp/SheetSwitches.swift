@@ -1,6 +1,6 @@
 import SwiftUI
 
-// On/off choices in a dialog (docs/design-system.md 9.3): never checkboxes. Each
+// On/off choices in a dialog: never checkboxes. Each
 // choice is a settings row — the name, a grey line on what it does, the switch at the trailing
 // edge — and related rows share one grouped card, parted by hairlines that start where the
 // words start.

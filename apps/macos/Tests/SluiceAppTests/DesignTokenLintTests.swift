@@ -1,6 +1,6 @@
 import XCTest
 
-/// The design standard (`docs/design-system.md`) says every radius, button style and text
+/// The design standard says every radius, button style and text
 /// style comes from `DS`. This reads the app's sources and fails on a new exception, so the
 /// interface cannot drift back one literal at a time.
 final class DesignTokenLintTests: XCTestCase {
@@ -112,7 +112,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use .buttonStyle(.borderless) for an icon-only button")
     }
 
-    /// Buttons are the system's (design-system.md 6.1, 2026-12-09): bordered in content through
+    /// Buttons are the system's: bordered in content through
     /// `glassButton`/`glassMenu`, `.borderless` for a bare symbol, `.link` for words, `.plain` for a
     /// whole-row tap. Glass is chosen in one place (`SystemGlass.swift`: the toolbar and desktop
     /// cards), so a view never asks for `.glass` itself.
@@ -149,17 +149,17 @@ final class DesignTokenLintTests: XCTestCase {
     private static let migrating: Set<String> = []
 
     /// Effects the system draws itself (scroll edges, the toolbar's backing, scrollers) follow
-    /// the system, so they change with it (docs/design-system.md 6.3). A view that overrides one
+    /// the system, so they change with it. A view that overrides one
     /// must be registered there with its reason, one table row per spelling and file; a row
     /// whose override is gone fails too, so the table stays the true list.
     func testSystemDefaultOverridesAreRegistered() throws {
         let overrides = ["scrollEdgeEffectStyle(", "scrollEdgeEffectHidden(", "preferredScrollEdgeEffectStyle",
                          "NSScrollEdgeEffectStyle", "toolbarBackgroundVisibility(", "scrollerStyle =",
-                         // design-system.md 6.8: what keeps the system's surfaces, materials and
+                         // What keeps the system's surfaces, materials and
                          // inactive-window selection from showing.
                          "ignoresSafeArea(", "effect.isHidden", "scrollContentBackground(.hidden)",
                          "isEmphasized: Bool { get { true }",
-                         // design-system.md 3.1: the sidebar table's own selection turned off.
+                         // The sidebar table's own selection turned off.
                          "selectionHighlightStyle = .none", "method_exchangeImplementations("]
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
         let section = try String(contentsOf: root.appendingPathComponent("apps/macos/Tests/system-overrides.md"), encoding: .utf8)
@@ -198,7 +198,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(clips, [], "the main window's page container must not clip: content has to pass under the toolbar")
     }
 
-    /// Table headers are the system's, translucent as Finder's (`docs/design-system.md` 6.3 item 4):
+    /// Table headers are the system's, translucent as Finder's:
     /// no header cell draws its own background or highlight, and no header gets its own height.
     func testTableHeadersAreDrawnByTheSystem() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
@@ -221,31 +221,14 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "table headers are the system's: no own background, highlight or height")
     }
 
-    /// `docs/design-system.md` 6.6 is the only source of the type scale: each role is a macOS
-    /// text style. The `DS` token of every row must be written as that style, and point sizes
-    /// appear in `DS` only for the listed exceptions.
-    func testTypeTokensAreTheSpecTable() throws {
+    /// Type tokens are macOS text styles: point sizes appear in `DS` only for the listed exceptions.
+    func testTypeTokensAreTextStyles() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
-        let spec = try String(contentsOf: root.appendingPathComponent("docs/design-system.md"), encoding: .utf8)
         let tokens = try String(contentsOf: root.appendingPathComponent("apps/macos/Sources/SluiceApp/DesignSystem.swift"), encoding: .utf8)
-        let section = spec.components(separatedBy: "### 6.6").dropFirst().first?.components(separatedBy: "### 6.7").first ?? ""
-        let row = try NSRegularExpression(pattern: #"^\| [^|]+ \| `([A-Za-z]+)` \| `\.([a-z0-9]+)`"#, options: .anchorsMatchLines)
-        let rows = row.matches(in: section, range: NSRange(section.startIndex..., in: section)).map {
-            ((section as NSString).substring(with: $0.range(at: 1)), (section as NSString).substring(with: $0.range(at: 2)))
-        }
-        XCTAssertGreaterThanOrEqual(rows.count, 9, "the type table in design-system.md 6.6 was not found")
-        var wrong: [String] = []
-        for (token, style) in rows {
-            let line = tokens.components(separatedBy: "\n").first { $0.contains("static let \(token) = ") } ?? ""
-            // `Font.title` must not pass for `Font.title2`: the style name ends where a letter or digit would go on.
-            let written = try NSRegularExpression(pattern: "(Font\\.\(style)|\\(\\.\(style),)(?![A-Za-z0-9])")
-            if written.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) == nil { wrong.append("\(token) should be .\(style): \(line.trimmingCharacters(in: .whitespaces))") }
-        }
-        XCTAssertEqual(wrong, [], "DS type tokens differ from docs/design-system.md 6.6")
         let exceptions = ["navigation", "navigationSelected", "micro", "regionCode"]
         let sized = tokens.components(separatedBy: "\n").filter { $0.contains("Font.system(size:") || $0.contains(".system(size:") }
             .filter { line in !exceptions.contains { line.contains("static let \($0) = ") } }
-        XCTAssertEqual(sized, [], "point sizes in DS outside the exceptions of design-system.md 6.6")
+        XCTAssertEqual(sized, [], "point sizes in DS outside the exceptions")
     }
 
     /// Views take type from `DS` only: no point sizes (symbols follow their line's style).
@@ -255,15 +238,15 @@ final class DesignTokenLintTests: XCTestCase {
         for (name, text) in try sources() where !Self.migrating.contains(name) {
             for (number, line) in text.components(separatedBy: "\n").enumerated()
             where literal.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil && !line.contains("TODO(type)")
-                // A glyph inside a fixed-size tile scales with the tile (design-system.md 6.6).
+                // A glyph inside a fixed-size tile scales with the tile.
                 && !line.contains("size: size *") && !line.contains("size: max(13, size *") {
                 found.append("\(name):\(number + 1)")
             }
         }
-        XCTAssertEqual(found, [], "use DS type tokens (docs/design-system.md 6.6)")
+        XCTAssertEqual(found, [], "use DS type tokens")
     }
 
-    /// Padding and stack spacing written as numbers stay on the grid (design-system.md 6.6):
+    /// Padding and stack spacing written as numbers stay on the grid:
     /// 0, 2, 4, 8, 12, 16, 20, 24, 32.
     func testSpacingIsOnTheGrid() throws {
         let allowed: Set<Double> = [0, 2, 4, 8, 12, 16, 20, 24, 32]
@@ -279,7 +262,7 @@ final class DesignTokenLintTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(found, [], "spacing off the grid (docs/design-system.md 6.6)")
+        XCTAssertEqual(found, [], "spacing off the grid")
     }
 
     func testIconOnlyButtonsHaveAName() throws {
@@ -401,7 +384,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use the cached report, decoder or config")
     }
 
-    /// One motion per kind of feedback (docs/design-system.md 9.2): a press sinks through
+    /// One motion per kind of feedback: a press sinks through
     /// `pressFeedback`, whose animation covers only the press (an `.animation(value: isPressed)` on
     /// a whole button also animated the selection the click made, so one list faded while the
     /// next snapped); hover and selection fade with `DS.highlight`, never a spring or a duration
@@ -422,8 +405,8 @@ final class DesignTokenLintTests: XCTestCase {
     }
 
     /// Reorderable lists all drag the same way, and live figures all move the same way
-    /// (`liveFigure`). A system `Table` reorders with the system's row drag (design-system.md
-    /// 12.1: `TableRow(…).draggable` and the rows' insertion drop, `{ index, … in`), so its
+    /// (`liveFigure`). A system `Table` reorders with the system's row drag
+    /// (12.1: `TableRow(…).draggable` and the rows' insertion drop, `{ index, … in`), so its
     /// selection, insertion line and drag image are the table's; every other list uses
     /// `reorderRow` (above or below the row, a parting slot with an insertion line, the selection
     /// along). The system `onMove`, a drop "onto" a row and a figure animated on its own each
@@ -444,7 +427,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "a Table reorders with TableRow.draggable and an insertion drop; other lists use reorderRow; figures use liveFigure")
     }
 
-    /// Things appear one of three ways (docs/design-system.md 9.2): in-flow content with
+    /// Things appear one of three ways: in-flow content with
     /// `.reveal`, marks and floating bars with `.float`, content swapped in place with `.opacity`.
     /// Sliding a block from its own top edge or popping a badge from nothing gave each its own.
     func testAppearingUsesTheSharedTransitions() throws {
@@ -459,7 +442,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use .reveal, .float or .opacity")
     }
 
-    /// The copy glossary (docs/design-system.md 8): one term per concept and a tool's
+    /// The copy glossary: one term per concept and a tool's
     /// neutral voice. Checked in every interface string of the app and the menu kit; comments
     /// are not interface text. A new exception means the glossary or the text is wrong.
     func testCopyFollowsTheGlossary() throws {
@@ -492,7 +475,7 @@ final class DesignTokenLintTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(found, [], "follow the copy glossary in docs/design-system.md 8")
+        XCTAssertEqual(found, [], "follow the copy glossary")
     }
 
     /// A test that did not pass reads "失败" in every reading and count (2026-12-11): a refused
@@ -539,7 +522,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(repeated, [], "write each key once in en.lproj/Localizable.strings")
     }
 
-    // MARK: Colour meanings and number formats (docs/design-system.md 6.4 and 6.7)
+    // MARK: Colour meanings and number formats
 
     /// The verdict colours (green, orange, red) say only how a check came out, and come only
     /// from `Verdict.color`: a view maps what an owner decided to a `Verdict`. Written anywhere
@@ -549,7 +532,7 @@ final class DesignTokenLintTests: XCTestCase {
         try assertOnlyRegistered(
             check: "判定色", pattern: #"DS\.(ok|warn|warnFill|fail)\b"#,
             owners: [("ActivityOverview.swift", "enum Verdict")],
-            why: "take the colour from Verdict(...).color (design-system.md 6.4)")
+            why: "take the colour from Verdict(...).color")
     }
 
     /// The accent marks a switch or choice that is on, a link, progress and the unread mark (the
@@ -562,10 +545,10 @@ final class DesignTokenLintTests: XCTestCase {
             check: "强调色", pattern: #"DS\.(accent|accentSolid|accentWash|accentGradient)\b|Color\.accentColor"#,
             owners: [("SystemGlass.swift", ""), ("DesignSystem.swift", "enum Hue")],
             exempt: #"\.tint\(DS\.accent\)"#,
-            why: "the accent is for selection, switches and links only (design-system.md 6.4)")
+            why: "the accent is for selection, switches and links only")
     }
 
-    /// Each accent role is used only in the files reviewed for it (design-system.md 6.4): the
+    /// Each accent role is used only in the files reviewed for it: the
     /// roles name the allowed uses, but a role can still be reached for anywhere, so a new file
     /// that takes one, or a file that takes it more often, fails here until it is reviewed and
     /// its count written below. A count that drops must come down too.
@@ -601,11 +584,11 @@ final class DesignTokenLintTests: XCTestCase {
                 problems.append("AccentRole.\(role) in \(name): \(files[name, default: 0]) uses, \(allowed[name, default: 0]) reviewed")
             }
         }
-        XCTAssertEqual(problems, [], "an accent use outside the reviewed files: check it against design-system.md 6.4, then update the count here")
+        XCTAssertEqual(problems, [], "an accent use outside the reviewed files: check it, then update the count here")
     }
 
     /// Dates, durations, bytes, percentages and big numbers are written one way across the
-    /// app, by `DisplayFormat` in the interface language (design-system.md 6.7). A view that
+    /// app, by `DisplayFormat` in the interface language. A view that
     /// formats on its own picks the system region instead ("更新于：11/20, 2:58 PM" on a Chinese
     /// page) or its own digits ("0.00 M" for no tokens). Formats a machine reads (file names,
     /// ledger keys, other programs' log stamps) have their one place too, `MachineFormat`.
@@ -615,10 +598,10 @@ final class DesignTokenLintTests: XCTestCase {
             pattern: #"(?<![A-Za-z0-9])DateFormatter\(\)|RelativeDateTimeFormatter|ByteCountFormatter|NumberFormatter|DateComponentsFormatter|MeasurementFormatter|\.formatted\(|Text\(.*,\s*(format|style):|String\(format:.*%[0-9]*\.?[0-9]*f|\\\([^"]*\) ms\b"#,
             owners: [("DisplayFormat.swift", ""), ("RateUnitFormatter.swift", ""), ("MachineFormat.swift", "")],
             folders: ["SluiceApp", "SluiceMenuKit", "SluiceMenuBar"],
-            why: "format numbers and dates with DisplayFormat (design-system.md 6.7)")
+            why: "format numbers and dates with DisplayFormat")
     }
 
-    /// A control that works is never drawn in the faint ink (`inkFaint`, design-system.md 6.2): a
+    /// A control that works is never drawn in the faint ink (`inkFaint`): a
     /// text button in it, a style that rests in it until hovered, or the faint link once
     /// drawn in it read as disabled (the panel review, 2026-12-06). The faint ink is for
     /// placeholders, empty states and a disabled control.
@@ -626,25 +609,25 @@ final class DesignTokenLintTests: XCTestCase {
         try assertOnlyRegistered(
             check: "提示灰控件", pattern: #"Button\((L\()?"[^"]*"\)?.*DS\.inkFaint|hovering[^?]*\? *\(?(hovering \? )?DS\.ink2? : DS\.inkFaint"#,
             owners: [],
-            why: "draw a working control in ink or ink2; inkFaint is for empty and unavailable (design-system.md 6.2)")
+            why: "draw a working control in ink or ink2; inkFaint is for empty and unavailable")
     }
 
-    /// A selected row's colour is the system's (design-system.md 6.8): text in a row that is
+    /// A selected row's colour is the system's: text in a row that is
     /// selected takes the hierarchical styles, which follow the window's active and inactive
     /// selection. Forcing white left white text on the grey selection of an inactive window.
     /// `foregroundColor` skips the app's `foregroundStyle(Color)`, which gives way to the selected
-    /// row's text colour (design-system.md 6.4, `SelectionInk`).
+    /// row's text colour.
     func testTextColoursGoThroughTheSelectionAwareStyle() throws {
         try assertOnlyRegistered(
             check: "旧着色", pattern: #"\.foregroundColor\("#, owners: [],
-            why: "use .foregroundStyle(colour): it turns with a selected row (design-system.md 6.4)")
+            why: "use .foregroundStyle(colour): it turns with a selected row")
     }
 
     func testSelectedRowsKeepTheSystemColour() throws {
         try assertOnlyRegistered(
             check: "选中纯白", pattern: #"\.increased \? [^:]*(Color\.white|NSColor\.white|\.white)\b"#,
             owners: [],
-            why: "in a selected row use .primary / .secondary (cellForeground), not white (design-system.md 6.8)")
+            why: "in a selected row use .primary / .secondary (cellForeground), not white")
     }
 
     private func assertOnlyRegistered(check: String, pattern: String, owners: [(file: String, block: String)],

@@ -1,7 +1,7 @@
 import SwiftUI
 import SluiceMenuKit
 
-/// A latency as the app writes it beside a name (design-system.md 6.4, 6.7): the reading alone,
+/// A latency as the app writes it beside a name: the reading alone,
 /// its colour saying the verdict, never followed by a word ("412 ms", not "412 ms · 偏慢";
 /// 2026-12-11), "失败" for a test that did not pass (its reason is the inspector's 原因 row), "—" before any reading, "正在测试…" while measuring. The words and the
 /// verdict come from `Verdict.latency`, the one latency judgement; this adds none.
@@ -34,7 +34,7 @@ struct LatencyReading: Equatable {
     var badgeText: String { state == .noRoundTrip ? "• " + text : text }
 
     /// `inTable` is kept for the call sites; every place writes the reading alone now, the
-    /// words are counted in the status line (design-system.md 4 item 2). `testing`: with a
+    /// words are counted in the status line. `testing`: with a
     /// last reading it stays, dimmed (`refreshing`); with none the text says it is measuring.
     init(milliseconds: Int?, testing: Bool = false, inTable: Bool = false) {
         if testing && milliseconds == nil { text = L("正在测试…"); state = .testing; return }
@@ -62,8 +62,7 @@ struct LatencyReading: Equatable {
     }
 }
 
-/// A latency in a table cell, as the released 2.1.8 drew it (design-system.md 6.4, latency
-/// column): a small dot in the verdict's colour (green normal, amber slow, red very slow or timed
+/// A latency in a table cell, as the released 2.1.8 drew it: a small dot in the verdict's colour (green normal, amber slow, red very slow or timed
 /// out) and the reading in the text colour, so the figures read clearly and the dots carry the
 /// verdict; a failed test writes "失败" in red. "—" before any reading, no dot; while measuring, the
 /// last reading stays dimmed, or "正在测试…" when there is none.

@@ -1033,7 +1033,7 @@ pub fn tunnel_addresses_held_elsewhere(range: Option<IpNet>) -> std::collections
 struct OwnedDns { tun: String, server: String }
 
 /// The system's DNS through Sluice lives on the tunnel's own service, never on a physical
-/// one (docs/design-notes.md “认证网络与系统 DNS”): an interface-bound lookup, which is how
+/// one: an interface-bound lookup, which is how
 /// macOS checks for a captive portal, keeps using the network's own resolver.
 pub const TUNNEL_DNS_KEY: &str = "State:/Network/Service/dev.sluice.Sluice.tunnel/DNS";
 

@@ -193,7 +193,7 @@ extension Core {
     /// One notice per outage of the network itself (layers 1–3 of the verdict, `networkDown`),
     /// and none for a network that comes back within its grace period (`NetworkNoticeGrace`):
     /// waking up, the interface takes a few seconds. A failed exit is the node's problem and
-    /// never announces one (design-notes “单个节点坏，直连正常”). The words are the verdict's
+    /// never announces one. The words are the verdict's
     /// (`NoticeCatalog.networkOffline`); “网络已恢复” only once the network works again, not
     /// while the core is still confirming it.
     private func publishNetworkChange(from before: NetworkVerdictPresentation) {

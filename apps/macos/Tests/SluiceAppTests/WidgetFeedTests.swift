@@ -3,7 +3,7 @@ import SluiceWidgetShared
 import XCTest
 @testable import SluiceApp
 
-/// The desktop widgets' data (`WidgetFeed`, `WidgetSnapshotStore`; design-system.md 9.4).
+/// The desktop widgets' data (`WidgetFeed`, `WidgetSnapshotStore`).
 @MainActor final class WidgetFeedTests: XCTestCase {
     private func folder() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("widget-\(UUID().uuidString)")

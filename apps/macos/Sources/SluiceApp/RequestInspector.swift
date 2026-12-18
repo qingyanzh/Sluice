@@ -4,7 +4,7 @@ import SwiftUI
 
 /// How one request was decided, link by link, from what the core recorded for it (the rule,
 /// the policies by name, the outbound, the server it reached) and the groups as they are now.
-/// The inspector only draws this (`docs/design-system.md` 4.8).
+/// The inspector only draws this.
 struct RequestDecision: Equatable {
     struct Group: Equatable {
         let name: String
@@ -82,7 +82,7 @@ struct RequestDecision: Equatable {
 
 }
 
-/// A matched rule as people read it (`docs/design-system.md` 7.3): what it matches first, then
+/// A matched rule as people read it: what it matches first, then
 /// where it sits, and the raw rule text last (the link's help). The core reports a rule by its
 /// text, "GEOIP-DAT,https://…/geoip.dat|CN"; this reads it as "GEOIP CN" with "规则集 geoip.dat ·
 /// 第 1 条" under it.
@@ -189,7 +189,7 @@ struct RuleReading: Equatable {
 }
 
 /// The request page's inspector: what the request is, the decision chain that answers "how did it
-/// go and where do I change it" (`docs/design-system.md` 1, 4.4), then its details.
+/// go and where do I change it", then its details.
 struct RequestInspector: View {
     @Environment(\.pageActive) private var pageActive
     enum Tab: String, CaseIterable, Identifiable {
@@ -295,7 +295,7 @@ struct RequestInspector: View {
     /// How it ended, with when and how long: one line, the colour only on the dot.
     private var verdictLine: some View {
         let verdict = RequestDecision.verdict(row, httpStatus: exchange?.status, httpFailed: exchange?.error != nil)
-        // Refused is the policy's action, not a failure: no dot (design-system.md 6.4).
+        // Refused is the policy's action, not a failure: no dot.
         let (text, tone): (String, Verdict?) = switch verdict {
         case .refused: (L("已拒绝"), nil)
         // Why, by the core's code and stage (K4); a core older than K4 says only that it failed.
@@ -476,7 +476,7 @@ struct RequestInspector: View {
         } else { Text(verbatim: "—") }
     }
 
-    /// A titled group on the page itself: a small title, then its rows (no well, `design-system.md` 4.7).
+    /// A titled group on the page itself: a small title, then its rows (no well).
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.bottom, 4)
@@ -485,7 +485,7 @@ struct RequestInspector: View {
     }
 
     /// Name and value rows as Finder's Get Info lays them out: names right-aligned in a column
-    /// as wide as the longest, values left-aligned on the same baseline (design-system.md 6.6, 6.7).
+    /// as wide as the longest, values left-aligned on the same baseline.
     private func fields<Content: View>(@ViewBuilder _ rows: () -> Content) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: DS.gap, verticalSpacing: DS.inline) { rows() }
     }
@@ -500,7 +500,7 @@ struct RequestInspector: View {
     }
 
     private var startText: String {
-        // The full moment here; the table's column has the time alone (design-system.md 6.7).
+        // The full moment here; the table's column has the time alone.
         guard row.startMs > 0 else { return row.time }
         let date = Date(timeIntervalSince1970: Double(row.startMs) / 1000)
         return DisplayFormat.date(date) + " " + DisplayFormat.timestamp(date)
@@ -601,7 +601,7 @@ struct RequestInspector: View {
                 }
                 .textSelection(.enabled).padding(.vertical, 4)
             }
-            // Done in place: a system button, not a link (design-system.md 6.1).
+            // Done in place: a system button, not a link.
             Button(L("拷贝全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
                 .glassButton().controlSize(.small).padding(.top, 4)
         }

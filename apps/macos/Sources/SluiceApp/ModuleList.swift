@@ -234,7 +234,7 @@ struct ModulesView: View {
     private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
 
     /// The modules as one system grouped list, earlier ones first (they win): each row its state,
-    /// switch and menu, dragged above or below another to reorder (docs/design-system.md 7.3).
+    /// switch and menu, dragged above or below another to reorder.
     var body: some View {
         Group {
             if entries.isEmpty {

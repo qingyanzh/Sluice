@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The activity page's exit flow (docs/design-system.md 7.4): apps on the left, exits on the
+/// The activity page's exit flow: apps on the left, exits on the
 /// right, a line for each app leaving through an exit. `ExitFlowTracker` decides what is drawn,
 /// once a second (not while drawing); this view only lays it out and draws it.
 struct ActivityExitFlowSection: View {
@@ -90,7 +90,7 @@ struct ActivityExitFlowSection: View {
                                                mode: display.mode, pinned: display.pinned, hidden: display.hidden)
         input.selected = selected
         // While the network is unproven or down no new target joins (its failures say nothing
-        // about the target); the rows already shown fade by the hold rule (design-notes K1–K4).
+        // about the target); the rows already shown fade by the hold rule.
         let failing = ActivityFacts.failingNow(core.connections, running: core.state == .running,
                                                networkWorks: core.networkVerdict.networkWorks, now: input.now)
         inspection.update(input, failing: failing, animated: !reduceMotion)
@@ -634,8 +634,7 @@ func unbroken(_ text: String) -> String { text.replacingOccurrences(of: " ", wit
 /// Readings joined by " · ", each kept whole: a narrow column breaks only at the dots.
 func readingLine(_ parts: [String?]) -> String { parts.compactMap { $0 }.map(unbroken).joined(separator: " · ") }
 
-/// The chosen row or card: the accent's "on" as an edge (a hand-drawn choice, design-system.md
-/// 6.4), grey while the window is not in front.
+/// The chosen row or card: the accent's "on" as an edge (a hand-drawn choice), grey while the window is not in front.
 struct ExitFlowSelection: View {
     let activeWindow: Bool
     var body: some View {
@@ -864,7 +863,7 @@ struct ExitFlowCard: View {
         }
     }
 
-    /// The region's flag before the name (content, design-system.md 6.5): the node's own leading
+    /// The region's flag before the name (content): the node's own leading
     /// flag, or one from its name; nil where there is no region (direct, an unknown one).
     static func flag(_ exit: ExitFlowModel.Exit) -> String? {
         switch exit.kind {
@@ -874,7 +873,7 @@ struct ExitFlowCard: View {
         }
     }
 
-    /// An SF Symbol where there is no flag (design-system.md 6.5: symbols only, no emoji): direct
+    /// An SF Symbol where there is no flag: direct
     /// is the app's direct symbol (`arrow.left.and.right`, as the outbound mode and the policy
     /// flow), a node of no known region a globe.
     static func symbol(_ exit: ExitFlowModel.Exit) -> String? {
@@ -989,7 +988,7 @@ struct EscapeKey: NSViewRepresentable {
     func updateNSView(_ view: Monitor, context: Context) { view.active = active; view.action = action }
 }
 
-/// Esc clears a page's table selection (design-system.md 6.9 键盘): one rule for every table page,
+/// Esc clears a page's table selection: one rule for every table page,
 /// through `EscapeKey`, so it works wherever the focus is in the window.
 private struct EscapeClearsSelection: ViewModifier {
     let selected: Bool

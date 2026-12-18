@@ -3,7 +3,7 @@ import AppKit
 /// `sluice://` links, for Shortcuts ("Open URLs"), scripts and other apps:
 ///
 /// - `sluice://open/<page>`: show a page (`policy`, `egressGuard`, `dns`, `tokenUsage`, `accounts`,
-///   …); `extensions` opens 设置 → 扩展, the extensions' switches (docs/design-system.md 2)
+///   …); `extensions` opens 设置 → 扩展, the extensions' switches
 /// - `sluice://open/requests?view=recent|active|dns|clients|traffic|logs`: the panel on that view
 ///   (without `view` it keeps the view it shows); `open/logs` its log, `open/dashboard` its 最近
 /// - `sluice://system-proxy/on|off|toggle`, `sluice://enhanced-mode/on|off|toggle`
@@ -50,7 +50,7 @@ enum URLCommand: Equatable {
         case "open":
             guard let argument else { return .open(nil) }
             // Requests and the log were main-window pages, the dashboard the old panel: their
-            // links open the panel (design-system.md 2).
+            // links open the panel.
             if argument == "dashboard" { return .panel(.recent) }
             if argument == "logs" { return .panel(.logs) }
             if argument == "requests" {

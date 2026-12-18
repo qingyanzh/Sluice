@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// What the activity page's inspector shows (design-system.md 7.4): the page sets it, the one
+/// What the activity page's inspector shows: the page sets it, the one
 /// inspector view reads it, so the column's view is never swapped (its width stays put). The
 /// model is the one the exit flow drew: worked out once per refresh, not again here.
 @Observable @MainActor final class ActivityInspection {

@@ -1,5 +1,4 @@
-//! The network path's fixed vocabulary and its one verdict (`docs/design-notes.md`, "网络结论的
-//! 归属"). Layers, states, sources and reason codes are closed tables, listed in
+//! The network path's fixed vocabulary and its one verdict. Layers, states, sources and reason codes are closed tables, listed in
 //! `resources/network-path.txt` for the app's decoder; `tests::the_path_tables_match_the_contract`
 //! keeps the two the same. Layer states and the verdict are built here and in `netstate` only.
 use serde_json::{json, Value};

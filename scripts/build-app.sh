@@ -109,7 +109,7 @@ cat > "$menu_app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-# Desktop widgets (WidgetKit extension; apps/macos/Sources/SluiceWidget, design-system.md 9.4).
+# Desktop widgets (WidgetKit extension; apps/macos/Sources/SluiceWidget).
 # Its id is under the app's; the system lists it in the widget gallery once the app has run.
 widget="$app/Contents/PlugIns/SluiceWidget.appex"
 mkdir -p "$widget/Contents/MacOS" "$widget/Contents/Resources"

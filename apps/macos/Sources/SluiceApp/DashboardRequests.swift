@@ -63,7 +63,7 @@ final class DashboardRequest: Identifiable, Equatable {
     private var searchText = ""
     var processPath: String?
     var clientIdentity: String? { AppNames.identity(process, path: processPath) }
-    /// The time column: 24-hour, two digits (`DisplayFormat`, design-system.md 6.7).
+    /// The time column: 24-hour, two digits (`DisplayFormat`).
     static func timestamp(_ ms: Int64) -> String {
         ms > 0 ? DisplayFormat.timestamp(Date(timeIntervalSince1970: Double(ms) / 1000)) : DisplayFormat.none
     }
@@ -141,7 +141,7 @@ final class DashboardRequest: Identifiable, Equatable {
     }
 
     /// Bytes as a reading: "—" when the request never carried any (refused, or failed before
-    /// a connection), so a column of failures does not read as measured zeros (design-system.md 6.7).
+    /// a connection), so a column of failures does not read as measured zeros.
     /// The table writes whole numbers, the inspector one decimal (6.7, `BytePrecision`).
     static func bytesText(_ bytes: UInt64, of row: DashboardRequest, precision: DisplayFormat.BytePrecision = .list) -> String {
         if bytes == 0, row.up == 0, row.down == 0 {
@@ -202,7 +202,7 @@ extension RequestFacts {
 }
 
 /// Marks a request whose connection failed (a verdict, `Verdict.problem`). A refused request is a
-/// policy action, not a failure, and is not marked (design-system.md 6.4); a normal row keeps the
+/// policy action, not a failure, and is not marked; a normal row keeps the
 /// space empty so the times stay aligned. A selected row keeps the dot as it is: the system draws
 /// the selection around it.
 struct RequestStatusDot: View {

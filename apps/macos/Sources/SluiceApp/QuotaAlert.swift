@@ -102,7 +102,7 @@ enum QuotaAlertText {
 /// The quota alert on an accounts page: a measured quantity shown as one, not a sentence. The
 /// window and whose it is, a bar of what is left with the figure and the reset time. It names no
 /// account to go to: the list below shows every account's figures (no recommendation the reader
-/// can see for themselves, design-system.md 4.2).
+/// can see for themselves).
 extension QuotaAdvice {
     /// The alert as the accounts page's one line: “五小时额度即将用完 · a…a@….com 剩余 7%，
     /// 1 小时 30 分钟后重置”.
@@ -217,7 +217,7 @@ struct QuotaAlertEditor: View {
                         .liveFigure(Double(line))
                     Text("时提醒").font(DS.bodyStrong).foregroundStyle(words)
                     Spacer(minLength: 8)
-                    // A setting, not a reading: no verdict colour (design-system.md 6.4).
+                    // A setting, not a reading: no verdict colour.
                     Text(String(format: L("剩余不足 %@"), QuotaAlertLine.percent(100 - line)))
                         .font(DS.body.monospacedDigit()).foregroundStyle(on ? DS.ink2 : DS.inkFaint)
                 }

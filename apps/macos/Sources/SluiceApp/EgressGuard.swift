@@ -690,7 +690,7 @@ extension GuardStatus.Node {
     var dualStackExit: DualStackExit? { dualStack ? DualStackExit(ips: ips) : nil }
 }
 
-/// One guarded node's check, read once (`docs/design-system.md` 6.9 同源): the guard page's node
+/// One guarded node's check, read once: the guard page's node
 /// rows, the activity page's exit card, its help and the exit inspector all read it, so a node
 /// whose check expired (“待重新验证”) is never “出口不符” on one page and neutral on another.
 struct GuardNodeVerdict: Equatable {

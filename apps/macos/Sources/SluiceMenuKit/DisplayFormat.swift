@@ -1,13 +1,11 @@
 import Foundation
 
-/// The one place numbers, dates and durations are written for people (`docs/design-system.md`
-/// 6.7, "数字与时间的写法"): one spelling for each kind of value across the app and the menu bar,
+/// The one place numbers, dates and durations are written for people: one spelling for each kind of value across the app and the menu bar,
 /// in the interface language rather than the system region (a Chinese page in an English region
 /// otherwise reads "更新于：11/20, 2:58 PM"). Formats a machine reads (file names, ledger keys,
 /// ISO 8601) are not written here.
 ///
-/// Every function returns "—" for no reading and "0" for a reading that is truly zero
-/// (design-system.md 6.7 item 2).
+/// Every function returns "—" for no reading and "0" for a reading that is truly zero.
 public enum DisplayFormat {
     /// No reading yet: not measured, not connected, no data.
     public static let none = "—"
@@ -113,7 +111,7 @@ public enum DisplayFormat {
 
     // MARK: Amounts
 
-    /// How precisely an amount of bytes is written (`docs/design-system.md` 6.7): `.list` in
+    /// How precisely an amount of bytes is written: `.list` in
     /// tables and menus, a whole number to keep columns calm ("117 KB"); `.detail` where one
     /// item is read closely, such as an inspector, one decimal ("2.3 KB").
     public enum BytePrecision: Sendable { case list, detail }

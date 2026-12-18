@@ -26,8 +26,7 @@ struct PolicyLatencyLookup {
         }
         return nil
     }
-    /// The one reading of a node, or of a group by the node it uses now (design-system.md 6.9
-    /// 同源): the nodes table, its inspector, the policy table and inspector, the status menu and
+    /// The one reading of a node, or of a group by the node it uses now: the nodes table, its inspector, the policy table and inspector, the status menu and
     /// the activity page all read this, so one node shows one figure everywhere. The app's own
     /// test of the node first, else the core's group reading. REJECT, a group that chose nothing
     /// and a load-balance group ("*") have no reading (`PolicyRows.isMeasurable`); DIRECT is
@@ -85,7 +84,7 @@ enum MenuPolicyPresentation {
     }
 }
 
-/// The app a request belongs to, as one fact (design-system.md 6.9 同源): the sidebar's groups,
+/// The app a request belongs to, as one fact: the sidebar's groups,
 /// the filter, the search, the client column and its sort, and “仅显示此应用的请求” from other
 /// pages all read it. Its `key` is the app's identity, never its words: the bundle identifier of
 /// the app around the executable (a helper inside X.app/Contents/… is X.app), else the
@@ -103,7 +102,7 @@ struct ApplicationOwner: Equatable {
 
 enum ApplicationRequestFilter {
     /// The group of requests the core named no process for: empty, a fact, not the words shown
-    /// for it (`owner(_:).name`), so no decision compares display text (design-system.md 6.9 数据).
+    /// for it (`owner(_:).name`), so no decision compares display text.
     static let unidentified = ""
 
     /// The app that owns a client key (`AppNames.identity`: an executable path, a process name,

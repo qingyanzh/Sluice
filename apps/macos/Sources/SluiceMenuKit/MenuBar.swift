@@ -186,7 +186,7 @@ public struct MenuBarImageCache {
     }
 }
 
-/// The value at a row's right edge (design-system.md 9.5). `text` and `newItems` are the system
+/// The value at a row's right edge. `text` and `newItems` are the system
 /// badge, uncoloured; `latency` is a node's reading on a soft verdict tint (`MenuLatencyBadge`,
 /// 2026-12-09), set in the row's title at a right tab stop so the row stays the system's own.
 public enum MenuRowBadge: Codable, Equatable, Sendable {

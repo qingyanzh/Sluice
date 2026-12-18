@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A settings-style page (visual direction, `docs/design-system.md`, 12-17): the same `Section`s
+/// A settings-style page (visual direction): the same `Section`s
 /// as `Form { … }.formStyle(.grouped)` (header, rows, footer), each a white card on the grey
 /// page, in one column across the window. The window's own width is capped
 /// (`DS.windowMaxWidth`), so the column never grows past a readable width; there is no second

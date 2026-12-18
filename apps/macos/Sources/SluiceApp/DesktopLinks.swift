@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // Sluice's own floating desktop cards were replaced on 12-15 by the system's WidgetKit widgets
-// (`WidgetFeed`, `SluiceWidget`; design-system.md 9.4). What other places still use stays here.
+// (`WidgetFeed`, `SluiceWidget`). What other places still use stays here.
 
 /// Opens Sluice's windows from places outside its SwiftUI scenes (widgets, notifications).
 @MainActor enum AppWindows {

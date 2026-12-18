@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the activity page's exit flow draws (docs/design-system.md 7.4): which apps leave through
+/// What the activity page's exit flow draws: which apps leave through
 /// which exit. `ExitFlowTracker` builds it; the view only draws it.
 struct ExitFlowModel: Equatable {
     /// A guard as the flow needs it (`GuardStatus.Guard` plus the node its group uses now).
@@ -168,7 +168,7 @@ struct ExitFlowModel: Equatable {
     }
 }
 
-/// Builds the exit flow from what comes in each second (docs/design-system.md 7.4, 2026-12-10).
+/// Builds the exit flow from what comes in each second.
 ///
 /// The structure (which apps have a row, which exits a card, in what order) changes slowly and
 /// only for a reason; the readings (rates, line widths, dots) follow the traffic. The earlier

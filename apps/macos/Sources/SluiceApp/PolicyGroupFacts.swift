@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// One policy group's facts, worked out once (design-system.md 6.9 同源, 7.3): the policy table's
+/// One policy group's facts, worked out once: the policy table's
 /// row, its 当前 and 延迟 columns and status line, the group inspector, the status menu's group
 /// submenu, ⌘K, the activity page's route and exit inspector, and a request's decision chain all
 /// read these, so one group never reads two ways. Pure: everything it depends on is passed in

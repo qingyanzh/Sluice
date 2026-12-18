@@ -25,7 +25,7 @@ DOCS = ROOT / "docs"
 
 # Records keep history as it was written; they may name old sections and removed documents.
 # Other history lives in git.
-HISTORY = {"design-notes.md"}
+HISTORY: set[str] = set()
 
 # Only project-maintained prose: bundled upstream README files keep their own conventions.
 ROOT_DOCUMENTS = ("AGENTS.md", "README.md")

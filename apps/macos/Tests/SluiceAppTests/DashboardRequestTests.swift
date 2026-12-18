@@ -53,7 +53,7 @@ final class DashboardRequestTests: XCTestCase {
         XCTAssertFalse(AppNames.icon(row.process).isTemplate, "the app's own icon, not the placeholder symbol")
         XCTAssertEqual(DashboardRequest.durationText(42), "42 ms")
         XCTAssertEqual(DashboardRequest.durationText(42), "42 ms")
-        XCTAssertEqual(DashboardRequest.durationText(125_000), DisplayFormat.elapsed(milliseconds: 125_000), "durations are DisplayFormat's (design-system.md 6.7)")
+        XCTAssertEqual(DashboardRequest.durationText(125_000), DisplayFormat.elapsed(milliseconds: 125_000), "durations are DisplayFormat's")
     }
 
     /// A helper process deep inside an app that is not running is named after, and shows

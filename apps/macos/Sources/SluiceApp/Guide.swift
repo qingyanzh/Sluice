@@ -90,7 +90,7 @@ struct GuideWindow: View {
             Button { withAnimation(DS.spring) { selected = step.id } } label: {
                 HStack(spacing: 12) {
                     // A done step is confirmed in the verdict's green; the step number is ink, the
-                    // open one darker and ringed (a badge is not an accent use, design-system.md 6.4).
+                    // open one darker and ringed (a badge is not an accent use).
                     ZStack {
                         Circle().fill(DS.quotaTrack).frame(width: 26, height: 26)
                             .overlay(Circle().strokeBorder(DS.ink2, lineWidth: 1.5).opacity(open && !step.done ? 1 : 0))

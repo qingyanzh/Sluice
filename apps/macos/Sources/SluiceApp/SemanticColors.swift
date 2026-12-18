@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Category colours for logs, rules, requests and the dashboard. What each colour may mean is
-/// the one table in docs/design-system.md 6.4:
+/// Category colours for logs, rules, requests and the dashboard. What each colour may mean:
 ///
 /// - Rule types are categories, in the four category hues (`DS.Hue`): domain conditions
 ///   sapphire, address and port conditions teal, app and user-agent conditions violet, rule sets
@@ -69,7 +68,7 @@ enum LogLevel: Equatable, CaseIterable {
 
 /// Text in a table cell. In an emphasized selected row (the window in front) it takes the
 /// system's colour for that, `alternateSelectedControlTextColor`; in an inactive window the system
-/// draws a grey selection and the row keeps its own inks (`docs/design-system.md` 6.8). Nothing is
+/// draws a grey selection and the row keeps its own inks. Nothing is
 /// written as white: the system colour follows increased contrast and the selection's look.
 /// (The hierarchical `.primary` stays dark on the blue selection inside a SwiftUI `Table` cell,
 /// seen in the test VM 2026-12-06.)
@@ -83,8 +82,7 @@ struct OnSelection {
     }
 }
 
-/// A colour that gives way to the system's selected-row text colour (design-system.md 6.4,
-/// 2026-12-11). Resolved where it is drawn, so a row's text turns with the selection wherever it
+/// A colour that gives way to the system's selected-row text colour. Resolved where it is drawn, so a row's text turns with the selection wherever it
 /// sits: nothing in a cell has to remember to ask.
 struct SelectionInk: ShapeStyle {
     let base: Color
@@ -163,7 +161,7 @@ struct RoutingLog: Equatable {
     func attributed(size: CGFloat = 12, plain: Bool = false) -> NSAttributedString {
         let out = NSMutableAttributedString()
         // The log table (`plain`) sets words in the proportional face and only machine values
-        // (the target, a rule's value) in monospaced (design-system.md 6.2).
+        // (the target, a rule's value) in monospaced.
         let words = plain ? DS.appKitFont(.body) : NSFont.systemFont(ofSize: size)
         let regular = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         // Grey parts in medium: regular monospaced glyphs in ink2 read as hairlines.

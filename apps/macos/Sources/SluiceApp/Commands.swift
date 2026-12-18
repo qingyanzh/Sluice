@@ -1,8 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// One command of the app: its name, symbol and main-menu shortcut, defined once here
-/// (design-system.md 3.4). The main menu, the context menus, the toolbars, the inspector's
+/// One command of the app: its name, symbol and main-menu shortcut, defined once here. The main menu, the context menus, the toolbars, the inspector's
 /// “…” menus and ⌘K all take a command from here; what it does and whether it can run now
 /// come from whoever offers it (a page, a row, the core) as a `CommandAction`.
 /// `CommandSourceLintTests` keeps menus, toolbars and the palette from naming commands themselves.
@@ -95,7 +94,7 @@ extension AppCommand {
     static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新此订阅", icon: "arrow.down.circle")
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
     /// A policy group's member on the nodes page, its one home: the row selected there, its
-    /// details in that page's inspector (design-system.md 5: the policy page does not repeat them).
+    /// details in that page's inspector.
     static let showInNodes = AppCommand(id: "members.showInNodes", title: "在节点页查看", icon: "arrow.right.circle")
     static let duplicateGroup = AppCommand(id: "groups.duplicate", title: "复制为本地策略组…", icon: "plus.square.on.square")
     static let overrideGroup = AppCommand(id: "groups.override", title: "在本地修改此组…", icon: "pencil")
@@ -194,7 +193,7 @@ struct CommandAction {
 /// How a destructive command asks before it runs.
 enum Confirmation {
     /// The system alert: the title states the action and its object (“删除策略组「香港」”), the
-    /// message the consequence, the button repeats the verb (design-system.md 8).
+    /// message the consequence, the button repeats the verb.
     case alert(Question)
     /// The command opens its own confirmation sheet (a removal that lists what it reaches).
     case sheet
@@ -244,7 +243,7 @@ struct CommandSet {
                       _ perform: @escaping () -> Void) {
         actions[command.id] = CommandAction(enabled: enabled, title: title, checked: checked, perform: perform)
     }
-    /// A destructive command (删除, 清除): it runs only once confirmed (design-system.md 3.4, 9.3).
+    /// A destructive command (删除, 清除): it runs only once confirmed.
     /// An `.alert` asks here; `.sheet` names a command whose own sheet is the confirmation.
     mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, confirm: Confirmation,
                       _ perform: @escaping () -> Void) {

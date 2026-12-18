@@ -5,7 +5,7 @@ import SwiftUI
 /// The guard page's services as one list under shared column titles (`RowColumns`): the service,
 /// how its traffic is routed, its exit now, what was blocked, and its state. Selecting a row
 /// shows its detail in the window's inspector (`GuardInspectorPane`), as the nodes and policy
-/// pages do (docs/design-system.md 7.3).
+/// pages do.
 struct GuardServicesList: View {
     let core: Core
     let entries: [EgressGuardSettings.Entry]

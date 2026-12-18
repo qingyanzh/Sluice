@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-// K3 on the activity page (design-notes “活动页接入 K1–K4”): which services are checked, when the
+// K3 on the activity page: which services are checked, when the
 // core is asked (`POST /v1/services/check`), and what it answered. The core decides each result
 // (`services::Checker`: the route, the request, the region features, the one-a-minute limit);
 // the app keeps the list, the triggers and the last answers, and words them in
@@ -299,7 +299,7 @@ struct ServiceProblem: Equatable {
 
     enum Trigger { case appeared, look, manual }
 
-    /// The services to check now (design-notes K3 triggers). Never while the page is hidden, the
+    /// The services to check now. Never while the page is hidden, the
     /// core stopped, the network not working, for a core without the endpoint, for an entry the
     /// core refused, or through the failed exit. Manual: all the rest. Otherwise not within the
     /// core's minute after it was last sent, and then: no answer yet (a service just added,

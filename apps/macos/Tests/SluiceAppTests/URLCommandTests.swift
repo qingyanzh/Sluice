@@ -15,7 +15,7 @@ final class URLCommandTests: XCTestCase {
         XCTAssertEqual(parse("SLUICE://open/EgressGuard"), .open(.egressGuard))
         XCTAssertEqual(parse("sluice://open"), .open(nil))
         XCTAssertEqual(parse("sluice://open/dashboard"), .panel(.recent))
-        // Old links keep working (docs/design-system.md 2): the advanced pages are main-window
+        // Old links keep working: the advanced pages are main-window
         // pages now, and the accounts moved to 设置 → 扩展.
         for page: Pane in [.ruleSets, .modules, .scripts, .rewrite, .dns, .service] {
             XCTAssertEqual(parse("sluice://open/\(page.rawValue)"), .open(page))

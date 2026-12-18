@@ -5,7 +5,7 @@ import XCTest
 
 final class SemanticColorsTests: XCTestCase {
     /// Text on a selected row takes the system's selected text colour by default
-    /// (design-system.md 6.4): any colour handed to `foregroundStyle` gives way to it.
+    ///: any colour handed to `foregroundStyle` gives way to it.
     @MainActor func testColoursGiveWayToTheSelectedRowColour() {
         var plain = EnvironmentValues()
         plain.backgroundProminence = .standard

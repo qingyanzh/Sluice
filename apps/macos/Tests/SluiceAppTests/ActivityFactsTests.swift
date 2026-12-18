@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// The activity page's two derived readings (`docs/design-system.md` 7.4): the targets that keep
+/// The activity page's two derived readings: the targets that keep
 /// failing, and where each busy app's traffic goes.
 final class ActivityFactsTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)

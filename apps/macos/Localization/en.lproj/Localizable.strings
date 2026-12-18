@@ -3609,7 +3609,7 @@
 "连接被拒绝" = "Connection refused";
 "需要网页认证" = "Web login required";
 
-/* The requests page's views and the request window (design-system.md 3.3) */
+/* The requests page's views and the request window */
 "视图" = "View";
 "无匹配的客户端" = "No Matching Clients";
 "尝试其他地址，或清除筛选查看全部" = "Try another address, or clear the filter to see all";

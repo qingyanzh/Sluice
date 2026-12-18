@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// How a policy group chooses, in words, as a symbol and as a category hue (design-system.md
-/// 6.4: the group types are a category; the hue comes from `DS.Hue`).
+/// How a policy group chooses, in words, as a symbol and as a category hue.
 enum PolicyGroupKind {
     static func label(_ type: String) -> String {
         switch type {

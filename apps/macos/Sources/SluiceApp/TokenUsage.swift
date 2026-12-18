@@ -740,7 +740,7 @@ struct TokenReport: Equatable, Sendable {
         }
     }
 
-    /// Tokens as every large count reads (`DisplayFormat.large`, design-system.md 6.7): three
+    /// Tokens as every large count reads (`DisplayFormat.large`): three
     /// significant digits and K, M, B or T, "9.30K", "227M", "1.23B"; none at all is "0", not
     /// a reading such as "0.00M". The unit is chosen after rounding, so 999,960 reads "1.00M".
     static func tokens(_ tokens: Int) -> String {

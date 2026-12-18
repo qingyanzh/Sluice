@@ -157,7 +157,7 @@ struct LanguageCard: View {
     }
 }
 
-/// The desktop widgets are the system's (`WidgetFeed`, design-system.md 9.4): added, placed and
+/// The desktop widgets are the system's (`WidgetFeed`): added, placed and
 /// sized in the system's widget gallery, so settings only say where.
 struct DesktopWidgetsSettingsCard: View {
     var body: some View {
@@ -350,7 +350,7 @@ struct SettingsWindow: View {
                     .focusedSceneValue(\.pageCommands, CommandSet.one(.find) { focusRequest += 1 })
                 .padding(.horizontal, 12).padding(.bottom, 12)
                 // The main window's sidebar part (`SidebarList`): arrows, Tab and VoiceOver as in
-                // any Mac sidebar, with system rows and selection (docs/design-system.md 3.1).
+                // any Mac sidebar, with system rows and selection.
                 // A click hands the keyboard on, as the main sidebar does: the focused selection
                 // was the system blue beside the theme-blue switches (VM 12-15).
                 SidebarList(selection: Binding(get: { pane }, set: { if let new = $0 { stored = new.rawValue } })) {
@@ -523,7 +523,7 @@ struct AppearancePicker: View {
     }
 
     private func window(dark: Bool) -> some View {
-        // The app's own two surfaces, neutral: a page and its cards (design-system 6.0 rule 2).
+        // The app's own two surfaces, neutral: a page and its cards.
         let page = dark ? Color(white: 0.11) : Color(white: 0xF7 / 255)
         let card = dark ? Color(white: 0.17) : .white
         let line = dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10)

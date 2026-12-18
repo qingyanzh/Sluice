@@ -2,7 +2,7 @@ import Compression
 import Foundation
 import SluiceHelperShared
 
-/// How long the protected log store keeps what it archived (docs/design-notes.md “受保护的日志库”).
+/// How long the protected log store keeps what it archived.
 /// The only retention rule: the user-directory `sluice.log` is a working copy and keeps nothing.
 struct LogVaultPolicy: Equatable {
     /// The current file is archived when it reaches this size.

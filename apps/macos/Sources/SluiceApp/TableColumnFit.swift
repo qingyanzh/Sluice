@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Which of a table's columns fit its width (`docs/design-system.md` 6.3, table pages).
+/// Which of a table's columns fit its width.
 ///
 /// Public interfaces only: the table's width comes from `onGeometryChange`, and the columns that
 /// do not fit are hidden through the table's own `TableColumnCustomization`, the same state the

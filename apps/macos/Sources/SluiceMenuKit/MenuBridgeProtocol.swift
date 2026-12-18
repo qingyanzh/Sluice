@@ -52,7 +52,7 @@ public struct MenuTint: Codable, Equatable, Sendable {
 public struct MenuRowData: Codable, Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case item, separator, sectionHeader, latencyTest }
 
-    /// A row with a value at the right, drawn by `MenuColumnView` (design-system.md 9.5).
+    /// A row with a value at the right, drawn by `MenuColumnView`.
     public struct Column: Codable, Equatable, Sendable {
         public var name: String
         public var detail: String?

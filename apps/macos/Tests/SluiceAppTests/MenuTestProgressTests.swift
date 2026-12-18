@@ -4,7 +4,7 @@ import XCTest
 @testable import SluiceApp
 
 /// The status menu's 测试延迟 row counts this group's options as the core reports them
-/// (design-system.md 9.5): "正在测试… 12/60", the value only, in the app's menu and the helper's.
+///: "正在测试… 12/60", the value only, in the app's menu and the helper's.
 final class MenuTestProgressTests: XCTestCase {
     func testTitleShowsTheCountOnlyWhileTesting() {
         let count = LatencyTestProgress(done: 12, total: 60)

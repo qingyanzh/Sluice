@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The core's log: the panel's 日志 view, with its own filter, follow, more and search as the
-/// view's toolbar items (docs/design-system.md 3.3).
+/// view's toolbar items.
 struct LogsView: View {
     @Environment(Core.self) var core
     /// The panel's view switch, at the left of this view's toolbar.
@@ -49,8 +49,7 @@ struct LogsView: View {
         let problems = core.logs.filter { LogSeverity(level: $0.level) != .normal }.count
         let lines = Self.shown(core.logs, privacy: privacy, filter: filter).filter(kind.admits)
         VStack(spacing: 0) {
-            // The controls are the window's toolbar items, as Finder's (docs/design-system.md
-            // 6.1). The count of problems is a state and goes to the status line.
+            // The controls are the window's toolbar items, as Finder's. The count of problems is a state and goes to the status line.
             Color.clear.frame(height: 0)
                 .modifier(PanelToolbar(owner: .logs, selection: view,
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),

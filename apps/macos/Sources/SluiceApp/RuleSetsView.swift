@@ -142,7 +142,7 @@ struct RuleSetsView: View {
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
 
-    /// One flat table (docs/design-system.md 7.3, the table page): the running profile's sets
+    /// One flat table: the running profile's sets
     /// with their numbers, the stopped profile's by name, then those only other profiles name.
     private var rows: [RuleSetRowModel] { allRows.filter(\.shown) }
 
@@ -284,7 +284,7 @@ struct RuleSetsView: View {
         }
     }
 
-    /// The columns and the order they give way (design-system.md 7.2): the profiles first, then the
+    /// The columns and the order they give way: the profiles first, then the
     /// origin, the rules that use the set and the entry count; the set, its hits and its update
     /// (where a failure shows) never hide. The four that stay fit the narrowest window (about
     /// 680 pt of table); the set's name takes what a wider window adds.

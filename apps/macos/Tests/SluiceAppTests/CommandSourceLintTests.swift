@@ -3,7 +3,7 @@ import XCTest
 @testable import SluiceApp
 
 /// The main menu is the one complete list of commands, and every other place takes its commands
-/// from the same definitions (`AppCommand`, design-system.md 3.4). These checks read the sources:
+/// from the same definitions (`AppCommand`). These checks read the sources:
 /// a context menu, a toolbar or the command palette that names a command itself fails here.
 final class CommandSourceLintTests: XCTestCase {
     private func sources() throws -> [(name: String, text: String)] {
@@ -45,7 +45,7 @@ final class CommandSourceLintTests: XCTestCase {
 
     /// The menu bar's status menu takes its commands (switches, modes, panel, reload…) from
     /// `AppCommand` too: a row that spells a command's name or a shortcut itself fails here, so
-    /// the status menu can never show "⌘S" where the main menu says ⌥⌘S (design-system.md 9.5).
+    /// the status menu can never show "⌘S" where the main menu says ⌥⌘S.
     func testStatusMenuTakesItsCommandsFromTheDefinitions() throws {
         let file = try XCTUnwrap(sources().first { $0.name == "MenuBar.swift" }?.text)
         let text = try XCTUnwrap(blocks(in: file, after: "func menuNeedsUpdate(").first)
@@ -135,7 +135,7 @@ final class CommandSourceLintTests: XCTestCase {
         XCTAssertEqual(shown.map { if case .command(let c) = $0 { c.id } else { "|" } }, ["object.edit", "|", "object.moveUp", "|", "object.delete"])
     }
 
-    /// A destructive command runs only after its confirmation, by every way in (design-system.md 3.4).
+    /// A destructive command runs only after its confirmation, by every way in.
     @MainActor func testDestructiveCommandsRunOnlyOnceConfirmed() {
         let saved = Confirmation.ask
         defer { Confirmation.ask = saved }
@@ -155,7 +155,7 @@ final class CommandSourceLintTests: XCTestCase {
         XCTAssertEqual(asked, [question, question])
     }
 
-    /// Each object's context menu lists the commands design-system.md 3.4 gives it; one that
+    /// Each object's context menu lists the commands it is given; one that
     /// cannot run is disabled there, never missing (`ContextCommands`).
     func testContextMenusOfferTheSpecCommands() {
         func ids(_ entries: [CommandEntry]) -> Set<String> {
@@ -176,7 +176,7 @@ final class CommandSourceLintTests: XCTestCase {
     }
 
     /// ⌫ runs the object's delete command, never the deletion itself: the command carries the
-    /// confirmation (design-system.md 3.4), and a handler that deletes directly skips it.
+    /// confirmation, and a handler that deletes directly skips it.
     func testDeleteKeyRunsTheConfirmedCommand() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SluiceApp").standardized
         var offenders: [String] = []

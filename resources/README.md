@@ -162,7 +162,7 @@ this file, so a code added on one side only fails the build.
 
 | 文件 | 内容 | 来源与更新 |
 | --- | --- | --- |
-| `templates/smart-{cn,global}.yaml` | 智能配置模板，内置在内核里 | `python3 -I scripts/templates.py` 从同一份定义生成，`--check` 核对；发布见 `scripts/publish-templates.sh`，设计见 `docs/design-notes.md`“导入、模板与兼容” |
+| `templates/smart-{cn,global}.yaml` | 智能配置模板，内置在内核里 | `python3 -I scripts/templates.py` 从同一份定义生成，`--check` 核对；发布见 `scripts/publish-templates.sh` |
 | `mihomo-node-options.json` | mihomo 各类节点读取的参数，订阅导入的兼容契约 | `scripts/ci/mihomo_options.py <mihomo 源码> --write` 从 mihomo 源码生成，`--check` 核对（每周节点兼容任务） |
 | `network-path.txt` | 网络路径各层、状态与代码的名称（`/v1/status` 的 `path`） | 手写；内核测试 `the_path_tables_match_the_contract` 与应用解码共用 |
 | `network-audit.json` | 联网、子进程、回调等生产调用点的归属登记 | `python3 -I scripts/ci/network_inventory.py --record-reviewed`，只在逐个审过改动的调用点后运行；提交前检查核对 |

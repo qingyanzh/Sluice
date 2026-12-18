@@ -32,7 +32,7 @@ struct GettingStartedStep: Identifiable, Equatable {
     static let customKey = "gettingStarted.customRules"
 }
 
-/// The setup steps as rows of the activity page's status section (`design-system.md` 7.4):
+/// The setup steps as rows of the activity page's status section:
 /// done ones ticked, the next with the guide that walks through it, the later ones dimmed.
 /// The section header carries 不再显示.
 struct GettingStartedRows: View {
@@ -44,7 +44,7 @@ struct GettingStartedRows: View {
             let isNext = step.id == next?.id
             HStack(spacing: 8) {
                 // Only a done step carries a colour, the verdict's tick; the next one is marked by
-                // its ink, its detail and its button, not by the accent (design-system.md 6.4).
+                // its ink, its detail and its button, not by the accent.
                 Image(systemName: step.done ? "checkmark.circle.fill" : isNext ? "circle" : "circle.dotted")
                     .foregroundStyle(step.done ? Verdict.ok.color : isNext ? DS.ink2 : DS.inkFaint).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {

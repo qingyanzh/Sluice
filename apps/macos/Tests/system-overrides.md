@@ -1,6 +1,6 @@
 # 覆盖系统默认的登记
 
-`DesignTokenLintTests.testSystemDefaultOverridesAreRegistered` 读这张表：代码里每一处覆盖系统默认的写法都要在这里有一行（写法、所在文件、理由），没登记的覆盖和已经不存在的登记都会失败。规则见 `docs/design-system.md` 6.3、6.8；已清理的覆盖直接删行，只保留有具体理由和退出条件的例外。
+`DesignTokenLintTests.testSystemDefaultOverridesAreRegistered` 读这张表：代码里每一处覆盖系统默认的写法都要在这里有一行（写法、所在文件、理由），没登记的覆盖和已经不存在的登记都会失败。已清理的覆盖直接删行，只保留有具体理由和退出条件的例外。
 
 | 写法 | 文件 | 理由 |
 | --- | --- | --- |

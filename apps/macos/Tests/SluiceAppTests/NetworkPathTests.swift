@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// Stage 2a of “网络结论的归属” (docs/design-notes.md): the app decodes the core's network
+/// Stage 2a of “网络结论的归属”: the app decodes the core's network
 /// path, words it in one model, and lets only the core's verdict drive the phase, the
 /// notices and recovery. Every input is injected; nothing here touches the network.
 final class NetworkPathTests: XCTestCase {

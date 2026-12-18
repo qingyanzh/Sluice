@@ -1,5 +1,4 @@
-//! A node as a share link (`ss://`, `vless://`…), for the app's 编辑 › 拷贝 on the nodes page
-//! (design-system.md 3.4). Only a link that says everything the node uses is given: each one is
+//! A node as a share link (`ss://`, `vless://`…), for the app's 编辑 › 拷贝 on the nodes page. Only a link that says everything the node uses is given: each one is
 //! read back with the core's own parser (`subscription::parse_link`) and must come back as the
 //! same node, else the node has no link (an option links cannot carry, a protocol without a link
 //! form). A link that quietly became another node would be worse than none.

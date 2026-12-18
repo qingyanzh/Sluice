@@ -72,7 +72,7 @@ enum Pane: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The main window's sidebar by how often people go there (docs/design-system.md 3.1): the
+    /// The main window's sidebar by how often people go there: the
     /// activity page alone at the top, untitled; the routing (代理); and what a profile sets up
     /// once and rarely touches (高级, collapsible). Requests and the log live in the panel window.
     /// The profile page is entered from the profile switcher above the list, 设置 from the row
@@ -133,8 +133,7 @@ enum OutboundMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// The main window's sidebar, on the system sidebar list (`List(selection:)`, docs/design-system.md
-/// 3.1): the system gives row metrics, selection, keyboard navigation, the collapsible 高级
+/// The main window's sidebar, on the system sidebar list (`List(selection:)`): the system gives row metrics, selection, keyboard navigation, the collapsible 高级
 /// group and accessibility. The profile page heads the 代理 group; the takeover switches stay
 /// pinned below while the list scrolls.
 struct Sidebar: View {
@@ -148,7 +147,7 @@ struct Sidebar: View {
     var openCommands: (() -> Void)? = nil
     @Environment(\.windowSidebar) private var sidebar
     @Environment(\.windowSearch) private var search
-    /// Open until the user closes it; then as the user left it (design-system.md 3.1). The system
+    /// Open until the user closes it; then as the user left it. The system
     /// shows a group's disclosure button only while the pointer is over its title, so a group
     /// that started closed read as an empty 高级 title.
     @AppStorage(Sidebar.advancedExpandedKey) private var advancedExpanded = true
@@ -185,8 +184,7 @@ struct Sidebar: View {
         }
         // The takeover switches belong to the whole window: pinned at the foot of the sidebar,
         // the same place on every page, the list scrolling under them with the system's scroll
-        // edge (no divider of our own). Settings are in the app menu (⌘,), not a row here
-        // (docs/design-system.md 3.1).
+        // edge (no divider of our own). Settings are in the app menu (⌘,), not a row here.
         // The list can scroll its last row clear of the bar: the bar did not inset the list, and
         // at 692 pt tall 代理服务 stayed under 接管 even when selected (VM 12-15).
         .contentMargins(.bottom, takeoverHeight, for: .scrollContent)
@@ -208,8 +206,7 @@ struct Sidebar: View {
 
     /// A page chosen with the mouse takes the keyboard away from the list, as Finder does: the
     /// list then draws the system's unfocused selection (grey) instead of the focused one (the
-    /// accent), which belongs to moving through the list with the arrow keys and stays for that
-    /// (docs/design-system.md 3.1, 2026-12-09). Only when the list holds the keyboard after a
+    /// accent), which belongs to moving through the list with the arrow keys and stays for that. Only when the list holds the keyboard after a
     /// click: a page that took it, or a field being typed in, keeps it.
     static func handKeyboardOnAfterClick() {
         guard let event = NSApp.currentEvent, event.type == .leftMouseDown || event.type == .leftMouseUp,
@@ -286,7 +283,7 @@ private struct SidebarStartsUnfocused: NSViewRepresentable {
 }
 
 /// A system sidebar label: the list owns its text, hover, selection and the icon's colour
-/// (design-system.md 3.1, 6.4; 2026-12-11): the selection is the system's, in the system accent,
+///: the selection is the system's, in the system accent,
 /// and the icons are the system's monochrome grey, white on the focused selection. No colour of
 /// ours: an explicit foreground or a fixed item tint stays blue on blue when selected.
 struct SidebarRow: View {
@@ -539,7 +536,7 @@ struct MainView: View {
             // No clip: a page's scroll view passes under the toolbar, where the system draws its
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
-            // far right (docs/design-system.md 6.1); a page with its own items declares the row.
+            // far right; a page with its own items declares the row.
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
@@ -554,7 +551,7 @@ struct MainView: View {
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
         .overlay { UndoToast() }
-        // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window (design-system.md 3.4).
+        // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window.
         .focusedSceneValue(\.windowCommands, windowCommands)
         .modifier(UndoMenuBridge())
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $selection) } }

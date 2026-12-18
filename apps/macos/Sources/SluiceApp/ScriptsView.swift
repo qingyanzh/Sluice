@@ -2,7 +2,7 @@ import AppKit
 import SluiceMenuKit
 import SwiftUI
 
-/// The scripts page (docs/design-system.md 7.3, table page): each script's switch, name and kind,
+/// The scripts page: each script's switch, name and kind,
 /// when it runs, its file and its last run; the selected script in the window's inspector.
 /// A timed script runs from the toolbar, its menu or the inspector, never from a button in a row.
 struct ScriptsView: View {

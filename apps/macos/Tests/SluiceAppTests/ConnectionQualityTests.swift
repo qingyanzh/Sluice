@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// K1 on the activity page (design-notes “活动页接入 K1–K4”): the core's five-minute reading of each
+/// K1 on the activity page: the core's five-minute reading of each
 /// outbound's real connections, decoded, written by `ConnectionQualityReading` only, shown on a
 /// card only as an exception. Every input is injected; nothing reads this Mac's network.
 final class ConnectionQualityTests: XCTestCase {

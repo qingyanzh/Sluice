@@ -3,8 +3,7 @@ import Foundation
 import SwiftUI
 
 /// What the person chose to keep off the screen (2026-12-13, user: “都可以加个隐藏按钮 包括账号切换的账号等等
-/// 选择权交给用户”): the one owner of which sensitive kinds are hidden, and of how each is masked
-/// (docs/design-system.md 6.10). Every view, menu and notification that shows an account email, an
+/// 选择权交给用户”): the one owner of which sensitive kinds are hidden, and of how each is masked. Every view, menu and notification that shows an account email, an
 /// exit IP, a subscription address or a node server writes it through here; the eye buttons and
 /// the settings' 隐私 group write the same stored set. Nothing hidden by default.
 ///
@@ -405,7 +404,7 @@ enum KnownServers {
 
 /// The eye beside a header or row that shows a kind: shows or hides that kind everywhere (the
 /// same choice as 设置 › 隐私). A symbol-only control, so the system's borderless button in
-/// neutral ink (design-system.md 6.1).
+/// neutral ink.
 struct PrivacyEyeButton: View {
     let kind: PrivacyDisplay.Kind
     @PrivacySetting private var privacy

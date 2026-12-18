@@ -37,7 +37,7 @@ final class CodexQuotaPresentationTests: XCTestCase {
                 XCTAssertEqual(tint(remaining), blue)
             }
             // Below 20% the released 2.1.8's muted red (#BB3F44 light, #F08687 dark), a little
-            // deeper as the quota runs out (design-system.md 6.4, 2026-12-09).
+            // deeper as the quota runs out.
             let base: (Float, Float, Float) = scheme == .dark ? (0xF0 / 255, 0x86 / 255, 0x87 / 255) : (0xBB / 255, 0x3F / 255, 0x44 / 255)
             let edge = tint(19.99)
             XCTAssertEqual(edge.red, base.0, accuracy: 0.01)

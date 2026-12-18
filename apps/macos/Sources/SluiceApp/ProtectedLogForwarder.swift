@@ -2,7 +2,7 @@ import Foundation
 import SluiceHelperShared
 
 /// Hands what does not pass through the helper to its protected log store
-/// (docs/design-notes.md “受保护的日志库”): the output of a core the app runs itself
+///: the output of a core the app runs itself
 /// (system-proxy mode) and the event journal. The helper keeps the only retained copy; the
 /// files in `~/Library/Logs/Sluice` are working copies anyone can delete.
 ///

@@ -22,7 +22,7 @@ struct NativeLogTable: NSViewRepresentable {
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         let table = LogTableView()
-        // The system's table as the request tables draw it (docs/design-system.md 6.6, 6.8): its
+        // The system's table as the request tables draw it: its
         // header, background, inset rows, alternating rows and selection, which turns grey when
         // the window is not key. Rows scroll under the translucent header and the toolbar.
         table.headerView = NSTableHeaderView()
@@ -56,8 +56,7 @@ struct NativeLogTable: NSViewRepresentable {
         }
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
-        // People choose the columns from the header's menu, as in every other table (design-system.md
-        // 7.2 item 2); the message stays, as each table's main column does. The choice is kept with
+        // People choose the columns from the header's menu, as in every other table; the message stays, as each table's main column does. The choice is kept with
         // the widths (`autosaveTableColumns`).
         let chooser = NSMenu()
         chooser.delegate = context.coordinator
@@ -159,7 +158,7 @@ struct NativeLogTable: NSViewRepresentable {
             let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
             let level = LogLevel(line.level)
             // Prose in the system's proportional face, as Finder and Claude set text; machine
-            // values keep their place inside it (design-system.md 6.2).
+            // values keep their place inside it.
             return NSAttributedString(string: text, attributes: [
                 .font: DS.appKitFont(.body),
                 .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
@@ -178,7 +177,7 @@ struct NativeLogTable: NSViewRepresentable {
                 cell.textField?.alignment = .left
             case "level":
                 // Every line names its level in quiet grey; only a warning or an error carries a
-                // colour, as a dot and its word: colour means a state (design-system.md 6.4).
+                // colour, as a dot and its word: colour means a state.
                 let severity = LogSeverity(level: line.level)
                 cell.setText(NativeLogTable.levelText(level, tint: severity.tint, dot: severity.tint != nil))
                 cell.textField?.alignment = .left
@@ -332,7 +331,7 @@ private final class LogTableView: NSTableView {
 
 /// The system's column title, moved in to where the column's text starts. It draws nothing of
 /// its own: background, translucency, separators and the title's font are the system's, so rows
-/// scroll under the header as in Finder's list (design-system.md 6.3).
+/// scroll under the header as in Finder's list.
 final class LogHeaderCell: NSTableHeaderCell {
     /// From a column's edge to its text, in cells and header alike.
     static let inset: CGFloat = 12

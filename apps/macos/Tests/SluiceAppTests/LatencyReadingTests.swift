@@ -3,7 +3,7 @@ import XCTest
 import SluiceMenuKit
 @testable import SluiceApp
 
-/// The one latency reading (design-system.md 6.4, 6.7, 12.5): the nodes table and the menu bar's
+/// The one latency reading: the nodes table and the menu bar's
 /// network quality row write it the same way.
 final class LatencyReadingTests: XCTestCase {
     func testTheReadingsWords() {

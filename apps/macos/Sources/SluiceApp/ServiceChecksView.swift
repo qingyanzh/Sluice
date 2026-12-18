@@ -82,7 +82,7 @@ struct ServicesGroup: View {
                     Divider()
                     Button(L("其他网址…"), action: addURL)
                 }
-                // A pull-down of actions: the theme capsule (design-system.md 6.1, class 3), not a link.
+                // A pull-down of actions: the theme capsule, not a link.
                 .glassMenu()
             }
         } header: {

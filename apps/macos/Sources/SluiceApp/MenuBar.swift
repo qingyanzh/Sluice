@@ -294,7 +294,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// reload; quit. Takeover state is represented by the two proxy switches.
     func menuWillOpen(_ menu: NSMenu) {
         menuIsTracking = true
-        // An open menu holds still (design-system.md 9.5, 2026-12-11): readings from background
+        // An open menu holds still: readings from background
         // tests (started on opening, or on their own schedule) wait for the next opening, so text
         // does not change under the pointer. Only a test started here, from the menu, updates it,
         // through to its last result.
@@ -337,7 +337,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         // A current value stays in a column at the right, next to the arrow: the outbound mode,
         // each group's choice and the network reading use the one row of our own that reads its
         // edges from the system rows (`MenuColumnView`); quantities are system badges (C1, E1,
-        // G2). design-system.md 9.5.
+        // G2).
         let showsGroups = MenuPolicyPresentation.showsGroups(mode: state.mode) && !state.groups.isEmpty
 
         menu.addItem(.separator())

@@ -106,8 +106,7 @@ struct DashboardRequestsView: View {
         // search does not change how an app is called (`ApplicationRequestFilter.titles`).
         let titles = ApplicationRequestFilter.titles(source.lazy.map(\.owner))
         VStack(spacing: 0) {
-            // The title alone; the controls are the window's toolbar items, as Finder's
-            // (docs/design-system.md 7.3). The count is in the status line.
+            // The title alone; the controls are the window's toolbar items, as Finder's. The count is in the status line.
             Color.clear.frame(height: 0)
                 .modifier(PanelToolbar(owner: kind, selection: view,
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
@@ -219,7 +218,7 @@ struct DashboardRequestsView: View {
     static let searchFits = ToolbarFit(iconsOnly: 840, withText: 960)
     static let viewFits = ToolbarFit(iconsOnly: 700, withText: 820)
 
-    /// Mail's grouping (docs/design-system.md 7.1): the app list's switch on its own; pausing and
+    /// Mail's grouping: the app list's switch on its own; pausing and
     /// the occasional commands of the feed in one capsule; then the search. The inspector's switch
     /// is the window's, above the inspector.
     @ViewBuilder private func toolbarItems(source: [DashboardRequest]) -> some View {
@@ -324,8 +323,7 @@ struct DashboardRequestsView: View {
     private func requestsTable(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
         ScrollViewReader { proxy in
             table(rows, titles: titles)
-                // 编辑 → 拷贝 (⌘C): the selected request's target, as the row menu's 拷贝 › 目标
-                // (design-system.md 3.4, the selected object's text).
+                // 编辑 → 拷贝 (⌘C): the selected request's target, as the row menu's 拷贝 › 目标.
                 .onCopyCommand {
                     guard let selection, let row = rows.first(where: { $0.id == selection }) else { return [] }
                     return [NSItemProvider(object: RequestFacts(dashboard: row).target as NSString)]
@@ -337,8 +335,7 @@ struct DashboardRequestsView: View {
         }
     }
 
-    /// The table's columns and the order they give way (`docs/user-guide.md` 面板窗口, design-system.md
-    /// 9.2): the rates first, then the duration, the protocol, the upload and download totals; the
+    /// The table's columns and the order they give way: the rates first, then the duration, the protocol, the upload and download totals; the
     /// rule second to last and the policy last, since troubleshooting reads request → rule → group →
     /// node. Time, client and URL never hide; the client's name is cut (`.tail`), never widening
     /// its column. The ideal widths let the panel at 1100 pt with the inspector show the rule and
@@ -436,7 +433,7 @@ struct DashboardRequestsView: View {
                 .width(min: 72, ideal: Self.ideal("policy")).customizationID("policy")
             TableColumn("协议", value: \.network) { Text(verbatim: $0.protocolTag).cellForeground(DS.ink2, soft: true) }
                 .width(min: 48, ideal: Self.ideal("protocol")).customizationID("protocol")
-            // Figures: right-aligned, monospaced digits (design-system.md 6.7).
+            // Figures: right-aligned, monospaced digits.
             Group {
                 TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.up, of: row)) }
                     .width(min: 48, ideal: Self.ideal("up")).alignment(.trailing).customizationID("up")
@@ -533,7 +530,7 @@ struct DashboardRequestsView: View {
 
     /// The status line, as Activity Monitor's: the count, then the exceptions (failed
     /// connections); on the left only what is out of the ordinary, a lost live feed or a filter
-    /// with no control of its own (design-system.md 4.3, 6.7: no standing notes).
+    /// with no control of its own.
     private func footer(rows: [DashboardRequest], of total: Int) -> some View {
         let count = rows.count
         let (shownCount, shownTotal) = (DisplayFormat.count(count), DisplayFormat.count(total))

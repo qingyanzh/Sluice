@@ -300,7 +300,7 @@ extension ProfileBundle {
     @MainActor static func exportInteractively(core: Core) async -> String? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
-        // A file name is a machine format (ISO 8601, design-system.md 6.7), not DisplayFormat's.
+        // A file name is a machine format (ISO 8601), not DisplayFormat's.
         let day = MachineFormat.isoDay(Date())
         panel.nameFieldStringValue = "Sluice 配置包 \(day).zip"
         panel.message = L("包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。文件包含节点密码，须妥善保管")

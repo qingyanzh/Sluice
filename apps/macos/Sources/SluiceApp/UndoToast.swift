@@ -52,7 +52,7 @@ struct UndoToast: View {
                     Image(systemName: "trash").font(DS.body).foregroundStyle(DS.ink2)
                     Text(offer.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
                     // ⌘Z is 编辑 → 撤销 (`UndoMenuBridge`), which also works after the toast leaves.
-                    // Undoing acts in place: a system push button, not accent words (design-system.md 6.1).
+                    // Undoing acts in place: a system push button, not accent words.
                     Button("撤销") { Task { await core.undo(offer) } }
                         .glassButton()
                     Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.footnote) }
@@ -76,7 +76,7 @@ struct UndoToast: View {
 }
 
 /// Hands each undoable deletion to the window's `UndoManager`, so 编辑 → 撤销 (⌘Z) names and
-/// takes it back like any Mac app's undo (design-system.md 3.4). The offer stays the one record
+/// takes it back like any Mac app's undo. The offer stays the one record
 /// of what can be undone: its `restore` still refuses when the profile changed since. Only the
 /// existing deletions are offered; nothing new becomes undoable, and there is no redo (taking
 /// back an undo would be a new deletion, not a restore).
