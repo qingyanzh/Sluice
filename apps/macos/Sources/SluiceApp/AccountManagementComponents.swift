@@ -450,12 +450,18 @@ struct SavedAccountQuotaLine: View {
                 Text(quota.title).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
                 // The schedule wakes this view each minute; the countdown is from the real render
                 // time, not the minute's start.
-                TimelineView(.everyMinute) { _ in
-                    QuotaResetText(quota: quota, now: Date())
-                        .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
-                        .lineLimit(1, reservesSpace: true)
-                        .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
+                // The line's height is held by a hidden line of the same kind of words: an empty
+                // line took the Latin font's height, 2 pt under the Chinese one on some Macs (VM CI
+                // 12-18), and the row grew when the quota was read.
+                ZStack(alignment: .leading) {
+                    Text(verbatim: String(format: L("%lld 小时 %lld 分钟后重置"), 1, 1)).hidden()
+                    TimelineView(.everyMinute) { _ in
+                        QuotaResetText(quota: quota, now: Date())
+                            .lineLimit(1)
+                            .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
+                    }
                 }
+                .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
             }
             .frame(width: 210, alignment: .leading)
             Group {
