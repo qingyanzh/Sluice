@@ -21,7 +21,7 @@ pub enum SsPlugin {
     /// `mux`: wrap the stream in mux.cool, which v2ray-plugin servers require unless run with `mux=0`.
     V2ray { tls: bool, host: String, path: String, skip_cert_verify: bool, mux: bool },
     /// ShadowTLS v3 in front of the Shadowsocks stream (TCP only).
-    ShadowTls(crate::shadowtls::ShadowTlsOpts),
+    ShadowTls(crate::proxy::shadowtls::ShadowTlsOpts),
 }
 
 impl SsPlugin {
@@ -56,7 +56,7 @@ impl SsPlugin {
                     mux: get("mux").is_none_or(|m| m != "0" && m != "false"),
                 }
             }
-            "shadow-tls" | "shadowtls" => SsPlugin::ShadowTls(crate::shadowtls::ShadowTlsOpts::new(
+            "shadow-tls" | "shadowtls" => SsPlugin::ShadowTls(crate::proxy::shadowtls::ShadowTlsOpts::new(
                 &get("password").unwrap_or_default(),
                 &get("host").or_else(|| get("sni")).unwrap_or_default(),
                 get("version").as_deref(),

@@ -48,7 +48,7 @@ impl Upstream {
             let result = match self.protocol {
                 Protocol::Socks5 => self.socks(wire, target).await,
                 Protocol::HttpConnect => self.http(wire, target).await,
-                Protocol::H2Connect => crate::h2_connect::connect(wire, target, self.username.as_deref().zip(self.password.as_deref())).await,
+                Protocol::H2Connect => crate::proxy::h2_connect::connect(wire, target, self.username.as_deref().zip(self.password.as_deref())).await,
             };
             result.map_err(|e| tag(e, Stage::Node, Code::Handshake))
         }).await.map_err(|elapsed| tag(anyhow::Error::new(elapsed).context("upstream proxy handshake timed out"), Stage::Node, Code::Timeout))?

@@ -557,7 +557,7 @@ impl Checker {
             stage = Stage::Target;
             result.evidence.phase = Some("tls");
             let host = target.host_str();
-            let (tls, name) = crate::trojan::tls_client(&host, None, false)?;
+            let (tls, name) = crate::proxy::trojan::tls_client(&host, None, false)?;
             #[cfg(test)]
             let tls = self
                 .tls

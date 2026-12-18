@@ -697,7 +697,7 @@ fn parse_ss(body: &str) -> Result<LinkNode> {
     let plugin = match plugin {
         Some(p) => {
             let (name, opts) = p.split_once(';').unwrap_or((&p, ""));
-            Some(crate::obfs::SsPlugin::parse(name, opts)?)
+            Some(crate::proxy::obfs::SsPlugin::parse(name, opts)?)
         }
         None => None,
     };
@@ -737,7 +737,7 @@ fn parse_vmess(body: &str) -> Result<LinkNode> {
     };
     let server = field("add").ok_or_else(|| anyhow!("vmess link without address"))?;
     let method = field("scy").unwrap_or_else(|| "auto".into());
-    crate::vmess::Security::parse(&method)?;
+    crate::proxy::vmess::Security::parse(&method)?;
     let def = ProxyDef::Vmess {
         port: field("port").and_then(|p| p.parse().ok()).ok_or_else(|| anyhow!("vmess link without port"))?,
         uuid: field("id").ok_or_else(|| anyhow!("vmess link without id"))?,
@@ -771,7 +771,7 @@ fn parse_vless(body: &str) -> Result<LinkNode> {
         bail!("VLESS encryption {encryption:?} not supported");
     }
     let flow = q.get("flow").cloned().filter(|f| !f.is_empty());
-    if let Some(f) = flow.as_deref().filter(|f| !crate::vision::is_vision(f)) {
+    if let Some(f) = flow.as_deref().filter(|f| !crate::proxy::vision::is_vision(f)) {
         bail!("VLESS flow {f:?} not supported");
     }
     let reality = match q.get("security").map(String::as_str) {
@@ -782,7 +782,7 @@ fn parse_vless(body: &str) -> Result<LinkNode> {
             };
             // Reject bad parameters here, so one bad node can't fail the whole config later.
             let sni = q.get("sni").map(String::as_str).unwrap_or_default();
-            crate::reality::RealityOpts::parse(&def.public_key, &def.short_id, sni)?;
+            crate::proxy::reality::RealityOpts::parse(&def.public_key, &def.short_id, sni)?;
             Some(def)
         }
         _ => None,
@@ -844,7 +844,7 @@ fn hop_link(body: &str) -> Result<(String, Option<String>)> {
     let end = body.find(['/', '?', '#']).unwrap_or(body.len());
     match body[..end].rsplit_once(':') {
         Some((head, spec)) if spec.contains(['-', ',']) => {
-            let first = crate::udphop::parse_ports(spec)?[0];
+            let first = crate::proxy::udphop::parse_ports(spec)?[0];
             Ok((format!("{head}:{first}{}", &body[end..]), Some(spec.to_string())))
         }
         _ => Ok((body.to_string(), None)),
@@ -868,7 +868,7 @@ fn parse_hysteria(body: &str) -> Result<LinkNode> {
     };
     let rate = |keys: [&str; 2]| -> Result<u64> {
         let value = keys.iter().find_map(|k| get(k)).ok_or_else(|| anyhow!("hysteria link without {}", keys[0]))?;
-        crate::hysteria::parse_rate_mbps(&value)
+        crate::proxy::hysteria::parse_rate_mbps(&value)
     };
     let def = ProxyDef::Hysteria {
         auth: get("auth").or(l.user).unwrap_or_default(),
@@ -897,7 +897,7 @@ fn parse_hy2(body: &str) -> Result<LinkNode> {
     };
     let ports = ports.or_else(|| q.get("mport").cloned().filter(|p| !p.is_empty()));
     if let Some(p) = &ports {
-        crate::udphop::parse_ports(p)?;
+        crate::proxy::udphop::parse_ports(p)?;
     }
     let def = ProxyDef::Hysteria2 {
         password: l.user.ok_or_else(|| anyhow!("hysteria2 link without password"))?,
@@ -979,7 +979,7 @@ fn parse_link_exact(line: &str) -> Result<LinkNode> {
                 params.insert(target, value);
             }
             let unread = link.query.unread();
-            Ok((link.name, ProxyDef::Tuic(crate::tuic::Tuic::parse(link.host, link.port, &mut params)?), unread))
+            Ok((link.name, ProxyDef::Tuic(crate::proxy::tuic::Tuic::parse(link.host, link.port, &mut params)?), unread))
         },
         "juicity" => {
             let link = split_link(body)?;
@@ -1000,10 +1000,10 @@ fn parse_link_exact(line: &str) -> Result<LinkNode> {
                 params.insert(target.into(), value);
             }
             let unread = link.query.unread();
-            Ok((link.name, ProxyDef::Juicity(crate::juicity::Juicity::parse(link.host, link.port, &mut params)?), unread))
+            Ok((link.name, ProxyDef::Juicity(crate::proxy::juicity::Juicity::parse(link.host, link.port, &mut params)?), unread))
         },
         "ss" => parse_ss(body),
-        "ssr" => crate::ssr::parse_link(line).map(|(name, c)| (name, ProxyDef::Ssr(c), crate::ssr::unread_link_options(line))),
+        "ssr" => crate::proxy::ssr::parse_link(line).map(|(name, c)| (name, ProxyDef::Ssr(c), crate::proxy::ssr::unread_link_options(line))),
         "vmess" => parse_vmess(body),
         "vless" => parse_vless(body),
         "trojan" => parse_trojan(body),
@@ -1070,7 +1070,7 @@ fn parse_wireguard(body: &str) -> Result<LinkNode> {
         if !all { bail!("WireGuard allowedips other than 0.0.0.0/0 and ::/0 are not supported"); }
     }
     let unread = l.query.unread();
-    Ok((l.name, ProxyDef::WireGuard(crate::wireguard::Config::parse(l.host, l.port, &mut params)?), unread))
+    Ok((l.name, ProxyDef::WireGuard(crate::proxy::wireguard::Config::parse(l.host, l.port, &mut params)?), unread))
 }
 
 /// `ssh://user:password@host:port?hk=<host key or SHA256 fingerprint>`. A raw OpenSSH public
@@ -1099,7 +1099,7 @@ fn parse_ssh_link(body: &str) -> Result<LinkNode> {
         params.insert("host-key".into(), pin);
     }
     let unread = l.query.unread();
-    Ok((l.name, ProxyDef::Ssh(crate::ssh::SshConfig::parse(l.host, l.port, &mut params)?), unread))
+    Ok((l.name, ProxyDef::Ssh(crate::proxy::ssh::SshConfig::parse(l.host, l.port, &mut params)?), unread))
 }
 
 /// `snell://psk@host:port?version=4&obfs=http&obfs-host=www.bing.com&reuse=true&udp-port=…`.
@@ -1116,7 +1116,7 @@ fn parse_snell_link(body: &str) -> Result<LinkNode> {
         if let Some(value) = take_any(q, keys) { params.insert(target.into(), value); }
     }
     let unread = l.query.unread();
-    Ok((l.name, ProxyDef::Snell(crate::snell::Config::parse(l.host, l.port, &mut params)?), unread))
+    Ok((l.name, ProxyDef::Snell(crate::proxy::snell::Config::parse(l.host, l.port, &mut params)?), unread))
 }
 
 /// Provider notices sometimes masquerade as working proxies.
@@ -3156,8 +3156,8 @@ mod tests {
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!(nodes.len(), 6);
         assert!(matches!(&nodes[1].1, ProxyDef::Vmess { alter_id: 64, .. }));
-        assert!(matches!(&nodes[3].1, ProxyDef::Shadowsocks { plugin: Some(crate::obfs::SsPlugin::Obfs { tls: true, .. }), .. }));
-        assert!(matches!(&nodes[4].1, ProxyDef::Shadowsocks { plugin: Some(crate::obfs::SsPlugin::V2ray { tls: true, .. }), .. }));
+        assert!(matches!(&nodes[3].1, ProxyDef::Shadowsocks { plugin: Some(crate::proxy::obfs::SsPlugin::Obfs { tls: true, .. }), .. }));
+        assert!(matches!(&nodes[4].1, ProxyDef::Shadowsocks { plugin: Some(crate::proxy::obfs::SsPlugin::V2ray { tls: true, .. }), .. }));
         assert!(matches!(&nodes[5].1, ProxyDef::Vless { layer: Some(Layer::HttpUpgrade(w)), .. } if w.path == "/up"));
         // TCP with HTTP camouflage, as v2rayN writes it in vmess and vless links.
         let vmess = format!("vmess://{}", base64::engine::general_purpose::STANDARD.encode(r#"{"v":"2","ps":"H","add":"proxy.test","port":"80","id":"11111111-1111-1111-1111-111111111111","aid":"0","net":"tcp","type":"http","host":"cdn.test","path":"/video"}"#));

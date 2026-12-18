@@ -1,7 +1,7 @@
 //! VLESS client (protocol version 0) over any stream transport (TCP, TLS, WebSocket).
 //!
 //! Request:  ver(0) uuid(16) addons_len addons cmd(1=tcp) port(2) atyp addr, then payload.
-//! The only addon is the flow (protobuf field 1), set for XTLS-Vision; see [`crate::vision`].
+//! The only addon is the flow (protobuf field 1), set for XTLS-Vision; see [`crate::proxy::vision`].
 //! Response: ver addons_len addons..., then payload.
 
 use std::io;
@@ -148,7 +148,7 @@ impl VlessServer {
     pub fn new(transport: Transport, uuid: &str, flow: Option<&str>) -> Result<Self> {
         let vision = match flow.unwrap_or_default() {
             "" => false,
-            f if crate::vision::is_vision(f) => true,
+            f if crate::proxy::vision::is_vision(f) => true,
             other => bail!("unsupported VLESS flow {other:?}"),
         };
         Ok(VlessServer { uuid: parse_user_id(uuid)?, transport: Arc::new(transport), vision })
@@ -158,9 +158,9 @@ impl VlessServer {
         if !self.vision {
             return self.connect_cmd(target, CMD_TCP).await;
         }
-        let header = request_header(&self.uuid, Some(crate::vision::FLOW), CMD_TCP, Some(target))?;
+        let header = request_header(&self.uuid, Some(crate::proxy::vision::FLOW), CMD_TCP, Some(target))?;
         let (raw, tls) = self.transport.connect_records().await?;
-        Ok(crate::vision::connect(raw, tls, self.uuid, header))
+        Ok(crate::proxy::vision::connect(raw, tls, self.uuid, header))
     }
 
     /// UDP is XUDP (command Mux, no address in the header), so one connection reaches
@@ -210,8 +210,8 @@ mod tests {
         let transport = Transport::new("memory.invalid".into(), 1, false, None, false, None).unwrap();
         let node = VlessServer::new(transport, "b831381d-6324-4d53-ad4f-8cda48b30811", None).unwrap();
         let header = request_header(&node.uuid, None, CMD_MUX, None).unwrap();
-        let mux = crate::singmux::Mux::new(crate::singmux::Base::Vless(node), crate::singmux::MuxOptions {
-            protocol: crate::singmux::Protocol::Smux, padding: false, only_tcp: true,
+        let mux = crate::proxy::singmux::Mux::new(crate::proxy::singmux::Base::Vless(node), crate::proxy::singmux::MuxOptions {
+            protocol: crate::proxy::singmux::Protocol::Smux, padding: false, only_tcp: true,
         });
         let target = Target::new("1.1.1.1", 53);
         let (wire, mut peer) = tokio::io::duplex(4096);

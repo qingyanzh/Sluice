@@ -13,13 +13,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::{Config, GroupDef, GroupKind, ProxyDef};
 use crate::rule::{ConnInfo, Matcher, Rule};
-use crate::ss::SsServer;
+use crate::proxy::ss::SsServer;
 use crate::transport::Transport;
-use crate::trojan::TrojanServer;
-use crate::hysteria::HysteriaServer;
-use crate::hysteria2::Hy2Server;
-use crate::vless::VlessServer;
-use crate::vmess::VmessServer;
+use crate::proxy::trojan::TrojanServer;
+use crate::proxy::hysteria::HysteriaServer;
+use crate::proxy::hysteria2::Hy2Server;
+use crate::proxy::vless::VlessServer;
+use crate::proxy::vmess::VmessServer;
 use crate::util::{connect_tcp, BoxStream, Host, Target};
 
 tokio::task_local! {
@@ -55,28 +55,28 @@ mod tests;
 // Built once at startup and kept in a map; boxing the big variants would buy nothing.
 #[allow(clippy::large_enum_variant)]
 pub enum Outbound {
-    Masque(crate::masque::Masque),
-    TrustTunnel(crate::trust_tunnel::TrustTunnel),
-    Snell(crate::snell::Snell),
-    Ssh(crate::ssh::SshConfig),
-    Tuic(crate::tuic::Tuic),
-    Juicity(crate::juicity::Juicity),
-    Mieru(crate::mieru::Mieru),
-    WireGuard(crate::wireguard::WireGuard),
+    Masque(crate::proxy::masque::Masque),
+    TrustTunnel(crate::proxy::trust_tunnel::TrustTunnel),
+    Snell(crate::proxy::snell::Snell),
+    Ssh(crate::proxy::ssh::SshConfig),
+    Tuic(crate::proxy::tuic::Tuic),
+    Juicity(crate::proxy::juicity::Juicity),
+    Mieru(crate::proxy::mieru::Mieru),
+    WireGuard(crate::proxy::wireguard::WireGuard),
     Upstream(crate::upstream::Upstream),
     Direct,
     Reject,
     Shadowsocks(SsServer),
-    Ssr(crate::ssr::SsrServer),
+    Ssr(crate::proxy::ssr::SsrServer),
     BoundDirect(crate::direct::BoundDirect),
     Trojan(TrojanServer),
-    AnyTls(crate::anytls::AnyTlsServer),
+    AnyTls(crate::proxy::anytls::AnyTlsServer),
     Vless(VlessServer),
     Vmess(VmessServer),
     Hysteria2(Hy2Server),
     Hysteria(HysteriaServer),
     /// A node whose connections ride one sing-mux session.
-    Mux(Box<crate::singmux::Mux>),
+    Mux(Box<crate::proxy::singmux::Mux>),
     Relay,
 }
 
@@ -374,13 +374,13 @@ pub(crate) fn build_outbound(name: &str, def: &ProxyDef) -> Result<Outbound> {
     let outbound = build_base(name, def)?;
     let Some(mux) = def.mux_options() else { return Ok(outbound) };
     let base = match outbound {
-        Outbound::Shadowsocks(s) => crate::singmux::Base::Shadowsocks(s),
-        Outbound::Vmess(s) => crate::singmux::Base::Vmess(s),
-        Outbound::Vless(s) => crate::singmux::Base::Vless(s),
-        Outbound::Trojan(s) => crate::singmux::Base::Trojan(s),
+        Outbound::Shadowsocks(s) => crate::proxy::singmux::Base::Shadowsocks(s),
+        Outbound::Vmess(s) => crate::proxy::singmux::Base::Vmess(s),
+        Outbound::Vless(s) => crate::proxy::singmux::Base::Vless(s),
+        Outbound::Trojan(s) => crate::proxy::singmux::Base::Trojan(s),
         _ => bail!("{name}: smux is only supported on ss, vmess, vless and trojan nodes"),
     };
-    Ok(Outbound::Mux(Box::new(crate::singmux::Mux::new(base, mux.clone()))))
+    Ok(Outbound::Mux(Box::new(crate::proxy::singmux::Mux::new(base, mux.clone()))))
 }
 
 fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
@@ -388,13 +388,13 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
     let configure_tls = |transport: Transport| transport.with_tls_options(&tls_options);
     Ok(match def.underlying().clone() {
         ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } | ProxyDef::Muxed { .. } | ProxyDef::Egress { .. } => unreachable!(),
-        ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::wireguard::WireGuard::new(config)),
+        ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::proxy::wireguard::WireGuard::new(config)),
         ProxyDef::Tuic(config) => Outbound::Tuic(config),
         ProxyDef::Juicity(config) => Outbound::Juicity(config),
         ProxyDef::Mieru(config) => Outbound::Mieru(config),
-        ProxyDef::Masque(config) => Outbound::Masque(crate::masque::Masque::new(config)?),
-        ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::trust_tunnel::TrustTunnel::new(config)?),
-        ProxyDef::Snell(config) => Outbound::Snell(crate::snell::Snell::new(config)?),
+        ProxyDef::Masque(config) => Outbound::Masque(crate::proxy::masque::Masque::new(config)?),
+        ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::proxy::trust_tunnel::TrustTunnel::new(config)?),
+        ProxyDef::Snell(config) => Outbound::Snell(crate::proxy::snell::Snell::new(config)?),
         ProxyDef::Ssh(config) => Outbound::Ssh(config),
         ProxyDef::External(program) => {
             let transport = Transport::new("127.0.0.1".into(), program.port, false, None, false, None)?;
@@ -416,18 +416,18 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
         ProxyDef::Direct(config) if config.interface.is_empty() => Outbound::Direct,
         ProxyDef::Direct(config) => Outbound::BoundDirect(crate::direct::BoundDirect::new(config)),
         ProxyDef::Ssr(config) => {
-            Outbound::Ssr(crate::ssr::SsrServer::new(config)?)
+            Outbound::Ssr(crate::proxy::ssr::SsrServer::new(config)?)
         }
         ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
             let transport = Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?;
-            Outbound::AnyTls(crate::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
+            Outbound::AnyTls(crate::proxy::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
         }
         ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
             Outbound::Trojan(TrojanServer::new(configure_tls(Transport::new(server, port, true, sni, skip_cert_verify, layer)?)?, &password))
         }
         ProxyDef::Vless { server, port, uuid, tls, sni, skip_cert_verify, layer, reality, flow } => {
             let reality = match reality {
-                Some(r) => Some(crate::reality::RealityOpts::parse(
+                Some(r) => Some(crate::proxy::reality::RealityOpts::parse(
                     &r.public_key,
                     &r.short_id,
                     sni.as_deref().ok_or_else(|| anyhow!("REALITY node {name:?} needs sni"))?,
@@ -442,10 +442,10 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
         }
         ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, up_mbps, down_mbps } => {
             Outbound::Hysteria2(Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?
-                .with_bandwidth(crate::hysteria::rate_bps(up_mbps.unwrap_or(0))?, crate::hysteria::rate_bps(down_mbps.unwrap_or(0))?))
+                .with_bandwidth(crate::proxy::hysteria::rate_bps(up_mbps.unwrap_or(0))?, crate::proxy::hysteria::rate_bps(down_mbps.unwrap_or(0))?))
         }
         ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } => {
-            Outbound::Hysteria(HysteriaServer::new(crate::hysteria::Settings { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval })?)
+            Outbound::Hysteria(HysteriaServer::new(crate::proxy::hysteria::Settings { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval })?)
         }
         ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
             let transport = configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, layer)?)?;

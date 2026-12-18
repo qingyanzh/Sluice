@@ -1461,7 +1461,7 @@ mod tests {
         for _ in 0..capacity {
             network.tx.send(Packet { addr: Target::new("127.0.0.1", 9), data: vec![0] }).await.unwrap();
         }
-        let ss = crate::ss2022::Ss2022::new(crate::ss2022::Kind::Aes256, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
+        let ss = crate::proxy::ss2022::Ss2022::new(crate::proxy::ss2022::Kind::Aes256, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").unwrap();
         let app = ss.open_udp(network, Target::new("127.0.0.1", 12345));
         let observed = app.tx.clone();
         let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT").unwrap()).unwrap());

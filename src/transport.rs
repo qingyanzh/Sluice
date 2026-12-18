@@ -174,7 +174,7 @@ pub struct Transport {
     custom_identity: bool,
     requires_http2: bool,
     /// Replaces `tls` when set.
-    reality: Option<crate::reality::RealityOpts>,
+    reality: Option<crate::proxy::reality::RealityOpts>,
     layer: Option<Layer>,
     /// Name for the WebSocket `Host` header / gRPC authority when none is configured.
     default_host: String,
@@ -201,7 +201,7 @@ impl Transport {
         sni: Option<String>,
         skip_cert_verify: bool,
         layer: Option<Layer>,
-        reality: Option<crate::reality::RealityOpts>,
+        reality: Option<crate::proxy::reality::RealityOpts>,
     ) -> Result<Self> {
         let default_host = sni.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| server.clone());
         let tls = tls && reality.is_none();
@@ -223,7 +223,7 @@ impl Transport {
         Ok(transport)
     }
 
-    pub fn http2_identity(server: String, port: u16, sni: Option<String>, skip: bool, identity: &crate::h3_tunnel::ClientIdentity) -> Result<Self> {
+    pub fn http2_identity(server: String, port: u16, sni: Option<String>, skip: bool, identity: &crate::proxy::h3_tunnel::ClientIdentity) -> Result<Self> {
         let mut transport = Self::http2(server, port, true, sni, skip)?;
         if let Some((config, _)) = &mut transport.tls { identity.apply(Arc::make_mut(config))?; }
         transport.custom_identity = true;
@@ -306,7 +306,7 @@ impl Transport {
         #[cfg(not(test))]
         let tcp: BoxStream = dial_stream(&self.server, self.port).await?;
         let stream: BoxStream = match (&self.reality, &self.tls) {
-            (Some(r), _) => crate::reality::connect(tcp, r).await.map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?,
+            (Some(r), _) => crate::proxy::reality::connect(tcp, r).await.map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?,
             (None, Some((config, sni))) => {
                 let stream = TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await.map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?;
                 if self.requires_http2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") {
@@ -407,7 +407,7 @@ fn certificate_verifier(skip: bool, relaxed_signatures: bool) -> Result<Arc<dyn 
     if skip && relaxed_signatures {
         Ok(Arc::new(AnyTlsNoVerify))
     } else if skip {
-        Ok(Arc::new(crate::trojan::NoVerify(provider)))
+        Ok(Arc::new(crate::proxy::trojan::NoVerify(provider)))
     } else {
         let roots = Arc::new(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() });
         Ok(rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider).build()?)
@@ -441,17 +441,17 @@ fn anytls_tls_config(server: &str, sni: Option<String>, skip: bool, alpn: &[&[u8
 impl Transport {
     /// For XTLS-Vision: the TLS or REALITY handshake done by hand, returning the raw TCP
     /// stream together with the session's record layer.
-    pub async fn connect_records(&self) -> Result<(BoxStream, Box<dyn crate::vision::RecordLayer>)> {
+    pub async fn connect_records(&self) -> Result<(BoxStream, Box<dyn crate::proxy::vision::RecordLayer>)> {
         if self.layer.is_some() {
-            bail!("{} needs plain TCP under TLS/REALITY (no ws/grpc)", crate::vision::FLOW);
+            bail!("{} needs plain TCP under TLS/REALITY (no ws/grpc)", crate::proxy::vision::FLOW);
         }
         let mut raw: BoxStream = dial_stream(&self.server, self.port).await?;
-        let tls: Box<dyn crate::vision::RecordLayer> = match (&self.reality, &self.tls) {
-            (Some(r), _) => Box::new(crate::reality::handshake(&mut raw, r).await?),
+        let tls: Box<dyn crate::proxy::vision::RecordLayer> = match (&self.reality, &self.tls) {
+            (Some(r), _) => Box::new(crate::proxy::reality::handshake(&mut raw, r).await?),
             (None, Some((config, sni))) => {
-                Box::new(crate::vision::rustls_handshake(&mut raw, config.clone(), sni.clone()).await?)
+                Box::new(crate::proxy::vision::rustls_handshake(&mut raw, config.clone(), sni.clone()).await?)
             }
-            (None, None) => bail!("{} needs TLS or REALITY", crate::vision::FLOW),
+            (None, None) => bail!("{} needs TLS or REALITY", crate::proxy::vision::FLOW),
         };
         Ok((raw, tls))
     }

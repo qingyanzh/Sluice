@@ -550,7 +550,7 @@ impl RealityRecords {
     }
 }
 
-impl crate::vision::RecordLayer for RealityRecords {
+impl crate::proxy::vision::RecordLayer for RealityRecords {
     fn seal(&mut self, data: &[u8]) -> std::io::Result<Vec<u8>> {
         let mut out = std::mem::take(&mut self.pending);
         for chunk in data.chunks(MAX_RECORD) {
@@ -594,9 +594,9 @@ pub(crate) enum Auth<'a> {
     /// REALITY: the session ID carries sealed REALITY data and the certificate is REALITY's.
     Reality(&'a RealityOpts),
     /// ShadowTLS v3: the session ID carries an HMAC of the hello, and the server proves the
-    /// password by tagging every encrypted handshake record (see `crate::shadowtls`). The
+    /// password by tagging every encrypted handshake record (see `crate::proxy::shadowtls`). The
     /// handshake server's certificate is not checked: that proof replaces it.
-    ShadowTls(&'a mut crate::shadowtls::HandshakeAuth),
+    ShadowTls(&'a mut crate::proxy::shadowtls::HandshakeAuth),
 }
 
 pub(crate) struct Established {
@@ -771,7 +771,7 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
 /// delivering, but a server that then stays silent for `HALF_CLOSED_IDLE` no longer holds
 /// the connection open.
 fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
-    use crate::vision::RecordLayer;
+    use crate::proxy::vision::RecordLayer;
     let records = std::sync::Arc::new(parking_lot::Mutex::new(records));
     let received = records.clone();
     let pending = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -863,7 +863,7 @@ mod tests {
 
     #[test]
     fn key_updates_install_new_secrets_and_order_reciprocal_updates() {
-        use crate::vision::RecordLayer;
+        use crate::proxy::vision::RecordLayer;
         for suite in [Suite::Aes128Gcm, Suite::Aes256Gcm, Suite::Chacha20] {
             for requested in [0, 1] {
                 let secret = vec![7; suite.hash().len()];
@@ -908,7 +908,7 @@ mod tests {
                 let records = RealityRecords::new(RecordCipher::new(suite, &[7; 32]), RecordCipher::new(suite, &[9; 32]));
                 let (wire, mut peer) = tokio::io::duplex(4096);
                 let mut app = if vision {
-                    crate::vision::connect(Box::new(wire), Box::new(records), [1; 16], Vec::new())
+                    crate::proxy::vision::connect(Box::new(wire), Box::new(records), [1; 16], Vec::new())
                 } else { protected_stream(Box::new(wire), records) };
                 if vision { app.write_all(b"start").await.unwrap(); }
                 let server = tokio::spawn(async move {

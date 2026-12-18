@@ -19,7 +19,7 @@ use http_body_util::BodyExt;
 use hyper::body::Body;
 
 use crate::rule::{Cidr, Matcher};
-use crate::trojan::tls_client_alpn;
+use crate::proxy::trojan::tls_client_alpn;
 use crate::util::{connect_tcp, BoxStream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

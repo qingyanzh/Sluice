@@ -66,7 +66,7 @@ impl Tuic {
         if server.is_empty() || port == 0 {
             bail!("TUIC needs a server and a nonzero port");
         }
-        let uuid = crate::vless::parse_uuid(
+        let uuid = crate::proxy::vless::parse_uuid(
             &options
                 .remove("uuid")
                 .ok_or_else(|| anyhow!("TUIC needs uuid"))?,
@@ -196,7 +196,7 @@ impl Tuic {
                 Arc::new(quinn::TokioRuntime),
             )?,
         };
-        let mut tls = crate::trojan::quic_tls_config(self.skip, b"h3")?;
+        let mut tls = crate::proxy::trojan::quic_tls_config(self.skip, b"h3")?;
         tls.alpn_protocols = self
             .alpn
             .iter()

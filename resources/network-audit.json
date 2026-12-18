@@ -4540,7 +4540,7 @@
         ]
       ]
     },
-    "src/anytls.rs": {
+    "src/proxy/anytls.rs": {
       "owner": "anytls",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4702,7 +4702,7 @@
         ]
       ]
     },
-    "src/h2_connect.rs": {
+    "src/proxy/h2_connect.rs": {
       "owner": "h2_connect",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4722,7 +4722,7 @@
         ]
       ]
     },
-    "src/h3_tunnel.rs": {
+    "src/proxy/h3_tunnel.rs": {
       "owner": "h3_tunnel",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4742,7 +4742,7 @@
         ]
       ]
     },
-    "src/hysteria.rs": {
+    "src/proxy/hysteria.rs": {
       "owner": "hysteria",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4762,7 +4762,7 @@
         ]
       ]
     },
-    "src/hysteria2.rs": {
+    "src/proxy/hysteria2.rs": {
       "owner": "hysteria2",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4842,7 +4842,7 @@
         ]
       ]
     },
-    "src/juicity.rs": {
+    "src/proxy/juicity.rs": {
       "owner": "juicity",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4944,7 +4944,7 @@
         ]
       ]
     },
-    "src/masque.rs": {
+    "src/proxy/masque.rs": {
       "owner": "masque",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4978,7 +4978,7 @@
         ]
       ]
     },
-    "src/mieru.rs": {
+    "src/proxy/mieru.rs": {
       "owner": "mieru",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5093,7 +5093,7 @@
         ]
       ]
     },
-    "src/obfs.rs": {
+    "src/proxy/obfs.rs": {
       "owner": "obfs",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5256,7 +5256,7 @@
         ]
       ]
     },
-    "src/reality.rs": {
+    "src/proxy/reality.rs": {
       "owner": "reality",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5601,7 +5601,7 @@
         ]
       ]
     },
-    "src/shadowtls.rs": {
+    "src/proxy/shadowtls.rs": {
       "owner": "shadowtls",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5621,7 +5621,7 @@
         ]
       ]
     },
-    "src/singmux.rs": {
+    "src/proxy/singmux.rs": {
       "owner": "singmux",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5662,7 +5662,7 @@
         ]
       ]
     },
-    "src/snell.rs": {
+    "src/proxy/snell.rs": {
       "owner": "snell",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5703,7 +5703,7 @@
         ]
       ]
     },
-    "src/ss.rs": {
+    "src/proxy/ss.rs": {
       "owner": "ss",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5758,7 +5758,7 @@
         ]
       ]
     },
-    "src/ss2022.rs": {
+    "src/proxy/ss2022.rs": {
       "owner": "ss2022",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -5771,7 +5771,7 @@
         ]
       ]
     },
-    "src/ssr.rs": {
+    "src/proxy/ssr.rs": {
       "owner": "ssr",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -6067,7 +6067,7 @@
         ]
       ]
     },
-    "src/trust_tunnel.rs": {
+    "src/proxy/trust_tunnel.rs": {
       "owner": "trust_tunnel",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -6080,7 +6080,7 @@
         ]
       ]
     },
-    "src/tuic.rs": {
+    "src/proxy/tuic.rs": {
       "owner": "tuic",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -6291,7 +6291,7 @@
         ]
       ]
     },
-    "src/vision.rs": {
+    "src/proxy/vision.rs": {
       "owner": "vision",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -6311,7 +6311,7 @@
         ]
       ]
     },
-    "src/vmess.rs": {
+    "src/proxy/vmess.rs": {
       "owner": "vmess",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -6331,7 +6331,7 @@
         ]
       ]
     },
-    "src/wireguard.rs": {
+    "src/proxy/wireguard.rs": {
       "owner": "wireguard",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [

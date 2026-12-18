@@ -256,13 +256,13 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
 /// mihomo's `smux: {enabled, protocol, padding, only-tcp, …}`. The connection-count and
 /// statistics options only tune how sessions are shared and are left out; Brutal needs a
 /// Linux kernel module on both ends and is refused.
-fn smux(v: &Value) -> Result<Option<crate::singmux::MuxOptions>> {
+fn smux(v: &Value) -> Result<Option<crate::proxy::singmux::MuxOptions>> {
     let Some(value) = v.get("smux") else { return Ok(None) };
     if value.as_mapping().is_none() { bail!("smux must be a mapping") }
     if !flag(value, "enabled") { return Ok(None); }
     if value.get("brutal-opts").is_some_and(|b| flag(b, "enabled")) { bail!("smux brutal-opts not supported"); }
-    Ok(Some(crate::singmux::MuxOptions {
-        protocol: crate::singmux::Protocol::parse(&s(value, "protocol").unwrap_or_default())?,
+    Ok(Some(crate::proxy::singmux::MuxOptions {
+        protocol: crate::proxy::singmux::Protocol::parse(&s(value, "protocol").unwrap_or_default())?,
         padding: flag(value, "padding"),
         only_tcp: flag(value, "only-tcp"),
     }))
@@ -298,7 +298,7 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
     if kind == "ss" {
         // An unsupported plugin is the reason, not the fingerprint that comes with it.
         if let Some(name) = s(v, "plugin").filter(|p| !p.trim().is_empty()) {
-            if let Err(error) = crate::obfs::SsPlugin::parse(&name, &plugin_opts(v)) {
+            if let Err(error) = crate::proxy::obfs::SsPlugin::parse(&name, &plugin_opts(v)) {
                 let text = format!("{error:#}");
                 // Name the plugin, so the report says what the node needs.
                 if crate::subscription::names_word(&text, &name) { return Err(error); }
@@ -414,20 +414,20 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 if let Some(host)=s(obfs,"host") {params.insert("obfs-host".into(),host);}
             }
             match kind {
-                "tuic" => ProxyDef::Tuic(crate::tuic::Tuic::parse(server,port,&mut params)?),
-                "mieru" => ProxyDef::Mieru(crate::mieru::Mieru::parse(server,port,&mut params)?),
+                "tuic" => ProxyDef::Tuic(crate::proxy::tuic::Tuic::parse(server,port,&mut params)?),
+                "mieru" => ProxyDef::Mieru(crate::proxy::mieru::Mieru::parse(server,port,&mut params)?),
                 "juicity" => {
                     for alias in ["congestion-control", "congestion_control"] {
                         if let Some(value) = s(v, alias) { params.insert("congestion-controller".into(), value); }
                     }
                     if let Some(value) = s(v, "pinned_certchain_sha256") { params.insert("pinned-certchain-sha256".into(), value); }
-                    ProxyDef::Juicity(crate::juicity::Juicity::parse(server,port,&mut params)?)
+                    ProxyDef::Juicity(crate::proxy::juicity::Juicity::parse(server,port,&mut params)?)
                 }
-                "wireguard" => ProxyDef::WireGuard(crate::wireguard::Config::parse(server,port,&mut params)?),
-                "snell" => ProxyDef::Snell(crate::snell::Config::parse(server,port,&mut params)?),
-                "ssh" => ProxyDef::Ssh(crate::ssh::SshConfig::parse(server,port,&mut params)?),
-                "masque" => ProxyDef::Masque(crate::masque::Config::parse(server,port,&mut params)?),
-                _ => ProxyDef::TrustTunnel(crate::trust_tunnel::Config::parse(server,port,&mut params)?),
+                "wireguard" => ProxyDef::WireGuard(crate::proxy::wireguard::Config::parse(server,port,&mut params)?),
+                "snell" => ProxyDef::Snell(crate::proxy::snell::Config::parse(server,port,&mut params)?),
+                "ssh" => ProxyDef::Ssh(crate::proxy::ssh::SshConfig::parse(server,port,&mut params)?),
+                "masque" => ProxyDef::Masque(crate::proxy::masque::Config::parse(server,port,&mut params)?),
+                _ => ProxyDef::TrustTunnel(crate::proxy::trust_tunnel::Config::parse(server,port,&mut params)?),
             }
         }
         kind @ ("socks5" | "http" | "https" | "http2") => {
@@ -439,19 +439,19 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         }
         "ss" => {
             let plugin = match s(v, "plugin") {
-                Some(name) => Some(crate::obfs::SsPlugin::parse(&name, &plugin_opts(v))?),
+                Some(name) => Some(crate::proxy::obfs::SsPlugin::parse(&name, &plugin_opts(v))?),
                 None => None,
             };
             ProxyDef::Shadowsocks { server, port, method: need(v, "cipher")?, password: need(v, "password")?, plugin }
         }
-        "ssr" => ProxyDef::Ssr(crate::ssr::Config::new(
+        "ssr" => ProxyDef::Ssr(crate::proxy::ssr::Config::new(
             server, port, &need(v, "cipher")?, &need(v, "password")?,
             &s(v, "protocol").unwrap_or_default(), &s(v, "protocol-param").unwrap_or_default(),
             &s(v, "obfs").unwrap_or_default(), &s(v, "obfs-param").unwrap_or_default(),
         )?),
         "vmess" => {
             let method = s(v, "cipher").unwrap_or_else(|| "auto".into());
-            crate::vmess::Security::parse(&method)?;
+            crate::proxy::vmess::Security::parse(&method)?;
             ProxyDef::Vmess {
                 server,
                 port,
@@ -466,7 +466,7 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         }
         "vless" => {
             let flow = s(v, "flow").filter(|f| !f.is_empty());
-            if let Some(f) = flow.as_deref().filter(|f| !crate::vision::is_vision(f)) {
+            if let Some(f) = flow.as_deref().filter(|f| !crate::proxy::vision::is_vision(f)) {
                 bail!("VLESS flow {f:?} not supported");
             }
             let reality = match v.get("reality-opts") {
@@ -475,7 +475,7 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                         public_key: need(o, "public-key")?,
                         short_id: s(o, "short-id").unwrap_or_default(),
                     };
-                    crate::reality::RealityOpts::parse(&def.public_key, &def.short_id, sni.as_deref().unwrap_or_default())?;
+                    crate::proxy::reality::RealityOpts::parse(&def.public_key, &def.short_id, sni.as_deref().unwrap_or_default())?;
                     Some(def)
                 }
                 None => None,
@@ -505,7 +505,7 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 server, port, password: need(v, "password")?, sni, skip_cert_verify: skip,
                 tfo: flag(v, "tfo"), alpn,
                 client_fingerprint: s(v, "client-fingerprint"),
-                padding_scheme: s(v, "padding-scheme").map(|s| crate::anytls::normalize_padding_scheme(&s)).transpose()?,
+                padding_scheme: s(v, "padding-scheme").map(|s| crate::proxy::anytls::normalize_padding_scheme(&s)).transpose()?,
                 udp: v.get("udp").is_none() || flag(v, "udp"),
             }
         }
@@ -518,13 +518,13 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             };
             let ports = s(v, "ports");
             if let Some(p) = &ports {
-                crate::udphop::parse_ports(p)?;
+                crate::proxy::udphop::parse_ports(p)?;
             }
             let hop_interval = match s(v, "hop-interval") {
                 Some(i) => Some(i.parse().map_err(|_| anyhow!("bad hop-interval {i:?}"))?),
                 None => None,
             };
-            let rate = |key: &str| s(v, key).map(|r| crate::hysteria::parse_rate_mbps(&r)).transpose().map(|r| r.filter(|r| *r > 0));
+            let rate = |key: &str| s(v, key).map(|r| crate::proxy::hysteria::parse_rate_mbps(&r)).transpose().map(|r| r.filter(|r| *r > 0));
             ProxyDef::Hysteria2 { server, port, password: need(v, "password")?, sni, skip_cert_verify: skip, obfs, ports, hop_interval, up_mbps: rate("up")?, down_mbps: rate("down")? }
         }
         "hysteria" => {
@@ -537,15 +537,15 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 (None, None) => String::new(),
             };
             let ports = s(v, "ports");
-            if let Some(p) = &ports { crate::udphop::parse_ports(p)?; }
+            if let Some(p) = &ports { crate::proxy::udphop::parse_ports(p)?; }
             let alpn = match v.get("alpn") {
                 Some(Value::Sequence(list)) => list.first().and_then(Value::as_str).map(str::to_string),
                 _ => s(v, "alpn"),
             };
             ProxyDef::Hysteria {
                 server, port, auth, sni, skip_cert_verify: skip, obfs: s(v, "obfs"), alpn,
-                up_mbps: crate::hysteria::parse_rate_mbps(&need(v, "up")?)?,
-                down_mbps: crate::hysteria::parse_rate_mbps(&need(v, "down")?)?,
+                up_mbps: crate::proxy::hysteria::parse_rate_mbps(&need(v, "up")?)?,
+                down_mbps: crate::proxy::hysteria::parse_rate_mbps(&need(v, "down")?)?,
                 ports,
                 hop_interval: s(v, "hop-interval").map(|i| i.parse().map_err(|_| anyhow!("bad hop-interval {i:?}"))).transpose()?,
             }
@@ -804,7 +804,7 @@ mod tests {
             assert_eq!(skipped.iter().map(|n| (n.kept, n.key.as_str())).collect::<Vec<_>>(),
                 [(true, "node-ignored:smux.max-connections"), (true, "node-ignored:smux.min-streams")], "{node}");
             let mux = nodes[0].1.mux_options().cloned().unwrap();
-            assert_eq!((mux.protocol, mux.padding, mux.only_tcp), (crate::singmux::Protocol::Smux, true, false));
+            assert_eq!((mux.protocol, mux.padding, mux.only_tcp), (crate::proxy::singmux::Protocol::Smux, true, false));
             let line = nodes[0].1.to_line("M");
             assert!(line.contains("smux=true, smux-protocol=smux, smux-padding=true"), "{line}");
             let (_, back) = crate::config::parse_proxy(&line).unwrap();
@@ -813,7 +813,7 @@ mod tests {
         }
         let (nodes, _) = parse("proxies: [{name: M, type: trojan, server: h, port: 443, password: x, smux: {enabled: true, only-tcp: true}}]").unwrap();
         let mux = nodes[0].1.mux_options().unwrap();
-        assert_eq!((mux.protocol, mux.only_tcp), (crate::singmux::Protocol::H2Mux, true), "h2mux is the default");
+        assert_eq!((mux.protocol, mux.only_tcp), (crate::proxy::singmux::Protocol::H2Mux, true), "h2mux is the default");
         let (nodes, _) = parse("proxies: [{name: M, type: trojan, server: h, port: 443, password: x, smux: {enabled: false, protocol: smux}}]").unwrap();
         assert!(nodes[0].1.mux_options().is_none());
         // Where mux cannot ride, the node is not supported yet: mihomo would multiplex it.
@@ -1364,7 +1364,7 @@ proxy-groups:
         let names: Vec<&str> = nodes.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["HK 01", "JP WS", "US VLESS", "SG Trojan", "KR HY2", "Reality", "Plugin SS", "V2 SS"]);
         assert_eq!(skipped, ["VLESS flow \"xtls-rprx-splice\" not supported", "ss plugin \"kcptun\" not supported"]);
-        use crate::obfs::SsPlugin;
+        use crate::proxy::obfs::SsPlugin;
         assert!(matches!(&nodes[6].1, ProxyDef::Shadowsocks { plugin: Some(SsPlugin::Obfs { tls: true, host, .. }), .. } if host == "bing.com"));
         assert!(matches!(&nodes[7].1, ProxyDef::Shadowsocks { plugin: Some(SsPlugin::V2ray { tls: true, path, mux: false, .. }), .. } if path == "/ws"));
         assert!(matches!(&nodes[5].1, ProxyDef::Vless { flow: Some(f), reality: Some(_), .. } if f == "xtls-rprx-vision"));

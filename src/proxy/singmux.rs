@@ -99,10 +99,10 @@ impl MuxOptions {
 
 /// The node underneath: its connections to the magic destination carry the session.
 pub enum Base {
-    Shadowsocks(crate::ss::SsServer),
-    Vmess(crate::vmess::VmessServer),
-    Vless(crate::vless::VlessServer),
-    Trojan(crate::trojan::TrojanServer),
+    Shadowsocks(crate::proxy::ss::SsServer),
+    Vmess(crate::proxy::vmess::VmessServer),
+    Vless(crate::proxy::vless::VlessServer),
+    Trojan(crate::proxy::trojan::TrojanServer),
 }
 
 impl Base {
@@ -763,7 +763,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_tcp_shadowsocks_uses_the_supplied_udp_prefix() {
-        let node = crate::ss::SsServer::new("memory.invalid".into(), 8388, "aes-128-gcm", "secret", None).unwrap();
+        let node = crate::proxy::ss::SsServer::new("memory.invalid".into(), 8388, "aes-128-gcm", "secret", None).unwrap();
         let mux = Mux::new(Base::Shadowsocks(node), MuxOptions { protocol: Protocol::Smux, padding: false, only_tcp: true });
         assert!(mux.udp_requires_datagrams());
         let (network, mut peer) = crate::udp::pipe_pair();

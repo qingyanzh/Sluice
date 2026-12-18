@@ -88,7 +88,7 @@ pub(crate) async fn fetch_at(router: &Router, policy: &str, connect: &Target, ho
 /// Like [`fetch_at`], asking for `accept` (Cloudflare's DNS answers JSON only to `application/dns-json`).
 pub(crate) async fn fetch_accepting(router: &Router, policy: &str, connect: &Target, host: &str, path: &str, accept: &str) -> Result<bytes::Bytes> {
     let wire = router.connect(policy, connect).await?.ok_or_else(|| anyhow!("IP lookup was rejected"))?;
-    let (tls, name) = crate::trojan::tls_client(host, None, false)?;
+    let (tls, name) = crate::proxy::trojan::tls_client(host, None, false)?;
     let wire = tls.connect(name, wire).await?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(wire)).await?;
     struct Connection(tokio::task::JoinHandle<()>);

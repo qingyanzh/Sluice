@@ -296,7 +296,7 @@ mod tests {
             drop(stream);
         });
         let request = http::Request::builder().method("CONNECT").uri("example.test:443").body(()).unwrap();
-        let tls = crate::trojan::quic_tls_config(true, b"h3").unwrap();
+        let tls = crate::proxy::trojan::quic_tls_config(true, b"h3").unwrap();
         let (stream, packets) = tokio::time::timeout(Duration::from_secs(2), crate::quic_pipe::through(network,
             open("127.0.0.1", 4444, Some("localhost"), tls, request, false))).await.unwrap().unwrap();
         assert!(packets.is_none());
@@ -331,7 +331,7 @@ mod tests {
             received
         });
         let request = http::Request::builder().method("CONNECT").uri("example.test:443").body(()).unwrap();
-        let tls = crate::trojan::quic_tls_config(true, b"h3").unwrap();
+        let tls = crate::proxy::trojan::quic_tls_config(true, b"h3").unwrap();
         let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), crate::quic_pipe::through(network,
             open("127.0.0.1", 4444, Some("localhost"), tls, request, false))).await.unwrap().unwrap();
         stream.write_all(&vec![7u8; SIZE]).await.unwrap();

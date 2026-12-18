@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use anyhow::{anyhow, bail, Context, Result};
 
-use crate::obfs::SsPlugin;
+use crate::proxy::obfs::SsPlugin;
 use crate::rule::Rule;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 
@@ -59,26 +59,26 @@ pub struct General {
 pub enum ProxyDef {
     TlsConfigured { inner: Box<ProxyDef>, options: crate::transport::TlsOptions },
     /// Connections ride a sing-mux session (`smux=true`) over the inner node.
-    Muxed { inner: Box<ProxyDef>, mux: crate::singmux::MuxOptions },
+    Muxed { inner: Box<ProxyDef>, mux: crate::proxy::singmux::MuxOptions },
     /// Preserve an explicit per-node UDP policy without changing TCP transport.
     UdpDisabled(Box<ProxyDef>),
     /// Where the node's own connections leave this Mac, and whether QUIC goes through it.
     Egress { inner: Box<ProxyDef>, egress: NodeEgress },
-    Masque(crate::masque::Config),
-    TrustTunnel(crate::trust_tunnel::Config),
-    Snell(crate::snell::Config),
-    Ssh(crate::ssh::SshConfig),
+    Masque(crate::proxy::masque::Config),
+    TrustTunnel(crate::proxy::trust_tunnel::Config),
+    Snell(crate::proxy::snell::Config),
+    Ssh(crate::proxy::ssh::SshConfig),
     /// A program the user runs, reached through its SOCKS5 port (`crate::external`).
     External(crate::external::Program),
-    Tuic(crate::tuic::Tuic),
-    Juicity(crate::juicity::Juicity),
-    Mieru(crate::mieru::Mieru),
-    WireGuard(crate::wireguard::Config),
+    Tuic(crate::proxy::tuic::Tuic),
+    Juicity(crate::proxy::juicity::Juicity),
+    Mieru(crate::proxy::mieru::Mieru),
+    WireGuard(crate::proxy::wireguard::Config),
     Socks5 { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     H2Connect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     HttpConnect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
     Shadowsocks { server: String, port: u16, method: String, password: String, plugin: Option<SsPlugin> },
-    Ssr(crate::ssr::Config),
+    Ssr(crate::proxy::ssr::Config),
     /// `name = direct[, interface=...]`.
     Direct(crate::direct::Config),
     Trojan { server: String, port: u16, password: String, sni: Option<String>, skip_cert_verify: bool, layer: Option<Layer> },
@@ -200,7 +200,7 @@ impl ProxyDef {
         }
     }
     /// The node's sing-mux settings, when it has them.
-    pub fn mux_options(&self) -> Option<&crate::singmux::MuxOptions> {
+    pub fn mux_options(&self) -> Option<&crate::proxy::singmux::MuxOptions> {
         match self {
             Self::Muxed { mux, .. } => Some(mux),
             Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Egress { inner, .. } => inner.mux_options(),
@@ -880,35 +880,35 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
     let def = match parts[0].to_ascii_lowercase().as_str() {
         "masque" => {
             if layer.is_some() { bail!("MASQUE uses HTTP/2 or HTTP/3 CONNECT-IP transport"); }
-            ProxyDef::Masque(crate::masque::Config::parse(server, port, &mut params)?)
+            ProxyDef::Masque(crate::proxy::masque::Config::parse(server, port, &mut params)?)
         },
         "trust-tunnel" | "trusttunnel" => {
             if layer.is_some() { bail!("TrustTunnel uses HTTP/2 or HTTP/3 transport"); }
-            ProxyDef::TrustTunnel(crate::trust_tunnel::Config::parse(server, port, &mut params)?)
+            ProxyDef::TrustTunnel(crate::proxy::trust_tunnel::Config::parse(server, port, &mut params)?)
         },
         "snell" => {
             if layer.is_some() { bail!("Snell does not support additional stream transports"); }
-            ProxyDef::Snell(crate::snell::Config::parse(server, port, &mut params)?)
+            ProxyDef::Snell(crate::proxy::snell::Config::parse(server, port, &mut params)?)
         },
         "wireguard" => {
             if layer.is_some() { bail!("WireGuard uses UDP, not a TCP stream transport"); }
-            ProxyDef::WireGuard(crate::wireguard::Config::parse(server, port, &mut params)?)
+            ProxyDef::WireGuard(crate::proxy::wireguard::Config::parse(server, port, &mut params)?)
         },
         "mieru" => {
             if layer.is_some() { bail!("mieru does not take another stream transport"); }
-            ProxyDef::Mieru(crate::mieru::Mieru::parse(server, port, &mut params)?)
+            ProxyDef::Mieru(crate::proxy::mieru::Mieru::parse(server, port, &mut params)?)
         },
         "juicity" => {
             if layer.is_some() { bail!("juicity uses QUIC, not a TCP stream transport"); }
-            ProxyDef::Juicity(crate::juicity::Juicity::parse(server, port, &mut params)?)
+            ProxyDef::Juicity(crate::proxy::juicity::Juicity::parse(server, port, &mut params)?)
         },
         "tuic" | "tuic-v5" => {
             if layer.is_some() { bail!("TUIC uses QUIC, not a TCP stream transport"); }
-            ProxyDef::Tuic(crate::tuic::Tuic::parse(server, port, &mut params)?)
+            ProxyDef::Tuic(crate::proxy::tuic::Tuic::parse(server, port, &mut params)?)
         },
         "ssh" => {
             if layer.is_some() { bail!("SSH does not support additional stream transports"); }
-            ProxyDef::Ssh(crate::ssh::SshConfig::parse(server, port, &mut params)?)
+            ProxyDef::Ssh(crate::proxy::ssh::SshConfig::parse(server, port, &mut params)?)
         },
         kind @ ("socks5" | "socks5-tls" | "http" | "https" | "http2") => {
             if layer.is_some() { bail!("standard upstream proxies do not support ws/grpc/xhttp transports"); }
@@ -930,7 +930,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
             // the INI `obfs=http|tls, obfs-host, obfs-uri`, or SIP003 `plugin` + `plugin-opts`.
             plugin: match (take("shadow-tls-password"), take("obfs"), take("plugin")) {
                 // Surge: `shadow-tls-password=..., shadow-tls-sni=..., shadow-tls-version=3`.
-                (Some(stls), None, None) => Some(SsPlugin::ShadowTls(crate::shadowtls::ShadowTlsOpts::new(
+                (Some(stls), None, None) => Some(SsPlugin::ShadowTls(crate::proxy::shadowtls::ShadowTlsOpts::new(
                     &stls,
                     &take("shadow-tls-sni").ok_or_else(|| anyhow!("shadow-tls-password needs shadow-tls-sni"))?,
                     take("shadow-tls-version").as_deref(),
@@ -948,7 +948,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         }},
         "ssr" | "shadowsocksr" => {
             if layer.is_some() { bail!("SSR uses its own obfs, not ws/grpc/xhttp transports"); }
-            ProxyDef::Ssr(crate::ssr::Config::parse(server, port, &mut params)?)
+            ProxyDef::Ssr(crate::proxy::ssr::Config::parse(server, port, &mut params)?)
         }
         "trojan" => { let _ = take("tls"); ProxyDef::Trojan {
             server,
@@ -970,7 +970,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
             padding_scheme: take("padding-scheme").map(|value| -> Result<String> {
                 use base64::Engine;
                 let encoded = value.strip_prefix("base64:").ok_or_else(|| anyhow!("padding-scheme requires base64: encoded UTF-8"))?;
-                crate::anytls::normalize_padding_scheme(&String::from_utf8(base64::engine::general_purpose::STANDARD.decode(encoded)?)?)
+                crate::proxy::anytls::normalize_padding_scheme(&String::from_utf8(base64::engine::general_purpose::STANDARD.decode(encoded)?)?)
             }).transpose()?,
             sni: take("sni"),
             skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
@@ -1007,8 +1007,8 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
             let preferred_interval = take("port-hopping-interval");
             let alias_interval = take("hop-interval");
             ProxyDef::Hysteria2 {
-            up_mbps: take("up").map(|v| crate::hysteria::parse_rate_mbps(&v)).transpose()?.filter(|v| *v > 0),
-            down_mbps: take("down").map(|v| crate::hysteria::parse_rate_mbps(&v)).transpose()?.filter(|v| *v > 0),
+            up_mbps: take("up").map(|v| crate::proxy::hysteria::parse_rate_mbps(&v)).transpose()?.filter(|v| *v > 0),
+            down_mbps: take("down").map(|v| crate::proxy::hysteria::parse_rate_mbps(&v)).transpose()?.filter(|v| *v > 0),
             server,
             port,
             password: take("password").ok_or_else(|| anyhow!("hysteria2 needs password"))?,
@@ -1021,7 +1021,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
             },
             ports: match preferred_ports.or(alias_ports) {
                 Some(p) => {
-                    crate::udphop::parse_ports(&p)?;
+                    crate::proxy::udphop::parse_ports(&p)?;
                     Some(p.replace(';', ","))
                 }
                 None => None,
@@ -1039,10 +1039,10 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
             skip_cert_verify: matches!(take("skip-cert-verify").as_deref(), Some("true" | "1")),
             obfs: take("obfs").filter(|o| !o.is_empty()),
             alpn: take("alpn").filter(|a| !a.is_empty()),
-            up_mbps: crate::hysteria::parse_rate_mbps(&take("up").ok_or_else(|| anyhow!("hysteria needs up (Mbps)"))?)?,
-            down_mbps: crate::hysteria::parse_rate_mbps(&take("down").ok_or_else(|| anyhow!("hysteria needs down (Mbps)"))?)?,
+            up_mbps: crate::proxy::hysteria::parse_rate_mbps(&take("up").ok_or_else(|| anyhow!("hysteria needs up (Mbps)"))?)?,
+            down_mbps: crate::proxy::hysteria::parse_rate_mbps(&take("down").ok_or_else(|| anyhow!("hysteria needs down (Mbps)"))?)?,
             ports: match take("port-hopping") {
-                Some(p) => { crate::udphop::parse_ports(&p)?; Some(p.replace(';', ",")) }
+                Some(p) => { crate::proxy::udphop::parse_ports(&p)?; Some(p.replace(';', ",")) }
                 None => None,
             },
             hop_interval: match take("port-hopping-interval") {
@@ -1052,7 +1052,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         },
         other => bail!("unsupported proxy type {other:?} (supported: socks5, http, https, http2, ssh, ss, ssr, trojan, anytls, vless, vmess, hysteria, hysteria2, tuic, wireguard, snell, trust-tunnel, masque)"),
     };
-    let mux = crate::singmux::MuxOptions::take(&mut params)?;
+    let mux = crate::proxy::singmux::MuxOptions::take(&mut params)?;
     let egress = NodeEgress::take(&mut params)?;
     let mut unknown: Vec<String> = params.into_keys().collect();
     unknown.sort_unstable();

@@ -96,7 +96,7 @@ fn decode_pin(value: &str) -> Result<[u8; 32]> {
 impl Juicity {
     pub fn parse(server: String, port: u16, options: &mut HashMap<String, String>) -> Result<Self> {
         if server.is_empty() || port == 0 { bail!("juicity needs a server and a nonzero port"); }
-        let uuid = crate::vless::parse_uuid(&options.remove("uuid").ok_or_else(|| anyhow!("juicity needs uuid"))?)?;
+        let uuid = crate::proxy::vless::parse_uuid(&options.remove("uuid").ok_or_else(|| anyhow!("juicity needs uuid"))?)?;
         let password = options.remove("password").ok_or_else(|| anyhow!("juicity needs password"))?;
         let skip = match options.remove("skip-cert-verify").as_deref() {
             None | Some("false" | "0") => false,
@@ -139,7 +139,7 @@ impl Juicity {
                     .dangerous().with_custom_certificate_verifier(Arc::new(PinnedChain { pin, provider }))
                     .with_no_client_auth()
             }
-            None => crate::trojan::quic_tls_config(self.skip, b"h3")?,
+            None => crate::proxy::trojan::quic_tls_config(self.skip, b"h3")?,
         };
         tls.alpn_protocols = vec![b"h3".to_vec()];
         Ok(tls)

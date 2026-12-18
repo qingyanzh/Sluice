@@ -470,10 +470,10 @@ async fn accept_ss(listener: tokio::net::TcpListener) -> tokio::io::DuplexStream
     let (rd, wr) = wire.into_split();
     let (plain, peer) = tokio::io::duplex(65536);
     let (pr, pw) = tokio::io::split(peer);
-    let key = crate::ss::evp_bytes_to_key(b"secret", 16);
+    let key = crate::proxy::ss::evp_bytes_to_key(b"secret", 16);
     let decrypt_key = key.clone();
-    tokio::spawn(async move { let _ = crate::ss::decrypt_loop(crate::ss::Method::Aes128Gcm, &decrypt_key, rd, pw).await; });
-    tokio::spawn(async move { let _ = crate::ss::encrypt_loop(crate::ss::Method::Aes128Gcm, &key, Vec::new(), pr, wr).await; });
+    tokio::spawn(async move { let _ = crate::proxy::ss::decrypt_loop(crate::proxy::ss::Method::Aes128Gcm, &decrypt_key, rd, pw).await; });
+    tokio::spawn(async move { let _ = crate::proxy::ss::encrypt_loop(crate::proxy::ss::Method::Aes128Gcm, &key, Vec::new(), pr, wr).await; });
     plain
 }
 

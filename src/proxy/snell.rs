@@ -115,7 +115,7 @@ impl Snell {
     )> {
         let mut wire = self.transport.connect().await?;
         if let Some((tls, host)) = &self.config.obfs {
-            wire = crate::obfs::simple_obfs(wire, *tls, host, "/", self.config.port);
+            wire = crate::proxy::obfs::simple_obfs(wire, *tls, host, "/", self.config.port);
         }
         let (read, write) = tokio::io::split(wire);
         let read = Framing::new(read, &self.config);
@@ -777,7 +777,7 @@ mod tests {
         let node = Snell::new(config).unwrap();
         let socket = crate::quic_pipe::DatagramSocket::new(node.open_udp().await.unwrap(), target, target.into());
         let endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
-        let tls = crate::trojan::quic_tls_config(true, b"h3").unwrap();
+        let tls = crate::proxy::trojan::quic_tls_config(true, b"h3").unwrap();
         let client = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap()));
         let connection = tokio::time::timeout(Duration::from_secs(3), endpoint.connect_with(client, target, "localhost").unwrap()).await.unwrap().unwrap();
         let (mut send, mut recv) = connection.open_bi().await.unwrap();

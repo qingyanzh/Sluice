@@ -22,7 +22,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use crate::transport::Transport;
 use crate::udp::{write_port_addr, UdpPipe};
 use crate::util::{BoxStream, Target};
-use crate::vless::parse_user_id;
+use crate::proxy::vless::parse_user_id;
 
 const TAG: usize = 16;
 const MAX_PAYLOAD: usize = 8192;
@@ -710,8 +710,8 @@ mod tests {
             down.seal_chunk(&frame, &mut encrypted);
             wire.write_all(&encrypted).await.unwrap();
         });
-        let mux = crate::singmux::Mux::new(crate::singmux::Base::Vmess(vmess), crate::singmux::MuxOptions {
-            protocol: crate::singmux::Protocol::Smux, padding: false, only_tcp: true,
+        let mux = crate::proxy::singmux::Mux::new(crate::proxy::singmux::Base::Vmess(vmess), crate::proxy::singmux::MuxOptions {
+            protocol: crate::proxy::singmux::Protocol::Smux, padding: false, only_tcp: true,
         });
         let mut pipe = crate::transport::through(Box::new(client), mux.open_udp_unshared(&target)).await.unwrap();
         pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: b"probe".to_vec() }).await.unwrap();

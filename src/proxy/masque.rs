@@ -38,7 +38,7 @@ pub struct Config {
     addresses: Vec<IpCidr>,
     mtu: usize,
     http3: bool,
-    identity: crate::h3_tunnel::ClientIdentity,
+    identity: crate::proxy::h3_tunnel::ClientIdentity,
 }
 impl Config {
     pub fn parse(server: String, port: u16, params: &mut HashMap<String, String>) -> Result<Self> {
@@ -79,7 +79,7 @@ impl Config {
             Some("h3" | "http3" | "quic") => true,
             _ => bail!("MASQUE http-version must be h2 or h3"),
         };
-        let identity = crate::h3_tunnel::ClientIdentity::parse(params)?;
+        let identity = crate::proxy::h3_tunnel::ClientIdentity::parse(params)?;
         Ok(Self {
             server,
             port,
@@ -213,9 +213,9 @@ impl Masque {
             request
                 .extensions_mut()
                 .insert(h3::ext::Protocol::CONNECT_IP);
-            let mut tls = crate::trojan::quic_tls_config(config.skip, b"h3")?;
+            let mut tls = crate::proxy::trojan::quic_tls_config(config.skip, b"h3")?;
             config.identity.apply(&mut tls)?;
-            crate::h3_tunnel::open(
+            crate::proxy::h3_tunnel::open(
                 &config.server,
                 config.port,
                 config.sni.as_deref(),
@@ -229,7 +229,7 @@ impl Masque {
                 .extensions_mut()
                 .insert(h2::ext::Protocol::from_static("connect-ip"));
             let wire = tokio::time::timeout(Duration::from_secs(15), async {
-                crate::h2_connect::request_tunnel(self.transport.connect().await?, request).await
+                crate::proxy::h2_connect::request_tunnel(self.transport.connect().await?, request).await
             })
             .await??;
             (wire, None)
@@ -295,7 +295,7 @@ impl Masque {
                 datagrams.as_ref().and_then(|d| d.max_payload_size()).map_or(config.mtu, |size| config.mtu.min(size.saturating_sub(1)))
             } else { config.mtu };
             log::debug!("MASQUE IP MTU {} (configured {}, HTTP datagram capacity {:?})", caps.max_transmission_unit, config.mtu, datagrams.as_ref().and_then(|d| d.max_payload_size()));
-            let device = crate::wireguard::Device {
+            let device = crate::proxy::wireguard::Device {
                 rx,
                 tx: tokio_util::sync::PollSender::new(outgoing.clone()),
                 caps,

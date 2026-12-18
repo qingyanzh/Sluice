@@ -468,9 +468,9 @@ mod import_tests {
         let (_, again) = parse_proxy(&def.to_line(&name)).unwrap();
         assert!(matches!(&again, ProxyDef::Shadowsocks { password, .. } if password == key));
         // The router accepts it; a wrong-length key is refused with a clear message.
-        assert!(crate::ss::SsServer::new("h".into(), 1, "2022-blake3-aes-128-gcm", key, None).is_ok());
-        let err = crate::ss::SsServer::new("h".into(), 1, "2022-blake3-aes-256-gcm", key, None).err().unwrap();
+        assert!(crate::proxy::ss::SsServer::new("h".into(), 1, "2022-blake3-aes-128-gcm", key, None).is_ok());
+        let err = crate::proxy::ss::SsServer::new("h".into(), 1, "2022-blake3-aes-256-gcm", key, None).err().unwrap();
         assert!(format!("{err:#}").contains("32 bytes"), "{err:#}");
-        assert!(crate::ss::SsServer::new("h".into(), 1, "aes-256-cfb", "pw", None).is_ok());
+        assert!(crate::proxy::ss::SsServer::new("h".into(), 1, "aes-256-cfb", "pw", None).is_ok());
     }
 }

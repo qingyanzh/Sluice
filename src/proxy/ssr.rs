@@ -899,7 +899,7 @@ pub struct SsrServer {
 
 impl SsrServer {
     pub fn new(config: Config) -> Result<Self> {
-        let key = crate::ss::evp_bytes_to_key(config.password.as_bytes(), key_len(&config.method));
+        let key = crate::proxy::ss::evp_bytes_to_key(config.password.as_bytes(), key_len(&config.method));
         let mut tls_client_id = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut tls_client_id);
         Ok(SsrServer { config, key, ids: Arc::new(Mutex::new(AuthIds::default())), tls_client_id })
@@ -1109,7 +1109,7 @@ mod tests {
     #[test]
     fn stream_ciphers_round_trip_in_pieces() {
         for m in METHODS {
-            let key = crate::ss::evp_bytes_to_key(b"pw", key_len(m));
+            let key = crate::proxy::ss::evp_bytes_to_key(b"pw", key_len(m));
             let iv = random_bytes(iv_len(m));
             let msg: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
             let mut data = msg.clone();
@@ -1140,7 +1140,7 @@ mod tests {
     #[test]
     fn auth_aes128_frames() {
         for sha1 in [false, true] {
-            let key = crate::ss::evp_bytes_to_key(b"pw", 16);
+            let key = crate::proxy::ss::evp_bytes_to_key(b"pw", 16);
             let iv = random_bytes(16);
             let mut client = AuthAes128::new(sha1, &key, &iv, "", ([1, 2, 3, 4], 7), 0);
             let mut out = Vec::new();
@@ -1182,7 +1182,7 @@ mod tests {
     /// frames, and the client decodes the mirror's (including the leading MSS).
     #[test]
     fn auth_chain_a_frames() {
-        let key = crate::ss::evp_bytes_to_key(b"pw", 32);
+        let key = crate::proxy::ss::evp_bytes_to_key(b"pw", 32);
         let iv = random_bytes(12);
         let mut client = AuthChainA::new(&key, &iv, "5:userkey", ([1, 2, 3, 4], 9), 0);
         assert_eq!(client.user_key, b"userkey");
@@ -1370,7 +1370,7 @@ mod chain_b_and_udp_tests {
 
     #[test]
     fn chain_b_size_lists_and_padding() {
-        let key = crate::ss::evp_bytes_to_key(b"pw", 32);
+        let key = crate::proxy::ss::evp_bytes_to_key(b"pw", 32);
         let a = SizeLists::new(&key);
         let b = SizeLists::new(&key);
         assert_eq!((a.first.clone(), a.second.clone()), (b.first.clone(), b.second.clone()), "fixed by the key");
@@ -1390,7 +1390,7 @@ mod chain_b_and_udp_tests {
     /// decodes the mirror's.
     #[test]
     fn chain_b_frames() {
-        let key = crate::ss::evp_bytes_to_key(b"pw", 32);
+        let key = crate::proxy::ss::evp_bytes_to_key(b"pw", 32);
         let iv = random_bytes(12);
         let mut client = AuthChainA::chain_b(&key, &iv, "", ([1, 2, 3, 4], 9), 0);
         let sizes = client.sizes.clone().unwrap();
@@ -1422,7 +1422,7 @@ mod chain_b_and_udp_tests {
     /// Server-side views of each protocol's UDP packets, from the protocol description.
     #[test]
     fn udp_packets_both_ways() {
-        let key = crate::ss::evp_bytes_to_key(b"pw", 32);
+        let key = crate::proxy::ss::evp_bytes_to_key(b"pw", 32);
         let data = b"\x01\x7f\x00\x00\x01\x00\x35hello".to_vec();
         for name in ["origin", "auth_aes128_md5", "auth_aes128_sha1", "auth_chain_a", "auth_chain_b"] {
             let p = UdpProtocol::new(name, "7:userkey", &key);

@@ -1,5 +1,5 @@
 //! Shadowsocks client: AEAD (SIP004: aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305),
-//! Shadowsocks 2022 (`crate::ss2022`) and the legacy stream ciphers (aes-*-cfb/ctr,
+//! Shadowsocks 2022 (`crate::proxy::ss2022`) and the legacy stream ciphers (aes-*-cfb/ctr,
 //! chacha20, chacha20-ietf, rc4-md5), optionally behind simple-obfs, v2ray-plugin or
 //! ShadowTLS (UDP stays plain, as with the real plugins).
 
@@ -14,7 +14,7 @@ use rand::RngCore;
 use sha1::Sha1;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::obfs::SsPlugin;
+use crate::proxy::obfs::SsPlugin;
 use crate::transport::{Layer, Transport, WsOpts};
 use crate::udp::{parse_socks_addr, pipe_pair, Packet, UdpPipe};
 use crate::util::{BoxStream, Target};
@@ -207,7 +207,7 @@ fn udp_open(method: Method, key: &[u8], packet: &[u8]) -> Result<Vec<u8>> {
 /// Which Shadowsocks construction a node uses.
 enum Mode {
     Aead(Method, Vec<u8>),
-    S2022(crate::ss2022::Ss2022),
+    S2022(crate::proxy::ss2022::Ss2022),
     /// Legacy stream cipher: its name and EVP_BytesToKey key.
     Stream(String, Vec<u8>),
 }
@@ -220,9 +220,9 @@ type Open = Box<dyn Fn(&[u8]) -> Result<Vec<u8>> + Send>;
 
 /// Legacy stream: `IV | E(addr | data...)`, IV once per direction.
 async fn stream_encrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method: &str, key: &[u8], first: Vec<u8>, mut src: R, mut dst: W) -> Result<()> {
-    let mut iv = vec![0u8; crate::ssr::iv_len(method)];
+    let mut iv = vec![0u8; crate::proxy::ssr::iv_len(method)];
     rand::thread_rng().fill_bytes(&mut iv);
-    let mut enc = crate::ssr::stream_cipher(method, key, &iv, true);
+    let mut enc = crate::proxy::ssr::stream_cipher(method, key, &iv, true);
     let mut out = first;
     enc(&mut out);
     dst.write_all(&[iv, out].concat()).await?;
@@ -238,13 +238,13 @@ async fn stream_encrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method
 }
 
 async fn stream_decrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method: &str, key: &[u8], mut src: R, mut dst: W) -> Result<()> {
-    let mut iv = vec![0u8; crate::ssr::iv_len(method)];
+    let mut iv = vec![0u8; crate::proxy::ssr::iv_len(method)];
     match src.read_exact(&mut iv).await {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(dst.shutdown().await?),
         Err(e) => return Err(e.into()),
     }
-    let mut dec = crate::ssr::stream_cipher(method, key, &iv, false);
+    let mut dec = crate::proxy::ssr::stream_cipher(method, key, &iv, false);
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         let n = src.read(&mut buf).await?;
@@ -257,18 +257,18 @@ async fn stream_decrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method
 }
 
 fn stream_udp_seal(method: &str, key: &[u8], plain: &[u8]) -> Vec<u8> {
-    let mut iv = vec![0u8; crate::ssr::iv_len(method)];
+    let mut iv = vec![0u8; crate::proxy::ssr::iv_len(method)];
     rand::thread_rng().fill_bytes(&mut iv);
     let mut data = plain.to_vec();
-    crate::ssr::stream_cipher(method, key, &iv, true)(&mut data);
+    crate::proxy::ssr::stream_cipher(method, key, &iv, true)(&mut data);
     [iv, data].concat()
 }
 
 fn stream_udp_open(method: &str, key: &[u8], packet: &[u8]) -> Result<Vec<u8>> {
-    let n = crate::ssr::iv_len(method);
+    let n = crate::proxy::ssr::iv_len(method);
     if packet.len() <= n { bail!("shadowsocks UDP packet too short"); }
     let mut data = packet[n..].to_vec();
-    crate::ssr::stream_cipher(method, key, &packet[..n], false)(&mut data);
+    crate::proxy::ssr::stream_cipher(method, key, &packet[..n], false)(&mut data);
     Ok(data)
 }
 
@@ -284,10 +284,10 @@ pub struct SsServer {
 impl SsServer {
     pub fn new(server: String, port: u16, method: &str, password: &str, plugin: Option<SsPlugin>) -> Result<Self> {
         let lower = method.to_ascii_lowercase();
-        let mode = if let Some(kind) = crate::ss2022::Kind::parse(&lower) {
-            Mode::S2022(crate::ss2022::Ss2022::new(kind, password)?)
+        let mode = if let Some(kind) = crate::proxy::ss2022::Kind::parse(&lower) {
+            Mode::S2022(crate::proxy::ss2022::Ss2022::new(kind, password)?)
         } else if STREAM_METHODS.contains(&lower.as_str()) {
-            Mode::Stream(lower.clone(), evp_bytes_to_key(password.as_bytes(), crate::ssr::key_len(&lower)))
+            Mode::Stream(lower.clone(), evp_bytes_to_key(password.as_bytes(), crate::proxy::ssr::key_len(&lower)))
         } else {
             let method = Method::parse(method).map_err(|_| anyhow!(
                 "unsupported encrypt-method {method:?} (supported: aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305, 2022-blake3-aes-128-gcm, 2022-blake3-aes-256-gcm, 2022-blake3-chacha20-poly1305, {})",
@@ -308,14 +308,14 @@ impl SsServer {
         if let Some(ws) = &self.ws {
             let s = ws.connect().await?;
             return Ok(match self.plugin {
-                Some(SsPlugin::V2ray { mux: true, .. }) => crate::obfs::mux_cool(s, self.port),
+                Some(SsPlugin::V2ray { mux: true, .. }) => crate::proxy::obfs::mux_cool(s, self.port),
                 _ => s,
             });
         }
         let tcp = crate::transport::dial_stream(&self.server, self.port).await?;
         Ok(match &self.plugin {
-            Some(SsPlugin::Obfs { tls, host, uri }) => crate::obfs::simple_obfs(tcp, *tls, host, uri, self.port),
-            Some(SsPlugin::ShadowTls(opts)) => crate::shadowtls::connect(tcp, opts).await?,
+            Some(SsPlugin::Obfs { tls, host, uri }) => crate::proxy::obfs::simple_obfs(tcp, *tls, host, uri, self.port),
+            Some(SsPlugin::ShadowTls(opts)) => crate::proxy::shadowtls::connect(tcp, opts).await?,
             _ => tcp,
         })
     }

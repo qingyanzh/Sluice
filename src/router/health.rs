@@ -102,7 +102,7 @@ impl Router {
                 let trust_any = self.test_trust_probe_certificates.load(std::sync::atomic::Ordering::Relaxed);
                 #[cfg(not(test))]
                 let trust_any = false;
-                let (connector, name) = crate::trojan::tls_client(&target.host_str(), None, trust_any)?;
+                let (connector, name) = crate::proxy::trojan::tls_client(&target.host_str(), None, trust_any)?;
                 s = Box::new(connector.connect(name, s).await.context("probe HTTPS handshake")?);
             }
             stage = "writing test request";

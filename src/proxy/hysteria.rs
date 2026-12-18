@@ -10,7 +10,7 @@
 //! session is a request with `udp = 1` whose stream is held open while the session
 //! lives; its packets are QUIC datagrams `udpMessage{session u32, host_len u16, host,
 //! port u16, msg_id u16, frag_id u8, frag_count u8, data_len u16, data}`. All integers
-//! are big-endian. Both ends send with Brutal (`crate::brutal`): the server at the
+//! are big-endian. Both ends send with Brutal (`crate::proxy::brutal`): the server at the
 //! client's `recv_bps`, this client at `send_bps` until the server's hello names its own
 //! receive rate, then at that.
 
@@ -26,8 +26,8 @@ use quinn::crypto::rustls::QuicClientConfig;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::Mutex;
 
-use crate::salamander::{Salamander, Scheme};
-use crate::trojan::quic_tls_config;
+use crate::proxy::salamander::{Salamander, Scheme};
+use crate::proxy::trojan::quic_tls_config;
 use crate::udp::{pipe_pair, Packet, UdpPipe};
 use crate::util::{resolve_proxy, udp_socket_std, BoxStream, Host, Target};
 
@@ -86,7 +86,7 @@ async fn read_message<R: AsyncRead + Unpin>(r: &mut R) -> Result<String> {
 
 /// Upstream's transport defaults: a 20 s idle timeout with keep-alives every 8 s, receive
 /// windows sized for fast links (15 MB per connection, 6 MB per stream), and Brutal.
-fn transport(brutal: Arc<crate::brutal::BrutalConfig>) -> Result<quinn::TransportConfig> {
+fn transport(brutal: Arc<crate::proxy::brutal::BrutalConfig>) -> Result<quinn::TransportConfig> {
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(Duration::from_secs(8)));
     transport.max_idle_timeout(Some(Duration::from_secs(20).try_into()?));
@@ -230,7 +230,7 @@ pub struct Settings {
 impl HysteriaServer {
     pub fn new(s: Settings) -> Result<Self> {
         let hop = match s.ports {
-            Some(spec) => Some((crate::udphop::parse_ports(&spec)?, s.hop_interval.map_or(crate::udphop::DEFAULT_INTERVAL, Duration::from_secs))),
+            Some(spec) => Some((crate::proxy::udphop::parse_ports(&spec)?, s.hop_interval.map_or(crate::proxy::udphop::DEFAULT_INTERVAL, Duration::from_secs))),
             None => None,
         };
         let alpn = s.alpn.unwrap_or_else(|| DEFAULT_ALPN.to_string());
@@ -269,8 +269,8 @@ impl HysteriaServer {
                 None => crate::quic_pipe::DatagramSocket::new(pipe, addr, Target::new(&self.server, self.port)),
                 Some((ports, interval)) => {
                     let socket = crate::quic_pipe::DatagramSocket::hopping(pipe, addr, Target::new(&self.server, self.port));
-                    let make: crate::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
-                    Arc::new(crate::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
+                    let make: crate::proxy::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
+                    Arc::new(crate::proxy::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
                 }
             }
         } else {
@@ -279,13 +279,13 @@ impl HysteriaServer {
                 Some((ports, interval)) => {
                     let binding = crate::util::binding();
                     let make = Box::new(move || quinn::TokioRuntime.wrap_udp_socket(crate::util::in_binding(binding.clone(), || udp_socket_std(&addr))?));
-                    Arc::new(crate::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
+                    Arc::new(crate::proxy::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
                 }
             }
         };
         let endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, self.wrap(socket), Arc::new(quinn::TokioRuntime))?;
         // Uploads use Brutal at our `up` rate until the server says how fast it receives.
-        let brutal = Arc::new(crate::brutal::BrutalConfig::new(self.up_bps));
+        let brutal = Arc::new(crate::proxy::brutal::BrutalConfig::new(self.up_bps));
         let mut client_config = self.client_config.clone();
         client_config.transport_config(Arc::new(transport(brutal.clone())?));
         let conn = tokio::time::timeout(TIMEOUT, endpoint.connect_with(client_config, addr, &self.sni)?)

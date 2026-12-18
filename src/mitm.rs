@@ -918,7 +918,7 @@ impl Session {
                 Host::Ip(_) => None,
             };
             let tls_failure = crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Target);
-            let (conn, name) = crate::trojan::tls_client_alpn(&target.host_str(), sni, skip, alpn).map_err(|e| tls_failure.wrap(e))?;
+            let (conn, name) = crate::proxy::trojan::tls_client_alpn(&target.host_str(), sni, skip, alpn).map_err(|e| tls_failure.wrap(e))?;
             let tls = conn.connect(name, stream).await.map_err(|e| tls_failure.wrap(e)).with_context(|| format!("TLS to {target}"))?;
             let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2");
             (Box::new(tls), h2)

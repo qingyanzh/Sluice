@@ -15,7 +15,7 @@ use rand::{Rng, RngCore};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::Mutex;
 
-use crate::trojan::quic_tls_config;
+use crate::proxy::trojan::quic_tls_config;
 use crate::udp::{pipe_pair, Packet, UdpPipe};
 use crate::util::{resolve_proxy, udp_socket_std, BoxStream, Target};
 
@@ -213,8 +213,8 @@ impl Hy2Server {
     ) -> Result<Self> {
         let hop = match ports {
             Some(spec) => Some((
-                crate::udphop::parse_ports(&spec)?,
-                hop_interval.map_or(crate::udphop::DEFAULT_INTERVAL, Duration::from_secs),
+                crate::proxy::udphop::parse_ports(&spec)?,
+                hop_interval.map_or(crate::proxy::udphop::DEFAULT_INTERVAL, Duration::from_secs),
             )),
             None => None,
         };
@@ -252,11 +252,11 @@ impl Hy2Server {
                     // Unlike a physical UDP socket, it keeps one receive queue
                     // while each destination-port change creates a new relay flow.
                     let socket = crate::quic_pipe::DatagramSocket::hopping(pipe, addr, Target::new(&self.server, self.port));
-                    let make: crate::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
-                    Arc::new(crate::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
+                    let make: crate::proxy::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
+                    Arc::new(crate::proxy::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
                 }
             };
-            if let Some(password) = &self.obfs { socket = Arc::new(crate::salamander::Salamander::new(socket, password)); }
+            if let Some(password) = &self.obfs { socket = Arc::new(crate::proxy::salamander::Salamander::new(socket, password)); }
             quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime))?
         } else if self.obfs.is_none() && self.hop.is_none() {
             quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?
@@ -268,16 +268,16 @@ impl Hy2Server {
                 Some((ports, interval)) => {
                     let binding = crate::util::binding();
                     let make = Box::new(move || quinn::TokioRuntime.wrap_udp_socket(crate::util::in_binding(binding.clone(), || udp_socket_std(&addr))?));
-                    Arc::new(crate::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
+                    Arc::new(crate::proxy::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
                 }
             };
             if let Some(pw) = &self.obfs {
-                sock = Arc::new(crate::salamander::Salamander::new(sock, pw));
+                sock = Arc::new(crate::proxy::salamander::Salamander::new(sock, pw));
             }
             quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, sock, Arc::new(quinn::TokioRuntime))?
         };
         // BBR until the server answers; Brutal at the agreed rate if we have an upload rate.
-        let congestion = Arc::new(crate::brutal::SwitchConfig::new(self.up_bps));
+        let congestion = Arc::new(crate::proxy::brutal::SwitchConfig::new(self.up_bps));
         let mut client_config = self.client_config.clone();
         let mut transport = quinn::TransportConfig::default();
         transport.keep_alive_interval(Some(Duration::from_secs(10)));

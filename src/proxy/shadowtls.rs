@@ -15,7 +15,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::reality::{read_record, tls13_handshake, Auth};
+use crate::proxy::reality::{read_record, tls13_handshake, Auth};
 use crate::util::BoxStream;
 
 type HmacSha1 = Hmac<Sha1>;
@@ -257,7 +257,7 @@ mod tests {
 #[cfg(test)]
 mod config_tests {
     use crate::config::{parse_proxy, ProxyDef};
-    use crate::obfs::SsPlugin;
+    use crate::proxy::obfs::SsPlugin;
 
     fn stls(def: &ProxyDef) -> &super::ShadowTlsOpts {
         match def {

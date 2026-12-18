@@ -400,7 +400,7 @@ async fn a_socks5_node_reports_reaching_the_target_so_its_connect_time_includes_
 
 #[tokio::test]
 async fn a_shadowsocks_node_sends_without_waiting_so_reaching_the_target_is_in_the_first_response() {
-    use crate::ss::{decrypt_loop, encrypt_loop, evp_bytes_to_key, Method};
+    use crate::proxy::ss::{decrypt_loop, encrypt_loop, evp_bytes_to_key, Method};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {

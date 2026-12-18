@@ -108,8 +108,8 @@ impl TrustTunnel {
                         ),
                     )
                     .body(())?;
-                let tls = crate::trojan::quic_tls_config(self.config.skip, b"h3")?;
-                return Ok(crate::h3_tunnel::open(
+                let tls = crate::proxy::trojan::quic_tls_config(self.config.skip, b"h3")?;
+                return Ok(crate::proxy::h3_tunnel::open(
                     &self.config.server,
                     self.config.port,
                     self.config.sni.as_deref(),
@@ -120,7 +120,7 @@ impl TrustTunnel {
                 .await?
                 .0);
             }
-            crate::h2_connect::tunnel(
+            crate::proxy::h2_connect::tunnel(
                 self.transport.connect().await?,
                 target,
                 Some((&self.config.username, &self.config.password)),

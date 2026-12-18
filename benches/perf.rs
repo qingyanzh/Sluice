@@ -72,15 +72,15 @@ async fn decide_per_sec(router: &Router, count: usize) -> f64 {
 }
 
 async fn aead_mbps(method: &str, bytes: usize) -> f64 {
-    let method = sluice::ss::Method::parse(method).unwrap();
-    let key = sluice::ss::evp_bytes_to_key(b"benchmark", if matches!(method, sluice::ss::Method::Aes128Gcm) { 16 } else { 32 });
+    let method = sluice::proxy::ss::Method::parse(method).unwrap();
+    let key = sluice::proxy::ss::evp_bytes_to_key(b"benchmark", if matches!(method, sluice::proxy::ss::Method::Aes128Gcm) { 16 } else { 32 });
     let (mut plain_in, plain_reader) = tokio::io::duplex(256 * 1024);
     let (cipher_writer, cipher_reader) = tokio::io::duplex(256 * 1024);
     let (plain_writer, mut plain_out) = tokio::io::duplex(256 * 1024);
     let started = Instant::now();
     let k1 = key.clone();
-    let encrypt = tokio::spawn(async move { sluice::ss::encrypt_loop(method, &k1, Vec::new(), plain_reader, cipher_writer).await });
-    let decrypt = tokio::spawn(async move { sluice::ss::decrypt_loop(method, &key, cipher_reader, plain_writer).await });
+    let encrypt = tokio::spawn(async move { sluice::proxy::ss::encrypt_loop(method, &k1, Vec::new(), plain_reader, cipher_writer).await });
+    let decrypt = tokio::spawn(async move { sluice::proxy::ss::decrypt_loop(method, &key, cipher_reader, plain_writer).await });
     let writer = tokio::spawn(async move {
         let chunk = vec![7u8; 64 * 1024];
         let mut left = bytes;

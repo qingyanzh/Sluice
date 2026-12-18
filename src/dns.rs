@@ -666,7 +666,7 @@ async fn open_stream(host: &str, port: u16, follow: bool) -> Result<BoxStream> {
 }
 
 async fn tls_stream(host: &str, port: u16, follow: bool, alpn: &[&[u8]]) -> Result<(BoxStream, privacy::Route)> {
-    let (connector, sni) = crate::trojan::tls_client_alpn(host, None, false, alpn)?;
+    let (connector, sni) = crate::proxy::trojan::tls_client_alpn(host, None, false, alpn)?;
     let (tcp, route) = privacy::probe(&Target::new(host, port), open_stream(host, port, follow)).await;
     Ok((Box::new(connector.connect(sni, tcp?).await.with_context(|| format!("TLS with {host}:{port}"))?), route))
 }
@@ -786,7 +786,7 @@ async fn doq_exchange(host: &str, port: u16, msg: &[u8]) -> Result<Vec<u8>> {
         .into_iter()
         .next()
         .ok_or_else(|| anyhow!("{host}: no address"))?;
-    let tls = crate::trojan::quic_tls_config(false, b"doq")?;
+    let tls = crate::proxy::trojan::quic_tls_config(false, b"doq")?;
     let config = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls)?));
     let endpoint =
         quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?;
@@ -827,7 +827,7 @@ async fn doh3_exchange(host: &str, port: u16, path: &str, msg: &[u8]) -> Result<
     let insecure = DOH3_TEST_INSECURE.try_with(|_| ()).is_ok();
     #[cfg(not(test))]
     let insecure = false;
-    let tls = crate::trojan::quic_tls_config(insecure, b"h3")?;
+    let tls = crate::proxy::trojan::quic_tls_config(insecure, b"h3")?;
     let config = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls)?));
     let endpoint =
         quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?;

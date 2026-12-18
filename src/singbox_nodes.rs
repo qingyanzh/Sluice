@@ -281,7 +281,7 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
             _ => bail!("server_ports must be a list of ports or ranges"),
         };
         let spec = list.iter().map(|p| p.trim().replace(':', "-")).collect::<Vec<_>>().join(",");
-        crate::udphop::parse_ports(&spec)?;
+        crate::proxy::udphop::parse_ports(&spec)?;
         out.insert("ports".into(), Value::from(spec));
     }
     // `hop_interval`: a duration ("15s", "1m", or seconds), as whole seconds.

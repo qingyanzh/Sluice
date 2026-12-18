@@ -47,7 +47,7 @@ async fn exchange(router: Weak<Router>, method: &str, options: Value, cookies: A
             if let Some(policy) = options["policy"].as_str() {router.connect(&router.resolve(policy)?, &target).await} else {router.dispatch_with(&target,&ctx).await}
         }).await?.ok_or_else(||anyhow!("HTTP request rejected by policy"))?;
         let stream: BoxStream = if url.scheme() == "https" {
-            let (connector, name) = crate::trojan::tls_client_alpn(host, None, options["insecure"].as_bool().unwrap_or(false), &[b"http/1.1"])?;
+            let (connector, name) = crate::proxy::trojan::tls_client_alpn(host, None, options["insecure"].as_bool().unwrap_or(false), &[b"http/1.1"])?;
             Box::new(connector.connect(name, stream).await?)
         } else {stream};
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;

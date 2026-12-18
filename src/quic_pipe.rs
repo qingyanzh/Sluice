@@ -220,8 +220,8 @@ mod tests {
         let (app, mut relay) = crate::udp::pipe_pair();
         let peer: SocketAddr = "127.0.0.1:443".parse().unwrap();
         let socket = DatagramSocket::hopping(app, peer, Target::new("relay-target.example", 443));
-        let make: crate::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
-        let hop = crate::udphop::UdpHop::new(make, peer, vec![8443, 9443], std::time::Duration::from_secs(1)).unwrap();
+        let make: crate::proxy::udphop::MakeSocket = Box::new(move || Ok(socket.clone()));
+        let hop = crate::proxy::udphop::UdpHop::new(make, peer, vec![8443, 9443], std::time::Duration::from_secs(1)).unwrap();
         let send = || hop.try_send(&quinn::udp::Transmit { destination: peer, ecn: None, contents: b"quic", segment_size: None, src_ip: None });
         send().unwrap();
         let first = relay.rx.recv().await.unwrap();
