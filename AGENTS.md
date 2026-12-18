@@ -9,6 +9,7 @@ Sluice 是 macOS 上的专业网络代理软件：Rust 内核（`src/`）、Swif
 - **不碰本机网络**：这台电脑是用户日常使用的，正运行着已安装的 Sluice 和其他代理软件。不开系统代理或增强模式，不启动、停止或接管内核，不安装或更新 Helper。真实网络测试在测试虚拟机（`scripts/vm/`）或专用机上做（`docs/acceptance.md` 第 2 节）。
 - **只在用户要求时**提交、推送、打包（`scripts/build-app.sh`、`scripts/build-dmg.sh`）、发布、部署。正常的构建检查和测试可以执行。
 - **部署**按 `deploy/UPGRADE-GUIDE.zh.md`：先对比上次发布的提交，只做改动对应的步骤（`server/` 不变就不上传源码、不构建、不备份数据库、不重启服务）。部署前用一条命令查空间、挂载、构建任务和服务状态；数据盘可用不足 2 GB 时才清理，只删已确认无用的失败构建残留和传输临时文件。
+- **改界面**：用系统组件和 `apps/macos/Sources/SluiceApp/DesignSystem/` 里的令牌与组件，不写死字号、颜色和间距；浅色深色、中文英文、最窄窗口都要看。能从源码判定的界面规则写成源码检查测试（`DesignTokenLintTests`、`SpecChecklistLintTests`），不另写规范文档。
 - **同一判断只在所有者一处**（`docs/architecture.md` 第 3 节）：应用、辅助程序、系统扩展只执行和显示。
 - 界面文案以中文为主，英文放在 `apps/macos/Localization/`。不新建按日期或按改动划分的报告。
 
@@ -28,7 +29,7 @@ cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib # QUIC�
 cargo clippy --all-targets -- -D warnings
 cargo deny check                      # 依赖的安全公告、许可证与来源（deny.toml；服务端在 server/ 里另跑一次）
 scripts/fuzz.sh 300                   # 六个解析器的模糊测试，各 300 秒（需 nightly 与 cargo-fuzz）
-(cd apps/macos && swift build)        # 应用
+(cd apps/macos && swift build)        # 应用（Swift 测试用 target/ 里的内核：清过 target/ 先 cargo build）
 (cd apps/macos && swift test --skip 'MainFlowTests|TakeoverLifecycleTests|GlobalNodeTestTests|AppBatchRegressionTests|NodeLibraryCoreTests|ProxyChainTests') # 日常 Mac 选定测试；完整集在隔离环境
 (cd server && cargo test && cargo clippy --all-targets -- -D warnings)
 scripts/local-check.sh --help         # 离线综合检查（依赖须已缓存）
