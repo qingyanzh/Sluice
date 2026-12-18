@@ -1,0 +1,392 @@
+import AppKit
+import SwiftUI
+import SluiceMenuKit
+
+/// A subscription's details in the nodes page's inspector, laid out as the system's own detail
+/// panes (Finder's Get Info, Settings' storage): who it is at the top, the plan as one reading and
+/// a bar, the nodes by verdict, then the facts as labelled rows; the row in the table carries the
+/// short line, this the whole of it.
+struct SubscriptionInspector: View {
+    @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
+    let section: NodeTableSection
+    let commands: CommandSet
+
+    var body: some View {
+        let status = section.status
+        let health = SubscriptionHealth(status)
+        let verdicts = NodeVerdicts(section.rows.map(\.latency))
+        Form {
+            Section {
+                HStack(spacing: DS.gap) {
+                    NodeSourceIcon(section: section, header: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: privacy.subscriptionName(subscriptionNodeLabel(section.title), url: section.status?.url ?? "")).font(DS.display).foregroundStyle(DS.ink).lineLimit(1)
+                        // The host masked while 订阅地址 is hidden, the eye beside it (`PrivacyDisplay`).
+                        HStack(spacing: 4) {
+                            Text(verbatim: status.map { L("订阅 · \(privacy.subscriptionHost($0.host))") } ?? L("订阅")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                            if status != nil { PrivacyEyeButton(kind: .subscription).font(DS.footnote) }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+                // The verdict only when it asks for attention (6.4: a list stresses exceptions): a
+                // failed update says why and what is still in use, as the conclusion does.
+                if health.verdict == .attention || health.verdict == .problem {
+                    let failure = core.subscriptionFailure(section.subscription ?? "")?.title
+                    let count = status?.nodeCount ?? section.rows.count
+                    Label {
+                        Text(verbatim: failure.map { reason in
+                            [reason, status?.lastFetchDate.flatMap { count == 0 ? nil : L("仍在用 \(DisplayFormat.date($0)) 获取的 \(DisplayFormat.count(count)) 个节点") }]
+                                .compactMap { $0 }.joined(separator: L("，"))
+                        } ?? health.word)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } icon: { Image(systemName: Self.symbol(health.verdict)) }
+                    .font(DS.bodyStrong).foregroundStyle(health.verdict.color)
+                    .appHelp(status?.lastError ?? health.word)
+                }
+            }
+            if let status, let used = status.used, let total = status.total, total > 0 {
+                let fraction = min(1, Double(used) / Double(total))
+                Section("流量") {
+                    VStack(alignment: .leading, spacing: DS.inline) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(verbatim: DisplayFormat.bytes(unsigned: used)).font(DS.display).monospacedDigit().foregroundStyle(DS.ink)
+                            Text(verbatim: L("共 \(DisplayFormat.bytes(unsigned: total))")).font(DS.body).foregroundStyle(DS.ink2)
+                            Spacer()
+                            Text(verbatim: L("剩余 \(status.remainingPercent)")).font(DS.body).monospacedDigit()
+                                .foregroundStyle(SubscriptionHealth.isLow(remaining: 1 - fraction) ? Verdict.problem.color : DS.ink2)
+                        }
+                        QuotaBar(remaining: 1 - fraction, fillsUsed: true)
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            Section("节点") {
+                LabeledContent("总数", value: L("\(DisplayFormat.count(status?.nodeCount ?? section.rows.count)) 个"))
+                // Whether they answer, the status line's terms; only a timeout is marked (6.4).
+                if verdicts.available > 0 { NodeCountRow(title: "可用", count: verdicts.available, verdict: nil) }
+                if verdicts.failed > 0 { NodeCountRow(title: "失败", count: verdicts.failed, verdict: .problem) }
+                if verdicts.untested > 0 { NodeCountRow(title: "未测试", count: verdicts.untested, verdict: nil) }
+            }
+            Section("订阅") {
+                // A date that is close or past in its verdict's colour (6.4: the reading alone).
+                if let date = status?.expiryDate {
+                    LabeledContent("到期") {
+                        Text(verbatim: DisplayFormat.date(date))
+                            .foregroundStyle(SubscriptionHealth.expiry(date)?.color ?? DS.ink2)
+                    }
+                }
+                LabeledContent("更新于", value: status?.lastFetchDate.map { DisplayFormat.moment($0) } ?? DisplayFormat.none)
+            }
+            Section {
+                HStack {
+                    if let edit = commands[.edit] {
+                        Button(L("编辑…")) { edit.perform() }.disabled(!edit.enabled)
+                    }
+                    Spacer()
+                    if let update = commands[.updateSubscription] {
+                        Button(L(update.title ?? AppCommand.updateSubscription.title)) { update.perform() }.disabled(!update.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.cards)
+    }
+
+    static func symbol(_ verdict: Verdict) -> String {
+        switch verdict {
+        case .ok: "checkmark.circle.fill"
+        case .attention: "exclamationmark.triangle.fill"
+        case .problem: "xmark.octagon.fill"
+        case .neutral, .checking: "clock"
+        }
+    }
+}
+
+/// The window inspector's content on the nodes page, one view for as long as the page shows: a
+/// subscription's details, a node's, several nodes' summary, or the empty view. It reads the
+/// subscription, the nodes and their latencies from the core itself, so it stays current.
+struct NodesInspectorPane: View {
+    @Environment(Core.self) private var core
+    let model: NodesInspection
+
+    var body: some View {
+        if let subscription = model.subscription, let commands = model.subscriptionCommands {
+            let rows = core.catalogNodes.map(NodeRecord.init(subscription:)).filter { $0.source == subscription }.map { record in
+                NodeRow(record: record, latency: latency(record), testing: core.isTesting(node: record.reference), region: "")
+            }
+            SubscriptionInspector(section: NodeTableSection(id: "sub:" + subscription, title: subscription, subscription: subscription,
+                                                            status: core.subscriptions.first { $0.group == subscription }, rows: rows),
+                                  commands: commands)
+        } else if let node = model.node, let commands = model.nodeCommands {
+            NodeInspector(node: node, latency: latency(node), commands: commands)
+        } else if !model.nodes.isEmpty, let commands = model.nodeCommands {
+            NodesSelectionInspector(nodes: model.nodes, latencies: model.nodes.map(latency), commands: commands)
+        } else {
+            ContentUnavailableView {
+                Label(L("未选择节点"), systemImage: "sidebar.right")
+            } description: {
+                Text(L("选择订阅或节点以查看详情")).foregroundStyle(DS.ink2)
+            }
+        }
+    }
+
+    private func latency(_ record: NodeRecord) -> Int? { core.nodeLatency(record.reference) }
+}
+
+/// Several nodes selected, as Finder's Get Info sums up several items: how many, whether they
+/// answer (the same terms as the status line), where they come from, and what can be done to
+/// all of them at once.
+struct NodesSelectionInspector: View {
+    let nodes: [NodeRecord]
+    let latencies: [Int?]
+    let commands: CommandSet
+
+    /// Each source and how many of the nodes come from it, most first.
+    static func sources(_ nodes: [NodeRecord]) -> [(String, Int)] {
+        var counts: [String: Int] = [:]
+        for node in nodes { counts[NodeInspector.source(of: node), default: 0] += 1 }
+        let pairs: [(String, Int)] = counts.map { ($0.key, $0.value) }
+        return pairs.sorted { a, b in a.1 != b.1 ? a.1 > b.1 : a.0.localizedStandardCompare(b.0) == .orderedAscending }
+    }
+
+    var body: some View {
+        let counts = NodeVerdicts(zip(nodes, latencies).filter { PolicyRows.isMeasurable($0.0.reference) }.map(\.1))
+        let sources = Self.sources(nodes)
+        Form {
+            Section {
+                Text(verbatim: Localization.count("已选择 %lld 个节点", nodes.count)).font(DS.display).foregroundStyle(DS.ink)
+                    .padding(.vertical, 4)
+            }
+            Section("延迟") {
+                if counts.available > 0 { NodeCountRow(title: "可用", count: counts.available, verdict: nil) }
+                if counts.failed > 0 { NodeCountRow(title: "失败", count: counts.failed, verdict: .problem) }
+                if counts.untested > 0 { NodeCountRow(title: "未测试", count: counts.untested, verdict: nil) }
+            }
+            Section("来源") {
+                ForEach(sources, id: \.0) { source in
+                    LabeledContent(source.0, value: L("\(DisplayFormat.count(source.1)) 个"))
+                }
+            }
+            Section {
+                HStack {
+                    if let copy = commands[.copyName] { Button(L("拷贝名称")) { copy.perform() }.disabled(!copy.enabled) }
+                    Spacer()
+                    if let test = commands[.testLatency] { Button(L("测试延迟")) { test.perform() }.disabled(!test.enabled) }
+                }
+            }
+        }
+        .formStyle(.cards)
+    }
+}
+
+/// A node's details in the window's inspector (the nodes page and the policy page's members), in
+/// the same grouped layout as a subscription's: who it is; its latency now and hour by hour over
+/// a day; the app's last test of it; how it connects; the policy groups it belongs to, each a
+/// link to the policy page. Everything the details sheet had is here; the sheet is gone (9.1).
+struct NodeInspector: View {
+    @Environment(Core.self) private var core
+    @PrivacySetting private var privacy
+    @ObservedObject private var history = NodeTestHistory.shared
+    let node: NodeRecord
+    let latency: Int?
+    let commands: CommandSet
+    @State private var showingDays = false
+
+    var body: some View {
+        let reading = LatencyReading(milliseconds: latency, testing: core.isTesting(node: node.reference))
+        let region = NodeRegion.code(for: node.displayName).map(NodeRegionFilter.name)
+        let now = Date()
+        let day = history.ledger.summary(node.reference, hours: 24, now: now)
+        let result = core.nodeTests[node.reference]
+        Form {
+            Section {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: node.displayName).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
+                    Text(verbatim: [NodeProtocolName.display(node.kind), region].compactMap { $0 }.joined(separator: " · "))
+                        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                }
+                .padding(.vertical, 4)
+            }
+            Section("延迟") {
+                LatencyReadingRow(reading: reading)
+                // A failed reading says only 失败; why is this row, right under it (6.4).
+                NodeFailureReasonRow(reference: node.reference)
+                NodeRoundTripReasonRow(reference: node.reference)
+                // From the first test in the last 24 hours (untested hours are faint cells); with
+                // no test in that time the row reads "—" and no cells; the last two weeks day by day
+                // on hover, as the badge showed them.
+                if day.availability == nil {
+                    LabeledContent("24 小时可用率") { Text(verbatim: DisplayFormat.none).foregroundStyle(DS.inkFaint) }
+                        .appHelp(NodeTestHistory.noRecordHelp(coreRunning: core.state == .running))
+                }
+                if let availability = day.availability {
+                    VStack(alignment: .leading, spacing: DS.inline) {
+                        // With how many tests it rests on: one test reads "100% · 1 次", not a bare 100%.
+                        LabeledContent("24 小时可用率") {
+                            Text(verbatim: DisplayFormat.percent(availability, rounding: .down) + " · " + Self.tests(day.samples))
+                                .monospacedDigit().foregroundStyle(day.verdict.color)
+                        }
+                        NodeHourlyBars(hours: history.ledger.hourly(node.reference, hours: 24, now: now))
+                    }
+                    .contentShape(Rectangle())
+                    .onHover { showingDays = $0 }
+                    .solidPopover(isPresented: $showingDays, arrowEdge: .leading) { NodeQualityDetail(node: node.reference, ledger: history.ledger) }
+                }
+            }
+            // The app's own last test of this node: when, the test's other two readings, where it
+            // really went out and how the test site answered. The latency above is the round trip;
+            // these are the time until the node took the request and until the first response.
+            if let result {
+                Section("最近测试") {
+                    if let at = core.automaticMeasuredAt[node.reference], at > .distantPast {
+                        LabeledContent("测试时间", value: DisplayFormat.moment(at))
+                    }
+                    if result.ok, let connect = result.connectMs {
+                        LabeledContent("建连耗时", value: DisplayFormat.latency(milliseconds: Int(clamping: connect)))
+                            .appHelp(L("从开始到节点接下请求：DNS、TCP 和与节点的握手。节点连目标那一段是否在内因协议而异，所以只显示、不用于比较"))
+                    }
+                    if result.ok, let first = result.firstResponseMs ?? result.latencyMs {
+                        LabeledContent("首次响应", value: DisplayFormat.latency(milliseconds: first))
+                            .appHelp(L("从开始到第一个请求的回应：含建连、测试地址的 TLS 握手和一次请求"))
+                    }
+                    if let outbound = result.outbound, outbound != node.reference, outbound != node.name { LabeledContent("实际出站") { OutboundTag(name: outbound) } }
+                    if let status = result.status { LabeledContent("HTTP 状态", value: String(status)) }
+                    // One line, cut at its start, never the middle: a middle cut (“https://www…/…”) read
+                    // as a mask (VM round 17), and two lines let it wrap whole instead of cutting
+                    // (round 18). The end says what is tested; the whole address is in the help.
+                    if let url = result.testURL { LabeledContent("测试地址") { Text(verbatim: url).lineLimit(1).truncationMode(.head).appHelp(url) } }
+                    // Why it did not answer is the 延迟 group's 原因 row (one fact once).
+                }
+            }
+            Section("连接") {
+                if let program = node.external {
+                    LabeledContent("程序") { Text(verbatim: program.exec).lineLimit(2).truncationMode(.head).textSelection(.enabled) }
+                    if !program.args.isEmpty { LabeledContent("参数") { Text(verbatim: program.args).font(DS.code).lineLimit(3).textSelection(.enabled) } }
+                    LabeledContent("SOCKS5 端口", value: "127.0.0.1:\(program.port)")
+                } else if !node.hops.isEmpty {
+                    // A chain has no server of its own: the nodes it goes through.
+                    LabeledContent("经过") { Text(verbatim: node.hops.joined(separator: " → ")).lineLimit(3).truncationMode(.tail) }
+                } else if !node.endpoint.isEmpty {
+                    // Masked while 节点服务器 is hidden; the eye beside it shows or hides it everywhere.
+                    LabeledContent("服务器") {
+                        HStack(spacing: 4) {
+                            Text(verbatim: node.shownEndpoint(privacy)).font(DS.code).textSelection(.enabled).lineLimit(1).truncationMode(.head)
+                            PrivacyEyeButton(kind: node.isSubscription ? .subscription : .server).font(DS.footnote)
+                        }
+                    }
+                }
+                LabeledContent("来源") { Text(verbatim: Self.source(of: node)) }
+                    .appHelp(Self.ownership(of: node))
+                if node.source == nil, !node.transport.isEmpty { LabeledContent("传输方式", value: node.transport) }
+                if node.external != nil {
+                    Text(core.networkExtensionUsed ? L("当前通过系统扩展接管网络，系统扩展无法启动程序；外部程序节点需使用辅助程序方式")
+                         : L("使用此节点时 Sluice 启动程序，删除节点或 Sluice 退出时结束程序；程序输出记录在日志中"))
+                        .font(DS.footnote).foregroundStyle(core.networkExtensionUsed ? Verdict.attention.color : DS.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            NodePolicyGroupsSection(reference: node.reference)
+            if node.copyableEndpoint != nil || commands[.testLatency] != nil {
+                Section {
+                    HStack {
+                        // Disabled with its note while 节点服务器 is hidden (`PrivacyCopyControl`).
+                        if let endpoint = node.copyableEndpoint {
+                            PrivacyCopyControl(kind: .server, value: endpoint) { Text(L("拷贝服务器")) }
+                        }
+                        Spacer()
+                        if let test = commands[.testLatency] {
+                            Button(L("测试延迟")) { test.perform() }.disabled(!test.enabled)
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.cards)
+        // The core's records for this node, again after each result the app sees.
+        .task(id: "\(node.reference)\u{1F}\(core.latencyRevision)\u{1F}\(core.state == .running)") { await history.load(node.reference, core: core) }
+    }
+
+    /// "12 次": how many tests a figure rests on.
+    static func tests(_ count: Int) -> String {
+        count == 1 ? L("1 次") : L("\(DisplayFormat.count(count)) 次")
+    }
+
+    /// Where the node comes from: its subscription, the node library, a profile's own text.
+    static func source(of node: NodeRecord) -> String {
+        if let source = node.source { return subscriptionNodeLabel(source) }
+        if node.isChain { return node.inLibrary ? L("链路") : L("仅此配置") }
+        return node.inLibrary ? L("手动添加") : L("仅此配置")
+    }
+
+    /// What owning it means, on the source's hover (the details sheet's sentence).
+    static func ownership(of node: NodeRecord) -> String {
+        node.inLibrary ? L("节点库中的节点由所有配置共用，重命名和删除将同步到所有配置")
+            : node.canDelete ? L("此配置自带的节点，升级迁移时将移入节点库")
+            : String(format: L("此节点由订阅「%@」管理，随订阅自动更新"), subscriptionNodeLabel(node.source ?? ""))
+    }
+}
+
+/// "所属策略组": the policy groups that list a node, each name a link that opens the policy page
+/// with that group selected (`Core.reveal(policyGroup:)`), "当前" only where the group uses the
+/// node now (the policy table's column word). One section for every inspector that shows a node.
+struct NodePolicyGroupsSection: View {
+    @Environment(Core.self) private var core
+    let reference: String
+
+    var body: some View {
+        let groups = NodeUses.of(reference, in: core.strategyGroups)
+        let labels = core.groupLabels
+        Section("所属策略组") {
+            if groups.isEmpty {
+                Text(L("不属于任何策略组")).foregroundStyle(DS.ink2)
+            }
+            ForEach(groups, id: \.group) { use in
+                LabeledContent {
+                    if use.current { Text(L("当前")).foregroundStyle(DS.ink2) }
+                } label: {
+                    InspectorLink(title: labels[use.group] ?? subscriptionShortLabel(use.group), help: L("在策略页查看")) {
+                        core.reveal(policyGroup: use.group)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A day of a node's tests, an hour a cell, oldest at the left (the quality ledger's hourly
+/// record), every cell the same height: an hour whose tests answered is filled in the secondary
+/// colour, an hour whose tests mostly failed in the verdict red, an hour without tests is an
+/// outline only, so untested and answered never look alike. Only pass or fail is drawn, never a
+/// value by height; system colours and the one verdict colour only (6.4).
+struct NodeHourlyBars: View {
+    let hours: [NodeQualityLedger.Summary]
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 2) {
+                ForEach(Array(hours.enumerated()), id: \.offset) { _, hour in
+                    let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    if hour.samples == 0 {
+                        shape.strokeBorder(Color(nsColor: .tertiaryLabelColor), lineWidth: 1).frame(maxWidth: .infinity)
+                    } else {
+                        shape.fill(Self.failed(hour) ? Verdict.problem.color : Color(nsColor: .secondaryLabelColor)).frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            .frame(height: 12)
+            HStack {
+                Text(L("24 小时前"))
+                Spacer()
+                Text(L("现在"))
+            }
+            .font(DS.footnote).foregroundStyle(DS.ink2)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L("近 24 小时每小时的测试结果"))
+    }
+
+    static func failed(_ hour: NodeQualityLedger.Summary) -> Bool { hour.verdict == .problem }
+
+}

@@ -545,10 +545,10 @@ final class DesignTokenLintTests: XCTestCase {
     func testAccentRolesAreUsedOnlyWhereReviewed() throws {
         let reviewed: [String: [String: Int]] = [
             // Words that open something.
-            "link": ["Components.swift": 1, "NodeBrowser.swift": 1, "UsageLayout.swift": 1],
+            "link": ["Components.swift": 1, "NodeCells.swift": 1, "UsageLayout.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
-            "on": ["ActivityExitFlow.swift": 1, "Components.swift": 4, "EgressGuardView.swift": 3,
-                   "NodePicker.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1],
+            "on": ["ActivityExitFlow.swift": 1, "Components.swift": 1, "EgressGuardView.swift": 3,
+                   "NodePicker.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 3],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
             // The filled part of a share or progress bar.
