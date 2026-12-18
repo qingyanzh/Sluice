@@ -233,8 +233,8 @@ extension View {
     /// A toolbar item that is not a button (the notice strip): the system's Liquid Glass in a
     /// capsule, tinted with `tint` (macOS 26); before, `tint` on the toolbar's control fill.
     @ViewBuilder
-    func toolbarGlass(tint: Color) -> some View {
-        background { Color.clear.glassEffect(.regular.tint(tint), in: Capsule()) }
+    func toolbarGlass() -> some View {
+        background { Color.clear.glassEffect(.regular, in: Capsule()) }
     }
 }
 
@@ -260,6 +260,8 @@ struct ThemeCapsule: View {
         let hue = destructive ? Verdict.problem.color : DS.accent
         Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill))
                        : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
+                       // A destructive one: red words on the neutral fill, never a pink capsule (user 12-18).
+                       : destructive ? AnyShapeStyle(Color(nsColor: pressed ? .tertiarySystemFill : .quaternarySystemFill))
                        : AnyShapeStyle(hue.opacity(pressed ? 0.22 : 0.12)))
             .overlay { if prominent && pressed { Capsule().fill(Color.black.opacity(0.12)) } }
     }

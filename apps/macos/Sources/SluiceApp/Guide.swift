@@ -92,7 +92,7 @@ struct GuideWindow: View {
                     // A done step is confirmed in the verdict's green; the step number is ink, the
                     // open one darker and ringed (a badge is not an accent use, design-system.md 6.4).
                     ZStack {
-                        Circle().fill(step.done ? Verdict.ok.color.opacity(0.16) : DS.quotaTrack).frame(width: 26, height: 26)
+                        Circle().fill(DS.quotaTrack).frame(width: 26, height: 26)
                             .overlay(Circle().strokeBorder(DS.ink2, lineWidth: 1.5).opacity(open && !step.done ? 1 : 0))
                         if step.done { Image(systemName: "checkmark").font(DS.footnote).fontWeight(.bold).foregroundStyle(Verdict.ok.color) }
                         else { Text("\(number)").font(DS.captionStrong.monospacedDigit()).foregroundStyle(open ? DS.ink : DS.ink2) }

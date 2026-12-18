@@ -81,8 +81,8 @@ struct StateOrb: View {
 
 /// A disc of Liquid Glass, the body of `StateOrb` and of the empty-state mark: a rim of light
 /// along the top-leading and bottom-trailing edges and a little light gathered at the bottom, as
-/// glass refracts it. With a `tint` it is a lit lens of that colour (solid in light, a deep
-/// translucent lens in dark); without one it is clear glass. `sweeps` plays one sweep of light
+/// glass refracts it. With a `tint` it is a lit lens of that colour (solid in both appearances);
+/// without one it is clear glass. `sweeps` plays one sweep of light
 /// across it each time it changes, and nothing else moves.
 struct GlassLens: View {
     var tint: Color?
@@ -95,7 +95,7 @@ struct GlassLens: View {
         let circle = Circle()
         return ZStack {
             if let tint {
-                circle.fill(tint.opacity(dark ? 0.20 : 1))
+                circle.fill(tint)
                 circle.fill(LinearGradient(stops: [.init(color: .white.opacity(dark ? 0.06 : 0.24), location: 0),
                                                    .init(color: .white.opacity(0), location: 0.5),
                                                    .init(color: .black.opacity(dark ? 0 : 0.10), location: 1)],
@@ -106,7 +106,7 @@ struct GlassLens: View {
             }
             // Light gathered at the bottom of the lens: white through a light lens, the lens
             // colour itself through a dark one.
-            let gathered: Color = tint.map { dark ? $0.opacity(0.32) : .white.opacity(0.22) } ?? .white.opacity(dark ? 0.05 : 0.6)
+            let gathered: Color = tint.map { _ in .white.opacity(dark ? 0.12 : 0.22) } ?? .white.opacity(dark ? 0.05 : 0.6)
             circle.fill(RadialGradient(colors: [gathered, gathered.opacity(0)],
                                        center: UnitPoint(x: 0.5, y: 1.0), startRadius: 0, endRadius: size * 0.55))
             circle.fill(.clear).overlay {

@@ -182,13 +182,12 @@ enum DS {
     static let trafficDown = series[0]
     /// Upload beside download: the accent, lighter.
     static let trafficUp = accent.opacity(0.5)
-    /// Chart marks that are not chosen: a quiet neutral, so the chosen one in the accent is the
-    /// only colour (user 12-17: faded hues read as lilac and pink).
-    /// The other bars of a chart: the data colour, light (grey bars read as switched off; the Claude
-    /// settings' quota track is the blue made pale, #E6EEFA, user 12-17).
-    static let chartRest = accent.opacity(0.24)
-    /// A bar's empty track: the data colour, faint.
-    static let barTrack = accent.opacity(0.13)
+    /// Chart marks that are not chosen: a neutral grey, so the chosen one in the accent is the only
+    /// colour. No colour is ever faded into a second one (user 12-18: a red faded to pink, a blue
+    /// faded to pale blue, both rejected).
+    static let chartRest = Color.primary.opacity(0.16)
+    /// A bar's or ring's empty track: neutral grey, the same under every fill colour (user 12-18).
+    static let barTrack = quotaTrack
 
     static let off = ink2
     /// A quiet inset fill: the system's.
@@ -427,9 +426,9 @@ struct AlertSurface: ViewModifier {
         content
             // A card (L1) with the faintest wash of the state colour and a matching hairline;
             // the icon carries the state, so there is no bar down the side.
-            .background { ZStack { shape.fill(DS.surface); shape.fill(tone.opacity(0.045)) } }
+            .background { shape.fill(DS.surface) }
             .clipShape(shape)
-            .overlay(shape.strokeBorder(tone.opacity(0.16), lineWidth: 0.75))
+            .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
     }
 }
 
@@ -440,7 +439,7 @@ struct AlertBadge: View {
     var body: some View {
         Image(systemName: icon).font(DS.iconGlyph).foregroundStyle(tone)
             .frame(width: 28, height: 28)
-            .background(tone.opacity(0.12), in: Circle())
+            .background(DS.quotaTrack, in: Circle())
     }
 }
 
