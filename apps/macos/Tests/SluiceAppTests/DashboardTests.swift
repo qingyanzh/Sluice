@@ -27,7 +27,7 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(Set(names).count, names.count, "leaving one view must not stop another's feed")
         // AppKit keeps toolbars that share an identifier in step: the main window swapping pages
         // rewrote the other window's toolbar and crashed the app (test VM, 2026-12-06).
-        XCTAssertNotEqual(PanelWindow.toolbarID, MainWindowToolbar.id)
+        XCTAssertNotEqual(PanelWindow.toolbarID, "main")
     }
 
     /// Jumps from elsewhere name the view they want; the panel takes it when it shows.
@@ -81,7 +81,8 @@ final class DashboardTests: XCTestCase {
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
         panel.contentView = controller.view
-        for width: CGFloat in [680, 960, 1280, 1640, 960] {
+        // The panel's minimum is 860 pt since its sidebar is always there (12-18).
+        for width: CGFloat in [860, 960, 1280, 1640, 960] {
             panel.setContentSize(NSSize(width: width, height: 720))
             controller.view.layoutSubtreeIfNeeded()
             // The fit converges over a few run-loop turns after a large jump (1280 → 1640 was

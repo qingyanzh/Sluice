@@ -386,10 +386,7 @@ struct ActivityConclusion: View {
         let showsNext = !(setup && summary.action == .turnOnProxy)
         let verdict = VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
-                Image(systemName: ConclusionHeader<EmptyView>.symbol(summary.verdict))
-                    .font(DS.display).imageScale(.large).foregroundStyle(summary.verdict.color)
-                    .contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
-                    .frame(width: Self.markWidth)
+                LeadMark(symbol: ConclusionHeader<EmptyView>.symbol(summary.verdict), tone: summary.verdict.color)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(summary.title).font(DS.display)
                         .contentTransition(.opacity).animation(DS.spring, value: summary.title)
@@ -469,7 +466,7 @@ struct ActivityConclusion: View {
     }
 
     /// The verdict's mark and the setup row's mark share one width, so their texts start together.
-    static let markWidth: CGFloat = 28
+    static let markWidth: CGFloat = LeadMark.width
 
     @ViewBuilder private func sections(summary: ActivitySummary, problems: [AppEvent], steps: [GettingStartedStep], setup: Bool) -> some View {
         if part != .setup { statusSection(summary: summary, problems: problems, setup: setup) }
@@ -659,9 +656,7 @@ struct ConclusionHeader<Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: symbol)
-                .font(DS.display).foregroundStyle(summary.verdict.color)
-                .contentTransition(.symbolEffect(.replace)).accessibilityHidden(true)
+            LeadMark(symbol: symbol, tone: summary.verdict.color)
             VStack(alignment: .leading, spacing: 2) {
                 // The page's one headline reading (6.6 `display`): heavier than the toolbar title.
                 Text(summary.title).font(DS.display)

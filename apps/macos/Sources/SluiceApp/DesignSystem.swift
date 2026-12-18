@@ -252,9 +252,10 @@ enum DS {
     static let zebra = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.025) : NSColor.black.withAlphaComponent(0.028)
     })
-    /// Sheets and popovers: white like the cards in light mode (fields and cards inside stand
-    /// out by their outline); one small step under the card colour in dark mode.
-    static let sheet = Color(nsColor: .windowBackgroundColor)
+    /// Sheets: the settings pages' light grey (`formPage`), their fields and panels white on it
+    /// (`FormCardField`, `onFormCard`), as every form in the app (user 12-18: “有的弹窗还是白色
+    /// 背景 灰色框”; a white sheet with the system's grey-edged fields read as another app).
+    static let sheet = formPage
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 20
     /// The card edge: a hairline, darker on light, lighter on dark.
@@ -298,6 +299,10 @@ enum DS {
     static let captionStrong = Font.subheadline.weight(.medium)
     static let figureSmall = Font.body.weight(.semibold).monospacedDigit()
     static let figure = display.monospacedDigit()
+    /// A page's lead figure (Token 用量's total): digits at `display`'s visual size. Latin digits
+    /// stand about 0.7 em tall and Chinese 0.88 em, so a total at 17 pt read a size smaller than
+    /// the activity page's 17 pt title beside it (user 12-18: “大小也不统一”); 22 pt matches it.
+    static let leadFigure = Font.title.weight(.semibold).monospacedDigit()
     /// AppKit text drawn beside SwiftUI body text (the help panel): the body style's size.
     static var smallPointSize: CGFloat { NSFont.preferredFont(forTextStyle: .body).pointSize }
     /// AppKit's side of the type scale (6.6): a system text style at the size the system gives it
@@ -535,6 +540,9 @@ struct EmptyState: View {
             if let action { Button(action.0, action: action.1) }
             if let secondary { Button(secondary.0, action: secondary.1) }
         }
+        // The theme's washed button, as everywhere in content: the system drew its grey bezel
+        // here on table pages, which set no button style (review 12-18).
+        .buttonStyle(ThemeButtonStyle())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

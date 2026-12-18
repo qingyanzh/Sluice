@@ -194,7 +194,7 @@ struct ScriptsView: View {
         .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         PageItem("scripts.enabled") {
             PageStateButton(title: "启用脚本", symbol: "scroll", on: enabled, help: "启用或停用当前配置的全部脚本") {
                 enabled.toggle(); busy = true

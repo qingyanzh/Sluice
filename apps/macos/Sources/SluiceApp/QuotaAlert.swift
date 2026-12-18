@@ -103,6 +103,20 @@ enum QuotaAlertText {
 /// window and whose it is, a bar of what is left with the figure and the reset time. It names no
 /// account to go to: the list below shows every account's figures (no recommendation the reader
 /// can see for themselves, design-system.md 4.2).
+extension QuotaAdvice {
+    /// The alert as the accounts page's one line: “五小时额度即将用完 · a…a@….com 剩余 7%，
+    /// 1 小时 30 分钟后重置”.
+    func sentence(label: String, now: Date = Date()) -> String {
+        let left = max(0, 100 - used)
+        let head = String(format: L(exhausted ? "%@已用完" : "%@即将用完"), L(title))
+        var text = head + " · " + label
+        if !exhausted { text += " " + String(format: L("剩余 %@"), DisplayFormat.percent(left / 100, rounding: .down)) }
+        let quota = SavedAccountQuota(title: title, remaining: left, resetsAt: resetsAt, windowMinutes: windowMinutes)
+        if let reset = quota.resetText(at: now) { text += L("，") + reset }
+        return text
+    }
+}
+
 struct QuotaAlertNotice: View {
     let advice: QuotaAdvice
     let label: (String) -> String
@@ -151,9 +165,10 @@ struct QuotaAlertMenu: View {
         // read as an action (“额度提醒已关闭”, user 12-17).
         let words = line > 0 ? String(format: L("额度提醒 %@"), QuotaAlertLine.percent(line)) : L("额度提醒已关闭")
         Button { shown.toggle() } label: {
-            Label(words, systemImage: line > 0 ? "bell" : "bell.slash").labelStyle(.iconOnly)
+            // The quota's gauge, not a bell: the window's notices are the bell in the same bar.
+            Label(words, systemImage: line > 0 ? "gauge.with.dots.needle.67percent" : "gauge.with.dots.needle.bottom.0percent").labelStyle(.iconOnly)
         }
-        .buttonStyle(RoundIconStyle())
+        .modifier(QuotaAlertButtonStyle())
         .actionHelp(words, detail: L("设置当前账号额度用量的提醒阈值"))
         .solidPopover(isPresented: $shown, arrowEdge: .bottom) {
             QuotaAlertEditor(threshold: $threshold, storageKey: storageKey, changed: changed)
@@ -250,4 +265,12 @@ struct QuotaAlertEditor: View {
 
 private extension Int {
     var nonZero: Int? { self == 0 ? nil : self }
+}
+
+/// The alert line's button: the band's glass in a page's bar, the round symbol elsewhere.
+private struct QuotaAlertButtonStyle: ViewModifier {
+    @Environment(\.inBand) private var inBand
+    func body(content: Content) -> some View {
+        if inBand { content.buttonStyle(BandButtonStyle()) } else { content.buttonStyle(RoundIconStyle()) }
+    }
 }

@@ -90,8 +90,8 @@ private struct RewriteMitmSection: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    TextField(L("添加主机"), text: $newHost, prompt: Text(L("例如 *.example.com、-skip.example.com、host:8443")))
-                        .labelsHidden().textFieldStyle(.roundedBorder).codeInput(newHost).onSubmit(addTyped)
+                    TextField(L("添加主机"), text: $newHost, prompt: Text(L("例如 *.example.com、-skip.example.com、host:8443")).foregroundStyle(DS.inkFaint))
+                        .labelsHidden().textFieldStyle(FormCardFieldStyle()).codeInput(newHost).onSubmit(addTyped)
                     Button(L("添加"), action: addTyped).glassButton()
                         .disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty)
                 }

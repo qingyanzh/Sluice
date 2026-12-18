@@ -30,7 +30,7 @@ struct ConfigView: View {
 
     /// 概况 / 配置文本, the profile list on a narrow window, 新建配置 and the occasional actions,
     /// as Finder's toolbar items (docs/design-system.md 7.3).
-    @ToolbarContentBuilder private func toolbarItems(narrow: Bool) -> some CustomizableToolbarContent {
+    @ViewBuilder private func toolbarItems(narrow: Bool) -> some View {
         PageChoice(id: "profile.view", title: "显示", options: [(false, "概况"), (true, "配置文本")],
                    selection: Binding(get: { textShown }, set: { showText = $0 }), expanded: true,
                    help: draft.text != draft.saved || draft.changedOnDisk ? "有未保存的修改时仅显示配置文本" : "配置的概况，或配置文本",

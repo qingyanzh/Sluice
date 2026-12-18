@@ -609,7 +609,7 @@ struct PolicyView: View {
     /// The search field shortens on a narrow page (measured in the running window, macOS 27).
     static let searchFits = ToolbarFit(iconsOnly: 570, withText: 670)
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         // The outbound mode is the first step of the route on the page; occasional views go
         // into 更多, so the toolbar holds three actions at most (docs/design-system.md 7.1).
         PageItem("policy.test") { TestAllLatencyButton(help: "测试当前配置的所有策略组", toolbar: true) }

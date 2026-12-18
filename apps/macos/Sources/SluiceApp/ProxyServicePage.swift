@@ -72,13 +72,13 @@ struct ProxyServicePage: View {
                     SettingsGroup(title: L("访问控制")) {
                         SettingsRow(title: L("认证"), detail: L("留空则不认证；本机连接从不需要认证")) {
                             HStack(spacing: 8) {
-                                TextField(L("用户名"), text: $lan.user, prompt: Text(L("用户名"))).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
-                                SecureField(L("密码"), text: $lan.password, prompt: Text(L("密码"))).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
+                                TextField(L("用户名"), text: $lan.user, prompt: Text(L("用户名")).foregroundStyle(DS.inkFaint)).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
+                                SecureField(L("密码"), text: $lan.password, prompt: Text(L("密码")).foregroundStyle(DS.inkFaint)).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
                             }
                         }
                         SettingsRow(title: L("允许的地址"),
                                     detail: L("留空时只接受局域网私有地址")) {
-                            TextField(L("允许的地址"), text: $lan.allowedIPs, prompt: Text(L("例如 192.168.1.0/24")))
+                            TextField(L("允许的地址"), text: $lan.allowedIPs, prompt: Text(L("例如 192.168.1.0/24")).foregroundStyle(DS.inkFaint))
                                 .labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 248)
                         }
                         // Takes effect only with enhanced mode (`Core.enhancedModeOn` is the one
@@ -114,7 +114,7 @@ struct ProxyServicePage: View {
         .onChange(of: core.summary.httpListen) { if !dirty { load() } }
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         PageItem("service.reveal") {
             Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) } label: {
                 Label("显示配置文件", systemImage: "doc.text.magnifyingglass")
@@ -164,7 +164,7 @@ struct ProxyServicePage: View {
                     // field (it never wraps, VM round 26 stacked "127.0.0.1" a character per line).
                     HStack(spacing: 2) {
                         AddressText(text: host + ":")
-                        TextField(L("端口"), text: port, prompt: Text(L("端口"))).labelsHidden().textFieldStyle(.sheet)
+                        TextField(L("端口"), text: port, prompt: Text(L("端口")).foregroundStyle(DS.inkFaint)).labelsHidden().textFieldStyle(.sheet)
                             .multilineTextAlignment(.leading).frame(width: 64).monospacedDigit()
                     }
                     CopyValueButton(help: "拷贝代理地址", value: "\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)")

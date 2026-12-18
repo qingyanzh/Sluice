@@ -11,6 +11,8 @@ enum PerformanceProbe {
     private static var switchStarted: (pane: String, at: CFAbsoluteTime)?
     private static var observer: CFRunLoopObserver?
     private static var turnStarted: CFAbsoluteTime = 0
+    /// The page last put in the view tree (the window review's switch timing waits for it).
+    static var lastAppeared: String?
 
     /// A row was chosen in the sidebar (or by a shortcut).
     static func selectionChanged(to pane: String) {
@@ -21,13 +23,14 @@ enum PerformanceProbe {
     /// The page is in the view tree; the frame that shows it is committed at the end of this run
     /// loop turn, so the time is taken on the next one.
     static func pageAppeared(_ pane: String) {
+        lastAppeared = pane
         guard enabled, let started = switchStarted, started.pane == pane else { return }
         switchStarted = nil
         let built = (CFAbsoluteTimeGetCurrent() - started.at) * 1000
         DispatchQueue.main.async {
             let shown = (CFAbsoluteTimeGetCurrent() - started.at) * 1000
-            // The main window by its toolbar's identifier (`MainWindowToolbar.id`).
-            let window = NSApp.windows.first { $0.toolbar?.identifier == MainWindowToolbar.id }
+            // The main window by its toolbar's identifier (`"main"`).
+            let window = NSApp.windows.first { $0.toolbar?.identifier == "main" }
             let frame = window?.frame ?? .zero
             let minimum = window?.contentMinSize ?? .zero
             // The bar's height over the content: a change between pages re-insets every table's

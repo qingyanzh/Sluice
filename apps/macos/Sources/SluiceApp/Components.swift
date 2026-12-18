@@ -478,8 +478,9 @@ extension View {
 
     /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow
     /// says it opens a choice (hidden for an actions menu such as 更多).
+    /// A menu in a window's band (`PageBar`): the band's glass, as its buttons.
     func toolbarMenu(indicator: Bool = true) -> some View {
-        menuStyle(.automatic).menuIndicator(indicator ? .visible : .hidden)
+        menuStyle(.button).buttonStyle(BandButtonStyle()).menuIndicator(indicator ? .visible : .hidden)
     }
 
     func roundMenu() -> some View {
@@ -590,27 +591,9 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
             // The window keeps the title for Mission Control and the Window menu; the toolbar
             // shows it at 20 pt, the subtitle beside it on the same line. Only the page on
             // screen speaks for the window: pages kept alive behind it add nothing.
-            .modifier(WindowTitle(title: L(title), item: toolbarTitle, active: pageActive))
+            .modifier(WindowTitle(title: title, active: pageActive))
         }
     }
-
-
-    /// Width left for the subtitle beside the title, the notice and the mode buttons.
-    private var subtitleRoom: CGFloat {
-        guard pageWidth.isFinite else { return 420 }
-        let notice: CGFloat = pageWidth < 1000 ? 60 : 300
-        return min(420, pageWidth - notice - 300 - CGFloat(title.count) * 18 - 70)
-    }
-
-    private var toolbarTitle: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(L(title)).font(DS.toolbarTitle).foregroundStyle(DS.ink)
-                .lineLimit(1).fixedSize()
-        }
-        // Lines up with the page content below (the gutter), not with the sidebar's edge.
-        .padding(.leading, 20)
-    }
-
 
 
 }
@@ -847,148 +830,6 @@ extension View {
 }
 
 
-/// A page's own items in the window toolbar, as Finder's: the title alone on the left; on the
-/// right each control its own system item (an icon, its name under it when the toolbar shows
-/// text, a `ToolbarSpacer` between items so no two share a capsule), then the window's notices
-/// and takeover switches, the enhanced mode last. The whole row in one place, so its order is
-/// fixed (docs/design-system.md 3, 6.1).
-struct PageToolbar<Items: CustomizableToolbarContent>: ViewModifier {
-    let items: Items
-    @Environment(Core.self) private var core
-    @Environment(\.pageActive) private var active
-    @Environment(\.windowToolbarID) private var toolbarID
-    @Environment(\.windowInspector) private var inspector
-    func body(content: Content) -> some View {
-        // One branch whatever `active` is: an if/else here gave the page a new identity each time
-        // it was shown or hidden, so a page kept alive (`MainView.keptAlive`, the panel's views)
-        // was rebuilt from scratch on every switch anyway. A hidden page adds no items.
-        content
-            .toolbar(id: toolbarID) {
-                if active {
-                    ToolbarSpacer(.flexible)
-                    // Each `PageItem` brings the gap after it.
-                    items
-                    // Identifiers of their own: while the pages swap, the main window's items and
-                    // these are both in the toolbar for a moment, and one identifier twice is an
-                    // AppKit exception.
-                    WindowToolbarTail(core: core, owner: "page", takeover: false, inspector: inspector)
-                }
-            }
-            .preference(key: PageOwnsToolbar.self, value: active)
-    }
-}
-
-/// The main window's toolbar for a page that declares none of its own: the command search, the
-/// notices and the takeover switches, on the right. Declared on every page (the items, not the
-/// modifier, depend on the page), so switching pages never rebuilds the pages kept alive.
-struct MainWindowToolbar: ViewModifier {
-    /// One identifier for the window's toolbar: the system keeps the shown text (icon only, or
-    /// icon and text) under it, the same on every page. Another window needs an identifier of
-    /// its own (`windowToolbarID`): AppKit keeps toolbars that share one in step, so the main
-    /// window swapping pages rewrote the request window's toolbar mid-layout and crashed the
-    /// app (seen in the test VM, 2026-12-06).
-    nonisolated static let id = "main"
-    let pageOwnsToolbar: Bool
-    /// The activity page keeps the takeover switches in its toolbar as well; every other page
-    /// has them only in the sidebar.
-    var takeover = false
-    let openCommands: () -> Void
-    @Environment(Core.self) private var core
-    @Environment(\.windowInspector) private var inspector
-    @ViewBuilder func body(content: Content) -> some View {
-        content.toolbar(id: Self.id) {
-            if !pageOwnsToolbar {
-                ToolbarSpacer(.flexible)
-                // The activity page opens the panel, where the traffic is watched (3.3).
-                if takeover {
-                    ToolbarItem(id: "window.panel", placement: .primaryAction) {
-                        Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
-                            .actionHelp("面板", detail: "在单独的窗口中查看请求、DNS、客户端、流量与日志  ⌥⌘R")
-                            .buttonStyle(.automatic)
-                    }
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
-                }
-                // The command search (⌘K) only on the activity page, which has no search of its
-                // own. A magnifier in the toolbar reads as a search of the page: on 重写与解密,
-                // DNS, 代理服务 it opened the window-wide palette instead (user, 12-15). ⌘K and
-                // 显示 → 命令面板… stay on every page.
-                if takeover {
-                    ToolbarItem(id: "commands", placement: .primaryAction) {
-                        Button(action: openCommands) { Label("搜索", systemImage: "magnifyingglass") }
-                            .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
-                            .buttonStyle(.automatic)
-                    }
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
-                }
-                WindowToolbarTail(core: core, owner: "window", takeover: takeover, inspector: inspector)
-            }
-        }
-    }
-}
-
-/// One toolbar item of a page, with the gap after it, so no two items share a capsule
-/// (docs/design-system.md 7.1). The content is the system's control: a `Label` button or menu,
-/// a segmented picker, a search field.
-struct PageItem<Content: View>: CustomizableToolbarContent {
-    let id: String
-    /// The gap after it. Without one the next item shares its glass capsule, as Mail groups its
-    /// related buttons (reply, reply all, forward); with one a new group starts.
-    var gap = true
-    let content: Content
-    init(_ id: String, gap: Bool = true, @ViewBuilder content: () -> Content) { self.id = id; self.gap = gap; self.content = content() }
-    var body: some CustomizableToolbarContent {
-        // The system's toolbar buttons, whatever the page's content buttons are (`themeButtons`).
-        ToolbarItem(id: id, placement: .primaryAction) { content.buttonStyle(.automatic) }
-        if gap { ToolbarSpacer(.fixed, placement: .primaryAction) }
-    }
-}
-
-/// Side-by-side views of one page (最近/活动, 全部/路由/系统/问题, the outbound mode): the
-/// system's segmented control by name when there is room, else one menu. The two forms are two
-/// items with their own identifiers: an item whose content changes size in place is not laid
-/// out again by the toolbar.
-struct PageChoice<Value: Hashable>: CustomizableToolbarContent {
-    let id: String
-    /// The name of the choice (its label in the menu form and under the icon).
-    let title: String
-    let options: [(value: Value, name: String)]
-    let selection: Binding<Value>
-    let expanded: Bool
-    var help: String = ""
-    var symbol = "line.3.horizontal.decrease"
-    /// Off: the system's disabled look; `help` says why.
-    var enabled = true
-
-    var body: some CustomizableToolbarContent {
-        if expanded {
-            PageItem("\(id).segments") {
-                Picker(LocalizedStringKey(title), selection: selection) { choices }
-                    .pickerStyle(.segmented)
-                    .disabled(!enabled)
-                    .actionHelp(title, detail: help)
-            }
-        } else {
-            PageItem("\(id).menu") {
-                Menu {
-                    Picker(LocalizedStringKey(title), selection: selection) { choices }
-                        .pickerStyle(.inline).labelsHidden()
-                } label: {
-                    Label(LocalizedStringKey(title), systemImage: symbol)
-                }
-                .toolbarMenu()
-                .disabled(!enabled)
-                .actionHelp(title, detail: help)
-            }
-        }
-    }
-
-    @ViewBuilder private var choices: some View {
-        ForEach(options.indices, id: \.self) { index in
-            Text(LocalizedStringKey(options[index].name)).tag(options[index].value)
-        }
-    }
-}
-
 /// The system's search field (`NSSearchField`): its magnifier, clear button, Escape and focus ring
 /// are the system's. In a toolbar item (placed where the page puts it; SwiftUI's `.searchable`
 /// always sits at the far right) and in content (`SearchField`).
@@ -1038,29 +879,6 @@ struct SystemSearchField: NSViewRepresentable {
             guard selector == #selector(NSResponder.insertNewline(_:)), let onSubmit else { return false }
             onSubmit()
             return true
-        }
-    }
-}
-
-/// The page's search: the system's search field as a toolbar item, shorter (another item) on a
-/// narrow page.
-struct PageSearch: CustomizableToolbarContent {
-    let id: String
-    let prompt: String
-    let text: Binding<String>
-    let full: Bool
-    var body: some CustomizableToolbarContent {
-        // The search and the window's own items leave the toolbar for its overflow menu last:
-        // on a narrow window the page's other actions go first.
-        if full {
-            ToolbarItem(id: "\(id).search", placement: .primaryAction) { SystemSearchField(prompt: prompt, text: text).frame(width: 200) }
-                .visibilityPriority(.high)
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-        } else {
-            // Short: the word alone; the page's longer prompt was cut (“名称、协议或服”, VM 12-15).
-            ToolbarItem(id: "\(id).search.short", placement: .primaryAction) { SystemSearchField(prompt: "搜索", text: text).frame(width: 120) }
-                .visibilityPriority(.high)
-            ToolbarSpacer(.fixed, placement: .primaryAction)
         }
     }
 }
@@ -1121,38 +939,23 @@ struct ToolbarShowsTextReader: NSViewRepresentable {
     }
 }
 
-/// The window's own items, the same on every page: notices, then the takeover switches, the
-/// enhanced mode at the far right. Each its own capsule.
-struct WindowToolbarTail: CustomizableToolbarContent {
+/// The window's own items at the end of a page's bar (`PageBar`), the same on every page: the
+/// notices; on 活动 also the panel and the takeover switches, the enhanced mode last.
+struct WindowBarItems: View {
     let core: Core
-    /// Who declares them (`window` or `page`), part of each identifier.
-    let owner: String
-    /// The takeover switches too: on the activity page only (elsewhere they are in the sidebar).
-    var takeover = true
-    /// The window's inspector: its switch comes first here, on a page that has one. Part of the
-    /// page's own row (a separate toolbar's item was put beside the title by the system).
-    var inspector: WindowInspector? = nil
-    var body: some CustomizableToolbarContent {
-        if let inspector, inspector.owner != nil {
-            ToolbarItem(id: "\(owner).inspector", placement: .primaryAction) {
-                Button { withAnimation(DS.spring) { inspector.toggle() } } label: {
-                    Label(L("检查器"), systemImage: "sidebar.right")
-                }
-                .buttonStyle(.automatic)
-                .actionHelp(inspector.isPresented ? "隐藏检查器" : "显示检查器", detail: inspector.help)
-            }
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-        }
-        ToolbarItem(id: "\(owner).notices", placement: .primaryAction) { NoticeStrip(events: core.events, toolbarButton: true).buttonStyle(.automatic) }
-            .visibilityPriority(.high)
-        // The takeover switches leave the toolbar for its overflow menu last.
+    /// The panel and the takeover switches too: on the activity page only (elsewhere the
+    /// takeover is in the sidebar).
+    var takeover = false
+    var body: some View {
         if takeover {
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(id: "\(owner).system-proxy", placement: .primaryAction) { SystemProxyToolbarSwitch().buttonStyle(.automatic) }
-                .visibilityPriority(.high)
-            ToolbarSpacer(.fixed, placement: .primaryAction)
-            ToolbarItem(id: "\(owner).enhanced-mode", placement: .primaryAction) { EnhancedModeToolbarSwitch().buttonStyle(.automatic) }
-                .visibilityPriority(.high)
+            // The activity page opens the panel, where the traffic is watched (3.3).
+            Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
+                .actionHelp("面板", detail: "在单独的窗口中查看请求、DNS、客户端、流量与日志  ⌥⌘R")
+        }
+        NoticeStrip(events: core.events, toolbarButton: true)
+        if takeover {
+            SystemProxyToolbarSwitch()
+            EnhancedModeToolbarSwitch()
         }
     }
 }
@@ -1219,9 +1022,16 @@ struct SidebarTakeover: View {
         // Lined up with the system list above, measured on macOS 27 (design-system.md 3.1): group
         // titles from 14 pt, row icons centred on 29 pt, row text from 46 pt, rows 32 pt tall.
         VStack(alignment: .leading, spacing: 0) {
-            Text("接管").font(DS.captionStrong).foregroundStyle(.tertiary).lineLimit(1)
-                .padding(.leading, 2).padding(.top, 8).padding(.bottom, 4)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 0) {
+                Text("接管").font(DS.captionStrong).foregroundStyle(.tertiary).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                // 设置 in the sidebar (user 12-18: “设置加在任务栏上”), on the takeover group's title
+                // row: a row of its own left the list without room at the window's lowest height
+                // (review 12-18: half rows at 760 pt).
+                SidebarSettingsButton()
+            }
+            .padding(.leading, 2).padding(.top, 4)
             row("系统代理", icon: "network", on: core.displayedSystemProxyOn,
                 enabled: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
                 detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice") {
@@ -1260,6 +1070,21 @@ struct SidebarTakeover: View {
         }
         .padding(.leading, 4).frame(height: DS.navigationRowHeight)
         .actionHelp(title, detail: detail)
+    }
+}
+
+/// 设置… at the foot of the sidebar, on the takeover group's title row: the settings window (⌘,).
+struct SidebarSettingsButton: View {
+    @Environment(\.openWindow) private var openWindow
+    var body: some View {
+        Button {
+            openWindow(id: "settings"); NSApp.activate(ignoringOtherApps: true)
+        } label: {
+            Label("设置", systemImage: "gearshape").labelStyle(.iconOnly).font(DS.body)
+                .frame(width: 26, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+        .actionHelp("设置", detail: "通用、网络接管、外观、菜单栏与桌面、扩展、隐私、账户与诊断  ⌘,")
     }
 }
 
@@ -1347,8 +1172,9 @@ struct WindowInspectorColumn: ViewModifier {
     func body(content: Content) -> some View {
         let shown = inspector.owner != nil && inspector.isPresented
         GeometryReader { proxy in
-            // The page keeps its minimum beside the sidebar; the column gives way first.
-            let room = Double(proxy.size.width - DS.sidebarWidth - DS.pageMinWidth)
+            // In the split view's content column (outside it the system drew its title bar over
+            // the column's band): the page keeps its minimum; the column gives way first.
+            let room = Double(proxy.size.width - DS.pageMinWidth)
             let width = max(Self.widthRange.lowerBound, min(storedWidth, Self.widthRange.upperBound, room))
             HStack(spacing: 0) {
                 content
@@ -1369,8 +1195,16 @@ struct WindowInspectorColumn: ViewModifier {
     }
 
     private var column: some View {
-        Group {
-            if let content = inspector.content { content } else { Color.clear }
+        VStack(spacing: 0) {
+            // Its own band at the window's top: the switch alone, over the column (user 12-18).
+            InspectorBand(inspector: inspector).zIndex(1)
+            Group {
+                if let content = inspector.content { content } else { Color.clear }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A form's scroll view reaches up under a toolbar by itself; here the band is the
+            // column's own, and the form drew over its switch.
+            .clipped()
         }
         // The inks of the page beside it (design-system.md 6.2).
         .foregroundStyle(DS.ink)
@@ -1385,6 +1219,7 @@ struct WindowInspectorColumn: ViewModifier {
         // (user, 12-15: “右侧边栏背景能否和主窗口的一致”).
         .scrollContentBackground(.hidden)
         .background { InspectorSurface().ignoresSafeArea() }
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     /// The column's leading edge: the separator line, and a strip that drags its width.
@@ -1415,18 +1250,13 @@ extension EnvironmentValues {
     }
 }
 
-/// The page's title in the window toolbar and as the window title, while the page is shown.
-private struct WindowTitle<Item: View>: ViewModifier {
+/// The page's title in its bar (`PageBar`) and as the window's title, while the page is shown.
+private struct WindowTitle: ViewModifier {
     let title: String
-    let item: Item
     let active: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if active {
-            content
-                .navigationTitle(title)
-                .toolbar {
-                    ToolbarItem(placement: .navigation) { item }.sharedBackgroundVisibility(.hidden)
-                }
+            content.navigationTitle(L(title)).preference(key: PageBarKey.self, value: PageBarContent(title: title))
         } else {
             content
         }
@@ -1509,9 +1339,9 @@ struct LoadingRows: View {
     }
 }
 
-private struct WindowToolbarIDKey: EnvironmentKey { static let defaultValue = MainWindowToolbar.id }
+private struct WindowToolbarIDKey: EnvironmentKey { static let defaultValue = "main" }
 extension EnvironmentValues {
-    /// The identifier of this window's toolbar (`MainWindowToolbar.id` in the main window).
+    /// The identifier of this window's toolbar (`"main"` in the main window).
     var windowToolbarID: String {
         get { self[WindowToolbarIDKey.self] }
         set { self[WindowToolbarIDKey.self] = newValue }
@@ -1552,33 +1382,23 @@ extension View {
     func codeInput(_ text: String) -> some View { font(text.isEmpty ? DS.body : DS.code) }
 }
 
-/// The sidebar's switch, drawn as every other toolbar item: one glass circle with the icon in the
-/// toolbar's ink. The system's own switch is a toggle, and on (the sidebar shown) it drew a
-/// tinted capsule inside its circle, which the window's theme tint turned blue: two shapes, one
-/// over the other (user 12-17: “隐藏边栏的按钮怎么设计成两个叠加了”). It sits over the sidebar
-/// while the sidebar shows, and at the start of the content's toolbar while it is folded.
-struct SidebarSwitch: ViewModifier {
-    @Binding var visibility: NavigationSplitViewVisibility
-    /// On the sidebar column (shown while it is open) or the content column (while folded).
-    let inSidebar: Bool
-    /// The window has a sidebar now (the panel's views without one show no switch).
-    var available = true
-    func body(content: Content) -> some View {
-        let folded = visibility == .detailOnly
-        content
-            .toolbar(removing: .sidebarToggle)
-            .toolbar {
-                if available && inSidebar != folded {
-                    ToolbarItem(placement: inSidebar ? .automatic : .navigation) {
-                        Button {
-                            withAnimation(DS.spring) { visibility = folded ? .all : .detailOnly }
-                        } label: {
-                            Label(L(folded ? "显示边栏" : "隐藏边栏"), systemImage: "sidebar.left")
-                        }
-                        .buttonStyle(.automatic)
-                        .actionHelp(folded ? "显示边栏" : "隐藏边栏", detail: "⌃⌘S")
-                    }
-                }
-            }
+
+/// The mark before a page's lead title (活动's verdict, 出口守护's state): one size on every page,
+/// the lead title's (`DS.display`) a step up, in a slot of its own width so the lines beside it
+/// start at one edge (user 12-18: “出口守护最上面的图标还是那么小”).
+struct LeadMark: View {
+    let symbol: String
+    let tone: Color
+    static let width: CGFloat = 32
+    var body: some View {
+        Image(systemName: symbol)
+            .font(DS.display).imageScale(.large)
+            // Filled, whatever symbol the page names: an outline shield beside the activity page's
+            // filled triangle read a size smaller (review 12-18).
+            .symbolVariant(.fill)
+            .foregroundStyle(tone)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: Self.width)
+            .accessibilityHidden(true)
     }
 }

@@ -157,14 +157,14 @@ struct SheetField: View {
         VStack(alignment: .leading, spacing: 8) {
             SheetLabel(label)
             if secure {
-                SecureField(L(label), text: $text, prompt: Text(L(prompt)))
+                SecureField(L(label), text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.inkFaint))
                     .textFieldStyle(.sheet)
             } else if multiline {
                 // The code face for what is typed only: the prompt is words (VM 12-15).
-                TextField(L(label), text: $text, prompt: Text(L(prompt)), axis: .vertical)
+                TextField(L(label), text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.inkFaint), axis: .vertical)
                     .lineLimit(4...8).textFieldStyle(SheetTextFieldStyle(code: !text.isEmpty))
             } else {
-                TextField(L(label), text: $text, prompt: Text(L(prompt)))
+                TextField(L(label), text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.inkFaint))
                     .textFieldStyle(.sheet)
             }
         }

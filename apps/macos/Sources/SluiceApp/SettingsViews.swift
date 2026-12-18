@@ -325,7 +325,7 @@ struct SettingsWindow: View {
 
     @State private var focusRequest = 0
     @State private var blurRequest = 0
-    @State private var columnVisibility = NavigationSplitViewVisibility.all
+    @State private var sidebar = SidebarState()
 
     private var listed: [SettingsWindowPane] {
         let words = query.trimmingCharacters(in: .whitespaces)
@@ -335,8 +335,10 @@ struct SettingsWindow: View {
     var body: some View {
         // The main window's split view: the same system sidebar, as the system draws it; a
         // fixed column width.
-        NavigationSplitView(columnVisibility: $columnVisibility) {
+        NavigationSplitView(columnVisibility: $sidebar.visibility) {
             VStack(alignment: .leading, spacing: 0) {
+                // The band at the window's top: the window buttons and the switch at the right.
+                SidebarBand(sidebar: sidebar)
                 // The system's search field (2026-12-09: no longer a drawn glass capsule).
                 SystemSearchField(prompt: "搜索设置", text: $query,
                                   onSubmit: { if let first = listed.first { stored = first.rawValue } },
@@ -364,20 +366,22 @@ struct SettingsWindow: View {
                     }
                 }
             }
-            .padding(.top, 8)
             .frame(maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(.container, edges: .top)
             // After the click has been handled, as the main sidebar does (in the binding's setter
             // the list was not yet the first responder, and kept the focused blue; VM 12-15).
             .onChange(of: stored) { Sidebar.handKeyboardOnAfterClick() }
             .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
-            // The main window's sidebar switch, one glass circle (the system's drew two shapes).
-            .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: true))
+            .toolbar(removing: .sidebarToggle)
         } detail: {
             SettingsPaneContent(pane: pane)
                 .id(pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: false))
+                .modifier(PageBarHost())
+                .ignoresSafeArea(.container, edges: .top)
             }
+        .environment(\.windowSidebar, sidebar)
+        .background(WindowBand(id: "settings"))
         .hidingSystemToolbarTitle()
         .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
     }

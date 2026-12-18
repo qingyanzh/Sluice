@@ -357,7 +357,7 @@ struct NodesView: View {
         return styled(menu, toolbar: toolbar, indicator: false)
     }
 
-    @ToolbarContentBuilder private func toolbarItems(_ all: [NodeRecord], regions: [NodeRegionFilter.Region], activeRegion: String?) -> some CustomizableToolbarContent {
+    @ViewBuilder private func toolbarItems(_ all: [NodeRecord], regions: [NodeRegionFilter.Region], activeRegion: String?) -> some View {
         // Grouped as Mail groups its buttons: what is shown (source, filter) in one capsule, the
         // test on its own, adding and the rest in one, the inspector's switch last.
         PageItem("nodes.source", gap: false) {

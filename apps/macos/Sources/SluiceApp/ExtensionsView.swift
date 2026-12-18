@@ -74,7 +74,11 @@ struct ExtensionsView: View {
     /// The shared extension and token logs unless given others (the snapshot tests' fixed ones).
     @MainActor init(manager: CodexExtensionManager? = nil, tokens: TokenUsageStore? = nil,
                     part: ExtensionPart = .accounts, tool: ExtensionPage? = nil) {
+        #if DEBUG
+        _manager = ObservedObject(wrappedValue: manager ?? CodexExtensionManager.reviewCodex ?? .shared)
+        #else
         _manager = ObservedObject(wrappedValue: manager ?? .shared)
+        #endif
         _tokens = ObservedObject(wrappedValue: tokens ?? .shared)
         self.part = part; self.tool = tool
     }
@@ -125,7 +129,11 @@ struct ExtensionsView: View {
 
     @ViewBuilder private var pages: some View {
         if shown == .claude {
+            #if DEBUG
+            ClaudeAccountsView(extensionManager: CodexExtensionManager.reviewClaude ?? .claude, part: part)
+            #else
             ClaudeAccountsView(part: part)
+            #endif
         } else {
             // The page's width is the window's (`WideForm`), not the grouped form's 630 pt.
             WideForm { codexContent }
@@ -150,12 +158,6 @@ struct ExtensionsView: View {
                     }
                 }
             }
-            if manager.installed && manager.enabled, !manager.waitingForDesktopLogin,
-               let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) {
-                Section {
-                    QuotaAlertNotice(advice: advice, label: { privacy.account(CodexQuotaAdvisor.label($0, in: manager.snapshot)) })
-                }
-            }
             if manager.installed && manager.enabled { accountsSection }
         }
         // Read from Codex's own logs: shown with or without the accounts extension.
@@ -171,7 +173,7 @@ struct ExtensionsView: View {
         guard let snapshot = manager.snapshot, let account = snapshot.accounts.first(where: { $0.id == snapshot.currentID }) else { return nil }
         let name = privacy.account(account.label)
         guard let first = quotas(account).first, first.remaining != nil, !account.usesAPIKey else { return String(format: L("当前 %@"), name) }
-        return String(format: L("当前 %@ · %@%@"), name, first.title, first.leftDescription)
+        return String(format: L("当前 %@，%@%@"), name, first.title, first.leftDescription)
     }
     /// The accounts the tokens are told apart by: the saved ones while the accounts extension is
     /// on (the token page's 账号 list), none while it is off (totals only).
@@ -193,33 +195,36 @@ struct ExtensionsView: View {
         return tokens.report(.codex, key: attributionKey) { TokenUsageStore.codexAccount($0, accounts: accounts) }
     }
 
+    /// The current account past the alert line, said as the page's line (one fact once: the
+    /// account's own card shows the same quota).
+    private var alertLine: String? {
+        guard !manager.waitingForDesktopLogin,
+              let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) else { return nil }
+        return advice.sentence(label: privacy.account(CodexQuotaAdvisor.label(advice.account, in: manager.snapshot)))
+    }
+
     @ViewBuilder private var accountsSection: some View {
-        Section {
-            SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号将重新打开 ChatGPT，先保存工作"),
-                                refreshHelp: L("检查登录并刷新已保存账号的额度和重置卡"),
-                                count: savedAccounts.count, summary: codexSummary,
-                                capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
-                                add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },
-                                refresh: { try await manager.refreshStatus(); return .refreshed },
-                                open: { manager.openDesktop() },
-                                extra: AnyView(QuotaAlertMenu(threshold: $quotaThreshold, storageKey: CodexQuotaAdvisor.thresholdKey) { manager.checkQuota() }),
-                                settings: { showingSettings = true })
-            if let warning = manager.snapshot?.credentialWarning {
+        SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号将重新打开 ChatGPT，先保存工作"),
+                            refreshHelp: L("检查登录并刷新已保存账号的额度和重置卡"),
+                            count: savedAccounts.count, summary: alertLine ?? codexSummary, alerting: alertLine != nil,
+                            capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
+                            add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },
+                            refresh: { try await manager.refreshStatus(); return .refreshed },
+                            open: { manager.openDesktop() },
+                            extra: AnyView(QuotaAlertMenu(threshold: $quotaThreshold, storageKey: CodexQuotaAdvisor.thresholdKey) { manager.checkQuota() }),
+                            settings: { showingSettings = true })
+            .disabled(manager.blocksInput)
+            .sheet(isPresented: $showingSettings) {
+                AccountExtensionSettingsSheet(manager: manager, tool: .chatGPT) { showingSettings = false }
+            }
+        if let warning = manager.snapshot?.credentialWarning {
+            Section {
                 Label(L(warning), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).textSelection(.enabled)
             }
-            if let snapshot = manager.snapshot, snapshot.accounts.isEmpty {
-                Text("保存 ChatGPT 当前登录的账号，或添加其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
-            }
-            // The accounts as one list in the same group, under shared column titles.
-            if let snapshot = manager.snapshot, !snapshot.accounts.isEmpty {
-                SavedAccountsGrid(quotaTitles: SavedAccountsGrid<EmptyView>.titles(snapshot.accounts.map { quotas($0) })) {
-                    ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot) }
-                }
-            }
         }
-        .disabled(manager.blocksInput)
-        .sheet(isPresented: $showingSettings) {
-            AccountExtensionSettingsSheet(manager: manager, tool: .chatGPT) { showingSettings = false }
+        // Each account its own group, its quotas in aligned rows.
+        if let snapshot = manager.snapshot, !snapshot.accounts.isEmpty {
+            ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot).disabled(manager.blocksInput) }
         }
     }
 

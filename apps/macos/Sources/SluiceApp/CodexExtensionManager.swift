@@ -698,6 +698,9 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     #if DEBUG
+    /// The window review's managers in place of the shared ones (`testNodesPageInTheRealWindow`).
+    static var reviewCodex: CodexExtensionManager?
+    static var reviewClaude: CodexExtensionManager?
     static func claudePreview(refreshing: Bool = false) -> CodexExtensionManager {
         let manager = CodexExtensionManager(root: URL(fileURLWithPath: "/Users/example/Library/Application Support/Sluice/Extensions/claude-desktop"),
                                             defaults: UserDefaults(suiteName: "ClaudePreview")!, kind: .claude)

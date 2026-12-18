@@ -25,6 +25,7 @@ struct WideForm<Content: View>: View {
         .background(DS.formPage)
         .pageScroll()
         .environment(\.onFormCard, true)
+        .environment(\.formRows, true)
         .textFieldStyle(FormCardFieldStyle())
         .labeledContentStyle(WideRowLabeledContent())
         .toggleStyle(WideRowToggle())

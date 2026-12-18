@@ -202,7 +202,7 @@ struct AppTrafficView: View {
         .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
     }
 
-    @ToolbarContentBuilder private var toolbarItems: some CustomizableToolbarContent {
+    @ViewBuilder private var toolbarItems: some View {
         PageSearch(id: "panel.traffic", prompt: "应用、出口或订阅", text: $query,
                    full: Self.searchFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText))
     }

@@ -478,7 +478,7 @@ struct GroupConfigSheet: View {
                     }
                     HStack(spacing: 8) {
                         Text("节点过滤").font(DS.footnote).foregroundStyle(DS.ink2)
-                        QuietTextField(text: $group.nodeFilter, prompt: Text("正则，可选，例如 香港|HK"))
+                        QuietTextField(text: $group.nodeFilter, prompt: Text("正则，可选，例如 香港|HK").foregroundStyle(DS.inkFaint))
                             .textFieldStyle(.sheet)
                     }
                 }

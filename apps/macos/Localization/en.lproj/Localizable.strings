@@ -4509,3 +4509,8 @@
 "保存当前账号、刷新状态、打开应用与扩展设置" = "Save the current account, refresh, open the app and extension settings";
 "其他配置 · %lld" = "Other Profiles · %lld";
 "只有这一个配置。新建配置后，可在这里切换" = "This is the only profile. New profiles appear here to switch to.";
+"当前 %@，%@%@" = "Current: %@, %@ %@";
+"当前 %@，五小时额度%@" = "Current: %@, 5-hour quota %@";
+"搜索页面与操作  ⌘K" = "Search pages and actions  ⌘K";
+"读取内核报告的实际状态" = "Read the state the core reports";
+"通用、网络接管、外观、菜单栏与桌面、扩展、隐私、账户与诊断  ⌘," = "General, network takeover, appearance, menu bar and desktop, extensions, privacy, account and diagnostics  ⌘,";

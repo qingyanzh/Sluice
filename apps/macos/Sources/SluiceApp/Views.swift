@@ -144,6 +144,10 @@ struct Sidebar: View {
     @Binding var pane: Pane?
     /// The profile page's draft; nil leaves out the profile row (snapshots of the list alone).
     var draft: ConfigDraft?
+    /// Opens the command search (⌘K), from the search field on a page with nothing to search.
+    var openCommands: (() -> Void)? = nil
+    @Environment(\.windowSidebar) private var sidebar
+    @Environment(\.windowSearch) private var search
     /// Open until the user closes it; then as the user left it (design-system.md 3.1). The system
     /// shows a group's disclosure button only while the pointer is over its title, so a group
     /// that started closed read as an empty 高级 title.
@@ -190,10 +194,19 @@ struct Sidebar: View {
         // edge, 代理服务 showed blurred through behind 接管 at the shortest height, reading as two
         // labels on one line (VM 12-17).
         .scrollEdgeEffectStyle(.hard, for: .bottom)
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .bottom) {
             SidebarTakeover()
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { takeoverHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { takeoverHeight = $0 }
         }
+        // The column's band at the window's top (its switch at the right edge), then the search.
+        .safeAreaBar(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if let sidebar { SidebarBand(sidebar: sidebar) } else { Color.clear.frame(height: DS.barHeight) }
+                if let search { SidebarSearchField(search: search, openCommands: openCommands) }
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
         .modifier(NewProfileSheetHost())
     }
 
@@ -371,6 +384,34 @@ private struct PageFollowsSelection: ViewModifier {
     }
 }
 
+/// The window's notices under a page's bar: a profile being switched, and the system proxy on
+/// without a running core (not on 活动, whose summary says so with the same actions: one warning,
+/// said once).
+private struct WindowNotices: View {
+    let page: Pane
+    @Environment(Core.self) private var core
+    var body: some View {
+        VStack(spacing: 0) {
+            if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(progress).font(DS.body).foregroundStyle(DS.ink2)
+                    Spacer()
+                }.padding(.horizontal, DS.gutter).padding(.vertical, 8)
+            }
+            if core.proxyWithoutCore && !core.takeoverBusy && page != .activity {
+                Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
+                       detail: "代理服务未就绪，可重新开启系统代理，或关闭系统代理恢复直连") {
+                    Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
+                    Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
+                }
+                .padding(.horizontal, DS.gutter).padding(.vertical, 8)
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
 struct MainView: View {
     @Environment(Core.self) var core
     @Environment(\.openWindow) private var openWindow
@@ -391,11 +432,11 @@ struct MainView: View {
     @State private var paletteShown = false
     /// The window's inspector column, filled by the page on screen (`WindowInspector`).
     @State private var windowInspector = WindowInspector()
-    /// The page on screen declares the whole toolbar row (`PageOwnsToolbar`).
-    @State private var pageOwnsToolbar = false
     @State private var keptPanes: [Pane] = []
-    /// The sidebar shown or folded (`SidebarSwitch`, ⌃⌘S).
-    @State private var columnVisibility = NavigationSplitViewVisibility.all
+    /// The sidebar shown or folded (its switch at the right of its band, ⌃⌘S).
+    @State private var sidebar = SidebarState()
+    /// The search at the top of the sidebar: the page on screen's (`PageSearch`).
+    @State private var search = WindowSearch()
     @AppStorage("appearance") private var appearance = Appearance.system
 
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
@@ -452,34 +493,16 @@ struct MainView: View {
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            Sidebar(pane: $selection, draft: configDraft)
+        NavigationSplitView(columnVisibility: $sidebar.visibility) {
+            Sidebar(pane: $selection, draft: configDraft,
+                    openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } })
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
                 // One width: with a range the split view squeezed the sidebar under its minimum
                 // when the window was made narrow and never gave it back ("Egress Gu…", "Syst…",
                 // VM 12-18). The page takes every change of the window's width.
-                .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: true))
+                .toolbar(removing: .sidebarToggle)
         } detail: {
             VStack(spacing: 0) {
-                if let progress = core.switchingProfile.map({ "正在切换到「\($0)」…" }) {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(progress).font(DS.body).foregroundStyle(DS.ink2)
-                        Spacer()
-                    }.padding(.horizontal, DS.gutter).padding(.top, 8)
-                }
-                if core.proxyWithoutCore && !core.takeoverBusy && (pane ?? .activity) != .activity {
-                    // Inconsistent and harmful: the system sends traffic to a port nobody listens on.
-                    // Not on the activity page, whose hero already says so with the same actions:
-                    // one warning, said once.
-                    Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
-                           detail: "代理服务未就绪，可重新开启系统代理，或关闭系统代理恢复直连") {
-                        Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
-                        Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
-                    }
-                    .padding(.horizontal, DS.gutter).padding(.top, 8)
-                    .transition(.opacity)
-                }
                 // The heaviest, most visited pages stay alive once opened and are only shown or
                 // hidden: rebuilding them took most of a page switch. Hidden ones pause their live
                 // updates (`pageActive`). Every other page is rebuilt when opened, as before.
@@ -489,6 +512,7 @@ struct MainView: View {
                     ForEach(kept, id: \.self) { kept in
                         page(kept)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: kept == .activity)), notices: AnyView(WindowNotices(page: kept)), title: kept.title))
                             .opacity(kept == current ? 1 : 0)
                             .allowsHitTesting(kept == current)
                             .accessibilityHidden(kept != current)
@@ -498,6 +522,7 @@ struct MainView: View {
                         page(current)
                             .id(current)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core)), notices: AnyView(WindowNotices(page: current)), title: current.title))
                             // No transition and no fade: the page is swapped at once, as the
                             // system's split views (System Settings, Finder) do and as the page
                             // kept alive above already was; one page fading and another not read
@@ -512,6 +537,9 @@ struct MainView: View {
                 // The sidebar switches panes inside withAnimation; the swap itself is never animated.
                 .transaction { $0.animation = nil }
             }
+            // Each page has its own bar at the window's top (`PageBarHost`), in the band the
+            // empty system toolbar keeps (`WindowBand`); the inspector its own band beside it.
+            .ignoresSafeArea(.container, edges: .top)
             // The page keeps the room its table needs: with the inspector open as well the split
             // view makes the window wider (AppKit's minimum), it never squeezes the page under the
             // inspector (a table scrolled sideways, its disclosure triangles out of sight).
@@ -520,12 +548,9 @@ struct MainView: View {
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right (docs/design-system.md 6.1); a page with its own items declares the row.
-            .modifier(SidebarSwitch(visibility: $columnVisibility, inSidebar: false))
-            .modifier(MainWindowToolbar(pageOwnsToolbar: pageOwnsToolbar,
-                                        takeover: (pane ?? .activity) == .activity,
-                                        openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } }))
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
-            .onPreferenceChange(PageOwnsToolbar.self) { if pageOwnsToolbar != $0 { pageOwnsToolbar = $0 } }
+            // The inspector beside the page, in the content column, its band at the window's top.
+            .modifier(WindowInspectorColumn(inspector: windowInspector))
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
             .environment(\.overlayShown, paletteShown)
@@ -535,7 +560,9 @@ struct MainView: View {
         // The inspector on the split view itself: a trailing column the full height of the window,
         // its own section of the toolbar above it, where its switch sits (Apple's inspector
         // guidance). On the detail column instead, the toolbar over it stayed the page's.
-        .modifier(WindowInspectorColumn(inspector: windowInspector))
+        .environment(\.windowSidebar, sidebar)
+        .environment(\.windowSearch, search)
+        .background(WindowBand())
         .overlay { UndoToast() }
         // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window (design-system.md 3.4).
         .focusedSceneValue(\.windowCommands, windowCommands)

@@ -87,7 +87,7 @@ extension AppEvent {
     /// The window whose bell shows the list (its toolbar identifier): the main window and the
     /// panel each have a bell, and one shared flag opened both lists at once, the second
     /// popover taking the click meant for the first (test VM, 2026-12-06).
-    @Published var listWindow = MainWindowToolbar.id
+    @Published var listWindow = "main"
     /// When the list last closed. A click on the strip outside an open popover first closes it
     /// (the system does that), then reaches the strip: toggling then reopened it at once.
     private var listClosedAt = Date.distantPast
@@ -95,7 +95,7 @@ extension AppEvent {
     var perform: (@MainActor (NoticeAction) -> Void)?
 
     /// Opens the list in `window`, or closes it; a click that just closed it does not reopen it.
-    func toggleList(in window: String = MainWindowToolbar.id, now: Date = Date()) {
+    func toggleList(in window: String = "main", now: Date = Date()) {
         if listShown, listWindow == window { listShown = false }
         else if listShown { listWindow = window }
         else if now.timeIntervalSince(listClosedAt) > 0.3 { listWindow = window; listShown = true }
@@ -560,10 +560,10 @@ struct NoticeStrip: View {
         .onHover { hovering = $0 }
         // Asked from the menu bar or ⌘K: the main window's list.
         .onChange(of: core.requestedEvents) { _, requested in
-            if requested, window == MainWindowToolbar.id { core.requestedEvents = false; events.listWindow = window; events.listShown = true }
+            if requested, window == "main" { core.requestedEvents = false; events.listWindow = window; events.listShown = true }
         }
         .onAppear {
-            if core.requestedEvents, window == MainWindowToolbar.id { core.requestedEvents = false; events.listWindow = window; events.listShown = true }
+            if core.requestedEvents, window == "main" { core.requestedEvents = false; events.listWindow = window; events.listShown = true }
         }
         // A new newest message starts the turn again from it.
         .onChange(of: items.first?.id) { _, _ in turn = 0 }
