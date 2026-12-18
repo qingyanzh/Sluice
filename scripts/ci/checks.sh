@@ -76,6 +76,8 @@ fast_steps() {
     python3 -I -m unittest discover -s scripts/ci -p test_license_key.py
   fast templates '^resources/templates/|^scripts/(templates|check-templates)\.py$' \
     python3 -I scripts/templates.py --check
+  fast local-check-tests '^scripts/local-check/' \
+    python3 -I -m unittest discover -s scripts/local-check -p test_check.py
 }
 
 # In the build job a fast step is an ordinary step. Under `fast` it runs in the background when
