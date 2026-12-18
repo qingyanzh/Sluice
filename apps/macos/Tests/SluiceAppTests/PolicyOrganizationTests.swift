@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-final class PolicyOrganizationTests: XCTestCase {
+@MainActor final class PolicyOrganizationTests: XCTestCase {
     private let text = """
     # preserve comments
     [Subscription]

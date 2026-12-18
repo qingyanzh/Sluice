@@ -184,7 +184,9 @@ extension Core {
                 for (id, identity) in batch {
                     group.addTask { (identity, try? await api.ipInfo(policy: id, family: .ipv4, language: "en").countryCode) }
                 }
-                return await group.reduce(into: [(String, String?)]()) { $0.append($1) }
+                var collected: [(String, String?)] = []
+                for await result in group { collected.append(result) }
+                return collected
             }
             guard !Task.isCancelled, state == .running, configPath == path, monitoringID == generation else {
                 return L("代理或配置已改变，重新确认出口地区")

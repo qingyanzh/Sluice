@@ -189,7 +189,7 @@ final class LicenseManager: ObservableObject {
         sysctlbyname("hw.model", nil, &size, nil, 0)
         var buffer = [CChar](repeating: 0, count: max(size, 1))
         sysctlbyname("hw.model", &buffer, &size, nil, 0)
-        return String(cString: buffer)
+        return String(cBuffer: buffer)
     }
 
     // MARK: actions

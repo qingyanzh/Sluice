@@ -14,12 +14,12 @@ enum MachineFormat {
     }
 
     // Built once each: a `DateFormatter` per call kept the main thread busy where a ledger asks
-    // for dozens of keys on a redraw. Read-only after this, which `DateFormatter` allows across threads.
-    nonisolated(unsafe) private static let compact = formatter("yyyyMMdd-HHmmss")
-    nonisolated(unsafe) private static let log = formatter("yyyy-MM-dd HH:mm:ss")
-    nonisolated(unsafe) private static let day = formatter("yyyy-MM-dd")
-    nonisolated(unsafe) private static let utcDay = formatter("yyyy-MM-dd", utc: true)
-    nonisolated(unsafe) private static let utcMillis = formatter("yyyyMMdd'T'HHmmss.SSS'Z'", utc: true)
+    // for dozens of keys on a redraw. Read-only after this; `DateFormatter` is `Sendable`.
+    private static let compact = formatter("yyyyMMdd-HHmmss")
+    private static let log = formatter("yyyy-MM-dd HH:mm:ss")
+    private static let day = formatter("yyyy-MM-dd")
+    private static let utcDay = formatter("yyyy-MM-dd", utc: true)
+    private static let utcMillis = formatter("yyyyMMdd'T'HHmmss.SSS'Z'", utc: true)
 
     /// A folder name to the second, local time: "20261214-145803" (backups).
     static func compactStamp(_ date: Date) -> String { compact.string(from: date) }

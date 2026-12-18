@@ -325,11 +325,11 @@ final class LineNumberRuler: NSRulerView {
         clientView = textView
         ruleThickness = 40
         changeObserver = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: textView, queue: .main) { [weak self] _ in
-            self?.needsDisplay = true
+            MainActor.assumeIsolated { self?.needsDisplay = true }
         }
     }
     private var changeObserver: NSObjectProtocol?
-    deinit { if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) } }
+    isolated deinit { if let changeObserver { NotificationCenter.default.removeObserver(changeObserver) } }
     required init(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
@@ -423,7 +423,7 @@ struct ConfigEditor: NSViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ConfigEditor
         var shownError: Int?
         var shownJump = 0

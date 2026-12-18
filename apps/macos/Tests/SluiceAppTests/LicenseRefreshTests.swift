@@ -17,7 +17,12 @@ private final class LicenseResponseStub: URLProtocol {
     @MainActor static var started: ((LicenseResponseStub) -> Void)?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func startLoading() { Task { @MainActor in Self.started?(self) } }
+    override func startLoading() {
+        // Handed to the main actor, where the test answers it; a URL protocol's client may be
+        // called from any thread, so the hand-over is safe.
+        nonisolated(unsafe) let stub = self
+        Task { @MainActor in Self.started?(stub) }
+    }
     override func stopLoading() {}
     func respond(_ status: Int, body: [String: Any]) throws {
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)

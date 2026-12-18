@@ -139,7 +139,7 @@ final class SidebarTableTests: XCTestCase {
         XCTAssertEqual(outline.numberOfRows - 1 - outline.row(forItem: header), Pane.advanced.count, "every 高级 page has a row")
     }
 
-    @Observable fileprivate final class Selection {
+    @MainActor @Observable fileprivate final class Selection {
         var pane: Pane? = .activity
         var binding: Binding<Pane?> { Binding(get: { self.pane }, set: { self.pane = $0 }) }
     }

@@ -59,7 +59,8 @@ final class NetworkExtensionController: NSObject, OSSystemExtensionRequestDelega
         guard let manager, let session = manager.connection as? NETunnelProviderSession else { return }
         let message = try JSONSerialization.data(withJSONObject: ["configPath": path])
         let reply: Data? = try await withCheckedThrowingContinuation { continuation in
-            do { try session.sendProviderMessage(message) { continuation.resume(returning: $0) } }
+            // The reply's queue is not documented: `@Sendable`, never a main-actor closure.
+            do { try session.sendProviderMessage(message) { @Sendable in continuation.resume(returning: $0) } }
             catch { continuation.resume(throwing: error) }
         }
         guard reply.map({ String(decoding: $0, as: UTF8.self) }) == "ok" else {

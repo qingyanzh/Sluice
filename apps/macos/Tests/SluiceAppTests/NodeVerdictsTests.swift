@@ -3,7 +3,7 @@ import XCTest
 @testable import SluiceApp
 
 /// The nodes page's status line reads the one latency judgement every page uses (`Verdict.latency`).
-final class NodeVerdictsTests: XCTestCase {
+@MainActor final class NodeVerdictsTests: XCTestCase {
     /// Counts say only whether nodes answer (2026-12-11): a slow node is available; its speed
     /// is the reading's colour, never a counted word.
     func testCountsSayOnlyWhetherNodesAnswer() {

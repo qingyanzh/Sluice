@@ -22,7 +22,7 @@ struct ExitTable: View {
     /// stacked while its neighbours did not (900 pt, 12-18).
     @State private var stacked = false
     /// Below this the four columns do not fit: the route, state and rate need their room.
-    static let stackBelow: CGFloat = 600
+    nonisolated static let stackBelow: CGFloat = 600
 
     /// The name column: a region and its role (“美国 · 守护”) whole at 13 pt.
     static let nameWidth: CGFloat = 128
@@ -283,7 +283,7 @@ struct ExitUsageRows: View {
     private func title(_ exit: ExitFlowModel.Exit) -> Text {
         let mark = ExitFlowCard.flag(exit).map { $0 + " " } ?? ""
         let role = ExitFlowCard.role(exit).map { "  " + $0 } ?? ""
-        return Text(verbatim: mark + ExitFlowCard.title(exit)) + Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2)
+        return Text("\(Text(verbatim: mark + ExitFlowCard.title(exit)))\(Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2))" as LocalizedStringKey)
     }
 
     private func detail(_ exit: ExitFlowModel.Exit) -> Text? {
@@ -298,11 +298,14 @@ struct ExitUsageRows: View {
         guard !exceptions.isEmpty || apps != nil else { return nil }
         var text = Text(verbatim: "")
         for (index, item) in exceptions.enumerated() {
-            if index > 0 { text = text + Text(verbatim: " · ") }
-            text = text + Text(verbatim: item.0)
+            let part = Text(verbatim: (index > 0 ? " · " : "") + item.0)
                 .foregroundStyle(item.1 == .neutral || item.1 == .ok ? DS.ink2 : item.1.color)
+            text = Text("\(text)\(part)" as LocalizedStringKey)
         }
-        if let apps { text = text + Text(verbatim: (exceptions.isEmpty ? "" : " · ") + apps) }
+        if let apps {
+            let appsText = Text(verbatim: (exceptions.isEmpty ? "" : " · ") + apps)
+            text = Text("\(text)\(appsText)" as LocalizedStringKey)
+        }
         return text
     }
 

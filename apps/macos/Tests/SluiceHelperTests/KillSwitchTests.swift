@@ -89,7 +89,7 @@ extension KillSwitchTests {
         })
         XCTAssertEqual(calls.last, ["-X", "1234"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: state))
-        XCTAssertEqual(try String(contentsOfFile: token), "1234\n")
+        XCTAssertEqual(try String(contentsOfFile: token, encoding: .utf8), "1234\n")
         calls = []
         try KillSwitch.release(stateFile: state, tokenFile: token) { args in calls.append(args); return (0, "") }
         XCTAssertEqual(calls.last, ["-X", "1234"])

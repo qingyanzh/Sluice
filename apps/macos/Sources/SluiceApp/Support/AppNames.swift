@@ -119,7 +119,7 @@ enum AppNames {
                     var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
                     let length = socklen_t(addr.pointee.sa_family == UInt8(AF_INET) ? MemoryLayout<sockaddr_in>.size : MemoryLayout<sockaddr_in6>.size)
                     if getnameinfo(addr, length, &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 {
-                        let text = String(cString: name)
+                        let text = String(cBuffer: name)
                         found.insert(String(text.split(separator: "%").first ?? Substring(text)))
                     }
                 }
@@ -203,10 +203,11 @@ enum AppNames {
 
     /// Sluice's own icon; a development build run from the command line has none of its own,
     /// so it borrows the installed app's.
+    /// Read through `NSWorkspace`, not `NSApp`: the icon cache asks for it off the main thread.
     static var sluiceIcon: NSImage {
-        if Bundle.main.bundleURL.pathExtension == "app" { return NSApp.applicationIconImage }
+        if Bundle.main.bundleURL.pathExtension == "app" { return NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath) }
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "dev.sluice.Sluice") { return NSWorkspace.shared.icon(forFile: url.path) }
-        return NSApp.applicationIconImage
+        return NSImage(named: NSImage.applicationIconName) ?? NSWorkspace.shared.icon(for: .application)
     }
 
     /// Programs whose own bundle has no icon take their maker's: Claude Code (a `claude.app`

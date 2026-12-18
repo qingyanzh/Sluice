@@ -41,7 +41,7 @@ struct RowContextMenu: NSViewRepresentable {
         }
     }
 
-    final class Menu: NSMenu {
+    @MainActor final class Menu: NSMenu {
         // NSMenuItem.target is weak; the menu must own separate action receivers.
         private var actions: [Action] = []
 
@@ -52,7 +52,7 @@ struct RowContextMenu: NSViewRepresentable {
 
         required init(coder: NSCoder) { fatalError() }
 
-        func addAction(_ title: String, isEnabled: Bool = true, perform: @escaping () -> Void) {
+        func addAction(_ title: String, isEnabled: Bool = true, perform: @escaping @MainActor () -> Void) {
             let receiver = Action(perform)
             actions.append(receiver)
             let item = NSMenuItem(title: L(title), action: #selector(Action.performMenuAction(_:)), keyEquivalent: "")
@@ -63,10 +63,10 @@ struct RowContextMenu: NSViewRepresentable {
 
     }
 
-    private final class Action: NSObject {
-        let perform: () -> Void
+    @MainActor private final class Action: NSObject {
+        let perform: @MainActor () -> Void
 
-        init(_ perform: @escaping () -> Void) { self.perform = perform }
+        init(_ perform: @escaping @MainActor () -> Void) { self.perform = perform }
 
         @objc func performMenuAction(_ sender: NSMenuItem) { perform() }
     }

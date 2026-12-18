@@ -213,15 +213,19 @@ public struct MenuSystemRowMetrics: Equatable {
         }
         guard !placed, retryTimer == nil else { return }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                guard let self, self.window != nil, !self.placed else { timer.invalidate(); return }
+            // The main-actor part only says whether to stop; the timer stays on this side.
+            let done = MainActor.assumeIsolated { () -> Bool in
+                guard let self, self.window != nil, !self.placed else { return true }
                 self.tries += 1
                 self.measure()
-                if !self.placed, self.tries >= 20 { timer.invalidate(); self.fallBack() }
+                if !self.placed, self.tries >= 20 { self.fallBack(); return true }
+                return false
             }
+            if done { timer.invalidate() }
         }
         retryTimer = timer
-        RunLoop.main.add(timer, forMode: .common); RunLoop.main.add(timer, forMode: .eventTracking)
+        // The common modes include event tracking, so the timer also fires while the menu is open.
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func fallBack() {

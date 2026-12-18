@@ -58,7 +58,8 @@ enum ProfileBundle {
         return files
     }
 
-    static func export(_ store: ProfileStore, active: String?, to zip: URL) async throws {
+    /// Runs in the caller's context: the store is not `Sendable`. The zip itself is `ditto`'s.
+    nonisolated(nonsending) static func export(_ store: ProfileStore, active: String?, to zip: URL) async throws {
         let staging = FileManager.default.temporaryDirectory.appendingPathComponent("sluice-bundle-\(UUID().uuidString)", isDirectory: true)
         let folder = staging.appendingPathComponent("Sluice", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: staging) }
@@ -198,7 +199,7 @@ enum ProfileBundle {
     /// error message stops everything), then the current files go to `.backup-<time>`.
     /// Returns the backup folder.
     @discardableResult
-    static func restore(_ bundle: Opened, into store: ProfileStore,
+    nonisolated(nonsending) static func restore(_ bundle: Opened, into store: ProfileStore,
                         publish: (Data?, URL) throws -> Void = { try ProfileFileEdits.write($0, to: $1) },
                         check: (URL) async -> String?) async throws -> URL {
         // Snapshot both sets before the first suspension. A check validates these

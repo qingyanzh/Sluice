@@ -10,8 +10,8 @@ import SluiceMenuKit
     private let control = UUID()
     private var defaults: UserDefaults!
 
-    override func setUp() {
-        super.setUp()
+    override func setUp() async throws {
+        try await super.setUp()
         defaults = UserDefaults(suiteName: "ServiceChecksTests-\(UUID().uuidString)")
     }
 

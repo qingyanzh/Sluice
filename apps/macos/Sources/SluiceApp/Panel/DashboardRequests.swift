@@ -277,7 +277,7 @@ extension RuleCell {
     /// reports them upper-case (`CN`); GeoSite category names are lower-case by convention, so
     /// the same region inside one (`cn`, `geolocation-!cn`, `steam@cn`) is shown upper-case too.
     /// Display only: the rule text itself, used to find and edit the rule, is unchanged.
-    static func displayValue(type: String, value: String) -> String {
+    nonisolated static func displayValue(type: String, value: String) -> String {
         switch type.uppercased() {
         case "GEOIP", "SRC-GEOIP": return value.uppercased()
         case "GEOSITE":

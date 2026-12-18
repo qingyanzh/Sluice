@@ -5,7 +5,7 @@ import SluiceMenuKit
 
 /// The one latency reading: the nodes table and the menu bar's
 /// network quality row write it the same way.
-final class LatencyReadingTests: XCTestCase {
+@MainActor final class LatencyReadingTests: XCTestCase {
     func testTheReadingsWords() {
         // Round-trip bands, 2026-12-11: under 100 ms normal, under 200 ms slower, then slow.
         XCTAssertEqual(LatencyReading(milliseconds: 42).text, "42 ms")

@@ -67,7 +67,7 @@ enum SocketFlows {
             let compatible = bytes.prefix(12).allSatisfy { $0 == 0 } && bytes.suffix(4).contains { $0 != 0 } && bytes.suffix(4) != [0, 0, 0, 1]
             let done = v4 || compatible ? inet_ntop(AF_INET, base + 12, &buffer, socklen_t(buffer.count))
                                         : inet_ntop(AF_INET6, base, &buffer, socklen_t(buffer.count))
-            return done == nil ? nil : String(cString: buffer)
+            return done == nil ? nil : String(cBuffer: buffer)
         }
     }
 
@@ -92,7 +92,7 @@ enum SocketFlows {
     private nonisolated static func executable(_ pid: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        return String(cString: buffer)
+        return String(cBuffer: buffer)
     }
 }
 

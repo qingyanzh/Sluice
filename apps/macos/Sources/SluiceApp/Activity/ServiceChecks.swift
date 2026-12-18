@@ -146,7 +146,7 @@ struct ServiceProblem: Equatable {
     /// The core's limits on one request (`services::parse_request`); `ServiceChecksTests` checks
     /// them and `validURL` against the core's own test of the same contract file.
     static let maxBatch = 32
-    static let maxTarget = 2048
+    nonisolated static let maxTarget = 2048
 
     @ObservationIgnored let defaults: UserDefaults
     private(set) var added: [String]
@@ -444,8 +444,8 @@ extension Core {
     /// skip the core answered depends on.
     static func exitState(_ verdict: NetworkVerdictPresentation, guards: GuardStatus?) -> String {
         let exit = verdict.evidence.first { $0.layer == .exit }
-        let guarded = (guards?.guards ?? []).flatMap { g in g.nodes.map { "\(g.name)/\($0.node)=\($0.state)" } }.sorted()
-        return (["\(verdict.conclusion)", exit.map { "\($0.state)/\($0.node ?? "")" } ?? ""] + guarded).joined(separator: "|")
+        let guarded = (guards?.guards ?? []).flatMap { g in g.nodes.map { "\(g.name)/\($0.node)=\(String(describing: $0.state))" } }.sorted()
+        return ([String(describing: verdict.conclusion), exit.map { "\(String(describing: $0.state))/\($0.node ?? "")" } ?? ""] + guarded).joined(separator: "|")
     }
 
     /// The services this page checks: guarded ones with check data, then the person's.

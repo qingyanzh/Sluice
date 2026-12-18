@@ -1,37 +1,38 @@
 import Foundation
 
 /// The XPC interface between the app and the privileged helper (docs/architecture.md section 8).
+/// Replies may be sent from any thread, as XPC allows; hence `@Sendable` reply blocks.
 @objc public protocol SluiceHelperProtocol {
     /// Handshake: the helper's version and the uid it runs as.
-    func hello(reply: @escaping (_ version: String, _ uid: Int32) -> Void)
+    func hello(reply: @escaping @Sendable (_ version: String, _ uid: Int32) -> Void)
     /// Runs `sluice run <config>` as root. The core binary is fixed by the helper (never chosen
     /// by the caller); `appPID` is watched. When that process ends without stopping the core (a
     /// crash, a force quit), the core and the system proxy stay as they are until an app adopts
     /// them (`adopt`) or asks to stop: the proxy is not dropped because the app went away.
     /// Replies with the core's PID and the log file it writes to, or an error message.
-    func start(config: String, appPID: Int32, reply: @escaping (_ pid: Int32, _ log: String, _ error: String?) -> Void)
+    func start(config: String, appPID: Int32, reply: @escaping @Sendable (_ pid: Int32, _ log: String, _ error: String?) -> Void)
     /// Stops the core with SIGINT so it restores routes and DNS; replies once it has exited.
-    func stop(reply: @escaping (_ error: String?) -> Void)
+    func stop(reply: @escaping @Sendable (_ error: String?) -> Void)
     /// Only loopback listeners and bounded ports are accepted by the helper.
     func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
-                        reply: @escaping (_ error: String?) -> Void)
+                        reply: @escaping @Sendable (_ error: String?) -> Void)
     /// Restores only the helper's recorded proxy changes, independent of core lifetime.
-    func restoreSystemProxy(reply: @escaping (_ error: String?) -> Void)
+    func restoreSystemProxy(reply: @escaping @Sendable (_ error: String?) -> Void)
     /// PID of the running core, or 0.
-    func status(reply: @escaping (_ pid: Int32) -> Void)
+    func status(reply: @escaping @Sendable (_ pid: Int32) -> Void)
     /// The egress guard's kill switch: while on, user processes may send TCP and UDP only from
     /// `tunnelSource` (the fake-IP range, an IPv4 CIDR) or to local networks. It stays on when
     /// the core exits and across reboots until it is turned off.
-    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (_ error: String?) -> Void)
-    func killSwitchStatus(reply: @escaping (_ enabled: Bool) -> Void)
+    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping @Sendable (_ error: String?) -> Void)
+    func killSwitchStatus(reply: @escaping @Sendable (_ enabled: Bool) -> Void)
     /// The relaunched app takes over the running core and the system proxy it holds: they are
     /// watched against `appPID` and owned by this connection from now on. Replies with the
     /// core's PID, or 0 when no core runs.
-    func adopt(appPID: Int32, reply: @escaping (_ pid: Int32) -> Void)
+    func adopt(appPID: Int32, reply: @escaping @Sendable (_ pid: Int32) -> Void)
     /// Appends to one stream of the protected log store (`HelperLogStream`) for what does not
     /// pass through the helper: a core the app runs itself and the app's event journal. At most
     /// `HelperLogStream.maxChunk` bytes per call. Replies with an error message or nil.
-    func appendLog(stream: String, data: Data, reply: @escaping (_ error: String?) -> Void)
+    func appendLog(stream: String, data: Data, reply: @escaping @Sendable (_ error: String?) -> Void)
 }
 
 /// The streams of the protected log store in `/Library/Logs/Sluice`: each is `<name>.log` plus its `<name>-<UTC>.log.gz` archives.

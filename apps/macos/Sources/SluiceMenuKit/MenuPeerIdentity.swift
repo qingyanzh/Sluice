@@ -48,7 +48,7 @@ public enum MenuPeerIdentity {
         guard let ownInfo = signingInfo(own), let peerInfo = signingInfo(peer) else { return false }
         let requiredTeam = ownInfo[kSecCodeInfoTeamIdentifier as String] as? String
         let peerTeam = peerInfo[kSecCodeInfoTeamIdentifier as String] as? String
-        guard accepts(executable: String(cString: path), ownExecutable: ownPath, team: peerTeam, requiredTeam: requiredTeam) else { return false }
+        guard accepts(executable: String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self), ownExecutable: ownPath, team: peerTeam, requiredTeam: requiredTeam) else { return false }
         return requiredTeam == nil || SecCodeCheckValidity(peer, [], nil) == errSecSuccess
     }
 }

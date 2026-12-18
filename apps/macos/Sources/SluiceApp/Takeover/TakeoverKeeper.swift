@@ -48,7 +48,7 @@ enum ProxyIntruder {
     static func executable(pid: Int32) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         guard pid > 0, proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
-        return String(cString: buffer)
+        return String(cBuffer: buffer)
     }
 }
 

@@ -232,7 +232,7 @@ final class NetworkPathTests: XCTestCase {
 
     // MARK: The phase, notices and recovery (Core)
 
-    @MainActor private func withCore(_ body: (Core, () -> [Core.NetworkReaction]) async throws -> Void) async throws {
+    @MainActor private func withCore(_ body: @MainActor (Core, @MainActor () -> [Core.NetworkReaction]) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let config = root.appendingPathComponent("test.conf")

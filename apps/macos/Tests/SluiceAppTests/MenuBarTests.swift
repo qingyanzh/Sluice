@@ -186,6 +186,19 @@ final class MenuBarTests: XCTestCase {
         XCTAssertFalse(model.value.showOutboundMode)
     }
 
+    /// `UserDefaults` posts its change on the thread that made it. Swift 6 stops the app when a
+    /// main-actor closure runs elsewhere, so nothing before the hop to the main queue may be one.
+    @MainActor
+    func testAPreferenceChangedOnAnotherThreadRefreshesTheMenu() async {
+        let core = makeCore()
+        let notifications = NotificationCenter()
+        let model = MenuBarModel(core: core, diagnostics: DiagnosticsExporter(), notifications: notifications)
+        defaults.set(false, forKey: "menuBarShowOutboundMode")
+        await Task.detached { notifications.post(name: UserDefaults.didChangeNotification, object: nil) }.value
+        await drainMainQueue()
+        XCTAssertFalse(model.value.showOutboundMode)
+    }
+
     @MainActor
     func testUnrelatedPublicationsDoNotRebuildMenuAndIdleChangesRefresh() async {
         let core = makeCore()

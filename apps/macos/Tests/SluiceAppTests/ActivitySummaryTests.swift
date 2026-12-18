@@ -3,7 +3,7 @@ import XCTest
 
 /// The activity page's conclusion reads facts other owners decide, in a fixed order of what the
 /// user must know first.
-final class ActivitySummaryTests: XCTestCase {
+@MainActor final class ActivitySummaryTests: XCTestCase {
     typealias Path = CoreNetworkPath
 
     /// The core's verdict with one layer decided (`NetworkPathTests.path`).

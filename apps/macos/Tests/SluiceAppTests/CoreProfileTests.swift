@@ -1,14 +1,27 @@
 import Observation
 import XCTest
+import os
 @testable import SluiceApp
 
-final class CoreProfileTests: XCTestCase {
+@MainActor final class CoreProfileTests: XCTestCase {
+
+    /// Counts every write to what a view showing test state or groups reads. onChange fires
+    /// once per registration, so registering again inside it counts each write.
+    private static func countNodeStateWrites(_ core: Core, into notifications: OSAllocatedUnfairLock<Int>) {
+        withObservationTracking {
+            _ = (core.nodeTests, core.nodeLatencies, core.automaticMeasuredAt, core.policyGroups, core.catalogGroups,
+                 core.testingNodes, core.batchPendingNodes)
+        } onChange: {
+            notifications.withLock { $0 += 1 }
+            MainActor.assumeIsolated { CoreProfileTests.countNodeStateWrites(core, into: notifications) }
+        }
+    }
     private var directory: URL!
     private var source: URL!
     private var defaults: UserDefaults!
     private var suite: String!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         source = directory.appendingPathComponent("legacy.conf")
@@ -18,7 +31,7 @@ final class CoreProfileTests: XCTestCase {
         defaults.set(source.path, forKey: "configPath")
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite)
         try FileManager.default.removeItem(at: directory)
     }
@@ -382,16 +395,10 @@ extension CoreProfileTests {
         }
         // Count every write to what a view showing test state or groups reads. onChange fires
         // once per registration, so registering again inside it counts each write.
-        var notifications = 0
-        func count() {
-            withObservationTracking {
-                _ = (core.nodeTests, core.nodeLatencies, core.automaticMeasuredAt, core.policyGroups, core.catalogGroups,
-                     core.testingNodes, core.batchPendingNodes)
-            } onChange: { notifications += 1; MainActor.assumeIsolated { count() } }
-        }
-        count()
+        let notifications = OSAllocatedUnfairLock(initialState: 0)
+        Self.countNodeStateWrites(core, into: notifications)
         core.flushNodeResults()
-        XCTAssertLessThanOrEqual(notifications, 10, "40 results must not publish per node")
+        XCTAssertLessThanOrEqual(notifications.withLock { $0 }, 10, "40 results must not publish per node")
         XCTAssertTrue(core.testingNodes.isEmpty)
         XCTAssertTrue(core.nodeTestTokens.isEmpty)
         XCTAssertEqual(core.nodeLatencies["N1"], -1)

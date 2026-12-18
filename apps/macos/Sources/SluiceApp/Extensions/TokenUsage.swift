@@ -185,12 +185,13 @@ enum TokenLogParser {
                           id: message["id"] as? String ?? object["requestId"] as? String, counts: counts)
     }
 
-    private static let isoFractional: ISO8601DateFormatter = {
+    // Read-only after setup; Foundation's formatters are thread-safe but not marked `Sendable`.
+    nonisolated(unsafe) private static let isoFractional: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
     }()
-    private static let iso = ISO8601DateFormatter()
+    nonisolated(unsafe) private static let iso = ISO8601DateFormatter()
 
     static func timestamp(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }

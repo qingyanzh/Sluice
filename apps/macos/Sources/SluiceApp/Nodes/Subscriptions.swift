@@ -461,9 +461,9 @@ private struct SubscriptionCard: View {
     @Environment(Core.self) var core
     @PrivacySetting private var privacy
     let source: SubscriptionSource
-    let edit: () -> Void
-    let rename: () -> Void
-    let delete: () -> Void
+    let edit: @MainActor () -> Void
+    let rename: @MainActor () -> Void
+    let delete: @MainActor () -> Void
     @State private var hovering = false
 
     /// One state, one colour (`SubscriptionHealth`, the one judgement).

@@ -865,7 +865,7 @@ struct SystemSearchField: NSViewRepresentable {
             DispatchQueue.main.async { if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) } }
         }
     }
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
+    @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
         var text: Binding<String>
         var onSubmit: (() -> Void)?
         var focus = 0

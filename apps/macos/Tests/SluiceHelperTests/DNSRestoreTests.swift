@@ -61,7 +61,7 @@ extension DNSRestoreTests {
             try! "Ethernet\t203.0.113.53\n".write(toFile: path, atomically: true, encoding: .utf8)
             return true
         })
-        XCTAssertEqual(try String(contentsOfFile: path), "Ethernet\t203.0.113.53\n")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "Ethernet\t203.0.113.53\n")
     }
 
     func testUnsafeJournalsAndLockFilesNeverReachTheDNSSetter() throws {
@@ -73,7 +73,7 @@ extension DNSRestoreTests {
         try fm.removeItem(atPath: path)
         try fm.createSymbolicLink(atPath: path, withDestinationPath: target)
         XCTAssertFalse(restoreDNSBackup(at: path, set: refuse))
-        XCTAssertEqual(try String(contentsOfFile: target), "untouched")
+        XCTAssertEqual(try String(contentsOfFile: target, encoding: .utf8), "untouched")
         try fm.removeItem(atPath: path)
         try "Wi-Fi\t192.0.2.53\n".write(toFile: path, atomically: true, encoding: .utf8)
         XCTAssertEqual(chmod(path, 0o666), 0)

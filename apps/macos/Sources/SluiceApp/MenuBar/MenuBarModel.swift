@@ -75,7 +75,9 @@ final class MenuBarModel: ObservableObject {
             self.latest = MenuBarState(core: self.core, diagnostics: self.diagnostics)
         }, changed: { [weak self] in self?.applyLatest() })
         diagnostics.objectWillChange
-            .merge(with: notifications.publisher(for: UserDefaults.didChangeNotification).map { _ in () })
+            // Posted on whichever thread changed a preference: this runs before the hop below,
+            // so it must not be a main-actor closure.
+            .merge(with: notifications.publisher(for: UserDefaults.didChangeNotification).map { @Sendable _ in () })
             // Read @Published properties after their setters have completed.
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.refresh() }

@@ -11,7 +11,7 @@ final class MenuBarFallback {
     private var appearanceObservation: NSKeyValueObservation?
 
     func update(enabled: Bool, helperConnected: Bool, menu: NSMenu, length: CGFloat,
-                appearanceChanged: @escaping () -> Void) {
+                appearanceChanged: @escaping @MainActor () -> Void) {
         guard enabled && !helperConnected else {
             appearanceObservation = nil
             if let item { NSStatusBar.system.removeStatusItem(item) }
@@ -30,7 +30,7 @@ final class MenuBarFallback {
         item?.length = length
     }
 
-    deinit { if let item { NSStatusBar.system.removeStatusItem(item) } }
+    isolated deinit { if let item { NSStatusBar.system.removeStatusItem(item) } }
 }
 
 @MainActor

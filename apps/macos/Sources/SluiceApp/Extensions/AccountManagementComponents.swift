@@ -435,7 +435,7 @@ struct SavedAccountCard: View {
     }
 
     /// A day and its time ("11月20日 14:58"), as `DisplayFormat` writes it.
-    static func compactDate(_ date: Date) -> String { DisplayFormat.dateTime(date) }
+    nonisolated static func compactDate(_ date: Date) -> String { DisplayFormat.dateTime(date) }
 }
 
 /// One quota as a row of the account's card, in three aligned columns as Claude's usage page lays

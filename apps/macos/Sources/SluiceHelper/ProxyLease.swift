@@ -3,11 +3,12 @@ import SluiceHelperShared
 
 /// Confined to the helper's proxy queue. A proxy lease is independent of the
 /// core process: restarting the core must not discard the original preferences.
-final class ProxyLease {
-    typealias Watch = (Int32, @escaping () -> Void) -> (() -> Void)?
+/// `@unchecked Sendable`: every call, and every callback it schedules, runs on that serial queue.
+final class ProxyLease: @unchecked Sendable {
+    typealias Watch = (Int32, @escaping @Sendable () -> Void) -> (() -> Void)?
     private let watch: Watch
     private let restore: () throws -> Void
-    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
+    private let schedule: (TimeInterval, @escaping @Sendable () -> Void) -> Void
     private let report: (String) -> Void
     private var cancelWatch: (() -> Void)?
     private var generation = UUID()
@@ -20,7 +21,7 @@ final class ProxyLease {
     var coreRunning: () -> Bool = { false }
 
     init(watch: @escaping Watch, restore: @escaping () throws -> Void,
-         schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void,
+         schedule: @escaping (TimeInterval, @escaping @Sendable () -> Void) -> Void,
          report: @escaping (String) -> Void) {
         self.watch = watch; self.restore = restore
         self.schedule = schedule; self.report = report

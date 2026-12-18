@@ -969,7 +969,7 @@ struct EscapeKey: NSViewRepresentable {
                 return nil
             }
         }
-        deinit { if let token { NSEvent.removeMonitor(token) } }
+        isolated deinit { if let token { NSEvent.removeMonitor(token) } }
     }
 
     /// Whether a key press is this monitor's: Esc (key code 53) in its own window while it is

@@ -59,7 +59,7 @@ final class CodexLocationTests: XCTestCase {
         let binary = target.appendingPathComponent(CodexExtensionManager.digest(data) + "/SluiceCodexExtension")
         XCTAssertEqual(try Data(contentsOf: binary), data)
         XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
-        XCTAssertEqual(try String(contentsOf: accountData), "account-metadata")
+        XCTAssertEqual(try String(contentsOf: accountData, encoding: .utf8), "account-metadata")
         let reopened = CodexExtensionManager(root: original, defaults: defaults)
         XCTAssertTrue(reopened.installed); XCTAssertFalse(reopened.enabled)
         reopened.restoreDefaultDirectory()
@@ -78,7 +78,7 @@ final class CodexLocationTests: XCTestCase {
         XCTAssertThrowsError(try manager.changeInstallationDirectory(to: parent))
         XCTAssertTrue(manager.usesDefaultDirectory); XCTAssertTrue(manager.installed)
         XCTAssertNil(defaults.string(forKey: CodexExtensionManager.locationKey))
-        XCTAssertEqual(try String(contentsOf: unrelated), "keep-me")
+        XCTAssertEqual(try String(contentsOf: unrelated, encoding: .utf8), "keep-me")
         XCTAssertTrue(FileManager.default.fileExists(atPath: original.appendingPathComponent("installed.json").path))
     }
 
@@ -92,7 +92,7 @@ final class CodexLocationTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: workspace)
         XCTAssertThrowsError(try manager.changeInstallationDirectory(to: link))
         XCTAssertTrue(manager.usesDefaultDirectory); XCTAssertTrue(manager.installed)
-        XCTAssertEqual(try String(contentsOf: file), "not-a-folder")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "not-a-folder")
     }
 
     @MainActor func testTamperedSourceCannotBeMigratedOrChangeSavedLocation() throws {
@@ -120,10 +120,10 @@ final class CodexLocationTests: XCTestCase {
         try "keep-version".write(to: versionNotes, atomically: true, encoding: .utf8)
         await manager.uninstall(eraseAccounts: false)
         XCTAssertNil(manager.error); XCTAssertFalse(manager.installed)
-        XCTAssertEqual(try String(contentsOf: notes), "keep-root")
-        XCTAssertEqual(try String(contentsOf: versionNotes), "keep-version")
+        XCTAssertEqual(try String(contentsOf: notes, encoding: .utf8), "keep-root")
+        XCTAssertEqual(try String(contentsOf: versionNotes, encoding: .utf8), "keep-version")
         try manager.install(data: data, version: "test")
         XCTAssertTrue(manager.installed)
-        XCTAssertEqual(try String(contentsOf: versionNotes), "keep-version")
+        XCTAssertEqual(try String(contentsOf: versionNotes, encoding: .utf8), "keep-version")
     }
 }

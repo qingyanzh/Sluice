@@ -6,10 +6,10 @@ import XCTest
 /// a temporary folder, so nothing depends on what this Mac has installed.
 @MainActor
 final class ApplicationOwnerTests: XCTestCase {
-    private var root: URL!
+    // A new folder per test: XCTest makes a new instance for each test method.
+    private nonisolated let root = FileManager.default.temporaryDirectory.appendingPathComponent("owner-" + UUID().uuidString, isDirectory: true)
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("owner-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }

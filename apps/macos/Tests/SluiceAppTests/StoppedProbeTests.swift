@@ -141,11 +141,11 @@ final class StoppedProbeTests: XCTestCase {
         try Data().write(to: release)
         waitInMenuTracking { core.testingNodes.isEmpty && core.testingGroups.isEmpty }
         XCTAssertNil(core.lastActionError)
-        XCTAssertEqual(try String(contentsOf: counter), "2")
+        XCTAssertEqual(try String(contentsOf: counter, encoding: .utf8), "2")
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(core.nodeLatencies["DIRECT"]), 180)
         core.test(group: "Proxy")
         waitInMenuTracking { core.testingGroups.isEmpty }
-        XCTAssertEqual(try String(contentsOf: counter), "3", "Retry must send a new HEAD request, not reuse a cached result")
+        XCTAssertEqual(try String(contentsOf: counter, encoding: .utf8), "3", "Retry must send a new HEAD request, not reuse a cached result")
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(core.latencyLookup.latency("DIRECT")), 320)
         XCTAssertFalse(core.isActive)
     }

@@ -117,7 +117,7 @@ struct ServiceRow: View {
     let reading: ServiceCheckReading
     var faded = false
     let privacy: PrivacyDisplay
-    let stop: () -> Void
+    let stop: @MainActor () -> Void
 
     /// The row's menu: the same command in the trailing menu and on right-click.
     static let entries: [CommandEntry] = [.command(.stopCheckingService)]

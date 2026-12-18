@@ -508,7 +508,6 @@ struct ExitInspector: View {
     @ViewBuilder private func guardSection(_ guarded: GuardStatus.Guard) -> some View {
         let checked = guarded.nodes.first { $0.node == exit.node }
         let entry = core.guardSettings.entries.first { $0.name == guarded.name }
-        let verdict: GuardNodeVerdict? = if case .guarded(_, let v) = exit.kind { v } else { nil }
         Section(L("出口守护")) {
             LabeledContent(L("状态")) {
                 if exit.checkFailed {

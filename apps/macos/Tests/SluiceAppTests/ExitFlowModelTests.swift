@@ -4,7 +4,7 @@ import XCTest
 /// The activity page's exit flow: the tracker keeps the
 /// structure (rows, cards, order) steady and only the readings follow the traffic. Each test
 /// drives it second by second, as the page does.
-final class ExitFlowModelTests: XCTestCase {
+@MainActor final class ExitFlowModelTests: XCTestCase {
     typealias T = ExitFlowTracker
     typealias M = ExitFlowModel
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
@@ -231,7 +231,7 @@ final class ExitFlowModelTests: XCTestCase {
         let us = run(&t, from: 0, seconds: 1, [], guards: [g]).exits.first { $0.id == "美国 02" }
         XCTAssertEqual(us?.checkFailed, true)
         XCTAssertEqual(us?.kind, .guarded(name: "chatgpt", verdict: failed.verdict))
-        XCTAssertEqual(us.map(ExitFlowCard.exceptions)?.map(\.0), [L("检测失败")])
+        XCTAssertEqual(us.map { ExitFlowCard.exceptions($0) }?.map(\.0), [L("检测失败")])
     }
 
     func testNamesAndTheExitLayersProblem() {

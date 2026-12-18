@@ -21,8 +21,8 @@ final class CodexServerLifecycleTests: XCTestCase {
         let started = ContinuousClock.now
         XCTAssertThrowsError(try CodexAccountServer(binary: binary, home: root, timeout: 2))
         XCTAssertLessThan(started.duration(to: .now), .seconds(5))
-        let pid = try XCTUnwrap(Int32(String(contentsOf: root.appendingPathComponent("server.pid"))))
-        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("server.group")), "\(getpgrp())")
+        let pid = try XCTUnwrap(Int32(String(contentsOf: root.appendingPathComponent("server.pid"), encoding: .utf8)))
+        XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("server.group"), encoding: .utf8), "\(getpgrp())")
         XCTAssertEqual(kill(pid, 0), -1)
         XCTAssertEqual(errno, ESRCH)
     }

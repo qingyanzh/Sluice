@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-final class UpdateFeedTests: XCTestCase {
+@MainActor final class UpdateFeedTests: XCTestCase {
     func testDelegateExposesSparklesOptionalSelector() {
         XCTAssertTrue(UpdateFeedDelegate().responds(to: NSSelectorFromString("feedURLStringForUpdater:")))
         XCTAssertTrue(UpdateFeedDelegate().responds(to: NSSelectorFromString("updater:willInstallUpdate:")))

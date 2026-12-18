@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Security
 import SluiceHelperShared
 
@@ -43,7 +44,7 @@ func ownTeamID() -> String? {
 func executablePath(of pid: pid_t) -> String? {
     var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
-    return URL(fileURLWithPath: String(cString: buf)).resolvingSymlinksInPath().path
+    return URL(fileURLWithPath: String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)).resolvingSymlinksInPath().path
 }
 
 /// The Rust core writes this file before pointing every network service's DNS at the
@@ -155,7 +156,10 @@ func drainPipe(_ handle: FileHandle, chunk: Int = 64 * 1024, into consume: (Data
 
 // MARK: daemon
 
-final class CoreRunner: NSObject {
+/// `@unchecked Sendable` by queue confinement: core state (`process`, output, DNS recovery) is
+/// touched only on `queue`, the proxy lease only on `proxyQueue`, kill-switch work only on
+/// `killSwitchQueue`; the one value read across them (`coreAliveValue`) is behind `coreAlive`.
+final class CoreRunner: NSObject, @unchecked Sendable {
     private let queue = DispatchQueue(label: "core")
     private let proxyQueue = DispatchQueue(label: "system-proxy")
     private lazy var proxyLease: ProxyLease = {
@@ -225,7 +229,7 @@ final class CoreRunner: NSObject {
     private var killSwitchTimer: DispatchSourceTimer?
     private let killSwitchQueue = DispatchQueue(label: "kill-switch")
 
-    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (String?) -> Void) {
+    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping @Sendable (String?) -> Void) {
         killSwitchQueue.async {
             do {
                 // `tunnelSource` is ignored: the helper finds its own core's utun (KillSwitch.core).
@@ -235,20 +239,20 @@ final class CoreRunner: NSObject {
         }
     }
 
-    func killSwitchStatus(reply: @escaping (Bool) -> Void) {
+    func killSwitchStatus(reply: @escaping @Sendable (Bool) -> Void) {
         killSwitchQueue.async { reply(KillSwitch.verification() == .passed) }
     }
 
-    func hello(reply: @escaping (String, Int32) -> Void) {
+    func hello(reply: @escaping @Sendable (String, Int32) -> Void) {
         reply(SluiceHelperInfo.version, Int32(bitPattern: getuid()))
     }
 
-    func status(reply: @escaping (Int32) -> Void) {
+    func status(reply: @escaping @Sendable (Int32) -> Void) {
         queue.async { reply(self.process.flatMap { $0.isRunning ? $0.processIdentifier : nil } ?? 0) }
     }
 
     func setSystemProxyOwned(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
-                             owner: UUID, pid: Int32, reply: @escaping (String?) -> Void) {
+                             owner: UUID, pid: Int32, reply: @escaping @Sendable (String?) -> Void) {
         proxyQueue.async {
             do {
                 try self.proxyLease.change(enabled: enabled, owner: owner, pid: pid) {
@@ -260,7 +264,7 @@ final class CoreRunner: NSObject {
         }
     }
 
-    func restoreSystemProxy(reply: @escaping (String?) -> Void) {
+    func restoreSystemProxy(reply: @escaping @Sendable (String?) -> Void) {
         proxyQueue.async {
             do {
                 try self.proxyLease.restoreExplicitly()
@@ -269,11 +273,11 @@ final class CoreRunner: NSObject {
         }
     }
 
-    func start(config: String, appPID: Int32, reply: @escaping (Int32, String, String?) -> Void) {
+    func start(config: String, appPID: Int32, reply: @escaping @Sendable (Int32, String, String?) -> Void) {
         startOwned(config: config, appPID: appPID, owner: nil, reply: reply)
     }
 
-    func startOwned(config: String, appPID: Int32, owner: UUID?, reply: @escaping (Int32, String, String?) -> Void) {
+    func startOwned(config: String, appPID: Int32, owner: UUID?, reply: @escaping @Sendable (Int32, String, String?) -> Void) {
         queue.async {
             guard self.stopReplies.isEmpty else { return reply(0, "", "the core is still stopping") }
             if let p = self.process, p.isRunning {
@@ -409,7 +413,7 @@ final class CoreRunner: NSObject {
     }
 
     /// A relaunched app takes the running core and the proxy kept for it.
-    func adopt(appPID: Int32, owner: UUID, reply: @escaping (Int32) -> Void) {
+    func adopt(appPID: Int32, owner: UUID, reply: @escaping @Sendable (Int32) -> Void) {
         queue.async {
             guard let p = self.process, p.isRunning else { return reply(0) }
             self.owner = owner
@@ -420,13 +424,13 @@ final class CoreRunner: NSObject {
         }
     }
 
-    func stop(reply: @escaping (String?) -> Void) {
+    func stop(reply: @escaping @Sendable (String?) -> Void) {
         queue.async { self.stopLocked(reply) }
     }
 
     /// SIGTERM lets the core restore routes and DNS; SIGKILL only if it hangs for 10 s
     /// (the utun closes with the process and the next start restores the DNS backup).
-    private func stopLocked(_ reply: @escaping (String?) -> Void) {
+    private func stopLocked(_ reply: @escaping @Sendable (String?) -> Void) {
         appWatch?.cancel()
         appWatch = nil
         owner = nil
@@ -473,29 +477,29 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
     let id = UUID()
     let pid: Int32
     init(runner: CoreRunner, pid: Int32) { self.runner = runner; self.pid = pid }
-    func hello(reply: @escaping (String, Int32) -> Void) { runner.hello(reply: reply) }
-    func status(reply: @escaping (Int32) -> Void) { runner.status(reply: reply) }
-    func stop(reply: @escaping (String?) -> Void) { runner.stop(reply: reply) }
-    func restoreSystemProxy(reply: @escaping (String?) -> Void) { runner.restoreSystemProxy(reply: reply) }
-    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping (String?) -> Void) {
+    func hello(reply: @escaping @Sendable (String, Int32) -> Void) { runner.hello(reply: reply) }
+    func status(reply: @escaping @Sendable (Int32) -> Void) { runner.status(reply: reply) }
+    func stop(reply: @escaping @Sendable (String?) -> Void) { runner.stop(reply: reply) }
+    func restoreSystemProxy(reply: @escaping @Sendable (String?) -> Void) { runner.restoreSystemProxy(reply: reply) }
+    func setKillSwitch(enabled: Bool, tunnelSource: String, reply: @escaping @Sendable (String?) -> Void) {
         runner.setKillSwitch(enabled: enabled, tunnelSource: tunnelSource, reply: reply)
     }
-    func killSwitchStatus(reply: @escaping (Bool) -> Void) { runner.killSwitchStatus(reply: reply) }
-    func appendLog(stream: String, data: Data, reply: @escaping (String?) -> Void) {
+    func killSwitchStatus(reply: @escaping @Sendable (Bool) -> Void) { runner.killSwitchStatus(reply: reply) }
+    func appendLog(stream: String, data: Data, reply: @escaping @Sendable (String?) -> Void) {
         reply(LogStreams.append(stream: stream, data: data, directory: logDirectory))
     }
-    func adopt(appPID: Int32, reply: @escaping (Int32) -> Void) {
+    func adopt(appPID: Int32, reply: @escaping @Sendable (Int32) -> Void) {
         // Only the app itself, on its own long-lived connection, can become the owner.
         guard appPID == pid else { return reply(0) }
         runner.adopt(appPID: appPID, owner: id, reply: reply)
     }
     func setSystemProxy(enabled: Bool, httpHost: String, httpPort: Int, socksHost: String, socksPort: Int,
-                        reply: @escaping (String?) -> Void) {
+                        reply: @escaping @Sendable (String?) -> Void) {
         runner.setSystemProxyOwned(enabled: enabled, httpHost: httpHost, httpPort: httpPort,
                                    socksHost: socksHost, socksPort: socksPort,
                                    owner: id, pid: pid, reply: reply)
     }
-    func start(config: String, appPID: Int32, reply: @escaping (Int32, String, String?) -> Void) {
+    func start(config: String, appPID: Int32, reply: @escaping @Sendable (Int32, String, String?) -> Void) {
         // CLI can explicitly watch a separate test process; normal apps own the XPC lease.
         runner.startOwned(config: config, appPID: appPID, owner: appPID == pid ? id : nil, reply: reply)
     }
@@ -551,10 +555,11 @@ func client(_ args: [String]) -> Int32 {
     c.remoteObjectInterface = SluiceHelperInfo.interface()
     c.resume()
     let done = DispatchSemaphore(value: 0)
-    var code: Int32 = 0
+    // Set from XPC replies while this thread waits on `done`.
+    let code = OSAllocatedUnfairLock(initialState: Int32(0))
     let proxy = c.remoteObjectProxyWithErrorHandler { error in
         print("error: \(error.localizedDescription)")
-        code = 1
+        code.withLock { $0 = 1 }
         done.signal()
     } as! SluiceHelperProtocol
     switch args.first {
@@ -565,7 +570,7 @@ func client(_ args: [String]) -> Int32 {
     case "start" where args.count >= 2:
         let watch = args.count >= 3 ? Int32(args[2]) ?? 0 : 0
         proxy.start(config: args[1], appPID: watch) { pid, logPath, error in
-            if let error { print("error: \(error)"); code = 1 } else { print("core pid \(pid), log \(logPath)") }
+            if let error { print("error: \(error)"); code.withLock { $0 = 1 } } else { print("core pid \(pid), log \(logPath)") }
             done.signal()
         }
     case "killswitch" where args.count >= 2:
@@ -573,7 +578,7 @@ func client(_ args: [String]) -> Int32 {
             proxy.killSwitchStatus { on in print(on ? "on" : "off"); done.signal() }
         } else {
             proxy.setKillSwitch(enabled: args[1] == "on", tunnelSource: args.count >= 3 ? args[2] : "198.18.0.0/15") { error in
-                if let error { print("error: \(error)"); code = 1 } else { print("kill switch \(args[1])") }
+                if let error { print("error: \(error)"); code.withLock { $0 = 1 } } else { print("kill switch \(args[1])") }
                 done.signal()
             }
         }
@@ -581,12 +586,12 @@ func client(_ args: [String]) -> Int32 {
         // Reads the chunk from a file (`-` for stdin) so tests can send exact bytes.
         let data = args[2] == "-" ? FileHandle.standardInput.readDataToEndOfFile() : (FileManager.default.contents(atPath: args[2]) ?? Data())
         proxy.appendLog(stream: args[1], data: data) { error in
-            if let error { print("error: \(error)"); code = 1 } else { print("appended \(data.count) bytes to \(args[1])") }
+            if let error { print("error: \(error)"); code.withLock { $0 = 1 } } else { print("appended \(data.count) bytes to \(args[1])") }
             done.signal()
         }
     case "stop":
         proxy.stop { error in
-            if let error { print("error: \(error)"); code = 1 } else { print("stopped") }
+            if let error { print("error: \(error)"); code.withLock { $0 = 1 } } else { print("stopped") }
             done.signal()
         }
     default:
@@ -594,7 +599,7 @@ func client(_ args: [String]) -> Int32 {
         return 2
     }
     if done.wait(timeout: .now() + 30) == .timedOut { print("error: timed out"); return 1 }
-    return code
+    return code.withLock { $0 }
 }
 
 if CommandLine.arguments.dropFirst().first == "client" {

@@ -41,8 +41,10 @@ struct WindowVisibilityObserver: NSViewRepresentable {
                 for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
                              NSWindow.didDeminiaturizeNotification, NSWindow.willCloseNotification] {
                     observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
-                        if note.name == NSWindow.willCloseNotification { self?.changed(false) }
-                        else { self?.reportVisibility() }
+                        let closing = note.name == NSWindow.willCloseNotification
+                        MainActor.assumeIsolated {
+                            if closing { self?.changed(false) } else { self?.reportVisibility() }
+                        }
                     })
                 }
             }
@@ -54,7 +56,7 @@ struct WindowVisibilityObserver: NSViewRepresentable {
             changed(window.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } ?? false)
         }
 
-        deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+        isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
     }
 }
 

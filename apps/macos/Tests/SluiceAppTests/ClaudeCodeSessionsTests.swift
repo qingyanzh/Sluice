@@ -7,7 +7,7 @@ final class ClaudeCodeSessionsTests: XCTestCase {
     private let fm = FileManager.default
     private var a: URL { support.appendingPathComponent("Claude", isDirectory: true) }
     private var b: URL { support.appendingPathComponent("Claude Accounts/B", isDirectory: true) }
-    private func sessions(running: @escaping () -> Bool = { false }, busy: Set<String> = []) -> ClaudeCodeSessions {
+    private func sessions(running: @escaping @Sendable () -> Bool = { false }, busy: Set<String> = []) -> ClaudeCodeSessions {
         var sessions = ClaudeCodeSessions(support: support)
         sessions.claudeRunning = running
         sessions.inUse = { busy.contains($0.lastPathComponent) }

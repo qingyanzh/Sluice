@@ -7,7 +7,7 @@ import SluiceMenuKit
 /// Review only: the system's own sidebar next to Sluice's, in the same kind of window, so the
 /// two can be compared on the macOS this runs on. Runs when SLUICE_SIDEBAR_PROBE names a folder;
 /// writes vanilla.png and sluice.png (and -dark) there and prints the views under each sidebar column.
-final class SidebarProbeTests: XCTestCase {
+@MainActor final class SidebarProbeTests: XCTestCase {
     @MainActor func testSystemSidebarNextToSluices() throws {
         guard let folder = ProcessInfo.processInfo.environment["SLUICE_SIDEBAR_PROBE"].map({ URL(fileURLWithPath: $0) }) else { return }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -41,8 +41,8 @@ final class SidebarProbeTests: XCTestCase {
                 let line = String(repeating: "  ", count: depth) + "\(type(of: v)) x\(Int(f.minX)) y\(Int(f.minY)) w\(Int(f.width)) h\(Int(f.height))"
                 return [line] + v.subviews.flatMap { views($0, depth: depth + 1) }
             }
-            if let split = window.contentView.flatMap({ v -> NSSplitView? in
-                func find(_ v: NSView) -> NSSplitView? { (v as? NSSplitView) ?? v.subviews.lazy.compactMap(find).first }
+            if let split = window.contentView.flatMap({ @MainActor v -> NSSplitView? in
+                @MainActor func find(_ v: NSView) -> NSSplitView? { if let split = v as? NSSplitView { return split }; return v.subviews.lazy.compactMap(find).first }
                 return find(v)
             }) {
                 print("PROBE \(name) split \(type(of: split)) vertical=\(split.isVertical) divider=\(split.dividerThickness)")
@@ -90,7 +90,7 @@ private struct VanillaSplit: View {
 
 /// Review only: the status menu's latency badges in both appearances, on the menu's own glass
 /// colour, when SLUICE_BADGE_PROBE names a file (a PNG).
-final class LatencyBadgeProbeTests: XCTestCase {
+@MainActor final class LatencyBadgeProbeTests: XCTestCase {
     @MainActor func testBadgesInBothAppearances() throws {
         guard let path = ProcessInfo.processInfo.environment["SLUICE_BADGE_PROBE"] else { return }
         let samples: [(String, Int?)] = [("86 ms", 86), ("412 ms", 412), ("1,234 ms", 1234), ("失败", -1), ("—", nil), ("正在测试…", nil)]

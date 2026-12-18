@@ -12,8 +12,10 @@ import SluiceHelperShared
 @_silgen_name("sluice_network_changed") private func coreNetworkChanged() -> Int32
 @_silgen_name("sluice_network_reset") private func coreNetworkReset()
 
+/// `@unchecked Sendable` by queue confinement: the tunnel's state is touched only on `lifecycle`;
+/// `descriptor` and `generation`, which the packet queues also read, are behind `lock`.
 @objc(PacketTunnelProvider)
-final class PacketTunnelProvider: NEPacketTunnelProvider {
+final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private let lifecycle = DispatchQueue(label: "sluice.tunnel.lifecycle")
     private let input = DispatchQueue(label: "sluice.tunnel.input")
     private let output = DispatchQueue(label: "sluice.tunnel.output")
@@ -25,11 +27,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var upstream = ""
     private var sleeping = false
     private var recovery: DispatchWorkItem?
-    private struct SettingsSnapshot: Equatable { let text: String; let ipv6: Bool }
+    private struct SettingsSnapshot: Equatable, Sendable { let text: String; let ipv6: Bool }
     private var settingsUpdate = NetworkSettingsUpdate<SettingsSnapshot>()
     private var maintenance: DispatchSourceTimer?
 
-    override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+    override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping @Sendable (Error?) -> Void) {
         lifecycle.async {
             do {
                 guard let configuration = (self.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration,
@@ -77,11 +79,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             Darwin.close(sockets[0])
             var message = [CChar](repeating: 0, count: 4096)
             _ = coreError(&message, message.count)
-            throw failure(String(cString: message))
+            throw failure(Self.text(message))
         }
         lock.lock(); descriptor = sockets[0]; generation = UUID(); let token = generation; lock.unlock()
         readPackets(token)
-        output.async { self.readCore(sockets[0], token: token) }
+        let bridge = sockets[0]
+        output.async { self.readCore(bridge, token: token) }
     }
 
     private func current(_ token: UUID) -> Int32? {
@@ -169,7 +172,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     /// The app's hot profile switch: the core already runs the new profile, and recovery
     /// (wake, network change) must start it from that one, not the path the tunnel began with.
-    override func handleAppMessage(_ messageData: Data, completionHandler: ((Data?) -> Void)?) {
+    override func handleAppMessage(_ messageData: Data, completionHandler: (@Sendable (Data?) -> Void)?) {
         guard let message = try? JSONSerialization.jsonObject(with: messageData) as? [String: Any],
               let path = message["configPath"] as? String, path.hasPrefix("/") else { completionHandler?(nil); return }
         lifecycle.async {
@@ -180,11 +183,11 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         }
     }
 
-    override func sleep(completionHandler: @escaping () -> Void) {
+    override func sleep(completionHandler: @escaping @Sendable () -> Void) {
         lifecycle.async { self.sleeping = true; self.recovery?.cancel(); self.closeCore(); completionHandler() }
     }
     override func wake() { lifecycle.async { self.sleeping = false; self.scheduleRecovery() } }
-    override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+    override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping @Sendable () -> Void) {
         lifecycle.async { self.lifecycleToken = UUID(); self.maintenance?.cancel(); self.maintenance = nil; self.settingsUpdate.reset(); coreNetworkReset(); self.recovery?.cancel(); self.path = nil; self.closeCore(); completionHandler() }
     }
     private func failure(_ message: String) -> NSError { NSError(domain: "dev.sluice.tunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: message]) }
@@ -218,11 +221,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
         }
     }
+    /// The text of a NUL-terminated C buffer.
+    private static func text(_ buffer: [CChar]) -> String {
+        String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
     private func systemDNS() -> String {
         // Bounded complete list; Rust owns physical service and tunnel identification.
         var buffer = [CChar](repeating: 0, count: 8192)
         let size = corePhysicalDNS(&buffer, buffer.count)
         guard size < buffer.count else { return "" }
-        return String(cString: buffer)
+        return Self.text(buffer)
     }
 }

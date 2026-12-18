@@ -253,7 +253,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         return first.hasPrefix("en") ? .english : .chinese
     }
     /// Stores the choice and relaunches the app so every view and menu picks it up.
-    func apply() {
+    @MainActor func apply() {
         switch self {
         case .system: UserDefaults.standard.removeObject(forKey: "AppleLanguages")
         case .chinese: UserDefaults.standard.set(["zh-Hans"], forKey: "AppleLanguages")

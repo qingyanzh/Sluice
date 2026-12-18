@@ -161,7 +161,7 @@ struct LocalIPAddress: Identifiable, Equatable {
                   [AF_INET, AF_INET6].contains(Int32(pointer.pointee.sa_family)) else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard getnameinfo(pointer, socklen_t(pointer.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
-            let address = String(cString: host)
+            let address = String(cBuffer: host)
             if address.hasPrefix("fe80:") { continue }
             result.append(Self(interface: name, address: address, interfaceName: names[name]?.0, interfaceSymbol: names[name]?.1 ?? "network"))
         }

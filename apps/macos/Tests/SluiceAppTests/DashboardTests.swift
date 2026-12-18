@@ -4,7 +4,7 @@ import XCTest
 @testable import SluiceApp
 
 /// The panel window and its views.
-final class DashboardTests: XCTestCase {
+@MainActor final class DashboardTests: XCTestCase {
     func testRequestSnapshotRetainsActualRoutingAndByteCounts() throws {
         let request = try JSONDecoder().decode(Connection.self, from: Data(#"{"id":8,"time_ms":1800000000000,"network":"tcp","target":"api.example.com:443","src":"192.168.1.5:50600","policy":"Proxy","rule":"FINAL","outbound":"@Source/Node","process":"Browser","up":1024,"down":4096}"#.utf8))
         let row = DashboardRequest(request)

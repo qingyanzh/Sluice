@@ -105,7 +105,7 @@ struct NativeLogTable: NSViewRepresentable {
         context.coordinator.update(lines: lines, follow: follow)
     }
 
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
         weak var table: NSTableView?
         weak var scroll: NSScrollView?
         private(set) var lines: [LogLine] = []
@@ -326,7 +326,7 @@ private final class LogTableView: NSTableView {
         // 462 pt and shown at 606 pt, lines stayed broken in two (snapshot, 12-17).
         if tableColumns.last?.width != before { reloadData() }
     }
-    deinit { if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) } }
+    isolated deinit { if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) } }
 }
 
 /// The system's column title, moved in to where the column's text starts. It draws nothing of

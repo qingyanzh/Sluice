@@ -48,7 +48,7 @@ final class MenuBarBridge {
         }
     }
 
-    deinit { watchdog?.invalidate() }
+    isolated deinit { watchdog?.invalidate() }
 
     private func launch(_ helper: URL) {
         launches = launches.filter { $0.timeIntervalSinceNow > -300 } + [Date()]

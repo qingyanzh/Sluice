@@ -95,8 +95,9 @@ struct FormCardField: ViewModifier {
     }
 }
 
-/// Any text field in a `WideForm` that names no style of its own.
-struct FormCardFieldStyle: TextFieldStyle {
+/// Any text field in a `WideForm` that names no style of its own. Styles are applied on the main
+/// actor; the protocol predates that annotation, hence `@preconcurrency`.
+@MainActor struct FormCardFieldStyle: @preconcurrency TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View { configuration.modifier(FormCardField()) }
 }
 

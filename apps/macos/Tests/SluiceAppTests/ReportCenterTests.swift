@@ -62,7 +62,7 @@ final class ReportCenterTests: XCTestCase {
 
     func testFirstRunOnlyRecordsTheTimeAndLaterRunsFindNewSluiceCrashes() async throws {
         var sent: [ReportCenter.Report] = []
-        let center = ReportCenter(defaults: defaults) { report, _ in sent.append(report); return "R1" }
+        let center = ReportCenter(defaults: defaults, uploader: { report, _ in sent.append(report); return "R1" })
         center.autoSendCrashes = true
         let old = Date(timeIntervalSinceNow: -3600)
         _ = try write("Sluice-2026-11-01-old.ips", "{}\n{}", modified: old)
@@ -100,10 +100,10 @@ final class ReportCenterTests: XCTestCase {
 
     func testCoreExitsAreSentOnlyWhenTheUserChoseAutomaticReports() async throws {
         var sent: [ReportCenter.Report] = []
-        let center = ReportCenter(defaults: defaults) { report, data in
+        let center = ReportCenter(defaults: defaults, uploader: { report, data in
             XCTAssertTrue(data.isEmpty, "core exits carry no logs")
             sent.append(report); return "R2"
-        }
+        })
         center.coreExited(status: 101, reason: "listen 127.0.0.1:6252: address in use")
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertTrue(sent.isEmpty)
@@ -198,7 +198,7 @@ final class ReportCenterTests: XCTestCase {
 
     func testLegacyClosedPipesDoNotHideGenuineCrashesOrDeleteFiles() async throws {
         var sent: [ReportCenter.Report] = []
-        let center = ReportCenter(defaults: defaults) { report, _ in sent.append(report); return "R1" }
+        let center = ReportCenter(defaults: defaults, uploader: { report, _ in sent.append(report); return "R1" })
         center.autoSendCrashes = true
         let start = Date(timeIntervalSince1970: 100)
         defaults.set(start, forKey: ReportCenter.lastScanKey)
@@ -278,7 +278,7 @@ final class ReportCenterTests: XCTestCase {
     func testCrashReportsWaitForEventActionAndSendOnlyOnce() async throws {
         var sent: [ReportCenter.Report] = []
         let events = AppEvents()
-        let center = ReportCenter(defaults: defaults, events: events) { report, _ in sent.append(report); return "R1" }
+        let center = ReportCenter(defaults: defaults, events: events, uploader: { report, _ in sent.append(report); return "R1" })
         defaults.set(Date(timeIntervalSinceNow: -60), forKey: ReportCenter.lastScanKey)
         _ = try write("Sluice-new.ips", "{}\n{\"exception\":{\"type\":\"EXC_CRASH\"}}", modified: Date())
         await center.checkForCrashes(directories: [dir])
@@ -320,9 +320,9 @@ final class ReportCenterTests: XCTestCase {
 extension ReportCenterTests {
     func testConcurrentCompatibilityReportsReserveAndMergeFingerprints() async {
         var uploads: [CheckedContinuation<String, Error>] = []
-        let center = ReportCenter(defaults: defaults) { _, _ in
+        let center = ReportCenter(defaults: defaults, uploader: { _, _ in
             try await withCheckedThrowingContinuation { uploads.append($0) }
-        }
+        })
         let first = Task { await center.submitSubscriptionIssues(["a": 1]) }
         while uploads.count < 1 { await Task.yield() }
         let duplicate = Task { await center.submitSubscriptionIssues(["a": 1]) }

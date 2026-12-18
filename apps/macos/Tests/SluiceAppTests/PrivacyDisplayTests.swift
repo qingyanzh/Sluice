@@ -3,16 +3,16 @@ import XCTest
 
 /// `PrivacyDisplay`: the masks are partial and stable, free text is masked by the kinds hidden,
 /// and the hidden kinds persist in the injected defaults (no real preferences read).
-final class PrivacyDisplayTests: XCTestCase {
+@MainActor final class PrivacyDisplayTests: XCTestCase {
     private var defaults: UserDefaults!
     private var suite: String!
 
-    override func setUp() {
+    override func setUp() async throws {
         suite = "PrivacyDisplayTests.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suite)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite)
     }
 

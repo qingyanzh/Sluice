@@ -4,7 +4,7 @@ import XCTest
 /// Save in an editing sheet waits for a change that checks (`EditedForm`), the rule the in-place
 /// pages keep with `FormSaveRow` and `Core.formDrafts`: what is compared is the value as it would
 /// be written, so opening an entry and settling it into the form is no change.
-final class EditedFormTests: XCTestCase {
+@MainActor final class EditedFormTests: XCTestCase {
     func testSaveWaitsForAChangeThatChecks() {
         XCTAssertFalse(EditedForm.canSave("a", opened: "a", isNew: false, valid: true), "Nothing changed yet")
         XCTAssertTrue(EditedForm.canSave("b", opened: "a", isNew: false, valid: true))
@@ -76,7 +76,7 @@ final class EditedFormTests: XCTestCase {
 
 /// VM round 26: with modules loaded, the rules come from the core's list, which prints a rule set
 /// without its options; the profile's own rows take them from the profile line.
-final class RuleRowOptionsTests: XCTestCase {
+@MainActor final class RuleRowOptionsTests: XCTestCase {
     func testAProfileRuleSetShowsItsNoResolve() {
         let text = "[Rule]\nRULE-SET,rules/custom.list,Proxy,no-resolve\nFINAL,DIRECT\n"
         let fromCore = [RuleRow(id: 1, type: "RULE-SET", value: "rules/custom.list", policy: "Proxy", options: ""),

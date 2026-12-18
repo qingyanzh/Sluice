@@ -93,8 +93,9 @@ struct ActivityGlanceRow: View {
         ForEach(list.prefix(4)) { status in
             let health = SubscriptionHealth(status)
             let expiry: String? = health.verdict != .ok ? health.word : status.expiryDate.map { SubscriptionHealth.expiryText($0) }
-            let detail = Text(Localization.count("%lld 个节点", status.nodeCount))
-                + Text(verbatim: expiry.map { " · " + $0 } ?? "").foregroundStyle(health.verdict == .ok ? DS.ink2 : health.verdict.color)
+            let expiryText = Text(verbatim: expiry.map { " · " + $0 } ?? "").foregroundStyle(health.verdict == .ok ? DS.ink2 : health.verdict.color)
+            let countText = Text(Localization.count("%lld 个节点", status.nodeCount))
+            let detail = Text("\(countText)\(expiryText)" as LocalizedStringKey)
             UsageRow(title: Text(verbatim: subscriptionShortLabel(status.group)), detail: detail,
                      fraction: status.remainingFraction.map { 1 - $0 },
                      value: Text(verbatim: status.remainingFraction == nil ? DisplayFormat.none

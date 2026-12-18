@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 @testable import SluiceApp
 
-final class RuleInlineEditTests: XCTestCase {
+@MainActor final class RuleInlineEditTests: XCTestCase {
     func testLocalRowsMapToTheirProfileLinesInOrderAndSourceRowsStayOut() {
         let text = """
         [General]

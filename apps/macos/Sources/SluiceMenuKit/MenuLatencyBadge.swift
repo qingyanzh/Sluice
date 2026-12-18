@@ -4,7 +4,8 @@ import AppKit
 /// a saturated fill of its verdict (green, orange, red) under a white figure, grey with dark text
 /// before any reading. Drawn at draw time, so it follows light and dark.
 public enum MenuLatencyBadge {
-    public static let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+    /// Computed: `NSFont` is not `Sendable`, and the system keeps the font cached anyway.
+    public static var font: NSFont { NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular) }
     static let height: CGFloat = 17
 
     /// How VoiceOver reads a badge: a pass without a round trip in words, not “bullet, dash”.

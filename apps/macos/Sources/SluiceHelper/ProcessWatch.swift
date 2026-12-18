@@ -4,7 +4,7 @@ import Foundation
 final class ProcessWatch {
     private let source: DispatchSourceProcess
 
-    init?(pid: Int32, queue: DispatchQueue, onExit: @escaping () -> Void) {
+    init?(pid: Int32, queue: DispatchQueue, onExit: @escaping @Sendable () -> Void) {
         guard pid > 0 else { return nil }
         source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
         source.setEventHandler(handler: onExit)

@@ -211,7 +211,8 @@ enum SystemProxy {
     }
 
     /// Points (or stops pointing) every network service's HTTP, HTTPS and SOCKS proxy at Sluice.
-    static func set(enabled: Bool, http: (String, Int)?, socks: (String, Int)?,
+    /// In the caller's context: it only forwards to `send`.
+    nonisolated(nonsending) static func set(enabled: Bool, http: (String, Int)?, socks: (String, Int)?,
                     send: (Bool, (String, Int)?, (String, Int)?) async throws -> Void = { try await HelperClient.setSystemProxy(enabled: $0, http: $1, socks: $2) }) async throws {
         // The transaction's prepare step has established an authenticated XPC
         // connection. Committing or rolling back must not re-enter registration.

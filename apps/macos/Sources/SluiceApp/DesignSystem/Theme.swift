@@ -9,13 +9,13 @@ enum InterfaceTheme: String, CaseIterable, Hashable {
     case minimal, vivid
 
     /// The look being drawn: dark cards whenever the app draws dark.
-    static var current: InterfaceTheme {
+    @MainActor static var current: InterfaceTheme {
         NSApplication.shared.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .vivid : .minimal
     }
 
     /// Dark Cards is matte: solid near-black surfaces with no glass, rim light or glow, which read
     /// as bright smears on black.
-    static func matte(_ scheme: ColorScheme) -> Bool { scheme == .dark && current == .vivid }
+    @MainActor static func matte(_ scheme: ColorScheme) -> Bool { scheme == .dark && current == .vivid }
 }
 
 /// Root views follow the appearance setting (applied app-wide, so colours resolved outside SwiftUI

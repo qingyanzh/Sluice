@@ -287,11 +287,11 @@ struct DashboardRequestsView: View {
 
     /// A failed connection marks its app or host and is counted in the status line (the
     /// inspector's own verdict). A refused request is a policy action, not an exception (6.4).
-    static func isFailure(_ row: DashboardRequest) -> Bool {
+    nonisolated static func isFailure(_ row: DashboardRequest) -> Bool {
         RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) == .failed
     }
     /// What the activity page's “正在失败的目标 → 查看” narrows to: the target refused or failing.
-    static func isRefusedOrFailed(_ row: DashboardRequest) -> Bool {
+    nonisolated static func isRefusedOrFailed(_ row: DashboardRequest) -> Bool {
         switch RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) {
         case .refused, .failed: true
         default: false

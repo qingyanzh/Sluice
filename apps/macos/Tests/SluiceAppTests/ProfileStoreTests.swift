@@ -1,13 +1,13 @@
 import XCTest
 @testable import SluiceApp
 
-final class ProfileStoreTests: XCTestCase {
+@MainActor final class ProfileStoreTests: XCTestCase {
     private var directory: URL!
     private var source: URL!
     private var defaults: UserDefaults!
     private var suite: String!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         source = directory.appendingPathComponent("original.conf")
@@ -16,7 +16,7 @@ final class ProfileStoreTests: XCTestCase {
         defaults = UserDefaults(suiteName: suite)!
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite)
         try FileManager.default.removeItem(at: directory)
     }

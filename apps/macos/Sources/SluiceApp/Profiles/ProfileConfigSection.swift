@@ -80,8 +80,8 @@ struct ProfileConfigSection: View {
 private struct EntryRow: View {
     let columns: [String]
     let enabled: Bool
-    let edit: () -> Void
-    let delete: () -> Void
+    let edit: @MainActor () -> Void
+    let delete: @MainActor () -> Void
 
     private var commands: CommandSet {
         var set = CommandSet()

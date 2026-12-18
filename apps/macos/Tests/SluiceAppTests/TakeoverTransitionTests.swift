@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor final class TakeoverTransitionTests: XCTestCase {
     private let normal = "[General]\nenhanced-mode = false\nhttp-listen = 127.0.0.1:6252\napi-listen = 127.0.0.1:6170\n"
-    private final class Fixture {
+    @MainActor private final class Fixture {
         var events: [String] = []
         var config: String
         var failures: [String: Int] = [:]

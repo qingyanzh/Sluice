@@ -63,7 +63,7 @@ extension Core {
 /// A table's column choices (shown, order, widths) kept in `@AppStorage` data, one key per view
 ///, for tables that do not fit columns to the width.
 enum StoredColumns {
-    static func binding<Row>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
+    static func binding<Row: Sendable>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
         Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },
                 set: { data.wrappedValue = (try? JSONEncoder().encode($0)) ?? Data() })
     }

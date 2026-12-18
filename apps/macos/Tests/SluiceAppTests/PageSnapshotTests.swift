@@ -7,7 +7,7 @@ import SluiceMenuKit
 
 /// Hosts every page in a real window (AppKit controls included) and compares each with its
 /// baseline (`SnapshotBaseline`); SLUICE_ACTION_SNAPSHOTS also writes them to a folder.
-final class PageSnapshotTests: XCTestCase {
+@MainActor final class PageSnapshotTests: XCTestCase {
     @MainActor func testPageSnapshots() throws {
         guard SnapshotBaseline.active else { return }
         if try SnapshotBaseline.runIsolated("PageSnapshotTests/testPageSnapshots", in: Self.self) { return }
@@ -186,9 +186,6 @@ final class PageSnapshotTests: XCTestCase {
         ruleSet.value = PublicRuleSet.all.first { $0.name == "OpenAI" }!.url
         var domain = StructuredConfig.Rule(); domain.type = "DOMAIN"; domain.policy = "Proxy"
         var both = StructuredConfig.Rule(); both.type = "AND"; both.value = "((DOMAIN-SUFFIX,example.com),(DST-PORT,443))"; both.policy = "Proxy"
-        let reset = Date().addingTimeInterval(7_000)
-        let q = { (a: Double, b: Double) in [SavedAccountQuota(title: "五小时额度", remaining: a, resetsAt: reset, windowMinutes: 300),
-                                           SavedAccountQuota(title: "周额度", remaining: b, resetsAt: reset, windowMinutes: 10_080)] }
         let sample = try JSONDecoder().decode(Connection.self, from: Data(#"{"id":3106,"time_ms":1794760469000,"network":"tcp","target":"157.255.4.39:443","src":"198.18.0.1:61896","policy":"自动切换 → HK 01","rule":"GEOIP-DAT,https://gh-proxy.com/geoip.dat|CN","outbound":"HK 01","process":"LemonMonitor","process_path":"/Applications/Tencent Lemon.app/Contents/Library/LoginItems/LemonMonitor.app/Contents/MacOS/LemonMonitor","pid":3187,"up":700,"down":100,"end_ms":1794760528000,"remote":"157.255.4.39:443","country":"CN","asn":4134,"peak_up":700,"peak_down":100,"rule_ms":2,"connect_ms":41}"#.utf8))
         _ = AppNames.client(name: sample.process, path: sample.processPath, ownRequest: false)
         let sheets: [(String, AnyView)] = [

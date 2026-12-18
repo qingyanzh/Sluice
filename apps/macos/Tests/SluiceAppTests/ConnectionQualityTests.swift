@@ -4,7 +4,7 @@ import XCTest
 /// K1 on the activity page: the core's five-minute reading of each
 /// outbound's real connections, decoded, written by `ConnectionQualityReading` only, shown on a
 /// card only as an exception. Every input is injected; nothing reads this Mac's network.
-final class ConnectionQualityTests: XCTestCase {
+@MainActor final class ConnectionQualityTests: XCTestCase {
     private let base = #""up":1,"down":2,"active":0,"policies":[],"nodes":[],"history":[]"#
 
     func testStatsDecodeQualityAndAnOldCoreHasNone() throws {

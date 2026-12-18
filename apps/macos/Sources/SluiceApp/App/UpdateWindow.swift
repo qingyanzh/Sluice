@@ -6,7 +6,8 @@ import SwiftUI
 /// Sparkle's update flow in Sluice's own window instead of the stock AppKit alerts:
 /// checking, what's new, download and unpack progress, then install and relaunch.
 @MainActor
-final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
+/// Sparkle calls the user driver on the main thread; `@preconcurrency` checks that at run time.
+final class SluiceUpdateDriver: NSObject, @preconcurrency SPUUserDriver, ObservableObject {
     enum Phase: Equatable {
         case checking
         case found(version: String, notes: String, size: String?)
@@ -73,128 +74,110 @@ final class SluiceUpdateDriver: NSObject, SPUUserDriver, ObservableObject {
 
     // MARK: SPUUserDriver
 
-    nonisolated func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
+    func show(_ request: SPUUpdatePermissionRequest, reply: @escaping (SUUpdatePermissionResponse) -> Void) {
         // Info.plist already turns daily checks on; never send a system profile.
         reply(SUUpdatePermissionResponse(automaticUpdateChecks: true, sendSystemProfile: false))
     }
 
-    nonisolated func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
-        MainActor.assumeIsolated { cancel = cancellation; present(.checking) }
+    func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {
+        cancel = cancellation; present(.checking)
     }
 
-    nonisolated func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
+    func showUpdateFound(with appcastItem: SUAppcastItem, state: SPUUserUpdateState, reply: @escaping (SPUUserUpdateChoice) -> Void) {
         let version = appcastItem.displayVersionString
         let notes = Self.plainText(appcastItem.itemDescription)
         let length = appcastItem.contentLength
         let background = !state.userInitiated
         let downloaded = state.stage == .downloaded || state.stage == .installing
-        MainActor.assumeIsolated {
-            choice = reply
-            let found = Phase.found(version: version, notes: notes, size: length > 0 ? DisplayFormat.bytes(unsigned: length, precision: .detail) : nil)
-            Updater.shared.availableVersion = version
-            Updater.shared.availableReady = downloaded
-            if background && window == nil {
-                phase = found
-                announce?(version)
-                events.post(NoticeCatalog.updateAvailable(version, notes: notes),
-                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() })
-            } else {
-                present(found)
-            }
+        choice = reply
+        let found = Phase.found(version: version, notes: notes, size: length > 0 ? DisplayFormat.bytes(unsigned: length, precision: .detail) : nil)
+        Updater.shared.availableVersion = version
+        Updater.shared.availableReady = downloaded
+        if background && window == nil {
+            phase = found
+            announce?(version)
+            events.post(NoticeCatalog.updateAvailable(version, notes: notes),
+                                  action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() })
+        } else {
+            present(found)
         }
     }
 
-    nonisolated func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
+    func showUpdateReleaseNotes(with downloadData: SPUDownloadData) {
         let notes = Self.plainText(String(data: downloadData.data, encoding: .utf8))
-        MainActor.assumeIsolated {
-            if case .found(let version, let old, let size) = phase, !notes.isEmpty, notes != old {
-                phase = .found(version: version, notes: notes, size: size)
-            }
+        if case .found(let version, let old, let size) = phase, !notes.isEmpty, notes != old {
+            phase = .found(version: version, notes: notes, size: size)
         }
     }
 
-    nonisolated func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {}
+    func showUpdateReleaseNotesFailedToDownloadWithError(_ error: any Error) {}
 
-    nonisolated func showUpdateNotFoundWithError(_ error: any Error, acknowledgement: @escaping () -> Void) {
-        MainActor.assumeIsolated {
-            if window == nil { phase = .upToDate; acknowledgement() }
-            else { acknowledge = acknowledgement; present(.upToDate) }
-        }
+    func showUpdateNotFoundWithError(_ error: any Error, acknowledgement: @escaping () -> Void) {
+        if window == nil { phase = .upToDate; acknowledgement() }
+        else { acknowledge = acknowledgement; present(.upToDate) }
     }
 
-    nonisolated func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
+    func showUpdaterError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         let message = (error as NSError).localizedDescription
-        MainActor.assumeIsolated {
-            if window == nil {
-                phase = .failed(message)
-                events.post(NoticeCatalog.updateCheckFailed(raw: message))
-                acknowledgement()
-            } else { acknowledge = acknowledgement; present(.failed(message)) }
-        }
+        if window == nil {
+            phase = .failed(message)
+            events.post(NoticeCatalog.updateCheckFailed(raw: message))
+            acknowledgement()
+        } else { acknowledge = acknowledgement; present(.failed(message)) }
     }
 
-    nonisolated func showDownloadInitiated(cancellation: @escaping () -> Void) {
-        MainActor.assumeIsolated { cancel = cancellation; expected = 0; received = 0; phase = .downloading(nil) }
+    func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        cancel = cancellation; expected = 0; received = 0; phase = .downloading(nil)
     }
 
-    nonisolated func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
-        MainActor.assumeIsolated { expected = expectedContentLength; phase = .downloading(expected > 0 ? 0 : nil) }
+    func showDownloadDidReceiveExpectedContentLength(_ expectedContentLength: UInt64) {
+        expected = expectedContentLength; phase = .downloading(expected > 0 ? 0 : nil)
     }
 
-    nonisolated func showDownloadDidReceiveData(ofLength length: UInt64) {
-        MainActor.assumeIsolated {
-            received = ByteCount.adding(received, length)
-            if expected > 0 { phase = .downloading(min(1, Double(received) / Double(expected))) }
-        }
+    func showDownloadDidReceiveData(ofLength length: UInt64) {
+        received = ByteCount.adding(received, length)
+        if expected > 0 { phase = .downloading(min(1, Double(received) / Double(expected))) }
     }
 
-    nonisolated func showDownloadDidStartExtractingUpdate() {
-        MainActor.assumeIsolated { cancel = nil; phase = .extracting(0) }
+    func showDownloadDidStartExtractingUpdate() {
+        cancel = nil; phase = .extracting(0)
     }
 
-    nonisolated func showExtractionReceivedProgress(_ progress: Double) {
-        MainActor.assumeIsolated { phase = .extracting(Self.progress(progress)) }
+    func showExtractionReceivedProgress(_ progress: Double) {
+        phase = .extracting(Self.progress(progress))
     }
 
-    nonisolated func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
-        MainActor.assumeIsolated {
-            choice = reply
-            if window == nil {
-                phase = .ready
-                events.post(NoticeCatalog.updateReady,
-                                      action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() })
-            } else { present(.ready) }
-        }
+    func showReady(toInstallAndRelaunch reply: @escaping (SPUUserUpdateChoice) -> Void) {
+        choice = reply
+        if window == nil {
+            phase = .ready
+            events.post(NoticeCatalog.updateReady,
+                                  action: .init(title: L("查看更新")) { [weak self] in _ = self?.presentPending() })
+        } else { present(.ready) }
     }
 
-    nonisolated func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
-        MainActor.assumeIsolated {
-            retryTermination = applicationTerminated ? nil : retryTerminatingApplication
-            phase = .installing
-        }
+    func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool, retryTerminatingApplication: @escaping () -> Void) {
+        retryTermination = applicationTerminated ? nil : retryTerminatingApplication
+        phase = .installing
     }
 
-    nonisolated func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
-        MainActor.assumeIsolated {
-            Updater.shared.availableVersion = nil
-            if window == nil {
-                phase = .installed
-                events.post(NoticeCatalog.updateInstalled)
-                acknowledgement()
-            } else { acknowledge = acknowledgement; present(.installed) }
-        }
+    func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
+        Updater.shared.availableVersion = nil
+        if window == nil {
+            phase = .installed
+            events.post(NoticeCatalog.updateInstalled)
+            acknowledgement()
+        } else { acknowledge = acknowledgement; present(.installed) }
     }
 
-    nonisolated func showUpdateInFocus() {
-        MainActor.assumeIsolated { _ = presentPending(); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    func showUpdateInFocus() {
+        _ = presentPending(); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
     }
 
-    nonisolated func dismissUpdateInstallation() {
-        MainActor.assumeIsolated {
-            // Keep the in-app notice only while a choice is still pending.
-            if choice == nil, window != nil { Updater.shared.availableVersion = nil }
-            choice = nil; cancel = nil; retryTermination = nil; close()
-        }
+    func dismissUpdateInstallation() {
+        // Keep the in-app notice only while a choice is still pending.
+        if choice == nil, window != nil { Updater.shared.availableVersion = nil }
+        choice = nil; cancel = nil; retryTermination = nil; close()
     }
 
     // MARK: window

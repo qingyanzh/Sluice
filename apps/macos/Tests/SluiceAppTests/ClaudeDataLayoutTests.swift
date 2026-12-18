@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import SluiceApp
 
 final class ClaudeDataLayoutTests: XCTestCase {
@@ -11,7 +12,7 @@ final class ClaudeDataLayoutTests: XCTestCase {
     }
     override func tearDownWithError() throws { try? fm.removeItem(at: support) }
 
-    private func layout(busy: Set<String> = [], running: @escaping () -> Bool = { false }) -> ClaudeDataLayout {
+    private func layout(busy: Set<String> = [], running: @escaping @Sendable () -> Bool = { false }) -> ClaudeDataLayout {
         var layout = ClaudeDataLayout(support: support)
         layout.inUse = { busy.contains($0.lastPathComponent) }
         layout.claudeRunning = running
@@ -132,9 +133,9 @@ final class ClaudeDataLayoutTests: XCTestCase {
         let saved = UUID()
         try folder("Claude", file: "original")
         try folder("Claude Accounts/\(saved.uuidString)", file: "saved")
-        var calls = 0
+        let calls = OSAllocatedUnfairLock(initialState: 0)
         // Not running at the first check, running by the second (after moving out).
-        XCTAssertThrowsError(try layout(running: { calls += 1; return calls > 1 }).activate(saved))
+        XCTAssertThrowsError(try layout(running: { calls.withLock { $0 += 1; return $0 > 1 } }).activate(saved))
         XCTAssertFalse(fm.fileExists(atPath: support.appendingPathComponent("Claude").path))
         XCTAssertEqual(read("Claude Accounts/Default"), "original", "nothing lost")
         XCTAssertEqual(read("Claude Accounts/\(saved.uuidString)"), "saved")

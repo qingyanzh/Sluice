@@ -48,10 +48,11 @@ struct ToolbarShowsTextReader: NSViewRepresentable {
         func watch() {
             guard let toolbar = window?.toolbar, toolbar !== watched else { return }
             watched = toolbar
-            observation = toolbar.observe(\.displayMode, options: [.initial, .new]) { [weak self] toolbar, _ in
-                let text = toolbar.displayMode != .iconOnly
+            observation = toolbar.observe(\.displayMode, options: [.initial, .new]) { [weak self, weak toolbar] _, _ in
                 DispatchQueue.main.async {
-                    guard let self, self.showsText.wrappedValue != text else { return }
+                    guard let self, let toolbar else { return }
+                    let text = toolbar.displayMode != .iconOnly
+                    guard self.showsText.wrappedValue != text else { return }
                     self.showsText.wrappedValue = text
                 }
             }
@@ -164,7 +165,7 @@ struct SidebarTakeover: View {
     }
 
     private func row(_ title: String, icon: String, on: Bool, enabled: Bool, detail: String,
-                     set: @escaping (Bool) -> Void) -> some View {
+                     set: @escaping @MainActor (Bool) -> Void) -> some View {
         HStack(spacing: 4) {
             // The system's label levels, as the list's rows and titles use: a level lighter in a
             // window that is not in front, and unavailable reads as unavailable, as the toolbar's

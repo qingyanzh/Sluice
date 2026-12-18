@@ -51,7 +51,7 @@ extension GroupTestStreamTests {
                 if !FileManager.default.fileExists(atPath: pidFile.path) { XCTFail("probe failed before launch: \(error)") }
             }
             XCTAssertLessThan(started.duration(to: .now), .seconds(5))
-            let pid = try XCTUnwrap(Int32(String(contentsOf: pidFile)))
+            let pid = try XCTUnwrap(Int32(String(contentsOf: pidFile, encoding: .utf8)))
             XCTAssertEqual(kill(pid, 0), -1)
             XCTAssertEqual(errno, ESRCH)
         }

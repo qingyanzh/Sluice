@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-final class ListReorderTests: XCTestCase {
+@MainActor final class ListReorderTests: XCTestCase {
     func testThePointerHalfPicksTheSlot() {
         XCTAssertEqual(ListReorder.gap(row: 3, y: 5, height: 30), 3)
         XCTAssertEqual(ListReorder.gap(row: 3, y: 20, height: 30), 4)

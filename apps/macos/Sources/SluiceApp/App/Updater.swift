@@ -28,13 +28,14 @@ enum UpdateFeed {
     }
 }
 
-final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
+/// Sparkle calls its delegate on the main thread; `@preconcurrency` checks that at run time.
+@MainActor final class UpdateFeedDelegate: NSObject, @preconcurrency SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
-        MainActor.assumeIsolated { Updater.shared.installingUpdate = true }
+        Updater.shared.installingUpdate = true
     }
 
     func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
-        MainActor.assumeIsolated { Updater.shared.installingUpdate = false }
+        Updater.shared.installingUpdate = false
     }
 
     func feedURLString(for updater: SPUUpdater) -> String? {
@@ -47,7 +48,7 @@ final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
 
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         let build = item.versionString
-        MainActor.assumeIsolated { Updater.shared.found(build: build) }
+        Updater.shared.found(build: build)
     }
 
     /// With automatic updates on, Sparkle downloads in the background and talks to no user
@@ -58,7 +59,7 @@ final class UpdateFeedDelegate: NSObject, SPUUpdaterDelegate {
                  immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
         let version = item.displayVersionString
         let notes = SluiceUpdateDriver.plainText(item.itemDescription)
-        MainActor.assumeIsolated { Updater.shared.downloaded(version: version, notes: notes, install: immediateInstallHandler) }
+        Updater.shared.downloaded(version: version, notes: notes, install: immediateInstallHandler)
         return true
     }
 }

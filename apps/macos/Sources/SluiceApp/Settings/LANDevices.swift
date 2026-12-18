@@ -79,7 +79,7 @@ struct LANDevice: Identifiable, Equatable {
         defer { freeaddrinfo(result) }
         var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
         guard getnameinfo(info.pointee.ai_addr, info.pointee.ai_addrlen, &name, socklen_t(name.count), nil, 0, NI_NAMEREQD) == 0 else { return nil }
-        let text = String(cString: name)
+        let text = String(cBuffer: name)
         return text == address ? nil : text.hasSuffix(".") ? String(text.dropLast()) : text
     }
 

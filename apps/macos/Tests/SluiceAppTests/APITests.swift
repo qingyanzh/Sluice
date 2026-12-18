@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import os
 @testable import SluiceApp
 
 final class APITests: XCTestCase {
@@ -198,13 +199,25 @@ extension APITests {
 }
 
 private final class RotatingCredentialStub: URLProtocol {
-    static var tokenFile: URL!
-    static var rotates = false
-    static var requests = 0
+    /// Set by the test, read on the URL loading threads.
+    private struct State { var tokenFile: URL?; var rotates = false; var requests = 0 }
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+    static var tokenFile: URL! {
+        get { state.withLock { $0.tokenFile } }
+        set { state.withLock { $0.tokenFile = newValue } }
+    }
+    static var rotates: Bool {
+        get { state.withLock { $0.rotates } }
+        set { state.withLock { $0.rotates = newValue } }
+    }
+    static var requests: Int {
+        get { state.withLock { $0.requests } }
+        set { state.withLock { $0.requests = newValue } }
+    }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
-        Self.requests += 1
+        Self.state.withLock { $0.requests += 1 }
         let authorized = request.value(forHTTPHeaderField: "Authorization") == "Bearer new"
         if Self.rotates && !authorized { try! "new\n".write(to: Self.tokenFile, atomically: true, encoding: .utf8) }
         let response = HTTPURLResponse(url: request.url!, statusCode: authorized ? 200 : 401,

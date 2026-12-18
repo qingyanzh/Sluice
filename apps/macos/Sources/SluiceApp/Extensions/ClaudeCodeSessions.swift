@@ -32,8 +32,8 @@ import Foundation
 /// gathered, a whole copy of it is kept in `.code-sessions-set-aside/before-gathering/`. Each
 /// step is a rename that leaves the list whole, so an interrupted gathering is finished by the
 /// next. Turned off, every place stays where it is.
-struct ClaudeCodeSessions {
-    struct Result: Equatable {
+struct ClaudeCodeSessions: Sendable {
+    struct Result: Equatable, Sendable {
         /// Places whose list was gathered into the home.
         var gathered = 0
         /// Items moved into the home.
@@ -55,13 +55,13 @@ struct ClaudeCodeSessions {
 
     /// `Application Support`.
     let support: URL
-    var fm: FileManager = .default
+    var fm: FileManager { .default }
     /// Whether Claude desktop is running; checked before each place changes.
-    var claudeRunning: () -> Bool = ClaudeDataLayout.claudeIsRunning
+    var claudeRunning: @Sendable () -> Bool = ClaudeDataLayout.claudeIsRunning
     /// Whether a process runs from an account folder or holds its storage lock (Claude Code that
     /// Claude started, a helper still exiting): the same check as moving the folders.
-    var inUse: (URL) -> Bool = ClaudeDataLayout.processUses
-    var now: () -> Date = Date.init
+    var inUse: @Sendable (URL) -> Bool = ClaudeDataLayout.processUses
+    var now: @Sendable () -> Date = { Date() }
 
     var accounts: URL { support.appendingPathComponent("Claude Accounts", isDirectory: true) }
     /// Where the list waits while no folder has a home for it.

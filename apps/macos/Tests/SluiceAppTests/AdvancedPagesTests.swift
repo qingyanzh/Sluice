@@ -2,7 +2,7 @@
 import XCTest
 
 /// The rules, rule sets and scripts pages' own decisions (12-12 rework).
-final class AdvancedPagesTests: XCTestCase {
+@MainActor final class AdvancedPagesTests: XCTestCase {
     /// “查看命中的请求” finds the requests of rules the core reports with more after their text:
     /// a rule set's download route, a GeoIP database's country, the final rule.
     func testARuleFindsTheRequestsItDecided() {

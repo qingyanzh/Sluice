@@ -2,7 +2,7 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-final class RequestTableTests: XCTestCase {
+@MainActor final class RequestTableTests: XCTestCase {
     private func connection(_ id: Int, down: Int = 1) throws -> Connection {
         let json = #"{"id":\#(id),"time_ms":1794760469000,"network":"tcp","target":"a.test:443","policy":"P","rule":"FINAL","outbound":"HK","down":\#(down)}"#
         return try JSONDecoder().decode(Connection.self, from: Data(json.utf8))

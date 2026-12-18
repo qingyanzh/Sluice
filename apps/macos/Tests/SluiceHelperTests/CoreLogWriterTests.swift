@@ -37,7 +37,7 @@ final class CoreLogWriterTests: XCTestCase {
         XCTAssertEqual(names.count, 2)
         XCTAssertEqual(try names.map { try gunzip(dir.appendingPathComponent($0)) }, ["0123456789", "abcdefghij"])
         XCTAssertTrue(names.allSatisfy { $0.hasPrefix("core-") && $0.hasSuffix(".log.gz") })
-        XCTAssertEqual(try String(contentsOfFile: path), "XYZ")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "XYZ")
         try writer.write(Data("1234567".utf8))
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)).count, 10)
     }
@@ -132,21 +132,21 @@ final class CoreLogWriterTests: XCTestCase {
         try writer.write(Data("before\n".utf8))
         try FileManager.default.removeItem(atPath: path)
         try writer.write(Data("after file removal\n".utf8))
-        XCTAssertEqual(try String(contentsOfFile: path), "after file removal\n")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "after file removal\n")
         try FileManager.default.removeItem(at: dir.appendingPathComponent("logs"))
         try writer.write(Data("after directory removal\n".utf8))
-        XCTAssertEqual(try String(contentsOfFile: path), "after directory removal\n")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "after directory removal\n")
     }
 
     func testDetectsReplacementEvenIfNewFileIsLargerAndPreservesStartupErrors() throws {
         let dir = try directory(), path = dir.appendingPathComponent("core.log").path
         try Data("old final error".utf8).write(to: URL(fileURLWithPath: path))
         let writer = try RotatingCoreLog(path: path, protection: recorded)
-        XCTAssertEqual(try String(contentsOfFile: path), "old final error", "a new run keeps the last run's errors")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "old final error", "a new run keeps the last run's errors")
         try writer.write(Data("first".utf8))
         try Data("replacement".utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
         try writer.write(Data(" appended".utf8))
-        XCTAssertEqual(try String(contentsOfFile: path), "replacement appended")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "replacement appended")
     }
 
     func testRefusesSymlinkInsertedAfterCleanupAndRecoversAfterItIsRemoved() throws {
@@ -157,10 +157,10 @@ final class CoreLogWriterTests: XCTestCase {
         try FileManager.default.removeItem(atPath: path)
         try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: victim.path)
         XCTAssertThrowsError(try writer.write(Data("bad".utf8)))
-        XCTAssertEqual(try String(contentsOf: victim), "untouched")
+        XCTAssertEqual(try String(contentsOf: victim, encoding: .utf8), "untouched")
         try FileManager.default.removeItem(atPath: path)
         try writer.write(Data("recovered".utf8))
-        XCTAssertEqual(try String(contentsOfFile: path), "recovered")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "recovered")
     }
 
     func testPipeCapturesBothOutputStreamsThroughEOF() throws {
@@ -176,7 +176,7 @@ final class CoreLogWriterTests: XCTestCase {
         process.waitUntilExit()
         try pipe.fileHandleForReading.close()
         XCTAssertEqual(process.terminationStatus, 0)
-        XCTAssertEqual(try String(contentsOfFile: path), "stdout\nstderr\n")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "stdout\nstderr\n")
     }
 
     /// A running core's output reaches the file at once, not after 64 KB or exit (diagnostics
@@ -195,7 +195,7 @@ final class CoreLogWriterTests: XCTestCase {
         DispatchQueue.global().async {
             try? drainPipe(pipe.fileHandleForReading) { data in
                 try writer.write(data)
-                if (try? String(contentsOfFile: path)) == "first line\n" { written.fulfill() }
+                if (try? String(contentsOfFile: path, encoding: .utf8)) == "first line\n" { written.fulfill() }
             }
         }
         wait(for: [written], timeout: 5)
@@ -220,10 +220,10 @@ final class CoreLogWriterTests: XCTestCase {
             let writer = try RotatingCoreLog(path: path, limit: 1000, protection: recorded, runMarker: "=== run \(run) ===")
             try writer.write(Data("output \(run)\n".utf8))
         }
-        XCTAssertEqual(try String(contentsOfFile: path), "=== run 1 ===\noutput 1\n\n=== run 2 ===\noutput 2\n\n=== run 3 ===\noutput 3\n")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "=== run 1 ===\noutput 1\n\n=== run 2 ===\noutput 2\n\n=== run 3 ===\noutput 3\n")
         XCTAssertTrue(archives(URL(fileURLWithPath: path).deletingLastPathComponent()).isEmpty)
         try Data(repeating: 97, count: 1000).write(to: URL(fileURLWithPath: path))
         _ = try RotatingCoreLog(path: path, limit: 1000, protection: recorded, runMarker: "=== full ===")
-        XCTAssertEqual(try String(contentsOfFile: path), "=== full ===\n", "a full file is rotated before the new run")
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "=== full ===\n", "a full file is rotated before the new run")
     }
 }

@@ -17,8 +17,8 @@ import Foundation
 /// halfway is finished by the next one. Folders move only when the account changes. Before and
 /// between moves, Claude must not be running and no process may run from a folder or hold its
 /// storage lock. Nothing is deleted or overwritten.
-struct ClaudeDataLayout {
-    enum Failure: Error, Equatable {
+struct ClaudeDataLayout: Sendable {
+    enum Failure: Error, Equatable, Sendable {
         /// A folder is already where one would move to.
         case conflict(String)
         /// Claude, or something started from these folders (Claude Code), is still running.
@@ -31,11 +31,11 @@ struct ClaudeDataLayout {
     static let siblings = ["", "-3p"]
 
     let support: URL
-    var fm: FileManager = .default
+    var fm: FileManager { .default }
     /// Whether a running process runs from the folder or holds its storage lock.
-    var inUse: (URL) -> Bool = ClaudeDataLayout.processUses
+    var inUse: @Sendable (URL) -> Bool = ClaudeDataLayout.processUses
     /// Whether Claude desktop is running (checked again right before each group of moves).
-    var claudeRunning: () -> Bool = ClaudeDataLayout.claudeIsRunning
+    var claudeRunning: @Sendable () -> Bool = ClaudeDataLayout.claudeIsRunning
 
     /// `Application Support/Claude`: the folder Claude opens without arguments.
     var claude: URL { support.appendingPathComponent("Claude", isDirectory: true) }

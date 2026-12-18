@@ -72,7 +72,7 @@ struct RuleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
-    private static func same(_ reported: String, _ key: String) -> Bool {
+    nonisolated private static func same(_ reported: String, _ key: String) -> Bool {
         let tidy = { (s: String) in s.replacingOccurrences(of: " ", with: "").uppercased() }
         return tidy(reported) == tidy(key) || (tidy(reported).hasPrefix("FINAL") && tidy(key) == "FINAL")
     }
@@ -82,7 +82,7 @@ struct RuleView: View {
     /// database's “|country”, `src/rule.rs` `Display for Matcher`; options such as `no-resolve`
     /// are never written). The one matcher: the requests table, the rules page and the request
     /// inspector's position all read it.
-    static func decided(reported: String, key: String) -> Bool {
+    nonisolated static func decided(reported: String, key: String) -> Bool {
         if same(reported, key) { return true }
         let tidy = { (s: String) in s.replacingOccurrences(of: " ", with: "").uppercased() }
         let (r, k) = (tidy(reported), tidy(key))

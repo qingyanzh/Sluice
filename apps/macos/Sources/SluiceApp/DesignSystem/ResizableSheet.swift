@@ -76,10 +76,10 @@ private struct SheetHeightFollower: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
-            screenObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in self?.apply() }
+            screenObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.apply() } }
             DispatchQueue.main.async { [weak self] in self?.apply() }
         }
-        deinit { if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) } }
+        isolated deinit { if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) } }
         private func apply() {
             guard let window, wanted > 0 else { return }
             let limit = (window.screen ?? NSScreen.main)?.visibleFrame.height ?? wanted

@@ -122,9 +122,9 @@ extension APIClient {
         NSApp.activate(ignoringOtherApps: true)
         open.append(window)
         let identity = ObjectIdentifier(window)
-        closeObservers[identity] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { note in
+        closeObservers[identity] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
             MainActor.assumeIsolated {
-                open.removeAll { $0 === note.object as? NSWindow }
+                open.removeAll { ObjectIdentifier($0) == identity }
                 if let observer = closeObservers.removeValue(forKey: identity) { NotificationCenter.default.removeObserver(observer) }
             }
         }

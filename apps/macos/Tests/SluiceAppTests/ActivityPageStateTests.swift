@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The activity page's leftovers (todo 25): the status band's failing rows change slowly, Esc
 /// is the shared rule, and the page's state can be given instead of read live.
-final class ActivityPageStateTests: XCTestCase {
+@MainActor final class ActivityPageStateTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     private typealias Target = ActivityFacts.FailingTarget
 

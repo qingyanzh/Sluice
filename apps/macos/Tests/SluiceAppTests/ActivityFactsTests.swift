@@ -3,7 +3,7 @@ import XCTest
 
 /// The activity page's two derived readings: the targets that keep
 /// failing, and where each busy app's traffic goes.
-final class ActivityFactsTests: XCTestCase {
+@MainActor final class ActivityFactsTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     /// `k4`: from a core that classifies failures (it sent the `failure` key); `failure` implies it.

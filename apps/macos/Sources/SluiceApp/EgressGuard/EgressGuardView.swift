@@ -441,7 +441,7 @@ struct EgressGuardView: View {
 
 /// The services a new guard can start from, then picking an app or a custom guard. Equatable
 /// on the services shown, so the page's live updates leave it alone while it is open.
-private struct AddGuardList: View, Equatable {
+private struct AddGuardList: View, @MainActor Equatable {
     let common: [EgressGuardPreset]
     let more: [EgressGuardPreset]
     @Binding var showsMore: Bool

@@ -4,7 +4,7 @@ import SluiceMenuKit
 
 /// The nodes page: one reading per node everywhere, rows held while a test
 /// runs, the inspector's hours and groups.
-final class NodesPageTests: XCTestCase {
+@MainActor final class NodesPageTests: XCTestCase {
     private func group(_ name: String, _ type: String = "select", selected: String, _ options: [(String, Int?)]) -> PolicyGroup {
         PolicyGroup(group: name, type: type, selected: selected, options: options.map { GroupOption(name: $0.0, latencyMs: $0.1) })
     }

@@ -4,7 +4,7 @@ import SluiceMenuKit
 import XCTest
 @testable import SluiceApp
 
-final class DashboardRequestTests: XCTestCase {
+@MainActor final class DashboardRequestTests: XCTestCase {
     private func connection(_ extra: String, process: String? = "Calculator") throws -> Connection {
         let json = """
         {"id":24636,"time_ms":1763000000000,"network":"https","target":"www.gstatic.com:443","policy":"Proxy","rule":"DOMAIN-SUFFIX,gstatic.com","outbound":"AnyTLS-1","process":\(process.map { "\"\($0)\"" } ?? "null"),"src":"127.0.0.1:55043","up":417,"down":4096\(extra)}

@@ -187,7 +187,7 @@ struct CommandAction {
     var destructive: Bool { confirm != nil }
     /// A submenu's choices (用于策略组 ▸); nil for a plain command. One level only (HIG).
     var choices: [CommandChoice]? = nil
-    let perform: () -> Void
+    let perform: @MainActor () -> Void
 }
 
 /// How a destructive command asks before it runs.
@@ -229,7 +229,7 @@ enum Confirmation {
 struct CommandChoice {
     let title: String
     var checked = false
-    let perform: () -> Void
+    let perform: @MainActor () -> Void
 }
 
 /// The commands a page, a row or a window offers, keyed by command.
@@ -240,16 +240,16 @@ struct CommandSet {
         set { actions[command.id] = newValue }
     }
     mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, checked: Bool? = nil,
-                      _ perform: @escaping () -> Void) {
+                      _ perform: @escaping @MainActor () -> Void) {
         actions[command.id] = CommandAction(enabled: enabled, title: title, checked: checked, perform: perform)
     }
     /// A destructive command (删除, 清除): it runs only once confirmed.
     /// An `.alert` asks here; `.sheet` names a command whose own sheet is the confirmation.
     mutating func set(_ command: AppCommand, enabled: Bool = true, title: String? = nil, confirm: Confirmation,
-                      _ perform: @escaping () -> Void) {
-        let confirmed: () -> Void
+                      _ perform: @escaping @MainActor () -> Void) {
+        let confirmed: @MainActor () -> Void
         switch confirm {
-        case .alert(let question): confirmed = { MainActor.assumeIsolated { Confirmation.ask(question, perform) } }
+        case .alert(let question): confirmed = { Confirmation.ask(question, perform) }
         case .sheet: confirmed = perform
         }
         actions[command.id] = CommandAction(enabled: enabled, title: title, confirm: confirm, perform: confirmed)
@@ -259,7 +259,7 @@ struct CommandSet {
         actions[command.id] = CommandAction(enabled: enabled && !choices.isEmpty, choices: choices, perform: {})
     }
     /// A set of one command, for a menu with a single item.
-    static func one(_ command: AppCommand, _ perform: @escaping () -> Void) -> CommandSet {
+    static func one(_ command: AppCommand, _ perform: @escaping @MainActor () -> Void) -> CommandSet {
         var set = CommandSet(); set.set(command, perform); return set
     }
     /// `other` wins where both offer a command.
@@ -447,7 +447,7 @@ struct CommandLabel: View {
 
 extension RowContextMenu.Menu {
     /// The AppKit row menu's commands, by the same rules as `ContextCommands`.
-    func addCommands(_ entries: [CommandEntry], _ actions: CommandSet) {
+    @MainActor func addCommands(_ entries: [CommandEntry], _ actions: CommandSet) {
         for entry in ContextCommands.shown(entries, actions) {
             switch entry {
             case .separator: addItem(.separator())

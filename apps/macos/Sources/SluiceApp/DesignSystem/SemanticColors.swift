@@ -145,7 +145,8 @@ struct RoutingLog: Equatable {
     var rule: String
     var outbound: String
 
-    private static let pattern = #/^(?:(TCP|UDP|HTTP|HTTPS|QUIC) )?(\S+)(?: \((.+?)\))? -> (.+?) \[(.*)\] via (.+)$/#
+    // A regex is an immutable value; it is not `Sendable` only because of its generic output type.
+    nonisolated(unsafe) private static let pattern = #/^(?:(TCP|UDP|HTTP|HTTPS|QUIC) )?(\S+)(?: \((.+?)\))? -> (.+?) \[(.*)\] via (.+)$/#
 
     init?(_ message: String) {
         guard let m = message.wholeMatch(of: Self.pattern) else { return nil }

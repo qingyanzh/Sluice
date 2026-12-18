@@ -33,3 +33,6 @@ public struct NetworkSettingsUpdate<Value: Equatable> {
         applied = nil
     }
 }
+
+extension NetworkSettingsUpdate: Sendable where Value: Sendable {}
+extension NetworkSettingsUpdate.Request: Sendable where Value: Sendable {}

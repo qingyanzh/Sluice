@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import ServiceManagement
+import os
 import SluiceHelperShared
 
 /// Presentation state is separate from whether enhanced mode is enabled in the config.
@@ -316,23 +317,24 @@ enum HelperClient {
     /// Command-line entry used by tests and CI (`Sluice --helper <cmd>`); returns the exit status.
     static func command(_ cmd: String) -> Int32 {
         let sema = DispatchSemaphore(value: 0)
-        var status: Int32 = 0
+        // Set from the reply and task callbacks while this thread waits on `sema`.
+        let status = OSAllocatedUnfairLock(initialState: Int32(0))
         switch cmd {
         case "status":
             print("bundled \(bundled), status \(describe(service.status))")
-            status = bundled ? 0 : 1
+            status.withLock { $0 = bundled ? 0 : 1 }
         case "register":
             print("\(prepare()), status \(describe(service.status))")
         case "unregister":
             service.unregister { error in
-                if let error { print("error: \(error.localizedDescription)"); status = 1 } else { print("unregistered") }
+                if let error { print("error: \(error.localizedDescription)"); status.withLock { $0 = 1 } } else { print("unregistered") }
                 sema.signal()
             }
             sema.wait()
         case "hello":
             Task.detached {
                 do { let (v, uid) = try await hello(); print("helper version \(v), uid \(uid)") } catch {
-                    print("error: \(error.localizedDescription)"); status = 1
+                    print("error: \(error.localizedDescription)"); status.withLock { $0 = 1 }
                 }
                 sema.signal()
             }
@@ -340,15 +342,15 @@ enum HelperClient {
         case "verify":
             Task.detached {
                 do { try await HelperLiveCheck.run() }
-                catch { print("error: \(error.localizedDescription)"); status = 1 }
+                catch { print("error: \(error.localizedDescription)"); status.withLock { $0 = 1 } }
                 sema.signal()
             }
             sema.wait()
         default:
             print("usage: Sluice --helper status|register|unregister|hello|verify")
-            status = 2
+            status.withLock { $0 = 2 }
         }
-        return status
+        return status.withLock { $0 }
     }
 
     private static func describe(_ s: SMAppService.Status) -> String {
@@ -365,39 +367,38 @@ enum HelperClient {
     // is a second stop trigger alongside the helper's process-exit watch.
     // Only actual invalidation or deliberate unregistration releases it;
     // an individual request's timeout must not revoke this ownership lease.
-    private static let connectionLock = NSLock()
-    private static var connection: NSXPCConnection?
+    // An XPC connection may be used from any thread; it is not marked `Sendable`, hence the
+    // unchecked lock calls.
+    private static let connection = OSAllocatedUnfairLock<NSXPCConnection?>(uncheckedState: nil)
 
     private static func resetConnection() {
-        connectionLock.lock()
-        let stale = connection
-        connection = nil
-        connectionLock.unlock()
+        let stale = connection.withLockUnchecked { current in
+            defer { current = nil }
+            return current
+        }
         stale?.invalidate()
     }
 
     private static func liveConnection() -> NSXPCConnection {
-        connectionLock.lock()
-        defer { connectionLock.unlock() }
-        if let connection { return connection }
-        let c = NSXPCConnection(machServiceName: SluiceHelperInfo.machService, options: .privileged)
-        c.remoteObjectInterface = SluiceHelperInfo.interface()
-        c.invalidationHandler = { [weak c] in
-            connectionLock.lock()
-            defer { connectionLock.unlock() }
-            if connection === c { connection = nil }
+        connection.withLockUnchecked { current in
+            if let current { return current }
+            let c = NSXPCConnection(machServiceName: SluiceHelperInfo.machService, options: .privileged)
+            c.remoteObjectInterface = SluiceHelperInfo.interface()
+            c.invalidationHandler = { [weak c] in
+                connection.withLockUnchecked { if $0 === c { $0 = nil } }
+            }
+            c.resume()
+            current = c
+            return c
         }
-        c.resume()
-        connection = c
-        return c
     }
 
     // A timeout belongs to one request. Invalidating the shared XPC connection
     // would revoke its ownership lease and stop an otherwise healthy root core.
-    static func awaitReply<T>(timeout: TimeInterval, send: (@escaping (Result<T, Error>) -> Void) -> Void) async throws -> T {
+    nonisolated(nonsending) static func awaitReply<T: Sendable>(timeout: TimeInterval, send: (@escaping @Sendable (Result<T, Error>) -> Void) -> Void) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             let once = Once()
-            let finish: (Result<T, Error>) -> Void = { result in once.run { continuation.resume(with: result) } }
+            let finish: @Sendable (Result<T, Error>) -> Void = { result in once.run { continuation.resume(with: result) } }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 finish(.failure(APIError(message: "helper: timed out")))
             }
@@ -406,11 +407,11 @@ enum HelperClient {
     }
 
     /// For operations defined beside their feature (the egress guard's kill switch).
-    static func awaitReplyFromHelper<T>(timeout: TimeInterval, _ body: @escaping (SluiceHelperProtocol, @escaping (T) -> Void) -> Void) async throws -> T {
+    static func awaitReplyFromHelper<T: Sendable>(timeout: TimeInterval, _ body: @escaping (SluiceHelperProtocol, @escaping @Sendable (T) -> Void) -> Void) async throws -> T {
         try await call(timeout: timeout, body)
     }
 
-    private static func call<T>(timeout: TimeInterval = 15, _ body: @escaping (SluiceHelperProtocol, @escaping (T) -> Void) -> Void) async throws -> T {
+    private static func call<T: Sendable>(timeout: TimeInterval = 15, _ body: @escaping (SluiceHelperProtocol, @escaping @Sendable (T) -> Void) -> Void) async throws -> T {
         let connection = liveConnection()
         return try await awaitReply(timeout: timeout) { finish in
             let proxy = connection.remoteObjectProxyWithErrorHandler { error in
@@ -449,9 +450,7 @@ enum HelperClient {
     /// Restore before closing listeners. Replies run off the main actor, including
     /// while applicationWillTerminate is waiting synchronously.
     static func restoreSystemProxySynchronously(ifNeeded: Bool) {
-        connectionLock.lock()
-        let existing = connection
-        connectionLock.unlock()
+        let existing = connection.withLockUnchecked { $0 }
         guard existing != nil || ifNeeded else { return }
         let c = existing ?? liveConnection()
         let done = DispatchSemaphore(value: 0)

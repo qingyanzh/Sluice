@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import SluiceApp
 
-final class PageScrollAlignmentTests: XCTestCase {
+@MainActor final class PageScrollAlignmentTests: XCTestCase {
     @MainActor func testHeaderTracksActualViewportRatherThanAssumingScrollbarWidth() async throws {
         var measured: CGFloat = 0
         let controller = NSHostingController(rootView: fixture(outer: 1000, viewport: 985) { measured = $0 })

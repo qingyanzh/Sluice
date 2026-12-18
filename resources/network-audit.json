@@ -720,7 +720,7 @@
           "watch",
           "DispatchQueue.main.async {",
           1,
-          "564bcb312d553925596cb1c96d5637020f68ca167388cd1e1de1e05700004b9a"
+          "a3c6120384fb63e6ea87683df499b5ec4babb50eeffc3d1b9605aeb7f13cc44c"
         ],
         [
           "system-write",
@@ -876,7 +876,7 @@
           "viewDidMoveToWindow",
           "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in",
           1,
-          "7228b376b874dff6a73e5a51f9808a753939f37eb340260bafbb2c610d66f90d"
+          "8acfb7abae7d113845754607660e065691c557e8379ac229c4676d7f727fa915"
         ]
       ]
     },
@@ -1592,9 +1592,9 @@
         [
           "callback",
           "viewDidMoveToWindow",
-          "screenObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in self?.apply() }",
+          "screenObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.apply() } }",
           1,
-          "aae39740ce96146318f7e5566d4fcfea0edb1aae66e188a034da2e7ddce6fa3b"
+          "f52587ba84a7793f49169df1aef74148dfe20b5d59e11420d775197ebe7c06d6"
         ]
       ]
     },
@@ -2945,9 +2945,9 @@
         [
           "callback",
           "show",
-          "closeObservers[identity] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { note in",
+          "closeObservers[identity] = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in",
           1,
-          "2689995960d95886da3ea866fb863f5b409251bdc52ece8782daf4390da49884"
+          "81079c51fc26d5e331a8170576019c3c863ee5afe3988096ff13592da8f6e050"
         ]
       ]
     },
@@ -3171,7 +3171,7 @@
           "makeBody",
           "changeObserver = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: textView, queue: .main) { [weak self] _ in",
           1,
-          "dabe5116b8d6f8647f6d8a86fc3e756551290604e65d638d37d742f793a02d8e"
+          "3804b677c6dc78c5e7c0954c4cf0bbd53c11624879f84c0c66303617bf67c8bb"
         ]
       ]
     },
@@ -3889,14 +3889,14 @@
           "command",
           "Task.detached {",
           1,
-          "7114ea1120580269d309d423e53fde7ed2bd93ea60fd3dcb9cd0d689f5ed7c05"
+          "034bc849a103b051d4f49766763a203759a3dbd5ca91a81a2391fa59621af57e"
         ],
         [
           "async",
           "command",
           "Task.detached {",
           1,
-          "9519adbcf72c94ad7aa75ded381cbab1ad9e2b8c7a50bb884b083bebde9f0276"
+          "4f021ab16f820283a44f38a08a498cbdd51b31c89bb14edb6617fbe2e57f02fe"
         ],
         [
           "async",
@@ -4376,7 +4376,7 @@
           "client",
           "proxy.setKillSwitch(enabled: args[1] == \"on\", tunnelSource: args.count >= 3 ? args[2] : \"198.18.0.0/15\") { error in",
           1,
-          "69354497b8261baf7cc2463e97837d0b055c0707eecbe4a89421ea73b3724853"
+          "457d18ec45a541cf98ea1318b58499e15e38ea990de107ae8311cc25af7aca1d"
         ],
         [
           "system-write",
@@ -4470,9 +4470,9 @@
         [
           "callback",
           "startCore",
-          "output.async { self.readCore(sockets[0], token: token) }",
+          "output.async { self.readCore(bridge, token: token) }",
           1,
-          "f7b0ca6d815ebbd7479647124dc07487aad2560e28ab5feccbd78d88ceed5da5"
+          "d8d86c2292dd95c083e2015220cec7768757b962cc1421fbbb5c6e246d019b23"
         ],
         [
           "callback",

@@ -5,7 +5,7 @@ import XCTest
 /// The main menu is the one complete list of commands, and every other place takes its commands
 /// from the same definitions (`AppCommand`). These checks read the sources:
 /// a context menu, a toolbar or the command palette that names a command itself fails here.
-final class CommandSourceLintTests: XCTestCase {
+@MainActor final class CommandSourceLintTests: XCTestCase {
     private func sources() throws -> [(name: String, text: String)] {
         try SourceTree.files().map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
     }

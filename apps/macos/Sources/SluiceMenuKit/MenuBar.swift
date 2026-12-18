@@ -230,9 +230,9 @@ public class MenuRowItem: NSMenuItem {
 
     /// Where a latency badge ends, measured from the title's start (`MenuLatencyBadge.title`):
     /// the narrowest column.
-    public static let latencyRightEdge: CGFloat = 212
+    public nonisolated static let latencyRightEdge: CGFloat = 212
     /// The widest: past it a name is cut in the middle (the menu stays a menu, not a table).
-    public static let latencyRightEdgeLimit: CGFloat = 440
+    public nonisolated static let latencyRightEdgeLimit: CGFloat = 440
 
     /// The badge column for one submenu: its longest name whole, then the widest badge, between
     /// 212 and 440 pt. At a fixed 212 pt “日本 东京 IPLC 专线 03 x1.5” was cut to “日本 东京…3 x1.5”

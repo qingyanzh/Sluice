@@ -98,7 +98,7 @@ struct DNSSettingsView: View {
             }
             let ipv6 = { () -> String in
                 let value = edited["dns-ipv6"]
-                return value == "1" ? "true" : value == "0" ? "false" : value ?? ""
+                return value == "1" ? "true" : value == "0" ? "false" : value
             }()
             let ipv6Choices = [("", L("继承 IPv6 设置")), ("true", L("开启")), ("false", L("关闭"))]
             ThemePicker(title: L("DNS IPv6 查询"), label: true,

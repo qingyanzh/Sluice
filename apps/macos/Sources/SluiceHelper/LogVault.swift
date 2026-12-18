@@ -24,10 +24,10 @@ struct LogVaultPolicy: Equatable {
 /// Only root sets or clears these. `SF_NOUNLINK` is not enforced by macOS and is not used.
 /// The helper lifts a flag right before it removes something and puts it back after; a root
 /// user who clears the flags on purpose can still delete. Injectable: tests are not root.
-struct LogProtection {
+struct LogProtection: Sendable {
     enum Kind: Equatable, Sendable { case folder, current, archive, none }
 
-    var set: (_ path: String, _ kind: Kind) -> Bool
+    var set: @Sendable (_ path: String, _ kind: Kind) -> Bool
 
     static let mask = UInt32(SF_APPEND | SF_IMMUTABLE | SF_NOUNLINK)
 

@@ -17,6 +17,7 @@ Sluice 是 macOS 上的专业网络代理软件：Rust 内核（`src/`）、Swif
 
 - 开工读 `docs/development.md`（当前状态、当前任务、待办），只读和任务相关的文档章节。结束时更新它：做了什么、验证到哪一级（单元、虚拟机、专用机、用户确认）、没验证什么。
 - 同一时间最多两个会话，各用独立工作目录，一组文件只有一个写者。
+- Swift 用 Swift 6 语言模式：系统可能在后台线程回调的闭包写 `@Sendable`，否则运行时会因主线程检查崩溃；`@unchecked Sendable`、`nonisolated(unsafe)` 要写明理由。
 - 测试不读所在机器的真实状态（网络、系统设置、偏好、时钟），外部依赖做成可注入。
 - 提交说明用英文，首行祈使句约 72 字符内，空一行写为什么和怎么验证；AI 参与的加 `Co-Authored-By`。提交前检查（`.githooks/pre-commit`，`scripts/setup-hooks.sh` 启用）跑与改动相关的快速检查。
 

@@ -81,7 +81,7 @@ final class CodexAccountTests: XCTestCase {
         try store.activate(b.id)
         XCTAssertEqual(try Data(contentsOf: home.appendingPathComponent("auth.json")), b.data)
         XCTAssertEqual(vault.values[a.id], a.data)
-        for path in sentinels { XCTAssertEqual(try String(contentsOf: home.appendingPathComponent(path)), "original-\(path)") }
+        for path in sentinels { XCTAssertEqual(try String(contentsOf: home.appendingPathComponent(path), encoding: .utf8), "original-\(path)") }
         let attrs = try FileManager.default.attributesOfItem(atPath: home.appendingPathComponent("auth.json").path)
         XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
     }
@@ -182,7 +182,7 @@ final class CodexAccountTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.authFile.path))
         XCTAssertEqual(vault.values[chat.id], chat.data)
         XCTAssertNil(store.snapshot().currentID)
-        XCTAssertEqual(try String(contentsOf: history), "unchanged-history")
+        XCTAssertEqual(try String(contentsOf: history, encoding: .utf8), "unchanged-history")
         try store.activate(chat.id)
         XCTAssertEqual(try Data(contentsOf: store.authFile), chat.data)
     }
@@ -211,7 +211,7 @@ final class CodexAccountTests: XCTestCase {
         let store = try store(), a = try credential("a")
         try store.capture(a, label: "工作账号"); try store.capture(a)
         XCTAssertEqual(store.accounts.count, 1); XCTAssertEqual(store.accounts[0].label, "工作账号")
-        let metadata = try String(contentsOf: root.appendingPathComponent("store/accounts.json"))
+        let metadata = try String(contentsOf: root.appendingPathComponent("store/accounts.json"), encoding: .utf8)
         XCTAssertFalse(metadata.contains("access-secret")); XCTAssertFalse(metadata.contains("refresh-secret"))
         let reply = try JSONEncoder().encode(CodexExtensionReply(snapshot: store.snapshot()))
         XCTAssertFalse(String(decoding: reply, as: UTF8.self).contains("refresh_token"))
@@ -259,7 +259,7 @@ final class CodexAccountTests: XCTestCase {
         let index = root.appendingPathComponent("store/accounts.json")
         try Data("corrupt-index".utf8).write(to: index)
         XCTAssertThrowsError(try first.withLock {})
-        XCTAssertEqual(try String(contentsOf: index), "corrupt-index")
+        XCTAssertEqual(try String(contentsOf: index, encoding: .utf8), "corrupt-index")
         XCTAssertEqual(vault.values[a.id], a.data)
     }
 }
