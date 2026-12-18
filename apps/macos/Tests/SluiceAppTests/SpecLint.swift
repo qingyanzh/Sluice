@@ -10,9 +10,7 @@ enum SpecLint {
     /// The Swift files of these source folders, by file name, with their lines.
     static func sources(_ folders: [String] = ["SluiceApp"]) throws -> [(name: String, lines: [String])] {
         try folders.flatMap { folder in
-            let directory = root.appendingPathComponent("apps/macos/Sources/\(folder)")
-            return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "swift" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            try SourceTree.files(folder)
                 .map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8).components(separatedBy: "\n")) }
         }
     }

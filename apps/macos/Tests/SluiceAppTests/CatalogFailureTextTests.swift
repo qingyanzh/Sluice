@@ -30,10 +30,8 @@ final class CatalogFailureTextTests: XCTestCase {
 
     /// The two pages read `Core.catalogFailureText`; neither words a catalog failure itself.
     func testThePagesReadTheOneWording() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/SluiceApp")
         for page in ["NodeBrowser.swift", "PolicyBrowserView.swift"] {
-            let text = try String(contentsOf: sources.appendingPathComponent(page), encoding: .utf8)
+            let text = try String(contentsOf: SourceTree.file(page), encoding: .utf8)
             XCTAssertFalse(text.contains("NoticeCatalog.explain("), page)
             XCTAssertTrue(text.contains("core.catalogFailureText("), page)
         }

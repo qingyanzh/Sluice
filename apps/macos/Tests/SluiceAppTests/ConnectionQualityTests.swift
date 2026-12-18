@@ -106,12 +106,11 @@ final class ConnectionQualityTests: XCTestCase {
 
     /// No K1 bound is written in Swift: the verdict is the core's (`stats::quality`).
     func testNoK1ThresholdInSwift() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SluiceApp")
         let compare = try NSRegularExpression(pattern: #"(successRate|connectMs|nodeFailures|\.success\b)[^\n]*(<|>|<=|>=)\s*[0-9]"#)
         var offenders: [String] = []
-        for name in try FileManager.default.contentsOfDirectory(atPath: sources.path) where name.hasSuffix(".swift") {
-            let text = try String(contentsOf: sources.appendingPathComponent(name), encoding: .utf8)
+        for file in SourceTree.files() {
+            let name = file.lastPathComponent
+            let text = try String(contentsOf: file, encoding: .utf8)
             guard text.contains("ConnectionQuality") else { continue }
             for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let l = String(line)

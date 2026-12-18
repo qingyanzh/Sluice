@@ -1294,7 +1294,7 @@ mod tests {
 
     #[tokio::test]
     async fn starter_config_has_working_private_and_cn_rules() {
-        let swift = include_str!("../apps/macos/Sources/SluiceApp/Core.swift");
+        let swift = include_str!("../apps/macos/Sources/SluiceApp/Core/Core.swift");
         let text = swift.split("static let starterConfig = \"\"\"").nth(1).unwrap().split("\"\"\"").next().unwrap();
         let cfg = Config::parse(text).unwrap();
         let router = Router::new(&cfg).unwrap();

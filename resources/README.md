@@ -26,7 +26,7 @@ and update the blob/hash/date here. Run the offline routing tests before shippin
 
 ## Simplified Chinese subdivision names
 
-`apps/macos/Sources/SluiceApp/IPRegionNames.swift` is generated from the non-fuzzy,
+`apps/macos/Sources/SluiceApp/Support/IPRegionNames.swift` is generated from the non-fuzzy,
 nonempty Chinese translations in [iso-codes](https://salsa.debian.org/iso-codes-team/iso-codes),
 commit `447f63e93d573420160bfdd48b309f064056793b`. Names are keyed by ISO 3166-2 code,
 so common exits do not depend on the IP provider's choice of translation. The shipped

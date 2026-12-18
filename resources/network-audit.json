@@ -1,7 +1,7 @@
 {
   "scope": "lexical production async/timer/callback/network/process/socket/system-write occurrences and expression fingerprints; declaration labels are contextual, not an AST; not a complete security review",
   "files": {
-    "apps/macos/Sources/SluiceApp/API.swift": {
+    "apps/macos/Sources/SluiceApp/Core/API.swift": {
       "owner": "API",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -35,7 +35,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/AccountExtensionCard.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/AccountExtensionCard.swift": {
       "owner": "AccountExtensionCard",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -69,7 +69,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/AccountManagementComponents.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/AccountManagementComponents.swift": {
       "owner": "AccountManagementComponents",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -110,7 +110,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/AccountUsageRefresh.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/AccountUsageRefresh.swift": {
       "owner": "AccountUsageRefresh",
       "lifecycle": "OptionalFeatures starts/stops both tasks; pause and network readiness gate; cancellation and active-account checks before publication",
       "sites": [
@@ -130,7 +130,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ActionControls.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/ActionControls.swift": {
       "owner": "ActionControls",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -157,7 +157,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ActivityExitFlow.swift": {
+    "apps/macos/Sources/SluiceApp/Activity/ActivityExitFlow.swift": {
       "owner": "ActivityExitFlow",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -191,7 +191,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ActivityGlance.swift": {
+    "apps/macos/Sources/SluiceApp/Activity/ActivityGlance.swift": {
       "owner": "ActivityGlance",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -211,7 +211,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ActivityInspector.swift": {
+    "apps/macos/Sources/SluiceApp/Activity/ActivityInspector.swift": {
       "owner": "ActivityInspector",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -294,7 +294,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ActivityOverview.swift": {
+    "apps/macos/Sources/SluiceApp/Activity/ActivityOverview.swift": {
       "owner": "ActivityOverview",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -321,7 +321,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ActivityView.swift": {
+    "apps/macos/Sources/SluiceApp/Activity/ActivityView.swift": {
       "owner": "ActivityView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -334,7 +334,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/AppEvents.swift": {
+    "apps/macos/Sources/SluiceApp/Notices/AppEvents.swift": {
       "owner": "AppEvents",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -361,7 +361,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/AppPicker.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/AppPicker.swift": {
       "owner": "AppPicker",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -381,7 +381,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/AppTraffic.swift": {
+    "apps/macos/Sources/SluiceApp/Panel/AppTraffic.swift": {
       "owner": "AppTraffic",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -394,7 +394,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ClaudeAccountsView.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/ClaudeAccountsView.swift": {
       "owner": "ClaudeAccountsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -442,7 +442,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ClaudeCodeSessions.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/ClaudeCodeSessions.swift": {
       "owner": "ClaudeCodeSessions",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -455,7 +455,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ClaudeDataLayout.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/ClaudeDataLayout.swift": {
       "owner": "ClaudeDataLayout",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -475,7 +475,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ClaudeDesktopRestore.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/ClaudeDesktopRestore.swift": {
       "owner": "ClaudeDesktopRestore",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -502,7 +502,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ClaudeDesktopSession.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/ClaudeDesktopSession.swift": {
       "owner": "ClaudeDesktopSession",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -543,7 +543,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ClaudeQuotaAlert.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/ClaudeQuotaAlert.swift": {
       "owner": "ClaudeQuotaAlert",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -556,7 +556,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/CodexExtensionManager.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/CodexExtensionManager.swift": {
       "owner": "CodexExtensionManager",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -625,7 +625,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/CodexQuotaAlert.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/CodexQuotaAlert.swift": {
       "owner": "CodexQuotaAlert",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -638,7 +638,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/CommandPalette.swift": {
+    "apps/macos/Sources/SluiceApp/App/CommandPalette.swift": {
       "owner": "CommandPalette",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -693,7 +693,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Commands.swift": {
+    "apps/macos/Sources/SluiceApp/App/Commands.swift": {
       "owner": "Commands",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -748,7 +748,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/CompatibilityHelper.swift": {
+    "apps/macos/Sources/SluiceApp/Takeover/CompatibilityHelper.swift": {
       "owner": "CompatibilityHelper",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -761,7 +761,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Components.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/Components.swift": {
       "owner": "Components",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -809,7 +809,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ConfigProfilesView.swift": {
+    "apps/macos/Sources/SluiceApp/Profiles/ConfigProfilesView.swift": {
       "owner": "ConfigProfilesView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -822,7 +822,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ConfigView.swift": {
+    "apps/macos/Sources/SluiceApp/Profiles/ConfigView.swift": {
       "owner": "ConfigView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -870,7 +870,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core+Latency.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core+Latency.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -925,7 +925,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core+Lifecycle.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core+Lifecycle.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -1057,7 +1057,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core+Logs.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core+Logs.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -1070,7 +1070,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core+Polling.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core+Polling.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -1139,7 +1139,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core+Profiles.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core+Profiles.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -1222,7 +1222,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core+Routing.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core+Routing.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -1270,7 +1270,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core+SystemProxy.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core+SystemProxy.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -1318,7 +1318,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core.swift": {
+    "apps/macos/Sources/SluiceApp/Core/Core.swift": {
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
@@ -1387,7 +1387,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/DNSSettingsView.swift": {
+    "apps/macos/Sources/SluiceApp/Settings/DNSSettingsView.swift": {
       "owner": "DNSSettingsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1407,7 +1407,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/DNSView.swift": {
+    "apps/macos/Sources/SluiceApp/Settings/DNSView.swift": {
       "owner": "DNSView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1427,7 +1427,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/DiagnosticsExport.swift": {
+    "apps/macos/Sources/SluiceApp/App/DiagnosticsExport.swift": {
       "owner": "DiagnosticsExport",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1461,7 +1461,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/E2ELaunch.swift": {
+    "apps/macos/Sources/SluiceApp/App/E2ELaunch.swift": {
       "owner": "E2ELaunch",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1488,7 +1488,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/EgressGuard.swift": {
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuard.swift": {
       "owner": "Core.Guard",
       "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
       "sites": [
@@ -1592,7 +1592,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/EgressGuardServices.swift": {
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardServices.swift": {
       "owner": "Core.Guard",
       "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
       "sites": [
@@ -1626,7 +1626,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/EgressGuardView.swift": {
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardView.swift": {
       "owner": "Core.Guard",
       "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
       "sites": [
@@ -1709,7 +1709,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ExtensionsView.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/ExtensionsView.swift": {
       "owner": "ExtensionsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1771,7 +1771,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ExternalNode.swift": {
+    "apps/macos/Sources/SluiceApp/Nodes/ExternalNode.swift": {
       "owner": "ExternalNode",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1784,7 +1784,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/FeedbackAttachments.swift": {
+    "apps/macos/Sources/SluiceApp/App/FeedbackAttachments.swift": {
       "owner": "FeedbackAttachments",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1804,7 +1804,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/GroupTestStream.swift": {
+    "apps/macos/Sources/SluiceApp/Policy/GroupTestStream.swift": {
       "owner": "GroupTestStream",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1817,7 +1817,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/GuardAppScan.swift": {
+    "apps/macos/Sources/SluiceApp/EgressGuard/GuardAppScan.swift": {
       "owner": "GuardAppScan/Reporter",
       "lifecycle": "process scan; path/control generation before update; reporters wait NetworkGate and recheck consent/cancellation before send/publication; concurrent sends coalesced",
       "sites": [
@@ -1851,7 +1851,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/GuardFlowFeed.swift": {
+    "apps/macos/Sources/SluiceApp/EgressGuard/GuardFlowFeed.swift": {
       "owner": "GuardFlowFeed",
       "lifecycle": "core/control generation; collect only when core cannot inspect user sockets; payload is local authenticated API",
       "sites": [
@@ -1871,7 +1871,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/GuardPresetFeed.swift": {
+    "apps/macos/Sources/SluiceApp/EgressGuard/GuardPresetFeed.swift": {
       "owner": "Guard feed/scan",
       "lifecycle": "real app/feature opt-in; NetworkGate; bounded snapshots and refresh",
       "sites": [
@@ -1912,7 +1912,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/HTTPExchange.swift": {
+    "apps/macos/Sources/SluiceApp/Core/HTTPExchange.swift": {
       "owner": "HTTPExchange",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -1925,7 +1925,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Helper.swift": {
+    "apps/macos/Sources/SluiceApp/Takeover/Helper.swift": {
       "owner": "Helper",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2015,7 +2015,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/IPInfoView.swift": {
+    "apps/macos/Sources/SluiceApp/Activity/IPInfoView.swift": {
       "owner": "IPInfoView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2077,7 +2077,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/IPRegionTranslator.swift": {
+    "apps/macos/Sources/SluiceApp/Support/IPRegionTranslator.swift": {
       "owner": "IPRegionTranslator",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2097,7 +2097,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/LANDevices.swift": {
+    "apps/macos/Sources/SluiceApp/Settings/LANDevices.swift": {
       "owner": "LANDevices",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2124,7 +2124,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/License.swift": {
+    "apps/macos/Sources/SluiceApp/App/License.swift": {
       "owner": "LicenseManager",
       "lifecycle": "real-app startup and hourly/foreground sync; credential generation guards; local expiry timer does no networking",
       "sites": [
@@ -2214,7 +2214,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ListReorder.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/ListReorder.swift": {
       "owner": "ListReorder",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2227,7 +2227,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Localization.swift": {
+    "apps/macos/Sources/SluiceApp/Support/Localization.swift": {
       "owner": "Localization",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2240,7 +2240,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/MainMenu.swift": {
+    "apps/macos/Sources/SluiceApp/App/MainMenu.swift": {
       "owner": "MainMenu",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2260,7 +2260,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/MaintenanceSettingsView.swift": {
+    "apps/macos/Sources/SluiceApp/Settings/MaintenanceSettingsView.swift": {
       "owner": "MaintenanceSettingsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2287,7 +2287,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/MenuBar.swift": {
+    "apps/macos/Sources/SluiceApp/MenuBar/MenuBar.swift": {
       "owner": "MenuBar",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2356,7 +2356,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/MenuBarBridge.swift": {
+    "apps/macos/Sources/SluiceApp/MenuBar/MenuBarBridge.swift": {
       "owner": "MenuBarBridge",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2397,7 +2397,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/MenuBarModel.swift": {
+    "apps/macos/Sources/SluiceApp/MenuBar/MenuBarModel.swift": {
       "owner": "MenuBarModel",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2410,7 +2410,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/MitmSettings.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/MitmSettings.swift": {
       "owner": "MitmSettings",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2430,7 +2430,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ModuleList.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/ModuleList.swift": {
       "owner": "ModuleList",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2471,7 +2471,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NativeLogTable.swift": {
+    "apps/macos/Sources/SluiceApp/Panel/NativeLogTable.swift": {
       "owner": "NativeLogTable",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2484,7 +2484,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NetworkExtensionController.swift": {
+    "apps/macos/Sources/SluiceApp/Takeover/NetworkExtensionController.swift": {
       "owner": "NetworkExtensionController",
       "lifecycle": "explicit tunnel operations; wait for acknowledged NE lifecycle; no independent physical-network judgment",
       "sites": [
@@ -2511,7 +2511,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NetworkReading.swift": {
+    "apps/macos/Sources/SluiceApp/Core/NetworkReading.swift": {
       "owner": "Core.NetworkReading",
       "lifecycle": "core verdict reading and link fallback only; control/network generation; notice task cancelled on stop/sleep",
       "sites": [
@@ -2531,7 +2531,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NewProfileSheet.swift": {
+    "apps/macos/Sources/SluiceApp/Profiles/NewProfileSheet.swift": {
       "owner": "NewProfileSheet",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2558,7 +2558,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NodeBrowser.swift": {
+    "apps/macos/Sources/SluiceApp/Nodes/NodeBrowser.swift": {
       "owner": "NodeBrowser",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2655,7 +2655,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NodeLibrary.swift": {
+    "apps/macos/Sources/SluiceApp/Nodes/NodeLibrary.swift": {
       "owner": "NodeLibrary",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2675,7 +2675,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NodeLibraryViews.swift": {
+    "apps/macos/Sources/SluiceApp/Nodes/NodeLibraryViews.swift": {
       "owner": "NodeLibraryViews",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2709,7 +2709,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/NodePicker.swift": {
+    "apps/macos/Sources/SluiceApp/Nodes/NodePicker.swift": {
       "owner": "ExitMeasurement",
       "lifecycle": "explicit bounded measurement; current generation alone publishes; cancellation stops queued probes",
       "sites": [
@@ -2729,7 +2729,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ObservationWatch.swift": {
+    "apps/macos/Sources/SluiceApp/Support/ObservationWatch.swift": {
       "owner": "ObservationWatch",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2742,7 +2742,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/PanelView.swift": {
+    "apps/macos/Sources/SluiceApp/Panel/PanelView.swift": {
       "owner": "PanelView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2755,7 +2755,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/PerformanceProbe.swift": {
+    "apps/macos/Sources/SluiceApp/App/PerformanceProbe.swift": {
       "owner": "PerformanceProbe",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2768,7 +2768,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/PolicyBrowserView.swift": {
+    "apps/macos/Sources/SluiceApp/Policy/PolicyBrowserView.swift": {
       "owner": "PolicyBrowserView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2851,7 +2851,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/PolicyFlow.swift": {
+    "apps/macos/Sources/SluiceApp/Policy/PolicyFlow.swift": {
       "owner": "PolicyFlow",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2871,7 +2871,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/PolicyGroupEditor.swift": {
+    "apps/macos/Sources/SluiceApp/Policy/PolicyGroupEditor.swift": {
       "owner": "PolicyGroupEditor",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2898,7 +2898,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ProfileConfigSection.swift": {
+    "apps/macos/Sources/SluiceApp/Profiles/ProfileConfigSection.swift": {
       "owner": "ProfileConfigSection",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2918,7 +2918,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ProfileDirectoryMonitor.swift": {
+    "apps/macos/Sources/SluiceApp/Profiles/ProfileDirectoryMonitor.swift": {
       "owner": "ProfileDirectoryMonitor",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2945,7 +2945,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ProfileHistory.swift": {
+    "apps/macos/Sources/SluiceApp/Profiles/ProfileHistory.swift": {
       "owner": "ProfileHistory",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2965,7 +2965,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ProfileOverview.swift": {
+    "apps/macos/Sources/SluiceApp/Profiles/ProfileOverview.swift": {
       "owner": "ProfileOverview",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2978,7 +2978,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ProtectedLogForwarder.swift": {
+    "apps/macos/Sources/SluiceApp/Core/ProtectedLogForwarder.swift": {
       "owner": "ProtectedLogForwarder",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -2998,7 +2998,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ProxyChainView.swift": {
+    "apps/macos/Sources/SluiceApp/Policy/ProxyChainView.swift": {
       "owner": "ProxyChainView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3018,7 +3018,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ProxyServicePage.swift": {
+    "apps/macos/Sources/SluiceApp/Settings/ProxyServicePage.swift": {
       "owner": "ProxyServicePage",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3031,7 +3031,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ReleaseHint.swift": {
+    "apps/macos/Sources/SluiceApp/App/ReleaseHint.swift": {
       "owner": "ReleaseHint",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3044,7 +3044,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Reports.swift": {
+    "apps/macos/Sources/SluiceApp/App/Reports.swift": {
       "owner": "ReportCenter",
       "lifecycle": "consented crash/diagnostic uploads; automatic-entry network gate; payload caps and redaction",
       "sites": [
@@ -3064,7 +3064,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RequestActions.swift": {
+    "apps/macos/Sources/SluiceApp/Panel/RequestActions.swift": {
       "owner": "RequestActions",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3084,7 +3084,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RequestInspector.swift": {
+    "apps/macos/Sources/SluiceApp/Panel/RequestInspector.swift": {
       "owner": "RequestInspector",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3111,7 +3111,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RequestsTable.swift": {
+    "apps/macos/Sources/SluiceApp/Panel/RequestsTable.swift": {
       "owner": "RequestsTable",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3152,7 +3152,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ResizableSheet.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/ResizableSheet.swift": {
       "owner": "ResizableSheet",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3186,7 +3186,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RewriteView.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/RewriteView.swift": {
       "owner": "RewriteView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3220,7 +3220,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RouteTrace.swift": {
+    "apps/macos/Sources/SluiceApp/Panel/RouteTrace.swift": {
       "owner": "RouteTrace",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3247,7 +3247,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RuleInspector.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/RuleInspector.swift": {
       "owner": "RuleInspector",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3260,7 +3260,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RuleSetsView.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/RuleSetsView.swift": {
       "owner": "RuleSetsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3322,7 +3322,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/RuleView.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/RuleView.swift": {
       "owner": "RuleView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3447,7 +3447,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Scripts.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/Scripts.swift": {
       "owner": "Scripts",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3502,7 +3502,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ScriptsView.swift": {
+    "apps/macos/Sources/SluiceApp/Rules/ScriptsView.swift": {
       "owner": "ScriptsView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3571,7 +3571,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/ServiceChecksView.swift": {
+    "apps/macos/Sources/SluiceApp/Activity/ServiceChecksView.swift": {
       "owner": "ServiceChecksView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3584,7 +3584,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/SettingsViews.swift": {
+    "apps/macos/Sources/SluiceApp/Settings/SettingsViews.swift": {
       "owner": "SettingsViews",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3597,7 +3597,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Sheets.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/Sheets.swift": {
       "owner": "Sheets",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3631,7 +3631,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/SluiceApp.swift": {
+    "apps/macos/Sources/SluiceApp/App/SluiceApp.swift": {
       "owner": "AppDelegate",
       "lifecycle": "real app only; NWPath startup/old-core fallback; monitors cancelled at termination",
       "sites": [
@@ -3735,7 +3735,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Subscriptions.swift": {
+    "apps/macos/Sources/SluiceApp/Nodes/Subscriptions.swift": {
       "owner": "Subscriptions",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3790,7 +3790,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/System.swift": {
+    "apps/macos/Sources/SluiceApp/Takeover/System.swift": {
       "owner": "SystemProxy/runTool",
       "lifecycle": "proxy status/startup fallback; writes delegated to Helper; command cancellation propagates to child with TERM/KILL and reap",
       "sites": [
@@ -3831,7 +3831,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/TableClickSelection.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/TableClickSelection.swift": {
       "owner": "TableClickSelection",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3844,7 +3844,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/TakeoverKeeper.swift": {
+    "apps/macos/Sources/SluiceApp/Takeover/TakeoverKeeper.swift": {
       "owner": "Core.TakeoverKeeper",
       "lifecycle": "claimed proxy only; paced restoration; user controls release",
       "sites": [
@@ -3885,7 +3885,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/TokenUsageView.swift": {
+    "apps/macos/Sources/SluiceApp/Extensions/TokenUsageView.swift": {
       "owner": "TokenUsageStore",
       "lifecycle": "recorder/page task owns refresh; cancellation suppresses late publication; local scan checks cancellation before ledger save",
       "sites": [
@@ -3898,7 +3898,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/URLCommand.swift": {
+    "apps/macos/Sources/SluiceApp/App/URLCommand.swift": {
       "owner": "URLCommand",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3932,7 +3932,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/UndoToast.swift": {
+    "apps/macos/Sources/SluiceApp/DesignSystem/UndoToast.swift": {
       "owner": "UndoToast",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3959,7 +3959,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Updater.swift": {
+    "apps/macos/Sources/SluiceApp/App/Updater.swift": {
       "owner": "Updater",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -3972,7 +3972,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Views.swift": {
+    "apps/macos/Sources/SluiceApp/App/Views.swift": {
       "owner": "Views",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4013,7 +4013,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/WidgetFeed.swift": {
+    "apps/macos/Sources/SluiceApp/App/WidgetFeed.swift": {
       "owner": "WidgetFeed",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
@@ -4040,7 +4040,7 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/WindowVisibility.swift": {
+    "apps/macos/Sources/SluiceApp/App/WindowVisibility.swift": {
       "owner": "WindowVisibility",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [

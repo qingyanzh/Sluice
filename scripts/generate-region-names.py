@@ -110,7 +110,7 @@ def main():
               f"{credits}\n\nenum IPRegionNames {{\n    static let chinese: [String: String] = [\n")
     rows = [f"        {json.dumps(code)}: {json.dumps(name, ensure_ascii=False)},"
             for code, name in sorted(names.items())]
-    output = ROOT / "apps/macos/Sources/SluiceApp/IPRegionNames.swift"
+    output = ROOT / "apps/macos/Sources/SluiceApp/Support/IPRegionNames.swift"
     output.write_text(header + "\n".join(rows) + "\n    ]\n}\n")
     (ROOT / "resources/iso-codes-LICENSE").write_bytes(sources["iso-codes-LICENSE"])
     print(f"Generated {len(names)} names / {countries} country codes; "

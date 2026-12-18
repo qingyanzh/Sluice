@@ -44,11 +44,10 @@ final class NodesPageTests: XCTestCase {
 
     /// No page works a node's latency out by itself: the readings come from the one lookup.
     func testNoPageReadsLatenciesAroundTheLookup() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SluiceApp").standardized
         var offenders: [String] = []
         // A group's members are counted by `PolicyGroupFacts` (PolicyGroupCellTests).
         for name in ["NodeBrowser.swift", "MenuBar.swift", "PolicyBrowserView.swift", "ActivityInspector.swift", "PolicyGroupFacts.swift"] {
-            let lines = try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).components(separatedBy: "\n")
+            let lines = try String(contentsOf: SourceTree.file(name), encoding: .utf8).components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where line.contains("nodeLatencies[") || line.contains("latencyMs ??") || line.contains("latencyMs != nil }") {
                 offenders.append("\(name):\(i + 1)")
             }

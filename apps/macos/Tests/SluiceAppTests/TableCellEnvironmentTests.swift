@@ -6,8 +6,7 @@ import XCTest
 /// cell 12-07).
 final class TableCellEnvironmentTests: XCTestCase {
     func testNoCellReadsCoreFromTheEnvironment() throws {
-        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SluiceApp").standardizedFileURL
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        let files = SourceTree.files()
         let cell = try NSRegularExpression(pattern: #"struct (\w+Cell)\s*:\s*View\s*\{"#)
         var found: [String] = []
         for file in files {

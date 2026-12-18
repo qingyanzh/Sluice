@@ -456,8 +456,7 @@ final class NetworkPathTests: XCTestCase {
 
     /// The app's code reaches takeover recovery from the network monitor in one place only.
     func testTakeoverRecoveryFollowsTheGenerationInOnePlace() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("Sources/SluiceApp/NetworkReading.swift")
+        let url = SourceTree.file("NetworkReading.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
         let calls = source.components(separatedBy: "networkEnvironmentChanged()").count - 1
         XCTAssertEqual(calls, 1, "NetworkReading.swift calls networkEnvironmentChanged only in networkGenerationChanged")

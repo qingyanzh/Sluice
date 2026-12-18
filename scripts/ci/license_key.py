@@ -2,7 +2,7 @@
 """The license public key gate for app builds (docs/release.md section 0.3).
 
 The app verifies licenses with the Ed25519 key in Info.plist (`SluiceLicensePublicKey`,
-apps/macos/Sources/SluiceApp/License.swift). Without a key that parses, it runs `unchecked`:
+apps/macos/Sources/SluiceApp/App/License.swift). Without a key that parses, it runs `unchecked`:
 no license is checked at all. So a build must either carry a valid key or say out loud that
 it is a development build that skips the check:
 

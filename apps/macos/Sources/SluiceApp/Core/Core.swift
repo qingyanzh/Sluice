@@ -937,10 +937,13 @@ final class Core {
     /// fresh one.
     nonisolated static var developmentCore: URL? {
         if let env = ProcessInfo.processInfo.environment["SLUICE_CORE"], !env.isEmpty { return URL(fileURLWithPath: env) }
-        let target = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("target")
+        // The repository is the nearest folder above this file with the core's Cargo.toml, so
+        // moving this file between source folders never loses the core.
+        var root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        while root.path != "/", !FileManager.default.fileExists(atPath: root.appendingPathComponent("Cargo.toml").path) {
+            root.deleteLastPathComponent()
+        }
+        let target = root.appendingPathComponent("target")
         let modified = { (url: URL) in (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
         return ["release", "debug"].map { target.appendingPathComponent("\($0)/sluice") }
             .filter { FileManager.default.isExecutableFile(atPath: $0.path) }

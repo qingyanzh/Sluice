@@ -36,10 +36,8 @@ final class MenuColumnLayoutTests: XCTestCase {
     /// A value written into the title at a tab stop is measured from the left: once the longest
     /// row widens the menu it ends far from the arrow. The status menu's code writes no tab stops.
     func testStatusMenuWritesNoValueIntoTitles() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources")
         for file in ["SluiceApp/MenuBar.swift", "SluiceApp/MenuBarBridge.swift", "SluiceMenuKit/MenuBar.swift", "SluiceMenuBar/main.swift"] {
-            let text = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            let text = try String(contentsOf: SourceTree.file(file), encoding: .utf8)
             for banned in ["tabStops", "NSTextTab"] {
                 XCTAssertFalse(text.contains(banned), "\(file) writes a value at a tab stop (\(banned)); use a system badge")
             }

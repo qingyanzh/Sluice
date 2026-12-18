@@ -5,10 +5,7 @@ import XCTest
 /// interface cannot drift back one literal at a time.
 final class DesignTokenLintTests: XCTestCase {
     private func sources() throws -> [(String, String)] {
-        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../Sources/SluiceApp").standardized
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "DesignSystem.swift" }
+        let files = SourceTree.files().filter { $0.lastPathComponent != "DesignSystem.swift" }
         return try files.map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
     }
 
@@ -168,8 +165,7 @@ final class DesignTokenLintTests: XCTestCase {
             "\((section as NSString).substring(with: $0.range(at: 1))) in \((section as NSString).substring(with: $0.range(at: 2)))"
         })
         XCTAssertFalse(section.isEmpty, "the override table in apps/macos/Tests/system-overrides.md was not found")
-        let folder = root.appendingPathComponent("apps/macos/Sources/SluiceApp")
-        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        let files = SourceTree.files()
         var used: Set<String> = []
         var unregistered: [String] = []
         for file in files {
@@ -190,8 +186,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// effect only where content passes beneath it. A clip on the page container cut every page
     /// off at the toolbar's edge, so no page had the effect (found 2026-12-05).
     func testMainWindowPagesAreNotClippedAtTheToolbar() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
-        let views = try String(contentsOf: root.appendingPathComponent("apps/macos/Sources/SluiceApp/Views.swift"), encoding: .utf8)
+        let views = try String(contentsOf: SourceTree.file("Views.swift"), encoding: .utf8)
         let clips = views.components(separatedBy: "\n").enumerated()
             .filter { !$0.element.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.element.contains(".clipped(") }
             .map { "Views.swift:\($0.offset + 1)" }
@@ -223,8 +218,7 @@ final class DesignTokenLintTests: XCTestCase {
 
     /// Type tokens are macOS text styles: point sizes appear in `DS` only for the listed exceptions.
     func testTypeTokensAreTextStyles() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
-        let tokens = try String(contentsOf: root.appendingPathComponent("apps/macos/Sources/SluiceApp/DesignSystem.swift"), encoding: .utf8)
+        let tokens = try String(contentsOf: SourceTree.file("DesignSystem.swift"), encoding: .utf8)
         let exceptions = ["navigation", "navigationSelected", "micro", "regionCode"]
         let sized = tokens.components(separatedBy: "\n").filter { $0.contains("Font.system(size:") || $0.contains(".system(size:") }
             .filter { line in !exceptions.contains { line.contains("static let \($0) = ") } }
@@ -455,11 +449,9 @@ final class DesignTokenLintTests: XCTestCase {
         // "保存中…" is "正在保存…".
         let progressive = try NSRegularExpression(pattern: #"\p{Han}中…"#)
         let literal = try NSRegularExpression(pattern: #""((?:[^"\\\n]|\\.)*)""#)
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources").standardized
         var found: [String] = []
         for folder in ["SluiceApp", "SluiceMenuKit"] {
-            let directory = root.appendingPathComponent(folder)
-            for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+            for file in SourceTree.files(folder) {
                 let text = try String(contentsOf: file, encoding: .utf8)
                 for (number, line) in text.components(separatedBy: "\n").enumerated() {
                     let code = line.trimmingCharacters(in: .whitespaces)
@@ -485,11 +477,9 @@ final class DesignTokenLintTests: XCTestCase {
     func testAFailedTestIsCalledFailed() throws {
         let literal = try NSRegularExpression(pattern: #""((?:[^"\\\n]|\\.)*)""#)
         let verdict = try NSRegularExpression(pattern: #"^超时$|个超时|节点超时|超时 ·|· 超时"#)
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources").standardized
         var found: [String] = []
         for folder in ["SluiceApp", "SluiceMenuKit", "SluiceMenuBar"] {
-            let directory = root.appendingPathComponent(folder)
-            for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+            for file in SourceTree.files(folder) {
                 let text = try String(contentsOf: file, encoding: .utf8)
                 // Text matched against the core's own words (`.contains("超时")`) is not interface text.
                 for (number, line) in text.components(separatedBy: "\n").enumerated()

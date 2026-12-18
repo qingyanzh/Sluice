@@ -46,7 +46,7 @@ def modifiers(s, i):
 
 found = []
 folder = sys.argv[1] if len(sys.argv) > 1 else "apps/macos/Sources/SluiceApp"
-for path in sorted(glob.glob(folder + "/*.swift")):
+for path in sorted(glob.glob(folder + "/**/*.swift", recursive=True)):
     s = open(path, encoding="utf-8").read()
     for m in re.finditer(r"\b(Button|Menu|Toggle)\b(?!Style)", s):
         k = m.end()

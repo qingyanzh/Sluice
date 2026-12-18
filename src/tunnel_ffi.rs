@@ -307,10 +307,10 @@ mod tests {
         for duplicate in ["SCDynamicStore", "NWPathMonitor", "interface.hasPrefix", "physicalSignature"] {
             assert!(!swift.contains(duplicate), "extension must read core facts: {duplicate}");
         }
-        let app = include_str!("../apps/macos/Sources/SluiceApp/SluiceApp.swift");
+        let app = include_str!("../apps/macos/Sources/SluiceApp/App/SluiceApp.swift");
         assert!(app.contains("self.core?.coreOwnsTheNetwork == true { return }"), "path monitoring is fallback only");
-        for file in [include_str!("../apps/macos/Sources/SluiceApp/TakeoverKeeper.swift"),
-                     include_str!("../apps/macos/Sources/SluiceApp/Core+SystemProxy.swift")] {
+        for file in [include_str!("../apps/macos/Sources/SluiceApp/Takeover/TakeoverKeeper.swift"),
+                     include_str!("../apps/macos/Sources/SluiceApp/Core/Core+SystemProxy.swift")] {
             assert!(!file.contains("SystemProxy.hasPrimaryService()"), "runtime decisions read the core's primary service");
         }
         for api in ["sluice_physical_dns", "sluice_network_changed", "sluice_network_reset"] {

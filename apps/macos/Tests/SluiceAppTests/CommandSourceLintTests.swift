@@ -7,11 +7,7 @@ import XCTest
 /// a context menu, a toolbar or the command palette that names a command itself fails here.
 final class CommandSourceLintTests: XCTestCase {
     private func sources() throws -> [(name: String, text: String)] {
-        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/SluiceApp")
-        return try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".swift") }.sorted().map {
-            ($0, try String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8))
-        }
+        try SourceTree.files().map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
     }
 
     /// The text between the brace that opens after `start` and the brace that closes it.
@@ -178,9 +174,8 @@ final class CommandSourceLintTests: XCTestCase {
     /// ⌫ runs the object's delete command, never the deletion itself: the command carries the
     /// confirmation, and a handler that deletes directly skips it.
     func testDeleteKeyRunsTheConfirmedCommand() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SluiceApp").standardized
         var offenders: [String] = []
-        for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) where file.pathExtension == "swift" {
+        for file in SourceTree.files() {
             let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where line.contains(".onDeleteCommand") {
                 let window = lines[i..<min(lines.count, i + 5)].joined(separator: "\n")

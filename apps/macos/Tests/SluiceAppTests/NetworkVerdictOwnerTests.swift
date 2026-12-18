@@ -14,8 +14,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
         let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil))
         var found: [(String, String)] = []
         for case let url as URL in enumerator where url.pathExtension == "swift" {
-            let relative = String(url.path.dropFirst(Self.sources.path.count + 1))
-            found.append((relative, try String(contentsOf: url, encoding: .utf8)))
+            found.append((SourceTree.key(url), try String(contentsOf: url, encoding: .utf8)))
         }
         XCTAssertGreaterThan(found.count, 50, "the scan must see the sources")
         return found.sorted { $0.0 < $1.0 }

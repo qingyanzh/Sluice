@@ -105,8 +105,7 @@ final class PolicyGroupCellTests: XCTestCase {
     /// choice, judging the group or reading its note go through `PolicyGroupFacts` (as
     /// `NodesPageTests.testNoPageReadsLatenciesAroundTheLookup` does for readings).
     func testNoPageWorksOutAGroupAroundTheModel() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SluiceApp").standardized
-        let files = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".swift") }
+        let files = SourceTree.files().map(\.lastPathComponent)
         // What only the model does.
         let patterns = [
             "latencyMs ?? -1) >= 0", "latencyMs ?? 0) < 0", "$0.latencyMs != nil }",   // counting members by the core's readings
@@ -121,7 +120,7 @@ final class PolicyGroupCellTests: XCTestCase {
         let owners: Set<String> = ["PolicyGroupFacts.swift", "PolicyOrganization.swift", "Core+Latency.swift", "Core.swift"]
         var offenders: [String] = []
         for name in files where !owners.contains(name) {
-            let lines = try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8).components(separatedBy: "\n")
+            let lines = try String(contentsOf: SourceTree.file(name), encoding: .utf8).components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where patterns.contains(where: line.contains) {
                 offenders.append("\(name):\(i + 1)")
             }

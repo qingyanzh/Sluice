@@ -3,7 +3,7 @@ Interface languages
 The app is written in Simplified Chinese, and the Chinese text is the key. en.lproj/Localizable.strings maps each key to English; zh-Hans.lproj is intentionally empty, so Chinese shows as written. scripts/build-app.sh copies both folders into Sluice.app.
 
 - String literals in Text, Button, Label and Toggle are looked up by SwiftUI. Interpolations become format specifiers: "共 \(n) 个" is the key "共 %lld 个" for an Int and "共 %@ 个" for a String.
-- Text that arrives as a String (component titles, menu items, errors) goes through L() in Sources/SluiceApp/Localization.swift. It tries the exact key, then each line, then each " · " part, then templates with placeholders.
+- Text that arrives as a String (component titles, menu items, errors) goes through L() in Sources/SluiceApp/Support/Localization.swift. It tries the exact key, then each line, then each " · " part, then templates with placeholders.
 
 To add text: write it in Chinese, then add a line to en.lproj/Localizable.strings. To list keys the compiler sees:
   swift build --product SluiceApp -Xswiftc -emit-localized-strings -Xswiftc -emit-localized-strings-path -Xswiftc <dir>
