@@ -670,7 +670,8 @@ struct NoticeStrip: View {
         .padding(.horizontal, 12).frame(height: DS.toolbarControlHeight)
         // The system's glass, faintly tinted with the state, as a toolbar item; before macOS 26
         // the state's wash on the toolbar's neutral control fill.
-        .toolbarGlass(tint: tone.opacity(0.10))
+        // The plain glass: the symbol carries the state, the glass is not tinted with it (user 12-18).
+        .toolbarGlass()
         .fixedSize(horizontal: false, vertical: true)
     }
 

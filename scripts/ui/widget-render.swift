@@ -26,7 +26,7 @@ struct WidgetRender {
                 latest: [], quietLine: "均因出口未验证而暂停"),
             accounts: AccountsWidgetSnapshot(services: [
                 .init(id: "chatgpt", name: "ChatGPT", account: "a•••6@gmail.com", plan: "plus", status: nil,
-                      quotas: [.init(title: "5 小时", remaining: 76, resetsAt: now.addingTimeInterval(3600 * 26), tone: .accent),
+                      quotas: [.init(title: "5 小时", remaining: 9, resetsAt: now.addingTimeInterval(3600 * 26), tone: .problem),
                                .init(title: "本周", remaining: 96, resetsAt: now.addingTimeInterval(86400 * 6), tone: .accent)]),
                 .init(id: "claude", name: "Claude", account: "a•••9@gmail.com", plan: "Pro", status: nil,
                       quotas: [.init(title: "5 小时", remaining: 100, resetsAt: nil, tone: .accent),
@@ -36,7 +36,9 @@ struct WidgetRender {
         let entry = SnapshotEntry(date: now, snapshot: snapshot)
         let sizes: [(WidgetFamily, String, CGSize)] = [(.systemSmall, "small", CGSize(width: 170, height: 170)),
                                                        (.systemMedium, "medium", CGSize(width: 364, height: 170)),
-                                                       (.systemLarge, "large", CGSize(width: 364, height: 382))]
+                                                       (.systemLarge, "large", CGSize(width: 364, height: 382)),
+                                                       // The large card as the desktop drew it on the user's Mac (12-18): about square.
+                                                       (.systemLarge, "large-square", CGSize(width: 344, height: 344))]
         for dark in [false, true] {
             for (family, name, size) in sizes {
                 for kind in ["accounts", "guard"] {
@@ -45,6 +47,8 @@ struct WidgetRender {
                     let card = content
                         .padding(16)
                         .frame(width: size.width, height: size.height)
+                        // Clipped as the desktop clips it: content that does not fit shows cut.
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .background(dark ? Color(white: 0.17) : Color(white: 0.965), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .padding(24)
                         .background(LinearGradient(colors: [Color(red: 0.32, green: 0.24, blue: 0.85), Color(red: 0.1, green: 0.25, blue: 0.7)],

@@ -523,7 +523,7 @@ private struct SubscriptionCard: View {
                 }
                 .padding(12)
                 // A failed update is the subscription's problem (`SubscriptionHealth`).
-                .background(SubscriptionHealth(status).verdict.color.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                .background(DS.quotaTrack, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
         }
         .padding(DS.cardPadding)

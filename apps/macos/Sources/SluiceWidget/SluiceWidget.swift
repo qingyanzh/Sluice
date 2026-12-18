@@ -57,7 +57,13 @@ extension WidgetTone {
         // Fine is the quiet state: ink, not green (user 12-18). Colour marks only what needs a look.
         case .ok: .secondary
         case .attention: .orange
-        case .problem: .red
+        // The app's verdict red (#BB3F44, dark #F08687), not the system red: a ring or dot in the
+        // system red read loud, and the ring's pale track turned pink (user 12-18).
+        case .problem: Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(srgbRed: 0xF0 / 255, green: 0x86 / 255, blue: 0x87 / 255, alpha: 1)
+                : NSColor(srgbRed: 0xBB / 255, green: 0x3F / 255, blue: 0x44 / 255, alpha: 1)
+        })
         case .neutral: .secondary
         case .accent: Color(red: 0x34 / 255, green: 0x64 / 255, blue: 0xC1 / 255)
         }
@@ -277,11 +283,14 @@ struct AccountsWidgetView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
+                GeometryReader { room in
+                let ring = ServiceBlock.diameter(family: family, height: room.size.height,
+                                                 services: services.count, footnotes: footnotes.count)
                 VStack(alignment: .leading, spacing: family == .systemLarge ? 14 : 10) {
                     ForEach(services) { service in
                         // Each service its share of the height, its lines spread over it.
                         ServiceBlock(service: service, family: family, date: entry.date, words: snapshot.words,
-                                     compact: family == .systemMedium)
+                                     compact: family == .systemMedium, ring: ring)
                             // Each service in the middle of its share of the height: the card's room
                             // goes round the groups, not into one empty band at the foot (user 12-17).
                             .frame(maxHeight: .infinity, alignment: .center)
@@ -293,6 +302,7 @@ struct AccountsWidgetView: View {
                 }
                 // One service in the small card sits in its middle; stacked ones share the height.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: family == .systemSmall ? .leading : .topLeading)
+                }
             }
         } else if let snapshot = entry.snapshot, snapshot.accounts != nil {
             // The extension is on but nothing is saved yet: say that, not “not enabled” (VM 12-15).
@@ -315,7 +325,26 @@ private struct ServiceBlock: View {
     /// Half a medium widget.
     var compact = false
 
-    private var diameter: CGFloat { family == .systemLarge ? 78 : family == .systemSmall ? 54 : 52 }
+    /// The ring's size, from `diameter(family:height:services:footnotes:)`.
+    var ring: CGFloat? = nil
+    private var diameter: CGFloat { ring ?? Self.largest(family) }
+
+    private static func largest(_ family: WidgetFamily) -> CGFloat { family == .systemLarge ? 78 : family == .systemSmall ? 54 : 52 }
+
+    /// The rings as large as the card's height lets them be, never larger than `largest`. A fixed
+    /// 78 pt overflowed the real large card (about 345 pt square on the desktop, not the 382 pt
+    /// tall one it was drawn at): the heading touched the top and the last reset line was cut
+    /// (user 12-18). What a service needs besides its ring: heading (with the account in the large
+    /// size), the gap, the ring's foot, the window's name and its reset line.
+    static func diameter(family: WidgetFamily, height: CGFloat, services: Int, footnotes: Int) -> CGFloat {
+        let n = CGFloat(max(1, services))
+        let spacing: CGFloat = family == .systemLarge ? 14 : 10
+        let besides: CGFloat = family == .systemLarge ? 34 + 12 + 4 + 18 + 15 : 20 + 8 + 4 + 15 + (family == .systemSmall ? 0 : 14)
+        // Between services: a gap, the divider, a gap; each footnote a line and a gap.
+        let between = (n - 1) * (spacing * 2 + 1) + CGFloat(footnotes) * (16 + spacing)
+        let room = (height - between) / n - besides
+        return max(36, min(largest(family), room.rounded(.down)))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: family == .systemLarge ? 12 : 8) {
@@ -327,7 +356,7 @@ private struct ServiceBlock: View {
                     }
                     Spacer(minLength: 4)
                     // Where the rings are too small to say it inside, once in the heading.
-                    if service.status == nil, let left = words.left, family != .systemLarge {
+                    if service.status == nil, let left = words.left, diameter < QuotaRing.captionFrom {
                         Text(left).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -359,15 +388,20 @@ private struct QuotaRing: View {
     /// What the figure counts (“剩余”), inside the ring where it has room.
     var caption: String? = nil
 
-    /// As the Claude usage rings measure: the line about 8.5% of the ring, the track the bar's
-    /// colour made pale and plainly a whole circle, the figure and its “%” one size and weight.
+    /// As the Claude usage rings measure: the line about 8.5% of the ring, the track neutral
+    /// grey and plainly a whole circle, the figure and its “%” one size and weight.
     private var line: CGFloat { (diameter * 0.085).rounded() }
+    /// From this size the ring has room to say “剩余” under its figure; smaller, the heading says it.
+    static let captionFrom: CGFloat = 64
     private var tint: Color { quota.remaining == nil ? .secondary : quota.tone.color }
+    /// The whole circle under the arc: one neutral grey under every colour. A colour faded into
+    /// the track read as a second colour, pink under red and pale blue under blue (user 12-18).
+    private var track: Color { Color.primary.opacity(0.1) }
 
     var body: some View {
         VStack(spacing: 3) {
             ZStack {
-                Circle().stroke(tint.opacity(0.2), lineWidth: line)
+                Circle().stroke(track, lineWidth: line)
                 Circle().trim(from: 0, to: min(1, max(0, (quota.remaining ?? 0) / 100)))
                     .stroke(tint, style: StrokeStyle(lineWidth: line, lineCap: .round))
                     .rotationEffect(.degrees(-90))
@@ -377,7 +411,7 @@ private struct QuotaRing: View {
                         .font(.system(size: diameter * 0.23, weight: .semibold))
                         .monospacedDigit().minimumScaleFactor(0.7).lineLimit(1)
                         .contentTransition(.numericText())
-                    if let caption, diameter >= 64 {
+                    if let caption, diameter >= Self.captionFrom {
                         Text(caption).font(.system(size: diameter * 0.12)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -385,7 +419,7 @@ private struct QuotaRing: View {
             }
             .frame(width: diameter, height: diameter)
             .padding(.bottom, 4)
-            Text(quota.title).font(diameter >= 64 ? .subheadline.weight(.semibold) : .caption.weight(.semibold)).lineLimit(1)
+            Text(quota.title).font(diameter >= Self.captionFrom ? .subheadline.weight(.semibold) : .caption.weight(.semibold)).lineLimit(1)
             if showsReset {
                 // Kept when there is no reset, so the rings beside it stay level.
                 Text(reset ?? " ").font(.caption2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)

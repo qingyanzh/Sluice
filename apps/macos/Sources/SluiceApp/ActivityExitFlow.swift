@@ -855,7 +855,7 @@ struct ExitFlowCard: View {
         .overlay {
             if selected { ExitFlowSelection(activeWindow: activeWindow) }
             else if exit.problem != nil {
-                RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(Verdict.problem.color.opacity(0.6), lineWidth: 1)
+                RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(Verdict.problem.color, lineWidth: 1)
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))

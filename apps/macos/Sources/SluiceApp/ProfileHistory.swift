@@ -341,8 +341,8 @@ private struct ChangeCount: View {
                 if change.added == 0, change.removed == 0 {
                     Text("相同").foregroundStyle(DS.ink2)
                 } else {
-                    if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(Color.green) }
-                    if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(Color.red) }
+                    if change.added > 0 { Text(verbatim: "+\(change.added)").foregroundStyle(Verdict.ok.color) }
+                    if change.removed > 0 { Text(verbatim: "−\(change.removed)").foregroundStyle(Verdict.problem.color) }
                 }
             }
         }
@@ -355,7 +355,7 @@ private struct ChangeCount: View {
 private struct DiffLine: View {
     let line: ProfileHistory.Line
     var body: some View {
-        let tone: Color? = line.change == .added ? .green : line.change == .removed ? .red : nil
+        let tone: Color? = line.change == .added ? Verdict.ok.color : line.change == .removed ? Verdict.problem.color : nil
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             Text(verbatim: line.change == .added ? "+" : line.change == .removed ? "−" : "")
                 .foregroundStyle(tone ?? DS.ink2)
@@ -370,6 +370,8 @@ private struct DiffLine: View {
         .font(DS.codeSmall)
         .padding(.vertical, 2)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .background(tone.map { $0.opacity(0.12) } ?? .clear)
+        // A changed line on neutral grey; its + or − in the change's colour says which (user 12-18:
+        // no colour faded into a background).
+        .background(tone == nil ? Color.clear : DS.quotaTrack)
     }
 }
