@@ -87,8 +87,7 @@ private struct EntryRow: View {
         var set = CommandSet()
         set.set(.edit, enabled: enabled, edit)
         set.set(.delete, enabled: enabled,
-                confirm: .alert(.init(title: String(format: L("删除「%@」"), columns.first ?? ""),
-                                      message: L("将从当前配置中移除此条目。可通过“编辑 > 撤销”恢复"), button: L("删除"))), delete)
+                confirm: .undoable, delete)
         return set
     }
     var body: some View {

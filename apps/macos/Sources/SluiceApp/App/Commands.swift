@@ -195,6 +195,9 @@ enum Confirmation {
     /// The system alert: the title states the action and its object (“删除策略组「香港」”), the
     /// message the consequence, the button repeats the verb.
     case alert(Question)
+    /// Not asked: the deletion acts at once and the window offers 撤销 (`Core.offerUndo`), which is
+    /// its safety. For one item only; a deletion of several, or one without undo, asks.
+    case undoable
     /// The command opens its own confirmation sheet (a removal that lists what it reaches).
     case sheet
 
@@ -250,7 +253,7 @@ struct CommandSet {
         let confirmed: @MainActor () -> Void
         switch confirm {
         case .alert(let question): confirmed = { Confirmation.ask(question, perform) }
-        case .sheet: confirmed = perform
+        case .sheet, .undoable: confirmed = perform
         }
         actions[command.id] = CommandAction(enabled: enabled, title: title, confirm: confirm, perform: confirmed)
     }

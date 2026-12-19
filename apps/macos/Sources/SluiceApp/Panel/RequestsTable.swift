@@ -26,7 +26,7 @@ struct DashboardRequestFilters: Equatable {
     func key(_ row: DashboardRequest) -> String { grouping == .application ? row.application : row.host }
 
     /// What the list shows of `source`: the rows passing the kind and search filters,
-    /// grouped by application or host for the sidebar, and the selected group's rows sorted.
+    /// grouped by application or host for the filter bar, and the selected group's rows sorted.
     func apply(to source: [DashboardRequest], sortedBy sortOrder: [KeyPathComparator<DashboardRequest>])
         -> (matching: [DashboardRequest], groups: [String: [DashboardRequest]], rows: [DashboardRequest]) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,7 +40,7 @@ struct DashboardRequestFilters: Equatable {
     }
 }
 
-/// Requests as a table with an app/host sidebar and the inspector on the right: the panel's 最近
+/// Requests as a table with its filters above it and the inspector on the right: the panel's 最近
 /// and 活动 views.
 struct DashboardRequestsView: View {
     typealias Grouping = DashboardRequestFilters.Grouping
@@ -77,10 +77,7 @@ struct DashboardRequestsView: View {
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
     @AppStorage("dashboard.showDetails") private var showDetails = true
-    /// Whether people keep the app list (the panel's sidebar column, `PanelSidebar.swift`) open.
-    @AppStorage("panel.applications") private var showApplications = true
-    /// The view's sidebar, which the panel shows while this view is on screen, and what it lists.
-    @Environment(\.panelSidebar) private var panelSidebar
+    /// What the filter bar above the table shows (`RequestFilterBar`).
     @State private var sources = RequestSources()
     @State private var mitmShown = false
     /// The window's inspector column, and what it shows for this view (`RequestInspection`).
@@ -102,7 +99,7 @@ struct DashboardRequestsView: View {
     @ViewBuilder private var liveBody: some View {
         let source = source
         let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
-        // One map of app titles for the sidebar and the client column, over every row so a
+        // One map of app titles for the filter bar and the client column, over every row so a
         // search does not change how an app is called (`ApplicationRequestFilter.titles`).
         let titles = ApplicationRequestFilter.titles(source.lazy.map(\.owner))
         VStack(spacing: 0) {
@@ -114,6 +111,8 @@ struct DashboardRequestsView: View {
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.\(kind.rawValue)", prompt: "应用、目标或策略", text: $filters.query))
             VStack(spacing: 0) {
+                RequestFilterBar(model: sources)
+                Divider()
                 // The table is built once its width is known, with only the columns that
                 // fit: a table first laid out wider keeps that width when columns hide.
                 Group {
@@ -180,13 +179,11 @@ struct DashboardRequestsView: View {
             }
             inspection.row = key.row
         }
-        // The app or host list in the panel's sidebar column: what it lists follows the rows, and
-        // its choices come back to this view's filters.
+        // The filter bar's list follows the rows, and its choices come back to this view's filters.
         .onChange(of: sourcesState(groups: groups, titles: titles, total: matching.count), initial: true) { _, state in
             sources.update(state)
         }
-        .onChange(of: pageActive, initial: true) { _, shown in attachSidebar(shown) }
-        .onAppear { applyFocus(core.requestFocus) }
+        .onAppear { connectFilters(); applyFocus(core.requestFocus) }
         .onPageVisibility { visible in
             pageVisible = visible
             core.observeActiveConnections(visible && active, source: observer)
@@ -252,7 +249,7 @@ struct DashboardRequestsView: View {
             }
     }
 
-    /// What the sidebar lists for these rows: all requests, then each app or host by name.
+    /// What the filter bar lists for these rows: all requests, then each app or host by name.
     private func sourcesState(groups: [String: [DashboardRequest]], titles: [String: String], total: Int) -> RequestSources.State {
         let byApp = filters.grouping == .application
         let name = { (key: String) in byApp ? titles[key] ?? groups[key]?.first?.owner.name ?? key : key }
@@ -265,12 +262,7 @@ struct DashboardRequestsView: View {
                                     selected: filters.selectedGroup, kind: filters.kind)
     }
 
-    /// Gives the panel this view's list while the view is on screen; hidden, the view keeps it (one
-    /// per view, `PanelView.sidebars`), so the column shows it again at once.
-    private func attachSidebar(_ shown: Bool) {
-        guard shown, let sidebar = panelSidebar else { return }
-        let owner = "panel.\(kind.rawValue)"
-        guard sidebar.owner != owner else { return }
+    private func connectFilters() {
         sources.change = { change in
             switch change {
             case .grouping(let grouping): filters.grouping = grouping; filters.selectedGroup = nil; selection = nil
@@ -278,11 +270,9 @@ struct DashboardRequestsView: View {
             case .kind(let kind): filters.kind = kind
             }
         }
-        sidebar.attach(owner, shown: showApplications, help: L("按应用或主机筛选请求")) { showApplications = $0 }
-        sidebar.show(owner, RequestSourcesList(model: sources))
     }
 
-    /// The height of the table's header and of its status line, which the list's two edges match.
+    /// The height of a table's status line.
     static let edgeHeight: CGFloat = 28
 
     /// A failed connection marks its app or host and is counted in the status line (the
@@ -480,7 +470,7 @@ struct DashboardRequestsView: View {
             ContentUnavailableView {
                 Label { Text(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行")).foregroundStyle(DS.ink) } icon: { Image(systemName: "power") }
             } description: {
-                Text(active ? L("内核运行后，经过 Sluice 的连接将显示在此处") : L("内核运行后，经过 Sluice 的请求将显示在此处")).foregroundStyle(DS.ink2)
+                Text(active ? L("Sluice 运行后，连接将显示在此处") : L("Sluice 运行后，请求将显示在此处")).foregroundStyle(DS.ink2)
             }
         } else if !active && !core.connectionsLoaded && !paused {
             ContentUnavailableView {

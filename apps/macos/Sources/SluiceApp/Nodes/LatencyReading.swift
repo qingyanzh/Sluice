@@ -140,6 +140,6 @@ struct CoreAbsenceStatus: View {
         if starting { ProgressView().controlSize(.mini) }
         else { Image(systemName: "power").foregroundStyle(DS.ink2).accessibilityHidden(true) }
         Text(verbatim: absence).lineLimit(1)
-            .appHelp(starting ? L("内核就绪后显示延迟读数，可切换节点") : L("内核未运行：读数为上次测试的结果或“—”，切换节点需先启动内核"))
+            .appHelp(starting ? L("内核就绪后显示延迟读数，可切换节点") : L("Sluice 未运行：读数为上次测试的结果或“—”，切换节点需先启动 Sluice"))
     }
 }

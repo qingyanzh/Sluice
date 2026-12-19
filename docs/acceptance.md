@@ -100,6 +100,7 @@ FINAL,REJECT
 - 开发版可以为截图或测 CPU 启动，前提是不改动本机网络：启动前核对 `-SluiceE2EPane` 是 `E2ELaunch.destinations` 里的名称（例如出口守护是 `guard`），名称不对时开发版按普通实例启动，会与已安装的应用共用 Helper、停掉用户的内核。
 - 只看性能时可以对正在运行的进程只读采样（`sample <pid>`、`top -pid`）。
 - 日常 Swift 检查排除会启动真实内核的测试组（`AGENTS.md` 的 `swift test --skip` 命令）。用真实内核的测试找 `SLUICE_CORE` 或 `target/release/sluice`，都没有时跳过。
+- 离屏快照不画系统工具栏，也不切页：窗口级问题（工具栏残留、搜索框不对、侧栏移动、检查器反复开合）由 `WindowTourTests` 在真实窗口里逐页切两轮检查，窗口放在屏幕外，不抢焦点。改窗口、侧栏、工具栏或检查器后，用 `SLUICE_TOUR_SHOTS=<目录> swift test --filter WindowTourTests` 看带工具栏的截图。
 - 界面快照基线只在本机（`apps/macos/Tests/SluiceAppTests/Snapshots/`，已忽略），新机器或新系统版本先用 `SLUICE_RECORD_SNAPSHOTS=1` 录一次。
 
 已知的坑：
@@ -124,7 +125,7 @@ FINAL,REJECT
 | T-03 | 在侧栏底部、活动页工具栏和菜单栏开关系统代理，并查看设置窗口“网络接管”的当前接管状态 | `networksetup -getwebproxy/-getsecurewebproxy/-getsocksfirewallproxy` 与开关一致；各处状态同步 | 否 | `apps/macos/Sources/SluiceApp/App/ToolbarControls.swift` `SidebarTakeover`、`SystemProxyToolbarSwitch`<br>`apps/macos/Sources/SluiceApp/Settings/SettingsViews.swift` `SettingsSectionContent.body` |  |
 | T-04 | 系统代理开启时关闭接管 | 先恢复系统代理再停止内核，网络服务的代理设置恢复到开启前 | 否 | `apps/macos/Sources/SluiceApp/Takeover/TakeoverTransition.swift` |  |
 | T-05 | 系统代理开启时退出应用（菜单和 ⌘Q） | 退出前恢复系统代理，内核不残留 | 否 | `apps/macos/Sources/SluiceApp/Core/Core+Lifecycle.swift` `Core.stopForQuit` |  |
-| T-06 | 系统代理开启时用 `kill -9` 结束内核 | 菜单栏提示“系统代理已开启，内核未运行”；在设置中可关闭残留代理 | 否 | `apps/macos/Sources/SluiceApp/Core/Core.swift` `Core.refreshSystemProxy` |  |
+| T-06 | 系统代理开启时用 `kill -9` 结束内核 | 菜单栏提示“系统代理已开启，Sluice 未运行”；在设置中可关闭残留代理 | 否 | `apps/macos/Sources/SluiceApp/Core/Core.swift` `Core.refreshSystemProxy` |  |
 | T-07 | 先用 `networksetup` 设置其他代理，再打开应用 | 显示其他代理的说明，开启 Sluice 不静默覆盖 | 否 | `apps/macos/Sources/SluiceApp/MenuBar/MenuBar.swift` `MenuBarStatusItem.menuNeedsUpdate` |  |
 | T-08 | 快速连续点击系统代理和增强模式开关 | 界面显示最后一次选择，后台按顺序完成；失败时恢复实际状态并提示错误 | 否 | `apps/macos/Sources/SluiceApp/Core/Core.swift` `Core.requestTakeover` |  |
 
@@ -238,7 +239,7 @@ FINAL,REJECT
 | T-88 | 隔离内核的 HTTPS/SVCB、STUN 与回环 SOCKS UDP 夹具；`scripts/vm/run-t86.sh --test privacy`。公网/专用机另核对启用 ECH 的浏览器与 HTTP/3 | ECH 默认关闭；开启后仅经原守护出口查询，保留 ECH、不下发真实地址 hints；失败无物理 DNS 补查，跨域/别名及解密主机安全回退。UDP 三次采样匹配 TCP，错配/旧代次/过期不发送，后续 STUN 不能借 QUIC 流发出；旧配置/未知内核/窄窗口/浅深色可用。VM 抓包无守护域名 DNS 外发，HTTP-only 节点 QUIC 被拒绝；空范围重载后全局只剩 DIRECT，API 拒绝选择范围外节点，撤回配置后恢复 | 是（离线夹具与 VM）；公网浏览器待验 | `src/dns/https.rs`、`src/guard/udp.rs`、`src/router/privacy.rs`、`GuardPrivacyTests`、页面快照 |  |
 | T-89 | 自动执行：`scripts/vm/run-t86.sh --test logvault`（本机虚拟机）。以 root 运行 Helper，预置不同年龄的归档与旧版 `core.previous.log`，经 `SluiceHelper client log` 写入，再以普通用户和 root 删除 | 72 小时内归档保留、超过 7 天删除、各流各管；10 MB 切出有效 gzip；目录与当前文件 `sappnd`、归档 `schg`；`rm -rf`、`sudo rm -rf`、`sudo mv`、root 清空当前文件都失败；Helper 启动的内核写入日志库 | 否 | `apps/macos/Sources/SluiceHelper/LogVault.swift` | 12-05 虚拟机 25 项通过 |
 | T-90 | 自动执行：`scripts/vm/run-t86.sh --test captive`（本机虚拟机；`SLUICE_VM_EXTRA_CORES="sluice-2.1.8=<路径>"` 加旧内核对照）。en0 别名地址上的假认证网络（`scripts/vm/captive/fakeportal.swift`）接管全部域名并返回登录页，服务 DNS 指向它；`scopedprobe` 像系统检测一样把连接绑在 en0 上 | 不开 Sluice 与开增强模式时，绑 en0 的检测都到达认证页；未限定的查询仍经 Sluice；en0 的限定解析器不是隧道 DNS | 否 | `src/sysnet.rs`（`TUNNEL_DNS_KEY`）、`src/privileged.rs` | 12-05 虚拟机：修复后通过；2.1.8 对照 16 秒超时（复现）。12-17 加“开断网保护”一段（打包带 Helper 的应用）：认证页在本地网段时能到达；系统检测发往公网地址（如 captive.apple.com 17.253.144.10）的 SYN 不离开 en0（关断网保护时离开），即无内核时断网保护挡住系统的认证检测（仍作断言）；同日加“内核运行时只放行认证”一段：经 Helper 启动内核、假认证页跳转到 203.0.113.10，`_captiveagent` 与登录页 80/443 离开 en0，其他地址、端口、root 与其他系统账户都不离开，登录后与内核停止后撤下，全部通过。虚拟机是有线网卡，系统自己的 Wi-Fi 认证检测与弹窗要专用机或用户确认 |
-| T-91 | 面板切换最近、活动、DNS、客户端、流量、日志；来回拖动窗口跨过工具栏宽窄切换点（仅图标、图标和文本两种显示模式）；⌥⌘R、窗口菜单、菜单栏“打开面板”、活动页工具栏“面板”各打开一次；关闭主窗口后看面板；在面板点规则、策略组、节点；活动页“正在失败的目标 → 查看”、规则右键“查看命中的请求”、通知“查看日志”、DNS 设置“DNS 缓存”；`sluice://open/requests?view=dns`、`open/logs`、`open/dashboard` | 视图切换固定在工具栏最左，宽时分段、窄时下拉，各视图只出现自己的项，没有项进 `>>`；切走再切回筛选、排序与选中都在；面板只有一个，再次打开只提到最前；关闭主窗口后仍实时更新；跳转打开主窗口对应页；各入口打开面板并定位到对应视图与内容；主窗口侧栏没有请求和日志 | 否 | `apps/macos/Sources/SluiceApp/Panel/PanelView.swift` · `PanelView`、`PanelWindow`、`Core.showPanel`<br>`apps/macos/Sources/SluiceApp/App/URLCommand.swift` |  |
+| T-91 | 面板切换最近、活动、DNS、客户端、流量、日志；来回拖动窗口跨过工具栏宽窄切换点（仅图标、图标和文本两种显示模式）；⌥⌘R、窗口菜单、菜单栏“打开面板”、活动页工具栏“面板”各打开一次；关闭主窗口后看面板；在面板点规则、策略组、节点；活动页“正在失败的目标 → 查看”、规则右键“查看命中的请求”、通知“查看日志”、DNS 设置“DNS 缓存”；`sluice://open/requests?view=dns`、`open/logs`、`open/dashboard` | 六个视图固定在侧栏，侧栏没有别的列表；工具栏只有一个铃铛和当前视图自己的项；应用、主机与处理结果的筛选在表格上方，没有项进 `>>`；切走再切回筛选、排序与选中都在；面板只有一个，再次打开只提到最前；关闭主窗口后仍实时更新；跳转打开主窗口对应页；各入口打开面板并定位到对应视图与内容；主窗口侧栏没有请求和日志 | 否 | `apps/macos/Sources/SluiceApp/Panel/PanelView.swift` · `PanelView`、`PanelWindow`、`Core.showPanel`<br>`apps/macos/Sources/SluiceApp/App/URLCommand.swift` |  |
 
 ### JavaScript 脚本
 

@@ -17,7 +17,7 @@ extension Core {
     /// and anything else that says it. Enhanced mode sets the system proxy as part of itself,
     /// so it is one takeover, never "系统代理 + 增强模式".
     var takeoverDescription: (title: String, problem: String?, on: Bool) {
-        if proxyWithoutCore { return (L("系统代理"), L("内核未运行"), false) }
+        if proxyWithoutCore { return (L("系统代理"), L("Sluice 未运行"), false) }
         if displayedEnhancedModeOn { return (L("增强模式"), nil, true) }
         if displayedSystemProxyOn { return (L("系统代理"), nil, true) }
         return (L("未接管"), nil, false)

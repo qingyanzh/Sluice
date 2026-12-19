@@ -57,7 +57,7 @@ import XCTest
     func testEveryActionComesWithANextStepThatDoesNotRepeatItsButton() {
         let cases = [facts(.failed("x")), facts(.stopped) { $0.proxyWithoutCore = true },
                      facts(.stopped) { $0.hasNodes = false }, facts { $0.takingOver = false }, facts { $0.attention = ["订阅“A”已用 95%"] }]
-        let buttons = ["启动内核", "关闭系统代理", "添加订阅", "添加节点", "查看订阅"]
+        let buttons = ["启动 Sluice", "关闭系统代理", "添加订阅", "添加节点", "查看订阅"]
         for f in cases {
             let s = ActivitySummary.make(f)
             XCTAssertNotNil(s.action)

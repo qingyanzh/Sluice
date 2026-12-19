@@ -226,8 +226,8 @@ extension Core {
     var coreAbsence: String? {
         switch state {
         case .running: nil
-        case .starting: L("正在启动内核")
-        case .stopped, .failed: L("内核未运行")
+        case .starting: L("正在启动 Sluice")
+        case .stopped, .failed: L("Sluice 未运行")
         }
     }
 
@@ -236,7 +236,7 @@ extension Core {
     var testLatencyBlocked: String? {
         guard !canTestNodes else { return nil }
         if state == .running && (reloading || restarting) { return L("正在重载配置") }
-        return coreAbsence ?? L("内核未运行")
+        return coreAbsence ?? L("Sluice 未运行")
     }
 
     /// A latency command's title while it cannot run, with why: “测试延迟（正在启动内核）”, the same

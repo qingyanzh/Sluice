@@ -53,8 +53,8 @@ extension EnvironmentValues {
 // MARK: the window's search, at the top of the sidebar
 
 /// The search at the top of the sidebar (user 12-18: “把搜索框移动到任务栏最上面”): it searches the
-/// page on screen, which says what it searches; on a page with nothing to search it opens the
-/// command search (⌘K: pages, groups, nodes, actions). One field for the window, so it never
+/// page on screen, which says what it searches; on a page with nothing to search the
+/// field gives its place to a button for the command palette (⌘K). One place for the window, so it never
 /// moves as pages change.
 @Observable @MainActor final class WindowSearch {
     private(set) var owner: String?
@@ -105,11 +105,20 @@ struct SidebarSearchField: View {
                                   focusRequest: search.focusRequest)
                     .id(search.owner)
             } else if let openCommands {
-                // The command search in the same field: a click opens ⌘K.
-                SystemSearchField(prompt: "搜索页面与操作  ⌘K", text: .constant(""))
-                    .allowsHitTesting(false)
-                    .overlay { Color.clear.contentShape(Rectangle()).onTapGesture(perform: openCommands) }
-                    .actionHelp("搜索与命令", detail: "查找页面、策略组、节点和操作  ⌘K")
+                // A page with nothing to search: a button for the command palette, drawn as one. As
+                // a copy of the search field it looked like a filter and opened a window instead.
+                // It keeps the field's place, so the list under it never moves.
+                Button(action: openCommands) {
+                    HStack(spacing: 8) {
+                        Image(systemName: AppCommand.commandPalette.icon).foregroundStyle(DS.ink2)
+                        Text(L(AppCommand.commandPalette.shortTitle)).foregroundStyle(DS.ink)
+                        Spacer(minLength: 4)
+                        Text(verbatim: "⌘K").foregroundStyle(DS.ink2)
+                    }
+                    .font(DS.body).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .actionHelp("命令面板", detail: "查找页面、策略组、节点和操作  ⌘K")
             } else {
                 Color.clear
             }
@@ -128,10 +137,15 @@ struct PageSearch: View {
     /// Kept for the call sites; the sidebar's field has one width.
     var full = true
     @Environment(\.windowSearch) private var search
+    @Environment(\.pageActive) private var active
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
-            .onAppear { search?.attach(id, prompt: prompt, text: text) }
-            .onChange(of: prompt) { search?.attach(id, prompt: prompt, text: text) }
+            // A page kept alive appears once and is only hidden and shown after that: the field
+            // follows the page on screen, not the last one built.
+            .onChange(of: active, initial: true) { _, shown in
+                if shown { search?.attach(id, prompt: prompt, text: text) } else { search?.detach(id) }
+            }
+            .onChange(of: prompt) { if active { search?.attach(id, prompt: prompt, text: text) } }
             .onChange(of: text.wrappedValue) { _, value in search?.pageChanged(id, value) }
             .onDisappear { search?.detach(id) }
             .accessibilityHidden(true)
@@ -253,7 +267,12 @@ struct PageBarHost: ViewModifier {
 
 private struct FallbackTitle: ViewModifier {
     let title: String?
-    @ViewBuilder func body(content: Content) -> some View {
-        if let title { content.navigationTitle(L(title)) } else { content }
+    func body(content: Content) -> some View {
+        // The title is declared beside the page, never by wrapping it in a branch: a page that went
+        // from one branch to the other as it was hidden or shown was torn down and built again, so
+        // no page was really kept alive (12-19).
+        content.background {
+            if let title { Color.clear.navigationTitle(L(title)).accessibilityHidden(true) }
+        }
     }
 }

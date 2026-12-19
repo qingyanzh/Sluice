@@ -104,7 +104,13 @@ import SluiceMenuKit
         func included(_ name: String) -> Bool {
             filter.map { $0.split(separator: ",").contains(Substring(name)) } ?? true
         }
+        // A Mac with more than the pages list, beside the empty one above.
+        let (busy, busyCleanup) = try BusyPagesTests.core()
+        defer { busyCleanup() }
         let pages: [(String, AnyView)] = [
+            ("activity-busy", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false, events: BusyPagesTests.problems(5))
+                                        .environment(busy).frame(height: 1000))),
+            ("guard-busy", AnyView(EgressGuardPage().environment(busy).frame(height: 1100))),
             ("activity", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.inspection(), live: false, events: AppEvents(journal: nil)))),
             // K1–K4 on the page: a card's real-connections and service exceptions, K4's failing reason.
             ("activity-k1-k4", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false, events: AppEvents(journal: nil)))),
@@ -279,7 +285,7 @@ import SluiceMenuKit
             ("guard-protocols-narrow", AnyView(Self.guardProtocols(width: 300))),
             ("guard-protocols-legacy", AnyView(GuardProtocolSummary(mode: .block,
                 nodes: [GuardStatus.Node(node: "旧版内核", state: "verified", allowed: true, ips: ["203.0.113.9"], checkedMs: nil, error: nil)],
-                ech: L("内核运行后显示 ECH 策略")).frame(width: 380).padding(20))),
+                ech: L("Sluice 运行后显示 ECH 策略")).frame(width: 380).padding(20))),
             ("guard-quic", AnyView(EgressGuardEditor(entry: Self.quicEntry(), isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),
             ("guard-claude", AnyView(EgressGuardEditor(entry: EgressGuardPreset.builtIn.first { $0.id == "claude" }!.entry(policy: "Proxy", expect: ["203.0.113.0/28"]),
                                                        isNew: false, existing: ["claude"], guardsMail: false, save: { _, _ in }, cancel: {}))),

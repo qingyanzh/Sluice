@@ -81,7 +81,7 @@ import XCTest
         let window = ownerWindow()
         let anchor = ActionHelpAnchorView(frame: NSRect(x: 0, y: 0, width: 34, height: 34))
         window.contentView?.addSubview(anchor)
-        anchor.update(title: "刷新", detail: "内核未运行")
+        anchor.update(title: "刷新", detail: "Sluice 未运行")
         XCTAssertNil(anchor.hitTest(NSPoint(x: 10, y: 10)))
         anchor.beginHover()
         timer.fire()

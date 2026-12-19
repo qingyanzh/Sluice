@@ -509,7 +509,7 @@ struct RuleView: View {
                 // How the answer is reached: a plain fact, not a verdict (6.4); what offline
                 // matching leaves out is in its tooltip.
                 Text(L(running ? "内核判定" : "离线匹配")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
-                    .appHelp(running ? "由运行中的内核判定" : "内核未运行：按配置自上而下离线匹配，跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，策略组的实际选择以运行时为准")
+                    .appHelp(running ? "由运行中的内核判定" : "Sluice 未运行：按配置自上而下离线匹配，跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，策略组的实际选择以运行时为准")
             }
                 if let result {
                     // One run of words that wraps: rule · group → exit, whole (VM 12-15: the rule and the
@@ -761,8 +761,7 @@ struct RuleView: View {
                                           message: L("将从当前配置中移除所选规则。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { deleteRules(several) }
         } else if let local {
             set.set(.delete, enabled: editable && !local.isFinal,
-                    confirm: .alert(.init(title: L("删除规则"), message: String(format: L("将从当前配置中移除规则 %@。可通过“编辑 > 撤销”恢复"), rule.matchKey),
-                                          button: L("删除")))) { delete(local) }
+                    confirm: .undoable) { delete(local) }
         }
         if rule.fromTemplate, let source = rule.source, let id = rule.sourceID {
             // The final rule catches what nothing else does: turning it off is not offered.

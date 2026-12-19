@@ -157,7 +157,7 @@ private struct RuleInspector: View {
                 .appHelp(health.reason ?? "")
         }
         LabeledContent("条目", value: ruleSet.map { L("\(DisplayFormat.count($0.entries)) 条") } ?? DisplayFormat.none)
-            .appHelp(core.state == .running ? "" : L("内核运行后读取规则集"))
+            .appHelp(core.state == .running ? "" : L("Sluice 运行后读取规则集"))
         if let updated = ruleSet?.updated_at, updated > 0 {
             LabeledContent("更新于", value: SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(updated))))
         }
@@ -182,7 +182,7 @@ private struct RuleInspector: View {
                 }
                 LabeledContent(L("选择方式"), value: facts.kind)
                 LabeledContent("选用", value: core.state == .running ? facts.current : DisplayFormat.none)
-                    .appHelp(core.state == .running ? "" : L("内核运行后显示策略组当前的选择"))
+                    .appHelp(core.state == .running ? "" : L("Sluice 运行后显示策略组当前的选择"))
                 if !facts.spreads {
                     LatencyReadingRow(reading: LatencyReading(milliseconds: facts.latency, testing: facts.testing))
                 }

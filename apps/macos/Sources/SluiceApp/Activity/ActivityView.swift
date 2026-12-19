@@ -99,10 +99,10 @@ struct ActivityColumns: View {
         // the window's inspector, not in more groups down the page.
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: inspection.failing, part: .card,
+                ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: inspection.failing,
                                    readings: readings)
                     .modifier(UsageCard())
-                UsageSection(title: L("出口"), detail: L("各出口的当前速率、例外与使用它的应用")) {
+                UsageSection(title: L("出口")) {
                     ActivityExitFlowSection(selection: $selection, inspection: inspection, live: live)
                 }
                 ActivityGlanceRow(stats: stats)

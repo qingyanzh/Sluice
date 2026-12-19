@@ -99,7 +99,7 @@ struct ProxyServicePage: View {
                         if let error { ErrorText(raw: error) }
                         if changes > 0 {
                             FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running,
-                                        revert: load, save: save)
+                                        revert: revert, save: save)
                         }
                     }
                 }
@@ -112,6 +112,8 @@ struct ProxyServicePage: View {
         .onAppear(perform: load)
         .onChange(of: core.configPath) { load() }
         .onChange(of: core.summary.httpListen) { if !dirty { load() } }
+        .onChange(of: lan) { keepDraft() }
+        .onChange(of: [httpPort, socksPort]) { keepDraft() }
     }
 
     @ViewBuilder private var toolbarItems: some View {
@@ -169,7 +171,7 @@ struct ProxyServicePage: View {
                     }
                     CopyValueButton(help: "拷贝代理地址", value: "\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)")
                 } else {
-                    Text(running ? L("未开启") : L("内核运行后可修改")).font(DS.body).foregroundStyle(DS.ink2)
+                    Text(running ? L("未开启") : L("此配置未设置")).font(DS.body).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -202,7 +204,22 @@ struct ProxyServicePage: View {
         lan = saved
         (httpPort, socksPort) = currentPorts
         error = nil
+        // What was typed and not saved, kept while people visit other pages (`Core.formDraft`).
+        guard let draft = core.formDraft(Self.draftPage) else { return }
+        lan = LanSettings(draft: draft, over: saved)
+        if let port = draft["http-port"] { httpPort = port }
+        if let port = draft["socks-port"] { socksPort = port }
     }
+
+    static let draftPage = "service"
+    private func keepDraft() {
+        guard changes > 0 else { core.setFormDraft(Self.draftPage, nil); return }
+        var draft = lan.draft(over: saved)
+        if httpPort != currentPorts.0 { draft["http-port"] = httpPort }
+        if socksPort != currentPorts.1 { draft["socks-port"] = socksPort }
+        core.setFormDraft(Self.draftPage, draft)
+    }
+    private func revert() { core.setFormDraft(Self.draftPage, nil); load() }
 
     private func save() {
         if let problem = lan.problem ?? portProblem { error = problem; return }
@@ -215,7 +232,7 @@ struct ProxyServicePage: View {
                 guard let listen, let (host, old) = SystemProxy.split(listen), String(old) != port else { return nil }
                 return (key, "\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)")
             })
-            if error == nil { saved = next; (httpPort, socksPort) = currentPorts }
+            if error == nil { saved = next; (httpPort, socksPort) = currentPorts; core.setFormDraft(Self.draftPage, nil) }
         }
     }
 }

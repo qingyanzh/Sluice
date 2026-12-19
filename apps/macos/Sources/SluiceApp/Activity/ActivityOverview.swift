@@ -107,7 +107,7 @@ struct ActivitySummary: Equatable {
             return .init(title: L("内核出错"), basis: why, verdict: .problem, action: .startCore, next: L("详细原因见日志页"))
         }
         if f.proxyWithoutCore {
-            return .init(title: L("代理未运行"), basis: L("系统代理仍指向 Sluice，但内核未运行，读取系统代理的应用无法联网"),
+            return .init(title: L("Sluice 未运行"), basis: L("系统代理仍处于开启，但 Sluice 未运行，读取系统代理的应用无法联网"),
                          verdict: .problem, action: .startCore, next: L("任选一项以恢复联网"))
         }
         // Design decision 4: layers 1–3 wait (a warning), in the sidebar's words; a broken exit
@@ -358,36 +358,22 @@ struct ActivityConclusion: View {
     @Binding var nodesIntent: NodesIntent?
     /// The targets that keep failing, held as rows by the page (`ActivityFacts.FailingHold`).
     var failing = ActivityFacts.FailingHold.Shown()
-    /// Which groups to draw: two columns put the status and the setup steps side by side;
-    /// `card` is the activity page's status band (7.4, 2026-12-09).
-    enum Part { case status, setup, both, card }
-    var part: Part = .both
-    /// The band's readings at the right (`card` only).
+    /// What the lead sentence says is moving now.
     var readings: ActivityReadings?
-    @AppStorage(GettingStartedStep.hiddenKey) private var setupHidden = false
-    @AppStorage(GettingStartedStep.customKey) private var customChosen = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @PrivacySetting private var privacy
 
     var body: some View {
         let problems = events.standingProblems
         let summary = ActivitySummary.make(core.activityFacts(problems: problems, privacy: privacy))
-        let steps = GettingStartedStep.current(core, customChosen: customChosen)
-        // No setup row on the activity page (user 12-18: “引导删除了吧”): the lead already says the
-        // next step with its one button; the guide stays in the Help menu.
-        let setup = part == .card ? false : !setupHidden && steps.contains { !$0.done }
-        if part == .card {
-            card(summary: summary, problems: problems, steps: steps, setup: setup)
-        } else {
-            sections(summary: summary, problems: problems, steps: steps, setup: setup)
-        }
+        card(summary: summary, problems: problems)
     }
 
     /// The activity page's lead as Claude's usage page writes its own (12-18): one sentence of
     /// what is in effect (the verdict, its basis, the rate and how traffic is taken over), the one
     /// thing to watch under it in grey, its quiet button; the problems as plain lines after, no
     /// card. No mark and no separate readings: the sentence says it.
-    private func card(summary: ActivitySummary, problems: [AppEvent], steps: [GettingStartedStep], setup: Bool) -> some View {
+    private func card(summary: ActivitySummary, problems: [AppEvent]) -> some View {
         let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
         return VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -406,6 +392,12 @@ struct ActivityConclusion: View {
             .buttonStyle(UsageButtonStyle())
             if untakenRow(summary) { untakenProblemRow }
             ForEach(listed.prefix(3)) { problem in problemRow(problem) }
+            if listed.count > 3 {
+                Button { core.requestedEvents = true } label: {
+                    rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
+                }
+                .buttonStyle(.plain)
+            }
             failingRows
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: problems.count)
@@ -425,44 +417,6 @@ struct ActivityConclusion: View {
 
     /// The verdict's mark and the setup row's mark share one width, so their texts start together.
     static let markWidth: CGFloat = LeadMark.width
-
-    @ViewBuilder private func sections(summary: ActivitySummary, problems: [AppEvent], steps: [GettingStartedStep], setup: Bool) -> some View {
-        if part != .setup { statusSection(summary: summary, problems: problems, setup: setup) }
-        // The setup steps right under the conclusion, in a group of their own so its title names
-        // only them (a title over the status group would name the conclusion "开始使用").
-        if part != .status, setup {
-            Section {
-                GettingStartedRows(steps: steps)
-            } header: {
-                HStack {
-                    Text("开始使用")
-                    Spacer(minLength: 8)
-                    Button("不再显示") { setupHidden = true }.glassButton().focusEffectDisabled()
-                }
-            }
-        }
-    }
-
-    private func statusSection(summary: ActivitySummary, problems: [AppEvent], setup: Bool) -> some View {
-        Section {
-            // While the setup steps show, their "开启系统代理" step is the next step: the
-            // conclusion's own next-step row would say it twice (6.7 rule 5).
-            ConclusionHeader(summary: summary, showsNext: !(setup && summary.action == .turnOnProxy)) {
-                actions(summary.action)
-                if summary.problemLed, let only = problems.first { problemButton(only) }
-            }
-            let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
-            if untakenRow(summary) { untakenProblemRow }
-            ForEach(listed.prefix(3)) { problem in problemRow(problem) }
-            if listed.count > 3 {
-                Button { core.requestedEvents = true } label: {
-                    rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
-                }
-                .buttonStyle(.plain)
-            }
-            failingRows
-        }
-    }
 
     /// The failing rows, then one line counting the targets failing besides them (in the
     /// problems' overflow style), in the same place whenever there are any.
@@ -590,7 +544,7 @@ struct ActivityConclusion: View {
             if core.proxyWithoutCore {
                 Button("关闭系统代理") { core.setSystemProxy(false) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)
             }
-            Button("启动内核") { core.restart() }.buttonStyle(UsageButtonStyle())
+            Button("启动 Sluice") { core.restart() }.buttonStyle(UsageButtonStyle())
         case .turnOnProxy:
             // The page says it and offers it; the switch itself is the sidebar's (12-18: the
             // activity bar no longer repeats the takeover switches).

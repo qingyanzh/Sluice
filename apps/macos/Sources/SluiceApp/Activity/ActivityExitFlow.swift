@@ -107,7 +107,7 @@ struct ActivityExitFlowSection: View {
     }
 
     private var emptyText: String {
-        core.state == .starting ? L("正在启动…") : core.state == .running ? L("暂无联网的应用") : L("内核运行后显示应用及其出口")
+        core.state == .starting ? L("正在启动…") : core.state == .running ? L("暂无联网的应用") : L("Sluice 运行后显示应用及其出口")
     }
 
     /// Exits and guarded apps: the app count is the status band's reading, said once (7.4).

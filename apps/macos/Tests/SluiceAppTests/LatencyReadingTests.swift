@@ -32,9 +32,9 @@ import SluiceMenuKit
     /// inspector's 原因 row, said precisely (a refused connection is not a timeout).
     /// "—" says why it has no figure: the core's state while it does not run, else untested.
     func testNoReadingSaysWhy() {
-        XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: nil), absence: L("内核未运行")), String(format: L("%@，暂无延迟读数"), L("内核未运行")))
+        XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: nil), absence: L("Sluice 未运行")), String(format: L("%@，暂无延迟读数"), L("Sluice 未运行")))
         XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: nil), absence: nil), L("尚未测试延迟"))
-        XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: 120), absence: L("内核未运行")), "120 ms", "a reading keeps its own words")
+        XCTAssertEqual(LatencyCell.help(LatencyReading(milliseconds: 120), absence: L("Sluice 未运行")), "120 ms", "a reading keeps its own words")
     }
 
     @MainActor func testAFailedTestReadsFailedAndKeepsItsReason() {

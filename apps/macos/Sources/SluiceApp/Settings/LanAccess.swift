@@ -32,6 +32,25 @@ struct LanSettings: Equatable {
         }
     }
 
+    /// The edited values that differ from `saved`, as the page's draft keeps them.
+    func draft(over saved: LanSettings) -> [String: String] {
+        var out: [String: String] = [:]
+        if allowLan != saved.allowLan { out["allow-lan"] = allowLan ? "true" : "false" }
+        if gatewayMode != saved.gatewayMode { out["gateway-mode"] = gatewayMode ? "true" : "false" }
+        if user != saved.user { out["user"] = user }
+        if password != saved.password { out["password"] = password }
+        if allowedIPs != saved.allowedIPs { out["lan-allowed-ips"] = allowedIPs }
+        return out
+    }
+    init(draft: [String: String], over saved: LanSettings) {
+        self = saved
+        if let on = draft["allow-lan"] { allowLan = on == "true" }
+        if let on = draft["gateway-mode"] { gatewayMode = on == "true" }
+        if let user = draft["user"] { self.user = user }
+        if let password = draft["password"] { self.password = password }
+        if let ranges = draft["lan-allowed-ips"] { allowedIPs = ranges }
+    }
+
     /// Problems that the core would refuse, in the words the sheet shows.
     var problem: String? {
         if user.isEmpty != password.isEmpty { return L("用户名和密码须同时填写或同时留空") }

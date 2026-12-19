@@ -97,25 +97,23 @@ struct UsageCard: ViewModifier {
     }
 }
 
-/// A titled card: bold title, one grey line, its rows.
+/// A titled card: bold title, its rows; with nothing to list, why, on the title's own line.
 struct UsageSection<Content: View>: View {
     let title: String
-    var detail: String? = nil
+    var empty: String? = nil
     var action: (String, () -> Void)? = nil
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: title).font(DS.usageLead).foregroundStyle(DS.ink)
-                    Spacer(minLength: 8)
-                    if let action {
-                        Button(action.0, action: action.1).buttonStyle(.plain).font(DS.footnote).foregroundStyle(AccentRole.link.color)
-                    }
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(verbatim: title).font(DS.usageLead).foregroundStyle(DS.ink)
+                if let empty { Text(verbatim: empty).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
+                Spacer(minLength: 8)
+                if let action {
+                    Button(action.0, action: action.1).buttonStyle(.plain).font(DS.footnote).foregroundStyle(AccentRole.link.color)
                 }
-                if let detail { Text(verbatim: detail).font(DS.body).foregroundStyle(DS.ink2) }
             }
-            VStack(alignment: .leading, spacing: 8) { content }
+            if empty == nil { VStack(alignment: .leading, spacing: 8) { content } }
         }
         .modifier(UsageCard())
     }

@@ -2,75 +2,29 @@ import AppKit
 import SluiceMenuKit
 import SwiftUI
 
-// The panel's sidebar: the system's sidebar column at the window's root,
-// as the main window's, so it has the same glass, reaches the window's top edge under the window
-// buttons and folds with the system's switch. The request views (最近, 活动) fill it with their
-// app or host list, as they fill the inspector column (`WindowInspector`, the same object: who
-// owns it, its content, whether people keep it open). The other four views have none.
-//
-// User, 12-16: “面板侧边栏现在还没有修好” (its look differed from the main window's sidebar; it
-// hid itself in narrow windows). It was the views' own list under the toolbar until 12-17. The
-// two tries on 12-15 failed because the split view reported its content's ideal width as the
-// window's minimum; the panel's minimum is its own since 12-16 (`PanelMinimumSize`), which the
-// test VM confirmed for this structure on 12-17 (680 pt with the sidebar shown or folded, also
-// after 1640 pt).
+// The panel's sidebar: its six views and nothing else, the same system list as the main window's.
+// For a day (12-18) the app or host list and the outcome filter were in it too: two lists with two
+// selections in one column, the last rows drawn through the filter at its foot (user 12-19:
+// “面板侧栏不能这样设计”). What narrows a table is now above that table (`RequestFilterBar`).
 
-private struct PanelSidebarKey: EnvironmentKey { static let defaultValue: WindowInspector? = nil }
-extension EnvironmentValues {
-    /// The view's own sidebar, which the panel shows in its sidebar column while the view is on
-    /// screen (nil outside the panel).
-    var panelSidebar: WindowInspector? {
-        get { self[PanelSidebarKey.self] }
-        set { self[PanelSidebarKey.self] = newValue }
-    }
-}
-
-/// The panel's sidebar column: its band (window buttons, the switch at the
-/// right edge) and the search at the top, the six views as rows, and under them the list the view
-/// on screen gives (最近 and 活动: apps or hosts).
+/// The panel's sidebar column: the search at the top, the six views as rows.
 struct PanelSidebarColumn: View {
     let selection: Binding<RequestsViewKind>
-    /// Each view's own list (`RequestSourcesList`), empty for the views without one. Every list
-    /// once shown stays in the column and is only shown or hidden: swapping one in on each switch
-    /// put its table back in the window and laid the column out again (profiled 12-18: most of a
-    /// 200–260 ms switch to 最近 or 活动).
-    let sources: [RequestsViewKind: WindowInspector]
     @Environment(\.windowSearch) private var search
 
     var body: some View {
         let current = selection.wrappedValue
-        VStack(spacing: 0) {
-            SidebarList(selection: Binding(get: { selection.wrappedValue }, set: { if let new = $0 { selection.wrappedValue = new } })) {
-                ForEach(RequestsViewKind.allCases) { kind in
-                    SidebarRow(icon: kind.icon, title: kind.title, selected: current == kind)
-                        .appHelp(kind.destinationTitle)
-                        .sidebarListRow(kind)
-                }
+        SidebarList(selection: Binding(get: { selection.wrappedValue }, set: { if let new = $0 { selection.wrappedValue = new } })) {
+            ForEach(RequestsViewKind.allCases) { kind in
+                SidebarRow(icon: kind.icon, title: kind.title, selected: current == kind)
+                    .appHelp(kind.destinationTitle)
+                    .sidebarListRow(kind)
             }
-            .scrollDisabled(true)
-            .frame(height: Self.viewsHeight)
-            ZStack(alignment: .top) {
-                ForEach(RequestsViewKind.allCases) { kind in
-                    if let list = sources[kind], list.owner != nil, let content = list.content {
-                        content
-                            .opacity(kind == current ? 1 : 0)
-                            .allowsHitTesting(kind == current)
-                            .accessibilityHidden(kind != current)
-                    }
-                }
-            }
-            .frame(maxHeight: .infinity)
         }
-        // One width whatever the view: the column took its content's width, narrower for the views
-        // without a list, and the table's left edge moved on each switch (review 12-18).
-        .frame(width: DS.sidebarWidth)
         .safeAreaBar(edge: .top, spacing: 0) {
             if let search { SidebarSearchField(search: search) }
         }
     }
-
-    /// Six system sidebar rows and the list's own margins (measured, macOS 27).
-    static let viewsHeight: CGFloat = CGFloat(RequestsViewKind.allCases.count) * DS.navigationRowHeight + 20
 }
 
 extension RequestsViewKind {
@@ -107,9 +61,9 @@ struct WindowHandleReader: NSViewRepresentable {
     }
 }
 
-/// What a request view's sidebar shows, kept by the view and read by the sidebar column
-/// (`RequestSourcesList`): the view's filters stay the view's; the list only shows them and asks
-/// for changes.
+/// What a request view can be narrowed to, kept by the view and read by its filter bar
+/// (`RequestFilterBar`): the view's filters stay the view's; the bar only shows them and asks for
+/// changes.
 @Observable @MainActor final class RequestSources {
     typealias Grouping = DashboardRequestFilters.Grouping
     struct Entry: Equatable, Identifiable {
@@ -132,72 +86,116 @@ struct WindowHandleReader: NSViewRepresentable {
     enum Change { case grouping(Grouping), select(String?), kind(PanelView.OutboundKind) }
     private(set) var state = State()
     @ObservationIgnored var change: (Change) -> Void = { _ in }
-    /// Unchanged state is not set again: each set redraws the column.
+    /// Unchanged state is not set again: each set redraws the bar.
     func update(_ new: State) { if state != new { state = new } }
 }
 
-/// The app or host list (the user's plan C): at its top the app/host switch,
-/// level with the table's header; under it all requests, then each app or host with its count, a
-/// red dot only where a connection failed; at its foot, level with the table's status line, which
-/// outcomes to show. Names keep one order so live updates never reshuffle them.
+/// The filters of a request view, in one row above its table: whose requests (an app or a host,
+/// from a list with counts) at the left, which outcomes at the right.
+struct RequestFilterBar: View {
+    let model: RequestSources
+    @State private var choosing = false
+
+    var body: some View {
+        let state = model.state
+        let chosen = state.selected.map { key in state.entries.first { $0.id == key } ?? .init(id: key, title: key, process: nil, count: 0, failing: false) }
+        HStack(spacing: DS.inline) {
+            Button { choosing = true } label: {
+                HStack(spacing: 4) {
+                    if let process = chosen?.process {
+                        Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 16, height: 16)
+                    }
+                    Text(verbatim: chosen?.title ?? L("全部来源")).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(DS.footnote).foregroundStyle(DS.ink2).accessibilityHidden(true)
+                }
+            }
+            // As wide as its words; in the narrowest panel the words are cut, never the bar pushed
+            // out of its column.
+            .actionHelp("按应用或主机筛选", detail: "选择一个应用或主机，只看它的请求")
+            .solidPopover(isPresented: $choosing, arrowEdge: .bottom) {
+                RequestSourcesList(model: model) { choosing = false }
+            }
+            // First to its room: the segments beside it need no more than their own words.
+            .layoutPriority(1)
+            if chosen != nil {
+                Button { model.change(.select(nil)) } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.borderless).foregroundStyle(DS.ink2)
+                    .actionHelp("显示全部", detail: "取消按应用或主机筛选")
+                    .accessibilityLabel(L("显示全部"))
+            }
+            Spacer(minLength: DS.inline)
+            GlassSegmented(options: [(PanelView.OutboundKind.all, L("全部"), nil), (.proxy, L("代理"), nil), (.direct, L("直连"), nil), (.reject, L("拒绝"), nil)],
+                           selection: Binding(get: { state.kind }, set: { model.change(.kind($0)) }))
+                .controlSize(.small).fixedSize().frame(maxWidth: 200, alignment: .trailing)
+                .actionHelp("按处理结果筛选", detail: "全部、经代理、直连或被拒绝的请求")
+        }
+        .padding(.horizontal, DS.gutter).padding(.vertical, DS.inline)
+    }
+}
+
+/// The apps or hosts to choose from, in the filter bar's popover: a search, the app/host switch,
+/// then all requests and each app or host with its count, a red dot only where a connection
+/// failed. Names keep one order so live updates never reshuffle them.
 struct RequestSourcesList: View {
     let model: RequestSources
-    private enum Choice: Hashable { case all, group(String) }
+    var chosen: () -> Void = {}
+    @State private var query = ""
 
     var body: some View {
         let state = model.state
         let byApp = state.grouping == .application
-        List(selection: Binding<Choice?>(get: { state.selected.map(Choice.group) ?? .all }, set: { choice in
-            guard let choice else { return }
-            switch choice {
-            case .all: model.change(.select(nil))
-            case .group(let key): model.change(.select(key))
+        let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entries = wanted.isEmpty ? state.entries : state.entries.filter { $0.title.localizedCaseInsensitiveContains(wanted) }
+        VStack(spacing: 0) {
+            VStack(spacing: DS.inline) {
+                GlassSegmented(options: [(RequestSources.Grouping.application, L("应用"), nil), (.host, L("主机"), nil)],
+                               selection: Binding(get: { state.grouping }, set: { model.change(.grouping($0)) }))
+                    .frame(maxWidth: .infinity)
+                SearchField(prompt: byApp ? L("搜索应用") : L("搜索主机"), text: $query, width: nil)
             }
-        })) {
-            row(state.active ? L("全部连接") : L("全部请求"), icon: "tray.full", count: state.total, failing: false)
-                .tag(Choice.all)
-            ForEach(state.entries) { entry in
-                row(entry.title, icon: byApp ? nil : "globe", process: entry.process, count: entry.count,
-                    failing: entry.failing, cut: byApp ? .tail : .head)
-                    .tag(Choice.group(entry.id))
+            .padding(12)
+            Divider()
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if wanted.isEmpty {
+                        row(state.active ? L("全部连接") : L("全部请求"), icon: "tray.full", count: state.total, failing: false, key: nil)
+                    }
+                    ForEach(entries) { entry in
+                        row(entry.title, icon: byApp ? nil : "globe", process: entry.process, count: entry.count,
+                            failing: entry.failing, cut: byApp ? .tail : .head, key: entry.id)
+                    }
+                    if entries.isEmpty, !wanted.isEmpty {
+                        Text(L("无匹配的结果")).font(DS.body).foregroundStyle(DS.ink2).padding(.vertical, 24)
+                    }
+                }
+                .padding(8)
             }
         }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            GlassSegmented(options: [(RequestSources.Grouping.application, L("应用"), nil), (.host, L("主机"), nil)],
-                           selection: Binding(get: { state.grouping }, set: { model.change(.grouping($0)) }))
-                .controlSize(.small).fixedSize()
-                .frame(maxWidth: .infinity).frame(height: DashboardRequestsView.edgeHeight)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            GlassSegmented(options: [(PanelView.OutboundKind.all, L("全部"), nil), (.proxy, L("代理"), nil), (.direct, L("直连"), nil), (.reject, L("拒绝"), nil)],
-                           selection: Binding(get: { state.kind }, set: { model.change(.kind($0)) }))
-                .controlSize(.small).fixedSize()
-                .frame(maxWidth: .infinity).frame(height: DashboardRequestsView.edgeHeight)
-                // Clear of the sidebar's rounded foot and its edges (review 12-18: flush with the
-                // window's corner).
-                .padding(.horizontal, 12).padding(.bottom, 12)
-                .actionHelp("按处理结果筛选", detail: "全部、经代理、直连或被拒绝的请求")
-        }
+        .frame(width: 300, height: 420)
     }
 
-    /// A system list row: selection, focus, row height and keyboard navigation belong to List.
     private func row(_ title: String, icon: String? = nil, process: String? = nil, count: Int, failing: Bool,
-                     cut: Text.TruncationMode = .tail) -> some View {
-        HStack(spacing: 8) {
-            if let process {
-                Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high).frame(width: 16, height: 16)
-            } else if let icon {
-                Image(systemName: icon)
+                     cut: Text.TruncationMode = .tail, key: String?) -> some View {
+        Button { model.change(.select(key)); chosen() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").font(DS.footnote.weight(.semibold)).foregroundStyle(.tint)
+                    .opacity(model.state.selected == key ? 1 : 0)
+                Group {
+                    if let process { Image(nsImage: AppNames.icon(process)).resizable().interpolation(.high) }
+                    else if let icon { Image(systemName: icon).foregroundStyle(DS.ink2) }
+                }
+                .frame(width: 16, height: 16)
+                Text(verbatim: title).foregroundStyle(DS.ink).lineLimit(1).truncationMode(cut)
+                Spacer(minLength: 4)
+                if failing {
+                    Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
+                }
+                Text(DisplayFormat.count(count)).monospacedDigit().foregroundStyle(DS.ink2)
             }
-            Text(verbatim: title).lineLimit(1).truncationMode(cut)
-            Spacer(minLength: 4)
-            if failing {
-                Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
-            }
-            // System sidebar List: the system style turns the count white on the selected row (6.2).
-            Text(DisplayFormat.count(count)).monospacedDigit().foregroundStyle(.secondary)
+            .font(DS.body).padding(.horizontal, 8).frame(height: DS.tableRowHeight).contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .appHelp(failing ? title + L("：有连接失败的请求") : title)
+        .accessibilityAddTraits(model.state.selected == key ? .isSelected : [])
     }
 }

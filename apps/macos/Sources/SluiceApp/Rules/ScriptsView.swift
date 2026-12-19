@@ -170,6 +170,9 @@ struct ScriptsView: View {
                 Label(L("暂无脚本"), systemImage: "curlybraces")
             } description: {
                 Text(L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块"))
+            } actions: {
+                Button(L("前往模块")) { core.requestedPane = .modules }
+                Button(L("打开配置文件")) { NSWorkspace.shared.open(URL(fileURLWithPath: core.configPath)) }
             }
         }
     }
@@ -187,7 +190,7 @@ struct ScriptsView: View {
                 ProgressView().controlSize(.mini)
                 Text(verbatim: String(format: L("正在运行「%@」"), name)).lineLimit(1)
             } else if core.state != .running {
-                Text(L("内核未运行，仅显示配置文件中的脚本"))
+                Text(L("Sluice 未运行，仅显示配置文件中的脚本"))
             }
             Spacer()
             Text(verbatim: count).monospacedDigit()
@@ -231,7 +234,7 @@ struct ScriptsView: View {
         var set = CommandSet()
         guard !chosen.isEmpty else { return set }
         if chosen.count == 1, let script = chosen.first, script.type == "cron" {
-            let why: String? = core.state != .running ? L("运行（内核未运行）")
+            let why: String? = core.state != .running ? L("运行（Sluice 未运行）")
                 : !enabled ? L("运行（脚本已停用）")
                 : !script.enabled ? L("运行（此脚本已停用）")
                 : running.contains(script.name) ? L("正在运行…") : nil

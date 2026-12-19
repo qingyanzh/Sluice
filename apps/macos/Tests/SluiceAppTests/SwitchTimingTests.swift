@@ -15,8 +15,8 @@ final class SwitchTimingTests: XCTestCase {
         DisplayFormat.locale = Locale(identifier: "zh-Hans")
         defer { DisplayFormat.locale = saved }
         let timing = SwitchTiming(start: "准备")
-        timing.mark("启动内核")
-        timing.mark("启动内核")          // repeated progress does not start a new step
+        timing.mark("启动 Sluice")
+        timing.mark("启动 Sluice")          // repeated progress does not start a new step
         timing.mark("正在开启系统代理…")
         let summary = timing.summary(slowerThan: 0, now: .now + .seconds(3))
         XCTAssertNotNil(summary)

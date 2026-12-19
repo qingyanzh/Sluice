@@ -17,6 +17,7 @@ struct GuardServicesList: View {
     /// The list's own width, from its title row: below `foldsBelow` the route goes under the
     /// service's name instead of its own column.
     @State private var width: CGFloat = 0
+    @FocusState private var focused: String?
     static let foldsBelow: CGFloat = 620
     private var folded: Bool { width > 0 && width < Self.foldsBelow }
     private var columns: [RowColumns.Column] {
@@ -67,7 +68,14 @@ struct GuardServicesList: View {
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
-        .onTapGesture { selected = isSelected ? nil : entry.name }
+        .onTapGesture { selected = isSelected ? nil : entry.name; focused = entry.name }
+        // A list for the keyboard too: Tab reaches it, the arrows move the selection, ⌫ removes.
+        .focusable().focused($focused, equals: entry.name).focusEffectDisabled()
+        .onChange(of: focused) { _, now in if now == entry.name, selected == nil { selected = entry.name } }
+        .onKeyPress(.upArrow) { move(-1, from: entry) }
+        .onKeyPress(.downArrow) { move(1, from: entry) }
+        .onKeyPress(.space) { selected = isSelected ? nil : entry.name; return .handled }
+        .onKeyPress(.delete) { commands(entry)[.removeGuard].map { if $0.enabled { $0.perform() } }; return .handled }
         // The form's rows take no row background: the selection is drawn behind the row, in the
         // system's colour for a selection whose list is not focused.
         .background {
@@ -80,6 +88,17 @@ struct GuardServicesList: View {
         .contextMenu { ContextCommands(Self.rowMenu, commands(entry)) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+    }
+
+    private func move(_ step: Int, from entry: EgressGuardSettings.Entry) -> KeyPress.Result {
+        guard let next = Self.neighbour(of: entry.name, step: step, in: entries.map(\.name)) else { return .ignored }
+        selected = next; focused = next
+        return .handled
+    }
+    /// The service `step` rows away; nil past either end.
+    static func neighbour(of name: String, step: Int, in names: [String]) -> String? {
+        guard let index = names.firstIndex(of: name), names.indices.contains(index + step) else { return nil }
+        return names[index + step]
     }
 
     static let rowMenu: [CommandEntry] = [.command(.checkService), .command(.edit), .command(.copyAllowedExits), .separator, .command(.removeGuard)]
@@ -184,7 +203,7 @@ struct GuardServiceDetail: View {
         Section {
             let shown = allNodes ? nodes : Array(nodes.prefix(Self.collapsed))
             if nodes.isEmpty {
-                Text(core.state != .running ? L("内核运行后检测") : L("暂无可检测节点")).foregroundStyle(DS.ink2)
+                Text(core.state != .running ? L("Sluice 运行后检测") : L("暂无可检测节点")).foregroundStyle(DS.ink2)
             }
             ForEach(shown) { node in nodeRow(node) }
             if nodes.count > Self.collapsed {
@@ -222,7 +241,7 @@ struct GuardServiceDetail: View {
         Section {
             let recent = status?.recent ?? []
             LabeledContent("最近拦截") {
-                Text(core.state != .running ? L("内核运行后显示")
+                Text(core.state != .running ? L("Sluice 运行后显示")
                      : recent.isEmpty && (status?.refusals ?? 0) == 0 ? L("暂无被拦截的请求")
                      : String(format: L("共 %@ 次"), DisplayFormat.count(Int(clamping: status?.refusals ?? 0))))
                     .monospacedDigit()
@@ -291,7 +310,7 @@ struct GuardServiceDetail: View {
     private func exitRow(_ range: String, nodes: [GuardStatus.Node]) -> some View {
         let matching = nodes.filter { node in node.allowed && node.ips.contains { EgressGuardSettings.range(range, contains: $0) } }
         return LabeledContent {
-            Text(matching.isEmpty ? L(core.state != .running ? "内核运行后检测" : state.statusError != nil ? "状态读取失败" : state.checking || nodes.contains(where: \.checking) ? "检测中" : "暂无已验证节点")
+            Text(matching.isEmpty ? L(core.state != .running ? "Sluice 运行后检测" : state.statusError != nil ? "状态读取失败" : state.checking || nodes.contains(where: \.checking) ? "检测中" : "暂无已验证节点")
                  : matching.map { subscriptionShortLabel($0.node) }.joined(separator: "、"))
                 .font(DS.footnote).foregroundStyle(matching.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1).truncationMode(.tail)
                 .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
@@ -318,7 +337,7 @@ struct GuardServiceDetail: View {
     }
 
     private var echSummary: String {
-        guard core.state == .running, let privacy = state.status?.privacy else { return L("内核运行后显示 ECH 策略") }
+        guard core.state == .running, let privacy = state.status?.privacy else { return L("Sluice 运行后显示 ECH 策略") }
         return GuardPrivacyText.ech(privacy.ech)
     }
 

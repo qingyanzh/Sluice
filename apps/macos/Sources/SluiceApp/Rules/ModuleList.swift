@@ -384,7 +384,7 @@ private struct ModuleCard: View {
         if status?.skipped != nil { return (L("不适用于本机"), DS.ink2) }
         if let status { return (String(format: L("已应用 %lld 行"), status.lines), DS.ink2) }
         // Enabled in the profile; the core applies it when it runs.
-        return (running ? L("正在应用") : L("内核运行后应用"), DS.ink2)
+        return (running ? L("正在应用") : L("Sluice 运行后应用"), DS.ink2)
     }
 
     var body: some View {

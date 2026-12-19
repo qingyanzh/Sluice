@@ -257,7 +257,7 @@ struct PolicyView: View {
             ThemePicker(title: L("出站模式"), selection: Binding(get: { mode }, set: { core.setMode($0.rawValue) }),
                         choices: OutboundMode.allCases.map { ThemeChoice(value: $0, title: L($0.title)) })
             .disabled(!running || !core.canChangeRouting)
-            .actionHelp("出站模式", detail: !running ? "启动内核后可切换出站模式"
+            .actionHelp("出站模式", detail: !running ? "启动 Sluice 后可切换出站模式"
                         : mode == .direct ? "直接连接模式不经过策略组"
                         : mode == .global ? "所有流量经所选全局出口" : "未命中专用规则的流量使用默认出口")
             if mode == .global {
@@ -465,7 +465,7 @@ struct PolicyView: View {
                 }
             } primaryAction: { ids in
                 guard let id = ids.first, let row = find(id, in: all) else { return }
-                primary(row, organization: organization)
+                primary(row)
             }
             .onDeleteCommand {
                 guard let id = selection, let row = find(id, in: all), row.isGroup else { return }
@@ -477,7 +477,7 @@ struct PolicyView: View {
                 return [NSItemProvider(object: subscriptionNodeLabel(row.option?.name ?? row.group.group) as NSString)]
             }
             // Only over rows: over an empty table it told how to edit rows that are not there.
-            .appHelp(all.isEmpty ? "" : L("双击编辑策略组，或在手动选择组中切换到此节点；右键查看更多操作"))
+            .appHelp(all.isEmpty ? "" : L("双击展开策略组，或切换到手动选择组中的节点；按回车编辑，右键查看更多操作"))
             .overlay {
                 if all.isEmpty { emptyState.transition(.opacity) }
             }
@@ -513,14 +513,13 @@ struct PolicyView: View {
         scrollTarget = PolicyRow.groupID(group)
     }
 
-    /// Double-click and Return: a member of a manual group of a running core is chosen; a group
-    /// this profile owns opens its editor; another opens or closes.
-    private func primary(_ row: PolicyRow, organization: PolicyOrganization) {
+    /// Double-click: a member of a manual group is chosen; every group opens or closes, whoever owns
+    /// it. Editing is 编辑… (↩, the row's menu, the inspector): it used to open on a double-click
+    /// for some groups and not for others.
+    private func primary(_ row: PolicyRow) {
         if let option = row.option {
             guard row.group.isSelectable, row.group.selected != option.name else { return }
             core.select(group: row.group.group, option: option.name)
-        } else if organization.source(of: row.group.group) == nil, core.canChangeProfile {
-            edit(row.group)
         } else {
             expanded(row.group.group).wrappedValue.toggle()
         }
@@ -652,8 +651,7 @@ struct PolicyView: View {
             set.set(.edit, enabled: canChange) { edit(group) }
             let blocked = PolicyChanges.namesInUse(in: text).contains(group.group)
             set.set(.delete, enabled: canChange && !blocked, title: L(blocked ? "删除策略组（仍被规则或其他策略组使用）" : "删除策略组"),
-                    confirm: .alert(.init(title: String(format: L("删除策略组「%@」"), subscriptionNodeLabel(group.group)),
-                                          message: L("将从当前配置中移除此策略组。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { delete(group) }
+                    confirm: .undoable) { delete(group) }
         } else {
             // Shown, not left out: a template's or an import's group is deleted where it comes from.
             set.set(.delete, enabled: false, title: L("删除策略组（来自模板或订阅，需在来源中删除）")) {}
@@ -831,7 +829,7 @@ private struct PolicyCurrentCell: View {
                 .actionHelp(subscriptionNodeLabel(group.selected), detail: "切换此策略组使用的节点")
             } else {
                 Text(verbatim: facts.compactCurrent).cellForeground(group.selected.isEmpty ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.tail)
-                    .appHelp(group.isSelectable && core.state != .running ? L("启动内核后可切换") : subscriptionNodeLabel(group.selected))
+                    .appHelp(group.isSelectable && core.state != .running ? L("启动 Sluice 后可切换") : subscriptionNodeLabel(group.selected))
             }
         }
     }

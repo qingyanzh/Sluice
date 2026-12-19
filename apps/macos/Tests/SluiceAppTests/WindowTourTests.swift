@@ -1,0 +1,207 @@
+import AppKit
+import SwiftUI
+import XCTest
+@testable import SluiceApp
+
+/// The main window and the panel in a real window with the system's toolbar, every page visited
+/// from its sidebar row, twice over. Page snapshots draw one page off screen without a
+/// toolbar and never switch, so they cannot see what switching leaves behind: toolbar items of
+/// the pages before (the panel with six bells, 12-19), a search field still naming another view,
+/// a sidebar that moves under the pointer. The windows sit off every screen and no core runs.
+@MainActor final class WindowTourTests: XCTestCase {
+    private struct Tour {
+        let core: Core
+        let window: NSWindow
+        let cleanup: () -> Void
+    }
+
+    private func open(_ root: (Core) -> AnyView, size: NSSize) throws -> Tour {
+        let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
+        XCTAssertNil(core.api, "the tour never talks to a core")
+        // Nothing of this Mac's network: no exit lookup, no address of its own.
+        core.ipLookup = { _ in throw URLError(.cannotConnectToHost) }
+        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+        let controller = NSHostingController(rootView: root(core).defaultAppStorage(defaults).environment(core)
+            .environment(\.locale, Locale(identifier: "zh_Hans_CN")))
+        controller.sceneBridgingOptions = [.toolbars, .title]
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        window.setContentSize(size)
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        window.orderFront(nil)
+        return Tour(core: core, window: window, cleanup: { window.close(); cleanup() })
+    }
+
+    private func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+        ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+    }
+
+    /// Drawn: neither it nor anything around it is hidden or faded out (a page kept alive).
+    private func isShown(_ view: NSView) -> Bool {
+        var current: NSView? = view
+        while let v = current {
+            if v.isHidden || v.alphaValue < 0.01 || (v.layer?.opacity ?? 1) < 0.01 { return false }
+            current = v.superview
+        }
+        return true
+    }
+
+    /// The list at the window's leading edge that holds the pages.
+    private func sidebar(_ window: NSWindow) throws -> NSTableView {
+        let tables = views(NSTableView.self, in: try XCTUnwrap(window.contentView?.superview ?? window.contentView)).filter(isShown)
+        return try XCTUnwrap(tables.filter { $0.convert($0.bounds, to: nil).minX < 60 }
+            .max { $0.convert($0.visibleRect, to: nil).maxY < $1.convert($1.visibleRect, to: nil).maxY })
+    }
+
+    /// Runs the window until `state` has held for 40 turns in a row, at most `limit` seconds;
+    /// returns every different state on the way.
+    @discardableResult
+    private func settle<S: Equatable>(_ window: NSWindow, limit: TimeInterval = 5, _ state: () -> S) -> [S] {
+        var seen = [state()], same = 0
+        let end = Date().addingTimeInterval(limit)
+        while same < 40, Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.008))
+            window.contentView?.layoutSubtreeIfNeeded()
+            let now = state()
+            if now == seen.last { same += 1 } else { seen.append(now); same = 0 }
+        }
+        return seen
+    }
+
+    /// Chooses a row as a click does: the list selects it and writes the page's binding. (The
+    /// window is never in front, and a list in such a window takes no mouse.)
+    private func click(_ row: Int, of table: NSTableView) throws {
+        XCTAssertTrue(table.window?.makeFirstResponder(table) == true)
+        table.selectRowIndexes([row], byExtendingSelection: false)
+    }
+
+    /// `SLUICE_TOUR_SHOTS=<folder>`: each page as the window draws it, toolbar and sidebar included,
+    /// to look at; the window stays off every screen.
+    private func shoot(_ window: NSWindow, _ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["SLUICE_TOUR_SHOTS"].map({ URL(fileURLWithPath: $0) }) else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l\(window.windowNumber)", folder.appendingPathComponent("\(name).png").path]
+        try process.run()
+        process.waitUntilExit()
+    }
+
+    private func toolbar(_ window: NSWindow) -> [String] {
+        // SwiftUI's separators and spaces carry an identifier made anew each time.
+        (window.toolbar?.items ?? []).filter { !($0.label.isEmpty && $0.paletteLabel.isEmpty && UUID(uuidString: $0.itemIdentifier.rawValue) != nil) }.map { item in
+            let label = item.label.isEmpty ? item.paletteLabel : item.label
+            return label.isEmpty ? item.itemIdentifier.rawValue : label
+        }
+    }
+
+    private func searchPrompt(_ window: NSWindow) -> String? {
+        guard let root = window.contentView?.superview else { return nil }
+        return views(NSSearchField.self, in: root).filter(isShown).first { $0.convert($0.bounds, to: nil).minX < 60 }?.placeholderString
+    }
+
+    /// Everything of the sidebar column that can move under the pointer, in the window: its rows,
+    /// the column itself, the takeover switches, and the window's own frame. The search field gives
+    /// way to the command palette's button on some pages; were that to take other room, the rows move.
+    private func rowPlaces(_ window: NSWindow) -> [String] {
+        guard let table = try? sidebar(window), let root = window.contentView?.superview else { return [] }
+        func place(_ name: String, _ view: NSView) -> String {
+            let f = view.convert(view.bounds, to: nil)
+            return "\(name) \(Int(f.minX.rounded())),\(Int(f.minY.rounded())) \(Int(f.width.rounded()))x\(Int(f.height.rounded()))"
+        }
+        var out = ["window \(Int(window.frame.width))x\(Int(window.frame.height))"]
+        if let scroll = table.enclosingScrollView {
+            out.append(place("column", scroll))
+            out.append("insets \(Int(scroll.contentInsets.top)) \(Int(scroll.contentInsets.bottom))")
+        }
+        for row in 0..<table.numberOfRows {
+            let f = table.convert(table.rect(ofRow: row), to: nil)
+            out.append("row\(row) \(Int(f.minX.rounded())),\(Int(f.minY.rounded())) \(Int(f.width.rounded()))")
+        }
+        let edge = table.convert(table.bounds, to: nil).maxX
+        for view in views(NSControl.self, in: root) where !(view is NSTableView) && isShown(view) {
+            let f = view.convert(view.bounds, to: nil)
+            if f.minX < edge, f.width > 0, f.width < edge, view is NSSwitch || view is NSSegmentedControl {
+                out.append(place("\(type(of: view))", view))
+            }
+        }
+        return out
+    }
+
+    /// What differs between two states, for a failure's message.
+    private func moves(_ before: [String], _ states: [[String]]) -> [String] {
+        states.filter { $0 != before }.map { state in
+            zip(before, state).filter { $0 != $1 }.prefix(6).map { "\($0) -> \($1)" }.joined(separator: "; ")
+                + (before.count == state.count ? "" : " (\(before.count) -> \(state.count) parts)")
+        }
+    }
+
+    func testThePanelKeepsOneToolbarSearchAndSidebarThroughEveryView() throws {
+        let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 760))
+        defer { tour.cleanup() }
+        let window = tour.window
+        tour.core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(PanelRequestsCompareTests.feed.joined(separator: ","))]".utf8))
+        tour.core.connectionsLoaded = true
+        settle(window) { toolbar(window) + rowPlaces(window) }
+        var first: [RequestsViewKind: [String]] = [:]
+        let prompts: [RequestsViewKind: String] = [.recent: "应用、目标或策略", .active: "应用、目标或策略", .dns: "域名、类型或解析结果",
+                                                   .clients: "来源地址", .traffic: "应用、出口或订阅", .logs: "搜索日志"]
+        for round in 1...2 {
+            for (row, kind) in RequestsViewKind.allCases.enumerated() {
+                let before = rowPlaces(window)
+                try click(row, of: try sidebar(window))
+                let places = settle(window) { rowPlaces(window) }
+                settle(window) { toolbar(window) }
+                let items = toolbar(window)
+                if round == 2 { try shoot(window, "panel-\(kind.rawValue)") }
+                XCTAssertEqual(tour.core.preferences.string(forKey: RequestsViewKind.storageKey) ?? "recent", kind.rawValue, "visit \(round): the click did not show the view")
+                XCTAssertLessThanOrEqual(items.filter { $0.contains("通知") }.count, 1, "\(kind), visit \(round): \(items)")
+                if let earlier = first[kind] { XCTAssertEqual(items, earlier, "\(kind): the toolbar differs on the second visit") }
+                first[kind] = items
+                XCTAssertEqual(items.filter { $0.contains("检查器") }.count, [.recent, .active].contains(kind) ? 1 : 0, "\(kind), visit \(round): \(items)")
+                XCTAssertEqual(searchPrompt(window), prompts[kind].map { L($0) }, "\(kind), visit \(round): the search names another view")
+                XCTAssertTrue(places.allSatisfy { $0 == before }, "\(kind), visit \(round): the sidebar moved: \(moves(before, places))")
+            }
+        }
+    }
+
+    func testTheMainWindowKeepsItsToolbarAndSidebarThroughEveryPage() throws {
+        // The lowest height too: there the list scrolls, and a chosen row could be scrolled.
+        for height in [860.0, 692.0] {
+            let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1120, height: height))
+            defer { tour.cleanup() }
+            let window = tour.window
+            settle(window) { toolbar(window) + rowPlaces(window) }
+            var first: [Int: [String]] = [:]
+            for round in 1...2 {
+                let count = try sidebar(window).numberOfRows
+                for row in 0..<count {
+                    let table = try sidebar(window)
+                    // Titles are not pages; a row out of sight cannot be clicked.
+                    let visible = table.enclosingScrollView.map { table.convert($0.contentView.bounds, from: $0.contentView) } ?? table.visibleRect
+                    guard table.delegate?.tableView?(table, isGroupRow: row) != true,
+                          (table as? NSOutlineView).map({ !$0.isExpandable($0.item(atRow: row)) }) ?? true,
+                          visible.contains(table.rect(ofRow: row)) else { continue }
+                    let before = rowPlaces(window)
+                    try click(row, of: table)
+                    let places = settle(window) { rowPlaces(window) }
+                    settle(window) { toolbar(window) }
+                    let items = toolbar(window)
+                    if round == 2 { try shoot(window, "main-\(Int(height))-\(row)") }
+                    XCTAssertEqual(table.selectedRow, row)
+                    XCTAssertLessThanOrEqual(items.filter { $0.contains("通知") }.count, 1, "\(window.title), visit \(round): \(items)")
+                    if let earlier = first[row] { XCTAssertEqual(items, earlier, "\(window.title): the toolbar differs on the second visit") }
+                    first[row] = items
+                    // One switch on a page with an inspector, none on a page without.
+                    let hasInspector = Pane.allCases.contains { L($0.title) == window.title && MainView.inspectorOwner($0) != nil }
+                    if round == 2 { XCTAssertEqual(items.filter { $0.contains("检查器") }.count, hasInspector ? 1 : 0, "\(window.title): \(items)") }
+                    XCTAssertTrue(places.allSatisfy { $0 == before }, "\(window.title) at \(height), visit \(round): the sidebar moved: \(moves(before, places))")
+                }
+            }
+            XCTAssertGreaterThan(first.count, 5, "the pages were clicked")
+        }
+    }
+}

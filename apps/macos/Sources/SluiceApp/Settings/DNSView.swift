@@ -89,10 +89,10 @@ struct DNSCacheView: View {
             .overlay {
                 if core.state != .running {
                     if core.state == .starting {
-                        EmptyState(icon: "network", title: "Sluice 正在启动", detail: "内核运行后自动加载 DNS 缓存")
+                        EmptyState(icon: "network", title: "Sluice 正在启动", detail: "Sluice 运行后自动加载 DNS 缓存")
                     } else {
                         EmptyState(icon: "network", title: "Sluice 未运行",
-                                   detail: "内核运行后可查看和清空 DNS 缓存",
+                                   detail: "Sluice 运行后可查看和清空 DNS 缓存",
                                    action: ("开启系统代理", { core.setSystemProxy(true) }))
                     }
                 } else if !loaded && loadError == nil {

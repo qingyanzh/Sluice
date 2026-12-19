@@ -87,7 +87,7 @@ struct SystemProxyToolbarSwitch: View {
             core.setSystemProxy(!core.displayedSystemProxyOn)
         }
         .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice")
+        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但 Sluice 未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice")
     }
 }
 
@@ -151,7 +151,7 @@ struct SidebarTakeover: View {
             .padding(.leading, 2).padding(.top, 4)
             row("系统代理", icon: "network", on: core.displayedSystemProxyOn,
                 enabled: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
-                detail: core.proxyWithoutCore ? "系统代理已开启，但内核未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice") {
+                detail: core.proxyWithoutCore ? "系统代理已开启，但 Sluice 未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice") {
                 core.setSystemProxy($0)
             }
             .guideAnchor(.systemProxy)

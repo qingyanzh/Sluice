@@ -898,7 +898,7 @@ struct SystemSearchField: NSViewRepresentable {
 
     /// The page on screen offers an inspector: what it shows, and whether people left it open.
     func attach(_ owner: String, shown: Bool, help: String, remember: @escaping (Bool) -> Void) {
-        if self.owner != owner { self.owner = owner; isPresented = shown }
+        if self.owner != owner { Self.atOnce { self.owner = owner; isPresented = shown } }
         // Unchanged values are not set again: each set tells the window to update.
         if self.help != help { self.help = help }
         self.remember = remember
@@ -909,7 +909,16 @@ struct SystemSearchField: NSViewRepresentable {
     }
     func detach(_ owner: String) {
         guard self.owner == owner else { return }
-        self.owner = nil; content = nil; remember = nil
+        Self.atOnce { self.owner = nil; content = nil }
+        remember = nil
+    }
+    /// A page that comes or goes brings its inspector with it at once; only people's own switch
+    /// slides it. Sliding in with a page, the column pushed the whole split view aside and the
+    /// sidebar moved up to 25 pt under the pointer and back (12-19, `WindowTourTests`).
+    private static func atOnce(_ change: () -> Void) {
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
     }
     /// The window moved to another page: an inspector that is not that page's goes with the page
     /// it belonged to (VM 12-12: DNS, 模块 and others showed the nodes or policy inspector). The
@@ -954,12 +963,23 @@ struct WindowInspectorColumn: ViewModifier {
             .environment(\.windowInspector, inspector)
             .inspector(isPresented: Binding(
                 get: { inspector.owner != nil && inspector.isPresented },
-                set: { shown in if inspector.owner != nil, shown != inspector.isPresented { inspector.set(shown) } })) {
+                // The system writes here too, on its own, while it lays the column out for another
+                // page: taken for people's choice, that closed the inspector for good, and in the
+                // panel the column closed and opened without end (12-19). Only a drag of its edge is
+                // people's; the switch and ⌃⌘I go through `toggle`.
+                set: { shown in
+                    guard inspector.owner != nil, shown != inspector.isPresented, NSApp.currentEvent?.type == .leftMouseDragged else { return }
+                    inspector.set(shown)
+                })) {
                 column
                     .inspectorColumnWidth(min: Self.widthRange.lowerBound, ideal: Double(DS.inspectorWidth), max: Self.widthRange.upperBound)
                     .toolbar {
-                        ToolbarSpacer(.flexible)
-                        ToolbarItem(placement: .primaryAction) { InspectorSwitchButton(inspector: inspector) }
+                        // Only over an open inspector: a page with none kept a switch that did
+                        // nothing, and a closed one has its switch among the page's items.
+                        if inspector.owner != nil, inspector.isPresented {
+                            ToolbarSpacer(.flexible)
+                            ToolbarItem(placement: .primaryAction) { InspectorSwitchButton(inspector: inspector) }
+                        }
                     }
             }
     }
@@ -996,12 +1016,9 @@ extension EnvironmentValues {
 private struct WindowTitle: ViewModifier {
     let title: String
     let active: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if active {
-            content.navigationTitle(L(title))
-        } else {
-            content
-        }
+    func body(content: Content) -> some View {
+        // Beside the header, not around it: see `FallbackTitle`.
+        content.background { if active { Color.clear.navigationTitle(L(title)).accessibilityHidden(true) } }
     }
 }
 

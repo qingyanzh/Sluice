@@ -87,7 +87,9 @@ struct EgressGuardView: View {
                     Text(L("服务 · \(settings.entries.count)"))
                 }
             }
-            options(settings)
+            // They act on guarded services: with none there is nothing to set, and a page of
+            // switches that cannot be turned said nothing of why.
+            if !settings.entries.isEmpty || state.killSwitchOn { options(settings) }
         }
         .modifier(GuardToolbar(owner: self, settings: settings))
         // The selected service's detail in the window's inspector: one view for as long as the
@@ -301,11 +303,13 @@ struct EgressGuardView: View {
         .disabled(locked)
         Section {
             option("拦截应用内加密 DNS", detail: "强制使用系统 DNS，确保按域名识别",
-                   isOn: settings.blockEncryptedDNS, enabled: settings.strict) { s, on in s.blockEncryptedDNS = on }
+                   isOn: settings.blockEncryptedDNS, enabled: settings.strict,
+                   status: needs("严格模式", settings.strict)) { s, on in s.blockEncryptedDNS = on }
             option("DNS 本地应答", detail: settings.ech ? "地址在本地应答，HTTPS 记录经守护出口查询" : "受守护域名本地解析，不发往上游",
                    isOn: settings.localDNS, enabled: true) { s, on in s.localDNS = on }
             option("允许 ECH", detail: "增强模式下，经已验证出口查询加密握手配置",
-                   isOn: settings.ech, enabled: settings.localDNS, status: enhancedOnly(settings.ech)) { s, on in s.ech = on }
+                   isOn: settings.ech, enabled: settings.localDNS,
+                   status: needs("DNS 本地应答", settings.localDNS) ?? enhancedOnly(settings.ech)) { s, on in s.ech = on }
         } header: {
             Text("DNS")
         }
@@ -358,7 +362,13 @@ struct EgressGuardView: View {
         return OptionStatus(text: L("需增强模式"), verdict: .attention)
     }
 
+    /// The switch another one waits for, named where it is greyed out.
+    private func needs(_ option: String, _ on: Bool) -> OptionStatus? {
+        on ? nil : OptionStatus(text: String(format: L("需先开启“%@”"), L(option)), verdict: .neutral)
+    }
+
     private func killSwitchStatus(_ settings: EgressGuardSettings) -> OptionStatus? {
+        if !settings.strict && !state.killSwitchOn { return needs("严格模式", false) }
         if (!settings.strict || !settings.killSwitch) && !state.killSwitchOn { return nil }
         if core.summary.networkExtension && core.summary.enhancedMode { return OptionStatus(text: L("由系统隧道提供"), verdict: .neutral) }
         if let other = state.killSwitchConflict, !state.killSwitchOn { return OptionStatus(text: L("与 \(other) 冲突"), verdict: .attention) }
@@ -565,7 +575,7 @@ struct BlockFeed: View {
         if shownBlocks.isEmpty && !networkUnavailable {
             HStack(spacing: 8) {
                 Image(systemName: running ? "checkmark.shield" : "pause.circle").foregroundStyle(DS.ink2)
-                Text(L(running ? "暂无被拦截的请求" : "内核运行后显示")).font(DS.body).foregroundStyle(DS.ink2)
+                Text(L(running ? "暂无被拦截的请求" : "Sluice 运行后显示")).font(DS.body).foregroundStyle(DS.ink2)
             }
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .center)
         } else if !shownBlocks.isEmpty {

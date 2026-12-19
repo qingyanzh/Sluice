@@ -381,7 +381,7 @@ enum NoticeCatalog {
         let title: String = switch outcome {
         case .sameInterface: L("网络已变化，增强模式已切换网关")
         case .otherInterface: L("网络已切换，正在重启增强模式")
-        case .restartingCore: L("网络已变化，正在重新启动内核")
+        case .restartingCore: L("网络已变化，正在重新启动 Sluice")
         case .recheckingGuard: L("网络已变化，正在复查守护出口")
         }
         return AppNotice(code: .networkChanged, subject: "\(outcome)", level: .status, title: title)

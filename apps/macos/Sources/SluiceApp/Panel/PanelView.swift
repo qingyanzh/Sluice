@@ -59,10 +59,6 @@ struct PanelView: View {
     /// to the per-view objects directly, the column wrote its own hiding back into the view it was
     /// leaving and turned that view's inspector off for good (VM 12-16).
     @State private var column = WindowInspector()
-    /// The sidebar column the same way: each view's own (最近 and 活动 fill theirs with the app or
-    /// host list, `PanelSidebar.swift`), the window's column showing the current view's.
-    @State private var sidebars = Dictionary(uniqueKeysWithValues: RequestsViewKind.allCases.map { ($0, WindowInspector()) })
-    @State private var sidebarColumn = WindowInspector()
     /// The sidebar, always there; people fold it with its switch (⌃⌘S).
     @State private var sidebar = SidebarState()
     /// The search at the top of the sidebar: the view on screen's (`PageSearch`).
@@ -93,45 +89,42 @@ struct PanelView: View {
     var body: some View {
         let current = current
         let shown = opened.contains(current) ? opened : opened + [current]
-        // The system's sidebar column, as the main window's (3.3), always there (user 12-18: the
-        // panel's top “也应该这样”): its band and search at the top, the six views as its rows,
-        // and under them, for 最近 and 活动, the app or host list. It used to come and go with
-        // the view (only 最近 and 活动 had a list), and every switch to or from another view
-        // folded or opened the split view's column and laid the window out again.
+        // The system's sidebar column, as the main window's (3.3), always there: the search at the
+        // top, the six views as its rows (`PanelSidebarColumn`).
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
-            PanelSidebarColumn(selection: selection, sources: sidebars)
+            PanelSidebarColumn(selection: selection)
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
         } detail: {
             ZStack(alignment: .top) {
                 ForEach(shown) { kind in
                     view(kind)
                         .environment(\.windowInspector, inspectors[kind])
-                        .environment(\.panelSidebar, sidebars[kind])
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .modifier(PageBarHost(window: AnyView(NoticeStrip(events: core.events, toolbarButton: true)), title: kind.title))
+                        // Outside the bar as well: the bar reads it too. Inside it only, all six
+                        // views took themselves for the one on screen and each kept its bell in
+                        // the toolbar (12-19, `WindowTourTests`).
                         .environment(\.pageActive, pageActive && kind == current)
-                        .modifier(PageBarHost(window: AnyView(NoticeStrip(events: core.events, toolbarButton: true))))
                         .opacity(kind == current ? 1 : 0)
                         .allowsHitTesting(kind == current)
                         .accessibilityHidden(kind != current)
                 }
             }
             .transaction { $0.animation = nil }
+            // The theme's buttons are the page's: on the split view they also drew the system's
+            // sidebar switch, as words (“隐藏边栏”).
+            .themeButtons()
             // The tables keep their own minimum (`DashboardRequestsView`).
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.pageWidth, contentWidth)
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
         }
         .modifier(WindowInspectorColumn(inspector: column))
-        .themeButtons()
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
         .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
                                       presented: inspectors[current]?.isPresented ?? false), initial: true) {
             Self.mirror(inspectors[current], into: column)
-        }
-        .onChange(of: InspectorMirror(view: current, owner: sidebars[current]?.owner,
-                                      presented: sidebars[current]?.isPresented ?? false), initial: true) {
-            Self.mirror(sidebars[current], into: sidebarColumn)
         }
         // ⌘K is the main window's palette (3.3: an entry to the panel's views too): from here it
         // brings the main window forward with the palette open (VM 12-12: nothing happened).
@@ -172,7 +165,6 @@ struct PanelView: View {
             return
         }
         if column.owner != owner {
-            if let shown = column.owner { column.detach(shown) }
             column.attach(owner, shown: source.isPresented, help: source.help) { [weak source] in source?.set($0) }
             column.show(owner, content)
         } else if column.isPresented != source.isPresented {
@@ -191,18 +183,15 @@ struct PanelView: View {
     }
 }
 
-/// A panel view's bar: its name as the title and its own items (`PageBar`). The view switch is the
+/// A panel view's own toolbar items; its name is the title the panel gives it (`PageBarHost`). The view switch is the
 /// sidebar's rows since 12-18; `selection` and `expanded` are kept for the call sites.
 struct PanelToolbar<Items: View>: ViewModifier {
     let owner: RequestsViewKind
     let selection: Binding<RequestsViewKind>
     let expanded: Bool
     let items: Items
-    @Environment(\.pageActive) private var active
     func body(content: Content) -> some View {
-        content
-            .navigationTitle(L(owner.title))
-            .modifier(PageToolbar(items: items))
+        content.modifier(PageToolbar(items: items))
     }
 }
 
@@ -239,8 +228,6 @@ struct PanelWindow: View {
             .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
             .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "panel") })
             .onDisappear { core.setWindowVisible(false, source: "panel") }
-            .navigationTitle("面板")
-            .hidingSystemToolbarTitle()
             .themeRoot()
             .tint(DS.accent)
             // The window's minimum is the panel's own, 680 × 480, never what its content reports:

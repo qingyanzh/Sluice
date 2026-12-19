@@ -60,7 +60,7 @@ extension Core {
         do {
             try p.run()
         } catch {
-            failStart(NoticeCatalog.actionFailed(L("启动内核"), error))
+            failStart(NoticeCatalog.actionFailed(L("启动 Sluice"), error))
             return
         }
         process = p

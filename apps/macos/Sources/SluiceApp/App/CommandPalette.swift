@@ -7,6 +7,7 @@ struct PaletteCommand: Identifiable, Equatable {
         case mode(String)
         case select(group: String, option: String)
         case systemProxy(Bool)
+        case enhancedMode(Bool)
         case reload
         case testAll
         case updateSubscriptions
@@ -49,9 +50,11 @@ enum CommandPaletteModel {
         var running = false
         var canChangeRouting = false
         var canTakeOver = false
+        var canEnhance = false
         var canTest = false
         var busy = false
         var systemProxyOn = false
+        var enhancedModeOn = false
         var mode = "rule"
         /// The groups' facts (`PolicyGroupFacts`), as the policy page and the status menu read them.
         var groups: [PolicyGroupFacts] = []
@@ -76,6 +79,10 @@ enum CommandPaletteModel {
         if s.canTakeOver {
             out.append(command(.systemProxy, .systemProxy(!s.systemProxyOn), subtitle: s.systemProxyOn ? "关闭，恢复直连" : "开启，自动启动代理服务",
                                keywords: "system proxy 代理 开关 开启 关闭"))
+        }
+        if s.canEnhance {
+            out.append(command(.enhancedMode, .enhancedMode(!s.enhancedModeOn), subtitle: s.enhancedModeOn ? "关闭，恢复之前的接管方式" : "开启，接管不遵循系统代理的应用",
+                               keywords: "enhanced mode tun 增强 模式 开关 开启 关闭"))
         }
         if s.running, !s.busy {
             out.append(command(.reload, .reload, subtitle: "重新读取配置并应用", keywords: "reload 重新载入"))
@@ -180,9 +187,10 @@ struct CommandPalette: View {
         CommandPaletteModel.Snapshot(
             running: core.state == .running, canChangeRouting: core.canChangeRouting,
             canTakeOver: core.canRequestTakeover && (core.summary.httpListen != nil || core.summary.socksListen != nil),
+            canEnhance: core.canRequestTakeover,
             canTest: core.canTestNodes && !core.isMeasuringLatency,
             busy: core.reloading || core.restarting || core.takeoverBusy || core.updatingSubscriptions,
-            systemProxyOn: core.displayedSystemProxyOn, mode: core.mode, groups: core.realStrategyGroups.map(core.groupContext().facts), groupLabels: core.groupLabels,
+            systemProxyOn: core.displayedSystemProxyOn, enhancedModeOn: core.displayedEnhancedModeOn, mode: core.mode, groups: core.realStrategyGroups.map(core.groupContext().facts), groupLabels: core.groupLabels,
             profiles: core.profileNames,
             activeProfile: URL(fileURLWithPath: core.configPath).deletingPathExtension().lastPathComponent,
             hasSubscriptions: !core.realSubscriptions.isEmpty, scripts: core.scriptStatus, scripting: core.scriptingEnabled, hasGuards: !core.guardSettings.entries.isEmpty,
@@ -332,6 +340,7 @@ struct CommandPalette: View {
         case .mode(let mode): core.setMode(mode)
         case .select(let group, let option): core.select(group: group, option: option)
         case .systemProxy(let on): core.setSystemProxy(on)
+        case .enhancedMode(let on): core.requestEnhancedMode(on)
         case .reload: core.reload()
         case .runScript(let name): Task { if let error = await core.runScript(name) { core.fail(L("运行脚本"), message: error) } }
         case .events: core.requestedEvents = true

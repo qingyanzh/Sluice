@@ -430,7 +430,7 @@ extension Core {
             defer { Task { await self.settleKillSwitchAfterSwitch(to: next.enhancedMode ? .enhanced : .system, succeeded: switched) } }
             do {
                 try activate(name, in: store)
-                timing.mark("启动内核")
+                timing.mark("启动 Sluice")
                 try await ensureCoreRunning()
                 if proxyWasOn { try await writeSystemProxy(true, using: takeoverSystem) }
                 switched = true

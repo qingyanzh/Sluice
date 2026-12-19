@@ -186,7 +186,7 @@ struct NodeTestRecord: Decodable, Equatable {
 
     /// What the inspectors write when a node has no record in the last day.
     nonisolated static func noRecordHelp(coreRunning: Bool) -> String {
-        coreRunning ? L("近 24 小时没有延迟测试记录") : L("内核未运行，读不到测试记录")
+        coreRunning ? L("近 24 小时没有延迟测试记录") : L("Sluice 未运行，读不到测试记录")
     }
 }
 

@@ -20,10 +20,13 @@ struct ActivityGlanceRow: View {
     var body: some View {
         // Two sections of the usage page's rows under the exits, apart by space (12-18).
         VStack(alignment: .leading, spacing: 16) {
-            UsageSection(title: L("订阅"), detail: L("各订阅的流量余量与到期"), action: (L("在节点页查看"), { core.requestedPane = .nodes })) {
+            // With nothing to list, the card is its title and why, in one line.
+            UsageSection(title: L("订阅"), empty: core.realSubscriptions.isEmpty ? (core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")) : nil,
+                         action: (L("在节点页查看"), { core.requestedPane = .nodes })) {
                 subscriptionRows
             }
-            UsageSection(title: L("本次流量"), detail: L("本次运行经各来源的流量"), action: (L("按应用查看"), { core.showPanel(.traffic) })) {
+            UsageSection(title: L("本次流量"), empty: hasTraffic ? nil : L(core.state == .running ? "暂无流量" : "Sluice 运行后显示本次运行的流量与去向"),
+                         action: (L("按应用查看"), { core.showPanel(.traffic) })) {
                 trafficRows
             }
         }
@@ -38,32 +41,6 @@ struct ActivityGlanceRow: View {
         }
     }
 
-    @ViewBuilder private var cards: some View {
-        GlancePart(title: L("订阅"), action: (L("在节点页查看"), { core.requestedPane = .nodes })) { subscriptions }
-        Rectangle().fill(DS.hairline).frame(height: 1)
-        GlancePart(title: L("本次流量"), action: (L("按应用查看"), { core.showPanel(.traffic) })) { traffic }
-    }
-
-    // MARK: This Mac's network
-
-    @ViewBuilder private var network: some View {
-        let local = local ?? core.localAddresses()
-        let v4 = local.first { $0.family == .ipv4 }
-        let v6 = local.first { $0.family == .ipv6 }
-        GlanceRow(L("网络")) {
-            Text(verbatim: core.networkVerdict.title).foregroundStyle(Self.tone(core.networkVerdict.severity))
-        }
-        GlanceRow(L("接口")) { Text(verbatim: v4?.displayName ?? DisplayFormat.none) }
-        GlanceRow(L("本机 IPv4")) { Text(verbatim: v4?.address ?? DisplayFormat.none).font(DS.code).textSelection(.enabled) }
-        GlanceRow(L("本机 IPv6")) {
-            Text(verbatim: v6?.address ?? L("无")).font(v6 == nil ? DS.body : DS.code).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-        }
-        if let ports = proxyPorts {
-            GlanceRow(L("代理端口")) { Text(verbatim: ports).font(DS.code) }
-        }
-    }
-
-    private var proxyPorts: String? { Self.ports(core.summary) }
     /// "HTTP 6152 · SOCKS 6153": the listeners' ports, here and in the inspector.
     static func ports(_ summary: ConfigSummary) -> String? {
         let parts = [summary.httpListen.map { "HTTP " + port($0) }, summary.socksListen.map { "SOCKS " + port($0) }].compactMap { $0 }
@@ -79,18 +56,15 @@ struct ActivityGlanceRow: View {
     }
     static func port(_ listen: String) -> String { listen.split(separator: ":").last.map(String.init) ?? listen }
 
-    private func openNetworkSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") { NSWorkspace.shared.open(url) }
-    }
-
     // MARK: Usage rows
+
+    /// At most this many rows a card; what is left out is counted under them, never dropped.
+    static let rows = 4
+    private var hasTraffic: Bool { stats.map { $0.up > 0 || $0.down > 0 } ?? false }
 
     @ViewBuilder private var subscriptionRows: some View {
         let list = SubscriptionHealth.byUrgency(core.realSubscriptions)
-        if list.isEmpty {
-            Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.body).foregroundStyle(DS.ink2)
-        }
-        ForEach(list.prefix(4)) { status in
+        ForEach(list.prefix(Self.rows)) { status in
             let health = SubscriptionHealth(status)
             let expiry: String? = health.verdict != .ok ? health.word : status.expiryDate.map { SubscriptionHealth.expiryText($0) }
             let expiryText = Text(verbatim: expiry.map { " · " + $0 } ?? "").foregroundStyle(health.verdict == .ok ? DS.ink2 : health.verdict.color)
@@ -101,61 +75,25 @@ struct ActivityGlanceRow: View {
                      value: Text(verbatim: status.remainingFraction == nil ? DisplayFormat.none
                                  : DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0)))
         }
+        if list.count > Self.rows {
+            Text(String(format: L("另有 %lld 个订阅"), list.count - Self.rows)).font(DS.body).foregroundStyle(DS.ink2)
+        }
     }
 
     @ViewBuilder private var trafficRows: some View {
-        if let stats, stats.up > 0 || stats.down > 0 {
+        if let stats, hasTraffic {
+            // The core counts a subscription's node by its reference (`@source/name`), the catalog's id.
             let sources = Dictionary(core.catalogNodes.map { ($0.id, $0.source) }, uniquingKeysWith: { first, _ in first })
-            let shares = TrafficSourceShare.make(stats, sources: sources, chains: chains)
+            let shares = TrafficSourceShare.listed(TrafficSourceShare.make(stats, sources: sources, chains: chains), rows: Self.rows)
             let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
-            ForEach(shares.prefix(4)) { share in
+            ForEach(shares) { share in
                 UsageRow(title: Text(verbatim: share.name),
                          fraction: total > 0 ? Double(share.bytes) / Double(total) : 0,
                          value: Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes, precision: .detail)))
             }
-        } else {
-            Text(L(core.state == .running ? "暂无流量" : "内核运行后显示本次运行的流量与去向")).font(DS.body).foregroundStyle(DS.ink2)
         }
     }
 
-    // MARK: Subscriptions
-
-    @ViewBuilder private var subscriptions: some View {
-        // Most urgent first (`SubscriptionHealth.byUrgency`): one ending tomorrow was hidden in
-        // “另有 N 个” behind a larger plan (VM round 13).
-        let list = SubscriptionHealth.byUrgency(core.realSubscriptions)
-        if list.isEmpty {
-            Text(core.hasNodes ? L("暂无订阅，节点均为手动添加") : L("暂无订阅")).font(DS.footnote).foregroundStyle(DS.ink2)
-        }
-        // Apart by more than their own lines are, so two plans do not read as one (review 12-18).
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(list.prefix(3)) { subscription in GlanceSubscription(status: subscription) }
-        }
-        if list.count > 3 {
-            Text(String(format: L("另有 %lld 个订阅"), list.count - 3)).font(DS.footnote).foregroundStyle(DS.ink2)
-        }
-    }
-
-    // MARK: Traffic
-
-    /// This run's traffic by whose it was: the share of each
-    /// subscription, the hand-added nodes and direct, so it reads beside the subscriptions' quotas.
-    /// The total each way is the inspector's 本次运行, the rate the status bar's, per app the panel's.
-    @ViewBuilder private var traffic: some View {
-        if let stats, stats.up > 0 || stats.down > 0 {
-            // The core counts a subscription's node by its reference (`@source/name`), the catalog's id.
-            let sources = Dictionary(core.catalogNodes.map { ($0.id, $0.source) }, uniquingKeysWith: { first, _ in first })
-            let shares = TrafficSourceShare.make(stats, sources: sources, chains: chains)
-            let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
-            ForEach(shares.prefix(3)) { share in TrafficSourceRow(share: share, total: total) }
-            if shares.count > 3 {
-                let rest = shares.dropFirst(3).reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
-                TrafficSourceRow(share: TrafficSourceShare(name: String(format: L("其他 %lld 项"), shares.count - 3), kind: .other, bytes: rest), total: total)
-            }
-        } else {
-            Text(L(core.state == .running ? "暂无流量" : "内核运行后显示本次运行的流量与去向")).font(DS.footnote).foregroundStyle(DS.ink2)
-        }
-    }
 }
 
 /// Where this run's bytes went: one subscription, the hand-added nodes, or direct.
@@ -165,6 +103,14 @@ struct TrafficSourceShare: Identifiable, Equatable {
     let kind: Kind
     let bytes: UInt64
     var id: String { name }
+
+    /// The first `rows` shares and, past them, the rest as one, so the rows add up to the total.
+    static func listed(_ shares: [TrafficSourceShare], rows: Int) -> [TrafficSourceShare] {
+        guard shares.count > rows else { return shares }
+        let rest = shares.dropFirst(rows)
+        return shares.prefix(rows) + [TrafficSourceShare(name: String(format: L("其他 %lld 项"), rest.count), kind: .other,
+                                                         bytes: rest.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) })]
+    }
 
     /// Sums the core's per-node totals (both ways) by the subscription each node came from; direct
     /// is the core's own DIRECT counter. All from one read of the counters, so every figure only
@@ -187,71 +133,6 @@ struct TrafficSourceShare: Identifiable, Equatable {
         if chained > 0 { out.append(TrafficSourceShare(name: L("链路"), kind: .manual, bytes: chained)) }
         if direct > 0 { out.append(TrafficSourceShare(name: L("直连"), kind: .direct, bytes: direct)) }
         return out.sorted { ($0.bytes, $0.kind == .direct ? 0 : 1, $0.name) > ($1.bytes, $1.kind == .direct ? 0 : 1, $1.name) }
-    }
-}
-
-/// A share of this run's traffic: its name, the bytes and the percent, a small bar below.
-struct TrafficSourceRow: View {
-    let share: TrafficSourceShare
-    let total: UInt64
-    var body: some View {
-        let fraction = total > 0 ? Double(share.bytes) / Double(total) : 0
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: share.name).font(DS.body).foregroundStyle(share.kind == .subscription ? DS.ink : DS.ink2).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes, precision: .detail)).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
-                Text(verbatim: DisplayFormat.percent(fraction, rounding: .down)).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
-                    .frame(minWidth: 32, alignment: .trailing)
-            }
-            ShareBar(fraction: fraction).accessibilityHidden(true)
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A part of the facts card: its title, a quiet action at its right, its rows.
-struct GlancePart<Content: View>: View {
-    let title: String
-    var action: (String, () -> Void)?
-    @ViewBuilder var content: Content
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: title).font(DS.heading)
-                Spacer(minLength: 8)
-                if let action {
-                    Button(action.0, action: action.1).buttonStyle(.plain).font(DS.footnote).foregroundStyle(.tint)
-                }
-            }
-            .padding(.bottom, 4)
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// One of the third row's cards: a title, a quiet action at its right, rows of facts.
-struct GlanceCard<Content: View>: View {
-    let title: String
-    var action: (String, () -> Void)?
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: title).font(DS.heading)
-                Spacer(minLength: 8)
-                if let action {
-                    Button(action.0, action: action.1).buttonStyle(.plain).font(DS.footnote).foregroundStyle(.tint)
-                }
-            }
-            .padding(.bottom, 4)
-            content
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .activityCard()
     }
 }
 

@@ -393,7 +393,7 @@ private struct WindowNotices: View {
                 }.padding(.horizontal, DS.gutter).padding(.vertical, 8)
             }
             if core.proxyWithoutCore && !core.takeoverBusy && page != .activity {
-                Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但内核未运行",
+                Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但 Sluice 未运行",
                        detail: "代理服务未就绪，可重新开启系统代理，或关闭系统代理恢复直连") {
                     Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
                     Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
@@ -556,7 +556,9 @@ struct MainView: View {
         .modifier(UndoMenuBridge())
         .overlay { if paletteShown { CommandPalette(shown: $paletteShown, pane: $selection) } }
         // The inspector is the page's on screen: another page's leaves with it.
-        .onChange(of: selection) { _, pane in windowInspector.keep(only: pane.flatMap(Self.inspectorOwner)) }
+        // With the page itself, not with its row a moment earlier: between two pages that both have
+        // one the column closed and opened again.
+        .onChange(of: pane) { _, pane in windowInspector.keep(only: pane.flatMap(Self.inspectorOwner)) }
         .onChange(of: core.requestedPalette, initial: true) { _, asked in
             guard asked else { return }
             core.requestedPalette = false
