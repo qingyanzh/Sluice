@@ -129,9 +129,15 @@ struct PolicyView: View {
     var previewSelection: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// Built once per profile text and set of groups, not on every redraw: it indexes every rule
+    /// by its policy, and a profile of thousands of rules redrawn with each latency reading kept
+    /// the page busy for seconds after it opened (user 12-19: “策略页才能稳定内容”).
+    @State private var organizationCache = OrganizationCache()
     private var organization: PolicyOrganization {
-        PolicyOrganization(document: document, groups: core.policyGroups)
+        organizationCache.value(document: document, generation: documentGeneration, groups: core.policyGroups)
     }
+    /// Bumped when `document` is replaced (`refreshText`).
+    @State private var documentGeneration = 0
 
     var body: some View {
         let organization = organization
@@ -716,7 +722,7 @@ struct PolicyView: View {
 
     private func refreshText() {
         let fresh = core.readConfig()
-        if text != fresh { text = fresh; document = StructuredConfig(fresh) }
+        if text != fresh { text = fresh; document = StructuredConfig(fresh); documentGeneration += 1 }
         draft.refresh(path: core.configPath, disk: fresh)
     }
     /// Opens the editor for a group named by a notice. A group this profile does not own (a
@@ -1211,5 +1217,19 @@ private struct PolicyMemberInspector: View {
             }
         }
         .formStyle(.cards)
+    }
+}
+
+
+/// The policy page's `PolicyOrganization`, kept until the profile text or the groups change.
+/// A reference held in `@State`, so filling it while the page is drawn redraws nothing.
+@MainActor final class OrganizationCache {
+    private var key: (generation: Int, groups: [PolicyGroup])?
+    private var cached: PolicyOrganization?
+    func value(document: StructuredConfig, generation: Int, groups: [PolicyGroup]) -> PolicyOrganization {
+        if let key, let cached, key.generation == generation, key.groups == groups { return cached }
+        let made = PolicyOrganization(document: document, groups: groups)
+        key = (generation, groups); cached = made
+        return made
     }
 }

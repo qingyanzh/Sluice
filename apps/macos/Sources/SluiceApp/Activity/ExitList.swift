@@ -21,7 +21,7 @@ struct ExitList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(listed.enumerated()), id: \.element.id) { index, exit in
+            ForEach(Array(model.exits.enumerated()), id: \.element.id) { index, exit in
                 if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, Self.markWidth + 24).padding(.trailing, 12) }
                 row(exit)
             }
@@ -30,16 +30,12 @@ struct ExitList: View {
         .padding(.horizontal, -12).padding(.vertical, -12)
     }
 
-    /// The exits something goes through, or that something needs looking at: an exit with no app,
-    /// no traffic and nothing to say (the default route while all traffic goes elsewhere) was a
-    /// block holding an address and a dash, and its address is the inspector's 公网出口.
-    private var listed: [ExitFlowModel.Exit] {
-        let busy = model.exits.filter { exit in
-            let apps = leaving(exit)
-            return exit.rate > 0 || !apps.named.isEmpty || apps.folded > 0 || exit.blocked > 0
-                || !ExitReading.exceptions(exit).isEmpty || selection == .exit(exit.id)
-        }
-        return busy.isEmpty ? model.exits : busy
+    /// An exit nothing goes through and nothing is wrong with: kept in its place, faded, so the
+    /// list does not jump as traffic comes and goes (review 12-19; leaving it out moved the rest).
+    private func idle(_ exit: ExitFlowModel.Exit) -> Bool {
+        let apps = leaving(exit)
+        return exit.rate == 0 && apps.named.isEmpty && apps.folded == 0 && exit.blocked == 0
+            && ExitReading.exceptions(exit).isEmpty && selection != .exit(exit.id)
     }
 
     private func row(_ exit: ExitFlowModel.Exit) -> some View {
@@ -54,9 +50,14 @@ struct ExitList: View {
                     if let role = ExitReading.role(exit) {
                         Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
                     }
+                    // The route with its address where it fits, the route alone where it does not
+                    // (cut in the middle, the address read “…8.51.100.24”); the address is the inspector's.
                     if let route = ExitReading.routeAndAddress(exit, privacy: privacy) {
-                        Text(verbatim: route).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
-                            .lineLimit(1).truncationMode(.middle)
+                        ViewThatFits(in: .horizontal) {
+                            Text(verbatim: route).lineLimit(1).fixedSize()
+                            if let short = ExitReading.route(exit) { Text(verbatim: short).lineLimit(1).truncationMode(.tail) }
+                        }
+                        .font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
                     }
                     Spacer(minLength: 12)
                     FigureWithUnit(value: flowReading(exit.rateDown, exit.rateUp)).fixedSize()
@@ -71,6 +72,7 @@ struct ExitList: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12).padding(.vertical, 12)
+        .opacity(idle(exit) ? 0.5 : 1)
         // The whole block chooses the exit; the apps in front of it choose themselves.
         .background {
             Button { pick(.exit(exit.id)) } label: {

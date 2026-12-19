@@ -1202,6 +1202,20 @@
         ],
         [
           "async",
+          "refreshProfilesInBackground",
+          "Task { [weak self] in",
+          1,
+          "e84f32108f4f471a98b23676eee121cb0ab6eb19a54b439d6ffcce16083825ab"
+        ],
+        [
+          "async",
+          "refreshProfilesInBackground",
+          "let read = await Task.detached(priority: .userInitiated) { reader.namesAndKinds() }.value",
+          1,
+          "28b4418d2014f14542d0dd87358f8cb9cc498f0682463bc2d0dfe120ff6a052e"
+        ],
+        [
+          "async",
           "requestTakeover",
           "Task { @MainActor in",
           1,
@@ -2135,9 +2149,9 @@
         [
           "async",
           "file",
-          "checkUpdate: { Task { await extensionManager.download() } },",
+          "checkUpdate: { Task { await extensionManager.checkForUpdate() } },",
           1,
-          "9d48a34ca160a8ed3bd1e637833b6c49d99ead675adc935ee73923897c7e751d"
+          "a9c1f50d60da09eb4f8d3af8e8dca22b51593faf07a548bed75b0559ed60a351"
         ],
         [
           "async",
@@ -2379,9 +2393,9 @@
         [
           "async",
           "icon",
-          "checkUpdate: { Task { await manager.download() } },",
+          "checkUpdate: { Task { await manager.checkForUpdate() } },",
           1,
-          "0e08c0bc03bd93d16a2638c0417b5d16e3e63d1ed43dfaddb606541eb8455bd1"
+          "2425915e24ea8ec107df8105e31e615953b8c3349882fbdb1909712a3256e2e9"
         ],
         [
           "async",
@@ -3751,14 +3765,14 @@
       "sites": [
         [
           "async",
-          "file",
+          "types",
           ".task(id: RefreshContext(running: core.state == .running, active: pageActive, port: core.summary.apiPort, requestID: requestID)) {",
           1,
           "bcb961b6da9554d14961a8584ff06d237e87a85b3da99ad892e87e21f66f8589"
         ],
         [
           "system-write",
-          "file",
+          "types",
           "action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"

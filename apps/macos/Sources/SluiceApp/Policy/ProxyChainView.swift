@@ -151,7 +151,7 @@ struct ProxyChainEditor: View {
                             let index = hops.firstIndex(where: { $0.id == hop.id }) ?? 0
                             HStack(spacing: 12) {
                                 Image(systemName: "line.3.horizontal").foregroundStyle(DS.ink2)
-                                    .frame(width: 28, height: 40).contentShape(Rectangle()).appHelp("拖动调整顺序")
+                                    .frame(width: 20, height: 28).contentShape(Rectangle()).appHelp("拖动调整顺序")
                                     .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .named("proxyChainHops"))
                                         .onChanged { value in
                                             draggedHop = hop.id
@@ -164,11 +164,10 @@ struct ProxyChainEditor: View {
                                             guard let target = hoveredHop else { return }
                                             _ = ProxyChainReorder.move(hop.id, onto: target, in: &hops)
                                         })
-                                VStack(spacing: 4) {
-                                    // A hop's place is a label: secondary ink, not the accent.
-                                    Text("\(index + 1)").font(DS.heading).foregroundStyle(DS.ink2)
-                                    Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转").font(DS.body).foregroundStyle(DS.ink2)
-                                }.frame(width: 40)
+                                // A hop's place on one line, as a list's label column (the number over
+                                // the word doubled every row's height, user 12-19).
+                                Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转 \(index)")
+                                    .font(DS.body).foregroundStyle(DS.ink2).frame(width: 56, alignment: .leading)
                                 SheetPicker(selection: $hop.node, choices:
                                     choices.filter { candidate in candidate.id == hop.node || !hops.contains(where: { $0.node == candidate.id }) }
                                         .map { SheetChoice(value: $0.id, title: $0.label) }
@@ -180,23 +179,32 @@ struct ProxyChainEditor: View {
                                 Spacer(minLength: 0)
                                 Button { hops.removeAll { $0.id == hop.id } } label: { Image(systemName: "minus") }
                                     .buttonStyle(RoundIconStyle()).disabled(hops.count <= 2).actionHelp("移除节点", detail: "从链路中移除此中转节点")
-                            }.padding(.vertical, 12).padding(.horizontal, 12)
+                            }.padding(.vertical, 4).padding(.horizontal, 12)
                                 .rowHighlight(selected: false, hovering: hoveredHop == hop.id, in: Rectangle())
                                 .opacity(draggedHop == hop.id ? 0.6 : 1)
                                 .background(GeometryReader { geometry in
                                     Color.clear.preference(key: ProxyChainHopFrames.self, value: [hop.id: geometry.frame(in: .named("proxyChainHops"))])
                                 })
                         }
-                    }.padding(.vertical, 8)
+                        // Adding a relay is the list's last row, inside it (it sat apart under an empty card).
+                        Divider().padding(.leading, 12)
+                        Button { ProxyChainHop.insertRelay(in: &hops) } label: {
+                            Label(L("添加中转"), systemImage: "plus.circle").frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.plain).foregroundStyle(hops.count >= 16 ? DS.ink2 : AccentRole.link.color)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .disabled(hops.count >= 16)
+                    }.padding(.vertical, 4)
                         .animation(DS.spring, value: hops.map(\.id))
                 }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
+                    // As tall as its rows, scrolling past eight hops: a fixed 240 pt card left a
+                    // blank half under two hops (user 12-19).
+                    .frame(height: min(CGFloat(hops.count) * 42 + 52, 380))
                     .onPreferenceChange(ProxyChainHopFrames.self) { hopFrames = $0 }
                     .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     .groupedCard()
                 if loading { ProgressView("正在读取节点…").controlSize(.small) }
-                Button("添加中转", systemImage: "plus") { ProxyChainHop.insertRelay(in: &hops) }
-                    .glassButton().disabled(hops.count >= 16)
-            }.frame(minHeight: 240, maxHeight: .infinity)
+            }
             VStack(alignment: .leading, spacing: 12) {
                 DisclosureGroup("节点协议与使用范围") {
                     VStack(alignment: .leading, spacing: 8) {
@@ -218,7 +226,7 @@ struct ProxyChainEditor: View {
                 }
             }
         }
-        .resizableSheet(width: 640, minWidth: 560, minHeight: 480, idealHeight: 560)
+        .fittedSheet(width: 600)
         .disabled(saving).interactiveDismissDisabled(saving)
         .task { await load() }
         .libraryRemoval($removal) { dismiss() }

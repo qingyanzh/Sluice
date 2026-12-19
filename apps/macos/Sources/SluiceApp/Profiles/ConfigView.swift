@@ -139,9 +139,9 @@ struct ConfigView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onAppear { core.refreshProfiles(); load() }
+        .onAppear { core.refreshProfilesInBackground(); load() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            core.refreshProfiles()
+            core.refreshProfilesInBackground()
             if !draft.busy { load() }
         }
         // Validation feedback belongs to the submitted version of the text.

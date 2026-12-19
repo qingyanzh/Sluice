@@ -17,6 +17,19 @@ struct LogsView: View {
 
     /// Which lines to show: everything, one routing decision per connection, the core's
     /// other messages, or only warnings and errors.
+    @State private var kindList = RequestSources()
+
+    /// The sidebar's list: routing, system and problem lines, with how many of each.
+    static func kinds(_ logs: [LogLine], selected: Kind) -> RequestSources.State {
+        let symbols: [Kind: String] = [.routing: "arrow.triangle.branch", .system: "gearshape", .problems: "exclamationmark.triangle"]
+        let entries = [Kind.routing, .system, .problems].map { kind in
+            RequestSources.Entry(id: String(describing: kind), title: L(kind.title), process: nil,
+                                 count: logs.filter(kind.admits).count, failing: false, symbol: symbols[kind])
+        }
+        return RequestSources.State(entries: entries, total: logs.count, selected: selected == .all ? nil : String(describing: selected),
+                                    allTitle: L("全部日志"), groups: false)
+    }
+
     enum Kind: Hashable, CaseIterable { case all, routing, system, problems
         var title: String {
             switch self { case .all: "全部"; case .routing: "路由"; case .system: "系统"; case .problems: "问题" }
@@ -59,10 +72,6 @@ struct LogsView: View {
                 .panelCommands(.logs, signature: AnyHashable([Kind.allCases.firstIndex(of: kind) ?? 0, follow ? 1 : 0, wrap ? 1 : 0, lines.isEmpty ? 1 : 0]),
                                toggle: .init(title: "跟随最新", symbol: "arrow.down.to.line", on: follow,
                                              help: follow ? "正在跟随最新日志；点按停止自动滚动" : "已暂停跟随；点按自动滚动到最新日志") { follow.toggle() },
-                               filter: .init(options: Kind.allCases.map { (String(describing: $0), $0.title) }, selected: String(describing: kind),
-                                             help: "全部、路由、系统或仅警告与错误") { id in
-                                   kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
-                               },
                                more: [
                                 .init(title: "导出…", symbol: "square.and.arrow.up", enabled: !lines.isEmpty) { exportLogs(lines) },
                                 .init(title: "自动换行", symbol: "text.word.spacing", checked: wrap) { wrap.toggle() },
@@ -71,6 +80,10 @@ struct LogsView: View {
                                 },
                                ])
             NativeLogTable(lines: lines, follow: follow, wrap: wrap)
+                // Which lines, in the panel's sidebar with their counts (the toolbar's filter before).
+                .panelSources(.logs, model: kindList, state: Self.kinds(core.logs, selected: kind)) { id in
+                    kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if lines.isEmpty {

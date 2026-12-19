@@ -37,21 +37,23 @@ struct PanelSourcesColumn: View {
         SidebarList(selection: Binding(get: { state.selected ?? Self.all },
                                        set: { new in model.change(.select(new == Self.all ? nil : new)) })) {
             Section {
-                row(state.active ? L("全部连接") : L("全部请求"), symbol: "tray.full", process: nil, count: state.total, failing: false)
+                row(state.allTitle ?? (state.active ? L("全部连接") : L("全部请求")), symbol: "tray.full", process: nil, count: state.total, failing: false)
                     .sidebarListRow(Self.all)
                 ForEach(state.entries) { entry in
-                    row(entry.title, symbol: byApp ? nil : "globe", process: entry.process, count: entry.count, failing: entry.failing,
+                    row(entry.title, symbol: entry.symbol ?? (byApp ? nil : "globe"), process: entry.process, count: entry.count, failing: entry.failing,
                         cut: byApp ? .tail : .head)
                         .sidebarListRow(entry.id)
                 }
             }
         }
         .safeAreaBar(edge: .top, spacing: 0) {
+            if state.groups {
             GlassSegmented(options: [(RequestSources.Grouping.application, L("应用"), nil), (.host, L("主机"), nil)],
                            selection: Binding(get: { state.grouping }, set: { model.change(.grouping($0)) }))
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 12).padding(.bottom, 8)
                 .actionHelp("按应用或主机", detail: "侧栏按应用或按主机列出请求")
+            }
         }
     }
 
@@ -110,6 +112,8 @@ final class WindowHandle {
         let count: Int
         /// Some of its requests failed to connect (6.4: refusing is an action, not an exception).
         let failing: Bool
+        /// A symbol for an entry that is no app (a record type, a log kind, a kind of client).
+        var symbol: String? = nil
     }
     struct State: Equatable {
         var active = false
@@ -118,10 +122,40 @@ final class WindowHandle {
         var total = 0
         var selected: String?
         var kind = PanelView.OutboundKind.all
+        /// The first row's name; nil says 全部请求 or 全部连接.
+        var allTitle: String? = nil
+        /// The app/host switch above the list (the request views only).
+        var groups = true
     }
     enum Change { case grouping(Grouping), select(String?), kind(PanelView.OutboundKind) }
     private(set) var state = State()
     @ObservationIgnored var change: (Change) -> Void = { _ in }
     /// Unchanged state is not set again: each set redraws the bar.
     func update(_ new: State) { if state != new { state = new } }
+}
+
+extension View {
+    /// The view's list in the panel's sidebar while it shows (`PanelSourcesColumn`): `state` is
+    /// what it lists, `select` what a row chosen there does.
+    func panelSources(_ owner: RequestsViewKind, model: RequestSources, state: RequestSources.State,
+                      select: @escaping (String?) -> Void) -> some View {
+        modifier(PanelSourcesAttach(owner: "panel.\(owner.rawValue)", model: model, state: state, select: select))
+    }
+}
+
+private struct PanelSourcesAttach: ViewModifier {
+    let owner: String
+    let model: RequestSources
+    let state: RequestSources.State
+    let select: (String?) -> Void
+    @Environment(\.panelSources) private var slot
+    @Environment(\.pageActive) private var active
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: state, initial: true) { _, new in model.update(new) }
+            .onChange(of: active, initial: true) { _, shown in
+                model.change = { change in if case .select(let key) = change { select(key) } }
+                if shown { slot?.attach(owner, model) } else { slot?.detach(owner) }
+            }
+    }
 }

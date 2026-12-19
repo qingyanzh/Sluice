@@ -69,6 +69,21 @@ extension Core {
         return profileStore
     }
 
+    /// `refreshProfiles` off the main thread, for what calls it often (the profile page appearing,
+    /// the app coming to the front, the profile folder changing): it reads every profile to tell
+    /// its kind, and on the main thread that was the profile page's slowest part, 300 samples of
+    /// a page switch in the VM's release build (12-19).
+    func refreshProfilesInBackground() {
+        guard let store = profileStore else { return }
+        let reader = ProfileReader(store: store)
+        Task { [weak self] in
+            let read = await Task.detached(priority: .userInitiated) { reader.namesAndKinds() }.value
+            guard let self, let (names, kinds) = read else { return }
+            if profileNames != names { profileNames = names }
+            if profileKinds != kinds { profileKinds = kinds }
+        }
+    }
+
     func refreshProfiles() {
         do {
             let store = try profiles()
@@ -1154,5 +1169,17 @@ extension Core {
 
     static func isSubscriptionURL(_ url: String) -> Bool {
         ["http://", "https://", "file://"].contains { url.hasPrefix($0) }
+    }
+}
+
+
+/// Reads a profile store's names and kinds off the main thread. `@unchecked Sendable`: it only
+/// lists and reads files in the store's directory (`names`, `read`), never its active name or
+/// defaults, so it does not race the main thread's writes to those.
+struct ProfileReader: @unchecked Sendable {
+    let store: ProfileStore
+    func namesAndKinds() -> ([String], [String: ProfileKind])? {
+        guard let names = try? store.names() else { return nil }
+        return (names, Dictionary(uniqueKeysWithValues: names.map { ($0, ((try? store.read($0)).map(ProfileKind.of)) ?? .custom) }))
     }
 }

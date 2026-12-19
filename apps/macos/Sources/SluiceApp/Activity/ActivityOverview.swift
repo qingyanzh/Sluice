@@ -624,11 +624,18 @@ struct ActivityLead<Actions: View>: View {
             // Two lines, the verdict and what it rests on, and its action at their right, as System
             // Settings places a pane's one button (user 12-19: four stacked lines and a button row
             // read as cluttered).
+            // The verdict with how it stands beside it, then the one thing to know or do: two lines
+            // at any width (both on the second line wrapped to three at 1300 pt, review 12-19).
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
-                    .fixedSize(horizontal: false, vertical: true).help(summary.help ?? "")
-                    .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                let line = [rests, summary.next ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
+                        .lineLimit(1).fixedSize().help(summary.help ?? "")
+                        .contentTransition(.opacity).animation(DS.spring, value: summary.title)
+                    if !rests.isEmpty, summary.next != nil {
+                        Text(verbatim: rests).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
+                    }
+                }
+                let line = summary.next ?? rests
                 if !line.isEmpty {
                     Text(verbatim: line).font(DS.body).foregroundStyle(DS.ink2)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)

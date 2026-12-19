@@ -27,6 +27,9 @@ struct DNSCacheView: View {
     @State private var requestID = UUID()
     @State private var batch = TableBatch()
     @State private var selected: DNSCacheEntry.ID?
+    /// The record type chosen in the panel's sidebar; nil lists every type.
+    @State private var type: String?
+    @State private var typeList = RequestSources()
     @State private var inspected = PanelSelection<DNSCacheEntry>()
 
     /// Changing the pane's API, running state, or action cancels the previous request loop.
@@ -46,9 +49,19 @@ struct DNSCacheView: View {
     static let searchFits = ToolbarFit(iconsOnly: 660, withText: 760)
     static let viewFits = ToolbarFit(iconsOnly: 780, withText: 780)
 
+    /// The sidebar's list: each record type with how many names it holds.
+    static func types(_ entries: [DNSCacheEntry], selected: String?) -> RequestSources.State {
+        let counts = Dictionary(grouping: entries, by: \.type).mapValues(\.count)
+        let entries = counts.keys.sorted().map { type in
+            RequestSources.Entry(id: type, title: type, process: nil, count: counts[type] ?? 0, failing: false, symbol: "tag")
+        }
+        return RequestSources.State(entries: entries, total: counts.values.reduce(0, +), selected: selected,
+                                    allTitle: L("全部记录"), groups: false)
+    }
+
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = entries.filter { $0.matches(query) }.sorted {
+        let rows = entries.filter { $0.matches(query) && (type == nil || $0.type == type) }.sorted {
             ($0.name, $0.type) < ($1.name, $1.type)
         }
         VStack(spacing: 0) {
@@ -140,6 +153,7 @@ struct DNSCacheView: View {
             .font(flat ? DS.footnote : DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).padding(.vertical, flat ? 8 : 12)
         }
+        .panelSources(.dns, model: typeList, state: Self.types(entries, selected: type)) { type = $0 }
         .panelInspector(.dns, help: "在右侧显示选中记录的解析结果", shownKey: "panel.dns.inspector") {
             DNSInspectorPane(model: inspected)
         }

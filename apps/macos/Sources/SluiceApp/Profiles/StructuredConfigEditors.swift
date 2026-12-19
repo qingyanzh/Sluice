@@ -379,6 +379,15 @@ struct RuleConfigSheet: View {
                     form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 12)
                 }.scrollBarRoom()
             }
+            // The line it writes, always in sight above the buttons (it sat at the scroll's foot and
+            // was cut off, user 12-19).
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("将写入配置").font(DS.footnote).foregroundStyle(DS.ink2).fixedSize()
+                Text(verbatim: preview).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, DS.sheetInset).padding(.top, 12)
+            Divider().padding(.top, 12)
             SheetFooter(error: error, primary: isNew ? "添加规则" : "保存",
                         enabled: EditedForm.canSave(Self.written(rule), opened: opened, isNew: isNew, valid: problem == nil && !rule.policy.isEmpty),
                         cancel: { dismiss() }, action: save)
@@ -386,7 +395,7 @@ struct RuleConfigSheet: View {
         }
         // The sheet surface (and `onCard`, so buttons sit white like every dialog's); the header,
         // list and footer lay out their own `DS.sheetInset` edges.
-        .resizableSheet(width: 900, minWidth: 760, minHeight: 560, idealHeight: 720, inset: false)
+        .resizableSheet(width: 860, minWidth: 760, minHeight: 520, idealHeight: 600, inset: false)
         .onAppear {
             opened = Self.written(rule)
             startedFinal = rule.isFinal
@@ -473,16 +482,14 @@ struct RuleConfigSheet: View {
     /// form (2026-12-09: no longer drawn tiles).
     @ViewBuilder private var typeTiles: some View {
         let items = kinds(in: shownCategory)
+        // One pop-up, not a column of seven radios that pushed the form down (user 12-19).
         if items.count > 1 {
-            Picker(L("类型"), selection: Binding(get: { kind?.id ?? "" }, set: { id in
-                if let item = items.first(where: { $0.id == id }) { choose(item) }
-            })) {
-                ForEach(items) { item in
-                    Text(verbatim: item.localizedTitle + "  " + item.id).tag(item.id)
-                }
+            section("类型") {
+                SheetPicker(selection: Binding(get: { kind?.id ?? "" }, set: { id in
+                    if let item = items.first(where: { $0.id == id }) { choose(item) }
+                }), choices: items.map { SheetChoice(value: $0.id, title: $0.localizedTitle + "  " + $0.id) })
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .pickerStyle(.radioGroup)
-            .labelsHidden()
         }
     }
 
@@ -561,14 +568,6 @@ struct RuleConfigSheet: View {
                     Text(atTop ? "位于规则开头，先于所有已有规则" : "位于已有规则之后、最终规则之前")
                         .font(DS.footnote).foregroundStyle(DS.ink2)
                 }
-            }
-            Divider().overlay(DS.hairline)
-            section("将写入配置") {
-                Text(verbatim: preview).font(DS.codeStrong).foregroundStyle(DS.ink2).textSelection(.enabled)
-                    .lineLimit(3).truncationMode(.middle)
-                    .padding(.horizontal, 12).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .quietPanel(in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             }
         }
     }

@@ -30,7 +30,7 @@ final class SemanticColorsTests: XCTestCase {
         XCTAssertNil(RoutingLog("config reloaded (file changed): 3 proxies, 2 groups, 9 rules"))
         let text = full.attributed().string
         XCTAssertTrue(text.hasPrefix("HTTPS api.example.com:443"))
-        XCTAssertTrue(text.contains("● DOMAIN-SUFFIX example.com") && text.hasSuffix("Proxy › HK 01"))
+        XCTAssertTrue(text.contains("DOMAIN-SUFFIX example.com") && text.hasSuffix("Proxy › HK 01"))
         XCTAssertFalse(RoutingLog("a.test:443 -> Proxy [FINAL] via JP")!.attributed().string.contains("● FINAL"), "neutral rules get no dot")
         XCTAssertFalse(RoutingLog("a.test:443 -> Proxy [FINAL] via JP")!.attributed().string.contains("●"), "policy actions and catch-all rules have no verdict dot")
     }
@@ -39,14 +39,11 @@ final class SemanticColorsTests: XCTestCase {
         XCTAssertEqual(Semantic.outbound("DIRECT"), DS.ink, "policy actions are neutral")
         XCTAssertEqual(Semantic.outbound("reject"), DS.ink)
         XCTAssertEqual(Semantic.outbound("HK 01"), DS.ink)
-        XCTAssertEqual(Semantic.ruleType("domain-suffix"), DS.Hue.sapphire.color, "rule types are the category hues")
-        XCTAssertEqual(Semantic.ruleType("GEOIP"), DS.Hue.teal.color)
-        XCTAssertEqual(Semantic.ruleType("PROCESS-NAME"), DS.Hue.violet.color)
-        XCTAssertEqual(Semantic.ruleType("RULE-SET"), DS.Hue.magenta.color)
-        XCTAssertEqual(Semantic.ruleType("FINAL"), DS.ink2, "catch-all and logical rules stay neutral")
-        XCTAssertEqual(Semantic.network("HTTPS"), DS.magenta)
-        XCTAssertEqual(Semantic.network("udp"), DS.teal)
-        XCTAssertEqual(Semantic.network("TCP"), DS.ink2)
+        // No category hues since 12-19 (the owner: state is the only colour): every kind is neutral.
+        for type in ["domain-suffix", "GEOIP", "PROCESS-NAME", "RULE-SET", "FINAL"] {
+            XCTAssertEqual(Semantic.ruleType(type), DS.ink2, type)
+        }
+        for network in ["HTTPS", "udp", "TCP"] { XCTAssertEqual(Semantic.network(network), DS.ink2, network) }
         XCTAssertEqual(LogLevel("WARNING"), .warning)
         XCTAssertEqual(LogLevel("ERROR").label, L("错误"))
     }

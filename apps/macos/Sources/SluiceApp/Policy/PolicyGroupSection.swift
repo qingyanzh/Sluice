@@ -28,14 +28,7 @@ enum PolicyGroupKind {
 
     /// By hand, by measurement, by spreading load, or by learning: the hue of a group's box in the
     /// reference diagram (`PolicyFlow`) only; rows and inspectors draw the symbol monochrome (6.5).
-    static func tint(_ type: String) -> Color {
-        switch type {
-        case "url-test", "fallback": DS.Hue.teal.color
-        case "load-balance": DS.Hue.magenta.color
-        case "smart": DS.Hue.violet.color
-        default: DS.Hue.sapphire.color
-        }
-    }
+    static func tint(_ type: String) -> Color { DS.ink2 }
 
 }
 

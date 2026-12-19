@@ -4040,3 +4040,9 @@
 "选择一行，查看域名的解析结果" = "Select a row to see the name's answers";
 "选择一行，查看应用的流量与出口" = "Select a row to see the app's traffic and exits";
 "选择一行，查看来源的连接与应用" = "Select a row to see the source's connections and apps";
+"已是最新版本（%@）" = "Up to date (%@)";
+"检查扩展更新…" = "Checking for extension updates…";
+"无法检查更新，稍后重试" = "Couldn't check for updates. Try again later.";
+"全部记录" = "All Records";
+"全部日志" = "All Logs";
+"查看连接" = "Show Connections";

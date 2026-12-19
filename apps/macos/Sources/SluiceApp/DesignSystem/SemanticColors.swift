@@ -17,28 +17,12 @@ enum Semantic {
     /// An outbound is a policy action, never a verdict (including REJECT).
     static func outbound(_ name: String) -> Color { DS.ink }
 
-    static func ruleType(_ type: String) -> Color {
-        switch type.uppercased() {
-        case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-WILDCARD", "DOMAIN-SET", "DOMAIN-REGEX", "URL-REGEX", "HOST", "HOST-SUFFIX", "HOST-KEYWORD":
-            DS.Hue.sapphire.color
-        case "IP-CIDR", "IP-CIDR6", "IP-ASN", "GEOIP", "SRC-IP", "SRC-IP-CIDR", "DEST-PORT", "DST-PORT", "IN-PORT", "SRC-PORT", "PROTOCOL", "SUBNET":
-            DS.Hue.teal.color
-        case "PROCESS-NAME", "PROCESS-BUNDLE", "PROCESS-PATH", "USER-AGENT", "SRC-PROCESS":
-            DS.Hue.violet.color
-        case "RULE-SET", "GEOSITE", "DOMAIN-SET-REMOTE":
-            DS.Hue.magenta.color
-        default:
-            DS.ink2
-        }
-    }
+    /// No hue for a category: rule types, networks and protocols are named in words, and four
+    /// category hues beside the state colours read as the pink, violet and teal confetti people
+    /// asked to be rid of (user 12-19: “颜色多并且混乱”, “为什么用粉红点”). State is the only colour.
+    static func ruleType(_ type: String) -> Color { DS.ink2 }
 
-    static func network(_ name: String) -> Color {
-        switch name.uppercased() {
-        case "HTTP", "HTTPS", "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "CONNECT": DS.magenta
-        case "UDP", "QUIC": DS.teal
-        default: DS.ink2
-        }
-    }
+    static func network(_ name: String) -> Color { DS.ink2 }
 }
 
 /// A log level as people read it. Its colour, where it has one, is `LogSeverity`'s.

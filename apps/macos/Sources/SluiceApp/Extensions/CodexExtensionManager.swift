@@ -250,6 +250,30 @@ final class CodexExtensionManager: ObservableObject {
         if value && kind == .codex { Task { await perform(CodexExtensionRequest(.status)) } }
     }
 
+    /// 检查扩展更新: reads the published manifest first and downloads only a newer version;
+    /// before, the menu item downloaded and reinstalled the same version every time (review 12-19).
+    func checkForUpdate() async {
+        guard !busy else { return }
+        guard installed, let current = version else { await download(); return }
+        busy = true; error = nil; feedback = nil; cancelRequested = false
+        progressMessage = "检查扩展更新…"
+        let latest: String
+        do {
+            let data = try await fetch(kind.feed, limit: 65_536)
+            latest = try JSONDecoder().decode(CodexExtensionManifest.self, from: data).version
+        } catch {
+            self.error = (error as? CodexFailure)?.message ?? "无法检查更新，稍后重试"
+            busy = false; progressMessage = "正在处理…"
+            return
+        }
+        busy = false; progressMessage = "正在处理…"
+        if latest == current {
+            feedback = String(format: L("已是最新版本（%@）"), current)
+        } else {
+            await download()
+        }
+    }
+
     func download() async {
         guard !busy else { return }
         busy = true; error = nil; feedback = nil; cancelRequested = false

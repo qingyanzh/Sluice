@@ -151,6 +151,11 @@ enum AppNames {
 
     /// A program outside any app gets a real icon: a known service its app's, the rest of
     /// the system System Settings', and command-line tools Terminal's.
+    /// What an app with no icon of its own wears: nothing, its name alone in the icon's place
+    /// (the system's blank tile read as a missing image, a dashed square or a window symbol as an
+    /// empty checkbox beside the name; 12-19). Clear, so the names still line up.
+    static let unknownIcon = NSImage(size: NSSize(width: 32, height: 32))
+
     static func standInIcon(process: String, path: String) -> NSImage? {
         let name = process.components(separatedBy: scriptSeparator).first ?? process
         let app: String
@@ -249,13 +254,14 @@ enum AppNames {
             let app = containingApplicationURL(url)
             icon = borrowedIcon(for: path, app: app) ?? (app.pathExtension == "app"
                 ? NSWorkspace.shared.icon(forFile: app.path)
-                : standInIcon(process: key, path: path) ?? NSWorkspace.shared.icon(forFile: path))
+                : standInIcon(process: key, path: path) ?? unknownIcon)
         } else {
             // No path yet: a guess, kept briefly, so the app's own icon shows once its path is
             // known (one row must not keep a stand-in that another, drawn later, does not).
             if let (at, guess) = guessedIcons[key], at.timeIntervalSinceNow > -30 { return guess }
-            icon = process.flatMap { application(for: $0)?.icon }
-                ?? NSWorkspace.shared.icon(for: .applicationBundle)
+            // Unknown: a neutral symbol, never the system's blank app tile (it read as a missing
+            // image in every list, user 12-19: “通讯录同步”, “未识别的应用”).
+            icon = process.flatMap { application(for: $0)?.icon } ?? unknownIcon
             guessedIcons[key] = (Date(), icon)
             return icon
         }

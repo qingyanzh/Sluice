@@ -126,6 +126,9 @@ struct AppTrafficView: View {
     @Environment(\.toolbarShowsText) private var toolbarShowsText
     let view: Binding<RequestsViewKind>
     @State private var query = ""
+    /// The app chosen in the panel's sidebar (`PanelSourcesColumn`); nil lists every app.
+    @State private var app: String?
+    @State private var sourceList = RequestSources()
     @State private var sortOrder = [KeyPathComparator(\AppTraffic.down, order: .reverse)]
     @State private var selection: AppTraffic.ID?
     @State private var inspected = PanelSelection<AppTraffic>()
@@ -149,7 +152,7 @@ struct AppTrafficView: View {
     @ViewBuilder private var liveBody: some View {
         let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
         let all = AppTraffic.make(totals: core.stats?.apps, requests: core.connections, sources: sources, chains: chains)
-        let rows = sorted(AppTraffic.filter(all, query.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let rows = sorted(AppTraffic.filter(all, query.trimmingCharacters(in: .whitespacesAndNewlines)).filter { app == nil || ($0.app ?? "") == app })
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 .modifier(PanelToolbar(owner: .traffic, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
@@ -206,8 +209,19 @@ struct AppTrafficView: View {
             TrafficInspectorPane(model: inspected)
         }
         .onChange(of: Self.inspected(selection, in: rows), initial: true) { _, row in inspected.row = row }
+        .panelSources(.traffic, model: sourceList, state: Self.sources(all, selected: app)) { app = $0 }
         .onPageVisibility { visible in core.observeRecentRates(visible, source: RequestsViewKind.traffic.observer) }
         .task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\.name)) }
+    }
+
+    /// The sidebar's list: every app by name, with its connections.
+    static func sources(_ all: [AppTraffic], selected: String?) -> RequestSources.State {
+        let entries = all.map { row in
+            RequestSources.Entry(id: row.app ?? "", title: row.app.map { ApplicationRequestFilter.name($0) } ?? L("未识别的应用"),
+                                 process: row.app, count: row.connections, failing: false)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        return RequestSources.State(entries: entries, total: all.reduce(0) { $0 + $1.connections }, selected: selected,
+                                    allTitle: L("全部应用"), groups: false)
     }
 
     /// The selected row's app, whole: a child row (one of its exits) shows its parent.

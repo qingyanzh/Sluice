@@ -64,9 +64,6 @@ struct PanelView: View {
     /// What the fixed toolbar items do for the view on screen (`PanelToolbarItems`).
     @State private var commands = PanelCommands()
     @AppStorage("panel.sidebarFolded") private var sidebarFolded = false
-    /// What the app gave the split view and has not seen arrive back yet: two writes in one
-    /// update (a view leaving, the next arriving) come back one by one.
-    @State private var sidebarWritten: [NavigationSplitViewVisibility] = []
     /// The search at the top of the sidebar: the view on screen's (`PageSearch`).
     @State private var search = WindowSearch()
     /// The width beside the inspector: the views fit their toolbar items to it, as the main
@@ -105,7 +102,6 @@ struct PanelView: View {
             // Its full width always: squeezed by the table and the inspector it cut 全部请求 and
             // the apps' names.
             .navigationSplitViewColumnWidth(min: DS.sidebarWidth, ideal: DS.sidebarWidth, max: 300)
-            .toolbar(removing: sources.model == nil ? .sidebarToggle : nil)
         } detail: {
             ZStack(alignment: .top) {
                 ForEach(shown) { kind in
@@ -136,8 +132,8 @@ struct PanelView: View {
                 }
                 // One set of items for every view, never rebuilt on a switch (`PanelCommands`).
                 ToolbarItemGroup(placement: .primaryAction) {
-                    NoticeStrip(events: core.events, toolbarButton: true)
-                    PanelToolbarItems(commands: commands, search: search)
+                    NoticeStrip(events: core.events, toolbarButton: true).modifier(BandControls())
+                    PanelToolbarItems(commands: commands, search: search).modifier(BandControls())
                     if column.owner != nil, !column.isPresented { InspectorSwitchButton(inspector: column) }
                 }
             }
@@ -157,23 +153,11 @@ struct PanelView: View {
         .environment(\.windowSearch, search)
         .environment(\.panelSources, sources)
         .environment(\.panelCommands, commands)
-        // The column shows where the view has a list and people have not folded it.
-        .onChange(of: sources.model == nil, initial: true) { _, none in
-            let wanted: NavigationSplitViewVisibility = none || sidebarFolded ? .detailOnly : .all
-            // At once, never animated: the split view's animated fold relaid the table out on
-            // every frame of it, most of a switch to or from 最近 and 活动.
-            if sidebar.visibility != wanted {
-                sidebarWritten.append(wanted)
-                var instant = Transaction(); instant.disablesAnimations = true
-                withTransaction(instant) { sidebar.visibility = wanted }
-            }
-        }
-        .onChange(of: sidebar.visibility) { _, shown in
-            // The app's own write arriving is not people's choice: taken for it, folding the
-            // sidebar on a view without a list folded it for good on 最近 too.
-            if let mine = sidebarWritten.firstIndex(of: shown) { sidebarWritten.removeSubrange(...mine); return }
-            if sources.model != nil { sidebarFolded = shown == .detailOnly }
-        }
+        // Every view lists its sources there (apps, record types, log kinds, clients), so the
+        // column stays: folding it on four of the six views moved the table and the toolbar's
+        // segments sideways on each switch (review 12-19). People fold it with its switch.
+        .onAppear { if sidebarFolded, sidebar.visibility != .detailOnly { sidebar.visibility = .detailOnly } }
+        .onChange(of: sidebar.visibility) { _, shown in sidebarFolded = shown == .detailOnly }
         .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
                                       presented: inspectors[current]?.isPresented ?? false), initial: true) {
             Self.mirror(inspectors[current], into: column)
@@ -325,6 +309,10 @@ private struct RequestsClientsView: View {
     @State private var sortOrder = [KeyPathComparator(\Client.id)]
     @State private var selection: Client.ID?
     @State private var inspected = PanelSelection<String>()
+    /// 本机 or 局域网设备, chosen in the panel's sidebar; nil lists every source.
+    @State private var place: String?
+    @State private var placeList = RequestSources()
+    static func isLocal(_ address: String) -> Bool { ["127.0.0.1", "::1", "—", "localhost"].contains(address) }
     struct Client: Identifiable {
         let id: String
         let count: Int
@@ -342,6 +330,7 @@ private struct RequestsClientsView: View {
         let clients = Dictionary(grouping: core.activeConnections, by: { DashboardRequest.clientAddress($0.src) }).map { source, rows in
             Client(id: source, count: rows.count, up: rows.reduce(0) { $0 + $1.up }, down: rows.reduce(0) { $0 + $1.down })
         }.filter { trimmed.isEmpty || $0.id.localizedCaseInsensitiveContains(trimmed) }
+            .filter { place == nil || (place == "local") == Self.isLocal($0.id) }
         let total = Set(core.activeConnections.map { DashboardRequest.clientAddress($0.src) }).count
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
@@ -379,6 +368,7 @@ private struct RequestsClientsView: View {
             .font(DS.footnote).foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
         }
+        .panelSources(.clients, model: placeList, state: placesState) { place = $0 }
         .panelInspector(.clients, help: "在右侧显示选中来源的连接与应用", shownKey: "panel.clients.inspector") {
             ClientInspectorPane(model: inspected)
         }
@@ -387,6 +377,16 @@ private struct RequestsClientsView: View {
     }
 
     @ViewBuilder private var toolbarItems: some View {
+    }
+
+    /// The sidebar's list: this Mac and the devices on the network, with their connections.
+    private var placesState: RequestSources.State {
+        let local = core.activeConnections.filter { Self.isLocal(DashboardRequest.clientAddress($0.src)) }.count
+        let lan = core.activeConnections.count - local
+        return RequestSources.State(entries: [
+            RequestSources.Entry(id: "local", title: L("这台 Mac"), process: nil, count: local, failing: false, symbol: "laptopcomputer"),
+            RequestSources.Entry(id: "lan", title: L("局域网设备"), process: nil, count: lan, failing: false, symbol: "desktopcomputer"),
+        ], total: core.activeConnections.count, selected: place, allTitle: L("全部来源"), groups: false)
     }
 }
 

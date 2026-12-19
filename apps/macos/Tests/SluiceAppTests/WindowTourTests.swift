@@ -144,8 +144,8 @@ import XCTest
         }
     }
 
-    /// The panel since 12-19: its six views are the toolbar's segments, the sidebar lists 最近's and
-    /// 活动's apps and folds on the other views, each view's search is in the toolbar, and every view
+    /// The panel since 12-19: its six views are the toolbar's segments, the sidebar lists each
+    /// view's sources and stays on every view, each view's search is in the toolbar, and every view
     /// but the log has an inspector.
     func testThePanelKeepsOneToolbarSearchAndSidebarThroughEveryView() throws {
         let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 760))
@@ -169,7 +169,8 @@ import XCTest
                 first[kind] = items
                 XCTAssertEqual(items.filter { $0.contains("检查器") }.count, kind == .logs ? 0 : 1, "\(kind), visit \(round): \(items)")
                 XCTAssertEqual(toolbarSearchPrompt(window), prompts[kind].map { L($0) }, "\(kind), visit \(round): the search names another view")
-                XCTAssertEqual(sidebarShown(window), [.recent, .active].contains(kind), "\(kind), visit \(round): the sidebar")
+                // Every view lists its sources there, so the column never folds on a switch.
+                XCTAssertTrue(sidebarShown(window), "\(kind), visit \(round): the sidebar")
             }
         }
     }

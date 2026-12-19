@@ -781,7 +781,7 @@ final class Core {
             profileKinds = Dictionary(uniqueKeysWithValues: profileNames.map { ($0, ((try? store.read($0)).map(ProfileKind.of)) ?? .custom) })
             configPath = store.url(for: store.activeName).path
             profileDirectoryMonitor = ProfileDirectoryMonitor(directory: store.baseDirectory) { [weak self] in
-                self?.refreshProfiles()
+                self?.refreshProfilesInBackground()
             }
         } catch {
             lastActionError = error.localizedDescription
