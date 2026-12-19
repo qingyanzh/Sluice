@@ -32,6 +32,8 @@ enum DS {
     /// its minimum when the window is narrow, so the window's minimum counts this).
     static let inspectorWidth: CGFloat = 300
     static let sidebarWidth: CGFloat = 212
+    /// A search field in a window's toolbar (the panel's).
+    static let toolbarSearchWidth: CGFloat = 170
     static let navigationRowHeight: CGFloat = 32
     static let radius: CGFloat = 12
     static let smallRadius: CGFloat = 9

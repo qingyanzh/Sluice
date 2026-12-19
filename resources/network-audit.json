@@ -164,6 +164,19 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Activity/ExitList.swift": {
+      "owner": "ExitList",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "exitMenu",
+          "Button(L(\"重新检测出口\")) { Task { await core.refreshIPInfo(force: true) } }",
+          1,
+          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Activity/IPInfoView.swift": {
       "owner": "IPInfoView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -807,6 +820,13 @@
           "DispatchQueue.main.async { [weak view] in",
           1,
           "18aacc58b6a728b4d9332bd0423d67feb1c16c0b183b0933d42cf0e9eed96526"
+        ],
+        [
+          "callback",
+          "updateNSView",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak view] in",
+          1,
+          "02954d037cb0149a75eb6d27103b023a36e82cf2ce6a25e8eaa333afe13e9002"
         ],
         [
           "callback",
@@ -1821,6 +1841,13 @@
         [
           "async",
           "conclusion",
+          "Button(\"开启增强模式\") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }",
+          1,
+          "5ff556b0ecedc5d4c3507192980fa8dd3a3aee4808f4f0727748bc20d28a5efb"
+        ],
+        [
+          "async",
+          "conclusion",
           "Button(\"重试\") { Task { await core.refreshGuardStatus() } }",
           1,
           "6b9579225aebb6bd709e5f2be9839de50e2f72429b1d232eced17dea4c06e844"
@@ -1843,7 +1870,7 @@
           "async",
           "file",
           "Button(\"开启增强模式\") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }",
-          2,
+          1,
           "5ff556b0ecedc5d4c3507192980fa8dd3a3aee4808f4f0727748bc20d28a5efb"
         ],
         [
@@ -2107,6 +2134,13 @@
         ],
         [
           "async",
+          "file",
+          "checkUpdate: { Task { await extensionManager.download() } },",
+          1,
+          "9d48a34ca160a8ed3bd1e637833b6c49d99ead675adc935ee73923897c7e751d"
+        ],
+        [
+          "async",
           "openClaude",
           "Task {",
           1,
@@ -2341,6 +2375,13 @@
           "capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },",
           1,
           "02a680c5fe9dc2b42bcc2fc6a5d65e07565017ead1c01ff57ff901cd49ff268f"
+        ],
+        [
+          "async",
+          "icon",
+          "checkUpdate: { Task { await manager.download() } },",
+          1,
+          "0e08c0bc03bd93d16a2638c0417b5d16e3e63d1ed43dfaddb606541eb8455bd1"
         ],
         [
           "async",
@@ -3787,7 +3828,7 @@
           "save",
           "Task {",
           1,
-          "7c582d4afab7af554471fb3f9fb109e762c0f4f08b834ec9f9b37d5a94f5203e"
+          "f4a55cbfdadb8453c9f6736350c318bc7e67827591343b426b7c8fe8fcdfc0a1"
         ]
       ]
     },

@@ -178,14 +178,14 @@ struct GuardWidgetView: View {
         }
     }
 
-    /// The state as a solid tile in its colour, as the guard page's lead mark.
+    /// The state as the app's lead mark: its symbol in its colour on a quiet neutral tile (the
+    /// gradient tiles read as loud, user 12-19: “彩色图标很难看”).
     private func shield(_ state: GuardWidgetSnapshot, stale: Bool, size: CGFloat) -> some View {
         Image(systemName: stale ? "shield.slash.fill" : state.symbol)
             .font(.system(size: size * 0.5, weight: .semibold)).symbolVariant(.fill)
-            .foregroundStyle(.white)
+            .foregroundStyle(stale || state.tone == .neutral ? AnyShapeStyle(.secondary) : AnyShapeStyle(state.tone.color))
             .frame(width: size, height: size)
-            .background(stale || state.tone == .neutral ? AnyShapeStyle(WidgetTone.neutral.plate) : AnyShapeStyle(state.tone.plate),
-                        in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
             .widgetAccentable()
     }
 

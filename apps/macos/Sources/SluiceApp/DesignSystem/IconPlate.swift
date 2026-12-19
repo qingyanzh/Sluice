@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// A small plate under a white glyph, as an app's icon: a judgement's mark, a profile, a
-/// subscription. One shape, a quiet light from above and a fine edge; the hue says what it is.
+/// A small plate under a glyph, as a system list's icon: one quiet neutral tile for every kind
+/// (a judgement, a profile, a subscription); only a judgement's glyph wears its colour. The
+/// gradient tiles in many hues read as loud and cheap (user 12-19: “彩色图标很难看 不高级”).
 struct IconPlate<Glyph: View>: View {
     let tone: PlateTone
     var size: CGFloat = 40
@@ -10,44 +11,28 @@ struct IconPlate<Glyph: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
         glyph
-            .foregroundStyle(Color.white)
+            .foregroundStyle(tone.glyph)
             .frame(width: size, height: size)
-            .background(LinearGradient(colors: [tone.top, tone.bottom], startPoint: .top, endPoint: .bottom), in: shape)
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)], startPoint: .top, endPoint: .bottom),
-                                        lineWidth: 0.75))
+            .background(.quaternary, in: shape)
             .accessibilityHidden(true)
     }
 }
 
-/// A plate's two shades, the same in light and dark: an icon keeps its colour.
+/// What a plate's glyph is drawn in: a judgement's colour, or the secondary ink for the rest.
 struct PlateTone: Equatable {
-    let top: Color
-    let bottom: Color
-
-    private init(_ top: UInt32, _ bottom: UInt32) {
-        func color(_ v: UInt32) -> Color {
-            Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
-        }
-        self.top = color(top); self.bottom = color(bottom)
-    }
+    let glyph: Color
 
     // Judgements (`Verdict.plate`).
-    static let green = PlateTone(0x46C248, 0x249A31)
-    static let amber = PlateTone(0xF3AE43, 0xD6841A)
-    static let red = PlateTone(0xF06C66, 0xD4423E)
-    static let grey = PlateTone(0xA2A8B1, 0x7A828D)
-    // Profiles.
-    static let blue = PlateTone(0x4E86EC, 0x2A5BC4)
-    static let indigo = PlateTone(0x7A6BF0, 0x3F5FD6)
+    static let green = PlateTone(glyph: Verdict.ok.color)
+    static let amber = PlateTone(glyph: Verdict.attention.color)
+    static let red = PlateTone(glyph: Verdict.problem.color)
+    static let grey = PlateTone(glyph: DS.ink2)
+    // Profiles: no hue of their own.
+    static let blue = PlateTone(glyph: DS.ink2)
+    static let indigo = PlateTone(glyph: DS.ink2)
 
-    /// The hues a subscription can have: apart from each other and from the judgements' three.
-    private static let sources = [blue, PlateTone(0x8A78E8, 0x5E4BC8), PlateTone(0x35B5B0, 0x1F8C93),
-                                  PlateTone(0xE5738F, 0xC44C70), PlateTone(0x6E8298, 0x4D6076), PlateTone(0xB57BE0, 0x8A4DBB)]
-    /// A subscription's own hue, from its name: the same on every page and after every launch
-    /// (`Hasher` is seeded anew each time, so it is summed by hand).
-    static func source(_ name: String) -> PlateTone {
-        sources[name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % sources.count]
-    }
+    /// Every subscription the same: told apart by its letter, not by a colour.
+    static func source(_ name: String) -> PlateTone { grey }
 }
 
 extension Verdict {

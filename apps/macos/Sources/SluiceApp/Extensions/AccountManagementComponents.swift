@@ -22,6 +22,9 @@ struct SavedAccountsHeader: View {
     let open: () -> Void
     /// The alert line's control (`QuotaAlertMenu`, as a bell).
     var extra: AnyView? = nil
+    /// Downloads the extension's latest release, from the bar's menu: hidden in the settings sheet
+    /// alone it could no longer be found (user 12-19).
+    var checkUpdate: (() -> Void)? = nil
     /// Opens the extension's own settings (switch, version, location, update).
     var settings: (() -> Void)? = nil
     @State private var refreshing = false
@@ -36,9 +39,16 @@ struct SavedAccountsHeader: View {
 
     var body: some View {
         Section {} footer: {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                // The group's title and its one action on one line, as System Settings' lists;
+                // a lone button under the summary read as stray (user 12-19).
                 HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
-                    Text(line).font(DS.body)
+                    Text("已保存账号").font(DS.usageLead).foregroundStyle(DS.ink)
+                    Spacer(minLength: DS.inline)
+                    if count > 0 { Button("添加账号…", action: add).appHelp(addHelp) }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
+                    Text(count == 0 ? L("暂无已保存账号") : line).font(DS.body)
                         .foregroundStyle(alerting ? Verdict.attention.color : DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                     // How a refresh went, for a moment, where the page says what is in effect.
@@ -49,7 +59,16 @@ struct SavedAccountsHeader: View {
                             .appHelp(error ?? "")
                     }
                 }
-                Button("添加账号…", action: add).appHelp(addHelp)
+                if count == 0 {
+                    // Nothing saved: what to do, and both ways to do it (removed 12-18 for a grey
+                    // line alone; user 12-19).
+                    Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
+                    HStack(spacing: DS.inline) {
+                        Button("保存当前账号", action: capture)
+                        Button("添加账号…", action: add).appHelp(addHelp)
+                    }
+                    .padding(.top, 4)
+                }
             }
             .padding(.bottom, 4)
         }
@@ -68,15 +87,14 @@ struct SavedAccountsHeader: View {
             Button("保存当前账号", action: capture)
             Button("刷新状态") { runRefresh() }.disabled(refreshing).appHelp(refreshHelp ?? "")
             Button(action: open) { Text(openTitle) }
-            if let settings {
-                Divider()
-                Button("扩展设置…", action: settings)
-            }
+            if checkUpdate != nil || settings != nil { Divider() }
+            if let checkUpdate { Button("检查扩展更新", action: checkUpdate) }
+            if let settings { Button("扩展设置…", action: settings) }
         } label: {
             Label("更多", systemImage: "ellipsis")
         }
         .toolbarMenu(indicator: false)
-        .actionHelp("更多", detail: "保存当前账号、刷新状态、打开应用与扩展设置")
+        .actionHelp("更多", detail: "保存当前账号、刷新状态、打开应用、检查扩展更新与扩展设置")
     }
 
     private func runRefresh() {

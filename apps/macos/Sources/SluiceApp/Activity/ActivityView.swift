@@ -102,7 +102,7 @@ struct ActivityColumns: View {
                 ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: inspection.failing,
                                    readings: readings)
                     .modifier(UsageCard())
-                UsageSection(title: L("出口")) {
+                UsageSection(title: L("出口"), accessory: AnyView(ExitListOptions())) {
                     ActivityExitFlowSection(selection: $selection, inspection: inspection, live: live)
                 }
                 ActivityGlanceRow(stats: stats)

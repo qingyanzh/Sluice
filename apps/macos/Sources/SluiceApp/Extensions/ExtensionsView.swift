@@ -212,6 +212,7 @@ struct ExtensionsView: View {
                             refresh: { try await manager.refreshStatus(); return .refreshed },
                             open: { manager.openDesktop() },
                             extra: AnyView(QuotaAlertMenu(threshold: $quotaThreshold, storageKey: CodexQuotaAdvisor.thresholdKey) { manager.checkQuota() }),
+                            checkUpdate: { Task { await manager.download() } },
                             settings: { showingSettings = true })
             .disabled(manager.blocksInput)
             .sheet(isPresented: $showingSettings) {

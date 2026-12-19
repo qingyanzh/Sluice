@@ -179,14 +179,8 @@ struct EgressGuardView: View {
                 Button("关闭") { self.error = nil }
             }
         }
-        // The state row above already says what is missing; this row is only worth showing when
-        // it carries the fix (turning on enhanced mode).
-        if let gap = core.guardCoverageGap, !core.summary.enhancedMode {
-            FormNotice(verdict: .attention, icon: "exclamationmark.shield",
-                       title: core.strictModeGap != nil ? L("严格模式尚未完全生效") : L("出口守护部分生效"), detail: gap) {
-                Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }
-            }
-        }
+        // What is missing for full cover and its fix are the state card's own line and button
+        // (`conclusion`): a warning row of its own under it said the state twice (user 12-19).
         if let leak = state.recentLeaks.first {
             let more = state.recentLeaks.count - 1
             FormNotice(verdict: .problem, icon: "exclamationmark.octagon",
@@ -214,15 +208,25 @@ struct EgressGuardView: View {
         }
     }
 
-    /// Tier 1, as on the activity page: whether the guard is protecting right now, in one row.
+    /// Tier 1, as on the activity page: whether the guard is protecting right now, in two lines,
+    /// the one fix (enhanced mode, where cover is short of it) at their right.
     private func conclusion(_ settings: EgressGuardSettings) -> some View {
         let overall = EgressGuardPresentation.overall(settings, core: core, state: state)
-        return HStack(spacing: 16) {
+        let gap = core.summary.enhancedMode ? nil : core.guardCoverageGap
+        let short = gap.map { _ in core.strictModeGap != nil ? L("严格模式尚未完全生效") : L("出口守护部分生效") }
+        return HStack(alignment: .center, spacing: 16) {
             // The activity page's lead: the same mark and title size (`LeadMark`, `DS.display`).
             LeadMark(symbol: overall.icon, verdict: overall.verdict)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(L(overall.title)).font(DS.display).contentTransition(.opacity).animation(DS.spring, value: overall.title)
-                Text(overall.subline).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: [overall.subline, short].compactMap { $0 }.joined(separator: " · "))
+                    .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    .help(gap ?? "")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if gap != nil {
+                Button("开启增强模式") { Task { if let e = await core.setEnhancedMode(true) { error = L(e) } } }
+                    .fixedSize().actionHelp("开启增强模式", detail: gap ?? "")
             }
         }
         .padding(.vertical, 4)

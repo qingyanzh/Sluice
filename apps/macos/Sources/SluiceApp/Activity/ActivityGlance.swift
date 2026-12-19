@@ -87,6 +87,7 @@ struct ActivityGlanceRow: View {
             let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
             ForEach(shares) { share in
                 UsageRow(title: Text(verbatim: share.name), badge: UsageBadge(kind: share.badge, size: 22),
+                         detail: share.detail.map { Text(verbatim: $0) },
                          fraction: total > 0 ? Double(share.bytes) / Double(total) : 0,
                          value: Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes, precision: .detail)))
             }
@@ -101,6 +102,8 @@ struct TrafficSourceShare: Identifiable, Equatable {
     let name: String
     let kind: Kind
     let bytes: UInt64
+    /// What kind of source a node is (手动添加, 链路), under its name.
+    var detail: String? = nil
     var id: String { name }
     /// A subscription wears its own badge, as in the card above; what is no subscription a grey one.
     var badge: UsageBadge.Kind {
@@ -126,19 +129,18 @@ struct TrafficSourceShare: Identifiable, Equatable {
     /// times, and fell back while connections were open. Largest first, direct last among equals.
     static func make(_ stats: TrafficStats, sources: [String: String], chains: Set<String> = []) -> [TrafficSourceShare] {
         var bySource: [String: UInt64] = [:]
-        var manual: UInt64 = 0
-        var chained: UInt64 = 0
+        // A node of no subscription (added by hand, or a chain) is its own source, by its name:
+        // one 手动添加 row for many such nodes did not say which (user 12-19).
+        var byNode: [String: UInt64] = [:]
         var direct: UInt64 = 0
         for node in stats.nodes where !Outbound.isReject(node.name) {
             let bytes = ByteCount.adding(node.up, node.down)
             if Outbound.isDirect(node.name) { direct = ByteCount.adding(direct, bytes); continue }
             if let source = sources[node.name] { bySource[source] = ByteCount.adding(bySource[source] ?? 0, bytes) }
-            else if chains.contains(node.name) { chained = ByteCount.adding(chained, bytes) }
-            else { manual = ByteCount.adding(manual, bytes) }
+            else { byNode[node.name] = ByteCount.adding(byNode[node.name] ?? 0, bytes) }
         }
         var out = bySource.map { TrafficSourceShare(name: subscriptionShortLabel($0.key), kind: .subscription, bytes: $0.value) }
-        if manual > 0 { out.append(TrafficSourceShare(name: L("手动添加"), kind: .manual, bytes: manual)) }
-        if chained > 0 { out.append(TrafficSourceShare(name: L("链路"), kind: .manual, bytes: chained)) }
+        out += byNode.filter { $0.value > 0 }.map { TrafficSourceShare(name: $0.key, kind: .manual, bytes: $0.value, detail: L(chains.contains($0.key) ? "链路" : "手动添加")) }
         if direct > 0 { out.append(TrafficSourceShare(name: L("直连"), kind: .direct, bytes: direct)) }
         return out.sorted { ($0.bytes, $0.kind == .direct ? 0 : 1, $0.name) > ($1.bytes, $1.kind == .direct ? 0 : 1, $1.name) }
     }

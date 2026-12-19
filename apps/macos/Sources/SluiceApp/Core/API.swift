@@ -363,7 +363,7 @@ struct DNSCache: Decodable {
     let entries: [DNSCacheEntry]
 }
 
-struct DNSCacheEntry: Decodable, Identifiable {
+struct DNSCacheEntry: Decodable, Identifiable, Equatable {
     let name: String
     let type: String
     let ttl: Int

@@ -82,11 +82,9 @@ struct NodeSourceIcon: View {
     var header = false
 
     var body: some View {
-        if let name = section.subscription {
-            SourceBadge(name: subscriptionShortLabel(name), size: header ? 28 : 18)
-        } else {
-            ObjectSymbol(symbol: NodeSourceCell.symbol(section), header: header)
-        }
+        // One kind of icon for every source, the sidebar's: a subscription's letter tile beside
+        // the others' symbols made two icon languages in one list (user 12-19: “图标要统一”).
+        ObjectSymbol(symbol: NodeSourceCell.symbol(section), header: header)
     }
 }
 

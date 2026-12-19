@@ -126,7 +126,10 @@ import XCTest
         let edge = table.convert(table.bounds, to: nil).maxX
         for view in views(NSControl.self, in: root) where !(view is NSTableView) && isShown(view) {
             let f = view.convert(view.bounds, to: nil)
-            if f.minX < edge, f.width > 0, f.width < edge, view is NSSwitch || view is NSSegmentedControl {
+            // A search field too: the main window's sidebar once drew the page's search on some
+            // pages and the command button on others, so it changed under every click while its
+            // rows stayed put (user 12-19, after three fixes that checked the rows alone).
+            if f.minX < edge, f.width > 0, f.width < edge, view is NSSwitch || view is NSSegmentedControl || view is NSSearchField {
                 out.append(place("\(type(of: view))", view))
             }
         }
@@ -141,32 +144,47 @@ import XCTest
         }
     }
 
+    /// The panel since 12-19: its six views are the toolbar's segments, the sidebar lists 最近's and
+    /// 活动's apps and folds on the other views, each view's search is in the toolbar, and every view
+    /// but the log has an inspector.
     func testThePanelKeepsOneToolbarSearchAndSidebarThroughEveryView() throws {
         let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 760))
         defer { tour.cleanup() }
         let window = tour.window
         tour.core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(PanelRequestsCompareTests.feed.joined(separator: ","))]".utf8))
         tour.core.connectionsLoaded = true
-        settle(window) { toolbar(window) + rowPlaces(window) }
+        settle(window) { toolbar(window) }
         var first: [RequestsViewKind: [String]] = [:]
         let prompts: [RequestsViewKind: String] = [.recent: "应用、目标或策略", .active: "应用、目标或策略", .dns: "域名、类型或解析结果",
                                                    .clients: "来源地址", .traffic: "应用、出口或订阅", .logs: "搜索日志"]
         for round in 1...2 {
-            for (row, kind) in RequestsViewKind.allCases.enumerated() {
-                let before = rowPlaces(window)
-                try click(row, of: try sidebar(window))
-                let places = settle(window) { rowPlaces(window) }
-                settle(window) { toolbar(window) }
+            for kind in RequestsViewKind.allCases {
+                tour.core.requestedPanelView = kind
+                settle(window) { toolbar(window) + [toolbarSearchPrompt(window) ?? "-", sidebarShown(window) ? "sidebar" : "-"] }
                 let items = toolbar(window)
                 if round == 2 { try shoot(window, "panel-\(kind.rawValue)") }
-                XCTAssertEqual(tour.core.preferences.string(forKey: RequestsViewKind.storageKey) ?? "recent", kind.rawValue, "visit \(round): the click did not show the view")
+                XCTAssertEqual(tour.core.preferences.string(forKey: RequestsViewKind.storageKey) ?? "recent", kind.rawValue, "visit \(round): the view did not show")
                 XCTAssertLessThanOrEqual(items.filter { $0.contains("通知") }.count, 1, "\(kind), visit \(round): \(items)")
                 if let earlier = first[kind] { XCTAssertEqual(items, earlier, "\(kind): the toolbar differs on the second visit") }
                 first[kind] = items
-                XCTAssertEqual(items.filter { $0.contains("检查器") }.count, [.recent, .active].contains(kind) ? 1 : 0, "\(kind), visit \(round): \(items)")
-                XCTAssertEqual(searchPrompt(window), prompts[kind].map { L($0) }, "\(kind), visit \(round): the search names another view")
-                XCTAssertTrue(places.allSatisfy { $0 == before }, "\(kind), visit \(round): the sidebar moved: \(moves(before, places))")
+                XCTAssertEqual(items.filter { $0.contains("检查器") }.count, kind == .logs ? 0 : 1, "\(kind), visit \(round): \(items)")
+                XCTAssertEqual(toolbarSearchPrompt(window), prompts[kind].map { L($0) }, "\(kind), visit \(round): the search names another view")
+                XCTAssertEqual(sidebarShown(window), [.recent, .active].contains(kind), "\(kind), visit \(round): the sidebar")
             }
+        }
+    }
+
+    /// The search field in the window's toolbar (the panel's).
+    private func toolbarSearchPrompt(_ window: NSWindow) -> String? {
+        guard let root = window.contentView?.superview else { return nil }
+        let top = window.frame.height - 60
+        return views(NSSearchField.self, in: root).filter(isShown).first { $0.convert($0.bounds, to: nil).minY > top }?.placeholderString
+    }
+
+    /// The sidebar column is open, with its list.
+    private func sidebarShown(_ window: NSWindow) -> Bool {
+        SplitColumnsKeepWindow.controllers(in: window).contains { split in
+            split.splitViewItems.contains { $0.behavior == .sidebar && !$0.isCollapsed }
         }
     }
 

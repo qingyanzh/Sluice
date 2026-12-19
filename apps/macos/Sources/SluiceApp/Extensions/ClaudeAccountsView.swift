@@ -192,7 +192,8 @@ struct ClaudeAccountsView: View {
                                     refresh: { try await refreshStatus() },
                                     open: { openClaude() },
                                     extra: AnyView(quotaMenu),
-                                    settings: { showingSettings = true })
+                                    checkUpdate: { Task { await extensionManager.download() } },
+                            settings: { showingSettings = true })
                     .disabled(pendingLogin != nil || extensionManager.blocksInput)
                 // Each account its own group, its quotas in aligned rows.
                 Group {

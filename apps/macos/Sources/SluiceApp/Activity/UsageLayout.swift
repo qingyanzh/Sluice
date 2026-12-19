@@ -26,7 +26,8 @@ struct UsageBadge: View {
     static let column: CGFloat = 28
     var body: some View {
         switch kind {
-        case .subscription(let name): SourceBadge(name: name, size: size)
+        // A subscription is a symbol like the other sources (the nodes page's, `ObjectSymbol`).
+        case .subscription: IconPlate(tone: .grey, size: size) { Image(systemName: "antenna.radiowaves.left.and.right").font(.system(size: size * 0.42, weight: .medium)) }
         case .symbol(let symbol):
             IconPlate(tone: .grey, size: size) { Image(systemName: symbol).font(.system(size: size * 0.46, weight: .semibold)) }
         }
@@ -99,6 +100,9 @@ struct UsageSection<Content: View>: View {
     let title: String
     var empty: String? = nil
     var action: (String, () -> Void)? = nil
+    /// Controls that act on this section alone, at the right of its title (the exits' display
+    /// choice and address eye), not in the window's toolbar.
+    var accessory: AnyView? = nil
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -106,6 +110,7 @@ struct UsageSection<Content: View>: View {
                 Text(verbatim: title).font(DS.usageLead).foregroundStyle(DS.ink)
                 if let empty { Text(verbatim: empty).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
                 Spacer(minLength: 8)
+                if let accessory { accessory }
                 if let action {
                     Button(action.0, action: action.1).buttonStyle(.plain).font(DS.footnote).foregroundStyle(AccentRole.link.color)
                 }

@@ -73,7 +73,10 @@ final class AppTrafficTests: XCTestCase {
                   {"name":"自建","up":0,"down":500},{"name":"DIRECT","up":70,"down":4500},{"name":"REJECT","up":0,"down":0}]}
         """#.utf8))
         let shares = TrafficSourceShare.make(stats, sources: ["美国 02": "魔戒", "日本 01": "魔戒"])
-        XCTAssertEqual(shares.map(\.name), ["魔戒", L("直连"), L("手动添加")])
+        // A hand-added node is its own row, by name, said to be hand-added (user 12-19: one
+        // 手动添加 row for many nodes did not say which).
+        XCTAssertEqual(shares.map(\.name), ["魔戒", L("直连"), "自建"])
+        XCTAssertEqual(shares.map(\.detail), [nil, nil, L("手动添加")])
         XCTAssertEqual(shares.map(\.bytes), [5030, 4570, 500], "direct is the core's DIRECT counter, read with the nodes'")
         XCTAssertEqual(shares.map(\.kind), [.subscription, .direct, .manual])
     }

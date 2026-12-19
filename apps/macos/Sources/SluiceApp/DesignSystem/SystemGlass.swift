@@ -211,8 +211,10 @@ private struct SystemGlassMenu: ViewModifier {
             content
                 .menuStyle(.borderlessButton).menuIndicator(.visible)
                 .font(.body)
-                .foregroundStyle(!enabled ? DS.ink2 : prominent ? Color.white : DS.accent)
-                .tint(!enabled ? DS.ink2 : prominent ? Color.white : DS.accent)
+                // Ink on the neutral capsule, as the buttons beside it (12-19): a value in blue
+                // read as a link.
+                .foregroundStyle(!enabled ? DS.ink2 : prominent ? Color.white : DS.ink)
+                .tint(!enabled ? DS.ink2 : prominent ? Color.white : DS.ink)
                 .frame(minHeight: GlassButtonSize.content)
                 .padding(.horizontal, 12).padding(.vertical, 4)
                 .background { ThemeCapsule(prominent: prominent, destructive: false, enabled: enabled, pressed: false) }
@@ -261,16 +263,16 @@ struct ThemeCapsule: View {
     let enabled: Bool
     let pressed: Bool
     var body: some View {
-        let hue = destructive ? Verdict.problem.color : DS.accent
         // Disabled: the same capsule, faded (user 12-18: a grey capsule read as another kind of
         // button beside the washed ones).
         // A disabled main action is the washed one faded too: a faded solid blue with white words
         // still read as usable in dark mode (review 12-18).
-        Capsule().fill(!enabled ? AnyShapeStyle(hue.opacity(0.06))
+        // Every action but the page's main one on the neutral fill, words in ink: the blue wash on
+        // every button made each page a field of blue pills (user 12-19: “颜色多并且混乱”); blue is
+        // the main action's alone, as in the system's dialogs.
+        Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill).opacity(0.6))
                        : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
-                       // A destructive one: red words on the neutral fill, never a pink capsule (user 12-18).
-                       : destructive ? AnyShapeStyle(Color(nsColor: pressed ? .tertiarySystemFill : .quaternarySystemFill))
-                       : AnyShapeStyle(hue.opacity(pressed ? 0.22 : 0.12)))
+                       : AnyShapeStyle(Color(nsColor: pressed ? .tertiarySystemFill : .quaternarySystemFill)))
             .overlay { if prominent && pressed { Capsule().fill(Color.black.opacity(0.12)) } }
     }
 }
@@ -300,7 +302,8 @@ struct ThemeButtonStyle: ButtonStyle {
             .labelStyle(.titleOnly)
             .font(small ? DS.footnote : DS.body)
             .lineLimit(1)
-            .foregroundStyle(!enabled ? AnyShapeStyle(hue.opacity(0.45)) : prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(hue))
+            .foregroundStyle(!enabled ? AnyShapeStyle(DS.ink.opacity(0.35)) : prominent ? AnyShapeStyle(Color.white)
+                             : destructive ? AnyShapeStyle(hue) : AnyShapeStyle(DS.ink))
             .padding(.horizontal, size == .large ? 16 : small ? 8 : 12)
             .frame(minHeight: height)
             .background { ThemeCapsule(prominent: prominent, destructive: destructive, enabled: enabled, pressed: configuration.isPressed) }

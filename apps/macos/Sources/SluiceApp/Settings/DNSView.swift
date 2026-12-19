@@ -26,6 +26,8 @@ struct DNSCacheView: View {
     @State private var flushRequested = false
     @State private var requestID = UUID()
     @State private var batch = TableBatch()
+    @State private var selected: DNSCacheEntry.ID?
+    @State private var inspected = PanelSelection<DNSCacheEntry>()
 
     /// Changing the pane's API, running state, or action cancels the previous request loop.
     private struct RefreshContext: Equatable {
@@ -61,7 +63,7 @@ struct DNSCacheView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
-            Table(rows, columnCustomization: StoredColumns.binding($savedColumns)) {
+            Table(rows, selection: $selected, columnCustomization: StoredColumns.binding($savedColumns)) {
                 TableColumn("域名") { entry in
                     Text(entry.name).font(DS.body).textSelection(.enabled).appHelp(entry.name)
                         .contextMenu { ContextCommands([.command(.copyDomain)], CommandSet.one(.copyDomain) { copyText(entry.name) }) }
@@ -127,11 +129,18 @@ struct DNSCacheView: View {
                     else { Text("显示 \(rows.count) / \(entries.count) 条缓存") }
                 }
                 Spacer(minLength: 12)
-                Text(core.state == .running ? "每秒自动刷新" : "内核停止时暂停刷新")
+                Text(core.state == .running ? "每秒自动刷新" : "Sluice 未运行，暂停刷新")
             }
             .font(flat ? DS.footnote : DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).padding(.vertical, flat ? 8 : 12)
         }
+        .panelInspector(.dns, help: "在右侧显示选中记录的解析结果", shownKey: "panel.dns.inspector") {
+            DNSInspectorPane(model: inspected)
+        }
+        .onChange(of: entries.first { $0.id == selected }?.answers, initial: true) {
+            inspected.row = entries.first { $0.id == selected }
+        }
+        .onChange(of: selected) { inspected.row = entries.first { $0.id == selected } }
         // Read only while the view is shown: one cache, polled once a second.
         .task(id: RefreshContext(running: core.state == .running, active: pageActive, port: core.summary.apiPort, requestID: requestID)) {
             await poll()

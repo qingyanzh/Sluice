@@ -453,11 +453,10 @@ extension View {
 
 private struct LiveFigure: ViewModifier {
     let value: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A figure that changes every second is swapped as it is, in digits of one width, as Activity
+    /// Monitor does: the rolling, blurred digits read as jumping (user 12-19: “数字跳动太不自然”).
     func body(content: Content) -> some View {
-        content
-            .contentTransition(reduceMotion ? .identity : .numericText(value: value))
-            .animation(reduceMotion ? nil : DS.figureChange, value: value)
+        content.monospacedDigit().contentTransition(.identity)
     }
 }
 
@@ -549,6 +548,17 @@ extension View {
 /// The system's search field (`NSSearchField`): its magnifier, clear button, Escape and focus ring
 /// are the system's. In a toolbar item (placed where the page puts it; SwiftUI's `.searchable`
 /// always sits at the far right) and in content (`SearchField`).
+/// A search field that can hand a click to someone else instead of taking the keyboard (the
+/// sidebar's field on a page with nothing to search opens the command palette). Only a click: the
+/// window giving it the keyboard on its own must not open anything.
+final class ClickReportingSearchField: NSSearchField {
+    var onClick: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        if let onClick { onClick() } else { super.mouseDown(with: event) }
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { onClick != nil || super.acceptsFirstMouse(for: event) }
+}
+
 struct SystemSearchField: NSViewRepresentable {
     let prompt: String
     @Binding var text: String
@@ -558,9 +568,11 @@ struct SystemSearchField: NSViewRepresentable {
     var focusRequest = 0
     /// A change gives the focus up, leaving the field.
     var blurRequest = 0
+    /// The field took the keyboard (a click in it).
+    var onBeginEditing: (() -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
     func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+        let field = ClickReportingSearchField()
         field.placeholderString = L(prompt)
         field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
@@ -572,6 +584,9 @@ struct SystemSearchField: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.text = $text
         coordinator.onSubmit = onSubmit
+        coordinator.onBeginEditing = onBeginEditing
+        (field as? ClickReportingSearchField)?.onClick = onBeginEditing
+        if field.placeholderString != L(prompt) { field.placeholderString = L(prompt) }
         if field.stringValue != text { field.stringValue = text }
         if coordinator.focus != focusRequest {
             coordinator.focus = focusRequest
@@ -585,9 +600,11 @@ struct SystemSearchField: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
         var text: Binding<String>
         var onSubmit: (() -> Void)?
+        var onBeginEditing: (() -> Void)?
         var focus = 0
         var blur = 0
         init(text: Binding<String>) { self.text = text }
+
         func controlTextDidChange(_ notification: Notification) {
             if let field = notification.object as? NSSearchField { text.wrappedValue = field.stringValue }
         }

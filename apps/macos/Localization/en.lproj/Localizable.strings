@@ -130,7 +130,7 @@
 "最终规则" = "Final rule";
 "辅助程序未安装或不可用，可在“设置 > 代理辅助程序”中修复" = "The compatibility helper is not installed or not available; click Repair under Proxy Helper in Settings";
 "内容" = "Message";
-"内核停止时暂停刷新" = "Paused while the core is stopped";
+"Sluice 未运行，暂停刷新" = "Paused while Sluice is not running";
 "内核停止超时 (pid %@)" = "Core stop timed out (pid %@)";
 "内核判定" = "Decided by Core";
 "内核启动超时，系统代理未开启" = "Core start timed out; the system proxy was not turned on";
@@ -4014,3 +4014,29 @@
 "关闭，恢复之前的接管方式" = "Turn off and return to the previous mode";
 "开启，接管不遵循系统代理的应用" = "Turn on to cover apps that ignore the system proxy";
 "全部 %lld 个应用…" = "All %lld Apps…";
+
+/* 12-19: panel sources sidebar, panel inspectors, account page, activity menus */
+"侧栏按应用或按主机列出请求" = "List requests in the sidebar by app or by host";
+"保存当前账号、刷新状态、打开应用、检查扩展更新与扩展设置" = "Save the current account, refresh, open the app, check for extension updates and extension settings";
+"保存当前账号，或登录其他账号" = "Save the current account, or sign in to another";
+"剩余 %lld 秒" = "%lld s left";
+"取消始终显示" = "Stop Always Showing";
+"在出口列表中" = "In the Exit List";
+"在右侧显示选中应用的流量与出口" = "Show the selected app's traffic and exits on the right";
+"在右侧显示选中来源的连接与应用" = "Show the selected source's connections and apps on the right";
+"在右侧显示选中记录的解析结果" = "Show the selected record's answers on the right";
+"在最近请求中查看" = "Show in Recent Requests";
+"在面板中查看连接" = "Show Connections in Panel";
+"当前无流量" = "No traffic now";
+"打开出口守护" = "Open Egress Guard";
+"拷贝出口 IP（出口 IP 已隐藏）" = "Copy Exit IP (Exit IPs Hidden)";
+"按应用或主机" = "By App or Host";
+"搜索页面、节点与操作" = "Search pages, nodes and actions";
+"无解析结果" = "No answers";
+"暂无已保存账号" = "No saved accounts";
+"未选择来源" = "No source selected";
+"未选择记录" = "No record selected";
+"此页没有可搜索的内容：点按查找页面、策略组、节点和操作  ⌘K" = "Nothing to search on this page: click to find pages, policy groups, nodes and actions  ⌘K";
+"选择一行，查看域名的解析结果" = "Select a row to see the name's answers";
+"选择一行，查看应用的流量与出口" = "Select a row to see the app's traffic and exits";
+"选择一行，查看来源的连接与应用" = "Select a row to see the source's connections and apps";

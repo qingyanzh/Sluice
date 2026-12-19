@@ -57,8 +57,14 @@ struct PanelView: View {
     /// to the per-view objects directly, the column wrote its own hiding back into the view it was
     /// leaving and turned that view's inspector off for good (VM 12-16).
     @State private var column = WindowInspector()
-    /// The sidebar, always there; people fold it with its switch (⌃⌘S).
+    /// The sidebar: the sources of 最近 and 活动, folded on the other views; people fold it with
+    /// its switch (⌃⌘S), remembered.
     @State private var sidebar = SidebarState()
+    @State private var sources = PanelSourcesSlot()
+    @AppStorage("panel.sidebarFolded") private var sidebarFolded = false
+    /// What the app gave the split view and has not seen arrive back yet: two writes in one
+    /// update (a view leaving, the next arriving) come back one by one.
+    @State private var sidebarWritten: [NavigationSplitViewVisibility] = []
     /// The search at the top of the sidebar: the view on screen's (`PageSearch`).
     @State private var search = WindowSearch()
     /// The width beside the inspector: the views fit their toolbar items to it, as the main
@@ -87,19 +93,24 @@ struct PanelView: View {
     var body: some View {
         let current = current
         let shown = opened.contains(current) ? opened : opened + [current]
-        // The system's sidebar column, as the main window's (3.3), always there: the search at the
-        // top, the six views as its rows (`PanelSidebarColumn`).
+        // The system's sidebar column, as the main window's (3.3): the request view's apps or hosts
+        // (`PanelSourcesColumn`); the six views are the toolbar's segments.
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
-            PanelSidebarColumn(selection: selection)
-                .themeButtons()
-                .navigationSplitViewColumnWidth(DS.sidebarWidth)
+            Group {
+                if let model = sources.model { PanelSourcesColumn(model: model) } else { Color.clear }
+            }
+            .themeButtons()
+            // Its full width always: squeezed by the table and the inspector it cut 全部请求 and
+            // the apps' names.
+            .navigationSplitViewColumnWidth(min: DS.sidebarWidth, ideal: DS.sidebarWidth, max: 300)
+            .toolbar(removing: sources.model == nil ? .sidebarToggle : nil)
         } detail: {
             ZStack(alignment: .top) {
                 ForEach(shown) { kind in
                     view(kind)
                         .environment(\.windowInspector, inspectors[kind])
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .modifier(PageBarHost(window: AnyView(NoticeStrip(events: core.events, toolbarButton: true)), title: kind.title))
+                        .modifier(PageBarHost(window: AnyView(NoticeStrip(events: core.events, toolbarButton: true)), title: kind.title, searchInToolbar: true))
                         // Outside the bar as well: the bar reads it too. Inside it only, all six
                         // views took themselves for the one on screen and each kept its bell in
                         // the toolbar (12-19, `WindowTourTests`).
@@ -110,6 +121,19 @@ struct PanelView: View {
                 }
             }
             .transaction { $0.animation = nil }
+            .toolbar(removing: .title)
+            .toolbar {
+                // The views at the top, as Activity Monitor's (user 12-19); ⌘1–⌘6 as its menu.
+                // The segments name the view; a title beside them only took the room the view's
+                // own items need.
+                ToolbarItem(placement: .principal) {
+                    Picker(L("视图"), selection: selection) {
+                        ForEach(RequestsViewKind.allCases) { kind in Text(L(kind.title)).tag(kind) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .help(L(current.destinationTitle))
+                }
+            }
             .themeButtons()
             // The tables keep their own minimum (`DashboardRequestsView`).
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -118,9 +142,24 @@ struct PanelView: View {
         }
         // The split view's own buttons are the system's (see `MainView`).
         .buttonStyle(.automatic)
+        // The sidebar's one width, set again whenever it may have come back (SwiftUI leaves it at
+        // AppKit's 140 pt minimum: 全部请求 and the apps' names were cut).
+        .background(SplitColumnsKeepWindow(generation: AnyHashable("\(current.rawValue)/\(sources.model != nil)/\(sidebar.visibility == .detailOnly)")))
         .modifier(WindowInspectorColumn(inspector: column))
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
+        .environment(\.panelSources, sources)
+        // The column shows where the view has a list and people have not folded it.
+        .onChange(of: sources.model == nil, initial: true) { _, none in
+            let wanted: NavigationSplitViewVisibility = none || sidebarFolded ? .detailOnly : .all
+            if sidebar.visibility != wanted { sidebarWritten.append(wanted); sidebar.visibility = wanted }
+        }
+        .onChange(of: sidebar.visibility) { _, shown in
+            // The app's own write arriving is not people's choice: taken for it, folding the
+            // sidebar on a view without a list folded it for good on 最近 too.
+            if let mine = sidebarWritten.firstIndex(of: shown) { sidebarWritten.removeSubrange(...mine); return }
+            if sources.model != nil { sidebarFolded = shown == .detailOnly }
+        }
         .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
                                       presented: inspectors[current]?.isPresented ?? false), initial: true) {
             Self.mirror(inspectors[current], into: column)
@@ -271,6 +310,7 @@ private struct RequestsClientsView: View {
     @State private var query = ""
     @State private var sortOrder = [KeyPathComparator(\Client.id)]
     @State private var selection: Client.ID?
+    @State private var inspected = PanelSelection<String>()
     struct Client: Identifiable {
         let id: String
         let count: Int
@@ -325,6 +365,10 @@ private struct RequestsClientsView: View {
             .font(DS.footnote).foregroundStyle(DS.ink2)
             .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
         }
+        .panelInspector(.clients, help: "在右侧显示选中来源的连接与应用", shownKey: "panel.clients.inspector") {
+            ClientInspectorPane(model: inspected)
+        }
+        .onChange(of: selection, initial: true) { _, id in inspected.row = id }
         .onPageVisibility { visible in core.observeActiveConnections(visible, source: RequestsViewKind.clients.observer) }
     }
 

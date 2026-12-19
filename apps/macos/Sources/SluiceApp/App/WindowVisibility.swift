@@ -75,6 +75,10 @@ struct SplitColumnsKeepWindow: NSViewRepresentable {
             Self.apply(window)
             if PerformanceProbe.enabled { Self.dump(window) }
         }
+        // Once more after a column has finished opening: until then its item is still collapsed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak view] in
+            if let window = view?.window { Self.apply(window) }
+        }
     }
 
     /// The split view controllers under the window's content view (SwiftUI's are not in the

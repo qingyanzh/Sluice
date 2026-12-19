@@ -96,35 +96,22 @@ extension EnvironmentValues {
 /// The field at the top of the sidebar: the system's search field.
 struct SidebarSearchField: View {
     let search: WindowSearch
-    /// Opens the command search, on a page that has nothing to search.
+    /// Opens the command search: the field's search on a page with nothing of its own to search.
     var openCommands: (() -> Void)?
+    /// One field on every page, never another control in its place: the field turned into the
+    /// command button and back as pages changed, and the sidebar read as jumping under the click
+    /// (user 12-19, after three fixes that kept only the rows in place). A page with nothing to
+    /// search lends it to the whole app: a click opens the command palette (⌘K).
     var body: some View {
-        Group {
-            if search.searchesPage {
-                SystemSearchField(prompt: search.prompt, text: Binding(get: { search.text }, set: { search.type($0) }),
-                                  focusRequest: search.focusRequest)
-                    .id(search.owner)
-            } else if let openCommands {
-                // A page with nothing to search: a button for the command palette, drawn as one. As
-                // a copy of the search field it looked like a filter and opened a window instead.
-                // It keeps the field's place, so the list under it never moves.
-                Button(action: openCommands) {
-                    HStack(spacing: 8) {
-                        Image(systemName: AppCommand.commandPalette.icon).foregroundStyle(DS.ink2)
-                        Text(L(AppCommand.commandPalette.shortTitle)).foregroundStyle(DS.ink)
-                        Spacer(minLength: 4)
-                        Text(verbatim: "⌘K").foregroundStyle(DS.ink2)
-                    }
-                    .font(DS.body).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .actionHelp("命令面板", detail: "查找页面、策略组、节点和操作  ⌘K")
-            } else {
-                Color.clear
-            }
-        }
-        .frame(height: 28)
-        .padding(.horizontal, 12).padding(.bottom, 8)
+        // One field object for every page: only its prompt and what a click does change.
+        let own = search.searchesPage || openCommands == nil
+        SystemSearchField(prompt: own ? (search.searchesPage ? search.prompt : "搜索") : "搜索页面、节点与操作",
+                          text: own ? Binding(get: { search.text }, set: { search.type($0) }) : .constant(""),
+                          focusRequest: search.focusRequest,
+                          onBeginEditing: own ? nil : openCommands)
+            .appHelp(own ? "" : L("此页没有可搜索的内容：点按查找页面、策略组、节点和操作  ⌘K"))
+            .frame(height: 28)
+            .padding(.horizontal, 12).padding(.bottom, 8)
     }
 }
 
@@ -243,7 +230,11 @@ struct PageBarHost: ViewModifier {
     var notices: AnyView? = nil
     /// The page's name, where the page declares none of its own (`PaneHeader`).
     var title: String? = nil
+    /// The page's search as the last item of its toolbar section: the panel, whose sidebar is the
+    /// request views' list and folds on the others. The main window's is at the top of its sidebar.
+    var searchInToolbar = false
     @Environment(\.windowInspector) private var inspector
+    @Environment(\.windowSearch) private var search
     @Environment(\.pageActive) private var active
     func body(content: Content) -> some View {
         content
@@ -259,6 +250,13 @@ struct PageBarHost: ViewModifier {
                             }
                         }
                         .modifier(BandControls())
+                    }
+                    if searchInToolbar, let search, search.searchesPage {
+                        ToolbarItem(placement: .primaryAction) {
+                            SystemSearchField(prompt: search.prompt, text: Binding(get: { search.text }, set: { search.type($0) }),
+                                              focusRequest: search.focusRequest)
+                                .frame(width: DS.toolbarSearchWidth)
+                        }
                     }
                 }
             }

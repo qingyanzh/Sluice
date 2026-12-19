@@ -11,14 +11,17 @@ struct ExitList: View {
     @Binding var selection: ActivitySelection?
     let showConnections: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(Core.self) private var core
     @PrivacySetting private var privacy
+    @AppStorage("activity.flow.pinned") private var pinnedRaw = ""
+    @AppStorage("activity.flow.hidden") private var hiddenRaw = ""
 
     static let markWidth: CGFloat = 32
     static let rateWidth: CGFloat = 128
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(model.exits.enumerated()), id: \.element.id) { index, exit in
+            ForEach(Array(listed.enumerated()), id: \.element.id) { index, exit in
                 if index > 0 { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, Self.markWidth + 24).padding(.trailing, 12) }
                 row(exit)
             }
@@ -27,36 +30,47 @@ struct ExitList: View {
         .padding(.horizontal, -12).padding(.vertical, -12)
     }
 
+    /// The exits something goes through, or that something needs looking at: an exit with no app,
+    /// no traffic and nothing to say (the default route while all traffic goes elsewhere) was a
+    /// block holding an address and a dash, and its address is the inspector's 公网出口.
+    private var listed: [ExitFlowModel.Exit] {
+        let busy = model.exits.filter { exit in
+            let apps = leaving(exit)
+            return exit.rate > 0 || !apps.named.isEmpty || apps.folded > 0 || exit.blocked > 0
+                || !ExitReading.exceptions(exit).isEmpty || selection == .exit(exit.id)
+        }
+        return busy.isEmpty ? model.exits : busy
+    }
+
     private func row(_ exit: ExitFlowModel.Exit) -> some View {
         let selected = selection == .exit(exit.id)
-        return HStack(alignment: .top, spacing: 12) {
-            mark(exit).frame(width: Self.markWidth, height: 24, alignment: .center).allowsHitTesting(false)
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(verbatim: ExitReading.title(exit)).font(DS.usageLead).foregroundStyle(DS.ink).lineLimit(1)
-                        if let role = ExitReading.role(exit) {
-                            Text(verbatim: role).font(DS.statLabel).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
-                        }
+        // Two lines an exit (user 12-19: “为什么要叠这么多行”): where it is, its route and its rate;
+        // then the apps leaving through it, anything out of the ordinary at the end of that line.
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            mark(exit).frame(width: Self.markWidth, alignment: .center).allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: ExitReading.title(exit)).font(DS.usageLead).foregroundStyle(DS.ink).lineLimit(1).fixedSize()
+                    if let role = ExitReading.role(exit) {
+                        Text(verbatim: role).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
                     }
                     if let route = ExitReading.routeAndAddress(exit, privacy: privacy) {
                         Text(verbatim: route).font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
-                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1).truncationMode(.middle)
                     }
+                    Spacer(minLength: 12)
+                    FigureWithUnit(value: flowReading(exit.rateDown, exit.rateUp)).fixedSize()
                 }
                 .allowsHitTesting(false)
-                apps(exit)
-                exceptions(exit).allowsHitTesting(false)
+                HStack(alignment: .center, spacing: 16) {
+                    apps(exit)
+                    exceptions(exit).allowsHitTesting(false)
+                    Spacer(minLength: 0)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 8) {
-                FigureWithUnit(value: flowReading(exit.rateDown, exit.rateUp))
-                ShareBar(fraction: share(exit))
-            }
-            .frame(width: Self.rateWidth, alignment: .trailing)
-            .allowsHitTesting(false)
         }
-        .padding(.horizontal, 12).padding(.vertical, 16)
+        .padding(.horizontal, 12).padding(.vertical, 12)
         // The whole block chooses the exit; the apps in front of it choose themselves.
         .background {
             Button { pick(.exit(exit.id)) } label: {
@@ -70,6 +84,48 @@ struct ExitList: View {
             .accessibilityLabel(ExitReading.spoken(exit, privacy: privacy))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
+        .contextMenu(exit.id == ExitFlowModel.foldedExitsID ? nil : ContextMenu { exitMenu(exit) })
+    }
+
+    /// The exit's actions, as before 12-19's rework dropped them.
+    @ViewBuilder private func exitMenu(_ exit: ExitFlowModel.Exit) -> some View {
+        // One copy rule (`PrivacyDisplay`): a hidden kind is not copied, the item says why.
+        if let ip = exit.ip {
+            if privacy.isHidden(.exitIP) { Button(L("拷贝出口 IP（出口 IP 已隐藏）")) {}.disabled(true) }
+            else { Button(L("拷贝出口 IP")) { copyText(ip) } }
+        }
+        if exit.isDefault {
+            Button(L("重新检测出口")) { Task { await core.refreshIPInfo(force: true) } }
+        }
+        Button(L("在面板中查看连接")) { showConnections() }
+        if case .guarded = exit.kind {
+            Divider()
+            Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
+        }
+        if exit.id != ExitFlowModel.directID {
+            Button(L("在策略页打开")) { core.requestedPane = .policy }
+        }
+    }
+
+    @ViewBuilder private func appMenu(_ app: ExitFlowModel.App) -> some View {
+        Button(L("在面板中查看连接")) { showConnections() }
+        if app.guarded {
+            Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
+        } else if app.id != ExitFlowModel.unknownApp {
+            Divider()
+            let pinned = ActivityExitFlowSection.set(pinnedRaw).contains(app.id)
+            Button(pinned ? L("取消始终显示") : L("始终显示")) {
+                ActivityExitFlowSection.toggle(app.id, in: &pinnedRaw)
+                var hidden = ActivityExitFlowSection.set(hiddenRaw); hidden.remove(app.id)
+                hiddenRaw = hidden.sorted().joined(separator: "\n")
+            }
+            Button(L("不再显示")) {
+                var hidden = ActivityExitFlowSection.set(hiddenRaw); hidden.insert(app.id)
+                hiddenRaw = hidden.sorted().joined(separator: "\n")
+                var pinned = ActivityExitFlowSection.set(pinnedRaw); pinned.remove(app.id)
+                pinnedRaw = pinned.sorted().joined(separator: "\n")
+            }
+        }
     }
 
     @ViewBuilder private func mark(_ exit: ExitFlowModel.Exit) -> some View {
@@ -80,24 +136,18 @@ struct ExitList: View {
         }
     }
 
-    /// The exit's rate against the busiest exit's: the longest bar is the one carrying most now.
-    private func share(_ exit: ExitFlowModel.Exit) -> Double {
-        let peak = model.exits.map(\.rate).max() ?? 0
-        return peak > 0 ? Double(exit.rate) / Double(peak) : 0
-    }
-
     /// The worst first, each with its sign and its words in full.
     @ViewBuilder private func exceptions(_ exit: ExitFlowModel.Exit) -> some View {
         let items = ExitReading.exceptions(exit).enumerated()
             .sorted { ($0.element.1.weight, $0.offset) < ($1.element.1.weight, $1.offset) }.map(\.element)
         if !items.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: item.1.mark).font(DS.statLabel).foregroundStyle(item.1.fill).frame(width: 16).accessibilityHidden(true)
-                        Text(verbatim: item.0).font(DS.body).foregroundStyle(DS.ink)
-                            .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) {
+                        Image(systemName: item.1.mark).font(DS.footnote).foregroundStyle(item.1.fill).accessibilityHidden(true)
+                        Text(verbatim: item.0).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                     }
+                    .fixedSize()
                 }
             }
         }
@@ -141,6 +191,7 @@ struct ExitList: View {
         }
         .buttonStyle(.plain)
         .help(blocked ? L("已被出口守护拦截") : L("在检查器中查看此应用"))
+        .contextMenu { appMenu(app) }
     }
 
     private func leaving(_ exit: ExitFlowModel.Exit) -> (named: [(app: ExitFlowModel.App, blocked: Bool)], folded: Int) {

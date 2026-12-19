@@ -35,8 +35,6 @@ struct ActivityExitFlowSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // On the page itself, no card (the usage page's rows sit on its white surface).
-        .modifier(PageToolbar(items: barItems))
         // Esc clears the selection (7.4) and the inspector goes back to this Mac, by the one rule
         // the table pages use (`escapeClearsSelection`: wherever the focus is in the window; not
         // while text is edited, a sheet or the command palette is up, or the page is hidden).
@@ -56,27 +54,6 @@ struct ActivityExitFlowSection: View {
             inspection.display = (ExitFlowModel.Mode(rawValue: modeRaw) ?? .automatic, Self.set(pinnedRaw), Self.set(hiddenRaw))
             if live { refresh() }
         }
-    }
-
-    /// What the list shows and the exit addresses' eye, in the page's bar.
-    @ViewBuilder private var barItems: some View {
-        Menu {
-            Picker(L("显示"), selection: $modeRaw) {
-                Text(L("自动")).tag(ExitFlowModel.Mode.automatic.rawValue)
-                Text(L("仅显示守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
-                Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
-            }
-            .pickerStyle(.inline).labelsHidden()
-            if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
-                Divider()
-                Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }
-            }
-        } label: {
-            Label(L("显示"), systemImage: "line.3.horizontal.decrease")
-        }
-        .toolbarMenu(indicator: false)
-        .actionHelp("显示", detail: L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
-        PrivacyEyeButton(kind: .exitIP)
     }
 
     /// Reads only references (core, the guard's state, the inspection, the selection's binding):
@@ -410,5 +387,45 @@ private struct EscapeClearsSelection: ViewModifier {
 extension View {
     func escapeClearsSelection(_ selected: Bool, clear: @escaping () -> Void) -> some View {
         modifier(EscapeClearsSelection(selected: selected, clear: clear))
+    }
+}
+
+/// What the exit list shows and its addresses' eye, beside the list's title: they act on the list
+/// alone, so they are not the window's toolbar items (user 12-19: “不该出现在工具栏的”).
+struct ExitListOptions: View {
+    @AppStorage("activity.flow.mode") private var modeRaw = ExitFlowModel.Mode.automatic.rawValue
+    @AppStorage("activity.flow.pinned") private var pinnedRaw = ""
+    @AppStorage("activity.flow.hidden") private var hiddenRaw = ""
+    var body: some View {
+        HStack(spacing: DS.inline) {
+            PrivacyEyeButton(kind: .exitIP)
+            Menu {
+                Picker(L("显示"), selection: $modeRaw) {
+                    Text(L("自动")).tag(ExitFlowModel.Mode.automatic.rawValue)
+                    Text(L("仅显示守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
+                    Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
+                }
+                .pickerStyle(.inline).labelsHidden()
+                if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
+                    Divider()
+                    Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }
+                }
+            } label: {
+                Text(L(ExitFlowModel.Mode(rawValue: modeRaw)?.title ?? "自动"))
+            }
+            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+            .actionHelp("显示", detail: L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
+        }
+        .font(DS.footnote)
+    }
+}
+
+extension ExitFlowModel.Mode {
+    var title: String {
+        switch self {
+        case .automatic: "自动"
+        case .guardedOnly: "仅显示守护"
+        case .all: "全部应用"
+        }
     }
 }

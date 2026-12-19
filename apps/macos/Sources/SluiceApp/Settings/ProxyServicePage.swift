@@ -262,7 +262,7 @@ private struct AddressText: View {
 }
 
 /// A small copy button after a value: quiet until the pointer is on it.
-private struct CopyValueButton: View {
+struct CopyValueButton: View {
     let help: String
     let value: String
     @State private var hover = false

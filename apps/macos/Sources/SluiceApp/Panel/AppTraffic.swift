@@ -64,7 +64,23 @@ struct AppTraffic: Identifiable, Equatable {
             sum.policy[total.policy, default: 0] += 1
             byApp[app, default: [:]][total.outbound] = sum
         }
-        return byApp.compactMap { app, byExit in
+        // One app is one row: the core's totals name it by its process name and the requests by
+        // their client key (its path for an app bundle), which listed the same app twice (user
+        // 12-19: two “Claude” rows). Merged under the requests' key, which carries the icon.
+        var named: [String: String] = [:]
+        for key in byApp.keys { if let key { let name = ApplicationRequestFilter.name(key); if named[name] == nil || key.contains("/") { named[name] = key } } }
+        var merged: [String?: [String: Sum]] = [:]
+        for (app, byExit) in byApp {
+            let key = app.map { named[ApplicationRequestFilter.name($0)] ?? $0 }
+            for (exit, sum) in byExit {
+                var into = merged[key, default: [:]][exit, default: Sum()]
+                into.up = ByteCount.adding(into.up, sum.up); into.down = ByteCount.adding(into.down, sum.down)
+                into.connections += sum.connections; into.rateUp += sum.rateUp; into.rateDown += sum.rateDown
+                into.policy.merge(sum.policy, uniquingKeysWith: +)
+                merged[key, default: [:]][exit] = into
+            }
+        }
+        return merged.compactMap { app, byExit in
             let rows = byExit.compactMap { exit, sum -> AppTraffic? in
                 if sum.up == 0 && sum.down == 0 && sum.connections == 0 { return nil }
                 // The group named most often: one exit is reached through one group almost always.
@@ -112,6 +128,7 @@ struct AppTrafficView: View {
     @State private var query = ""
     @State private var sortOrder = [KeyPathComparator(\AppTraffic.down, order: .reverse)]
     @State private var selection: AppTraffic.ID?
+    @State private var inspected = PanelSelection<AppTraffic>()
     /// The library's chain names (read when the view shows), for 链路 in 流量来源.
     @State private var chains: Set<String> = []
     static let choiceFits = ToolbarFit(iconsOnly: 720, withText: 720)
@@ -149,7 +166,7 @@ struct AppTrafficView: View {
                     else { Text(String(format: L("%lld 个出口"), row.exits)).cellForeground(DS.ink2) }
                 }
                 .width(min: 100, ideal: 150).customizationID("exit").disabledCustomizationBehavior(.visibility)
-                TableColumn("策略组") { row in Text(verbatim: row.policy.map(subscriptionShortLabel) ?? "").lineLimit(1).cellForeground(DS.ink2) }
+                TableColumn("策略组") { row in Text(verbatim: row.policy.map { Outbound.isBuiltIn($0) ? Outbound.title($0) : subscriptionShortLabel($0) } ?? "").lineLimit(1).cellForeground(DS.ink2) }
                     .width(min: 70, ideal: 110).customizationID("policy")
                 TableColumn("流量来源", value: \.sourceKey) { row in
                     Text(verbatim: row.source ?? "").lineLimit(1).cellForeground(DS.ink2)
@@ -185,8 +202,22 @@ struct AppTrafficView: View {
             Divider()
             statusBar(all)
         }
+        .panelInspector(.traffic, help: "在右侧显示选中应用的流量与出口", shownKey: "panel.traffic.inspector") {
+            TrafficInspectorPane(model: inspected)
+        }
+        .onChange(of: Self.inspected(selection, in: rows), initial: true) { _, row in inspected.row = row }
         .onPageVisibility { visible in core.observeRecentRates(visible, source: RequestsViewKind.traffic.observer) }
         .task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\.name)) }
+    }
+
+    /// The selected row's app, whole: a child row (one of its exits) shows its parent.
+    static func inspected(_ id: AppTraffic.ID?, in rows: [AppTraffic]) -> AppTraffic? {
+        guard let id else { return nil }
+        for row in rows {
+            if row.id == id { return row }
+            if let children = row.children, children.contains(where: { $0.id == id }) { return row }
+        }
+        return nil
     }
 
     /// The count and the sum of what the table holds, and what it is counted from: since the core

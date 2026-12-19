@@ -397,6 +397,7 @@ struct ActivityConclusion: View {
     /// What the lead sentence says is moving now.
     var readings: ActivityReadings?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.pageWidth) private var pageWidth
     @PrivacySetting private var privacy
 
     var body: some View {
@@ -411,8 +412,15 @@ struct ActivityConclusion: View {
         let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
         let rows = untakenRow(summary) || !listed.isEmpty || !failing.rows.isEmpty || failing.more > 0
         return VStack(alignment: .leading, spacing: 16) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 24) { verdict(summary, problems: problems); Spacer(minLength: 0); figures }
+            // The figures at the right where the page has the room, under the verdict where it
+            // has not: by the page's width, not `ViewThatFits`, which measured the verdict's line
+            // unwrapped and put the figures under it even at 1300 pt.
+            if pageWidth >= 720 {
+                HStack(alignment: .center, spacing: 32) {
+                    verdict(summary, problems: problems).frame(maxWidth: .infinity, alignment: .leading)
+                    figures
+                }
+            } else {
                 VStack(alignment: .leading, spacing: 16) { verdict(summary, problems: problems); figures }
             }
             if rows {
@@ -611,23 +619,25 @@ struct ActivityLead<Actions: View>: View {
 
     var body: some View {
         let rests = [basis ? summary.basis : "", takeover.map { String(format: L("经%@"), $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        HStack(alignment: .top, spacing: 16) {
+        HStack(alignment: .center, spacing: 16) {
             LeadMark(symbol: summary.verdict.glyph, verdict: summary.verdict)
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
-                        .fixedSize(horizontal: false, vertical: true).help(summary.help ?? "")
-                        .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                    ForEach([rests, summary.next ?? ""].filter { !$0.isEmpty }, id: \.self) { text in
-                        Text(verbatim: text).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                    }
+            // Two lines, the verdict and what it rests on, and its action at their right, as System
+            // Settings places a pane's one button (user 12-19: four stacked lines and a button row
+            // read as cluttered).
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
+                    .fixedSize(horizontal: false, vertical: true).help(summary.help ?? "")
+                    .contentTransition(.opacity).animation(DS.spring, value: summary.title)
+                let line = [rests, summary.next ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                if !line.isEmpty {
+                    Text(verbatim: line).font(DS.body).foregroundStyle(DS.ink2)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
-                // One line alone stands level with the middle of the mark.
-                .frame(minHeight: LeadMark.width)
-                actions
             }
+            .frame(maxWidth: .infinity, minHeight: LeadMark.width, alignment: .leading)
+            actions.fixedSize()
         }
-        .frame(minWidth: 260, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

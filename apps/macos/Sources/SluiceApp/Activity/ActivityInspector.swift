@@ -791,7 +791,7 @@ struct AppInspector: View {
             }
             if id != ExitFlowModel.unknownApp {
                 let choices = [L("自动"), L("始终显示"), L("不再显示")]
-                ThemePicker(title: L("在分流图中"), label: true, selection: display,
+                ThemePicker(title: L("在出口列表中"), label: true, selection: display,
                             choices: choices.indices.map { ThemeChoice(value: $0, title: choices[$0]) }, placeholder: choices[0])
             }
         }
@@ -926,19 +926,17 @@ struct AppExitShareRow: View {
     /// The node's own name (the catalog's), where the exit is a subscription's node.
     var name: String?
     var body: some View {
-        let fraction = total > 0 ? Double(share.rate) / Double(total) : 0
-        VStack(alignment: .leading, spacing: 4) {
+        // Name and what goes through it now, as a list row: an empty bar and a dash under a
+        // single exit said nothing (user 12-19).
+        LabeledContent {
+            Text(verbatim: share.rate > 0 ? ActivityInspectorContent.rates(share.down, share.up) : L("无流量"))
+                .monospacedDigit().foregroundStyle(DS.ink2).fixedSize()
+        } label: {
             HStack(spacing: 8) {
-                // The name wraps to a second line, then gives way in the middle (its whole on
-                // hover); the tag and the percent keep their width.
                 let title = share.exit == ExitFlowModel.directID ? L("直连") : ExitInspector.withoutFlag(name ?? subscriptionShortLabel(share.exit))
                 Text(verbatim: title).lineLimit(2).truncationMode(.middle).help(title)
                 if guarded { Text(L("守护")).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize() }
-                Spacer(minLength: 4)
-                Text(verbatim: total > 0 ? DisplayFormat.percent(fraction, rounding: .down) : DisplayFormat.none)
-                    .monospacedDigit().foregroundStyle(DS.ink2).fixedSize()
             }
-            ShareBar(fraction: fraction).accessibilityHidden(true)
         }
     }
 }

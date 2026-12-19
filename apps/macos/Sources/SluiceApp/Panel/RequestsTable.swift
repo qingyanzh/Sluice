@@ -84,6 +84,7 @@ struct DashboardRequestsView: View {
     /// The window's inspector column, and what it shows for this view (`RequestInspection`).
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
+    @Environment(\.panelSources) private var sourcesSlot
     @State private var inspection = RequestInspection()
 
     init(active: Bool, view: Binding<RequestsViewKind>) {
@@ -112,8 +113,6 @@ struct DashboardRequestsView: View {
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.\(kind.rawValue)", prompt: "应用、目标或策略", text: $filters.query))
             VStack(spacing: 0) {
-                RequestFilterBar(model: sources)
-                Divider()
                 // The table is built once its width is known, with only the columns that
                 // fit: a table first laid out wider keeps that width when columns hide.
                 Group {
@@ -184,6 +183,10 @@ struct DashboardRequestsView: View {
         .onChange(of: sourcesState(groups: groups, titles: titles, total: matching.count), initial: true) { _, state in
             sources.update(state)
         }
+        // Its apps or hosts are the window's sidebar while it shows (`PanelSourcesColumn`).
+        .onChange(of: pageActive, initial: true) { _, shown in
+            if shown { sourcesSlot?.attach("panel.\(kind.rawValue)", sources) } else { sourcesSlot?.detach("panel.\(kind.rawValue)") }
+        }
         .onAppear { connectFilters(); applyFocus(core.requestFocus) }
         .onPageVisibility { visible in
             pageVisible = visible
@@ -227,7 +230,25 @@ struct DashboardRequestsView: View {
                 togglePause(source)
             }
         }
+        PageItem("\(prefix).outcome") { outcomeMenu }
         PageItem("\(prefix).more") { moreMenu(source: source).menuIndicator(.hidden) }
+    }
+
+    /// Which outcomes to show, as Mail's filter: the symbol filled while it narrows the list.
+    private var outcomeMenu: some View {
+        Menu {
+            Picker(L("显示"), selection: Binding(get: { filters.kind }, set: { filters.kind = $0 })) {
+                Text(L("全部")).tag(PanelView.OutboundKind.all)
+                Text(L("代理")).tag(PanelView.OutboundKind.proxy)
+                Text(L("直连")).tag(PanelView.OutboundKind.direct)
+                Text(L("拒绝")).tag(PanelView.OutboundKind.reject)
+            }
+            .pickerStyle(.inline).labelsHidden()
+        } label: {
+            Label(L("筛选"), systemImage: filters.kind == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+        }
+        .toolbarMenu(indicator: false)
+        .actionHelp("筛选", detail: "全部、经代理、直连或被拒绝的请求")
     }
 
     /// HTTPS decryption, clearing and reloading: occasional, so in one menu.
