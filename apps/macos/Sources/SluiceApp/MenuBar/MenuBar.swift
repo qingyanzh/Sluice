@@ -165,6 +165,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// The closed menu as the helper will open it; nil when it is the copy already sent.
     func buildPrefetch() -> MenuDocument? {
         guard sentDocument == nil else { return nil }
+        core.refreshForMenu()
         prefetching = true
         menuNeedsUpdate(menu)
         prefetching = false
@@ -293,6 +294,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// switches and the terminal proxy command; a features submenu; profiles and
     /// reload; quit. Takeover state is represented by the two proxy switches.
     func menuWillOpen(_ menu: NSMenu) {
+        core.refreshForMenu()
         menuIsTracking = true
         // An open menu holds still: readings from background
         // tests (started on opening, or on their own schedule) wait for the next opening, so text
@@ -332,7 +334,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
 
         add(to: menu, .showMainWindow) { [showWindow] in showWindow(nil) }
         add(to: menu, .openPanel) { [showPanel] in showPanel(nil) }
-        let processes = busiestProcesses()
+        let clients = menuClients()
 
         // A current value stays in a column at the right, next to the arrow: the outbound mode,
         // each group's choice and the network reading use the one row of our own that reads its
@@ -464,17 +466,21 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
 
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: L("进程与客户端")))
-        if processes.isEmpty {
-            // Connections may be open with nothing moving: the list is of traffic now.
+        if clients.rows.isEmpty {
             menu.addItem(info(running ? "暂无流量" : "—"))
         } else {
-            // E1: the app's icon (always shown: it says which app) and its busier direction's
-            // rate as a badge ("↓ 3.1 MB/s").
-            for (process, rate) in processes {
-                let item = add(to: menu, AppNames.display(process)) { [showPanel] in showPanel(.active) }
-                item.image = Self.menuIcon(process)
+            // E1: the app's icon (always shown: it says which app); its busier direction's rate while
+            // it moves ("↓ 3.1 MB/s"), else what it has moved since the core started ("128 MB").
+            for client in clients.rows {
+                let item = add(to: menu, AppNames.display(client.app)) { [showPanel] in showPanel(client.moving ? .active : .traffic) }
+                item.image = Self.menuIcon(client.app)
                 item.showsImageAlways = true
-                item.rowBadge = .text((rate.down >= rate.up ? "↓ " : "↑ ") + DisplayFormat.rate(max(rate.down, rate.up)))
+                item.rowBadge = .text(client.moving
+                    ? (client.down >= client.up ? "↓ " : "↑ ") + DisplayFormat.rate(max(client.down, client.up))
+                    : DisplayFormat.bytes(unsigned: client.total))
+            }
+            if clients.count > clients.rows.count {
+                add(to: menu, String(format: L("全部 %lld 个应用…"), clients.count)) { [showPanel] in showPanel(.traffic) }
             }
         }
 
@@ -578,20 +584,10 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         return .latency(LatencyReading(milliseconds: milliseconds).badgeText, milliseconds)
     }
 
-    /// Up to five processes with the highest current rate (both directions), keyed like every
-    /// request list (`AppNames.client`), so names and icons match the panel; nil is an
-    /// unidentified app.
-    private func busiestProcesses() -> [(String?, (up: Double, down: Double))] {
-        var rates: [String: (up: Double, down: Double)] = [:]
-        for connection in core.activeConnections {
-            let key = connection.process ?? ""
-            rates[key] = (rates[key, default: (0, 0)].up + Double(connection.rateUp), rates[key, default: (0, 0)].down + Double(connection.rateDown))
-        }
-        func total(_ rate: (up: Double, down: Double)) -> Double { rate.up + rate.down }
-        // Only what is moving now: an idle process at “↓ 0 KB/s” says nothing (VM 12-12).
-        return rates.filter { total($0.value) > 0 }
-            .sorted { total($0.value) == total($1.value) ? $0.key < $1.key : total($0.value) > total($1.value) }
-            .prefix(5).map { ($0.key.isEmpty ? nil : $0.key, $0.value) }
+    /// The apps on the network (`MenuClients`), keyed like every request list (`AppNames.client`),
+    /// so names and icons match the panel.
+    private func menuClients() -> MenuClients {
+        MenuClients(active: core.activeConnections, totals: core.stats?.apps ?? [])
     }
 
     /// `export https_proxy=… http_proxy=… all_proxy=…` for the configured listeners.

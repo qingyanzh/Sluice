@@ -285,7 +285,7 @@ struct AccountsWidgetView: View {
             let withoutReadings = accounts.services.filter { $0.status != nil || $0.quotas.isEmpty }
             let services = withReadings.isEmpty ? withoutReadings : withReadings
             switch family {
-            case .systemSmall: TightestQuota(service: services[0], words: snapshot.words)
+            case .systemSmall: TightestQuota(service: Self.tightest(services), words: snapshot.words)
             case .systemMedium:
                 HStack(alignment: .top, spacing: 16) {
                     ForEach(services.prefix(2)) { service in
@@ -296,20 +296,15 @@ struct AccountsWidgetView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             default:
-                GeometryReader { room in
-                    let notes = withReadings.isEmpty ? [] : withoutReadings
-                    let ring = ServiceBlock.ring(height: room.size.height, services: services.count, notes: notes.count)
-                    VStack(alignment: .leading, spacing: 14) {
-                        ForEach(services) { service in
-                            ServiceBlock(service: service, words: snapshot.words, ring: ring, large: true)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            if service.id != services.last?.id { Divider() }
-                        }
-                        ForEach(notes) { service in
-                            Text("\(service.name) · \(service.status ?? "")").font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                        }
+                let notes = withReadings.isEmpty ? [] : withoutReadings
+                // The largest rings that fit, tried rather than worked out: line heights differ by
+                // language, and on the desktop the last line was cut at the card's edge (VM 12-19).
+                ViewThatFits(in: .vertical) {
+                    ForEach(Array(stride(from: 132, through: 44, by: -4)), id: \.self) { ring in
+                        large(services, notes: notes, ring: CGFloat(ring), words: snapshot.words)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if let snapshot = entry.snapshot, snapshot.accounts != nil {
             // The extension is on but nothing is saved yet: say that, not “not enabled” (VM 12-15).
@@ -318,6 +313,26 @@ struct AccountsWidgetView: View {
             EmptyWidget(symbol: "person.2", title: entry.snapshot?.words.noAccounts ?? "未开启账号扩展",
                         detail: entry.snapshot?.words.accountsTitle ?? "账号额度")
         }
+    }
+
+    private func large(_ services: [AccountsWidgetSnapshot.Service], notes: [AccountsWidgetSnapshot.Service],
+                       ring: CGFloat, words: WidgetSnapshot.Words) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(services) { service in
+                ServiceBlock(service: service, words: words, ring: ring, large: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if service.id != services.last?.id { Divider() }
+            }
+            ForEach(notes) { service in
+                Text("\(service.name) · \(service.status ?? "")").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+    }
+
+    /// The service whose quota is nearest its end: the one worth the small card's only ring.
+    static func tightest(_ services: [AccountsWidgetSnapshot.Service]) -> AccountsWidgetSnapshot.Service {
+        func left(_ service: AccountsWidgetSnapshot.Service) -> Double { service.quotas.compactMap(\.remaining).min() ?? 101 }
+        return services.min { left($0) < left($1) } ?? services[0]
     }
 }
 
@@ -361,15 +376,6 @@ private struct ServiceBlock: View {
     let large: Bool
     /// Half a medium card: a later day by its weekday alone.
     var short = false
-
-    /// The rings as large as the large card's height lets them be. Besides its ring a service needs
-    /// its heading, the gaps, the quota's name and its reset line; between services a divider.
-    /// The card is about 345 pt square on the desktop, not the 382 pt it is drawn at elsewhere.
-    static func ring(height: CGFloat, services: Int, notes: Int) -> CGFloat {
-        let n = CGFloat(max(1, services))
-        let between = (n - 1) * (14 * 2 + 1) + CGFloat(notes) * (16 + 14)
-        return max(48, min(132, ((height - between) / n - (20 + 8 + 6 + 18 + 15)).rounded(.down)))
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -416,7 +422,8 @@ private struct ServiceBlock: View {
     }
 }
 
-/// What is left of a quota: a broad ring and the figure large inside it.
+/// What is left of a quota: a ring and the figure large inside it (user 12-19: a little thinner
+/// than 11.5 % of its width).
 private struct QuotaRing: View {
     let quota: AccountsWidgetSnapshot.Quota
     let diameter: CGFloat
@@ -426,7 +433,7 @@ private struct QuotaRing: View {
     static func percent(_ quota: AccountsWidgetSnapshot.Quota) -> String {
         quota.remaining.map { "\(Int($0.rounded(.down)))%" } ?? "—"
     }
-    private var line: CGFloat { (diameter * 0.115).rounded() }
+    private var line: CGFloat { (diameter * 0.09).rounded() }
 
     var body: some View {
         let share = min(1, max(0, (quota.remaining ?? 0) / 100))

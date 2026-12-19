@@ -18,7 +18,9 @@ import XCTest
     private func open(_ root: (Core) -> AnyView, size: NSSize) throws -> Tour {
         let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
         XCTAssertNil(core.api, "the tour never talks to a core")
-        // Nothing of this Mac's network: no exit lookup, no address of its own.
+        // Nothing of this Mac's network: no core to download rule data with, no exit lookup, no
+        // address of its own.
+        core.findCore = { nil }
         core.ipLookup = { _ in throw URLError(.cannotConnectToHost) }
         core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
         let controller = NSHostingController(rootView: root(core).defaultAppStorage(defaults).environment(core)

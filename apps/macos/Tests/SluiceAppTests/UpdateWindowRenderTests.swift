@@ -5,6 +5,20 @@ import XCTest
 
 /// Draws the update window in each phase to PNGs for a look (SLUICE_REVIEW_UPDATE=<folder>).
 final class UpdateWindowRenderTests: XCTestCase {
+    /// The window takes its content's height: the notes must have one (they were blank, VM 12-19).
+    @MainActor func testReleaseNotesTakeRoomInTheWindow() {
+        func height(_ notes: String) -> CGFloat {
+            let driver = SluiceUpdateDriver()
+            driver.previewPhase(.found(version: "9.0.2", notes: notes, size: nil))
+            return NSHostingView(rootView: UpdateView(driver: driver)).fittingSize.height
+        }
+        let one = height("• 修复"), three = height("• 修复\n• 改进\n• 调整")
+        XCTAssertGreaterThan(three, one + 30)
+        let long = height((1...40).map { "• 第 \($0) 项" }.joined(separator: "\n"))
+        XCTAssertLessThan(long, one + 260, "long notes scroll")
+        XCTAssertGreaterThan(long, one + 120)
+    }
+
     @MainActor func testUpdateWindowPhases() throws {
         guard let folder = ProcessInfo.processInfo.environment["SLUICE_REVIEW_UPDATE"] else { throw XCTSkip("set SLUICE_REVIEW_UPDATE") }
         let phases: [(String, SluiceUpdateDriver.Phase)] = [

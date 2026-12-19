@@ -81,7 +81,6 @@ final class ActivityVerdictCompareTests: XCTestCase {
             defer { defaults.removePersistentDomain(forName: suite) }
             defaults.set(config.path, forKey: "configPath")
             defaults.set(false, forKey: "autoStart")
-            defaults.set(true, forKey: GettingStartedStep.hiddenKey)
             CodexExtensionManager.claude.previewSnapshot(item.claude
                 ? CodexSnapshot(accounts: [CodexAccount(id: "a", label: "工作", email: "a@example.com", workspace: "")], currentID: "a",
                                 desktopRunning: false, credentialWarning: nil) : nil)

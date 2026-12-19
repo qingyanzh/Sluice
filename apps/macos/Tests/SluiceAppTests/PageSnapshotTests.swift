@@ -217,7 +217,6 @@ import SluiceMenuKit
                 LoadingRows(label: "正在加载规则…", rows: 5).frame(width: 760).glass()
             }.padding(24).background(DS.sheet))),
             ("events", AnyView(Self.eventList())),
-            ("guide", AnyView(GuideWindow().frame(width: 420, height: 640))),
             ("interaction-states", AnyView(Self.interactionStates())),
             ("tokens-hover-late", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2) }.formStyle(.grouped).frame(width: 820, height: 900))),
             ("tokens-hover-early", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26) }.formStyle(.grouped).frame(width: 820, height: 900))),

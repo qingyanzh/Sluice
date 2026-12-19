@@ -181,7 +181,6 @@ struct NodesView: View {
         PageItem("nodes.add", gap: false) {
             addMenu(toolbar: true)
                 .actionHelp("添加", detail: "添加订阅、粘贴节点或新建链路")
-                .guideAnchor(.addNodes)
         }
         // Three actions at most; refreshing and the smart profile's regions go into 更多.
         // A smart profile's regions make it a menu; otherwise the one item is a button (a menu

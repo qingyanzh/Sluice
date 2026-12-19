@@ -24,7 +24,7 @@ struct MainMenuCommands: Commands {
         CommandGroup(after: .windowArrangement) {
             MenuItems(core: core, commands: [nil, .openPanel, .events])
         }
-        CommandGroup(replacing: .help) { MenuItems(core: core, commands: [.userGuide, .gettingStarted, nil, .reportProblem]) }
+        CommandGroup(replacing: .help) { MenuItems(core: core, commands: [.userGuide, nil, .reportProblem]) }
     }
 }
 

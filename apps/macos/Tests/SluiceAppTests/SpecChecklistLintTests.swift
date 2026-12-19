@@ -171,7 +171,7 @@ final class SpecChecklistLintTests: XCTestCase {
                 if restores != (Self.restored[id] != nil) { found.append("\(name): \(id)") }
             }
         }
-        XCTAssertGreaterThanOrEqual(scenes, 5, "the app's window scenes were not found")
+        XCTAssertGreaterThanOrEqual(scenes, 4, "the app's window scenes were not found")
         XCTAssertEqual(found, [], "auxiliary windows say .restorationBehavior(.disabled); a window that is restored is listed in `restored`")
     }
 

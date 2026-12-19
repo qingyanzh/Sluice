@@ -213,6 +213,8 @@ final class Core {
     func previewState(_ state: State) { self.state = state }
     #endif
     var activeConnectionsError: String?
+    /// When the status menu last asked for its readings (`refreshForMenu`).
+    @ObservationIgnored var menuReadAt = Date.distantPast
     var activeConnectionsLoaded = false
     var connectionsLoaded = false
     var policiesLoaded = false
@@ -602,8 +604,6 @@ final class Core {
     var requestedNodeReveal: String?
     /// A notice's “编辑节点范围”: the nodes page opens the active profile's node scope sheet.
     var requestedNodeScope = false
-    /// The control the getting-started guide points at (`guideAnchor`), until it is used.
-    var guideFocus: GuideAnchor?
     /// A request to select in the panel's recent requests, consumed when that view shows it.
     var requestFocus: RequestFocus?
     /// A view of the panel another part of the app asks for (`showPanel`), consumed when shown.
@@ -926,9 +926,11 @@ final class Core {
     }
 
     /// The core binary: bundled in the app, or else `developmentCore`.
-    var coreBinary: URL? {
-        if let bundled = Bundle.main.url(forResource: "sluice", withExtension: nil) { return bundled }
-        return Self.developmentCore
+    var coreBinary: URL? { findCore() }
+    /// Where the core program is; none for isolated runs (window tests), where even reading the
+    /// node list downloads what the profile's rules name.
+    @ObservationIgnored var findCore: () -> URL? = {
+        Bundle.main.url(forResource: "sluice", withExtension: nil) ?? Core.developmentCore
     }
 
     /// The core outside an app bundle (`swift run`, tests): $SLUICE_CORE, or else the newer

@@ -360,27 +360,37 @@ struct UpdateView: View {
         }
     }
 
+    /// Whether the notes are too long to show whole (about 200 pt of lines).
+    static func scrolls(_ notes: String) -> Bool { noteLines(notes).count > 8 || notes.count > 320 }
+
+    private func noteList(_ notes: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in
+                if line.heading {
+                    Text(line.text).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.top, 4)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Circle().fill(DS.ink2).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
+                        Text(line.text).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+    }
+
     @ViewBuilder private var content: some View {
         switch driver.phase {
         case .found(_, let notes, _) where !notes.isEmpty:
             VStack(alignment: .leading, spacing: 12) {
                 Text("更新内容").font(DS.bodyStrong).foregroundStyle(DS.ink)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(Self.noteLines(notes).enumerated()), id: \.offset) { _, line in
-                            if line.heading {
-                                Text(line.text).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.top, 4)
-                            } else {
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Circle().fill(DS.ink2).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 1 }
-                                    Text(line.text).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-                }.scrollBarRoom()
-                .frame(maxHeight: 200)
+                // Short notes as they are; a scroll view has no height of its own, and the window,
+                // which takes its content's, left none for it (VM 12-19: the notes were blank).
+                if Self.scrolls(notes) {
+                    ScrollView { noteList(notes) }.scrollBarRoom().frame(height: 200)
+                } else {
+                    noteList(notes)
+                }
             }
             .padding(16)
             .formCardSurface()

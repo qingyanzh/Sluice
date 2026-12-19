@@ -271,7 +271,6 @@ struct EgressGuardView: View {
             Button { addingFromList = true } label: { Label("添加守护", systemImage: "plus") }
                 .disabled(!core.canChangeProfile)
                 .actionHelp("添加守护", detail: "选择要守护的服务或应用，并指定允许的出口")
-                .guideAnchor(.addGuard)
                 .solidPopover(isPresented: $addingFromList, arrowEdge: .bottom) {
                     AddGuardList(common: open.filter(\.isCommon), more: open.filter { !$0.isCommon }, showsMore: $showingMoreInList,
                                  choose: { preset in addingFromList = false; startAdding(preset) },

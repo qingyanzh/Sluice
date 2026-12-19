@@ -104,7 +104,6 @@ struct SidebarTakeover: View {
                 detail: core.proxyWithoutCore ? "系统代理已开启，但 Sluice 未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice") {
                 core.setSystemProxy($0)
             }
-            .guideAnchor(.systemProxy)
             row("增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn,
                 enabled: core.canRequestTakeover,
                 detail: "增强模式以 root 权限运行内核，接管不遵循系统代理的应用（首次使用需批准辅助程序）") {

@@ -1120,6 +1120,13 @@
         ],
         [
           "async",
+          "refreshForMenu",
+          "Task {",
+          1,
+          "b2e4a39cd474fe1b78f402d95ec034d9eceefb5c71962eac69cc03e877c3656d"
+        ],
+        [
+          "async",
           "sampleTraffic",
           "let task = Task { try await api.traffic() }",
           1,

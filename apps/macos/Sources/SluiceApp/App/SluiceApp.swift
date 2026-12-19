@@ -72,7 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
                 DispatchQueue.main.async { panel()?.makeKeyAndOrderFront(nil) }
             }
         }
-        AppWindows.showGuide = { openWindow(id: "guide"); NSApp.activate(ignoringOtherApps: true) }
         AppWindows.showSettings = { section in
             section.select()
             core.preferences.set(section.rawValue, forKey: SettingsWindowPane.storageKey)
@@ -360,12 +359,6 @@ struct SluiceApp: App {
         .defaultSize(width: 1000, height: 720)
         .windowResizability(.contentMinSize)
         // Opened when asked (⌘,), as an app's settings are: not brought back at launch (6.9 窗口).
-        .restorationBehavior(.disabled)
-        Window("新手引导", id: "guide") {
-            GuideWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
-        }
-        .defaultSize(width: 420, height: 600)
-        .windowResizability(.contentMinSize)
         .restorationBehavior(.disabled)
         Window("引用关系", id: "policy-flow") {
             PolicyFlowWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)

@@ -181,6 +181,11 @@ final class EgressGuardTests: XCTestCase {
         await core.releaseKillSwitch(disable: { _ in }, readStatus: { false })
         XCTAssertFalse(state.killSwitchOn)
         XCTAssertNil(state.killSwitchError)
+        // Said once, when it went off; releasing what was never on says nothing.
+        let offs = { core.events.items.filter { $0.notice.code == .killSwitchOff }.reduce(0) { $0 + $1.count } }
+        let before = offs()
+        await core.releaseKillSwitch(disable: { _ in }, readStatus: { false })
+        XCTAssertEqual(offs(), before)
     }
 
     /// 2026-11-24: enhanced mode failed to start (the root core could not read the MITM CA),

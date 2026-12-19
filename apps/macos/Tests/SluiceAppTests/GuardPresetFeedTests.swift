@@ -400,17 +400,6 @@ final class GuardReconciliationTests: XCTestCase {
     }
 }
 
-final class GettingStartedTests: XCTestCase {
-    func testEachStepIsReadFromTheState() {
-        let fresh = GettingStartedStep.all(hasNodes: false, smart: false, customChosen: false, proxyOn: false)
-        XCTAssertEqual(fresh.map(\.id), [.nodes, .routing, .proxy])
-        XCTAssertTrue(fresh.allSatisfy { !$0.done })
-        XCTAssertEqual(GettingStartedStep.all(hasNodes: true, smart: true, customChosen: false, proxyOn: false).map(\.done), [true, true, false])
-        XCTAssertEqual(GettingStartedStep.all(hasNodes: true, smart: false, customChosen: true, proxyOn: true).map(\.done), [true, true, true],
-                       "writing rules oneself is a choice too")
-    }
-}
-
 extension GuardPresetFeedTests {
     @MainActor func testAutomaticRefreshWaitsThenRechecksPermissionAndCancellation() async {
         for cancel in [false, true] {

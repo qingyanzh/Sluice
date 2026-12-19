@@ -11,8 +11,6 @@ import SwiftUI
     static var showPane: ((Pane?) -> Void)?
     /// The settings window on one subject (设置 → 扩展 manages the accounts).
     static var showSettings: ((SettingsWindowPane) -> Void)?
-    /// The getting-started guide window (`GuideWindow`).
-    static var showGuide: (() -> Void)?
 }
 
 /// The guard's line where the newest refusal would be, when there is none (the widget's).

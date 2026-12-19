@@ -18,7 +18,6 @@ struct PaletteCommand: Identifiable, Equatable {
         case newProfile
         /// A page's sheet (`Core.requestPageAction`).
         case page(PageAction)
-        case gettingStarted
         case panel(RequestsViewKind?)
     }
     enum Section: Int { case action, page, mode, profile, node }
@@ -103,8 +102,6 @@ enum CommandPaletteModel {
         if s.running, s.hasGuards {
             out.append(command(.checkGuard, .checkGuard, subtitle: "重新核实受守护服务的节点出口", keywords: "egress guard exit ip 出口守护 检测"))
         }
-        out.append(command(.gettingStarted, .gettingStarted, subtitle: "逐步指引：添加节点、选择分流方式、开启系统代理、设置出口守护",
-                           keywords: "getting started onboarding guide 新手 引导 开始使用"))
         // The panel's views are destinations too: requests and the log live only there.
         out.append(command(.openPanel, .panel(nil), subtitle: "在单独的窗口中查看请求、DNS、客户端、流量与日志",
                            keywords: "panel dashboard window requests 面板 窗口 请求", section: .page))
@@ -333,9 +330,6 @@ struct CommandPalette: View {
         switch command.action {
         case .pane(let target): withAnimation(DS.spring) { pane = NodesPage.open(target) }
         case .newProfile: core.requestedProfileSheet = .create
-        case .gettingStarted:
-            UserDefaults.standard.set(false, forKey: GettingStartedStep.hiddenKey)
-            AppWindows.showGuide?()
         case .page(let action): core.requestPageAction(action)
         case .mode(let mode): core.setMode(mode)
         case .select(let group, let option): core.select(group: group, option: option)

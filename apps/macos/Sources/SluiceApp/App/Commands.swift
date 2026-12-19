@@ -150,7 +150,6 @@ extension AppCommand {
 
     // 窗口与帮助
     static let openPanel = AppCommand(id: "window.panel", title: "打开面板", icon: "rectangle.split.3x1", shortcut: KeyboardShortcut("r", modifiers: [.command, .option]))
-    static let gettingStarted = AppCommand(id: "help.guide", title: "新手引导", icon: "list.bullet.clipboard")
     static let userGuide = AppCommand(id: "help.userGuide", title: "Sluice 用户指南", icon: "book")
     static let reportProblem = AppCommand(id: "help.report", title: "报告问题…", icon: "exclamationmark.bubble")
 
@@ -165,7 +164,7 @@ extension AppCommand {
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         checkService, stopCheckingService, copyAllowedExits, removeGuard,
         replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress, updateNow,
-        openPanel, gettingStarted, userGuide, reportProblem, runScript, checkGuard, events,
+        openPanel, userGuide, reportProblem, runScript, checkGuard, events,
         showMainWindow, copyTerminalProxy, inspector,
     ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
 }
@@ -538,10 +537,6 @@ extension Core {
             set.set(.page(pane)) { [self] in
                 if let show = AppWindows.showPane { show(pane) } else { requestedPane = pane }
             }
-        }
-        set.set(.gettingStarted) {
-            UserDefaults.standard.set(false, forKey: GettingStartedStep.hiddenKey)
-            AppWindows.showGuide?()
         }
         set.set(.userGuide) { NSWorkspace.shared.open(URL(string: "https://sluice.top/guide.html")!) }
         set.set(.reportProblem) { AppWindows.showSettings?(.diagnostics) }

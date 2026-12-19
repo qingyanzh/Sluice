@@ -471,7 +471,6 @@ struct RuleView: View {
             Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }
                 .disabled(!core.canChangeProfile)
                 .actionHelp(AppCommand.addRule.shortTitle, detail: "添加一条本地规则，放在最终规则之前")
-                .guideAnchor(.addRule)
         }
         if disabled > 0 {
             PageItem("rules.more") {

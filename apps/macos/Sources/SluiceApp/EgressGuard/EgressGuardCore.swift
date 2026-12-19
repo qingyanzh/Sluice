@@ -340,13 +340,18 @@ extension Core {
         // Current enforcement can be false while persisted intent is still armed
         // (pf disabled or rules cleared). An explicit release must always reach
         // the owner; otherwise its maintenance timer would turn protection back on.
+        // Said only when it changes, as when it goes on: every start and stop without it on said
+        // “断网保护已关闭” (VM 12-19: seven times in one run). The owner is asked too: after a
+        // relaunch the app may not know yet that it is on.
+        var wasOn = EgressGuardState.shared.killSwitchOn
+        if !wasOn { wasOn = (try? await readStatus()) == true }
         do {
             try await disable(tunnelSource)
             guard try await readStatus() == false else { throw APIError(message: L("系统断网保护仍在生效，可重试")) }
             EgressGuardState.shared.killSwitchOn = false; EgressGuardState.shared.killSwitchError = nil
             AppEvents.shared.remove([.killSwitchConflict, .killSwitchFailed, .killSwitchHeld])
             appendLog(level: "APP", message: "egress guard kill switch off")
-            events.post(NoticeCatalog.killSwitchOff)
+            if wasOn { events.post(NoticeCatalog.killSwitchOff) }
         } catch { EgressGuardState.shared.killSwitchError = error.localizedDescription }
     }
 
