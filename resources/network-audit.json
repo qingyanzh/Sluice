@@ -1672,7 +1672,20 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuard.swift": {
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardApps.swift": {
+      "owner": "Core.Guard",
+      "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
+      "sites": [
+        [
+          "process",
+          "scutilList",
+          "let process = Process()",
+          1,
+          "81241010fd13c16c312714fcef35a9c0329dba16e7a49855b7238c5f4d154ce6"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardCore.swift": {
       "owner": "Core.Guard",
       "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
       "sites": [
@@ -1697,6 +1710,67 @@
           1,
           "47382b9f6c1dcca8f7f788b5affb32d87acfedc11d5b71570b5e00eb795ec98a"
         ],
+        [
+          "system-write",
+          "engageKillSwitchIfWanted",
+          "try await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)",
+          1,
+          "2210012bcfbfe92e07c8bb525fb76a29c55ff2e7620c4539ee2defe42fe53199"
+        ],
+        [
+          "system-write",
+          "lockDown",
+          "try? await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)",
+          1,
+          "2210012bcfbfe92e07c8bb525fb76a29c55ff2e7620c4539ee2defe42fe53199"
+        ],
+        [
+          "system-write",
+          "releaseKillSwitch",
+          "try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0)",
+          1,
+          "bc38d8ffef89f373f07eea46ffa706b4629664b5448be35131466794d5a48791"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardServices.swift": {
+      "owner": "Core.Guard",
+      "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
+      "sites": [
+        [
+          "async",
+          "commands",
+          "set.set(.checkService, enabled: core.state == .running && !state.checking) { Task { await core.checkGuardNow(entry.name) } }",
+          1,
+          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
+        ],
+        [
+          "async",
+          "dualStackNotice",
+          "Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }",
+          1,
+          "d949e03a4e83739e92de10e1614880d10cca1e8eaa5a127bc6f39ee11443e403"
+        ],
+        [
+          "async",
+          "dualStackNotice",
+          "Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }",
+          1,
+          "9c027cbf2f4764093f4ae04e5ebfb3ec74ffceb8bd4ae5d571bd781698ff332a"
+        ],
+        [
+          "async",
+          "routeHelp",
+          "Button(\"检测\") { Task { await core.checkGuardNow(entry.name) } }",
+          1,
+          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardState.swift": {
+      "owner": "Core.Guard",
+      "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
+      "sites": [
         [
           "async",
           "receive",
@@ -1740,73 +1814,11 @@
           "2b78cefd2cb74d7c89bd66ef3b81ff461635436e0a462db3460c1e25efb419b1"
         ],
         [
-          "process",
-          "scutilList",
-          "let process = Process()",
-          1,
-          "81241010fd13c16c312714fcef35a9c0329dba16e7a49855b7238c5f4d154ce6"
-        ],
-        [
-          "system-write",
-          "engageKillSwitchIfWanted",
-          "try await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)",
-          1,
-          "2210012bcfbfe92e07c8bb525fb76a29c55ff2e7620c4539ee2defe42fe53199"
-        ],
-        [
-          "system-write",
-          "lockDown",
-          "try? await HelperClient.setKillSwitch(enabled: true, tunnelSource: tunnelSource)",
-          1,
-          "2210012bcfbfe92e07c8bb525fb76a29c55ff2e7620c4539ee2defe42fe53199"
-        ],
-        [
-          "system-write",
-          "releaseKillSwitch",
-          "try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0)",
-          1,
-          "bc38d8ffef89f373f07eea46ffa706b4629664b5448be35131466794d5a48791"
-        ],
-        [
           "system-write",
           "setKillSwitch",
           "p.setKillSwitch(enabled: enabled, tunnelSource: tunnelSource, reply: done)",
           1,
           "a2892c4fd4c023e5b6842f5b1394eed7f6180657a8fa0f36e28a3710a09b216d"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardServices.swift": {
-      "owner": "Core.Guard",
-      "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
-      "sites": [
-        [
-          "async",
-          "commands",
-          "set.set(.checkService, enabled: core.state == .running && !state.checking) { Task { await core.checkGuardNow(entry.name) } }",
-          1,
-          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
-        ],
-        [
-          "async",
-          "dualStackNotice",
-          "Button(dual.forceLabel) { Task { await core.forceExitFamily(guard: entry.name, family: dual.wanted) } }",
-          1,
-          "d949e03a4e83739e92de10e1614880d10cca1e8eaa5a127bc6f39ee11443e403"
-        ],
-        [
-          "async",
-          "dualStackNotice",
-          "Button(label) { Task { await core.allowExit(guard: entry.name, range: range) } }",
-          1,
-          "9c027cbf2f4764093f4ae04e5ebfb3ec74ffceb8bd4ae5d571bd781698ff332a"
-        ],
-        [
-          "async",
-          "routeHelp",
-          "Button(\"检测\") { Task { await core.checkGuardNow(entry.name) } }",
-          1,
-          "b6d97cd582c4ae466ad14c1d334f014b408390d1b320c9d28242c86098a02b78"
         ]
       ]
     },
