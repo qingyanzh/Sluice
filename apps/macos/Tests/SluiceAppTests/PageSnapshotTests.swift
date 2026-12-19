@@ -218,6 +218,8 @@ import SluiceMenuKit
             }.padding(24).background(DS.sheet))),
             ("events", AnyView(Self.eventList())),
             ("interaction-states", AnyView(Self.interactionStates())),
+            // A day of tests: fine, some failed, all failed, not tested.
+            ("node-availability", AnyView(Self.availability().padding(24).frame(width: 340).background(DS.surface))),
             ("tokens-hover-late", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2) }.formStyle(.grouped).frame(width: 820, height: 900))),
             ("tokens-hover-early", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26) }.formStyle(.grouped).frame(width: 820, height: 900))),
             ("policy-flow", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil)).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
@@ -584,6 +586,19 @@ import SluiceMenuKit
 
     /// Every control and tappable surface at rest and under the pointer, side by side: hover is
     /// the feedback a still image of a page never shows.
+    /// A day of tests, four an hour: one hour all failed, one half failed, the first three untested.
+    private static func availability() -> some View {
+        var ledger = NodeQualityLedger()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for hour in 0..<21 {
+            for test in 0..<4 {
+                let failed = hour == 7 || hour == 12 && test < 2
+                ledger.record("HK", latency: failed ? nil : 80, at: now.addingTimeInterval(Double(-hour * 3600 - test * 300)))
+            }
+        }
+        return NodeHourlyBars(hours: ledger.hourly("HK", hours: 24, now: now))
+    }
+
     static func interactionStates() -> some View {
         func set(_ hover: Bool) -> some View {
             VStack(alignment: .leading, spacing: 16) {

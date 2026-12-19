@@ -209,7 +209,7 @@ struct RequestStatusDot: View {
     let row: DashboardRequest
     var body: some View {
         let failed = RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) == .failed
-        Circle().fill(failed ? Verdict.problem.color : Color.clear).frame(width: 6, height: 6)
+        Circle().fill(failed ? Verdict.problem.fill : Color.clear).frame(width: 6, height: 6)
             .appHelp(failed ? L("连接失败") : "").accessibilityHidden(!failed).accessibilityLabel(failed ? L("连接失败") : "")
     }
 }

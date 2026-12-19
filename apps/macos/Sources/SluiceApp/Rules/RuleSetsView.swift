@@ -376,7 +376,7 @@ struct RuleSetsView: View {
                 if let word = row.health.word {
                     // The old content still in use is attention; none at all is a problem (6.4).
                     HStack(spacing: 4) {
-                        Circle().fill(row.health.verdict.color).frame(width: 7, height: 7)
+                        Circle().fill(row.health.verdict.fill).frame(width: 7, height: 7)
                         Text(word).cellForeground(DS.ink).lineLimit(1)
                     }
                     .padding(.leading, 12)

@@ -299,7 +299,7 @@ struct RequestInspector: View {
         }
         // One text, so a narrow inspector wraps it after a whole part instead of cutting each part.
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let tone { Circle().fill(tone.color).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 } }
+            if let tone { Circle().fill(tone.fill).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 } }
             Text("\(Text(verbatim: text).foregroundStyle(DS.ink)) · \(Text(verbatim: row.time).monospacedDigit()) · \(Text(verbatim: DashboardRequest.durationText(row.duration())).monospacedDigit())" as LocalizedStringKey)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -318,7 +318,7 @@ struct RequestInspector: View {
         // Only a rule the profile should hold can be gone from it (`RuleReading.inProfileList`).
         let ruleGone = profileRules != nil && position == nil && reading.inProfileList
         var rule = RouteStep(label: L("规则"), value: reading.title, detail: ruleGone ? L("已不在当前配置中") : reading.detail,
-                             icon: reading.origin == .profile ? "list.bullet.rectangle" : "lock.shield") {
+                             icon: reading.origin == .profile ? "list.bullet.rectangle" : "checkmark.shield") {
             // `.showRule` takes a guard's rule to the egress guard page, the rest to the rules page.
             core.perform(.showRule(row.rule))
         }
@@ -522,7 +522,7 @@ struct RequestInspector: View {
                 ForEach(row.notes.indices, id: \.self) { i in
                     let note = row.notes[i]
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(Self.noteVerdict(note).color).frame(width: 7, height: 7)
+                        Circle().fill(Self.noteVerdict(note).fill).frame(width: 7, height: 7)
                         // The core's words name servers and exits: masked as everywhere (`PrivacyDisplay.redact`).
                         Text(privacy.redact(note.text)).font(DS.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     }
@@ -531,7 +531,7 @@ struct RequestInspector: View {
                 if let exchange { ScriptExecutionDetails(runs: exchange.scripts) }
                 if let error = exchange?.error {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(Verdict.problem.color).frame(width: 7, height: 7)
+                        Circle().fill(Verdict.problem.fill).frame(width: 7, height: 7)
                         Text(String(format: L("HTTP 请求失败：%@"), privacy.redact(error))).font(DS.body).textSelection(.enabled)
                     }
                 }

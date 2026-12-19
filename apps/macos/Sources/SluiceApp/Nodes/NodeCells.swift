@@ -75,14 +75,18 @@ struct NodeSourceCell: View {
 
 }
 
-/// A source's icon (`NodeSourceCell.symbol`), as the sidebar draws its own: a monochrome system
-/// symbol, no tile (6.5). Node rows have none.
+/// A source's icon: a subscription's own badge, or the symbol of nodes that belong to none
+/// (`NodeSourceCell.symbol`). Node rows have none.
 struct NodeSourceIcon: View {
     let section: NodeTableSection
     var header = false
 
     var body: some View {
-        ObjectSymbol(symbol: NodeSourceCell.symbol(section), header: header)
+        if let name = section.subscription {
+            SourceBadge(name: subscriptionShortLabel(name), size: header ? 28 : 18)
+        } else {
+            ObjectSymbol(symbol: NodeSourceCell.symbol(section), header: header)
+        }
     }
 }
 
@@ -139,7 +143,7 @@ struct NodeCountRow: View {
             Text(verbatim: L("\(DisplayFormat.count(count)) 个")).monospacedDigit()
         } label: {
             HStack(spacing: DS.inline) {
-                if let verdict { Circle().fill(verdict.color).frame(width: 8, height: 8) }
+                if let verdict { Circle().fill(verdict.fill).frame(width: 8, height: 8) }
                 Text(LocalizedStringKey(title))
             }
         }
@@ -155,7 +159,7 @@ struct LatencyReadingRow: View {
         LabeledContent("最近一次") {
             HStack(spacing: DS.inline) {
                 if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
-                    Circle().fill(verdict.color).frame(width: 8, height: 8)
+                    Circle().fill(verdict.fill).frame(width: 8, height: 8)
                 } else if reading.state == .noRoundTrip {
                     // Passed without a round trip: a neutral dot, so it reads apart from "never tested".
                     Circle().fill(DS.ink2).frame(width: 8, height: 8)

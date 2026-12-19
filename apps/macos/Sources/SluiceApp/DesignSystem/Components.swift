@@ -892,12 +892,10 @@ struct LeadMark: View {
     let verdict: Verdict
     static let width: CGFloat = 40
     var body: some View {
-        Image(systemName: symbol)
-            .font(DS.display.weight(.bold)).symbolRenderingMode(.monochrome)
-            .foregroundStyle(Color.white)
-            .contentTransition(.symbolEffect(.replace))
-            .frame(width: Self.width, height: Self.width)
-            .background(verdict.tile, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-            .accessibilityHidden(true)
+        IconPlate(tone: verdict.plate, size: Self.width) {
+            Image(systemName: symbol)
+                .font(DS.display.weight(.bold)).symbolRenderingMode(.monochrome)
+                .contentTransition(.symbolEffect(.replace))
+        }
     }
 }

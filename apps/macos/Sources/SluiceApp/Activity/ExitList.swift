@@ -94,7 +94,7 @@ struct ExitList: View {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: item.1.mark).font(DS.statLabel).foregroundStyle(item.1.color).frame(width: 16).accessibilityHidden(true)
+                        Image(systemName: item.1.mark).font(DS.statLabel).foregroundStyle(item.1.fill).frame(width: 16).accessibilityHidden(true)
                         Text(verbatim: item.0).font(DS.body).foregroundStyle(DS.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }

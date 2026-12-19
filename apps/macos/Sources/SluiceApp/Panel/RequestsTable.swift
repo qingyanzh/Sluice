@@ -532,7 +532,7 @@ struct DashboardRequestsView: View {
         let interrupted = !paused && !core.eventsConnected && core.state == .running
         return HStack(spacing: 8) {
             if interrupted {
-                Circle().fill(Verdict.attention.color).frame(width: 6, height: 6)
+                Circle().fill(Verdict.attention.fill).frame(width: 6, height: 6)
                 Text(L("实时更新已中断，正在重连"))
             } else if paused {
                 Text(L("列表已暂停 · 流量照常转发"))

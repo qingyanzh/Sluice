@@ -173,7 +173,7 @@ struct RequestSourcesList: View {
                 Text(verbatim: title).foregroundStyle(DS.ink).lineLimit(1).truncationMode(cut)
                 Spacer(minLength: 4)
                 if failing {
-                    Circle().fill(Verdict.problem.color).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
+                    Circle().fill(Verdict.problem.fill).frame(width: 6, height: 6).accessibilityLabel(L("有连接失败的请求"))
                 }
                 Text(DisplayFormat.count(count)).monospacedDigit().foregroundStyle(DS.ink2)
             }

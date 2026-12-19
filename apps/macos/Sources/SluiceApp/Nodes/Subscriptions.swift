@@ -511,7 +511,7 @@ private struct SubscriptionCard: View {
             }
             if let raw = status?.lastError, let notice = core.subscriptionFailure(source.name) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level.verdict.color)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level.verdict.fill)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(notice.title).font(DS.bodyStrong)
                         if let reason = notice.reason { Text(reason).font(DS.body).foregroundStyle(DS.ink2) }

@@ -69,9 +69,9 @@ enum DS {
     //   ink2         #5A5F66    #9AA2B3    descriptions, details, units, hints
     //   inkFaint     #8C9096    #6E7480    empty and unavailable
     //   accent       #3464C1    #84ACF5    action, selection, current page, proxied traffic
-    //   ok           #1B7A4E    #68C894    a check passed, health
+    //   ok           #1E7B22    #62D860    a check passed, health
     //   warn         #9C5E07    #EFB05C    needs attention
-    //   fail         #BB3F44    #F08687    failure, blocked
+    //   fail         #C93B36    #F47A75    failure, blocked
     //   info         #526C85    #A1BBD3    information, distinct from the accent
     //   teal / violet / magenta            categories: direct, identity, requests
     //
@@ -114,20 +114,18 @@ enum DS {
 
     /// Verdict colours: the released 2.1.8's green, amber and red; views take
     /// them through `Verdict.color`.
-    static let ok = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 91 / 255, green: 212 / 255, blue: 160 / 255, alpha: 1) : NSColor(srgbRed: 27 / 255, green: 122 / 255, blue: 78 / 255, alpha: 1) })
+    static let ok = tone(light: 0x1E7B22, dark: 0x62D860)
+    /// Health as a fill: dots, bars (`Verdict.fill`). The status menu's green, a step calmer, so it
+    /// carries a whole row (user 12-19: the forest green and grey read dull).
+    static let okFill = tone(light: 0x3CC13B, dark: 0x3CC13B)
     /// Attention: amber.
     static let warn = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 156 / 255, green: 94 / 255, blue: 7 / 255, alpha: 1) })
     /// Attention as a fill: a brighter amber.
     static let warnFill = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 208 / 255, green: 138 / 255, blue: 30 / 255, alpha: 1) })
     /// Problem: red.
-    static let fail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 240 / 255, green: 128 / 255, blue: 128 / 255, alpha: 1) : NSColor(srgbRed: 187 / 255, green: 63 / 255, blue: 68 / 255, alpha: 1) })
-    /// The verdict colours as solid tiles under a white symbol (`Verdict.tile`).
-    static let okTile = tone(light: 0x23875A, dark: 0x2B9868)
-    static let warnTile = tone(light: 0xC57F1A, dark: 0xC0832E)
-    static let failTile = tone(light: 0xC2484D, dark: 0xC6565B)
-    /// A custom profile's badge, the theme blue as a tile.
-    static let profileTile = accentSolid
-    static let quietTile = tone(light: 0x8E8E93, dark: 0x6C6C70)
+    static let fail = tone(light: 0xC93B36, dark: 0xF47A75)
+    /// A problem as a fill: the status menu's red.
+    static let failFill = tone(light: 0xED5954, dark: 0xED5954)
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
@@ -135,7 +133,7 @@ enum DS {
 
     /// The quota scale, by the share left (0–1): the accent blue from 20% (the one line
     /// `SubscriptionHealth.lowRemaining`, user 2026-12-13), below it the released 2.1.8's muted red
-    /// (the verdict red, #BB3F44 / #F08687), darkening slightly as the quota runs out; the system
+    /// (the verdict red), darkening slightly as the quota runs out; the system
     /// red read too loud on a bar (user, 2026-12-09). The health word warns from the same line.
     static func quotaTint(remaining: Double) -> Color {
         let share = min(1, max(0, remaining))
@@ -147,7 +145,7 @@ enum DS {
             return dimmed <= 0.0031308 ? 12.92 * dimmed : 1.055 * pow(dimmed, 1 / 2.4) - 0.055
         }
         return Color(nsColor: NSColor(name: nil) { appearance in
-            let v: UInt32 = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0xF08687 : 0xBB3F44
+            let v: UInt32 = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0xF47A75 : 0xC93B36
             return NSColor(srgbRed: shade(CGFloat((v >> 16) & 0xFF) / 255), green: shade(CGFloat((v >> 8) & 0xFF) / 255),
                            blue: shade(CGFloat(v & 0xFF) / 255), alpha: 1)
         })

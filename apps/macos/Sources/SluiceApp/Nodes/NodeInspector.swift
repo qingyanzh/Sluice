@@ -371,7 +371,7 @@ struct NodeHourlyBars: View {
                     if hour.samples == 0 {
                         shape.strokeBorder(Color(nsColor: .tertiaryLabelColor), lineWidth: 1).frame(maxWidth: .infinity)
                     } else {
-                        shape.fill(Self.failed(hour) ? Verdict.problem.color : Color(nsColor: .secondaryLabelColor)).frame(maxWidth: .infinity)
+                        shape.fill(hour.verdict.fill).frame(maxWidth: .infinity)
                     }
                 }
             }

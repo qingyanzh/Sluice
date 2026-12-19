@@ -420,7 +420,7 @@ private struct ModuleCard: View {
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
                 let health = FetchHealth(failure: stale, hasContent: true)
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: health.symbol).foregroundStyle(health.verdict.color)
+                    Image(systemName: health.symbol).foregroundStyle(health.verdict.fill)
                     Text(String(format: L("%@，仍在使用上次下载的版本：%@"), health.word ?? "", health.reason ?? "")).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true).appHelp(stale)
                 }

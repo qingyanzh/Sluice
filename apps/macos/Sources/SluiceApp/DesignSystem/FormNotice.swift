@@ -11,7 +11,7 @@ struct FormNotice<Actions: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
-            Image(systemName: icon).foregroundStyle(verdict.color)
+            Image(systemName: icon).foregroundStyle(verdict.fill)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title).font(DS.bodyStrong)
                 Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2)

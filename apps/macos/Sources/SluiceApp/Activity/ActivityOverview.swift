@@ -14,6 +14,15 @@ enum Verdict: Equatable {
         case .neutral, .checking: DS.ink2
         }
     }
+    /// The colour as a fill, where no words are read in it: a dot, a bar.
+    var fill: Color {
+        switch self {
+        case .ok: DS.okFill
+        case .attention: DS.warnFill
+        case .problem: DS.failFill
+        case .neutral, .checking: DS.ink2
+        }
+    }
     /// The judgement's sign, beside its words.
     var mark: String {
         switch self {
@@ -31,15 +40,6 @@ enum Verdict: Equatable {
         case .problem: "xmark"
         case .neutral: "pause.fill"
         case .checking: "ellipsis"
-        }
-    }
-    /// The colour as a solid tile under white: deep enough in both appearances to carry it.
-    var tile: Color {
-        switch self {
-        case .ok: DS.okTile
-        case .attention: DS.warnTile
-        case .problem: DS.failTile
-        case .neutral, .checking: DS.quietTile
         }
     }
     /// Worst first.
@@ -260,7 +260,7 @@ struct RouteChain: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.label).font(DS.footnote).foregroundStyle(DS.ink2)
                 HStack(spacing: 4) {
-                    if let verdict = step.verdict, step.value != "—" { Circle().fill(verdict.color).frame(width: 7, height: 7) }
+                    if let verdict = step.verdict, step.value != "—" { Circle().fill(verdict.fill).frame(width: 7, height: 7) }
                     Text(step.value)
                         .font(step.prominent ? DS.display.monospacedDigit() : DS.bodyStrong)
                         .foregroundStyle(step.dimmed ? DS.ink2 : step.verdict == .problem || step.verdict == .attention ? step.verdict!.color : DS.ink)
@@ -479,7 +479,7 @@ struct ActivityConclusion: View {
     private func failingRow(_ row: ActivityFacts.FailingHold.Row) -> some View {
                 let target = row.target
                 return HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(row.live ? Verdict.attention.color : DS.ink2).accessibilityHidden(true)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(row.live ? Verdict.attention.fill : DS.ink2).accessibilityHidden(true)
                     // The host may be a node's server (a node that fails): masked as one while 节点服务器 is hidden.
                     Text(verbatim: privacy.redact(target.host)).font(DS.code).foregroundStyle(row.live ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.head)
                         .textSelection(.enabled)
@@ -514,7 +514,7 @@ struct ActivityConclusion: View {
         let error = problem.level == .error || problem.level == .critical
         HStack(spacing: 8) {
             Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle((error ? Verdict.problem : Verdict.attention).color).accessibilityHidden(true)
+                .foregroundStyle((error ? Verdict.problem : Verdict.attention).fill).accessibilityHidden(true)
             // Two lines before it truncates (a narrow window cut a long error to one), the whole
             // title and its hint in the title's help, not the row's: the buttons have their own.
             let title = Localization.sentence(problem.title(privacy))

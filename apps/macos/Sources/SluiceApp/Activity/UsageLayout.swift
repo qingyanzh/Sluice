@@ -18,8 +18,25 @@ enum UsageMetrics {
 }
 
 /// One row: the name and its second line, the bar and its note, the value.
+struct UsageBadge: View {
+    enum Kind { case subscription(String), symbol(String) }
+    let kind: Kind
+    var size: CGFloat = Self.column
+    /// One column for every size, so the names of two cards line up.
+    static let column: CGFloat = 28
+    var body: some View {
+        switch kind {
+        case .subscription(let name): SourceBadge(name: name, size: size)
+        case .symbol(let symbol):
+            IconPlate(tone: .grey, size: size) { Image(systemName: symbol).font(.system(size: size * 0.46, weight: .semibold)) }
+        }
+    }
+}
+
 struct UsageRow: View {
     let title: Text
+    /// What the row is about: its badge leads the row.
+    var badge: UsageBadge? = nil
     var detail: Text? = nil
     /// The bar's filled share, 0–1; nil draws no bar (a row of facts).
     var fraction: Double? = nil
@@ -30,6 +47,7 @@ struct UsageRow: View {
     @State private var narrow = false
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
+            if let badge { badge.frame(width: UsageBadge.column).padding(.trailing, 8).padding(.top, detail == nil ? 0 : 2) }
             VStack(alignment: .leading, spacing: 2) {
                 title.font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if let detail {

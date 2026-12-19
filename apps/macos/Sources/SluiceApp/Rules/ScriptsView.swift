@@ -294,7 +294,7 @@ struct ScriptLastRunCell: View {
         Group {
             if let failure = script.lastError {
                 HStack(spacing: 4) {
-                    Circle().fill(Verdict.problem.color).frame(width: 7, height: 7)
+                    Circle().fill(Verdict.problem.fill).frame(width: 7, height: 7)
                     Text(L("失败")).cellForeground(Verdict.problem.color)
                     if let date = script.lastDate { Text(verbatim: "· " + DisplayFormat.moment(date)).cellForeground(DS.ink2) }
                 }

@@ -27,33 +27,20 @@ extension ProfileKind {
     }
 }
 
-/// A profile's badge: its kind's symbol, white on a fixed system colour, like an app's own
-/// icon. Not the accent: that marks selection,
-/// switches and links only, and follows the person's choice.
+/// A profile's badge: the app icon's flow on a plate, with a spark on one kept by a template.
 struct ProfileBadge: View {
     let kind: ProfileKind
     var size: CGFloat = 28
-    @Environment(\.onHero) private var onHero
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        if onHero {
-            Image(systemName: kind.symbol).font(.system(size: size * 0.46, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .background(Color.white.opacity(0.2), in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.3), lineWidth: 0.5))
-        } else {
-            badge(shape)
+        IconPlate(tone: kind == .custom ? .blue : .indigo, size: size) {
+            ZStack {
+                FlowGlyph().stroke(style: StrokeStyle(lineWidth: max(1.25, size * 0.075), lineCap: .round, lineJoin: .round))
+                    .frame(width: size * 0.5, height: size * 0.3)
+                if kind != .custom {
+                    Image(systemName: "sparkle").font(.system(size: size * 0.2, weight: .bold)).offset(x: -size * 0.14, y: -size * 0.19)
+                }
+            }
         }
-    }
-
-    private func badge(_ shape: RoundedRectangle) -> some View {
-        let blue = DS.profileTile
-        return Image(systemName: kind.symbol)
-            .font(.system(size: size * 0.46, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(kind == .custom ? AnyShapeStyle(blue) : AnyShapeStyle(LinearGradient(
-                colors: [DS.violet, blue], startPoint: .topLeading, endPoint: .bottomTrailing)), in: shape)
     }
 }
 

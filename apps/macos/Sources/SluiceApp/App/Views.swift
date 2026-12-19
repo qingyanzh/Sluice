@@ -43,7 +43,7 @@ enum Pane: String, CaseIterable, Identifiable {
         case .rewrite: "pencil.line"
         case .dns: "globe"
         case .profile: "doc.text"
-        case .egressGuard: "lock.shield"
+        case .egressGuard: "checkmark.shield"
         case .service: "dot.radiowaves.left.and.right"
         case .tokenUsage: "chart.bar.xaxis"
         case .accounts: "person.2"

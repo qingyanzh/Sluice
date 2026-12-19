@@ -62,21 +62,22 @@ extension WidgetTone {
     /// Fine is green again (user 12-19: a card all in black and white did not say it protects).
     var color: Color {
         switch self {
-        case .ok: Self.pair(0x1B7A4E, 0x5BD4A0)
+        case .ok: Self.pair(0x1E7B22, 0x62D860)
         case .attention: Self.pair(0xD08A1E, 0xF1B866)
-        case .problem: Self.pair(0xBB3F44, 0xF08687)
+        case .problem: Self.pair(0xC93B36, 0xF47A75)
         case .neutral: .secondary
         case .accent: Self.pair(0x3464C1, 0x7DA2FF)
         }
     }
-    /// The colour as a tile under white, deep enough for it in both appearances (`Verdict.tile`).
-    var tile: Color {
-        switch self {
-        case .ok: Self.pair(0x23875A, 0x2B9868)
-        case .attention: Self.pair(0xC57F1A, 0xC0832E)
-        case .problem: Self.pair(0xC2484D, 0xC6565B)
-        case .neutral, .accent: .gray
+    /// The colour as a plate under white (`PlateTone`): the app's two shades, light from above.
+    var plate: LinearGradient {
+        let shades: (UInt32, UInt32) = switch self {
+        case .ok: (0x46C248, 0x249A31)
+        case .attention: (0xF3AE43, 0xD6841A)
+        case .problem: (0xF06C66, 0xD4423E)
+        case .neutral, .accent: (0xA2A8B1, 0x7A828D)
         }
+        return LinearGradient(colors: [Self.pair(shades.0, shades.0), Self.pair(shades.1, shades.1)], startPoint: .top, endPoint: .bottom)
     }
     var mark: String {
         switch self {
@@ -183,7 +184,7 @@ struct GuardWidgetView: View {
             .font(.system(size: size * 0.5, weight: .semibold)).symbolVariant(.fill)
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(stale || state.tone == .neutral ? AnyShapeStyle(Color.gray) : AnyShapeStyle(state.tone.tile),
+            .background(stale || state.tone == .neutral ? AnyShapeStyle(WidgetTone.neutral.plate) : AnyShapeStyle(state.tone.plate),
                         in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
             .widgetAccentable()
     }

@@ -69,7 +69,7 @@ struct ActivityGlanceRow: View {
             let expiryText = Text(verbatim: expiry.map { " · " + $0 } ?? "").foregroundStyle(health.verdict == .ok ? DS.ink2 : health.verdict.color)
             let countText = Text(Localization.count("%lld 个节点", status.nodeCount))
             let detail = Text("\(countText)\(expiryText)" as LocalizedStringKey)
-            UsageRow(title: Text(verbatim: subscriptionShortLabel(status.group)), detail: detail,
+            UsageRow(title: Text(verbatim: subscriptionShortLabel(status.group)), badge: UsageBadge(kind: .subscription(subscriptionShortLabel(status.group))), detail: detail,
                      fraction: status.remainingFraction.map { 1 - $0 },
                      value: Text(verbatim: status.remainingFraction == nil ? DisplayFormat.none
                                  : DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0)))
@@ -86,7 +86,7 @@ struct ActivityGlanceRow: View {
             let shares = TrafficSourceShare.listed(TrafficSourceShare.make(stats, sources: sources, chains: chains), rows: Self.rows)
             let total = shares.reduce(UInt64(0)) { ByteCount.adding($0, $1.bytes) }
             ForEach(shares) { share in
-                UsageRow(title: Text(verbatim: share.name),
+                UsageRow(title: Text(verbatim: share.name), badge: UsageBadge(kind: share.badge, size: 22),
                          fraction: total > 0 ? Double(share.bytes) / Double(total) : 0,
                          value: Text(verbatim: DisplayFormat.bytes(unsigned: share.bytes, precision: .detail)))
             }
@@ -102,6 +102,15 @@ struct TrafficSourceShare: Identifiable, Equatable {
     let kind: Kind
     let bytes: UInt64
     var id: String { name }
+    /// A subscription wears its own badge, as in the card above; what is no subscription a grey one.
+    var badge: UsageBadge.Kind {
+        switch kind {
+        case .subscription: .subscription(name)
+        case .manual: .symbol("server.rack")
+        case .direct: .symbol("arrow.left.and.right")
+        case .other: .symbol("ellipsis")
+        }
+    }
 
     /// The first `rows` shares and, past them, the rest as one, so the rows add up to the total.
     static func listed(_ shares: [TrafficSourceShare], rows: Int) -> [TrafficSourceShare] {

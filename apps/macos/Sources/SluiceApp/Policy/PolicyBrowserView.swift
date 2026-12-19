@@ -585,7 +585,7 @@ struct PolicyView: View {
                 ProgressView().controlSize(.mini)
                 Text(L("正在读取策略组"))
             } else if let failure = core.catalogError, total > 0 {
-                Circle().fill(Verdict.problem.color).frame(width: 6, height: 6)
+                Circle().fill(Verdict.problem.fill).frame(width: 6, height: 6)
                 Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1).appHelp(NoticeCatalog.peopleLines(failure))
             } else if let absence = core.coreAbsence {
                 CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
@@ -967,7 +967,7 @@ struct PolicyGroupCell: View {
                 HStack(spacing: DS.inline) {
                     name.truncationMode(.middle)
                     ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                        Circle().fill(part.verdict.color).frame(width: 6, height: 6).accessibilityLabel(Text(verbatim: part.text))
+                        Circle().fill(part.verdict.fill).frame(width: 6, height: 6).accessibilityLabel(Text(verbatim: part.text))
                     }
                 }
             } else {

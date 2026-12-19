@@ -111,7 +111,7 @@ extension AppCommand {
     static let showRule = AppCommand(id: "request.showRule", title: "在规则页查看", icon: "arrow.right.circle")
     static let trace = AppCommand(id: "request.trace", title: "路由追踪…", icon: "point.topleft.down.to.point.bottomright.curvepath")
     static let decrypt = AppCommand(id: "request.decrypt", title: "解密此主机的 HTTPS（MITM）", icon: "lock.open")
-    static let addToGuard = AppCommand(id: "request.guard", title: "加入出口守护", icon: "lock.shield")
+    static let addToGuard = AppCommand(id: "request.guard", title: "加入出口守护", icon: "checkmark.shield")
 
     // 出口守护：所选服务
     static let checkService = AppCommand(id: "guard.check", title: "检测", icon: "arrow.clockwise")
@@ -140,7 +140,7 @@ extension AppCommand {
     static let copyLocation = AppCommand(id: "object.copyLocation", title: "拷贝地址", icon: "doc.on.doc")
     static let copyPath = AppCommand(id: "object.copyPath", title: "拷贝路径", icon: "doc.on.doc")
     static let runScript = AppCommand(id: "proxy.runScript", title: "运行脚本", icon: "play.circle")
-    static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "立即检测出口", icon: "lock.shield")
+    static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "立即检测出口", icon: "checkmark.shield")
     static let events = AppCommand(id: "window.events", title: "查看事件", icon: "bell")
 
     // 菜单栏状态菜单：只在那里有的两项（主窗口在“窗口”菜单里由系统列出；⌘M 是系统的“最小化”，

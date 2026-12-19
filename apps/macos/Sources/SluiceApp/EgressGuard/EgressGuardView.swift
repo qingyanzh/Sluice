@@ -70,7 +70,7 @@ struct EgressGuardView: View {
                     ContentUnavailableView {
                         // Inks set on each text: in a grouped form the system draws the empty
                         // state's title and description in its translucent greys (6.2).
-                        EmptyLabel(L("尚未守护任何服务"), "shield.lefthalf.filled")
+                        EmptyLabel(L("尚未守护任何服务"), "checkmark.shield")
                     } description: {
                         Text(L("选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接")).foregroundStyle(DS.ink2)
                     } actions: {
@@ -389,7 +389,7 @@ struct EgressGuardView: View {
         return LabeledContent {
             if let reading = monitor?.reading(leaks: leaks, recentViolations: recentViolations) {
                 HStack(spacing: 4) {
-                    Circle().fill(reading.verdict.color).frame(width: 7, height: 7)
+                    Circle().fill(reading.verdict.fill).frame(width: 7, height: 7)
                     Text(verbatim: reading.word).foregroundStyle(DS.ink2)
                 }
                 // The verdict stays on one line; the label's detail wraps instead.

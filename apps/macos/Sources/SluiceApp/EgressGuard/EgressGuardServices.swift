@@ -348,7 +348,7 @@ struct GuardServiceDetail: View {
         let guarded = core.guardState(status, guards: state)
         return HStack(spacing: 4) {
             if guarded.verdict != .neutral {
-                Image(systemName: guarded.verdict.mark).font(DS.statLabel).foregroundStyle(guarded.verdict.color).accessibilityHidden(true)
+                Image(systemName: guarded.verdict.mark).font(DS.statLabel).foregroundStyle(guarded.verdict.fill).accessibilityHidden(true)
             }
             Text(verbatim: guarded.word).foregroundStyle(guarded.verdict == .neutral ? DS.ink2 : DS.ink).lineLimit(1)
         }

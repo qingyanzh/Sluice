@@ -610,7 +610,7 @@ private struct OtherProfileRow<Commands: View>: View {
 
     var body: some View {
         HStack(spacing: DS.inline) {
-            Image(systemName: kind.symbol).font(DS.body).foregroundStyle(DS.ink2).frame(width: 22)
+            ProfileBadge(kind: kind, size: 22)
             // One line: the kind said where it differs (a smart profile updates itself); “自定义配置”
             // under every name said the same thing twenty times.
             Text(name).font(DS.body).lineLimit(1).truncationMode(.middle)

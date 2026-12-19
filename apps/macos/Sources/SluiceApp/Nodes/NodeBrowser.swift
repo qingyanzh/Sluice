@@ -660,7 +660,7 @@ struct NodesView: View {
                 Text(L("正在读取订阅节点"))
             } else if let failure = loadError ?? core.catalogError {
                 // Always visible here, also when the empty view leads with adding nodes.
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.color)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.fill)
                 Text(verbatim: privacy.redact(core.catalogFailureText(failure))).lineLimit(1).appHelp(failure)
             } else if let absence = core.coreAbsence {
                 CoreAbsenceStatus(absence: absence, starting: core.state == .starting)

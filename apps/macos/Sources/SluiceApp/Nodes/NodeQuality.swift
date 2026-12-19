@@ -84,7 +84,7 @@ struct NodeQualityLedger: Codable, Equatable {
         /// Presentation of the measured availability; the same thresholds in the badge and history.
         var verdict: Verdict {
             guard let availability else { return .neutral }
-            return availability >= 0.95 ? .neutral : availability >= 0.8 ? .attention : .problem
+            return availability >= 0.95 ? .ok : availability >= 0.8 ? .attention : .problem
         }
     }
 

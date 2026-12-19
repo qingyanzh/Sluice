@@ -83,7 +83,7 @@ struct LatencyCell: View {
         }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
         HStack(spacing: 4) {
-            if let verdict { Circle().fill(verdict.color).frame(width: 7, height: 7) }
+            if let verdict { Circle().fill(verdict.fill).frame(width: 7, height: 7) }
             // Passed without a round trip: a neutral dot, apart from "—" before any test (6.4).
             // In the selection-aware ink: on a selected row it turns white with the words (it
             // nearly vanished on the blue, VM 12-15).
