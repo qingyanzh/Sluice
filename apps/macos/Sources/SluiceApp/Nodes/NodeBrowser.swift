@@ -600,18 +600,18 @@ struct NodesView: View {
         } else if total == 0, let failure {
             // As the policy page's: 重试 reads the catalog again, without downloading (that is 刷新列表).
             ContentUnavailableView {
-                Label(loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"), systemImage: "exclamationmark.triangle")
+                EmptyLabel(loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"), "exclamationmark.triangle")
             } description: {
-                Text(verbatim: privacy.redact(core.catalogFailureText(failure)))
+                Text(verbatim: privacy.redact(core.catalogFailureText(failure))).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }
             }
             .appHelp(failure)
         } else if total == 0 {
             ContentUnavailableView {
-                Label(L("暂无节点"), systemImage: "server.rack")
+                EmptyLabel(L("暂无节点"), "server.rack")
             } description: {
-                Text(L("添加订阅批量导入节点，或粘贴单个分享链接"))
+                Text(L("添加订阅批量导入节点，或粘贴单个分享链接")).foregroundStyle(DS.ink2)
             } actions: {
                 HStack {
                     Button { sheet = .addSubscription } label: { CommandLabel(.addSubscription) }
@@ -621,17 +621,17 @@ struct NodesView: View {
         } else if search.isEmpty && region == nil {
             // Nothing is filtered: the chosen source simply has no nodes.
             ContentUnavailableView {
-                Label(L("此来源暂无节点"), systemImage: "tray")
+                EmptyLabel(L("此来源暂无节点"), "tray")
             } description: {
-                Text(L("在“来源”中选择其他来源，或查看全部节点"))
+                Text(L("在“来源”中选择其他来源，或查看全部节点")).foregroundStyle(DS.ink2)
             } actions: {
                 if sourceKey != "all" { Button(L("查看全部节点")) { sourceKey = "all" } }
             }
         } else {
             ContentUnavailableView {
-                Label(L("无匹配的节点"), systemImage: "magnifyingglass")
+                EmptyLabel(L("无匹配的节点"), "magnifyingglass")
             } description: {
-                Text(L("尝试其他关键词，或清除筛选"))
+                Text(L("尝试其他关键词，或清除筛选")).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("清除筛选")) { search = ""; sourceKey = "all"; region = nil }
             }
@@ -965,7 +965,6 @@ struct NodesPageSwitch: View {
         GlassSegmented(options: [(false, "节点", "server.rack"), (true, "订阅", "link")], selection: $sources).frame(width: 170)
     }
 }
-
 
 /// What the nodes page's inspector content depends on, beyond the live data its view reads itself.
 private struct InspectorKey: Equatable {

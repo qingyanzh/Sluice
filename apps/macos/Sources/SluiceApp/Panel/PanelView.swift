@@ -43,8 +43,6 @@ struct PanelView: View {
     /// The window's width (`PanelWindow`), which no view's inspector changes.
     @Environment(\.pageWidth) private var windowWidth
     @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// Six segments while the busiest view (最近, its items beside a 300 pt inspector) keeps them.
-    static let viewsFit = ToolbarFit(iconsOnly: 1000, withText: 1120)
     /// A fixed view (snapshots); nil follows the remembered one.
     let pinned: RequestsViewKind?
     @AppStorage(RequestsViewKind.storageKey) private var stored = RequestsViewKind.recent.rawValue
@@ -93,6 +91,7 @@ struct PanelView: View {
         // top, the six views as its rows (`PanelSidebarColumn`).
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
             PanelSidebarColumn(selection: selection)
+                .themeButtons()
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
         } detail: {
             ZStack(alignment: .top) {
@@ -111,14 +110,14 @@ struct PanelView: View {
                 }
             }
             .transaction { $0.animation = nil }
-            // The theme's buttons are the page's: on the split view they also drew the system's
-            // sidebar switch, as words (“隐藏边栏”).
             .themeButtons()
             // The tables keep their own minimum (`DashboardRequestsView`).
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .environment(\.pageWidth, contentWidth)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { contentWidth = $0 }
+            .followsPageWidth($contentWidth)
         }
+        // The split view's own buttons are the system's (see `MainView`).
+        .buttonStyle(.automatic)
         .modifier(WindowInspectorColumn(inspector: column))
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
@@ -347,11 +346,6 @@ struct OutboundTag: View {
             .lineLimit(1).truncationMode(.tail)
             .appHelp(subscriptionNodeLabel(name))
     }
-}
-
-
-extension View {
-
 }
 
 extension View {

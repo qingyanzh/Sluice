@@ -46,21 +46,6 @@ final class WindowHandle {
     weak var window: NSWindow?
 }
 
-struct WindowHandleReader: NSViewRepresentable {
-    let handle: WindowHandle
-    func makeNSView(context: Context) -> Probe { Probe(handle: handle) }
-    func updateNSView(_ nsView: Probe, context: Context) {}
-    final class Probe: NSView {
-        let handle: WindowHandle
-        init(handle: WindowHandle) { self.handle = handle; super.init(frame: .zero) }
-        required init?(coder: NSCoder) { nil }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            handle.window = window
-        }
-    }
-}
-
 /// What a request view can be narrowed to, kept by the view and read by its filter bar
 /// (`RequestFilterBar`): the view's filters stay the view's; the bar only shows them and asks for
 /// changes.

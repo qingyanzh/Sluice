@@ -148,7 +148,6 @@ extension AppCommand {
     static let showMainWindow = AppCommand(id: "window.main", title: "显示主窗口", icon: "macwindow")
     static let copyTerminalProxy = AppCommand(id: "proxy.copyTerminal", title: "拷贝终端代理命令", icon: "terminal")
 
-
     // 窗口与帮助
     static let openPanel = AppCommand(id: "window.panel", title: "打开面板", icon: "rectangle.split.3x1", shortcut: KeyboardShortcut("r", modifiers: [.command, .option]))
     static let gettingStarted = AppCommand(id: "help.guide", title: "新手引导", icon: "list.bullet.clipboard")

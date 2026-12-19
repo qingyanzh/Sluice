@@ -197,7 +197,20 @@ struct ThisMacInspector: View {
                           at: core.ipInfoLoadedAt[.ipv4], loading: core.loadingIPInfo) {
             Task { await core.refreshIPInfo(force: true) }
         }
-        .task { await core.refreshIPInfo() }
+        // Looked up again when the route, the IPv6 setting or this Mac's own addresses change: only
+        // on showing (until 12-19), the address of the node left behind stayed. The task ends with
+        // this inspector; `refreshIPInfo` asks the network only when its answer is due.
+        .task(id: "\(core.ipInfoRouteKey)\(core.summary.ipv6Enabled)") {
+            var local = core.localAddresses()
+            await core.refreshIPInfo()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard core.windowVisible else { continue }
+                let now = core.localAddresses()
+                await core.refreshIPInfo(force: now != local)
+                local = now
+            }
+        }
         localNetworkSection
         takeoverSection
         DNSPrivacySection(fakeIPRange: core.summary.fakeIPRange)
@@ -457,10 +470,10 @@ struct ExitInspector: View {
     @ViewBuilder private func header(_ mine: [ActiveConnection]) -> some View {
         let latency = isNode ? core.latencyLookup.latency(exit.node) : nil
         // "AI › 美国 02 · Hysteria2": the group and the node as the card names it (no second flag).
-        let route = [ExitFlowCard.route(exit) ?? (isNode ? ExitFlowCard.nodeName(exit) : nil), (node?.kind ?? manual?.kind).map(NodeProtocolName.display)]
+        let route = [ExitReading.route(exit) ?? (isNode ? ExitReading.nodeName(exit) : nil), (node?.kind ?? manual?.kind).map(NodeProtocolName.display)]
             .compactMap { $0 }.joined(separator: " · ")
         Section {
-            InspectorHeader(flag: ExitFlowCard.flag(exit), symbol: ExitFlowCard.symbol(exit), title: ExitFlowCard.title(exit), detail: route, tag: ExitFlowCard.tag(exit))
+            InspectorHeader(flag: ExitReading.flag(exit), symbol: ExitReading.symbol(exit), title: ExitReading.title(exit), detail: route, tag: ExitReading.tag(exit))
             HStack(spacing: 8) {
                 InspectorFigure(label: L("延迟"), value: LatencyReading(milliseconds: latency).text,
                                 verdict: Verdict.latency(latency)?.verdict)

@@ -322,7 +322,6 @@ extension Core {
         guard on ? confirmed.isSluice : !confirmed.hasSluiceProxy else { throw APIError(message: "系统代理状态与请求不一致，检查系统网络设置") }
     }
 
-
     /// Runs `sluice diag export` (logs, crash reports incl. the app's own from DiagnosticReports,
     /// redacted config, network snapshot) and reveals the zip in Finder.
     func exportDiagnostics() {

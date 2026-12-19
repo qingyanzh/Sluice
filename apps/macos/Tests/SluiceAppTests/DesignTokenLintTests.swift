@@ -193,6 +193,18 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(clips, [], "the main window's page container must not clip: content has to pass under the toolbar")
     }
 
+    /// The system draws the sidebar switch of every split view: the theme's button style, set at
+    /// the window's root, drew it as a capsule with words (“隐藏边栏”, VM 12-19).
+    func testSplitViewsKeepTheSystemsButtons() throws {
+        for name in ["Views.swift", "PanelView.swift", "SettingsViews.swift"] {
+            let lines = try String(contentsOf: SourceTree.file(name), encoding: .utf8).components(separatedBy: "\n")
+            let start = try XCTUnwrap(lines.firstIndex { $0.contains("        NavigationSplitView(") }, name)
+            let end = try XCTUnwrap(lines[start...].dropFirst().firstIndex { $0 == "        }" }, name)
+            let after = lines[(end + 1)...].first { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            XCTAssertEqual(after?.trimmingCharacters(in: .whitespaces), ".buttonStyle(.automatic)", "\(name): the split view's own buttons")
+        }
+    }
+
     /// Table headers are the system's, translucent as Finder's:
     /// no header cell draws its own background or highlight, and no header gets its own height.
     func testTableHeadersAreDrawnByTheSystem() throws {
@@ -547,14 +559,12 @@ final class DesignTokenLintTests: XCTestCase {
             // Words that open something.
             "link": ["Components.swift": 1, "NodeCells.swift": 1, "UsageLayout.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
-            "on": ["ActivityExitFlow.swift": 1, "Components.swift": 1, "EgressGuardView.swift": 3,
-                   "NodePicker.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 3],
+            "on": ["EgressGuardView.swift": 3,
+                   "NodePicker.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
             // The filled part of a share or progress bar.
-            "progress": ["AccountManagementComponents.swift": 1, "UpdateWindow.swift": 1, "UsageLayout.swift": 1],
-            // The activity page's exit-guard line.
-            "guarded": ["ActivityExitFlow.swift": 1],
+            "progress": ["AccountManagementComponents.swift": 1, "UpdateWindow.swift": 1],
             // A chart's chosen mark, the one data colour.
             "data": ["TokenUsageView.swift": 1],
         ]

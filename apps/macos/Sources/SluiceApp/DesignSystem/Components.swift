@@ -4,20 +4,6 @@ import Charts
 import ServiceManagement
 import SwiftUI
 
-struct StatusDot: View {
-    let state: Core.State
-    var color: Color { state.tone }
-    var body: some View {
-        // Running wears a still, soft halo. No looping animation: a view that animates forever
-        // makes the window lay itself out every frame (it cost a CPU core while idle).
-        Circle().fill(color).frame(width: 8, height: 8)
-            .background {
-                if state == .running { Circle().fill(color.opacity(0.18)).frame(width: 14, height: 14) }
-            }
-            .animation(.smooth, value: color)
-    }
-}
-
 extension Core.State {
     /// The state colour grammar applied to the core: green running, orange starting, grey stopped, red failed.
     var tone: Color {
@@ -27,113 +13,6 @@ extension Core.State {
         case .stopped: DS.off
         case .failed: Verdict.problem.color
         }
-    }
-}
-
-/// The tier-1 state mark of a page's hero card (activity, egress guard, the desktop guard card),
-/// drawn as a Liquid Glass button: a disc of glass with a rim of light along its top-leading and
-/// bottom-trailing edges and a little light gathered at the bottom, as glass refracts it.
-///
-/// - Lit (a state colour): tinted glass. Light: the colour as a solid lens under a white symbol.
-///   Dark: a deep translucent lens with the symbol in the colour, so it never turns pastel-on-white.
-/// - Off (`DS.off` / `DS.ink2`): clear glass with the symbol in quiet ink — nothing lit.
-/// - Working (`pulsing`): a still ring of the colour around the lens; when it starts working, one
-///   sweep of light crosses the lens and stops. Nothing loops (see `StatusDot`).
-struct StateOrb: View {
-    let symbol: String
-    let tone: Color
-    var pulsing = false
-    var size: CGFloat = 36
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Bumped when the mark starts working: plays the one sweep of light.
-    @State private var sweeps = 0
-
-    private var dark: Bool { colorScheme == .dark }
-    private var lit: Bool { tone != DS.off && tone != DS.ink2 }
-    /// The lens colour. Amber text is deepened for contrast and goes muddy as a fill; the fill
-    /// takes its brighter step.
-    private var lens: Color { tone }
-
-    var body: some View {
-        ZStack {
-            if pulsing {
-                Circle().strokeBorder(tone.opacity(dark ? 0.32 : 0.28), lineWidth: 1).padding(-4)
-                    .transition(.float)
-            }
-            // Not the system's glass: its tint is greyed in an inactive window, and a state mark
-            // must keep its colour wherever the window is (seen on macOS 26, 2026-12-03).
-            GlassLens(tint: lit ? lens : nil, size: size, sweeps: sweeps)
-            Image(systemName: symbol)
-                .font(.system(size: size * 0.4, weight: .semibold))
-                .foregroundStyle(lit ? (dark ? lens : Color.white) : DS.ink2)
-                .shadow(color: lit && !dark ? Color.black.opacity(0.18) : .clear, radius: 0.5, y: 0.5)
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .frame(width: size, height: size)
-        .animation(DS.spring, value: symbol)
-        .animation(DS.spring, value: pulsing)
-        .animation(.easeOut(duration: 0.25), value: lit)
-        .onChange(of: pulsing) { _, working in if working && !reduceMotion { sweeps += 1 } }
-        .accessibilityHidden(true)
-    }
-}
-
-/// A disc of Liquid Glass, the body of `StateOrb` and of the empty-state mark: a rim of light
-/// along the top-leading and bottom-trailing edges and a little light gathered at the bottom, as
-/// glass refracts it. With a `tint` it is a lit lens of that colour (solid in both appearances);
-/// without one it is clear glass. `sweeps` plays one sweep of light
-/// across it each time it changes, and nothing else moves.
-struct GlassLens: View {
-    var tint: Color?
-    var size: CGFloat
-    var sweeps = 0
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let dark = colorScheme == .dark
-        let circle = Circle()
-        return ZStack {
-            if let tint {
-                circle.fill(tint)
-                circle.fill(LinearGradient(stops: [.init(color: .white.opacity(dark ? 0.06 : 0.24), location: 0),
-                                                   .init(color: .white.opacity(0), location: 0.5),
-                                                   .init(color: .black.opacity(dark ? 0 : 0.10), location: 1)],
-                                           startPoint: .top, endPoint: .bottom))
-            } else {
-                circle.fill(dark ? AnyShapeStyle(Color.white.opacity(0.07))
-                                 : AnyShapeStyle(LinearGradient(colors: [.white, Color(white: 0.94)], startPoint: .top, endPoint: .bottom)))
-            }
-            // Light gathered at the bottom of the lens: white through a light lens, the lens
-            // colour itself through a dark one.
-            let gathered: Color = tint.map { _ in .white.opacity(dark ? 0.12 : 0.22) } ?? .white.opacity(dark ? 0.05 : 0.6)
-            circle.fill(RadialGradient(colors: [gathered, gathered.opacity(0)],
-                                       center: UnitPoint(x: 0.5, y: 1.0), startRadius: 0, endRadius: size * 0.55))
-            circle.fill(.clear).overlay {
-                LinearGradient(colors: [.white.opacity(0), .white.opacity(dark ? 0.22 : 0.42), .white.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: size * 0.45, height: size * 1.6).rotationEffect(.degrees(22))
-                    .keyframeAnimator(initialValue: -1.2, trigger: sweeps) { content, x in
-                        content.offset(x: x * size)
-                    } keyframes: { _ in
-                        CubicKeyframe(1.2, duration: 0.9)
-                    }
-            }
-            .clipShape(circle)
-            // The rim: bright along the top-leading edge, a softer return along the bottom-trailing.
-            let lit = tint != nil
-            circle.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(lit ? (dark ? 0.34 : 0.62) : (dark ? 0.20 : 1)), location: 0),
-                                                       .init(color: .white.opacity(dark ? 0.03 : 0.06), location: 0.5),
-                                                       .init(color: .white.opacity(lit ? (dark ? 0.16 : 0.30) : (dark ? 0.08 : 0.5)), location: 1)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
-            // The edge against the card: a hairline that holds clear glass on a white card.
-            circle.strokeBorder(tint.map { dark ? DS.hairline : $0.opacity(0.5) } ?? DS.hairline, lineWidth: 0.5)
-        }
-        .frame(width: size, height: size)
-        .compositingGroup()
-        // Lift: a soft shadow of the lens colour in light; dark cards stay matte (no glow).
-        .shadow(color: dark ? .black.opacity(0.35) : (tint.map { $0.opacity(0.24) } ?? .black.opacity(0.10)),
-                radius: dark ? 3 : (tint == nil ? 4 : 5), y: dark ? 1.5 : (tint == nil ? 1.5 : 3))
-        .accessibilityHidden(true)
     }
 }
 
@@ -175,100 +54,6 @@ struct IconTile: View {
     }
 }
 
-
-/// Toolbar capsule with a status dot, for the System Proxy / Enhanced Mode buttons.
-struct TogglePill: View {
-    let title: String
-    var icon = "circle"
-    let on: Bool
-    /// On, but not doing its job (e.g. system proxy set while the core is stopped).
-    var warning = false
-    /// In the window toolbar (36 pt, as Finder's items); elsewhere the regular 24 pt.
-    var toolbar = false
-    let action: () -> Void
-
-    var body: some View {
-        // On is the accent, like every switch; green is kept for checks that passed.
-        let tone: Color = warning ? Verdict.attention.color : on ? AccentRole.on.color : DS.ink2
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .symbolEffect(.bounce, value: on)
-                // The system button font (13 pt regular), as every glass button's title.
-                Text(title)
-                Circle().fill(on || warning ? tone : DS.ink2.opacity(0.5)).frame(width: 6, height: 6).frame(width: 10, height: 10)
-            }
-            .foregroundStyle(on || warning ? tone : DS.ink)
-            .animation(DS.highlight, value: on)
-        }
-        // In the toolbar the system draws it, as its neighbours; elsewhere a glass button.
-        .modifier(PillStyle(toolbar: toolbar))
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// A page that declares the window toolbar itself (`PaneHeader(inToolbar:)`): the main window
-/// then adds none of its own items, so one declaration fixes the whole order.
-struct PageOwnsToolbar: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
-}
-
-private struct PillStyle: ViewModifier {
-    let toolbar: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if toolbar { content } else { content.buttonStyle(SecondaryCapsuleStyle(compact: toolbar)) }
-    }
-}
-
-struct AnyButtonStyle: ButtonStyle {
-    private let make: (Configuration) -> AnyView
-    init<S: ButtonStyle>(_ style: S) { make = { AnyView(style.makeBody(configuration: $0)) } }
-    func makeBody(configuration: Configuration) -> some View { make(configuration) }
-}
-
-
-
-func latencyStyle(_ latency: Int?) -> (String, Color) {
-    let color: Color
-    switch LatencyClassification(milliseconds: latency) {
-    case .untested, .noRoundTrip: color = DS.ink2
-    case .good: color = Verdict.ok.color
-    case .ok: color = Verdict.attention.color
-    case .slow, .timeout: color = Verdict.problem.color
-    }
-    return (latencyText(latency), color)
-}
-
-/// Latency as quiet text: a small dot and the figure in the state colour, no fill.
-/// Untested reads as a faint dash so a grid of untested nodes stays calm.
-struct LatencyBadge: View {
-    let latency: Int?
-    var testing = false
-    /// Sized to its text and empty until tested, for chips that hug their content.
-    var compact = false
-    var body: some View {
-        let (text, color) = latencyStyle(latency)
-        // No figure: not tested, or passed without a round trip (no dot, 6.4).
-        let untested = latency == nil || LatencyClassification(milliseconds: latency) == .noRoundTrip
-        HStack(spacing: 4) {
-            if !untested { Circle().fill(color).frame(width: 5, height: 5) }
-            if !(compact && untested) {
-                // The dot carries the state; the figure stays in text colour so a long list of
-                // ordinary latencies reads calm. Only a failure turns the words red.
-                Text(untested ? "—" : text).font(DS.footnote.monospacedDigit())
-                    .foregroundStyle(untested ? DS.ink2.opacity(0.7) : LatencyClassification(milliseconds: latency) == .timeout ? Verdict.problem.color : DS.ink2)
-                    .liveFigure(Double(latency ?? -1))
-            }
-        }
-        .animation(DS.highlight, value: untested)
-        .frame(width: compact ? nil : 64, alignment: .trailing)
-        .opacity(testing ? 0.5 : 1)
-        .animation(DS.highlight, value: testing)
-        .accessibilityLabel(testing ? "\(text)，正在重新测试" : text)
-    }
-}
-
 /// Both panes share the same test state, including progress across pane changes.
 struct TestAllLatencyButton: View {
     @Environment(Core.self) private var core
@@ -307,7 +92,6 @@ struct TestAllLatencyButton: View {
         .adaptiveAction("测试延迟", help: help)
     }
 }
-
 
 /// A system background for standalone previews and surfaces without a system container.
 /// Main windows, sheets and their safe areas keep the backgrounds supplied by AppKit.
@@ -435,7 +219,6 @@ extension View {
         modifier(CardSurface(radius: radius, highlighted: highlighted, material: material))
     }
 
-
     /// A solid surface (panel, thumb, bar) whose fill follows the glass slider.
     func surfaceFill<S: Shape>(_ color: Color, in shape: S) -> some View {
         modifier(SurfaceFill(color: color, shape: shape))
@@ -520,13 +303,7 @@ extension View {
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.6))
     }
 
-
 }
-
-
-
-
-
 
 /// A page's first row, under the toolbar: what the page shows (filters, search) on the left,
 /// what it does (buttons) on the right. It is only a small gap when there is neither.
@@ -594,7 +371,6 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
         }
     }
 
-
 }
 
 extension PaneHeader where Leading == EmptyView {
@@ -647,32 +423,6 @@ extension View {
     func card() -> some View { modifier(CardModifier()) }
 }
 
-/// Card caption with a tinted symbol, e.g. "↑ 上传".
-struct CardTitle: View {
-    let text: String
-    let icon: String
-    /// The card's category hue; nil keeps the quiet grey symbol.
-    var tint: Color?
-    var body: some View {
-        Label {
-            Text(text).font(DS.heading).foregroundStyle(DS.ink2)
-        } icon: {
-            if let tint {
-                ThemedGlyph(symbol: icon, tint: tint, size: 22)
-            } else {
-                Image(systemName: icon).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
-            }
-        }
-        .labelStyle(BadgeLabelStyle())
-    }
-}
-
-struct BadgeLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 8) { configuration.icon; configuration.title }
-    }
-}
-
 /// Section heading in the System Settings manner: small, secondary, above a group of cards.
 /// What a page's settings mean, said once under the content as System Settings does: quiet
 /// grey text, no box and no icon, so the page opens on the work rather than an explanation.
@@ -688,37 +438,6 @@ struct PageFootnote: View {
         }
         .padding(.horizontal, 4).padding(.top, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct SectionTitle: View {
-    let text: String
-    var color: Color = .secondary
-    var body: some View {
-        Text(text).font(DS.heading).monospacedDigit().foregroundStyle(DS.ink2)
-            .padding(.top, 8).padding(.bottom, 2).padding(.leading, 2)
-    }
-}
-
-/// A figure with its unit set right after it ("9.3 MB/s"). The pair reserves `width`
-/// so neighbours don't shift as digits change, but the unit always hugs the number.
-struct BigNumber: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let value: String
-    var unit: String = ""
-    var width: CGFloat = 120
-    var size: CGFloat = 24
-    var body: some View {
-        // Figure and unit stay within a 3:2 size ratio so the unit reads as part of the value.
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            Text(verbatim: value).liveFigure(Double(value) ?? 0)
-                .id(unit).font(size <= 15 ? DS.figureSmall : DS.figure).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.65)
-            if !unit.isEmpty {
-                Text(unit).font(DS.bodyStrong).foregroundStyle(DS.ink2).fixedSize()
-            }
-        }
-        .frame(width: width, alignment: .leading)
     }
 }
 
@@ -745,7 +464,6 @@ private struct LiveFigure: ViewModifier {
 // MARK: activity
 
 extension String {
-    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
 }
 
 // MARK: overview
@@ -828,7 +546,6 @@ extension View {
     }
 }
 
-
 /// The system's search field (`NSSearchField`): its magnifier, clear button, Escape and focus ring
 /// are the system's. In a toolbar item (placed where the page puts it; SwiftUI's `.searchable`
 /// always sits at the far right) and in content (`SearchField`).
@@ -895,10 +612,16 @@ struct SystemSearchField: NSViewRepresentable {
     private(set) var help = ""
     /// Told when people show or hide the inspector, so the page keeps its choice.
     @ObservationIgnored private var remember: ((Bool) -> Void)?
+    /// The window the column is in (`WindowInspectorColumn`).
+    @ObservationIgnored fileprivate weak var window: NSWindow?
+    @ObservationIgnored private var widthLimit: NSLayoutConstraint?
 
     /// The page on screen offers an inspector: what it shows, and whether people left it open.
     func attach(_ owner: String, shown: Bool, help: String, remember: @escaping (Bool) -> Void) {
-        if self.owner != owner { Self.atOnce { self.owner = owner; isPresented = shown } }
+        if self.owner != owner {
+            if shown { keepWindowWidth() }
+            Self.atOnce { self.owner = owner; isPresented = shown }
+        }
         // Unchanged values are not set again: each set tells the window to update.
         if self.help != help { self.help = help }
         self.remember = remember
@@ -919,6 +642,19 @@ struct SystemSearchField: NSViewRepresentable {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction, change)
+    }
+    /// A column that comes without an animation takes its room by widening the window, whatever its
+    /// `collapseBehavior` says (VM 12-19: 1180 pt became 1280 on the first page with an inspector;
+    /// `perf.sh` checks it). Until it is laid out the content may not grow, so the page gives way.
+    private func keepWindowWidth() {
+        guard widthLimit == nil, let content = window?.contentView, content.bounds.width > 0 else { return }
+        let limit = content.widthAnchor.constraint(lessThanOrEqualToConstant: content.bounds.width)
+        limit.isActive = true
+        widthLimit = limit
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.widthLimit?.isActive = false
+            self?.widthLimit = nil
+        }
     }
     /// The window moved to another page: an inspector that is not that page's goes with the page
     /// it belonged to (VM 12-12: DNS, 模块 and others showed the nodes or policy inspector). The
@@ -961,6 +697,7 @@ struct WindowInspectorColumn: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.windowInspector, inspector)
+            .background(HostWindow { inspector.window = $0 })
             .inspector(isPresented: Binding(
                 get: { inspector.owner != nil && inspector.isPresented },
                 // The system writes here too, on its own, while it lays the column out for another
@@ -1001,6 +738,17 @@ struct WindowInspectorColumn: ViewModifier {
         .scrollContentBackground(.hidden)
         .background { InspectorSurface().ignoresSafeArea() }
     }
+}
+
+/// Tells which window a view is in.
+private struct HostWindow: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+    final class Reader: NSView {
+        var found: ((NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); found?(window) }
+    }
+    func makeNSView(context: Context) -> Reader { let view = Reader(); view.found = found; return view }
+    func updateNSView(_ view: Reader, context: Context) {}
 }
 
 private struct WindowInspectorKey: EnvironmentKey { static let defaultValue: WindowInspector? = nil }
@@ -1118,7 +866,6 @@ struct LinkWords: ViewModifier {
     }
 }
 
-
 /// The inspector column's background: the colour the page beside it renders in. The split view's
 /// content column is the window background in light mode and a step lighter in dark mode (both
 /// sampled in the test VM, macOS 27.2: #FFFFFF and #2F2F2F against #282828 for the plain window
@@ -1126,13 +873,9 @@ struct LinkWords: ViewModifier {
 /// and text backgrounds all came out #282828, the inspector's own material #363636), so the step
 /// is laid over the window background here. 12-15, user: “右侧边栏背景能否和主窗口的一致”.
 struct InspectorSurface: View {
-    static let darkLift = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.022) : .clear
-    })
     // The settings pages' light grey: the inspector's groups are white cards on it (`CardFormStyle`).
     var body: some View { DS.formPage }
 }
-
 
 extension View {
     /// A field for a machine value: the code face once something is typed, the body face while it
@@ -1141,23 +884,20 @@ extension View {
     func codeInput(_ text: String) -> some View { font(text.isEmpty ? DS.body : DS.code) }
 }
 
-
-/// The mark before a page's lead title (活动's verdict, 出口守护's state): one size on every page,
-/// the lead title's (`DS.display`) a step up, in a slot of its own width so the lines beside it
-/// start at one edge (user 12-18: “出口守护最上面的图标还是那么小”).
+/// The mark before a page's lead title (活动's verdict, 出口守护's state): a white symbol on a solid
+/// tile in the verdict's colour, so the state reads from across the room; grey when there is
+/// nothing to judge (user 12-19: “图标文字纯黑白”).
 struct LeadMark: View {
     let symbol: String
-    let tone: Color
-    static let width: CGFloat = 32
+    let verdict: Verdict
+    static let width: CGFloat = 40
     var body: some View {
         Image(systemName: symbol)
-            .font(DS.display).imageScale(.large)
-            // Filled, whatever symbol the page names: an outline shield beside the activity page's
-            // filled triangle read a size smaller (review 12-18).
-            .symbolVariant(.fill)
-            .foregroundStyle(tone)
+            .font(DS.display.weight(.bold)).symbolRenderingMode(.monochrome)
+            .foregroundStyle(Color.white)
             .contentTransition(.symbolEffect(.replace))
-            .frame(width: Self.width)
+            .frame(width: Self.width, height: Self.width)
+            .background(verdict.tile, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
             .accessibilityHidden(true)
     }
 }

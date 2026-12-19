@@ -16,7 +16,6 @@ struct ActivityGlanceRow: View {
     /// What each source has shown this run: a total never goes back (direct is what the nodes did
     /// not carry, and the two are read a moment apart while connections are open).
 
-
     var body: some View {
         // Two sections of the usage page's rows under the exits, apart by space (12-18).
         VStack(alignment: .leading, spacing: 16) {
@@ -133,20 +132,6 @@ struct TrafficSourceShare: Identifiable, Equatable {
         if chained > 0 { out.append(TrafficSourceShare(name: L("链路"), kind: .manual, bytes: chained)) }
         if direct > 0 { out.append(TrafficSourceShare(name: L("直连"), kind: .direct, bytes: direct)) }
         return out.sorted { ($0.bytes, $0.kind == .direct ? 0 : 1, $0.name) > ($1.bytes, $1.kind == .direct ? 0 : 1, $1.name) }
-    }
-}
-
-/// A fact in a glance card: its name at the left, its value at the right.
-struct GlanceRow<Value: View>: View {
-    let name: String
-    @ViewBuilder var value: Value
-    init(_ name: String, @ViewBuilder value: () -> Value) { self.name = name; self.value = value() }
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(verbatim: name).font(DS.body).foregroundStyle(DS.ink2)
-            Spacer(minLength: 8)
-            value.font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
-        }
     }
 }
 

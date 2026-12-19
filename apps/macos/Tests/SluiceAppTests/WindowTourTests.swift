@@ -195,13 +195,45 @@ import XCTest
                     XCTAssertLessThanOrEqual(items.filter { $0.contains("通知") }.count, 1, "\(window.title), visit \(round): \(items)")
                     if let earlier = first[row] { XCTAssertEqual(items, earlier, "\(window.title): the toolbar differs on the second visit") }
                     first[row] = items
-                    // One switch on a page with an inspector, none on a page without.
-                    let hasInspector = Pane.allCases.contains { L($0.title) == window.title && MainView.inspectorOwner($0) != nil }
+                    // One switch on a page with something to inspect, none on a page without (the
+                    // fixture guards nothing and has no rule sets and no scripts).
+                    let nothing: [Pane] = [.egressGuard, .ruleSets, .scripts]
+                    let hasInspector = Pane.allCases.contains { L($0.title) == window.title && MainView.inspectorOwner($0) != nil && !nothing.contains($0) }
                     if round == 2 { XCTAssertEqual(items.filter { $0.contains("检查器") }.count, hasInspector ? 1 : 0, "\(window.title): \(items)") }
                     XCTAssertTrue(places.allSatisfy { $0 == before }, "\(window.title) at \(height), visit \(round): the sidebar moved: \(moves(before, places))")
                 }
             }
             XCTAssertGreaterThan(first.count, 5, "the pages were clicked")
+        }
+    }
+
+    /// Hidden and shown again, the sidebar takes its room from the page: the columns together are
+    /// as wide as the window. (The freeze on its first return shows only in a window on screen:
+    /// `perf.sh`, VM 12-19.)
+    func testTheSidebarComesBackWithinTheWindow() throws {
+        let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1120, height: 800))
+        defer { tour.cleanup() }
+        let window = tour.window
+        settle(window) { rowPlaces(window) }
+        window.setContentSize(NSSize(width: 1180, height: 800))
+        settle(window) { rowPlaces(window) }
+        func columns() -> [String] {
+            SplitColumnsKeepWindow.controllers(in: window).flatMap { split in
+                split.splitViewItems.filter { !$0.isCollapsed }.map { item in
+                    let f = item.viewController.view.convert(item.viewController.view.bounds, to: nil)
+                    return "\(Int(f.minX.rounded()))..\(Int(f.maxX.rounded()))"
+                }
+            }
+        }
+        let split = try XCTUnwrap(SplitColumnsKeepWindow.controllers(in: window).first { $0.splitViewItems.contains { $0.behavior == .sidebar } })
+        let before = columns()
+        XCTAssertGreaterThanOrEqual(before.count, 3)
+        for _ in 1...2 {
+            split.toggleSidebar(nil)
+            settle(window) { columns() }
+            split.toggleSidebar(nil)
+            settle(window) { columns() }
+            XCTAssertEqual(columns(), before)
         }
     }
 }

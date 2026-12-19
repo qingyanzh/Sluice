@@ -685,7 +685,6 @@ struct NoticeStrip: View {
     }
 }
 
-
 /// A capsule of its own only before macOS 26; there the toolbar item's system capsule is it.
 private struct OwnCapsuleBefore26: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {

@@ -102,6 +102,9 @@ struct NativeLogTable: NSViewRepresentable {
     static var dotSize: CGFloat { (DS.appKitFont(.body).pointSize * 0.54).rounded() }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.setWrap(wrap)
+        // Stripes are for reading along rows: with none they ran through the empty state's words.
+        let stripes = !lines.isEmpty
+        if context.coordinator.table?.usesAlternatingRowBackgroundColors != stripes { context.coordinator.table?.usesAlternatingRowBackgroundColors = stripes }
         context.coordinator.update(lines: lines, follow: follow)
     }
 

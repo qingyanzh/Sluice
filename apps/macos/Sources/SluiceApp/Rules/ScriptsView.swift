@@ -100,13 +100,16 @@ struct ScriptsView: View {
         .onChange(of: ScriptsInspectorKey(active: pageActive, selection: selection, scripts: core.scriptStatus,
                                           configured: configured, running: running, busy: busy), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
-            guard key.active else { inspector.detach("scripts"); return }
+            // The file's scripts are known before the core answers: the inspector comes with the
+            // page, not a moment later (a second layout of the whole page).
+            let hasScripts = !key.scripts.isEmpty || !key.configured.isEmpty
+            guard key.active, hasScripts else { inspector.detach("scripts"); return }
             if inspector.owner != "scripts" {
                 inspector.attach("scripts", shown: showInspector, help: "在右侧显示选中脚本的条件、文件与最近一次运行") { showInspector = $0 }
                 inspector.show("scripts", ScriptsInspectorPane(model: inspection))
             }
             inspection.scripts = key.scripts.filter { key.selection.contains($0.id) }
-            inspection.hasScripts = !key.scripts.isEmpty
+            inspection.hasScripts = hasScripts
             inspection.configured = key.configured
             inspection.running = key.running
             inspection.commands = { commands($0) }
@@ -159,17 +162,17 @@ struct ScriptsView: View {
     @ViewBuilder private var emptyState: some View {
         if !filter.isEmpty {
             ContentUnavailableView {
-                Label(L("暂无匹配的脚本"), systemImage: "magnifyingglass")
+                EmptyLabel(L("暂无匹配的脚本"), "magnifyingglass")
             } description: {
-                Text(L("尝试其他关键词，或清除搜索"))
+                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("清除搜索")) { filter = "" }
             }
         } else {
             ContentUnavailableView {
-                Label(L("暂无脚本"), systemImage: "curlybraces")
+                EmptyLabel(L("暂无脚本"), "curlybraces")
             } description: {
-                Text(L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块"))
+                Text(L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块")).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("前往模块")) { core.requestedPane = .modules }
                 Button(L("打开配置文件")) { NSWorkspace.shared.open(URL(fileURLWithPath: core.configPath)) }
@@ -347,7 +350,7 @@ struct ScriptsInspectorPane: View {
             Color.clear
         } else {
             ContentUnavailableView {
-                Label(L("未选择脚本"), systemImage: "sidebar.right")
+                EmptyLabel(L("未选择脚本"), "sidebar.right")
             } description: {
                 Text(L("选择脚本以查看条件、文件与最近一次运行")).foregroundStyle(DS.ink2)
             }

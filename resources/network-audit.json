@@ -7,20 +7,6 @@
       "sites": [
         [
           "async",
-          "exitMenu",
-          "Button(L(\"重新检测出口\")) { Task { await ExitLookups.shared.load(exit.id == ExitFlowModel.directID ? \"DIRECT\" : exit.node, core: core, force: true) } }",
-          1,
-          "efb500c8dc1b745e6d1f886fc7620cac8ad889c36ce325193ef9353d9c410732"
-        ],
-        [
-          "async",
-          "exitMenu",
-          "Button(L(\"重新检测出口\")) { Task { await core.refreshIPInfo(force: true) } }",
-          1,
-          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
-        ],
-        [
-          "async",
           "file",
           ".task(id: pageActive) {",
           1,
@@ -76,9 +62,9 @@
         [
           "async",
           "bytes",
-          ".task { await core.refreshIPInfo() }",
+          ".task(id: \"\\(core.ipInfoRouteKey)\\(core.summary.ipv6Enabled)\") {",
           1,
-          "5aead87a82d47484a6784cd5c2b379c67b46bf8115cb8767e62a7111bc0a2c72"
+          "4afaff3c49c6af714c12a689e3d22724f7d26c2d3092839299c6755955264a55"
         ],
         [
           "async",
@@ -145,21 +131,21 @@
         [
           "system-write",
           "actions",
-          "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)",
+          "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)",
           1,
           "3c1ca477c7bb1391b7f7a8e73a36d64b820787c6dbb574389215a6acdd4d7634"
         ],
         [
           "system-write",
           "actions",
-          "Button(\"开启系统代理\") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)",
+          "Button(\"开启系统代理\") { core.setSystemProxy(true) }.glassButton(prominent: true).disabled(!core.canRequestTakeover)",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
         ],
         [
           "system-write",
           "untakenRow",
-          "Button(\"开启系统代理\") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)",
+          "Button(\"开启系统代理\") { core.setSystemProxy(true) }.glassButton().disabled(!core.canRequestTakeover)",
           1,
           "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
         ]
@@ -182,41 +168,6 @@
       "owner": "IPInfoView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
-        [
-          "async",
-          "refresh",
-          "Task { await core.refreshIPInfo(force: true) }",
-          1,
-          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
-        ],
-        [
-          "async",
-          "steps",
-          ".task(id: \"\\(pageActive)|\\(core.ipInfoRouteKey)\") {",
-          1,
-          "8a8c83b79752fe22eac18e21dca6bedc6ce14870a65231e5ef71e16218cf200f"
-        ],
-        [
-          "async",
-          "steps",
-          ".task(id: pageActive) {",
-          1,
-          "1be9c453ed003fc759642c76fb56b215a4a30b5ba76e6ee09adfe7b8e9c799e7"
-        ],
-        [
-          "async",
-          "steps",
-          "Task { await core.refreshIPInfo() }",
-          1,
-          "7f830dc03541f04485108aa415cf42b40862d0f49eb2fd1516c969b62e93a5ed"
-        ],
-        [
-          "async",
-          "steps",
-          "Task { await core.refreshIPInfo(force: changed) }",
-          1,
-          "19908a57390b89e8ab00dcadafe6dd4c2ef04452bfacc80a0d7f8cb04c9a901b"
-        ],
         [
           "network-read",
           "primaryAddresses",
@@ -563,7 +514,7 @@
           "pageAppeared",
           "DispatchQueue.main.async {",
           1,
-          "ea2287bdb09d602d54f6589e6297ccdad22e7934fe3abe7e01f8529852dd43a0"
+          "794037da0d74038e64ad8e35baf8d91cb566b27649198fafee6686b487ab944e"
         ]
       ]
     },
@@ -721,13 +672,6 @@
           "DispatchQueue.main.async {",
           1,
           "a3c6120384fb63e6ea87683df499b5ec4babb50eeffc3d1b9605aeb7f13cc44c"
-        ],
-        [
-          "system-write",
-          "watch",
-          "core.setSystemProxy(!core.displayedSystemProxyOn)",
-          1,
-          "0b56b49d928917463660c28e3361a96ed56f7e7210886f57a06bf7206f81cdad"
         ],
         [
           "system-write",
@@ -1203,6 +1147,13 @@
         ],
         [
           "async",
+          "loadNodeCatalog",
+          "let (status, output) = await Task { await runDownloadTool(binary.path, [\"catalog\", path]) }.value",
+          1,
+          "1a2539e9c4806d997c0a863c1e442c793573eec9dff528479bb41ada77714122"
+        ],
+        [
+          "async",
           "persistConfig",
           "if automaticLatencyEnabled { Task { await loadNodeCatalog() } }",
           1,
@@ -1537,6 +1488,13 @@
       "sites": [
         [
           "callback",
+          "keepWindowWidth",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in",
+          1,
+          "be37f95a59a832055a27449396760cada554c441314ebce0007fc789aae1aeec"
+        ],
+        [
+          "callback",
           "updateNSView",
           "DispatchQueue.main.async { field.window?.makeFirstResponder(field) }",
           1,
@@ -1642,6 +1600,26 @@
           "DispatchQueue.main.async {",
           1,
           "765414767fb32b339387f431a5e76e4287453211e0eea9a2582359138d0665c0"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/DesignSystem/TableColumnFit.swift": {
+      "owner": "TableColumnFit",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "body",
+          "if first { action(now) } else { DispatchQueue.main.async { if last.width == now { action(now) } } }",
+          1,
+          "7abab34c81e447cc51aa431753507327a32cd135b75d819a90de17f7a6afb3d5"
+        ],
+        [
+          "callback",
+          "followsPageWidth",
+          "DispatchQueue.main.async { if width.wrappedValue != now { width.wrappedValue = now } }",
+          1,
+          "158f6bc5de6f670602ac7205cf8e694405e2c70b8f3446f53cc73609552da173"
         ]
       ]
     },
@@ -2048,13 +2026,6 @@
         [
           "async",
           "runRefresh",
-          ".task(id: result) {",
-          1,
-          "97d3aa3e9841aac3da2d8b40934226f521eb2d778721bd892c64a55940fc35c0"
-        ],
-        [
-          "async",
-          "runRefresh",
           "Task {",
           1,
           "167e6935363259f5e37264e5d8b467a5504882ff65c6d5d6e3818b387952eb3b"
@@ -2065,13 +2036,6 @@
           "Task {",
           1,
           "6752ca16d6c2566fc777ab1abbf5a682c44e3ed277bef3e651f35b74cf568505"
-        ],
-        [
-          "async",
-          "runRefresh",
-          "Task {",
-          1,
-          "80742f2e83866da16162e5a8931047d447fb1a787fd9ef2918da92634924780e"
         ]
       ]
     },
@@ -3180,7 +3144,7 @@
         ],
         [
           "callback",
-          "makeBody",
+          "switchProfile",
           "changeObserver = NotificationCenter.default.addObserver(forName: NSText.didChangeNotification, object: textView, queue: .main) { [weak self] _ in",
           1,
           "3804b677c6dc78c5e7c0954c4cf0bbd53c11624879f84c0c66303617bf67c8bb"

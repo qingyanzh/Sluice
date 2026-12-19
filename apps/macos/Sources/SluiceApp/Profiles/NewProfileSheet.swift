@@ -328,14 +328,13 @@ struct FormSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L(title)).font(DS.captionStrong).foregroundStyle(DS.ink2).padding(.leading, 4)
+            Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.leading, 4)
             VStack(spacing: 0) { content }
                 .environment(\.onCard, true)
-                .background(DS.controlOnCard, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous).strokeBorder(DS.hairline, lineWidth: 0.75))
+                .formCardSurface()
             if let note {
                 Text(L(note)).font(DS.footnote).foregroundStyle(DS.ink2).padding(.leading, 4)
-                    .lineLimit(1).truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
                     .contentTransition(.opacity)
             }
         }
@@ -343,8 +342,8 @@ struct FormSection<Content: View>: View {
 }
 
 struct FormDivider: View {
-    var inset: CGFloat = 14
-    var body: some View { Rectangle().fill(DS.hairline).frame(height: 0.5).padding(.leading, inset) }
+    var inset: CGFloat = 12
+    var body: some View { Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, inset).padding(.trailing, 12) }
 }
 
 /// A tickable row nested under a choice (a subscription in "指定订阅"): the system's checkbox,

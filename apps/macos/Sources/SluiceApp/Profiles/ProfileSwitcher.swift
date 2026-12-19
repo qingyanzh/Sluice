@@ -47,14 +47,13 @@ struct ProfileBadge: View {
     }
 
     private func badge(_ shape: RoundedRectangle) -> some View {
-        let blue = Color(nsColor: .systemBlue)
+        let blue = DS.profileTile
         return Image(systemName: kind.symbol)
             .font(.system(size: size * 0.46, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(kind == .custom ? AnyShapeStyle(blue) : AnyShapeStyle(LinearGradient(
                 colors: [DS.violet, blue], startPoint: .topLeading, endPoint: .bottomTrailing)), in: shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 0.5))
     }
 }
 

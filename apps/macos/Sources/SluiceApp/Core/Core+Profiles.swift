@@ -974,7 +974,9 @@ extension Core {
         loadingCatalog = true
         defer { if catalogRevision == revision { loadingCatalog = false } }
         do {
-            let (status, output) = await runDownloadTool(binary.path, ["catalog", path])
+            // Read to the end whoever asked: the page that did may be left meanwhile, and a read
+            // cancelled with it left “操作已取消” as an error on the next page's status line (12-19).
+            let (status, output) = await Task { await runDownloadTool(binary.path, ["catalog", path]) }.value
             guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
             let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8))
             guard configPath == path, catalogRevision == revision else { return }

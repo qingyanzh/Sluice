@@ -46,6 +46,7 @@ struct EgressGuardView: View {
     @State private var inspection = GuardInspection()
     @AppStorage("guard.inspector") private var showInspector = true
     @Environment(\.windowInspector) private var windowInspector
+    @PrivacySetting private var privacy
     @Environment(\.pageActive) private var pageActive
     /// Switch positions shown at once while the change is saved and applied.
     @State private var pending: [String: Bool] = [:]
@@ -69,7 +70,7 @@ struct EgressGuardView: View {
                     ContentUnavailableView {
                         // Inks set on each text: in a grouped form the system draws the empty
                         // state's title and description in its translucent greys (6.2).
-                        Label { Text(L("尚未守护任何服务")).foregroundStyle(DS.ink) } icon: { Image(systemName: "shield.lefthalf.filled") }
+                        EmptyLabel(L("尚未守护任何服务"), "shield.lefthalf.filled")
                     } description: {
                         Text(L("选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接")).foregroundStyle(DS.ink2)
                     } actions: {
@@ -96,7 +97,8 @@ struct EgressGuardView: View {
         // page shows, only the selection changes (a new view resizes the column, see the nodes page).
         .onChange(of: GuardInspectorKey(active: pageActive, selected: selected, names: settings.entries.map(\.name)), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
-            guard key.active else { inspector.detach("guard"); return }
+            // Nothing guarded, nothing to inspect: no empty column beside the page.
+            guard key.active, !key.names.isEmpty else { inspector.detach("guard"); return }
             if inspector.owner != "guard" {
                 inspector.attach("guard", shown: showInspector, help: "在右侧显示选中服务的出口检测与最近拦截") { showInspector = $0 }
                 inspector.show("guard", GuardInspectorPane(model: inspection))
@@ -170,7 +172,10 @@ struct EgressGuardView: View {
     /// colour on the symbol only).
     @ViewBuilder private var notices: some View {
         if let error {
-            FormNotice(verdict: .problem, icon: "exclamationmark.triangle", title: L("出口守护未能应用"), detail: error) {
+            FormNotice(verdict: .problem, icon: "exclamationmark.triangle", title: L("出口守护未能应用"), detail: NoticeCatalog.sentence(error)) {
+                if NoticeCatalog.peopleLines(error).contains("\n") {
+                    Button("拷贝详情") { copyText(privacy.redact(NoticeCatalog.peopleLines(error))) }
+                }
                 Button("关闭") { self.error = nil }
             }
         }
@@ -212,12 +217,12 @@ struct EgressGuardView: View {
     /// Tier 1, as on the activity page: whether the guard is protecting right now, in one row.
     private func conclusion(_ settings: EgressGuardSettings) -> some View {
         let overall = EgressGuardPresentation.overall(settings, core: core, state: state)
-        return HStack(spacing: 12) {
+        return HStack(spacing: 16) {
             // The activity page's lead: the same mark and title size (`LeadMark`, `DS.display`).
-            LeadMark(symbol: overall.icon, tone: overall.tone)
+            LeadMark(symbol: overall.icon, verdict: overall.verdict)
             VStack(alignment: .leading, spacing: 2) {
                 Text(L(overall.title)).font(DS.display).contentTransition(.opacity).animation(DS.spring, value: overall.title)
-                Text(overall.subline).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                Text(overall.subline).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 4)
@@ -239,12 +244,12 @@ struct EgressGuardView: View {
     /// Problems of the guard itself, under its state.
     @ViewBuilder private var statusProblems: some View {
         if core.state == .running, let statusError = state.statusError {
-            FormNotice(verdict: .attention, icon: "exclamationmark.arrow.trianglehead.2.clockwise.rotate", title: L("无法读取守护状态"), detail: statusError) {
+            FormNotice(verdict: .attention, icon: "exclamationmark.arrow.trianglehead.2.clockwise.rotate", title: L("无法读取守护状态"), detail: NoticeCatalog.sentence(statusError)) {
                 Button("重试") { Task { await core.refreshGuardStatus() } }
             }
         }
         if let killSwitchError = state.killSwitchError, error == nil {
-            FormNotice(verdict: .problem, icon: "wifi.exclamationmark", title: L("断网保护未能应用"), detail: killSwitchError) { EmptyView() }
+            FormNotice(verdict: .problem, icon: "wifi.exclamationmark", title: L("断网保护未能应用"), detail: NoticeCatalog.sentence(killSwitchError)) { EmptyView() }
         }
         if state.killSwitchOn && !core.isActive {
             FormNotice(verdict: .attention, icon: "wifi.slash", title: L("断网保护正在阻断本机流量"),
@@ -435,7 +440,6 @@ struct EgressGuardView: View {
 
     // MARK: Guarded services
 
-
     /// "遵循规则 · 仅验证", or "固定出口节点 · IPEqual 等 2 项".
     static func routeSummary(_ entry: EgressGuardSettings.Entry) -> String {
         guard entry.route else { return L("遵循规则 · 仅验证") }
@@ -444,9 +448,6 @@ struct EgressGuardView: View {
         return entry.nodes.count == 1 ? L("指定出口 · \(name)") : L("指定出口 · \(name) 等 \(entry.nodes.count) 项")
     }
 
-    @ViewBuilder private func presetIcon(_ preset: EgressGuardPreset, size: CGFloat) -> some View {
-        GuardIcon(entry: preset.entry(policy: "", expect: []), size: size)
-    }
 }
 
 /// The services a new guard can start from, then picking an app or a custom guard. Equatable
@@ -1148,7 +1149,6 @@ struct EgressGuardEditor: View {
         save(r, entry.name != "mail" && !guardsMail && includeMail ? true : nil)
     }
 
-
     private func choice(selected: Bool, icon: String?, title: String, detail: String, badge: String? = nil, enabled: Bool = true,
                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -1473,7 +1473,6 @@ private struct GuardToolbar: ViewModifier {
         content.modifier(PageToolbar(items: owner.toolbarItems(settings)))
     }
 }
-
 
 /// What the guard editor opens on: the guard, and whether saving adds it.
 struct GuardEditRequest: Identifiable {

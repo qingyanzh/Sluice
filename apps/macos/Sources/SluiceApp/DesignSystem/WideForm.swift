@@ -75,15 +75,14 @@ private struct WideSectionCard: View {
                         if row.id != section.content.first?.id {
                             // The rows' rule as faint as the card's edge (the system divider was
                             // darker than both, user 12-17).
-                            Rectangle().fill(DS.hairline).frame(height: 1).padding(.leading, inset)
+                            Rectangle().fill(DS.hairline).frame(height: 1).padding(.horizontal, inset)
                         }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, inset).padding(.vertical, compact ? 10 : 12)
                     }
                 }
-                .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
+                .formCardSurface()
             }
             if !section.footer.isEmpty {
                 section.footer

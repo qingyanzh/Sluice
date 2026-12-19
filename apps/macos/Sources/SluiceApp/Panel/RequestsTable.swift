@@ -76,6 +76,7 @@ struct DashboardRequestsView: View {
     @State private var settling = false
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
+    @State private var batch = TableBatch()
     @AppStorage("dashboard.showDetails") private var showDetails = true
     /// What the filter bar above the table shows (`RequestFilterBar`).
     @State private var sources = RequestSources()
@@ -440,7 +441,7 @@ struct DashboardRequestsView: View {
         .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
         // A new set of fitted columns builds a new table: cells made for the old layout were
         // left clipped or blank when SwiftUI showed a column again (seen in the test VM).
-        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
+        .id(TableIdentity(fitted: fitted, generation: tableGeneration, batch: batch.number(for: rows.map(\.id))))
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
                 RequestMenuItems(entries: entries(for: row), hidesDisabled: true) { intent in
@@ -460,7 +461,7 @@ struct DashboardRequestsView: View {
     @ViewBuilder private var emptyState: some View {
         if !source.isEmpty {
             ContentUnavailableView {
-                Label { Text(active ? L("暂无匹配的连接") : L("暂无匹配的请求")).foregroundStyle(DS.ink) } icon: { Image(systemName: "magnifyingglass") }
+                EmptyLabel(active ? L("暂无匹配的连接") : L("暂无匹配的请求"), "magnifyingglass")
             } description: {
                 Text(L("尝试其他关键词，或清除筛选")).foregroundStyle(DS.ink2)
             } actions: {
@@ -468,7 +469,7 @@ struct DashboardRequestsView: View {
             }
         } else if core.state != .running && !paused {
             ContentUnavailableView {
-                Label { Text(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行")).foregroundStyle(DS.ink) } icon: { Image(systemName: "power") }
+                EmptyLabel(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行"), "power")
             } description: {
                 Text(active ? L("Sluice 运行后，连接将显示在此处") : L("Sluice 运行后，请求将显示在此处")).foregroundStyle(DS.ink2)
             }
@@ -478,13 +479,13 @@ struct DashboardRequestsView: View {
             }
         } else if active {
             ContentUnavailableView {
-                Label { Text(L("暂无活动连接")).foregroundStyle(DS.ink) } icon: { Image(systemName: "point.3.connected.trianglepath.dotted") }
+                EmptyLabel(L("暂无活动连接"), "point.3.connected.trianglepath.dotted")
             } description: {
                 Text(L("经过 Sluice 的连接将显示在此处")).foregroundStyle(DS.ink2)
             }
         } else {
             ContentUnavailableView {
-                Label { Text(L("暂无请求")).foregroundStyle(DS.ink) } icon: { Image(systemName: "network") }
+                EmptyLabel(L("暂无请求"), "network")
             } description: {
                 Text(L("经过 Sluice 的请求将显示在此处，可按应用或主机筛选")).foregroundStyle(DS.ink2)
             }
@@ -583,7 +584,7 @@ struct RequestInspectorPane: View {
             RequestInspector(row: row, active: model.active, filter: model.filter).id(row.id)
         } else {
             ContentUnavailableView {
-                Label { Text(model.active ? L("未选择连接") : L("未选择请求")).foregroundStyle(DS.ink) } icon: { Image(systemName: "sidebar.right") }
+                EmptyLabel(model.active ? L("未选择连接") : L("未选择请求"), "sidebar.right")
             } description: {
                 // The inspector's root ink would reach the system's description: colour it here (6.2).
                 Text(L("选择一行，查看其经过的规则、策略组和节点")).foregroundStyle(DS.ink2)

@@ -47,9 +47,9 @@ struct GuardServicesList: View {
         let stopped = status.map { Int(clamping: $0.refusals) } ?? 0
         return RowColumns(columns: columns) {
             HStack(spacing: DS.inline) {
-                GuardIcon(entry: entry, size: 20)
+                GuardIcon(entry: entry, size: 28)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: L(entry.title)).lineLimit(1).truncationMode(.tail)
+                    Text(verbatim: L(entry.title)).font(DS.bodyStrong).lineLimit(1).truncationMode(.tail)
                     if folded { route.font(DS.footnote) }
                 }
             }
@@ -61,12 +61,12 @@ struct GuardServicesList: View {
             }
             .appHelp(Self.routeHelp(entry, core: core))
             Text(stopped > 0 ? DisplayFormat.count(stopped) : DisplayFormat.none)
-                .monospacedDigit().foregroundStyle(DS.ink2)
+                .font(DS.bodyStrong).monospacedDigit().foregroundStyle(stopped > 0 ? DS.ink : DS.inkFaint)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .appHelp(status.flatMap { GuardStatus.heldDetail($0.held) } ?? "")
             GuardServiceDetail.badge(status, core: core, state: state)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture { selected = isSelected ? nil : entry.name; focused = entry.name }
         // A list for the keyboard too: Tab reaches it, the arrows move the selection, ⌫ removes.
@@ -88,6 +88,8 @@ struct GuardServicesList: View {
         .contextMenu { ContextCommands(Self.rowMenu, commands(entry)) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+        // A tap gesture is not pressed by VoiceOver once the row is one element.
+        .accessibilityAction { selected = isSelected ? nil : entry.name }
     }
 
     private func move(_ step: Int, from entry: EgressGuardSettings.Entry) -> KeyPress.Result {
@@ -155,7 +157,7 @@ struct GuardInspectorPane: View {
             Color.clear
         } else {
             ContentUnavailableView {
-                Label(L("未选择服务"), systemImage: "sidebar.right")
+                EmptyLabel(L("未选择服务"), "sidebar.right")
             } description: {
                 Text(L("选择服务以查看出口检测与最近拦截")).foregroundStyle(DS.ink2)
             }
@@ -345,10 +347,10 @@ struct GuardServiceDetail: View {
     @MainActor static func badge(_ status: GuardStatus.Guard?, core: Core, state: EgressGuardState) -> some View {
         let guarded = core.guardState(status, guards: state)
         return HStack(spacing: 4) {
-            if guarded.verdict == .attention || guarded.verdict == .problem {
-                Circle().fill(guarded.verdict.color).frame(width: 7, height: 7)
+            if guarded.verdict != .neutral {
+                Image(systemName: guarded.verdict.mark).font(DS.statLabel).foregroundStyle(guarded.verdict.color).accessibilityHidden(true)
             }
-            Text(verbatim: guarded.word).foregroundStyle(DS.ink2).lineLimit(1)
+            Text(verbatim: guarded.word).foregroundStyle(guarded.verdict == .neutral ? DS.ink2 : DS.ink).lineLimit(1)
         }
         .appHelp(([guarded.consequence] + (status?.nodes.compactMap { node in node.error.map { "\(subscriptionShortLabel(node.node)) · \($0)" } } ?? []))
             .compactMap { $0 }.joined(separator: "\n"))

@@ -148,7 +148,6 @@ struct ExitFinder: View {
     var family: String? = nil
     let done: ([String]) -> Void
 
-
     @StateObject private var selection = ExitNodeSelection()
     /// What is being measured and what came back. A reference the measuring task writes to,
     /// so its answers land even when SwiftUI rebuilds this popover while it waits.

@@ -139,9 +139,6 @@ struct LogsView: View {
         } catch { core.fail(L("导出日志"), error) }
     }
 
-
 }
-
-
 
 /// The system's search field (`NSSearchField`), drawn by the system wherever it is placed.

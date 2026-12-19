@@ -56,6 +56,16 @@ struct ActiveConnection: Decodable, Identifiable, Equatable {
         (lhs.startMs, lhs.id) < (rhs.startMs, rhs.id)
     }
 
+    /// `list` (in display order) with this connection at its place: looked for from the end, where
+    /// a new one nearly always goes. Sorting the whole list for each event took most of the main
+    /// thread on a busy Mac (VM 12-19).
+    static func placing(_ connection: Self, in list: [Self]) -> [Self] {
+        var list = list
+        if let known = list.lastIndex(where: { $0.id == connection.id }) { list.remove(at: known) }
+        list.insert(connection, at: list.lastIndex { displayOrder($0, connection) }.map { $0 + 1 } ?? 0)
+        return list
+    }
+
     /// Open/close events received during a snapshot request take precedence over
     /// that response. Merge individual IDs so busy streams cannot starve refreshes.
     static func reconcile(_ snapshot: [Self], current: [Self], changedIDs: Set<UInt64>) -> [Self] {

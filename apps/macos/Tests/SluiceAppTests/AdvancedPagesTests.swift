@@ -65,6 +65,12 @@ import XCTest
                        "服务器拒绝连接")
         // Nothing known: the first readable line without markup.
         XCTAssertEqual(NoticeCatalog.shortReason("<p>Something odd</p>"), "Something odd")
+        // A form's failed check: one line with the cause, never the core's output.
+        let check = "配置检查未通过，未保存\nGEOSITE cn: download failed after 3 attempt(s): tls handshake eof\n"
+            + #"@problem {"code":"fetch.tls","raw":"GEOSITE cn: download failed","since_ms":0}"#
+        XCTAssertEqual(NoticeCatalog.sentence(check), "配置检查未通过，未保存 · 安全连接失败")
+        XCTAssertEqual(NoticeCatalog.sentence("第 17 行有错误，配置未保存\nline 17: unknown policy"), "第 17 行有错误，配置未保存")
+        XCTAssertFalse(NoticeCatalog.peopleLines(check).contains("@problem"))
     }
 
     /// The window keeps an inspector only on its own page: moving to a page without one (DNS)

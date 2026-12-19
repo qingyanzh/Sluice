@@ -37,18 +37,7 @@ enum PolicyGroupKind {
         }
     }
 
-    /// What the order of a group's members means for its type, as a short hint.
-    static func orderHint(_ type: String) -> String {
-        switch type.lowercased() {
-        case "fallback": "按顺序选用首个可用成员"
-        case "url-test": "定时测试延迟，选用延迟最低的成员"
-        case "load-balance": "分摊到各成员"
-        case "smart": "按延迟与稳定性自动选择"
-        default: "在策略页手动选择"
-        }
-    }
 }
-
 
 /// Node names in a group, shortened where they repeat. Subscription nodes often share a long
 /// prefix (“美国 Verizon 203.0.115.164 · 主线 AnyTLS”, “… · 备用 AnyTLS”): the shared part is
@@ -98,7 +87,6 @@ enum NodeNames {
         return out
     }
 }
-
 
 extension Core {
     /// A group's own commands, the same in its right-click menu and the main menu: choose its

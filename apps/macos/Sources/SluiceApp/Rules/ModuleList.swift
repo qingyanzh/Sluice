@@ -239,9 +239,9 @@ struct ModulesView: View {
         Group {
             if entries.isEmpty {
                 ContentUnavailableView {
-                    Label(L("暂无模块"), systemImage: "puzzlepiece.extension")
+                    EmptyLabel(L("暂无模块"), "puzzlepiece.extension")
                 } description: {
-                    Text(L("添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置"))
+                    Text(L("添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置")).foregroundStyle(DS.ink2)
                 } actions: {
                     Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
                 }
@@ -456,7 +456,6 @@ private struct ModuleCard: View {
         .contextMenu { ContextCommands(ModulesView.rowMenu, commands) }
     }
 }
-
 
 struct AddModuleSheet: View {
     @Environment(Core.self) var core

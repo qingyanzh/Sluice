@@ -5,9 +5,9 @@ import SwiftUI
     struct Overall: Equatable {
         let title: String
         let verdict: Verdict
-        /// Colour only when something is wrong: protecting is the quiet state, in ink (a green
-        /// shield was the loudest thing on the page while nothing needed attention, user 12-18).
-        var tone: Color { verdict == .ok ? DS.ink2 : verdict.color }
+        /// The verdict's colour, protecting in green (user 12-19: all in black and white the page
+        /// did not say at a glance that it protects; the quiet ink of 12-18 is gone).
+        var tone: Color { verdict.color }
         let icon: String
         let subline: String
         /// The same line without the refusal count, for a place that shows the count as its
@@ -35,17 +35,17 @@ import SwiftUI
         let unverified = guards.first { $0.verdict == .attention && !$0.waiting }
         let checking = guards.contains(where: \.checking) && !guards.contains { $0.verdict == .ok }
         let (title, verdict, icon): (String, Verdict, String) =
-            settings.entries.isEmpty ? ("未设置守护", .neutral, "lock.shield")
-            : core.state != .running ? ("未运行", .neutral, "lock.shield")
-            : state.statusError != nil ? ("状态读取失败", .attention, "exclamationmark.shield")
+            settings.entries.isEmpty ? ("未设置守护", .neutral, "lock.shield.fill")
+            : core.state != .running ? ("未运行", .neutral, "lock.shield.fill")
+            : state.statusError != nil ? ("状态读取失败", .attention, "exclamationmark.shield.fill")
             : problem ? ("出口异常", .problem, "exclamationmark.shield.fill")
             : waiting != nil ? (waiting ?? "", .attention, "wifi.exclamationmark")
-            : unverified.map { ($0.word, .attention, "exclamationmark.shield") }
+            : unverified.map { ($0.word, .attention, "exclamationmark.shield.fill") }
             // A check in progress says the guards' own word (`state`, “检测中”), as the guard rows,
             // the activity card and its inspector do (VM round 16: the desktop card read
             // 正在检测出口 beside the activity card's 检测中 for one state).
             ?? (checking ? (guards.first(where: \.checking)?.word ?? L("检测中"), .neutral, "arrow.clockwise")
-            : core.guardCoverageGap != nil ? ("部分生效", .attention, "lock.shield")
+            : core.guardCoverageGap != nil ? ("部分生效", .attention, "lock.shield.fill")
             : ("守护中", .ok, "lock.shield.fill"))
         let killSwitch = state.killSwitchOn ? "断网保护已开启"
             : !settings.strict || !settings.killSwitch ? "断网保护已关闭"

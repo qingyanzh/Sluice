@@ -275,7 +275,6 @@ struct ThemeCapsule: View {
     }
 }
 
-
 /// The theme's push button in content: the user found the
 /// system's grey bezel heavy and unfinished beside the theme blue. A capsule of the system's
 /// height: a page's main action is solid theme blue with white words; every other action is
@@ -338,8 +337,6 @@ enum AccentRole {
     case unread
     /// The filled part of a share or progress bar (`ThemeBar`).
     case progress
-    /// The activity page's exit-guard line in the exit flow (7.4).
-    case guarded
     /// The one data colour on a chart: the chosen mark, the rest neutral (visual direction 5,
     /// 12-17: per-series hues read as lilac, pink and teal that meant nothing).
     case data
@@ -435,36 +432,3 @@ extension EnvironmentValues {
     @Entry var formRows = false
 }
 
-/// Every control in a band, buttons and menus alike: the system's glass in a capsule, 36 pt
-/// tall, the symbol or words in the body ink. One drawing: the system's glass button and its
-/// menu drew two different shapes (a clear capsule, a grey pill; measured 12-18).
-struct BandButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(DS.body)
-            .foregroundStyle(enabled ? DS.ink : DS.inkFaint)
-            .frame(minWidth: 20, minHeight: 20)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .contentShape(Capsule())
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .opacity(configuration.isPressed ? 0.75 : 1)
-    }
-}
-
-/// The quiet button of the activity page's lead (Claude's usage page: “Buy usage credits”): words
-/// in the body ink on a pale grey, 7 pt corners.
-struct UsageButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var enabled
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .labelStyle(.titleOnly)
-            .font(DS.body)
-            .foregroundStyle(enabled ? DS.ink : DS.inkFaint)
-            .padding(.horizontal, 12).padding(.vertical, 4)
-            .frame(minHeight: 24)
-            .background(Color(nsColor: configuration.isPressed ? .tertiarySystemFill : .quaternarySystemFill),
-                        in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
-    }
-}

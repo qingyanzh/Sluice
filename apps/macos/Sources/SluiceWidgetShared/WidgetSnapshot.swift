@@ -19,8 +19,10 @@ public struct GuardWidgetSnapshot: Codable, Equatable, Sendable {
         /// The state word (`EgressGuardPresentation.state`).
         public var word: String
         public var tone: WidgetTone
-        public init(id: String, name: String, word: String, tone: WidgetTone) {
-            self.id = id; self.name = name; self.word = word; self.tone = tone
+        /// The service's app icon as a small PNG; nil where its app is not on this Mac.
+        public var icon: Data?
+        public init(id: String, name: String, word: String, tone: WidgetTone, icon: Data? = nil) {
+            self.id = id; self.name = name; self.word = word; self.tone = tone; self.icon = icon
         }
     }
     public struct Refusal: Codable, Equatable, Sendable, Identifiable {
@@ -96,6 +98,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         public var resets: String? = "%@ 重置"
         /// Said once above the gauges: they show what is left, not what is used.
         public var left: String? = "剩余"
+        /// The app's language, for the dates the widget writes itself; nil follows the system.
+        public var locale: String?
         public init() {}
     }
     public var written: Date

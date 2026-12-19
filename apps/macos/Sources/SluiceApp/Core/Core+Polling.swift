@@ -318,9 +318,7 @@ extension Core {
         case "conn_open":
             let connection = try decoder.decode(ActiveConnection.self, from: data)
             if activeRefreshInFlight { activeSnapshotChanges.insert(connection.id) }
-            activeConnections.removeAll { $0.id == connection.id }
-            activeConnections.append(connection)
-            activeConnections.sort(by: ActiveConnection.displayOrder)
+            activeConnections = ActiveConnection.placing(connection, in: activeConnections)
             requestsDirty = true
         case "conn_close":
             let connection = try decoder.decode(ActiveConnection.self, from: data)
@@ -329,7 +327,7 @@ extension Core {
             closedConnections.append(connection)
             if closedConnections.count > 2_000 { closedConnections.removeFirst(closedConnections.count - 2_000) }
             if activeRefreshInFlight { activeSnapshotChanges.insert(connection.id) }
-            activeConnections.removeAll { $0.id == connection.id }
+            if let at = activeConnections.firstIndex(where: { $0.id == connection.id }) { activeConnections.remove(at: at) }
             displayedConnectionRates.removeValue(forKey: connection.id)
             requestsDirty = true
         case "guard":

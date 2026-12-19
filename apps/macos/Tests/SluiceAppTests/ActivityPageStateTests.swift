@@ -107,7 +107,7 @@ import SwiftUI
         let hk = inspection.model.exits.first { $0.id == "HK" }
         XCTAssertEqual(hk?.ip, "203.0.113.8", "the default exit's address is the input's, not a lookup's")
         XCTAssertTrue(hk?.isDefault ?? false)
-        XCTAssertEqual(Set(inspection.model.apps.filter { $0.folded == 0 }.map(\.id)), ["com.apple.Safari", "com.openai.chat", "com.apple.Music"])
+        XCTAssertEqual(Set(inspection.model.apps.filter { $0.folded == 0 }.map(\.id)), ["Safari", "Mail", "Music"])
         // Built twice from the same inputs, the same picture.
         XCTAssertEqual(ActivityFixture.inspection().model, inspection.model)
     }
@@ -123,29 +123,6 @@ import SwiftUI
     @MainActor func testTheGuardFlagIsUnknownUntilReadOrSeeded() {
         XCTAssertNil(ActivityInspection().guarded)
         XCTAssertEqual(ActivityInspection(guarded: true).guarded, true)
-    }
-
-    // MARK: Emphasis
-
-    /// Esc (or the inspector) clears the selection while the pointer still rests where it
-    /// clicked: the pointer's mark goes with it, so nothing stays faded (VM round 19).
-    func testClearingTheSelectionLeavesNothingEmphasised() {
-        var emphasis = ExitFlowEmphasis()
-        emphasis.pointer(.app("curl"), inside: true)
-        XCTAssertEqual(emphasis.focus(selected: .app("curl")), .app("curl"))
-        emphasis.reset()
-        XCTAssertNil(emphasis.focus(selected: nil), "selection gone: nothing in focus, nothing faded")
-    }
-
-    /// Moving between rows: the next row's enter may come before the last row's leave.
-    func testTheNextRowsEnterIsNotUndoneByTheLastRowsLeave() {
-        var emphasis = ExitFlowEmphasis()
-        emphasis.pointer(.app("a"), inside: true)
-        emphasis.pointer(.exit("US"), inside: true)
-        emphasis.pointer(.app("a"), inside: false)
-        XCTAssertEqual(emphasis.focus(selected: nil), .exit("US"))
-        emphasis.pointer(.exit("US"), inside: false)
-        XCTAssertEqual(emphasis.focus(selected: .exit("HK")), .exit("HK"), "with the pointer gone, the selection")
     }
 
     // MARK: Esc

@@ -77,56 +77,6 @@ struct WindowBarItems: View {
     }
 }
 
-/// System Proxy as a toolbar switch: the system's toggle, filled with the accent when on (the
-/// takeover is the one solid accent the design keeps), with the warning
-/// colour when it is on but the core is not running.
-struct SystemProxyToolbarSwitch: View {
-    @Environment(Core.self) private var core
-    var body: some View {
-        TakeoverToolbarButton(title: "系统代理", icon: "network", on: core.displayedSystemProxyOn, warning: core.proxyWithoutCore) {
-            core.setSystemProxy(!core.displayedSystemProxyOn)
-        }
-        .disabled(!core.canRequestTakeover || (core.summary.httpListen == nil && core.summary.socksListen == nil))
-        .actionHelp("系统代理", detail: core.proxyWithoutCore ? "系统代理已开启，但 Sluice 未运行，网络请求将失败" : "将系统 HTTP/HTTPS/SOCKS 代理设置为 Sluice")
-    }
-}
-
-/// A takeover switch in the activity page's toolbar, as the released 2.1.8 drew it
-///: the toolbar's own capsule, never filled; on, its icon,
-/// name and the state dot after it take the theme blue, the warning colour when it is on but not
-/// doing its job; off, the dot is grey.
-struct TakeoverToolbarButton: View {
-    let title: String
-    let icon: String
-    let on: Bool
-    var warning = false
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            // The name inside the capsule, not a `Label`: the toolbar would print a label's title
-            // again under the item when it shows text.
-            HStack(spacing: 8) {
-                Image(systemName: icon); Text(LocalizedStringKey(title))
-                // 2.1.8's state dot after the name (user, 2026-12-09): blue on, grey off, the
-                // warning colour when on but not doing its job; the words alone read too faint.
-                // The theme blue itself: in the window toolbar `.tint` resolves to the system
-                // accent, not the theme's (user, 12-12).
-                Circle().fill(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(DS.ink2.opacity(0.5)))
-                    .frame(width: 6, height: 6).frame(width: 10, height: 10)
-                    .accessibilityHidden(true)
-            }
-                // 13 pt regular, as every other word in the window;
-                // the toolbar would otherwise set its titles heavier.
-                .font(DS.body)
-                .foregroundStyle(warning ? AnyShapeStyle(Verdict.attention.color) : on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(DS.ink))
-                .animation(DS.highlight, value: on)
-        }
-        .tint(DS.accent)
-        .accessibilityValue(on ? L("已开启") : L("已关闭"))
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
 /// The takeover switches at the foot of the main window's sidebar, from macOS 26.1: one row
 /// each, the system's switch on the right (the accent when on, the warning colour when the
 /// system proxy is on without a running core). They belong to the window, not to a page.
@@ -205,13 +155,3 @@ struct SidebarSettingsButton: View {
     }
 }
 
-struct EnhancedModeToolbarSwitch: View {
-    @Environment(Core.self) private var core
-    var body: some View {
-        TakeoverToolbarButton(title: "增强模式", icon: "shield.lefthalf.filled", on: core.displayedEnhancedModeOn) {
-            core.requestEnhancedMode(!core.displayedEnhancedModeOn)
-        }
-        .disabled(!core.canRequestTakeover)
-        .actionHelp("增强模式", detail: "增强模式以 root 权限运行内核，接管不遵循系统代理的应用（首次使用需批准辅助程序）")
-    }
-}

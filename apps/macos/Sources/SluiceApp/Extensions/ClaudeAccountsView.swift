@@ -215,7 +215,8 @@ struct ClaudeAccountsView: View {
     /// The page's one line: the account open now and what its five hours have left.
     private var summary: String? {
         guard let current else { return nil }
-        let name = privacy.account(displayLabel(current))
+        // A name, not a state: “当前 未获取邮箱” said nothing; the account's card says it.
+        guard let name = knownLabel(current).map(privacy.account) else { return nil }
         guard let entry = usage[current.storageKey], entry.usesAPIBilling != true, let session = entry.snapshot?.session else {
             return String(format: L("当前 %@"), name)
         }
@@ -254,13 +255,15 @@ struct ClaudeAccountsView: View {
         QuotaAlertMenu(threshold: $quotaThreshold, storageKey: ClaudeQuotaAdvisor.thresholdKey) { refresher.checkQuota() }
     }
 
-    private func displayLabel(_ destination: Destination) -> String {
+    private func displayLabel(_ destination: Destination) -> String { knownLabel(destination) ?? L("未获取邮箱") }
+    /// The account's address or kind, nil until it has been read.
+    private func knownLabel(_ destination: Destination) -> String? {
         let entry = usage[destination.storageKey]
-        if entry?.usesCodeLogin == true { return L("未获取邮箱") }
+        if entry?.usesCodeLogin == true { return nil }
         if let email = entry?.email, !email.isEmpty { return email }
         if entry?.authentication == "apiKey" { return "API Key" }
         if entry?.authentication == "console" { return "Claude API" }
-        return L("未获取邮箱")
+        return nil
     }
 
     private var claudeTokens: TokenReport {

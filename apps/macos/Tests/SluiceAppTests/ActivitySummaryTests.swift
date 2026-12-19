@@ -157,13 +157,4 @@ import XCTest
         XCTAssertEqual(s.action, .addSubscription)
         XCTAssertEqual(s.verdict, .attention)
     }
-
-    /// The exit rows' reasons have a subject (9.4): never a bare “操作未完成”.
-    func testAnExitWithoutAnAddressSaysWhy() {
-        let raw = "error: ip-info: os error 65: No route to host"
-        XCTAssertEqual(NoticeCatalog.explain(raw).title, "操作未完成", "the case this guards")
-        XCTAssertEqual(ExitRouteCard.lookupFailure(raw, direct: true), "直连检测失败")
-        XCTAssertEqual(ExitRouteCard.lookupFailure("未能连接服务器。", direct: true), "直连检测失败：未能连接服务器")
-        XCTAssertEqual(ExitRouteCard.lookupFailure(raw, direct: false), "经节点检测失败")
-    }
 }

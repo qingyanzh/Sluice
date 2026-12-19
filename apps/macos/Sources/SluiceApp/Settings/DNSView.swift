@@ -25,6 +25,7 @@ struct DNSCacheView: View {
     @State private var flushFailed = false
     @State private var flushRequested = false
     @State private var requestID = UUID()
+    @State private var batch = TableBatch()
 
     /// Changing the pane's API, running state, or action cancels the previous request loop.
     private struct RefreshContext: Equatable {
@@ -84,6 +85,7 @@ struct DNSCacheView: View {
             }
             .frame(maxHeight: .infinity)
             .alternatingRowBackgrounds(TableStripes.shown(rows.count))
+            .id(batch.number(for: rows.map(\.id)))
             .opacity(rows.isEmpty ? 0 : 1)
             .animation(DS.highlight, value: rows.isEmpty)
             .overlay {

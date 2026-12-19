@@ -151,7 +151,6 @@ import Foundation
     }
 }
 
-
 /// Sends what this installation found to the shared list (`POST /api/v1/guard/reports`):
 /// bundle identifiers of a guarded vendor's apps and hosts guarded apps reached outside the
 /// list. Only those, under a random installation id with no account; each item at most once a

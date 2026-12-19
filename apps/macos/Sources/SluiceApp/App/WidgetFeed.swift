@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import SluiceWidgetShared
 import WidgetKit
@@ -69,6 +70,7 @@ import WidgetKit
         words.accountsTitle = L("账号额度"); words.noAccounts = L("未开启账号扩展"); words.notRunning = L("Sluice 未运行")
         words.noSavedAccounts = L("还没有保存的账号"); words.noSavedAccountsDetail = L("在 Sluice 的账号切换页保存账号后显示额度")
         words.more = L("另有 %d 个服务"); words.resets = L("%@ 重置"); words.left = L("剩余")
+        words.locale = Localization.isEnglish ? "en" : "zh-Hans"
         return WidgetSnapshot(written: now, guardStatus: guardSnapshot(core: core, guards: guards),
                               accounts: OptionalFeature.accounts.isOn(defaults) ? accountsSnapshot(defaults: defaults) : nil,
                               words: words)
@@ -83,6 +85,18 @@ import WidgetKit
         }
     }
 
+    /// The service's app icon at the size the widget draws it, kept per service: drawn once, not
+    /// each time the snapshot is written.
+    private static var icons: [String: Data] = [:]
+    static func icon(_ entry: EgressGuardSettings.Entry) -> Data? {
+        if let kept = icons[entry.name] { return kept }
+        let renderer = ImageRenderer(content: GuardIcon(entry: entry, size: 32))
+        renderer.scale = 2
+        guard let image = renderer.cgImage, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return nil }
+        icons[entry.name] = png
+        return png
+    }
+
     static func guardSnapshot(core: Core, guards: EgressGuardState) -> GuardWidgetSnapshot? {
         let settings = core.guardSettings
         guard !settings.entries.isEmpty else { return nil }
@@ -90,7 +104,7 @@ import WidgetKit
         let held = Int(clamping: guards.status?.totalHeld ?? 0)
         let services = settings.entries.map { entry in
             let state = core.guardState(guards.status?.status(of: entry.name), entry: entry, guards: guards)
-            return GuardWidgetSnapshot.Service(id: entry.name, name: L(entry.title), word: L(state.word), tone: tone(state.verdict))
+            return GuardWidgetSnapshot.Service(id: entry.name, name: L(entry.title), word: L(state.word), tone: tone(state.verdict), icon: icon(entry))
         }
         let latest = (guards.status?.guards ?? []).flatMap(\.recent)
             .filter { !$0.heldForConnectivity }

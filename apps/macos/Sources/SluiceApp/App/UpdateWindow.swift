@@ -383,8 +383,7 @@ struct UpdateView: View {
                 .frame(maxHeight: 200)
             }
             .padding(16)
-            .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
+            .formCardSurface()
         case .downloading(let progress):
             progressBar(progress)
         case .extracting(let progress):
@@ -408,8 +407,7 @@ struct UpdateView: View {
             }
         }
         .padding(16)
-        .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
+        .formCardSurface()
     }
 
     /// Dialog actions as every sheet has them (`SheetFooter`): at the right, the main one last;

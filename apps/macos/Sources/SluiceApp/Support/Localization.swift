@@ -211,15 +211,6 @@ enum Localization {
 /// Translates interface text that is not a string literal.
 func L(_ text: String) -> String { Localization.translate(text) }
 
-extension View {
-    /// Typesets in the interface's own language. SwiftUI otherwise makes every line taller when
-    /// the user's preferred languages include a tall script (Thai, Hindi, Arabic, Vietnamese),
-    /// even for Latin and Chinese text, and fixed-size surfaces such as the desktop cards overflow.
-    @ViewBuilder func appTypesetting() -> some View {
-        typesettingLanguage(Locale.Language(identifier: Localization.isEnglish ? "en" : "zh-Hans"))
-    }
-}
-
 // String-valued titles go through `L`; literals keep SwiftUI's own lookup.
 extension Text {
     init(_ content: String) { self.init(verbatim: L(content)) }

@@ -114,15 +114,76 @@ struct FittedColumns<Row: Identifiable> {
 }
 
 extension View {
-    /// Reports the width a table has, for `TableColumnFit`.
-    func onTableWidthChange(_ action: @escaping (CGFloat) -> Void) -> some View {
+    /// Reports the width a table has, for `TableColumnFit`: the first at once, later ones when the
+    /// layout that made them is over (see `followsPageWidth`).
+    func onTableWidthChange(_ action: @escaping (CGFloat) -> Void) -> some View { modifier(TableWidthReader(action: action)) }
+}
+
+private struct TableWidthReader: ViewModifier {
+    /// Not observed: only whether a width was reported, and the latest.
+    @MainActor final class Last { var width: CGFloat? }
+    let action: (CGFloat) -> Void
+    @State private var last = Last()
+    func body(content: Content) -> some View {
         // Down, never up: a table built half a point wider than its space scrolls sideways.
-        onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { action($0) }
+        content.onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { now in
+            let first = last.width == nil
+            last.width = now
+            if first { action(now) } else { DispatchQueue.main.async { if last.width == now { action(now) } } }
+        }
     }
 }
 
-/// What a fitted table is built for: a new set of hidden columns, or widths rebuilt (`isStale`).
+extension View {
+    /// Keeps `width` at the width a window's page has, in whole points. A change is taken once the
+    /// layout that made it is over: what follows the width (toolbar items, columns) lays the window
+    /// out again, and taken within the layout the two went round without end (the sidebar shown
+    /// again held the app for five seconds, VM 12-19).
+    func followsPageWidth(_ width: Binding<CGFloat>) -> some View {
+        onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { now in
+            // The first width at once: the page is not on screen yet.
+            guard width.wrappedValue.isFinite else { width.wrappedValue = now; return }
+            DispatchQueue.main.async { if width.wrappedValue != now { width.wrappedValue = now } }
+        }
+    }
+}
+
+/// What a fitted table is built for: a new set of hidden columns, widths rebuilt (`isStale`), or
+/// many rows changed at once (`TableBatch`).
 struct TableIdentity: Hashable {
     let fitted: Set<String>
     let generation: Int
+    var batch = 0
+}
+
+/// When many of a table's rows come, go or move at once, a new table is built instead of updating
+/// the one on screen. The system's table applies such a change row by row and measures each,
+/// holding every window meanwhile (2,000 requests arriving, or sorted from a header, took over a
+/// minute, 12-19); a new one builds only the rows in view. A few rows changing still update in
+/// place, keeping the scroll position.
+///
+/// Read while the view is built, so the new identity arrives with the new rows; kept in `@State`
+/// and not observed: asking again with the same rows answers the same.
+@MainActor final class TableBatch {
+    static let limit = 60
+    private var rows: [String] = []
+    private var number = 0
+
+    func number(for next: [String]) -> Int {
+        guard next != rows else { return number }
+        if Self.isMany(from: rows, to: next) { number += 1 }
+        rows = next
+        return number
+    }
+
+    /// Rows added and removed, or rows that now follow another one: a single row moved, however
+    /// far, changes three places, not every place in between.
+    static func isMany(from old: [String], to new: [String]) -> Bool {
+        let before = Set(old), after = Set(new)
+        if before.symmetricDifference(after).count > limit { return true }
+        let kept = old.filter(after.contains)
+        let following = Dictionary(zip(kept, kept.dropFirst()), uniquingKeysWith: { a, _ in a })
+        let now = new.filter(before.contains)
+        return zip(now, now.dropFirst()).count { following[$0] != $1 } > limit
+    }
 }

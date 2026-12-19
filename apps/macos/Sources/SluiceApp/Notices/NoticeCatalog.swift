@@ -277,9 +277,19 @@ enum NoticeCatalog {
                       raw: readable ? lines.dropFirst().first : raw)
     }
 
-    /// Words for an error that comes only as text (an older status field, a form's check):
-    /// a `@problem` line in it is worded by its code; text the app wrote for people keeps its
-    /// first line; anything else is “操作未完成” with the text as the raw detail.
+    /// A failure's text for people: without the core's machine line (`@problem {…}`), which the app reads.
+    static func peopleLines(_ raw: String) -> String {
+        raw.split(separator: "\n").filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }.joined(separator: "\n")
+    }
+
+    /// A form's failure in one line: what the app says of it and, when the core classified it, why
+    /// (“配置检查未通过，未保存 · 安全连接失败”). The guard page showed the core's whole output (VM 12-19).
+    static func sentence(_ raw: String) -> String {
+        guard let first = raw.split(separator: "\n").first.map(String.init), isReadable(first) else { return shortReason(raw) }
+        let cause = raw.split(separator: "\n").lazy.compactMap { CoreProblem.fatal(fromLine: String($0)) }.first.flatMap(Self.cause)
+        return ([L(first)] + (cause.map { [$0] } ?? [])).joined(separator: " · ")
+    }
+
     /// A raw failure in one short sentence for a row or an inspector: the catalogue's sentence
     /// when it knows the error, else the raw text's first readable line without markup (an
     /// HTML error page at times), never the bare “操作未完成”.
@@ -325,6 +335,9 @@ enum NoticeCatalog {
         }
     }
 
+    /// Words for an error that comes only as text (an older status field, a form's check):
+    /// a `@problem` line in it is worded by its code; text the app wrote for people keeps its
+    /// first line; anything else is “操作未完成” with the text as the raw detail.
     static func explain(_ raw: String) -> AppNotice {
         let lines = raw.split(separator: "\n").map(String.init)
         if let problem = lines.lazy.compactMap(CoreProblem.fatal(fromLine:)).first {

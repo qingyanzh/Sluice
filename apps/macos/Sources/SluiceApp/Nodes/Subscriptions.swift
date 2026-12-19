@@ -905,7 +905,6 @@ struct LibrarySubscriptionEditSheet: View {
     }
 }
 
-
 private extension View {
     func withSubscriptionSheets(_ view: SubscriptionsView) -> some View { view.sheets(self) }
 }

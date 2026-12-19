@@ -119,11 +119,6 @@ struct ActivityColumns: View {
         .background(DS.formPage)
     }
 
-    /// The same surfaces as every settings page (visual direction 2, 12-17): white cards on the
-    /// light grey page, one step lighter than the page in dark mode.
-    static let cardBackground = DS.formCard
-    static let pageBackground = DS.formPage
-
     /// The rates and apps from the exit flow's tracker (its smoothed readings), so the band, the
     /// rows and the cards say the same; read from the open connections of one moment, the total
     /// fell to nearly zero each time connections were rebuilt. The connection count is the
@@ -178,61 +173,3 @@ extension FormSectionTitle where Trailing == EmptyView {
     }
 }
 
-struct DashboardCard<Content: View>: View {
-    let title: String
-    let icon: String
-    var tint: Color?
-    var note = ""
-    var action: (title: String, icon: String, perform: () -> Void)? = nil
-    var actionEnabled = true
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                CardTitle(text: title, icon: icon, tint: tint)
-                Spacer(minLength: 8)
-                if !note.isEmpty { Text(note).font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
-                    .fixedSize(horizontal: false, vertical: true) }
-                if let action {
-                    Button(L(action.title), systemImage: action.icon, action: action.perform)
-                        .inlineLink()
-                        .disabled(!actionEnabled).fixedSize().appHelp(action.title)
-                }
-            }
-            // Content sits in the middle of the space under the title, so a short card has even
-            // margins above and below instead of an empty band at the bottom.
-            VStack(alignment: .leading, spacing: 12) { content }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }
-        .modifier(DashboardSurface())
-    }
-}
-
-/// A dashboard block's surface: a card, or on a flat page a block under a hairline.
-private struct DashboardSurface: ViewModifier {
-    @Environment(\.flatSurfaces) private var flat
-    func body(content: Content) -> some View {
-        if flat {
-            content.frame(minWidth: 0, maxWidth: .infinity)
-                .frame(height: DS.dashboardCardHeight - DS.cardPadding, alignment: .topLeading)
-                .flatBlock()
-        } else {
-            content.padding(DS.cardPadding)
-                .frame(minWidth: 0, maxWidth: .infinity)
-                .frame(height: DS.dashboardCardHeight, alignment: .topLeading)
-                .glass()
-        }
-    }
-}
-
-
-
-extension View {
-    /// A card of the activity page (7.4): the settings pages' white card on the grey page,
-    /// 12 pt corners and the hairline edge; no glass, shadow or gradient (0.3).
-    func activityCard() -> some View {
-        background(ActivityColumns.cardBackground, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: DS.radius, style: .continuous).strokeBorder(DS.hairline))
-    }
-}

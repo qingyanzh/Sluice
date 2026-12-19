@@ -91,19 +91,19 @@ final class SameSourceTests: XCTestCase {
         XCTAssertEqual(node(nil).verdict.kind, .unchecked)
         XCTAssertEqual(node("failed", checking: true).verdict.kind, .checking, "a check running again is not 检测失败")
 
-        XCTAssertEqual(ExitFlowCard.exceptions(exit(recheck)).map(\.1), [.neutral], "said, but not as a problem")
-        XCTAssertTrue(ExitFlowCard.exceptions(exit(passed)).isEmpty, "verified says nothing on line 3")
-        XCTAssertEqual(ExitFlowCard.exceptions(exit(node("mismatch").verdict)).map(\.1), [.problem])
+        XCTAssertEqual(ExitReading.exceptions(exit(recheck)).map(\.1), [.neutral], "said, but not as a problem")
+        XCTAssertTrue(ExitReading.exceptions(exit(passed)).isEmpty, "verified says nothing on line 3")
+        XCTAssertEqual(ExitReading.exceptions(exit(node("mismatch").verdict)).map(\.1), [.problem])
         // The tag: one word per state, the same as the inspector's; neutral unless an exception.
-        let tag = ExitFlowCard.tag(exit(passed))
+        let tag = ExitReading.tag(exit(passed))
         XCTAssertEqual(tag?.0, String(format: L("守护 · %@"), L("已核实")))
         XCTAssertEqual(tag?.1, DS.ink2, "已核实 is not drawn in the accent colour (7.4)")
         for unknown in [node(nil).verdict, node(nil, checking: true).verdict] {
-            XCTAssertEqual(ExitFlowCard.tag(exit(unknown))?.0, String(format: L("守护 · %@"), L("检测中")))
-            XCTAssertEqual(ExitFlowCard.tag(exit(unknown))?.1, DS.ink2)
+            XCTAssertEqual(ExitReading.tag(exit(unknown))?.0, String(format: L("守护 · %@"), L("检测中")))
+            XCTAssertEqual(ExitReading.tag(exit(unknown))?.1, DS.ink2)
         }
-        XCTAssertEqual(ExitFlowCard.tag(exit(nil))?.0, String(format: L("守护 · %@"), L("检测中")))
-        XCTAssertEqual(ExitFlowCard.tag(exit(node("mismatch").verdict))?.1, Verdict.problem.color)
+        XCTAssertEqual(ExitReading.tag(exit(nil))?.0, String(format: L("守护 · %@"), L("检测中")))
+        XCTAssertEqual(ExitReading.tag(exit(node("mismatch").verdict))?.1, Verdict.problem.color)
         XCTAssertTrue(exit(node("failed").verdict).checkFailed)
         XCTAssertFalse(exit(node("failed", checking: true).verdict).checkFailed)
     }
@@ -278,8 +278,8 @@ final class SameSourceTests: XCTestCase {
         // The activity card reads the same state for the exit the group uses now.
         var exit = exit(node("verified", allowed: true).verdict)
         exit.guardState = EgressGuardPresentation.state(failed, running: true)
-        XCTAssertEqual(ExitFlowCard.tag(exit)?.0, String(format: L("守护 · %@"), L("检测失败")))
-        XCTAssertEqual(ExitFlowCard.exceptions(exit).map(\.0), [L("检测失败")])
+        XCTAssertEqual(ExitReading.tag(exit)?.0, String(format: L("守护 · %@"), L("检测失败")))
+        XCTAssertEqual(ExitReading.exceptions(exit).map(\.0), [L("检测失败")])
     }
 
     func testTemplateGroupsAndNodesAreNotListedAsTheProfiles() {

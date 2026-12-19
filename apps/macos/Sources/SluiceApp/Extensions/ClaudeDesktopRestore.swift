@@ -128,7 +128,6 @@ final class ClaudeDesktopRestore {
     }
 }
 
-
 /// All automatic restore work belongs to one start/stop lifetime. Retiring tasks
 /// remain registered until their synchronous transaction exits, preventing a new
 /// generation from overlapping their cleanup or touching the same directories.

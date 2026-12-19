@@ -111,53 +111,10 @@ extension EnvironmentValues {
     }
 }
 
-/// The card for a page's leading figure: an ordinary card in the minimal theme, a gradient card
-/// with white type and a soft glow of its own colour in the vivid theme.
-struct HeroCard: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-    let tone: HeroTone
-    var padding: CGFloat = DS.cardPadding
-    func body(content: Content) -> some View {
-        if (colorScheme == .dark) {
-            let shape = RoundedRectangle(cornerRadius: DS.radius + 2, style: .continuous)
-            content
-                .padding(padding)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .environment(\.onCard, true)
-                .background {
-                    shape.fill(DS.surface)
-                    shape.fill(LinearGradient(colors: [tone.colors[0].opacity(0.16), tone.colors[0].opacity(0.0)],
-                                              startPoint: .top, endPoint: .init(x: 0.5, y: 0.7)))
-                }
-                .clipShape(shape)
-                .overlay {
-                    shape.strokeBorder(DS.hairline, lineWidth: 0.5)
-                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.10), .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.25)), lineWidth: 0.75)
-                }
-                // The tone follows the state (starting, running, failed) as a crossfade, not a jump.
-                .animation(.easeOut(duration: 0.3), value: tone)
-        } else {
-            content.padding(padding).frame(maxWidth: .infinity, alignment: .topLeading).glass()
-        }
-    }
-}
-
 extension View {
-    /// See `HeroCard`.
-    func heroCard(_ tone: HeroTone, padding: CGFloat = DS.cardPadding) -> some View { modifier(HeroCard(tone: tone, padding: padding)) }
 
     /// Secondary text on a hero card: white at reduced strength in the vivid theme, ink2 otherwise.
     func heroSecondary(_ fallback: Color = DS.ink2) -> some View { modifier(HeroSecondary(fallback: fallback)) }
-}
-
-extension View {
-    /// Primary text that must stay readable on a hero card: white there, ink elsewhere.
-    func heroPrimary() -> some View { modifier(HeroPrimary()) }
-}
-
-private struct HeroPrimary: ViewModifier {
-    @Environment(\.onHero) private var onHero
-    func body(content: Content) -> some View { content.foregroundStyle(onHero ? Color.white : DS.ink) }
 }
 
 private struct HeroSecondary: ViewModifier {
@@ -190,7 +147,5 @@ struct ThemedGlyph: View {
     }
 }
 
-
 // MARK: Navigation
-
 

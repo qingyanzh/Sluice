@@ -29,8 +29,8 @@ enum PerformanceProbe {
         let built = (CFAbsoluteTimeGetCurrent() - started.at) * 1000
         DispatchQueue.main.async {
             let shown = (CFAbsoluteTimeGetCurrent() - started.at) * 1000
-            // The main window by its toolbar's identifier (`"main"`).
-            let window = NSApp.windows.first { $0.toolbar?.identifier == "main" }
+            // The main window by its scene's identifier (`"main"`, or `"main-AppWindow-1"`).
+            let window = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
             let frame = window?.frame ?? .zero
             let minimum = window?.contentMinSize ?? .zero
             // The bar's height over the content: a change between pages re-insets every table's

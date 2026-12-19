@@ -14,6 +14,42 @@ enum Verdict: Equatable {
         case .neutral, .checking: DS.ink2
         }
     }
+    /// The judgement's sign, beside its words.
+    var mark: String {
+        switch self {
+        case .ok: "checkmark.circle.fill"
+        case .attention: "exclamationmark.triangle.fill"
+        case .problem: "xmark.octagon.fill"
+        case .neutral, .checking: "circle.dashed"
+        }
+    }
+    /// Its sign alone, on a tile (`LeadMark`).
+    var glyph: String {
+        switch self {
+        case .ok: "checkmark"
+        case .attention: "exclamationmark"
+        case .problem: "xmark"
+        case .neutral: "pause.fill"
+        case .checking: "ellipsis"
+        }
+    }
+    /// The colour as a solid tile under white: deep enough in both appearances to carry it.
+    var tile: Color {
+        switch self {
+        case .ok: DS.okTile
+        case .attention: DS.warnTile
+        case .problem: DS.failTile
+        case .neutral, .checking: DS.quietTile
+        }
+    }
+    /// Worst first.
+    var weight: Int {
+        switch self {
+        case .problem: 0
+        case .attention: 1
+        case .neutral, .checking, .ok: 2
+        }
+    }
 }
 
 extension Verdict {
@@ -369,54 +405,58 @@ struct ActivityConclusion: View {
         card(summary: summary, problems: problems)
     }
 
-    /// The activity page's lead as Claude's usage page writes its own (12-18): one sentence of
-    /// what is in effect (the verdict, its basis, the rate and how traffic is taken over), the one
-    /// thing to watch under it in grey, its quiet button; the problems as plain lines after, no
-    /// card. No mark and no separate readings: the sentence says it.
+    /// The page's lead: the verdict's mark and words with the one thing to do, and what is moving
+    /// now as figures at the right; under them each standing problem on a line of its own.
     private func card(summary: ActivitySummary, problems: [AppEvent]) -> some View {
         let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
-        return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: leadSentence(summary))
-                    .font(DS.usageLead).foregroundStyle(summary.verdict == .problem ? Verdict.problem.color : DS.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(summary.help ?? "")
-                if let next = summary.next {
-                    Text(verbatim: next).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+        let rows = untakenRow(summary) || !listed.isEmpty || !failing.rows.isEmpty || failing.more > 0
+        return VStack(alignment: .leading, spacing: 16) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 24) { verdict(summary, problems: problems); Spacer(minLength: 0); figures }
+                VStack(alignment: .leading, spacing: 16) { verdict(summary, problems: problems); figures }
+            }
+            if rows {
+                Rectangle().fill(DS.hairline).frame(height: 1)
+                VStack(alignment: .leading, spacing: 12) {
+                    if untakenRow(summary) { untakenProblemRow }
+                    ForEach(listed.prefix(3)) { problem in problemRow(problem) }
+                    if listed.count > 3 {
+                        Button { core.requestedEvents = true } label: {
+                            rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    failingRows
                 }
             }
-            HStack(spacing: 8) {
-                actions(summary.action)
-                if summary.problemLed, let only = problems.first { problemButton(only) }
-            }
-            .buttonStyle(UsageButtonStyle())
-            if untakenRow(summary) { untakenProblemRow }
-            ForEach(listed.prefix(3)) { problem in problemRow(problem) }
-            if listed.count > 3 {
-                Button { core.requestedEvents = true } label: {
-                    rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
-                }
-                .buttonStyle(.plain)
-            }
-            failingRows
         }
+        .themeButtons()
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: problems.count)
     }
 
-    /// “运行正常，已联网。当前下载 3.4 MB/s，经系统代理。”
-    private func leadSentence(_ summary: ActivitySummary) -> String {
-        // Whole sentences as translators see them.
-        let state = summary.basis.isEmpty ? String(format: L("%@。"), summary.title)
-            : String(format: L("%@，%@。"), summary.title, summary.basis)
-        guard let readings else { return state }
-        let rate = DisplayFormat.rate(readings.down)
-        let now = readings.takeover.map { String(format: L("当前下载 %@，经%@。"), rate, $0) } ?? String(format: L("当前下载 %@。"), rate)
-        // Chinese sentences follow each other; English ones take a space.
-        return Localization.isEnglish ? state + " " + now : state + now
+    private func verdict(_ summary: ActivitySummary, problems: [AppEvent]) -> some View {
+        // Several problems are listed under the count: the first is not said over itself.
+        let counted = problems.count > 1 && summary.verdict != .ok && !summary.problemLed
+        return ActivityLead(summary: summary, basis: !counted, takeover: readings?.takeover) {
+            if summary.action != nil || summary.problemLed {
+                HStack(spacing: 8) {
+                    actions(summary.action)
+                    if summary.problemLed, let only = problems.first { problemButton(only) }
+                }
+            }
+        }
     }
 
-    /// The verdict's mark and the setup row's mark share one width, so their texts start together.
-    static let markWidth: CGFloat = LeadMark.width
+    @ViewBuilder private var figures: some View {
+        if let readings {
+            HStack(alignment: .top, spacing: 32) {
+                StatFigure(label: L("下载"), value: DisplayFormat.rate(readings.down)).frame(minWidth: 88, alignment: .leading)
+                StatFigure(label: L("上传"), value: DisplayFormat.rate(readings.up)).frame(minWidth: 88, alignment: .leading)
+                StatFigure(label: L("连接"), value: DisplayFormat.count(readings.connections)).frame(minWidth: 40, alignment: .leading)
+            }
+            .fixedSize()
+        }
+    }
 
     /// The failing rows, then one line counting the targets failing besides them (in the
     /// problems' overflow style), in the same place whenever there are any.
@@ -450,7 +490,7 @@ struct ActivityConclusion: View {
                         core.requestFocus = RequestFocus(requestID: nil, host: target.host, failedOnly: true)
                         core.showPanel(.recent)
                     }
-                    .buttonStyle(UsageButtonStyle())
+                    .glassButton()
                     .actionHelp("查看", detail: L("在面板中列出此主机被拒绝或失败的请求"))
                 }
     }
@@ -503,11 +543,11 @@ struct ActivityConclusion: View {
     /// A problem's one action: its own, its notice's, or the event list.
     @ViewBuilder private func problemButton(_ problem: AppEvent) -> some View {
         if let custom = problem.custom {
-            Button(custom.title) { custom.perform() }.buttonStyle(UsageButtonStyle())
+            Button(custom.title) { custom.perform() }.glassButton()
         } else if let action = problem.notice.action {
-            Button(action.title) { events.perform?(action) }.buttonStyle(UsageButtonStyle())
+            Button(action.title) { events.perform?(action) }.glassButton()
         } else {
-            Button("查看") { core.requestedEvents = true }.buttonStyle(UsageButtonStyle())
+            Button("查看") { core.requestedEvents = true }.glassButton()
         }
     }
 
@@ -524,7 +564,7 @@ struct ActivityConclusion: View {
             Text(L("未接管流量")).font(DS.body)
             Text(L("开启系统代理后，流量经 Sluice 分流")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
             Spacer(minLength: 8)
-            Button("开启系统代理") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)
+            Button("开启系统代理") { core.setSystemProxy(true) }.glassButton().disabled(!core.canRequestTakeover)
         }
     }
 
@@ -537,75 +577,59 @@ struct ActivityConclusion: View {
         .contentShape(Rectangle())
     }
 
-    /// Standard buttons only: the one solid accent on the screen is the toolbar's takeover switch.
+    /// The page's one solid button is the one thing to do now.
     @ViewBuilder private func actions(_ action: ActivitySummary.Action?) -> some View {
         switch action {
         case .startCore:
             if core.proxyWithoutCore {
-                Button("关闭系统代理") { core.setSystemProxy(false) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)
+                Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)
             }
-            Button("启动 Sluice") { core.restart() }.buttonStyle(UsageButtonStyle())
+            Button("启动 Sluice") { core.restart() }.glassButton(prominent: true)
         case .turnOnProxy:
             // The page says it and offers it; the switch itself is the sidebar's (12-18: the
             // activity bar no longer repeats the takeover switches).
-            Button("开启系统代理") { core.setSystemProxy(true) }.buttonStyle(UsageButtonStyle()).disabled(!core.canRequestTakeover)
+            Button("开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true).disabled(!core.canRequestTakeover)
         case .addSubscription:
             // One button (4: at most one in the lead); a single node is added from the nodes page.
-            Button("添加订阅…") { nodesIntent = .subscription; pane = .nodes }.buttonStyle(UsageButtonStyle())
+            Button("添加订阅…") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
         case .showSubscriptions:
-            Button("查看订阅") { pane = .nodes }.buttonStyle(UsageButtonStyle())
+            Button("查看订阅") { pane = .nodes }.glassButton()
         case nil:
             EmptyView()
         }
     }
 }
 
-/// A page's conclusion as form rows, the way System Settings opens a
-/// status page: the verdict's symbol, the sentence and the line it rests on; then, only when
-/// the user has something to do, a row saying what the buttons cannot, with the buttons.
-struct ConclusionHeader<Actions: View>: View {
+/// The conclusion itself: its mark, the sentence, the line it rests on, what to do next.
+struct ActivityLead<Actions: View>: View {
     let summary: ActivitySummary
-    var showsNext = true
+    /// Off where the line is already a row under it.
+    var basis = true
+    /// How traffic is taken over, when it is.
+    var takeover: String?
     @ViewBuilder var actions: Actions
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            LeadMark(symbol: symbol, tone: summary.verdict.color)
-            VStack(alignment: .leading, spacing: 2) {
-                // The page's one headline reading (6.6 `display`): heavier than the toolbar title.
-                Text(summary.title).font(DS.display)
-                    .contentTransition(.opacity).animation(DS.spring, value: summary.title)
-                if !summary.basis.isEmpty {
-                    Text(summary.basis).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).textSelection(.enabled)
-                        .help(summary.help ?? "").accessibilityHint(summary.help ?? "")
+        let rests = [basis ? summary.basis : "", takeover.map { String(format: L("经%@"), $0) } ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+        HStack(alignment: .top, spacing: 16) {
+            LeadMark(symbol: summary.verdict.glyph, verdict: summary.verdict)
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
+                        .fixedSize(horizontal: false, vertical: true).help(summary.help ?? "")
+                        .contentTransition(.opacity).animation(DS.spring, value: summary.title)
+                    ForEach([rests, summary.next ?? ""].filter { !$0.isEmpty }, id: \.self) { text in
+                        Text(verbatim: text).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
-            Spacer(minLength: 0)
-            // A problem that is the conclusion carries its own button here (12-12).
-            if summary.problemLed { actions }
-        }
-        .padding(.vertical, 4)
-        if showsNext, let next = summary.next {
-            HStack(spacing: 8) {
-                Text(next).font(DS.body).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
+                // One line alone stands level with the middle of the mark.
+                .frame(minHeight: LeadMark.width)
                 actions
             }
         }
-    }
-
-    private var symbol: String { Self.symbol(summary.verdict) }
-
-    static func symbol(_ verdict: Verdict) -> String {
-        switch verdict {
-        case .ok: "checkmark.circle.fill"
-        case .attention: "exclamationmark.triangle.fill"
-        case .problem: "xmark.octagon.fill"
-        case .neutral, .checking: "circle.dashed"
-        }
+        .frame(minWidth: 260, alignment: .leading)
     }
 }
-
 
 /// The status band's readings (7.4): what the whole Mac sends now, how many apps, and how
 /// Sluice takes the traffic over. Each fact is said once on the page.

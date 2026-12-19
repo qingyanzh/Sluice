@@ -27,11 +27,11 @@ struct ProfileOverviewCard: View {
         // A group of the page's form: the profile and what kind it is, where its rules come from,
         // which nodes it draws on, and the actions those allow.
         Section {
-            HStack(spacing: DS.inline) {
-                ProfileBadge(kind: kind, size: 40)
+            HStack(spacing: 16) {
+                ProfileBadge(kind: kind, size: LeadMark.width)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(DS.heading).lineLimit(1)
-                    Text(headline).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                    Text(name).font(DS.display).lineLimit(1)
+                    Text(headline).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.vertical, 4)

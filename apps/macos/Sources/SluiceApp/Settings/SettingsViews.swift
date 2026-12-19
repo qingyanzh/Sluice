@@ -36,7 +36,6 @@ enum SettingsSection: String, CaseIterable, Hashable {
     }
 }
 
-
 /// One settings row: icon, title and one-line explanation on the left; status, actions and
 /// the switch on the right. Rows sit in a SettingsGroup, like macOS System Settings.
 struct FeatureCard: View {
@@ -147,7 +146,7 @@ struct LanguageCard: View {
         SettingsRow(title: "语言", detail: "界面语言，切换后重新打开 Sluice") {
             GlassSegmented(options: AppLanguage.allCases.map { ($0, $0.title, nil) },
                            selection: Binding(get: { pending ?? current }, set: { if $0 != current { pending = $0 } }))
-                .frame(width: 260)
+                .fixedSize().frame(maxWidth: 260, alignment: .trailing)
         }
         .confirmationDialog("切换语言需要重新打开 Sluice", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                             titleVisibility: .visible) {
@@ -368,13 +367,17 @@ struct SettingsWindow: View {
             // After the click has been handled, as the main sidebar does (in the binding's setter
             // the list was not yet the first responder, and kept the focused blue; VM 12-15).
             .onChange(of: stored) { Sidebar.handKeyboardOnAfterClick() }
+            .themeButtons()
             .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
         } detail: {
             SettingsPaneContent(pane: pane)
                 .id(pane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .modifier(PageBarHost())
-            }
+                .themeButtons()
+        }
+        // The split view's own buttons are the system's (see `MainView`).
+        .buttonStyle(.automatic)
         .environment(\.windowSidebar, sidebar)
         .frame(minWidth: 860, idealWidth: 1000, maxWidth: .infinity, minHeight: 600, idealHeight: 720, maxHeight: .infinity)
     }

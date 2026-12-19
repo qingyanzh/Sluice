@@ -125,7 +125,7 @@ struct NodesInspectorPane: View {
             NodesSelectionInspector(nodes: model.nodes, latencies: model.nodes.map(latency), commands: commands)
         } else {
             ContentUnavailableView {
-                Label(L("未选择节点"), systemImage: "sidebar.right")
+                EmptyLabel(L("未选择节点"), "sidebar.right")
             } description: {
                 Text(L("选择订阅或节点以查看详情")).foregroundStyle(DS.ink2)
             }

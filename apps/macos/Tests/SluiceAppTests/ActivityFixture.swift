@@ -21,9 +21,9 @@ enum ActivityFixture {
             let moved = UInt64(second + 1)
             let at = start.addingTimeInterval(Double(second))
             let connections: [ExitFlowTracker.Connection] = [
-                .init(id: 1, app: "com.apple.Safari", policy: "Proxy", chain: ["Proxy"], outbound: "HK", up: moved * 20_000, down: moved * 1_200_000, opened: start),
-                .init(id: 2, app: "com.openai.chat", policy: "Proxy", chain: ["Proxy"], outbound: "HK", up: moved * 8_000, down: moved * 300_000, opened: start),
-                .init(id: 3, app: "com.apple.Music", policy: "DIRECT", chain: ["DIRECT"], outbound: "DIRECT", up: moved * 2_000, down: moved * 150_000, opened: start),
+                .init(id: 1, app: "Safari", policy: "Proxy", chain: ["Proxy"], outbound: "HK", up: moved * 20_000, down: moved * 1_200_000, opened: start),
+                .init(id: 2, app: "Mail", policy: "Proxy", chain: ["Proxy"], outbound: "HK", up: moved * 8_000, down: moved * 300_000, opened: start),
+                .init(id: 3, app: "Music", policy: "DIRECT", chain: ["DIRECT"], outbound: "DIRECT", up: moved * 2_000, down: moved * 150_000, opened: start),
             ]
             var input = ExitFlowTracker.Input(now: at, measuredAt: at, connections: connections, guards: guards,
                                               defaultNode: "HK", defaultIP: "203.0.113.8", defaultGroup: "Proxy", names: ["HK": "🇭🇰 香港 01"])

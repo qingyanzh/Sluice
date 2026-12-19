@@ -489,6 +489,7 @@ struct MainView: View {
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
             Sidebar(pane: $selection, draft: configDraft,
                     openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } })
+                .themeButtons()
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
                 // One width: with a range the split view squeezed the sidebar under its minimum
                 // when the window was made narrow and never gave it back ("Egress Gu…", "Syst…",
@@ -538,12 +539,16 @@ struct MainView: View {
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right; a page with its own items declares the row.
             .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
+            .followsPageWidth($pageWidth)
             .environment(\.pageWidth, pageWidth)
             .environment(\.overlayShown, paletteShown)
             .environment(\.toolbarShowsText, toolbarShowsText)
             .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
+            .themeButtons()
         }
+        // The split view's own buttons are the system's: with the theme's style (`themeRoot`) its
+        // sidebar switch was a capsule with words, “隐藏边栏” (VM 12-19).
+        .buttonStyle(.automatic)
         // The inspector on the split view itself: a trailing column the full height of the window,
         // its own section of the toolbar above it, where its switch sits (Apple's inspector
         // guidance). On the detail column instead, the toolbar over it stayed the page's.

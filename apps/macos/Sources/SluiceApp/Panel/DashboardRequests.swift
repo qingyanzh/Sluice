@@ -271,7 +271,6 @@ struct RuleCell: View {
     }
 }
 
-
 extension RuleCell {
     /// Region codes read the same in every rule type. GeoIP takes country codes and the kernel
     /// reports them upper-case (`CN`); GeoSite category names are lower-case by convention, so

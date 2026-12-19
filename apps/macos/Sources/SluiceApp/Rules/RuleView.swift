@@ -243,7 +243,9 @@ struct RuleView: View {
         TableColumnFit(columns: [
             .init(id: "number", ideal: 44),
             .init(id: "type", ideal: 112, hide: 3),
-            .init(id: "target", ideal: 268),
+            // Leaves room for the type in a 1180 pt window with the inspector open: without it `cn` and
+            // `CN` read alike (VM 12-19).
+            .init(id: "target", ideal: 240),
             .init(id: "policy", ideal: policy),
             .init(id: "source", ideal: 120, hide: 1),
             .init(id: "hits", ideal: 64, hide: 2),
@@ -411,17 +413,17 @@ struct RuleView: View {
             }
         } else if !rules.isEmpty {
             ContentUnavailableView {
-                Label(L("暂无匹配的规则"), systemImage: "magnifyingglass")
+                EmptyLabel(L("暂无匹配的规则"), "magnifyingglass")
             } description: {
-                Text(L("尝试其他关键词，或清除搜索"))
+                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("清除搜索")) { filter = "" }.glassButton()
             }
         } else if rulesLoaded {
             ContentUnavailableView {
-                Label(L("暂无规则"), systemImage: "line.3.horizontal.decrease.circle")
+                EmptyLabel(L("暂无规则"), "line.3.horizontal.decrease.circle")
             } description: {
-                Text(L("规则决定流量分配给哪个策略组"))
+                Text(L("规则决定流量分配给哪个策略组")).foregroundStyle(DS.ink2)
             } actions: {
                 Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }.glassButton().disabled(!core.canChangeProfile)
                     .appHelp(core.canChangeProfile ? "添加一条本地规则，放在最终规则之前" : "Sluice 正在启动或应用配置，完成后可添加规则")

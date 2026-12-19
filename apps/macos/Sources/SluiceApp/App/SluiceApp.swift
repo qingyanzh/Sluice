@@ -432,7 +432,6 @@ enum SingleInstance {
     }
 }
 
-
 /// Network changes around sleep, when Wi-Fi drops and comes back.
 enum SleepPaths {
     /// Only a usable path that differs from the one before sleep is a new network: the drop

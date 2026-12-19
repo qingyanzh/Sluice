@@ -8,6 +8,14 @@ import WidgetKit
 
 @main
 struct WidgetRender {
+    /// An app's icon as the app writes it (`WidgetFeed.icon`); nil where this Mac has no such app.
+    static func icon(_ app: String) -> Data? {
+        let path = ["/Applications/\(app).app", "/System/Applications/\(app).app"].first { FileManager.default.fileExists(atPath: $0) }
+        guard let path, let image = NSWorkspace.shared.icon(forFile: path).bestRepresentation(for: NSRect(x: 0, y: 0, width: 64, height: 64), context: nil, hints: nil),
+              let drawn = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return NSBitmapImageRep(cgImage: drawn).representation(using: .png, properties: [:])
+    }
+
     @MainActor static func main() throws {
         let out = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "widget-render")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -15,14 +23,15 @@ struct WidgetRender {
         var words = WidgetSnapshot.Words()
         words.left = "剩余"
         words.resets = "%@ 重置"
+        words.locale = "zh-Hans"
         let snapshot = WidgetSnapshot(
             written: now,
             guardStatus: GuardWidgetSnapshot(
                 title: "守护中", subline: "4 个服务 · 断网保护已开启", symbol: "checkmark.shield.fill", tone: .ok, refusals: 436,
-                services: [.init(id: "claude", name: "Claude / Duet", word: "已核实", tone: .ok),
-                           .init(id: "gemini", name: "Gemini", word: "已核实", tone: .ok),
-                           .init(id: "meta", name: "Meta Muse", word: "已核实", tone: .ok),
-                           .init(id: "chatgpt", name: "ChatGPT", word: "已核实", tone: .ok)],
+                services: [.init(id: "claude", name: "Claude / Duet", word: "已核实", tone: .ok, icon: icon("Claude")),
+                           .init(id: "gemini", name: "Gemini", word: "已核实", tone: .ok, icon: icon("Google Chrome")),
+                           .init(id: "meta", name: "Meta Muse", word: "已核实", tone: .ok, icon: icon("Safari")),
+                           .init(id: "chatgpt", name: "ChatGPT", word: "已核实", tone: .ok, icon: icon("ChatGPT"))],
                 latest: [], quietLine: "均因出口未验证而暂停"),
             accounts: AccountsWidgetSnapshot(services: [
                 .init(id: "chatgpt", name: "ChatGPT", account: "a•••6@gmail.com", plan: "plus", status: nil,

@@ -106,9 +106,6 @@ extension Text {
     func foregroundStyle(_ color: Color) -> Text { foregroundStyle(SelectionInk(base: color)) }
 }
 
-extension View {
-}
-
 struct RuleTypeTag: View {
     let type: String
     var compact = false

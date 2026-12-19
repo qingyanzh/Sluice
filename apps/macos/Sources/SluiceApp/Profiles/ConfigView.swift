@@ -309,13 +309,6 @@ struct ConfigView: View {
     }
 }
 
-/// A small coloured dot before a label, for states such as "unsaved".
-struct DotLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 8) { configuration.icon.font(DS.footnote); configuration.title }
-    }
-}
-
 /// Line numbers in the editor's gutter.
 final class LineNumberRuler: NSRulerView {
     var errorLine: Int?

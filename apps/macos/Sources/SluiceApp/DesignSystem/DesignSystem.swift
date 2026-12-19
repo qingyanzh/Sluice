@@ -11,7 +11,6 @@ enum DS {
     /// Between elements in one line: an icon and its text, fields side by side.
     static let inline: CGFloat = 8
     static let cardPadding: CGFloat = 16
-    static let sectionGap: CGFloat = 24
     /// Table row heights, our own measure (the system's content table has one, 24 pt, which
     /// reads too tight). One height for every row of a table, as Finder's list: SwiftUI's `Table`
     /// places a parent row's disclosure triangle at the base height (`defaultMinListRowHeight`)
@@ -33,27 +32,16 @@ enum DS {
     /// its minimum when the window is narrow, so the window's minimum counts this).
     static let inspectorWidth: CGFloat = 300
     static let sidebarWidth: CGFloat = 212
-    /// The narrowest the sidebar can be dragged: labels, counts and the status footer still fit.
-    static let sidebarMinWidth: CGFloat = 176
-    /// Space above each sidebar group's title, between the last row of one group and the next.
-    static let sidebarGroupGap: CGFloat = 8
     static let navigationRowHeight: CGFloat = 32
-    static let dashboardCardHeight: CGFloat = 196
     static let radius: CGFloat = 12
     static let smallRadius: CGFloat = 9
     /// Buttons, fields and segmented controls: macOS-style rounded rectangles.
     static let controlRadius: CGFloat = 7
     /// Tags, chips, key caps and small selection pills inside rows.
     static let tagRadius: CGFloat = 5
-    /// Control heights: the system's own control sizes on macOS 26 (measured from AppKit),
-    /// so fields and custom controls line up with the system glass buttons beside them:
-    /// regular 24 pt, large 28 pt, and 36 pt for window toolbar items, as in Finder.
-    static let controlHeight: CGFloat = 24
     static let largeControlHeight: CGFloat = 28
     /// Every control in the window toolbar: one height, near 13 pt text.
     static let toolbarControlHeight: CGFloat = 28
-    static let legacyCompactControlHeight: CGFloat = 24
-    static let legacyLargeControlHeight: CGFloat = 30
     static let spring = Animation.spring(response: 0.32, dampingFraction: 0.82)
     /// Hover and selection: a tint fading in or out. Short and without overshoot, so moving
     /// along a list or a row of buttons feels immediate (`rowHighlight`, every button style).
@@ -133,6 +121,13 @@ enum DS {
     static let warnFill = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 208 / 255, green: 138 / 255, blue: 30 / 255, alpha: 1) })
     /// Problem: red.
     static let fail = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 240 / 255, green: 128 / 255, blue: 128 / 255, alpha: 1) : NSColor(srgbRed: 187 / 255, green: 63 / 255, blue: 68 / 255, alpha: 1) })
+    /// The verdict colours as solid tiles under a white symbol (`Verdict.tile`).
+    static let okTile = tone(light: 0x23875A, dark: 0x2B9868)
+    static let warnTile = tone(light: 0xC57F1A, dark: 0xC0832E)
+    static let failTile = tone(light: 0xC2484D, dark: 0xC6565B)
+    /// A custom profile's badge, the theme blue as a tile.
+    static let profileTile = accentSolid
+    static let quietTile = tone(light: 0x8E8E93, dark: 0x6C6C70)
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
@@ -176,11 +171,6 @@ enum DS {
 
     /// Chart series in a fixed order: system colours.
     static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
-    /// Traffic is one thing in two directions: download in sapphire, upload in a lighter
-    /// sapphire (labelled with its figure, so it may sit under 3:1).
-    static let trafficDown = series[0]
-    /// Upload beside download: the accent, lighter.
-    static let trafficUp = accent.opacity(0.5)
     /// Chart marks that are not chosen: a neutral grey, so the chosen one in the accent is the only
     /// colour. No colour is ever faded into a second one (user 12-18: a red faded to pink, a blue
     /// faded to pale blue, both rejected).
@@ -189,34 +179,21 @@ enum DS {
     static let barTrack = quotaTrack
 
     static let off = ink2
-    /// A quiet inset fill: the system's.
-    static let well = Color(nsColor: .quaternarySystemFill)
     /// A stronger inset fill (hover, pressed): the system's.
     static let wellStrong = Color(nsColor: .tertiarySystemFill)
     /// A control's resting fill: the system's.
     static let control = Color(nsColor: .quaternarySystemFill)
-    /// A control under the pointer: the system's.
-    static let controlLift = Color(nsColor: .tertiarySystemFill)
-    /// A raised control on the page: the system's.
-    static let controlRaisedOnPage = Color(nsColor: .tertiarySystemFill)
-    /// The context's raised tone, for hover: white on a card, a gentle step on the page.
-    static func controlRaised(onCard: Bool) -> Color { onCard ? controlLift : controlRaisedOnPage }
     /// A selection on the page: the system's.
     static let selectionOnPage = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
     /// A selection on a card: the system's.
     static let selectionOnCard = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
     static func selectionFill(onCard: Bool) -> Color { onCard ? selectionOnCard : selectionOnPage }
-    /// A control on a card: the system's.
-    static let controlOnCard = Color(nsColor: .quaternarySystemFill)
-    /// The context's fill for a glass button or a selection.
-    static func controlFill(onCard: Bool) -> Color { onCard ? controlOnCard : control }
     /// A text field's background: the system's.
     static let field = Color(nsColor: .textBackgroundColor)
     /// A text field's edge: the system separator.
     static let fieldStroke = Color(nsColor: .separatorColor)
     /// A text field's edge under the pointer: the system separator.
     static let fieldHoverStroke = Color(nsColor: .separatorColor)
-    static let fieldHighlight = Color.white.opacity(0.12)
     /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
     static let accentWash = accent.opacity(0.07)
     /// Icons beside titles and options are bare symbols, no tile: the IP card's globe sets the
@@ -227,7 +204,6 @@ enum DS {
 
     /// The window's background: the system's.
     static let page = Color(nsColor: .windowBackgroundColor)
-    static let pageDeep = page
     /// A settings-style page (`WideForm`, user 12-17 after Claude Duet's settings): a light grey
     /// page so the groups stand out as white cards; in dark mode the page is the window's dark
     /// and the cards one step lighter, as in System Settings.
@@ -261,12 +237,6 @@ enum DS {
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.06)
     })
-    static let rimTop = hairline
-    /// The selected sidebar row on the sidebar glass: translucent, so it never shows as a
-    /// solid patch of a different grey.
-    static let sidebarSelection = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor.white.withAlphaComponent(0.6)
-    })
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF6 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
@@ -282,10 +252,11 @@ enum DS {
     static let bodyStrong = Font.body.weight(.medium)           // 13 medium: selection, named objects
     static let callout = Font.callout                           // 12: a second line under a name
     static let groupTitle = Font.title3.weight(.semibold)       // 15 semibold: a group's own row in a table
-    static let footnote = Font.subheadline                      // 11: headers, status lines, notes, counts
+    /// 12 since 12-19: at 11 the descriptions under every title were the first thing hard to read.
+    static let footnote = Font.callout                          // 12: descriptions, status lines, notes, counts
     static let code = Font.system(.callout, design: .monospaced)                          // 12
     static let codeStrong = Font.system(.callout, design: .monospaced).weight(.medium)    // 12 medium
-    static let codeSmall = Font.system(.subheadline, design: .monospaced).weight(.medium) // 11 medium
+    static let codeSmall = Font.system(.callout, design: .monospaced).weight(.medium)     // 12 medium
 
     // Exceptions (6.6): the sidebar the user kept, the command palette, fixed-size badges.
     static let navigation = Font.system(size: 14, weight: .medium)
@@ -295,23 +266,15 @@ enum DS {
     static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
 
     // Derived from the roles: a medium footnote, and numbers read at a glance (digits even).
-    static let captionStrong = Font.subheadline.weight(.medium)
-    static let figureSmall = Font.body.weight(.semibold).monospacedDigit()
+    static let captionStrong = Font.callout.weight(.medium)
     static let figure = display.monospacedDigit()
-    /// A page's lead figure (Token 用量's total): digits at `display`'s visual size. Latin digits
-    /// stand about 0.7 em tall and Chinese 0.88 em, so a total at 17 pt read a size smaller than
-    /// the activity page's 17 pt title beside it (user 12-18: “大小也不统一”); 22 pt matches it.
-    static let leadFigure = Font.title.weight(.semibold).monospacedDigit()
+    /// Figures people come to a page for, one scale everywhere: the page's one total, the readings
+    /// beside it (tokens by kind, the current rates, a quota left), and the label over each.
+    static let heroFigure = Font.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit()   // 26
+    static let statFigure = Font.system(.title2, design: .rounded).weight(.semibold).monospacedDigit()       // 17
+    static let statLabel = footnote
     /// The activity page's lead sentence and section titles (Claude's usage page: 15 medium).
     static let usageLead = Font.title3.weight(.medium)
-    /// The usage rows' bar track: the reference's pale blue-grey, a step lighter in dark mode.
-    static let usageTrack = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.1) : NSColor(srgbRed: 0.91, green: 0.93, blue: 0.965, alpha: 1)
-    })
-    /// The activity page's surface: white as the reference's, the card colour in dark mode.
-
-    /// AppKit text drawn beside SwiftUI body text (the help panel): the body style's size.
-    static var smallPointSize: CGFloat { NSFont.preferredFont(forTextStyle: .body).pointSize }
     /// AppKit's side of the type scale (6.6): a system text style at the size the system gives it
     /// (on macOS body is 13 pt), with a weight, or with digits of one width for times and counts.
     static func appKitFont(_ style: NSFont.TextStyle, weight: NSFont.Weight = .regular, monospacedDigits: Bool = false) -> NSFont {
@@ -525,6 +488,17 @@ struct ErrorText: View {
     }
 }
 
+/// The title and symbol of every empty state: the title in ink, the symbol in the hint grey. Left to
+/// the system, some titles drew grey and some black, and the symbols in three greys (12-19).
+struct EmptyLabel: View {
+    let title: String
+    let symbol: String
+    init(_ title: String, _ symbol: String) { self.title = title; self.symbol = symbol }
+    var body: some View {
+        Label { Text(L(title)).foregroundStyle(DS.ink) } icon: { Image(systemName: symbol).foregroundStyle(DS.inkFaint) }
+    }
+}
+
 /// The one empty-state component: an illustration, what is missing and why, one primary
 /// action (and at most one secondary). Used by every empty pane and list.
 /// An empty, loading-free state: the system's own (`ContentUnavailableView`), its symbol, title,
@@ -540,7 +514,7 @@ struct EmptyState: View {
         ContentUnavailableView {
             // Each text its own ink: left to the system, the title drew grey
             // on a table and the inspector's root ink turned the description black.
-            Label { Text(title).foregroundStyle(DS.ink) } icon: { Image(systemName: icon).foregroundStyle(DS.ink2) }
+            EmptyLabel(title, icon)
         } description: {
             if !detail.isEmpty { Text(detail).foregroundStyle(DS.ink2) }
         } actions: {
@@ -553,7 +527,6 @@ struct EmptyState: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
-
 
 /// A short state word. The owner may supply an exception's colour; no coloured dot,
 /// capsule or wash turns a normal count or setting into a verdict.
@@ -578,6 +551,12 @@ struct StatusBadge: View {
 // badges, alerts, bars in their hue).
 extension View {
     /// A group, code block or chip inside a card: the card's white with a hairline edge.
+    /// The one card of forms, sheets and pages: white on the light grey, a hairline edge.
+    func formCardSurface(_ radius: CGFloat = DS.radius) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(DS.formCard, in: shape).overlay(shape.strokeBorder(DS.hairline))
+    }
+
     func quietPanel<S: InsettableShape>(in shape: S) -> some View {
         overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
     }
@@ -635,7 +614,6 @@ extension AnyTransition {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92))
     }
 }
-
 
 /// A table's alternating rows, only for a long list: under a few rows they filled the rest of the
 /// page with empty stripes that read as a list still loading (user 12-18). A long list is where

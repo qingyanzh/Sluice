@@ -32,7 +32,7 @@ struct RulesInspectorPane: View {
             RulesSelectionInspector(rules: model.rules, local: model.local, commands: model.commands(model.rules))
         } else {
             ContentUnavailableView {
-                Label(model.hasRules ? L("未选择规则") : L("暂无规则"), systemImage: "sidebar.right")
+                EmptyLabel(model.hasRules ? L("未选择规则") : L("暂无规则"), "sidebar.right")
             } description: {
                 Text(model.hasRules ? L("选择规则以查看匹配、出站与来源") : L("添加规则后，在此处查看其详情")).foregroundStyle(DS.ink2)
             }

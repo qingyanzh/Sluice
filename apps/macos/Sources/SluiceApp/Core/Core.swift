@@ -6,7 +6,6 @@ import NetworkExtension
 import ServiceManagement
 import SwiftUI
 
-
 /// State that changes many times a second while the core is busy. Views that show
 /// it wrap their body in `LiveScope`; everything else observes `Core` only.
 @MainActor
@@ -205,9 +204,9 @@ final class Core {
     struct PendingSelection { let option: String; let previous: String; let token: UUID }
     /// Selections shown in the interface before the core has confirmed them.
     var pendingSelections: [String: PendingSelection] = [:]
-    var logs: [LogLine] { get { live.logs } set { live.logs = newValue } }
-    var connections: [Connection] { get { live.connections } set { live.connections = newValue } }
-    var activeConnections: [ActiveConnection] { get { live.activeConnections } set { live.activeConnections = newValue } }
+    var logs: [LogLine] { get { live.logs } _modify { yield &live.logs } }
+    var connections: [Connection] { get { live.connections } _modify { yield &live.connections } }
+    var activeConnections: [ActiveConnection] { get { live.activeConnections } _modify { yield &live.activeConnections } }
     #if DEBUG
     /// Snapshot fixtures only: draw the pages as if the core were in `state`, without starting
     /// one (`ActivityVerdictCompareTests` renders the activity page in each network verdict).

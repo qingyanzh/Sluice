@@ -122,7 +122,7 @@ FINAL,REJECT
 | --- | --- | --- | --- | --- | --- |
 | T-01 | 在活动页、侧栏底部和菜单栏分别启动、停止 Sluice | 状态依次显示启动中、运行中、已停止；停止后监听端口释放 | 否 | `apps/macos/Sources/SluiceApp/Activity/ActivityOverview.swift` `ActivityConclusion`<br>`apps/macos/Sources/SluiceApp/MenuBar/MenuBar.swift` `MenuBarStatusItem.menuNeedsUpdate` |  |
 | T-02 | 重新载入配置（按钮和 ⌘R）、重启内核 | 重载不断开已有连接；重启后手动选择保留 | 否 | `apps/macos/Sources/SluiceApp/Core/Core+Lifecycle.swift` `Core.restart` |  |
-| T-03 | 在侧栏底部、活动页工具栏和菜单栏开关系统代理，并查看设置窗口“网络接管”的当前接管状态 | `networksetup -getwebproxy/-getsecurewebproxy/-getsocksfirewallproxy` 与开关一致；各处状态同步 | 否 | `apps/macos/Sources/SluiceApp/App/ToolbarControls.swift` `SidebarTakeover`、`SystemProxyToolbarSwitch`<br>`apps/macos/Sources/SluiceApp/Settings/SettingsViews.swift` `SettingsSectionContent.body` |  |
+| T-03 | 在侧栏底部、活动页工具栏和菜单栏开关系统代理，并查看设置窗口“网络接管”的当前接管状态 | `networksetup -getwebproxy/-getsecurewebproxy/-getsocksfirewallproxy` 与开关一致；各处状态同步 | 否 | `apps/macos/Sources/SluiceApp/App/ToolbarControls.swift` `SidebarTakeover`、`SidebarTakeover`<br>`apps/macos/Sources/SluiceApp/Settings/SettingsViews.swift` `SettingsSectionContent.body` |  |
 | T-04 | 系统代理开启时关闭接管 | 先恢复系统代理再停止内核，网络服务的代理设置恢复到开启前 | 否 | `apps/macos/Sources/SluiceApp/Takeover/TakeoverTransition.swift` |  |
 | T-05 | 系统代理开启时退出应用（菜单和 ⌘Q） | 退出前恢复系统代理，内核不残留 | 否 | `apps/macos/Sources/SluiceApp/Core/Core+Lifecycle.swift` `Core.stopForQuit` |  |
 | T-06 | 系统代理开启时用 `kill -9` 结束内核 | 菜单栏提示“系统代理已开启，Sluice 未运行”；在设置中可关闭残留代理 | 否 | `apps/macos/Sources/SluiceApp/Core/Core.swift` `Core.refreshSystemProxy` |  |
@@ -135,7 +135,7 @@ FINAL,REJECT
 | --- | --- | --- | --- | --- | --- |
 | T-11 | 全新机器首次开启系统代理或增强模式 | 直接进入安装修复；需要权限时只有系统的一次管理员授权，后续切换不再要密码；取消后可从事件重试 | 否 | `apps/macos/Sources/SluiceApp/Takeover/Helper.swift` `HelperPrompt.ask` |  |
 | T-12 | 在系统设置的登录项中拒绝、再批准辅助程序 | 设置页依次显示待批准、就绪；“打开系统设置”“刷新状态”“重试”可用 | 否 | `apps/macos/Sources/SluiceApp/Takeover/Helper.swift` `HelperStatus.action` |  |
-| T-13 | 开启、关闭增强模式 | 创建 utun 和 `0.0.0.0/1`、`128.0.0.0/1` 路由，系统默认解析器（`scutil --dns`）指向 `198.18.0.2`，物理网络服务的 DNS 不变；关闭后用 `scripts/tun-check.sh after` 确认路由和 DNS 恢复 | 否 | `apps/macos/Sources/SluiceApp/App/ToolbarControls.swift` `SidebarTakeover`、`EnhancedModeToolbarSwitch` |  |
+| T-13 | 开启、关闭增强模式 | 创建 utun 和 `0.0.0.0/1`、`128.0.0.0/1` 路由，系统默认解析器（`scutil --dns`）指向 `198.18.0.2`，物理网络服务的 DNS 不变；关闭后用 `scripts/tun-check.sh after` 确认路由和 DNS 恢复 | 否 | `apps/macos/Sources/SluiceApp/App/ToolbarControls.swift` `SidebarTakeover`、`SidebarTakeover` |  |
 | T-14 | 增强模式下验证不走系统代理的程序 | TCP、UDP、fake-IP DNS 和域名规则生效；Sluice 自身连接不回环 | 否 | `src/tun.rs` |  |
 | T-15 | 有可用 IPv6（有路由器，且有链路本地以外的地址）的网络开启增强模式 | 额外捕获 `::/1`、`8000::/1`，隧道带 `fdfe:dcba:9876::1`；AAAA 为空；直连 IPv6 地址经过 Sluice；“内核实际状态”的 IPv6 为“经隧道” | 是 | `src/ipv6net.rs` · `usable`<br>`src/sysnet.rs` · `Ipv6Routes::follow` |  |
 | T-16 | 增强模式运行中强制结束内核，再次启动 | 系统 DNS 的临时键随进程消失，DNS 立即回到网络自己的设置；旧版本留下的 `/var/tmp/sluice-dns-backup` 仍在下次启动时恢复 | 否 | `src/sysnet.rs` |  |
@@ -172,7 +172,7 @@ FINAL,REJECT
 | --- | --- | --- | --- | --- | --- |
 | T-31 | 添加真实订阅地址并手动更新 | 节点、用量和到期时间正确；更新后提示新增和删除的节点 | 是 | `apps/macos/Sources/SluiceApp/DesignSystem/Sheets.swift` `AddSubscriptionSheet.body` |  |
 | T-32 | 对真实节点单个测速和整组测速 | 延迟合理；失败节点显示错误；自动组按结果选择 | 是 | `apps/macos/Sources/SluiceApp/Policy/PolicyBrowserView.swift` `PolicyView`、`Core.groupCommands` |  |
-| T-33 | 首页 IP 检测，切换出口节点 | IPv4 和 IPv6 出口地址、位置、ISP 正确；热门中文名称与“埼玉”“大阪”正确；10 个优先国家固定代码覆盖不退化，本地表不超过 512 条/24 KiB；未收录英文地名异步在线翻译，失败不阻塞 IP，缓存跨启动且有上限，切换出口后旧译名不覆盖新结果；跨国代码不误配，英文保留服务原文；切换后刷新 | 是 | `apps/macos/Sources/SluiceApp/Activity/IPInfoView.swift` `ExitRouteCard`、`PublicIPInfo.location`；`apps/macos/Sources/SluiceApp/Support/IPRegionNames.swift` `IPRegionNames.chinese`；`apps/macos/Sources/SluiceApp/Support/IPRegionTranslator.swift` `IPRegionTranslator.translate` |  |
+| T-33 | 首页 IP 检测，切换出口节点 | IPv4 和 IPv6 出口地址、位置、ISP 正确；热门中文名称与“埼玉”“大阪”正确；10 个优先国家固定代码覆盖不退化，本地表不超过 512 条/24 KiB；未收录英文地名异步在线翻译，失败不阻塞 IP，缓存跨启动且有上限，切换出口后旧译名不覆盖新结果；跨国代码不误配，英文保留服务原文；切换后刷新 | 是 | `apps/macos/Sources/SluiceApp/Activity/ExitList.swift` `ExitList`；`apps/macos/Sources/SluiceApp/Activity/IPInfoView.swift` `PublicIPInfo.location`；`apps/macos/Sources/SluiceApp/Support/IPRegionNames.swift` `IPRegionNames.chinese`；`apps/macos/Sources/SluiceApp/Support/IPRegionTranslator.swift` `IPRegionTranslator.translate` |  |
 | T-34 | 生成 CA 并在钥匙串信任，开启指定主机的 MITM | 浏览器访问目标站点无证书警告；重写规则生效；未匹配主机不解密 | 是 | `src/mitm.rs` |  |
 
 ### Codex 桌面账号扩展

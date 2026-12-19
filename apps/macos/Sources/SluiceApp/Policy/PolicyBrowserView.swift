@@ -533,43 +533,37 @@ struct PolicyView: View {
             }
         } else if core.strategyGroups.isEmpty, let failure = core.catalogError {
             ContentUnavailableView {
-                Label(L("无法读取策略组"), systemImage: "exclamationmark.triangle")
+                EmptyLabel(L("无法读取策略组"), "exclamationmark.triangle")
             } description: {
                 // No group at all and an error: the profile itself could not be read. When the core
                 // did not classify why (a group naming a policy that does not exist comes as the
                 // generic `failed`), say that much; its own words are behind 拷贝详情 and on hover.
                 let notice = core.catalogFailureNotice(failure)
-                Text(verbatim: notice.code == .failed ? L("配置无法读取，原因见详情") : privacy.redact(notice.title))
+                Text(verbatim: notice.code == .failed ? L("配置无法读取，原因见详情") : privacy.redact(notice.title)).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()
                 // The core's words, without its machine line (`@problem {…}`).
                 // Masked by the choice made now, as every raw error (`PrivacyDisplay.redact`).
-                Button(L("拷贝详情")) { copyText(privacy.redact(readableNodeReferences(in: Self.peopleLines(failure)))) }.glassButton()
+                Button(L("拷贝详情")) { copyText(privacy.redact(readableNodeReferences(in: NoticeCatalog.peopleLines(failure)))) }.glassButton()
             }
-            .appHelp(privacy.redact(Self.peopleLines(failure)))
+            .appHelp(privacy.redact(NoticeCatalog.peopleLines(failure)))
         } else if core.strategyGroups.isEmpty {
             ContentUnavailableView {
-                Label(L("暂无策略组"), systemImage: "square.stack")
+                EmptyLabel(L("暂无策略组"), "square.stack")
             } description: {
-                Text(L("策略组决定规则分配的流量使用哪个节点"))
+                Text(L("策略组决定规则分配的流量使用哪个节点")).foregroundStyle(DS.ink2)
             } actions: {
                 Button { edit(nil) } label: { CommandLabel(.newGroup) }.glassButton().disabled(!core.canChangeProfile)
             }
         } else {
             ContentUnavailableView {
-                Label(L("暂无匹配的策略组"), systemImage: "magnifyingglass")
+                EmptyLabel(L("暂无匹配的策略组"), "magnifyingglass")
             } description: {
-                Text(L("尝试其他关键词，或清除搜索"))
+                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
             } actions: {
                 Button(L("清除搜索")) { filter = "" }.glassButton()
             }
         }
-    }
-
-    /// The core's failure text for people: without its machine line (`@problem {…}`), which the
-    /// app reads and people should not see.
-    static func peopleLines(_ failure: String) -> String {
-        failure.split(separator: "\n").filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }.joined(separator: "\n")
     }
 
     /// The status line, as Activity Monitor's: the count and the groups whose node does not
@@ -592,7 +586,7 @@ struct PolicyView: View {
                 Text(L("正在读取策略组"))
             } else if let failure = core.catalogError, total > 0 {
                 Circle().fill(Verdict.problem.color).frame(width: 6, height: 6)
-                Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1).appHelp(Self.peopleLines(failure))
+                Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1).appHelp(NoticeCatalog.peopleLines(failure))
             } else if let absence = core.coreAbsence {
                 CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
             }
@@ -864,7 +858,6 @@ private struct PolicyReferenceRequest: Identifiable {
     let text: String
 }
 
-
 private struct PolicyGroupSaveSheet: View {
     @Environment(Core.self) var core
     let request: PolicyEditRequest
@@ -1075,7 +1068,7 @@ struct PolicyInspectorPane: View {
             // read, or it has none), not "choose one".
             let unreadable = core.strategyGroups.isEmpty && core.catalogError != nil
             ContentUnavailableView {
-                Label(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"), systemImage: "sidebar.right")
+                EmptyLabel(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"), "sidebar.right")
             } description: {
                 Text(unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情")).foregroundStyle(DS.ink2)
             }

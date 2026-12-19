@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import XCTest
 @testable import SluiceApp
@@ -68,6 +69,30 @@ import XCTest
         }
     }
 
+    /// Another route leaves through another address: the inspector asks again by itself.
+    func testThePublicExitFollowsTheRoute() async throws {
+        let (core, cleanup) = try Self.core()
+        defer { cleanup() }
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        core.ipLookup = { _ in asked.withLock { $0 += 1 }; throw URLError(.cannotConnectToHost) }
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 300, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: Form { ThisMacInspector(stats: nil, pane: .constant(.activity)) }
+            .environment(core).defaultAppStorage(core.preferences))
+        window.orderFront(nil)
+        defer { window.close() }
+        func waitFor(_ count: Int) async throws {
+            for _ in 1...100 where asked.withLock({ $0 }) < count { try await Task.sleep(for: .milliseconds(30)) }
+        }
+        try await waitFor(1)
+        try await Task.sleep(for: .milliseconds(300))
+        let shown = asked.withLock { $0 }
+        XCTAssertGreaterThan(shown, 0)
+        core.mode = core.mode == "direct" ? "global" : "direct"
+        try await waitFor(shown + 1)
+        XCTAssertGreaterThan(asked.withLock { $0 }, shown, "the route changed and the old exit stayed")
+    }
+
     func testTheCommandPaletteOffersEnhancedMode() {
         var state = CommandPaletteModel.Snapshot()
         XCTAssertFalse(CommandPaletteModel.commands(state).contains { $0.action == .enhancedMode(true) })
@@ -94,5 +119,110 @@ import XCTest
         XCTAssertTrue(set[.delete]?.destructive == true)
         set[.delete]?.perform()
         XCTAssertEqual(deleted, 1)
+    }
+}
+
+/// Tables when many rows come or go at once: a core that was just read, a filter taken off, a
+/// subscription opened. The system's table inserts them one by one and measures each, holding
+/// every window of the app meanwhile (`TableBatch`).
+@MainActor final class ManyRowsTests: XCTestCase {
+    /// The longest single turn of the run loop: what people feel as a freeze.
+    private func longestTurn(_ window: NSWindow, _ seconds: TimeInterval = 3) -> TimeInterval {
+        var worst = 0.0
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            let start = Date()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            window.contentView?.layoutSubtreeIfNeeded()
+            worst = max(worst, Date().timeIntervalSince(start))
+        }
+        return worst
+    }
+    private func window(_ view: some View, _ core: Core, _ defaults: UserDefaults) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view.environment(core).defaultAppStorage(defaults)))
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1280, height: 760))
+        window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+        window.orderFront(nil)
+        _ = longestTurn(window, 2)
+        return window
+    }
+    private func check(_ times: KeyValuePairs<String, TimeInterval>) {
+        print("ROWS", times.map { "\($0) \(Int($1 * 1000)) ms" }.joined(separator: ", "))
+        for (name, time) in times { XCTAssertLessThan(time, 1.5, "\(name): the table held the app") }
+    }
+    private func table(in view: NSView?) -> NSTableView? {
+        guard let view else { return nil }
+        if let table = view as? NSTableView, table.numberOfColumns > 3 { return table }
+        return view.subviews.lazy.compactMap { self.table(in: $0) }.first
+    }
+
+    func testOneRowMovingIsNoBatch() {
+        let rows = (1...500).map(String.init)
+        XCTAssertFalse(TableBatch.isMany(from: rows, to: ["500"] + rows.dropLast()), "one row to the top")
+        XCTAssertFalse(TableBatch.isMany(from: rows, to: ["new"] + rows), "one row arriving")
+        XCTAssertTrue(TableBatch.isMany(from: rows, to: rows.sorted()), "the whole list sorted")
+        XCTAssertTrue(TableBatch.isMany(from: rows, to: Array(rows.prefix(100))), "a filter put on")
+    }
+
+    func testRequests() throws {
+        let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
+        defer { cleanup() }
+        func requests(_ count: Int) throws -> [Connection] {
+            let rows = (1...count).map { id in
+                #"{"id":\#(id),"time_ms":\#(1_800_000_000_000 + id),"end_ms":\#(1_800_000_001_000 + id),"network":"tcp","target":"host\#(id % 300).example.com:443","policy":"Proxy","rule":"FINAL","outbound":"\#(id % 4 == 0 ? "DIRECT" : "HK")","process":"App\#(id % 12)","up":1024,"down":4096}"#
+            }
+            return try JSONDecoder().decode([Connection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+        }
+        core.connections = try requests(1)
+        core.connectionsLoaded = true
+        let window = window(PanelWindow(), core, defaults)
+        defer { window.close() }
+        core.connections = try requests(2000)
+        let arriving = longestTurn(window)
+        let table = try XCTUnwrap(table(in: window.contentView))
+        XCTAssertEqual(table.numberOfRows, 2000)
+        table.sortDescriptors = [try XCTUnwrap(table.tableColumns[2].sortDescriptorPrototype)]
+        let sorted = longestTurn(window)
+        core.requestFocus = RequestFocus(requestID: nil, host: "host7.example.com", failedOnly: false)
+        let narrowed = longestTurn(window)
+        core.requestFocus = RequestFocus(requestID: nil, host: "", failedOnly: false)
+        check(["arriving": arriving, "sorted": sorted, "narrowed": narrowed, "widened": longestTurn(window)])
+    }
+
+    func testNodes() throws {
+        let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
+        defer { cleanup() }
+        func nodes(_ count: Int) -> [SubscriptionNode] {
+            (1...count).map { SubscriptionNode(id: "many\($0)", name: "节点 \($0)", source: "Many", kind: "Trojan", server: "n\($0).example.net", port: 443) }
+        }
+        core.catalogNodes = nodes(1)
+        let window = window(NodesPage(intent: .constant(nil)), core, defaults)
+        defer { window.close() }
+        core.catalogNodes = nodes(2000)
+        let arriving = longestTurn(window)
+        let outline = try XCTUnwrap(table(in: window.contentView) as? NSOutlineView)
+        XCTAssertGreaterThan(outline.numberOfRows, 2000)
+        outline.sortDescriptors = [try XCTUnwrap(outline.tableColumns[3].sortDescriptorPrototype)]
+        let sorted = longestTurn(window)
+        let parent = (0..<outline.numberOfRows).compactMap { outline.item(atRow: $0) }.filter { outline.isExpandable($0) }.last
+        outline.collapseItem(parent)
+        let closed = longestTurn(window)
+        outline.expandItem(parent)
+        check(["arriving": arriving, "sorted": sorted, "closed": closed, "opened": longestTurn(window)])
+    }
+
+    func testRules() throws {
+        let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
+        defer { cleanup() }
+        let window = window(RuleView(), core, defaults)
+        defer { window.close() }
+        let text = core.readConfig()
+        let many = (1...2000).map { "DOMAIN-SUFFIX,host\($0).example.com,DIRECT" }.joined(separator: "\n")
+        try text.replacingOccurrences(of: "[Rule]\n", with: "[Rule]\n" + many + "\n").write(toFile: core.configPath, atomically: true, encoding: .utf8)
+        core.configRevision += 1
+        let arriving = longestTurn(window)
+        XCTAssertGreaterThan(try XCTUnwrap(table(in: window.contentView)).numberOfRows, 2000)
+        check(["arriving": arriving])
     }
 }

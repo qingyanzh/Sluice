@@ -127,9 +127,8 @@ struct GuideWindow: View {
                 .transition(.opacity)
             }
         }
-        .padding(12)
-        // The pages' grouped surface (WideForm), flat: no border or shadow in content (6.3).
-        .background(Color(nsColor: .quaternarySystemFill), in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+        .padding(16)
+        .formCardSurface()
     }
 
     @ViewBuilder private func actions(_ step: GuideStep) -> some View {

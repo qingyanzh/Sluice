@@ -336,7 +336,6 @@ enum RequestMenu {
         return "\(parts[0]).\(parts[1]).\(parts[2]).0/24"
     }
 
-
 }
 
 /// The same entries as SwiftUI menu content (context menus on tables, the inspector's menus).

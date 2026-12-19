@@ -14,6 +14,7 @@ final class LiveAPITests: XCTestCase {
 
     @MainActor
     func testRowMenuMouseEventsTrackSnapshotAcrossRefresh() throws {
+        _ = NSApplication.shared // the menu's action goes through it
         let view = MenuTrackingView()
         var performed: [String] = []
         var trackedEvents: [NSEvent.EventType] = []
@@ -81,6 +82,15 @@ final class LiveAPITests: XCTestCase {
             from: Data(active.replacingOccurrences(of: "\"id\":71", with: "\"id\":73").utf8))
         let rows = ActiveConnection.reconcile([unchanged, closed], current: [opened, unchanged], changedIDs: [71, 72])
         XCTAssertEqual(rows.map(\.id), [72, 73], "A stale snapshot must neither resurrect a closed row nor lose a new row")
+    }
+
+    func testAConnectionEventTakesItsPlaceInTheList() throws {
+        func connection(_ id: Int) throws -> ActiveConnection {
+            try JSONDecoder().decode(ActiveConnection.self, from: Data(active.replacingOccurrences(of: "\"id\":71", with: "\"id\":\(id)").utf8))
+        }
+        var list: [ActiveConnection] = []
+        for id in [72, 74, 71, 73, 72] { list = ActiveConnection.placing(try connection(id), in: list) }
+        XCTAssertEqual(list.map(\.id), [71, 72, 73, 74], "in display order, each connection once")
     }
 
     func testActiveOrderDoesNotChangeWithResponseOrderOrRates() throws {

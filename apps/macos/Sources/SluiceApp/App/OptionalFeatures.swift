@@ -36,7 +36,6 @@ enum OptionalFeature: String, CaseIterable, Identifiable {
     static let onByDefault = true
     func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: key) as? Bool ?? Self.onByDefault }
 
-    static func anyOn(_ defaults: UserDefaults = .standard) -> Bool { allCases.contains { $0.isOn(defaults) } }
 }
 
 @MainActor enum OptionalFeatures {

@@ -298,7 +298,7 @@ struct MitmPopover: View {
                 Toggle("", isOn: Binding(get: { settings.httpCapture }, set: { on in apply { $0.httpCapture = on } }))
                     .sluiceSwitch().labelsHidden().disabled(busy)
             }
-            if let error { Text(error).font(DS.footnote).foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true) }
+            if let error { Text(verbatim: NoticeCatalog.sentence(error)).font(DS.footnote).foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true) }
             if busy { ProgressView().controlSize(.small) }
         }
         .padding(16)

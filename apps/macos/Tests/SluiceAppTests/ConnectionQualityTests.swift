@@ -71,7 +71,7 @@ import XCTest
                                    exitProblem: problem, quality: q, networkJudged: judged))
             }
             XCTAssertEqual(Set(m.exits.map(\.id)), ["HK", "JP", "DIRECT"])
-            return Dictionary(uniqueKeysWithValues: m.exits.map { ($0.id, ExitFlowCard.exceptions($0).map(\.0)) })
+            return Dictionary(uniqueKeysWithValues: m.exits.map { ($0.id, ExitReading.exceptions($0).map(\.0)) })
         }
         let shown = cards(judged: true)
         XCTAssertEqual(shown["JP"], ["近 5 分钟成功率 82% · 建立耗时 620 ms"])
@@ -99,7 +99,7 @@ import XCTest
         }
         let card = look(0, attempts).exits.first { $0.id == "Dead" }
         XCTAssertEqual(card?.rate, 0)
-        XCTAssertEqual(card.map(ExitFlowCard.exceptions)?.map(\.0), ["近 5 分钟成功率 0%"])
+        XCTAssertEqual(card.map(ExitReading.exceptions)?.map(\.0), ["近 5 分钟成功率 0%"])
         XCTAssertNotNil(look(30, attempts).exits.first { $0.id == "Dead" }, "held while within the minute")
         XCTAssertNil(look(130, [:]).exits.first { $0.id == "Dead" }, "gone after the hold")
     }

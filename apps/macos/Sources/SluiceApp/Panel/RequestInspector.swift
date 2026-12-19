@@ -225,30 +225,23 @@ struct RequestInspector: View {
 
     var body: some View {
         let facts = RequestFacts(dashboard: row)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header(facts).padding(.bottom, 16)
-                chain.padding(.bottom, 12)
-                actions(facts).padding(.bottom, 16)
-                Divider()
+        // The inspectors' cards (`CardFormStyle`), as a node's, a rule's and a guarded service's.
+        Form {
+            Section { header(facts) }
+            Section { chain; actions(facts) }
+            Section {} footer: {
                 Picker("", selection: $tab) {
                     ForEach(Tab.allCases) { item in Text(L(item.title)).tag(item) }
                 }
-                .pickerStyle(.segmented).labelsHidden().neutralSegments()
-                .tint(Color(nsColor: .controlColor))
-                .padding(.vertical, 12)
-                Group {
-                    switch tab {
-                    case .general: general(facts)
-                    case .timing: timing
-                    case .http: http
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .pickerStyle(.segmented).labelsHidden().neutralSegments().flexibleWidth()
             }
-            .padding(.horizontal, 16).padding(.vertical, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            switch tab {
+            case .general: general(facts)
+            case .timing: timing
+            case .http: http
+            }
         }
+        .formStyle(.cards)
         .task(id: "\(row.id)|\(row.httpID ?? -1)|\(row.open)|\(pageActive)|\(core.controlGeneration)") {
             guard pageActive else { return }
             exchange = nil; exchangeError = nil
@@ -432,7 +425,7 @@ struct RequestInspector: View {
     // MARK: General
 
     private func general(_ facts: RequestFacts) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        Group {
             section("连接") { fields {
                 field("目标") { Text(row.target).font(DS.code) }
                 if let url = row.url ?? exchange.map({ _ in row.displayURL }) { field("URL") { URLText(text: url).lineLimit(4) } }
@@ -441,14 +434,12 @@ struct RequestInspector: View {
                     field("HTTP") { HStack(spacing: 8) { Text(exchange?.method ?? "…"); httpStatus; Text(exchange?.durationMs.map { DisplayFormat.elapsed(milliseconds: Int64($0)) } ?? "").foregroundStyle(DS.ink2) } }
                 }
             } }
-            Divider()
             section("来源") { fields {
                 field("应用") { Text(verbatim: facts.applicationName) }
                 field("进程") { Text((row.process?.split(separator: "/").last.map(String.init) ?? "—") + (row.pid.map { " · PID \($0)" } ?? "")).monospacedDigit() }
                 if let path = row.processPath { field("路径") { Text(path).font(DS.code).foregroundStyle(DS.ink2) } }
                 field("地址") { Text(row.source).font(DS.code) }
             } }
-            Divider()
             section("流量") { fields {
                 field("上传") { Text(DashboardRequest.bytesText(row.up, of: row, precision: .detail)).monospacedDigit() }
                 field("下载") { Text(DashboardRequest.bytesText(row.down, of: row, precision: .detail)).monospacedDigit() }
@@ -476,12 +467,9 @@ struct RequestInspector: View {
         } else { Text(verbatim: "—") }
     }
 
-    /// A titled group on the page itself: a small title, then its rows (no well).
+    /// A titled card, its content one row of it.
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(L(title)).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.bottom, 4)
-            content()
-        }
+        Section { VStack(alignment: .leading, spacing: 8) { content() } } header: { Text(L(title)) }
     }
 
     /// Name and value rows as Finder's Get Info lays them out: names right-aligned in a column
@@ -511,7 +499,7 @@ struct RequestInspector: View {
     private var timing: some View {
         let steps: [(String, Int?)] = [("规则匹配（含 DNS）", row.ruleMs), ("建立连接（含握手）", row.connectMs), ("等待 HTTP 响应", exchange?.durationMs)]
         let longest = max(1, steps.compactMap(\.1).max() ?? 1)
-        return VStack(alignment: .leading, spacing: 16) {
+        return Group {
             section("耗时") {
                 fields { field("总计") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() } }
                 ForEach(steps.indices, id: \.self) { i in
@@ -521,20 +509,11 @@ struct RequestInspector: View {
                             Spacer()
                             Text(DisplayFormat.elapsed(milliseconds: steps[i].1.map(Int64.init))).font(DS.body).monospacedDigit()
                         }
-                        GeometryReader { g in
-                            Capsule().fill(DS.hairline)
-                                .overlay(alignment: .leading) {
-                                    if let ms = steps[i].1 {
-                                        Capsule().fill(DS.ink2)
-                                            .frame(width: max(4, g.size.width * CGFloat(ms) / CGFloat(longest)))
-                                    }
-                                }
-                        }.frame(height: 4)
+                        ThemeBar(fraction: steps[i].1.map { Double($0) / Double(longest) } ?? 0, fill: DS.ink2)
                     }
                     .padding(.vertical, 4)
                 }
             }
-            Divider()
             section("备注") {
                 if row.notes.isEmpty {
                     Text(L(row.id.hasPrefix("active:") ? "活动连接仅显示流量，切换到“最近请求”可查看此连接的处理过程" : "此内核未记录处理过程"))
@@ -578,13 +557,10 @@ struct RequestInspector: View {
             Text(L("仅明文 HTTP 或经 MITM 解密的请求提供 HTTP 详情"))
                 .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
         } else if let exchange {
-            VStack(alignment: .leading, spacing: 16) {
+            Group {
                 section("请求头") { headers(exchange.requestHeaders) }
-                Divider()
                 section("响应头") { headers(exchange.responseHeaders) }
-                Divider()
                 section("请求正文") { bodyView(exchange.requestBody, exchange: exchange) }
-                Divider()
                 section("响应正文") { bodyView(exchange.responseBody, exchange: exchange) }
             }
         } else { pending }

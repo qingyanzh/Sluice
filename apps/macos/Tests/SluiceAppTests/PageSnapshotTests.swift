@@ -126,8 +126,6 @@ import SluiceMenuKit
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsQuiet, fakeIPRange: nil)
             }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top))),
             // The route section as the page draws it, in the system grouped form.
-            ("activity-route", AnyView(Form { ExitRouteCard(pane: .constant(.activity)) }.formStyle(.grouped)
-                .frame(width: 820, alignment: .top))),
             // Every conclusion the page can draw, so states the fixture cannot reach are seen too.
             ("activity-conclusions", AnyView(Self.activityConclusions())),
             // The panel window's six views.
@@ -205,25 +203,6 @@ import SluiceMenuKit
             ("rule-geoip", AnyView(RuleConfigSheet(rule: geo, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-set", AnyView(RuleConfigSheet(rule: ruleSet, isNew: true, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
             ("rule-and", AnyView(RuleConfigSheet(rule: both, isNew: false, policies: ["DIRECT", "REJECT", "Proxy", "HK"], groups: ["Proxy"]) { _, _ in nil })),
-            ("status-colours", AnyView(VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 10) {
-                    TogglePill(title: "系统代理", icon: "globe", on: true, toolbar: true) {}
-                    TogglePill(title: "增强模式", icon: "shield.lefthalf.filled", on: true, toolbar: true) {}
-                    TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: false, toolbar: true) {}
-                    TogglePill(title: "系统代理", icon: "globe", on: true, warning: true, toolbar: true) {}
-                }
-                HStack(spacing: 10) {
-                    TogglePill(title: "桌面卡片", icon: "rectangle.on.rectangle", on: true) {}
-                    Button("保存当前账号") {}.glassButton()
-                    Button("刷新状态") {}.glassButton()
-                }
-                HStack(spacing: 10) {
-                    StatusBadge(text: "已开启", tone: DS.accent); StatusBadge(text: "出口已验证", tone: DS.ok)
-                    StatusBadge(text: "终身授权", tone: DS.violet); StatusBadge(text: "127.0.0.1:6170")
-                    StatusBadge(text: "需要更新", tone: DS.warn); StatusBadge(text: "1 处泄漏", tone: DS.fail)
-                }
-            }.padding(24).frame(width: 760, alignment: .leading))),
-            ("status-orbs", AnyView(Self.statusOrbs())),
             ("notices", AnyView(Self.notices())),
             // The other pages' notice card (出口守护 and the rest), still their own surface.
             ("notice-cards", AnyView(VStack(alignment: .leading, spacing: 12) {
@@ -432,35 +411,10 @@ import SluiceMenuKit
         ]
         return VStack(alignment: .leading, spacing: 28) {
             ForEach(cases.indices, id: \.self) { index in
-                ConclusionHeader(summary: ActivitySummary.make(cases[index])) { EmptyView() }
+                ActivityLead(summary: ActivitySummary.make(cases[index])) { EmptyView() }
             }
         }
         .padding(DS.gutter).frame(width: 820, alignment: .leading)
-    }
-
-    /// The egress guard's state mark in each state, in a hero card beside its title: one image
-    /// shows whether the states tell apart in both appearances.
-    static func statusOrbs() -> some View {
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                HStack(spacing: 14) {
-                    StateOrb(symbol: "lock.shield.fill", tone: DS.ok, pulsing: true)
-                    Text("守护中").font(DS.display)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
-                HStack(spacing: 14) {
-                    StateOrb(symbol: "exclamationmark.shield.fill", tone: DS.fail)
-                    Text("出口异常").font(DS.display)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
-                HStack(spacing: 14) {
-                    StateOrb(symbol: "lock.shield", tone: DS.ink2)
-                    Text("未守护").font(DS.display)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).heroCard(.graphite)
-            }
-        }
-        .padding(24).frame(width: 1180, alignment: .leading)
     }
 
     /// Two saved ChatGPT accounts: the one in use nearly out of its five-hour quota.
@@ -688,7 +642,7 @@ import SluiceMenuKit
     /// Thirty days of Codex usage up to `tokenNow`, four models a day.
     /// 设置 → 扩展 as the settings window lays it out: the extensions' switches.
     static func extensionsSettings() -> some View {
-        Form { ExtensionsSettings() }.formStyle(.grouped)
+        WideForm { ExtensionsSettings() }
     }
 
     /// A sidebar's own remembered state, fresh for each render.

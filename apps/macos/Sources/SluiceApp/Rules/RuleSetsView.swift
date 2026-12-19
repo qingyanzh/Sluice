@@ -231,7 +231,7 @@ struct RuleSetsView: View {
         .onChange(of: RuleSetsInspectorKey(active: pageActive, selection: selection, rows: all, running: core.state == .running,
                                            updating: updating), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
-            guard key.active else { inspector.detach("ruleSets"); return }
+            guard key.active, !key.rows.isEmpty else { inspector.detach("ruleSets"); return }
             if inspector.owner != "ruleSets" {
                 inspector.attach("ruleSets", shown: showInspector, help: "在右侧显示选中规则集的内容、来源与引用") { showInspector = $0 }
                 inspector.show("ruleSets", RuleSetsInspectorPane(model: inspection))
@@ -408,15 +408,15 @@ struct RuleSetsView: View {
             if rows.isEmpty {
                 if filter.isEmpty {
                     ContentUnavailableView {
-                        Label(L("暂无规则集"), systemImage: "list.bullet.rectangle")
+                        EmptyLabel(L("暂无规则集"), "list.bullet.rectangle")
                     } description: {
-                        Text(L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处"))
+                        Text(L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处")).foregroundStyle(DS.ink2)
                     }
                 } else {
                     ContentUnavailableView {
-                        Label(L("暂无匹配的规则集"), systemImage: "magnifyingglass")
+                        EmptyLabel(L("暂无匹配的规则集"), "magnifyingglass")
                     } description: {
-                        Text(L("尝试其他关键词，或清除搜索"))
+                        Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
                     } actions: {
                         Button(L("清除搜索")) { filter = "" }
                     }
@@ -578,7 +578,7 @@ struct RuleSetsInspectorPane: View {
             Color.clear
         } else {
             ContentUnavailableView {
-                Label(L("未选择规则集"), systemImage: "sidebar.right")
+                EmptyLabel(L("未选择规则集"), "sidebar.right")
             } description: {
                 Text(L("选择规则集以查看内容、来源与引用")).foregroundStyle(DS.ink2)
             }

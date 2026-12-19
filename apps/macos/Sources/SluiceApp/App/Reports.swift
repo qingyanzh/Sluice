@@ -515,7 +515,6 @@ struct SendDiagnosticsSheet: View {
     }
 }
 
-
 /// Reads `LC_UUID` from a Mach-O file, thin or universal.
 enum MachO {
     static func uuids(of url: URL) -> Set<String> {

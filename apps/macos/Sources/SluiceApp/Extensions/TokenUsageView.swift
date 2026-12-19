@@ -166,7 +166,6 @@ struct TokenUsageSection: View {
                        : L("统计本机 Claude Code 会话（Claude 应用与 claude 命令），不含普通对话。")
     }
 
-
     var body: some View {
         let buckets = report.buckets(scale)
         let current = buckets.first { $0.start == chosen } ?? buckets.last
@@ -208,8 +207,8 @@ struct TokenUsageSection: View {
         }
     }
 
-    /// The period's readings in one strip: the total large, then each kind of token and the
-    /// cache's share, each a label over its figure; three to a row when the page is narrow.
+    /// The period's readings in one strip (`StatFigure`): the total largest, then each kind of token
+    /// and the cache's share; three to a row when the page is narrow.
     @ViewBuilder private func summary(_ bucket: TokenReport.Bucket?) -> some View {
         let counts = bucket?.breakdown.total ?? TokenCounts()
         let prompt = counts.input &+ counts.cacheRead &+ counts.cacheWrite
@@ -222,43 +221,27 @@ struct TokenUsageSection: View {
             (L("缓存命中"), shown && prompt > 0 ? percent(counts.cacheRead, of: prompt) : DisplayFormat.none,
              L("读缓存占全部输入的比例，比例越高成本越低")),
         ]
-        let total = VStack(alignment: .leading, spacing: 2) {
-            Text("合计").font(DS.footnote).foregroundStyle(DS.ink2)
-            if shown { TokenAmount(text: TokenReport.tokens(counts.total), font: DS.leadFigure) }
-            else { Text(verbatim: DisplayFormat.none).font(DS.leadFigure).foregroundStyle(DS.inkFaint) }
-        }
+        let total = StatFigure(label: L("合计"), value: shown ? TokenReport.tokens(counts.total) : DisplayFormat.none, size: .hero)
         ViewThatFits(in: .horizontal) {
-            // Six equal columns: the total leads by its size, not by a wider column.
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                total.frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
-                ForEach(readings, id: \.0) { reading in tile(reading).frame(minWidth: 88, maxWidth: .infinity, alignment: .leading) }
+            // The total leads by its size; the kinds beside it share the rest of the row, their
+            // figures on the total's baseline.
+            HStack(alignment: .lastTextBaseline, spacing: 0) {
+                total.frame(minWidth: 148, alignment: .leading)
+                ForEach(readings, id: \.0) { reading in tile(reading).frame(minWidth: 96, maxWidth: .infinity, alignment: .leading) }
             }
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 16) {
                 total
-                Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 12) {
+                Grid(alignment: .leading, horizontalSpacing: 32, verticalSpacing: 16) {
                     GridRow { ForEach(readings.prefix(3), id: \.0) { tile($0) } }
                     GridRow { ForEach(readings.suffix(2), id: \.0) { tile($0) } }
                 }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 8)
     }
 
     private func tile(_ reading: (String, String, String?)) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: reading.0).font(DS.footnote).foregroundStyle(DS.ink2)
-            if reading.1 == DisplayFormat.none {
-                Text(verbatim: reading.1).font(DS.heading).foregroundStyle(DS.inkFaint)
-            } else {
-                TokenAmount(text: reading.1, font: DS.heading)
-            }
-        }
-        .appHelp(reading.2 ?? "")
-    }
-
-    private func amount(_ tokens: Int) -> some View {
-        Text(verbatim: loaded ? TokenReport.tokens(tokens) : DisplayFormat.none).monospacedDigit()
-            .foregroundStyle(loaded ? DS.ink : DS.inkFaint)
+        StatFigure(label: reading.0, value: reading.1).appHelp(reading.2 ?? "")
     }
 
     /// One bar per day, week or month, stacked by model (the largest four, the rest as one), in
@@ -285,14 +268,14 @@ struct TokenUsageSection: View {
                 if let label = value.as(String.self), shownLabels.contains(label) {
                     // At its own width: a bar's band is narrower than "Today", which the system
                     // label cut to "Tod…" (English, VM 12-18).
-                    AxisValueLabel(collisionResolution: .disabled) { Text(verbatim: label).fixedSize() }
+                    AxisValueLabel(collisionResolution: .disabled) { Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize() }
                 }
             }
         }
         .chartYAxis {
             AxisMarks { value in
                 AxisGridLine()
-                AxisValueLabel { if let tokens = value.as(Int.self) { Text(verbatim: TokenReport.tokens(tokens)) } }
+                AxisValueLabel { if let tokens = value.as(Int.self) { Text(verbatim: TokenReport.tokens(tokens)).font(DS.footnote).foregroundStyle(DS.ink2) } }
             }
         }
         .chartOverlay { proxy in
@@ -322,7 +305,7 @@ struct TokenUsageSection: View {
                 Text(verbatim: name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle).appHelp(privacy.account(line.name))
                 Spacer(minLength: DS.inline)
                 ShareBar(fraction: Double(line.counts.total) / Double(max(total, 1))).frame(width: 180)
-                TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.body)
+                TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.bodyStrong)
                     .frame(minWidth: 64, alignment: .trailing)
                 Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)
                     .frame(minWidth: 40, alignment: .trailing)

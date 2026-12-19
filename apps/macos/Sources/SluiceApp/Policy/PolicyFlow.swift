@@ -273,7 +273,7 @@ struct PolicyFlowCanvas: View {
 
     /// The boxes share the window's width, 216–360 pt each: at a fixed 216 pt a wide window was
     /// half empty while names wrapped to three or four lines (VM 12-15).
-    var boxWidth: CGFloat = 216
+    var boxWidth: CGFloat = 236
     static func boxWidth(for viewport: CGFloat, columns: Int) -> CGFloat {
         guard viewport.isFinite, viewport > 0, columns > 0 else { return 216 }
         let room = viewport - 2 * DS.gutter - 32 * CGFloat(columns - 1)
@@ -363,7 +363,7 @@ struct PolicyFlowCanvas: View {
                     // Names are not cut (6.7 rule 1): a long one wraps in the box.
                     Text(box.title).font(DS.bodyStrong).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     // Two lines at most beside a wide badge (one line cut it: "手动选择 · 8…").
-                    Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                 }
                 Spacer(minLength: 0)
                 if box.rules > 0 {

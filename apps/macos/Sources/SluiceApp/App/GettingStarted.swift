@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The three steps from a fresh install to traffic going through Sluice, shown on the activity
-/// page until they are done or the user hides them (`gettingStarted.hidden`). Each step is
-/// read from the app's state, never ticked by hand: nodes exist, the profile in use routes by
+/// The three steps from a fresh install to traffic going through Sluice, shown in the guide
+/// window (`GuideWindow`). Each step is read from the app's state, never ticked by hand: nodes exist, the profile in use routes by
 /// a template or the user chose to write rules, the system proxy is on.
 struct GettingStartedStep: Identifiable, Equatable {
     enum ID: String { case nodes, routing, proxy }
@@ -21,7 +20,7 @@ struct GettingStartedStep: Identifiable, Equatable {
         ]
     }
 
-    /// The steps for the app's state now: the one reading the activity page and the guide share.
+    /// The steps for the app's state now: what the guide reads.
     @MainActor static func current(_ core: Core, customChosen: Bool) -> [GettingStartedStep] {
         let kind = core.activeProfileName.flatMap { core.profileKinds[$0] } ?? .custom
         return all(hasNodes: core.hasNodes, smart: kind != .custom, customChosen: customChosen,
@@ -30,35 +29,4 @@ struct GettingStartedStep: Identifiable, Equatable {
 
     static let hiddenKey = "gettingStarted.hidden"
     static let customKey = "gettingStarted.customRules"
-}
-
-/// The setup steps as rows of the activity page's status section:
-/// done ones ticked, the next with the guide that walks through it, the later ones dimmed.
-/// The section header carries 不再显示.
-struct GettingStartedRows: View {
-    let steps: [GettingStartedStep]
-
-    var body: some View {
-        let next = steps.first { !$0.done }
-        ForEach(steps) { step in
-            let isNext = step.id == next?.id
-            HStack(spacing: 8) {
-                // Only a done step carries a colour, the verdict's tick; the next one is marked by
-                // its ink, its detail and its button, not by the accent.
-                Image(systemName: step.done ? "checkmark.circle.fill" : isNext ? "circle" : "circle.dotted")
-                    .foregroundStyle(step.done ? Verdict.ok.color : isNext ? DS.ink2 : DS.inkFaint).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    // Done steps in the secondary ink, later ones in the hint ink (6.2).
-                    Text(L(step.title)).font(DS.body).foregroundStyle(isNext ? DS.ink : step.done ? DS.ink2 : DS.inkFaint)
-                    if isNext {
-                        Text(L(step.detail)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 8)
-                if isNext { Button("打开引导") { AppWindows.showGuide?() }.glassButton() }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(L(step.done ? "已完成" : isNext ? "下一步" : "之后"))
-        }
-    }
 }

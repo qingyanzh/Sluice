@@ -231,7 +231,7 @@ import XCTest
         let us = run(&t, from: 0, seconds: 1, [], guards: [g]).exits.first { $0.id == "美国 02" }
         XCTAssertEqual(us?.checkFailed, true)
         XCTAssertEqual(us?.kind, .guarded(name: "chatgpt", verdict: failed.verdict))
-        XCTAssertEqual(us.map { ExitFlowCard.exceptions($0) }?.map(\.0), [L("检测失败")])
+        XCTAssertEqual(us.map { ExitReading.exceptions($0) }?.map(\.0), [L("检测失败")])
     }
 
     func testNamesAndTheExitLayersProblem() {

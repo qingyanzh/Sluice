@@ -15,7 +15,6 @@ enum UsageMetrics {
     static let nameWidth: CGFloat = 210
     /// The value column, right-aligned.
     static let valueWidth: CGFloat = 120
-    static let barHeight: CGFloat = 5
 }
 
 /// One row: the name and its second line, the bar and its note, the value.
@@ -32,7 +31,7 @@ struct UsageRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
-                title.font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
+                title.font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
                 if let detail {
                     // Two lines on a narrow page rather than an address cut in its middle.
                     detail.font(DS.body).foregroundStyle(DS.ink2).lineLimit(narrow ? 2 : 1).truncationMode(.middle)
@@ -44,7 +43,7 @@ struct UsageRow: View {
             .padding(.trailing, narrow ? 16 : 24)
             VStack(alignment: .leading, spacing: 4) {
                 if let fraction {
-                    UsageBar(fraction: fraction)
+                    ShareBar(fraction: fraction)
                 }
                 if let note {
                     note.font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(narrow ? 2 : 1)
@@ -55,34 +54,14 @@ struct UsageRow: View {
             .padding(.top, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             // The value is never cut: it takes the room it needs past its column.
-            value.font(DS.body).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
+            value.font(DS.bodyStrong).foregroundStyle(DS.ink).monospacedDigit().lineLimit(1)
                 .fixedSize()
-                .padding(.top, 2).padding(.leading, 12)
+                .padding(.leading, 12)
                 .frame(minWidth: UsageMetrics.valueWidth, alignment: .trailing)
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onGeometryChange(for: Bool.self) { $0.size.width < 560 } action: { narrow = $0 }
-    }
-}
-
-/// The reference's bar: 5 pt, fully rounded, a pale track and the theme blue.
-struct UsageBar: View {
-    let fraction: Double
-    var body: some View {
-        GeometryReader { geometry in
-            Capsule().fill(DS.usageTrack)
-                .overlay(alignment: .leading) {
-                    let share = min(1, max(0, fraction))
-                    if share > 0 {
-                        Capsule().fill(AccentRole.progress.color)
-                            .frame(width: max(UsageMetrics.barHeight, geometry.size.width * share))
-                    }
-                }
-        }
-        .frame(height: UsageMetrics.barHeight)
-        .animation(.easeOut(duration: 0.2), value: fraction)
-        .accessibilityHidden(true)
     }
 }
 
@@ -93,7 +72,7 @@ struct UsageCard: ViewModifier {
         content
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.formCard, in: RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            .formCardSurface()
     }
 }
 
