@@ -41,7 +41,10 @@ async fn k4_mitm_origin_tls_failure_is_recorded_as_target_tls() {
     let decision = router.decide_logged(&target, &context).await.unwrap();
     let session = Session::new(router, ConnInfo::new(Proto::Https, None, None, 443), "https", target.clone());
     assert!(session.connect(&decision, &target, &context, true, false).await.is_err());
-    assert_eq!(*decision.traffic.failure.lock(), Some(crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Target)));
+    assert_eq!(
+        *decision.traffic.failure.lock(),
+        Some(crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Target))
+    );
     assert!(decision.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed) > 0);
     peer.await.unwrap();
 }
@@ -60,12 +63,18 @@ async fn upstream_setup_deadline_closes_stalled_proxy_and_origin_tls() {
             assert_eq!(bytes.is_empty(), stalled_open, "origin TLS starts only after outbound setup");
         });
         let opening = async move {
-            if stalled_open { std::future::pending::<()>().await; }
+            if stalled_open {
+                std::future::pending::<()>().await;
+            }
             Ok(Some(Box::new(client) as BoxStream))
         };
         let result = session.setup_upstream(opening, &target, true, false, Duration::from_millis(60)).await;
         assert!(matches!(result, Err(ref error) if error.to_string().contains("setup timed out")));
-        let failure = crate::connection_failure::Failure::of(result.as_ref().err().unwrap(), crate::connection_failure::Stage::Node, crate::connection_failure::Code::Failed);
+        let failure = crate::connection_failure::Failure::of(
+            result.as_ref().err().unwrap(),
+            crate::connection_failure::Stage::Node,
+            crate::connection_failure::Code::Failed,
+        );
         assert_eq!(failure.code, crate::connection_failure::Code::Timeout);
         assert_eq!(failure.stage, if stalled_open { crate::connection_failure::Stage::Node } else { crate::connection_failure::Stage::Target });
         tokio::time::timeout(Duration::from_secs(2), peer).await.expect("timing out drops the upstream socket").unwrap();
@@ -88,12 +97,17 @@ async fn test_sender(h2: bool, stream: tokio::io::DuplexStream) -> Sender {
 async fn test_send(sender: &mut Sender, body: Body, timeout: Duration) -> Result<Response<Incoming>> {
     let (body, uploaded) = upload_body(body);
     let request = Request::post("http://test/upload").header(header::HOST, "test").body(body).unwrap();
-    response_headers(async {
-        match sender {
-            Sender::H1(sender) => sender.send_request(request).await,
-            Sender::H2(sender) => sender.send_request(request).await,
-        }
-    }, uploaded, timeout).await
+    response_headers(
+        async {
+            match sender {
+                Sender::H1(sender) => sender.send_request(request).await,
+                Sender::H2(sender) => sender.send_request(request).await,
+            }
+        },
+        uploaded,
+        timeout,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -158,9 +172,7 @@ async fn response_deadline_excludes_slow_uploads_and_streaming_responses() {
 async fn early_response_does_not_wait_for_upload_completion() {
     for h2 in [false, true] {
         let (client, server) = tokio::io::duplex(4096);
-        let service = hyper::service::service_fn(|_request: Request<Incoming>| async {
-            Ok::<_, Infallible>(simple(StatusCode::PAYLOAD_TOO_LARGE, None))
-        });
+        let service = hyper::service::service_fn(|_request: Request<Incoming>| async { Ok::<_, Infallible>(simple(StatusCode::PAYLOAD_TOO_LARGE, None)) });
         let peer = tokio::spawn(async move {
             if h2 {
                 let _ = hyper::server::conn::http2::Builder::new(TokioExecutor::new()).serve_connection(TokioIo::new(server), service).await;
@@ -170,8 +182,11 @@ async fn early_response_does_not_wait_for_upload_completion() {
         });
         let mut sender = test_sender(h2, client).await;
         let stream = futures_util::stream::pending::<Result<hyper::body::Frame<Bytes>, hyper::Error>>();
-        let response = tokio::time::timeout(Duration::from_secs(1), test_send(&mut sender, http_body_util::StreamBody::new(stream).boxed(), Duration::from_millis(60)))
-            .await.expect("an early reply does not wait for the upload").unwrap();
+        let response =
+            tokio::time::timeout(Duration::from_secs(1), test_send(&mut sender, http_body_util::StreamBody::new(stream).boxed(), Duration::from_millis(60)))
+                .await
+                .expect("an early reply does not wait for the upload")
+                .unwrap();
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
         drop(sender);
         peer.abort();
@@ -272,19 +287,20 @@ async fn sni_sniff_preserves_client_hello_and_plaintext() {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(mitm.ca.cert_der.clone()).unwrap();
     let cc = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let (client, mut server) = tokio::io::duplex(65536);
     let client = tokio::spawn(async move {
-        let mut tls = tokio_rustls::TlsConnector::from(Arc::new(cc))
-            .connect("matched.test".try_into().unwrap(), client).await.unwrap();
+        let mut tls = tokio_rustls::TlsConnector::from(Arc::new(cc)).connect("matched.test".try_into().unwrap(), client).await.unwrap();
         tls.write_all(b"hello").await.unwrap();
         let mut ack = [0];
         tls.read_exact(&mut ack).await.unwrap();
     });
     let (prefix, name) = sniff_tls(&mut server).await;
     assert_eq!(name.as_deref(), Some("matched.test"));
-    let mut tls = tokio_rustls::TlsAcceptor::from(mitm.server_config("matched.test").unwrap())
-        .accept(Prefixed::new(prefix, server)).await.unwrap();
+    let mut tls = tokio_rustls::TlsAcceptor::from(mitm.server_config("matched.test").unwrap()).accept(Prefixed::new(prefix, server)).await.unwrap();
     let mut text = [0; 5];
     tls.read_exact(&mut text).await.unwrap();
     assert_eq!(&text, b"hello");
@@ -333,18 +349,30 @@ async fn http3_decrypts_verified_quic_and_applies_rewrites_and_url_rules() {
         "[MITM]\nhostname=127.0.0.1:{port}\nca-cert={d}/ca.crt\nca-key={d}/ca.key\nskip-server-cert-verify=true\n\
              [Header Rewrite]\nhttp-request ^https://127\\.0\\.0\\.1 header-add X-Sluice yes\nhttp-response ^https://127\\.0\\.0\\.1 header-del Server\n\
              [Body Rewrite]\nhttp-response ^https://127\\.0\\.0\\.1 Example Sluice\n\
-             [Rule]\nURL-REGEX,^https://127\\.0\\.0\\.1:\\d+/blocked,REJECT\nFINAL,DIRECT\n", d=dir.display())).unwrap();
+             [Rule]\nURL-REGEX,^https://127\\.0\\.0\\.1:\\d+/blocked,REJECT\nFINAL,DIRECT\n",
+        d = dir.display()
+    ))
+    .unwrap();
     let router = Arc::new(Router::new(&config).unwrap());
     let (client_pipe, server_pipe) = crate::udp::pipe_pair();
     let client_addr: std::net::SocketAddr = "127.0.0.1:32001".parse().unwrap();
     let server_addr: std::net::SocketAddr = "127.0.0.1:443".parse().unwrap();
-    let service = tokio::spawn(serve_quic(server_pipe, client_addr, router.clone(), Target::new("127.0.0.1", port), ConnInfo::new(Proto::Quic, Some(client_addr), None, port)));
+    let service = tokio::spawn(serve_quic(
+        server_pipe,
+        client_addr,
+        router.clone(),
+        Target::new("127.0.0.1", port),
+        ConnInfo::new(Proto::Quic, Some(client_addr), None, port),
+    ));
     let socket = crate::quic_pipe::DatagramSocket::new(client_pipe, server_addr, server_addr.into());
     let mut endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(CertificateDer::from(pem_block(&cert, "CERTIFICATE").unwrap())).unwrap();
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     tls.alpn_protocols = vec![b"h3".to_vec()];
     endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap())));
     let connection = tokio::time::timeout(std::time::Duration::from_secs(5), endpoint.connect(server_addr, "127.0.0.1").unwrap()).await.unwrap().unwrap();
@@ -357,8 +385,12 @@ async fn http3_decrypts_verified_quic_and_applies_rewrites_and_url_rules() {
         assert_eq!(response.status(), status);
         assert!(!response.headers().contains_key("server"));
         let mut body = Vec::new();
-        while let Some(mut data) = request.recv_data().await.unwrap() { body.extend_from_slice(&data.copy_to_bytes(data.remaining())); }
-        if let Some(expected) = expected { assert_eq!(body, expected.as_bytes()); }
+        while let Some(mut data) = request.recv_data().await.unwrap() {
+            body.extend_from_slice(&data.copy_to_bytes(data.remaining()));
+        }
+        if let Some(expected) = expected {
+            assert_eq!(body, expected.as_bytes());
+        }
     }
     drop(sender);
     endpoint.close(0u32.into(), b"done");
@@ -380,19 +412,25 @@ async fn http3_early_response_survives_a_streaming_post_and_receive_backpressure
     let config = crate::config::Config::parse(&format!(
         "[MITM]\nhostname=early.test\nca-cert={d}/ca.crt\nca-key={d}/ca.key\n\
              [Map Local]\n^https://early.test/early data-type=text, data={response_body}\n\
-             [Rule]\nFINAL,DIRECT\n", d=dir.display())).unwrap();
+             [Rule]\nFINAL,DIRECT\n",
+        d = dir.display()
+    ))
+    .unwrap();
     let router = Arc::new(Router::new(&config).unwrap());
     let (client_pipe, server_pipe) = crate::udp::pipe_pair();
     let client_addr = "127.0.0.1:32002".parse().unwrap();
     let server_addr = "127.0.0.1:443".parse().unwrap();
-    let service = tokio::spawn(serve_quic(server_pipe, client_addr, router,
-        Target::new("early.test", 443), ConnInfo::new(Proto::Quic, Some(client_addr), None, 443)));
+    let service =
+        tokio::spawn(serve_quic(server_pipe, client_addr, router, Target::new("early.test", 443), ConnInfo::new(Proto::Quic, Some(client_addr), None, 443)));
     let socket = crate::quic_pipe::DatagramSocket::new(client_pipe, server_addr, server_addr.into());
     let mut endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(CertificateDer::from(pem_block(&cert, "CERTIFICATE").unwrap())).unwrap();
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth();
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     tls.alpn_protocols = vec![b"h3".to_vec()];
     let mut client = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap()));
     let mut transport = quinn::TransportConfig::default();
@@ -417,7 +455,9 @@ async fn http3_early_response_survives_a_streaming_post_and_receive_backpressure
             body.extend_from_slice(&data.copy_to_bytes(data.remaining()));
         }
         body
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert_eq!(body, response_body.as_bytes(), "Closing an unused upload must not truncate the response");
     endpoint.close(0u32.into(), b"done");
     driver.abort();
@@ -479,7 +519,11 @@ async fn tls_round_trip() {
                 let (parts, b) = r.into_parts();
                 out.push((parts.status, parts.headers, b.collect().await.unwrap().to_bytes()));
             }
-            (out.iter().map(|o| o.0).collect::<Vec<_>>(), out.iter().map(|o| o.1.clone()).collect::<Vec<_>>(), out.iter().map(|o| o.2.clone()).collect::<Vec<_>>())
+            (
+                out.iter().map(|o| o.0).collect::<Vec<_>>(),
+                out.iter().map(|o| o.1.clone()).collect::<Vec<_>>(),
+                out.iter().map(|o| o.2.clone()).collect::<Vec<_>>(),
+            )
         } else {
             let (mut s, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
             tokio::spawn(conn);
@@ -489,7 +533,11 @@ async fn tls_round_trip() {
                 let (parts, b) = r.into_parts();
                 out.push((parts.status, parts.headers, b.collect().await.unwrap().to_bytes()));
             }
-            (out.iter().map(|o| o.0).collect::<Vec<_>>(), out.iter().map(|o| o.1.clone()).collect::<Vec<_>>(), out.iter().map(|o| o.2.clone()).collect::<Vec<_>>())
+            (
+                out.iter().map(|o| o.0).collect::<Vec<_>>(),
+                out.iter().map(|o| o.1.clone()).collect::<Vec<_>>(),
+                out.iter().map(|o| o.2.clone()).collect::<Vec<_>>(),
+            )
         };
         assert_eq!(status[0], StatusCode::OK, "h2={h2}");
         assert_eq!(&body[0][..], b"Sluice yes /hello", "h2={h2}");
@@ -507,7 +555,11 @@ async fn tls_round_trip() {
     assert_eq!(exchange.url, format!("https://127.0.0.1:{port}/hello"));
     assert_eq!(exchange.status, Some(200));
     assert!(exchange.duration_ms.is_some() && exchange.error.is_none());
-    assert!(exchange.request_headers.contains(&("x-sluice".to_string(), "yes".to_string())), "headers as sent upstream, after rewrites: {:?}", exchange.request_headers);
+    assert!(
+        exchange.request_headers.contains(&("x-sluice".to_string(), "yes".to_string())),
+        "headers as sent upstream, after rewrites: {:?}",
+        exchange.request_headers
+    );
     assert!(!exchange.response_headers.is_empty());
     let delivered = exchange.response_body.snapshot();
     assert_eq!(delivered.bytes, b"Sluice yes /hello", "the preview is the body as the client received it, after rewrites");

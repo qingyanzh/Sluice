@@ -5,10 +5,10 @@
 //! a [`LiveConn`] here and removes it on drop. Closing one through the API marks it and
 //! wakes its pending I/O, which then fails with `ConnectionAborted`.
 
+use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use parking_lot::Mutex;
 use std::task::Waker;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -117,15 +117,19 @@ impl LiveConn {
         if !last && self.meta.lookup.is_some() && self.late_owner.get().is_none() {
             return;
         }
-        let bucket = crate::stats::bucket(crate::stats::Kind::App,
-                                          &crate::stats::app_key(self.process().unwrap_or(""), &self.meta.outbound, &self.meta.policy));
+        let bucket =
+            crate::stats::bucket(crate::stats::Kind::App, &crate::stats::app_key(self.process().unwrap_or(""), &self.meta.outbound, &self.meta.policy));
         match self.app_bucket.set(bucket.clone()) {
             Ok(()) => {
                 let (total_up, total_down) = (self.up.load(Ordering::Relaxed), self.down.load(Ordering::Relaxed));
                 bucket.up.fetch_add(total_up, Ordering::Relaxed);
                 bucket.down.fetch_add(total_down, Ordering::Relaxed);
             }
-            Err(_) => { if let Some(won) = self.app_bucket.get() { won.add(up, down) } }
+            Err(_) => {
+                if let Some(won) = self.app_bucket.get() {
+                    won.add(up, down)
+                }
+            }
         }
     }
 
@@ -157,7 +161,9 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
         #[cfg(test)]
         test_thread: std::thread::current().id(),
     });
-    if c.meta.lookup.is_some() { spawn_identifier(); }
+    if c.meta.lookup.is_some() {
+        spawn_identifier();
+    }
     {
         let mut active = ACTIVE.lock();
         active.insert(c.id, c.clone());
@@ -176,8 +182,12 @@ impl UdpLive {
         Self(register(meta))
     }
 
-    pub fn add(&self, up: usize, down: usize) { self.0.add(up, down); }
-    pub fn is_closed(&self) -> bool { self.0.is_closed() }
+    pub fn add(&self, up: usize, down: usize) {
+        self.0.add(up, down);
+    }
+    pub fn is_closed(&self) -> bool {
+        self.0.is_closed()
+    }
 }
 
 impl Drop for UdpLive {
@@ -202,18 +212,25 @@ pub fn hold_port(udp: bool, port: u16) -> HeldPort {
 impl Drop for HeldPort {
     fn drop(&mut self) {
         let mut held = HELD.lock();
-        if let Some(i) = held.iter().position(|p| *p == self.0) { held.swap_remove(i); }
+        if let Some(i) = held.iter().position(|p| *p == self.0) {
+            held.swap_remove(i);
+        }
     }
 }
 
-pub fn held_ports() -> Vec<(bool, u16)> { HELD.lock().clone() }
+pub fn held_ports() -> Vec<(bool, u16)> {
+    HELD.lock().clone()
+}
 
 /// Whether a flow's `network` (`Proto::name`: TCP, HTTP, HTTPS, UDP, QUIC) runs over UDP.
-fn is_udp(network: &str) -> bool { network.eq_ignore_ascii_case("udp") || network.eq_ignore_ascii_case("quic") }
+fn is_udp(network: &str) -> bool {
+    network.eq_ignore_ascii_case("udp") || network.eq_ignore_ascii_case("quic")
+}
 
 /// The local ports (TCP or UDP) of every flow Sluice carries right now.
 pub fn carried_ports() -> std::collections::HashSet<(bool, u16)> {
-    active().iter()
+    active()
+        .iter()
         .filter_map(|c| Some((is_udp(c.meta.network), c.meta.src.as_deref()?.parse::<std::net::SocketAddr>().ok()?.port())))
         .chain(held_ports())
         .collect()
@@ -237,9 +254,14 @@ pub fn unregister(id: u64) {
 pub fn active() -> Vec<Arc<LiveConn>> {
     let all = ACTIVE.lock();
     #[cfg(test)]
-    { let me = std::thread::current().id(); all.values().filter(|c| c.test_thread == me).cloned().collect() }
+    {
+        let me = std::thread::current().id();
+        all.values().filter(|c| c.test_thread == me).cloned().collect()
+    }
     #[cfg(not(test))]
-    { all.values().cloned().collect() }
+    {
+        all.values().cloned().collect()
+    }
 }
 
 /// Closes one connection; false if no such id is open.
@@ -263,10 +285,14 @@ pub fn identify_open() -> usize {
     let mut found = 0;
     for conn in active() {
         let Some((udp, client, port)) = conn.meta.lookup else { continue };
-        if conn.late_owner.get().is_some() || conn.meta.process.is_some() || conn.is_closed() { continue; }
+        if conn.late_owner.get().is_some() || conn.meta.process.is_some() || conn.is_closed() {
+            continue;
+        }
         let Some(owner) = crate::process::lookup_owner(udp, client, port) else { continue };
         crate::conns::identify(&conn.meta.traffic, &owner);
-        if conn.late_owner.set(owner).is_ok() { found += 1; }
+        if conn.late_owner.set(owner).is_ok() {
+            found += 1;
+        }
     }
     found
 }
@@ -277,7 +303,9 @@ pub fn spawn_identifier() {
     STARTED.call_once(|| {
         let _ = std::thread::Builder::new().name("sluice-identify".into()).spawn(|| loop {
             std::thread::sleep(std::time::Duration::from_secs(2));
-            if identify_open() > 0 { publish("connections", "{\"identified\":true}"); }
+            if identify_open() > 0 {
+                publish("connections", "{\"identified\":true}");
+            }
         });
     });
 }
@@ -349,7 +377,9 @@ pub fn policies_changed() {
             publish("policies", "{}");
         }
     }
-    if PENDING.swap(true, Ordering::AcqRel) { return; }
+    if PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
     let send = Send;
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     runtime.spawn(async move {
@@ -376,12 +406,7 @@ impl<L: log::Log> log::Log for EventLogger<L> {
         }
         self.0.log(r);
         if bus().receiver_count() > 0 {
-            let data = format!(
-                "{{\"time_ms\":{},\"level\":\"{}\",\"message\":{}}}",
-                now_ms(),
-                r.level(),
-                json_str(&r.args().to_string())
-            );
+            let data = format!("{{\"time_ms\":{},\"level\":\"{}\",\"message\":{}}}", now_ms(), r.level(), json_str(&r.args().to_string()));
             publish("log", &data);
         }
     }
@@ -440,14 +465,37 @@ mod tests {
     #[test]
     fn an_owner_found_later_fills_the_live_entry_and_its_record() {
         let traffic = std::sync::Arc::new(crate::conns::Traffic::default());
-        let id = crate::conns::record(crate::conns::ConnRecord { id: 0, time_ms: 0, network: "TCP", target: "late.example:443".into(),
-            src: Some("127.0.0.1:61234".into()), rule: "FINAL".into(), policy: "P".into(), outbound: "N".into(), process: None,
-            url: None, mitm: false, traffic: traffic.clone(), client: crate::conns::Client { hidden_owner: true, ..Default::default() },
-            remote: Default::default(), timing: Default::default(), notes: vec![] });
-        let conn = register(ConnMeta { network: "tcp", target: "late.example:443".into(), traffic: traffic.clone(),
-            lookup: Some((false, "127.0.0.1:61234".parse().unwrap(), 6152)), ..Default::default() });
+        let id = crate::conns::record(crate::conns::ConnRecord {
+            id: 0,
+            time_ms: 0,
+            network: "TCP",
+            target: "late.example:443".into(),
+            src: Some("127.0.0.1:61234".into()),
+            rule: "FINAL".into(),
+            policy: "P".into(),
+            outbound: "N".into(),
+            process: None,
+            url: None,
+            mitm: false,
+            traffic: traffic.clone(),
+            client: crate::conns::Client { hidden_owner: true, ..Default::default() },
+            remote: Default::default(),
+            timing: Default::default(),
+            notes: vec![],
+        });
+        let conn = register(ConnMeta {
+            network: "tcp",
+            target: "late.example:443".into(),
+            traffic: traffic.clone(),
+            lookup: Some((false, "127.0.0.1:61234".parse().unwrap(), 6152)),
+            ..Default::default()
+        });
         assert_eq!(conn.process(), None);
-        let owner = crate::process::Owner { pid: 4242, name: "Google Chrome Helper".into(), path: Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into()) };
+        let owner = crate::process::Owner {
+            pid: 4242,
+            name: "Google Chrome Helper".into(),
+            path: Some("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome".into()),
+        };
         crate::conns::identify(&traffic, &owner);
         conn.late_owner.set(owner.clone()).unwrap();
         assert_eq!(conn.process(), Some("Google Chrome Helper"));
@@ -466,15 +514,19 @@ mod tests {
     }
 
     fn app_bytes(process: &str, outbound: &str, policy: &str) -> Option<(u64, u64)> {
-        crate::stats::app_totals().into_iter()
-            .find(|(p, o, pol, _, _)| p == process && o == outbound && pol == policy)
-            .map(|(_, _, _, u, d)| (u, d))
+        crate::stats::app_totals().into_iter().find(|(p, o, pol, _, _)| p == process && o == outbound && pol == policy).map(|(_, _, _, u, d)| (u, d))
     }
 
     #[test]
     fn bytes_count_per_app_exit_and_policy() {
-        let conn = register(ConnMeta { network: "tcp", target: "app-total.example:443".into(), policy: "AppTotalP".into(),
-            outbound: "AppTotalN".into(), process: Some("AppTotalChrome".into()), ..Default::default() });
+        let conn = register(ConnMeta {
+            network: "tcp",
+            target: "app-total.example:443".into(),
+            policy: "AppTotalP".into(),
+            outbound: "AppTotalN".into(),
+            process: Some("AppTotalChrome".into()),
+            ..Default::default()
+        });
         conn.add(10, 100);
         conn.add(5, 0);
         assert_eq!(app_bytes("AppTotalChrome", "AppTotalN", "AppTotalP"), Some((15, 100)));
@@ -484,8 +536,14 @@ mod tests {
 
     #[test]
     fn an_app_found_later_gets_the_bytes_moved_before() {
-        let conn = register(ConnMeta { network: "udp", target: "app-late.example:443".into(), policy: "AppLateP".into(),
-            outbound: "AppLateN".into(), lookup: Some((true, "127.0.0.1:61299".parse().unwrap(), 6152)), ..Default::default() });
+        let conn = register(ConnMeta {
+            network: "udp",
+            target: "app-late.example:443".into(),
+            policy: "AppLateP".into(),
+            outbound: "AppLateN".into(),
+            lookup: Some((true, "127.0.0.1:61299".parse().unwrap(), 6152)),
+            ..Default::default()
+        });
         conn.add(7, 70);
         assert_eq!(app_bytes("AppLateApp", "AppLateN", "AppLateP"), None, "not counted while the lookup is pending");
         conn.late_owner.set(crate::process::Owner { pid: 4243, name: "AppLateApp".into(), path: None }).unwrap();
@@ -496,8 +554,14 @@ mod tests {
 
     #[test]
     fn an_app_never_found_is_counted_without_a_name_at_the_end() {
-        let conn = register(ConnMeta { network: "udp", target: "app-none.example:443".into(), policy: "AppNoneP".into(),
-            outbound: "AppNoneN".into(), lookup: Some((true, "127.0.0.1:61298".parse().unwrap(), 6152)), ..Default::default() });
+        let conn = register(ConnMeta {
+            network: "udp",
+            target: "app-none.example:443".into(),
+            policy: "AppNoneP".into(),
+            outbound: "AppNoneN".into(),
+            lookup: Some((true, "127.0.0.1:61298".parse().unwrap(), 6152)),
+            ..Default::default()
+        });
         conn.add(4, 40);
         unregister(conn.id);
         assert_eq!(app_bytes("", "AppNoneN", "AppNoneP"), Some((4, 40)));

@@ -11,10 +11,7 @@ struct Reader<'a>(&'a [u8], usize);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let (data, rest) = self
-            .0
-            .split_at_checked(n)
-            .ok_or_else(|| anyhow!("truncated SRS rule set"))?;
+        let (data, rest) = self.0.split_at_checked(n).ok_or_else(|| anyhow!("truncated SRS rule set"))?;
         self.0 = rest;
         Ok(data)
     }
@@ -64,14 +61,9 @@ impl<'a> Reader<'a> {
         let leaves = self.words()?;
         let edges = self.words()?;
         let labels = self.bytes()?;
-        ensure!(
-            labels.len() <= 4 << 20,
-            "SRS domain trie exceeds size limit"
-        );
+        ensure!(labels.len() <= 4 << 20, "SRS domain trie exceeds size limit");
         let bit = |bitmap: &[u8], i: usize| -> Result<bool> {
-            let byte = bitmap
-                .get((i / 64) * 8 + 7 - (i % 64) / 8)
-                .ok_or_else(|| anyhow!("truncated SRS domain trie"))?;
+            let byte = bitmap.get((i / 64) * 8 + 7 - (i % 64) / 8).ok_or_else(|| anyhow!("truncated SRS domain trie"))?;
             Ok(byte & (1 << (i % 8)) != 0)
         };
         // LOUDS stores each node's children in breadth-first order. Every zero
@@ -116,16 +108,10 @@ impl<'a> Reader<'a> {
     fn ranges(&mut self, data: &mut SetData) -> Result<()> {
         ensure!(self.byte()? == 1, "unsupported SRS address set version");
         let count = u64::from_be_bytes(self.take(8)?.try_into()?);
-        ensure!(
-            count <= (self.0.len() / 10) as u64,
-            "invalid SRS address range count"
-        );
+        ensure!(count <= (self.0.len() / 10) as u64, "invalid SRS address range count");
         for _ in 0..count {
             let (start, end) = (self.ip()?, self.ip()?);
-            ensure!(
-                start.is_ipv4() == end.is_ipv4() && start <= end,
-                "invalid SRS IP range"
-            );
+            ensure!(start.is_ipv4() == end.is_ipv4() && start <= end, "invalid SRS IP range");
             data.ip_ranges.push((start, end));
         }
         Ok(())
@@ -135,23 +121,15 @@ impl<'a> Reader<'a> {
 /// Loads destination-only rule sets. Complex sets must fail closed until their
 /// match conditions can be represented with the same semantics.
 pub(crate) fn parse(bytes: &[u8]) -> Result<SetData> {
-    ensure!(
-        bytes.starts_with(b"SRS") && matches!(bytes.get(3), Some(1..=4)),
-        "unsupported sing-box SRS header"
-    );
+    ensure!(bytes.starts_with(b"SRS") && matches!(bytes.get(3), Some(1..=4)), "unsupported sing-box SRS header");
     let mut plaintext = Vec::new();
-    flate2::read::ZlibDecoder::new(&bytes[4..])
-        .take(LIMIT as u64 + 1)
-        .read_to_end(&mut plaintext)?;
+    flate2::read::ZlibDecoder::new(&bytes[4..]).take(LIMIT as u64 + 1).read_to_end(&mut plaintext)?;
     ensure!(plaintext.len() <= LIMIT, "SRS rule set exceeds size limit");
     let mut input = Reader(&plaintext, 0);
     let mut data = SetData::default();
     let count = input.count()?;
     for _ in 0..count {
-        ensure!(
-            input.byte()? == 0,
-            "logical rules within SRS are not supported"
-        );
+        ensure!(input.byte()? == 0, "logical rules within SRS are not supported");
         loop {
             match input.byte()? {
                 2 => input.domains(&mut data)?,
@@ -167,10 +145,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<SetData> {
                 }
                 6 => input.ranges(&mut data)?,
                 255 => {
-                    ensure!(
-                        input.byte()? == 0,
-                        "inverted rules within SRS are not supported"
-                    );
+                    ensure!(input.byte()? == 0, "inverted rules within SRS are not supported");
                     break;
                 }
                 key => bail!("unsupported condition {key} within SRS"),

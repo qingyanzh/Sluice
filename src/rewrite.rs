@@ -78,7 +78,8 @@ pub enum Rejection {
 
 impl Rejection {
     /// A transparent 1×1 GIF.
-    pub const GIF: &'static [u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+    pub const GIF: &'static [u8] =
+        b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
 
     fn parse(kind: &str) -> Option<Self> {
         Some(match kind {
@@ -285,8 +286,13 @@ mod tests {
 
     #[test]
     fn rejections_answer_with_an_empty_response_of_the_chosen_kind() {
-        for (kind, rejection, status, body) in [("reject", Rejection::NotFound, 404, &b""[..]), ("REJECT-200", Rejection::Empty, 200, b""),
-            ("reject-img", Rejection::Image, 200, Rejection::GIF), ("reject-dict", Rejection::Dict, 200, b"{}"), ("reject-array", Rejection::Array, 200, b"[]")] {
+        for (kind, rejection, status, body) in [
+            ("reject", Rejection::NotFound, 404, &b""[..]),
+            ("REJECT-200", Rejection::Empty, 200, b""),
+            ("reject-img", Rejection::Image, 200, Rejection::GIF),
+            ("reject-dict", Rejection::Dict, 200, b"{}"),
+            ("reject-array", Rejection::Array, 200, b"[]"),
+        ] {
             let rw = Rewrites { url: vec![UrlRewrite::parse(&format!(r"^https://ads\. _ {kind}")).unwrap()], ..Default::default() };
             assert_eq!(rw.rewrite_url("https://ads.example/track"), UrlOutcome::Reject(rejection), "{kind}");
             let (s, _, b) = rejection.response();

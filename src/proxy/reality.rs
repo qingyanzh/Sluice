@@ -277,10 +277,7 @@ fn client_hello(random: &[u8; 32], key_share: &[u8; 32], mlkem_ek: &[u8], server
     body.extend_from_slice(random);
     body.push(32);
     body.extend_from_slice(&[0u8; 32]);
-    body.extend(u16_list(&[
-        g1, 0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c, 0x009d,
-        0x002f, 0x0035,
-    ]));
+    body.extend(u16_list(&[g1, 0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc013, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035]));
     body.extend_from_slice(&[1, 0]);
 
     let mut exts = Vec::new();
@@ -346,9 +343,7 @@ fn seal_session_id(hello: &mut [u8], random: &[u8; 32], auth_key: &[u8; 32], sho
     plain[8..].copy_from_slice(short_id);
     let aead = Aes256Gcm::new_from_slice(auth_key).expect("key length");
     // The AAD is the whole hello with the session ID still zero.
-    let sealed = aead
-        .encrypt(GenericArray::from_slice(&random[20..]), Payload { msg: &plain, aad: hello })
-        .expect("aead encrypt");
+    let sealed = aead.encrypt(GenericArray::from_slice(&random[20..]), Payload { msg: &plain, aad: hello }).expect("aead encrypt");
     hello[SESSION_ID_AT..SESSION_ID_AT + 32].copy_from_slice(&sealed);
 }
 
@@ -371,8 +366,8 @@ fn short() -> anyhow::Error {
 /// From a ServerHello body: (cipher suite, key share group, server share).
 fn parse_server_hello(body: &[u8]) -> Result<(u16, u16, Vec<u8>)> {
     const HRR: [u8; 32] = [
-        0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11,
-        0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
+        0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07,
+        0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c,
     ];
     if body.get(2..34) == Some(&HRR[..]) {
         bail!("server sent HelloRetryRequest (it doesn't accept X25519?)");
@@ -422,7 +417,9 @@ fn der(b: &[u8], at: usize) -> Result<(u8, usize, usize)> {
         // Long form: 1 to 4 length bytes (a certificate is far smaller), so neither the length
         // nor the end it gives can overflow on a peer's crafted input.
         let n = first & 0x7f;
-        if !(1..=4).contains(&n) { bail!("unsupported DER length"); }
+        if !(1..=4).contains(&n) {
+            bail!("unsupported DER length");
+        }
         let mut len = 0usize;
         for i in 0..n {
             len = (len << 8) | *b.get(at + 2 + i).ok_or_else(short)? as usize;
@@ -525,18 +522,22 @@ impl RealityRecords {
     }
 
     fn post_handshake(&mut self, data: &[u8]) -> Result<()> {
-        if self.handshake.len() + data.len() > MAX_HANDSHAKE { bail!("TLS post-handshake message too large"); }
+        if self.handshake.len() + data.len() > MAX_HANDSHAKE {
+            bail!("TLS post-handshake message too large");
+        }
         self.handshake.extend_from_slice(data);
         while let Some(message) = take_handshake(&mut self.handshake)? {
             match message[0] {
-                4 => {}, // NewSessionTicket: this client does not resume sessions.
+                4 => {} // NewSessionTicket: this client does not resume sessions.
                 24 => {
                     if message.len() != 5 || message[4] > 1 || !self.handshake.is_empty() {
                         bail!("invalid TLS KeyUpdate");
                     }
                     self.rx.update();
                     if message[4] == 1 {
-                        if self.pending.len() > 64 * 1024 { bail!("too many pending TLS KeyUpdate responses"); }
+                        if self.pending.len() > 64 * 1024 {
+                            bail!("too many pending TLS KeyUpdate responses");
+                        }
                         // The response uses the old sending key; subsequent records
                         // use the new generation, after these queued bytes on the wire.
                         self.pending.extend(self.tx.seal(0x16, &[24, 0, 0, 1, 0]));
@@ -560,8 +561,8 @@ impl crate::proxy::vision::RecordLayer for RealityRecords {
     }
 
     fn open(&mut self, record: &[u8]) -> std::io::Result<Option<Vec<u8>>> {
-        let header: [u8; 5] = record.get(..5).and_then(|h| h.try_into().ok())
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "short TLS record"))?;
+        let header: [u8; 5] =
+            record.get(..5).and_then(|h| h.try_into().ok()).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "short TLS record"))?;
         if header[0] == 0x14 {
             return Ok(Some(Vec::new()));
         }
@@ -571,7 +572,7 @@ impl crate::proxy::vision::RecordLayer for RealityRecords {
             Ok((0x16, data)) => {
                 self.post_handshake(&data).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
                 Ok(Some(Vec::new()))
-            },
+            }
             Ok(_) => Ok(None),
             Err(e) => Err(std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string())),
         }
@@ -707,7 +708,9 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
                     let l = b.get(p..p + 3).ok_or_else(short)?;
                     let len = u32::from_be_bytes([0, l[0], l[1], l[2]]) as usize;
                     let cert = b.get(p + 3..(p + 3).checked_add(len).ok_or_else(short)?).ok_or_else(short)?;
-                    if let Auth::Reality(_) = auth { verify_reality_cert(cert, &auth_key)?; }
+                    if let Auth::Reality(_) = auth {
+                        verify_reality_cert(cert, &auth_key)?;
+                    }
                     verified_cert = true;
                 }
                 // CompressedCertificate (RFC 8879), offered for a browser-like ClientHello. A
@@ -729,7 +732,9 @@ pub(crate) async fn tls13_handshake(stream: &mut BoxStream, server_name: &str, m
             }
             // Every message is bounded alone; so is their sum, or a peer could grow the
             // transcript without end by repeating messages before Finished.
-            if transcript.len() + msg.len() > MAX_HANDSHAKE { bail!("TLS handshake too large"); }
+            if transcript.len() + msg.len() > MAX_HANDSHAKE {
+                bail!("TLS handshake too large");
+            }
             transcript.extend_from_slice(&msg);
             if finished {
                 break;
@@ -807,7 +812,12 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
             }
         }
         let _ = iwr.shutdown().await;
-        if let Ok(writer) = { let mut writer_rx = writer_rx; writer_rx.try_recv() } { writer.abort(); }
+        if let Ok(writer) = {
+            let mut writer_rx = writer_rx;
+            writer_rx.try_recv()
+        } {
+            writer.abort();
+        }
     });
     let reader_abort = reader;
     let writer = tasks.spawn(async move {
@@ -821,7 +831,10 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
                 _ = pending.notified() => 0,
             };
             let out = records.lock().seal(&buf[..n]);
-            let Ok(out) = out else { reader_abort.abort(); return };
+            let Ok(out) = out else {
+                reader_abort.abort();
+                return;
+            };
             if wr.write_all(&out).await.is_err() {
                 reader_abort.abort();
                 return;
@@ -834,8 +847,13 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
         loop {
             let before = activity.load(std::sync::atomic::Ordering::Relaxed);
             tokio::time::sleep(HALF_CLOSED_IDLE).await;
-            if reader_abort.is_finished() { return; }
-            if activity.load(std::sync::atomic::Ordering::Relaxed) == before { reader_abort.abort(); return; }
+            if reader_abort.is_finished() {
+                return;
+            }
+            if activity.load(std::sync::atomic::Ordering::Relaxed) == before {
+                reader_abort.abort();
+                return;
+            }
         }
     });
     let _ = writer_tx.send(writer);
@@ -878,7 +896,10 @@ mod tests {
                 let (next_rx, next_tx) = if suite.hash().len() == 32 {
                     ("e4e9fd5395b1b2c12d57c49ca803ccab1944c4b7404cffb80eae7a8737708e4c", "5a61c6f8d21e95851a1edbc9290a7bb1661484bc1da5c8b402e4dea90c5c845e")
                 } else {
-                    ("76eb5e0655ece81316ee028f0064bd573f0d57551094dd89316ce1d0f194da645649f31bf6f077cbf870aa584ca16022", "ef9987c7b65bea0beb3e43cdb83349ed65a8cd9b9b24ef55150aeb7aeca790742d3e100910f9b8ee618f1fe561a4f7ee")
+                    (
+                        "76eb5e0655ece81316ee028f0064bd573f0d57551094dd89316ce1d0f194da645649f31bf6f077cbf870aa584ca16022",
+                        "ef9987c7b65bea0beb3e43cdb83349ed65a8cd9b9b24ef55150aeb7aeca790742d3e100910f9b8ee618f1fe561a4f7ee",
+                    )
                 };
                 peer_tx = RecordCipher::new(suite, &hex::decode(next_rx).unwrap());
                 assert_eq!(records.open(&peer_tx.seal(0x17, b"new receiving generation")).unwrap().unwrap(), b"new receiving generation");
@@ -909,8 +930,12 @@ mod tests {
                 let (wire, mut peer) = tokio::io::duplex(4096);
                 let mut app = if vision {
                     crate::proxy::vision::connect(Box::new(wire), Box::new(records), [1; 16], Vec::new())
-                } else { protected_stream(Box::new(wire), records) };
-                if vision { app.write_all(b"start").await.unwrap(); }
+                } else {
+                    protected_stream(Box::new(wire), records)
+                };
+                if vision {
+                    app.write_all(b"start").await.unwrap();
+                }
                 let server = tokio::spawn(async move {
                     let mut tx = RecordCipher::new(suite, &[7; 32]);
                     let mut rx = RecordCipher::new(suite, &[9; 32]);
@@ -940,7 +965,9 @@ mod tests {
                 assert_eq!(&data, b"pong");
                 drop(app);
                 server.abort();
-            }).await.expect("KeyUpdate must be answered while the application is idle");
+            })
+            .await
+            .expect("KeyUpdate must be answered while the application is idle");
         }
     }
 
@@ -1013,10 +1040,7 @@ mod tests {
         seal_session_id(&mut hello, &random, &key, &[0xab; 8], 1_700_000_000);
         // The server reverses this with the same key, nonce and the zeroed hello as AAD.
         let sid = &hello[SESSION_ID_AT..SESSION_ID_AT + 32];
-        let plain = Aes256Gcm::new_from_slice(&key)
-            .unwrap()
-            .decrypt(GenericArray::from_slice(&random[20..]), Payload { msg: sid, aad: &zeroed })
-            .unwrap();
+        let plain = Aes256Gcm::new_from_slice(&key).unwrap().decrypt(GenericArray::from_slice(&random[20..]), Payload { msg: sid, aad: &zeroed }).unwrap();
         assert_eq!(&plain[..3], &CLIENT_VERSION);
         assert_eq!(&plain[4..8], &1_700_000_000u32.to_be_bytes());
         assert_eq!(&plain[8..], &[0xab; 8]);

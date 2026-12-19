@@ -34,7 +34,9 @@ pub struct Program {
 /// Network Extension's sandbox may not, and says so instead of failing obscurely.
 static ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub fn enable() { ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed); }
+pub fn enable() {
+    ALLOWED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 /// How long a started program has to open its port.
 const READY: Duration = Duration::from_secs(10);
@@ -47,8 +49,13 @@ impl Program {
         ensure!(exec.starts_with('/'), "external exec must be an absolute path");
         ensure!(!exec.contains('\0'), "invalid external exec");
         let args = params.remove("args").map(|a| split_args(&a)).transpose()?.unwrap_or_default();
-        let port = params.remove("socks-port").ok_or_else(|| anyhow!("external needs socks-port=<the program's SOCKS5 port on 127.0.0.1>"))?
-            .parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| anyhow!("external socks-port must be 1–65535"))?;
+        let port = params
+            .remove("socks-port")
+            .ok_or_else(|| anyhow!("external needs socks-port=<the program's SOCKS5 port on 127.0.0.1>"))?
+            .parse::<u16>()
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or_else(|| anyhow!("external socks-port must be 1–65535"))?;
         Ok(Self { exec, args, port })
     }
 
@@ -70,9 +77,15 @@ impl Program {
         let started = start(self)?;
         let deadline = Instant::now() + if started { READY } else { Duration::from_millis(200) };
         loop {
-            if tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.is_ok() { return Ok(()); }
-            if Instant::now() >= deadline { break; }
-            if let Some(status) = exited(self) { bail!("external program {} exited ({status}) before opening port {}", self.exec, self.port); }
+            if tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.is_ok() {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            if let Some(status) = exited(self) {
+                bail!("external program {} exited ({status}) before opening port {}", self.exec, self.port);
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         bail!("external program {} is not listening on 127.0.0.1:{}", self.exec, self.port)
@@ -91,8 +104,12 @@ impl Running {
         use std::os::unix::process::ExitStatusExt;
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
         let result = unsafe { libc::waitid(libc::P_PID, self.child.id(), &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
-        if result != 0 { return Err(std::io::Error::last_os_error()); }
-        if info.si_signo == 0 { return Ok(None); }
+        if result != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if info.si_signo == 0 {
+            return Ok(None);
+        }
         #[cfg(target_os = "macos")]
         let status = info.si_status;
         #[cfg(not(target_os = "macos"))]
@@ -110,7 +127,9 @@ impl Drop for Running {
     fn drop(&mut self) {
         // Its whole group: a launcher script and what it started.
         let pid = self.child.id() as libc::pid_t;
-        unsafe { libc::killpg(pid, libc::SIGTERM); }
+        unsafe {
+            libc::killpg(pid, libc::SIGTERM);
+        }
         let deadline = Instant::now() + Duration::from_millis(250);
         while Instant::now() < deadline {
             // Keep the child's identity reserved until the group has been signalled:
@@ -119,13 +138,18 @@ impl Drop for Running {
         }
         // Descendants may still hold the SOCKS port or output pipes even when the
         // group leader accepted TERM. End the entire owned group before reaping.
-        unsafe { libc::killpg(pid, libc::SIGKILL); }
+        unsafe {
+            libc::killpg(pid, libc::SIGKILL);
+        }
         let reap_deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => break,
                 Ok(None) if Instant::now() < reap_deadline => std::thread::sleep(Duration::from_millis(10)),
-                result => { warn!("external program {pid} did not reap after KILL: {result:?}"); break; }
+                result => {
+                    warn!("external program {pid} did not reap after KILL: {result:?}");
+                    break;
+                }
             }
         }
     }
@@ -160,20 +184,28 @@ fn start(program: &Program) -> Result<bool> {
         std::os::unix::process::CommandExt::pre_exec(&mut command, || {
             let mut none: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&mut none);
-            if libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut()) != 0 { return Err(std::io::Error::last_os_error()); }
+            if libc::pthread_sigmask(libc::SIG_SETMASK, &none, std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
             Ok(())
         });
     }
     let mut child = command.spawn().with_context(|| format!("start external program {}", program.exec))?;
     let name = std::path::Path::new(&program.exec).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    for (stream, error) in [(child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), false),
-                            (child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), true)] {
+    for (stream, error) in [
+        (child.stdout.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), false),
+        (child.stderr.take().map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), true),
+    ] {
         let Some(stream) = stream else { continue };
         let name = name.clone();
         std::thread::spawn(move || {
             use std::io::BufRead;
             for line in std::io::BufReader::new(stream).lines().map_while(Result::ok) {
-                if error { warn!("external {name}: {line}") } else { info!("external {name}: {line}") }
+                if error {
+                    warn!("external {name}: {line}")
+                } else {
+                    info!("external {name}: {line}")
+                }
             }
         });
     }
@@ -193,7 +225,9 @@ pub fn retain(programs: &HashSet<&Program>) {
         let keys: Vec<Program> = running.keys().filter(|p| !programs.contains(p)).cloned().collect();
         keys.into_iter().filter_map(|k| running.remove(&k)).collect()
     };
-    for r in stale { info!("external program {} stopped: no node uses it", r.child.id()); }
+    for r in stale {
+        info!("external program {} stopped: no node uses it", r.child.id());
+    }
 }
 
 /// Ends every program (the core is exiting).
@@ -210,20 +244,38 @@ pub fn split_args(text: &str) -> Result<Vec<String>> {
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         match (c, quote) {
-            ('\\', q) if q != Some('\'') => { current.push(chars.next().ok_or_else(|| anyhow!("args end with a backslash"))?); has = true; }
-            (c @ ('"' | '\''), None) => { quote = Some(c); has = true; }
+            ('\\', q) if q != Some('\'') => {
+                current.push(chars.next().ok_or_else(|| anyhow!("args end with a backslash"))?);
+                has = true;
+            }
+            (c @ ('"' | '\''), None) => {
+                quote = Some(c);
+                has = true;
+            }
             (c, Some(q)) if c == q => quote = None,
-            (c, None) if c.is_whitespace() => { if has { out.push(std::mem::take(&mut current)); has = false; } }
-            (c, _) => { current.push(c); has = true; }
+            (c, None) if c.is_whitespace() => {
+                if has {
+                    out.push(std::mem::take(&mut current));
+                    has = false;
+                }
+            }
+            (c, _) => {
+                current.push(c);
+                has = true;
+            }
         }
     }
     ensure!(quote.is_none(), "unterminated quote in args");
-    if has { out.push(current); }
+    if has {
+        out.push(current);
+    }
     Ok(out)
 }
 
 fn join_arg(arg: &str) -> String {
-    if !arg.is_empty() && !arg.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\')) { return arg.to_string(); }
+    if !arg.is_empty() && !arg.chars().any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\')) {
+        return arg.to_string();
+    }
     format!("'{}'", arg.replace('\'', "'\\''"))
 }
 
@@ -235,8 +287,7 @@ mod tests {
     fn stopping_reaps_a_program_that_ignores_term() {
         use std::io::BufRead;
         let mut command = Command::new("/bin/sh");
-        command.args(["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"])
-            .stdout(Stdio::piped()).stderr(Stdio::null());
+        command.args(["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"]).stdout(Stdio::piped()).stderr(Stdio::null());
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let mut child = command.spawn().unwrap();
         let pid = child.id() as libc::pid_t;
@@ -248,15 +299,17 @@ mod tests {
         drop(Running { child, started: before });
         let alive = unsafe { libc::kill(pid, 0) } == 0;
         // Always reclaim the test process, also when the pre-fix assertion fails.
-        unsafe { libc::killpg(pid, libc::SIGKILL); libc::waitpid(pid, std::ptr::null_mut(), 0); }
+        unsafe {
+            libc::killpg(pid, libc::SIGKILL);
+            libc::waitpid(pid, std::ptr::null_mut(), 0);
+        }
         assert!(!alive, "retired programs must be terminated and reaped, even if TERM is ignored");
         assert!(before.elapsed() < Duration::from_secs(3));
     }
 
     #[test]
     fn args_split_like_a_shell_without_expansion() {
-        assert_eq!(split_args(r#"-c "/a b/conf.json" --x='y z' $HOME \"q\""#).unwrap(),
-                   ["-c", "/a b/conf.json", "--x=y z", "$HOME", "\"q\""]);
+        assert_eq!(split_args(r#"-c "/a b/conf.json" --x='y z' $HOME \"q\""#).unwrap(), ["-c", "/a b/conf.json", "--x=y z", "$HOME", "\"q\""]);
         assert_eq!(split_args("  ").unwrap(), Vec::<String>::new());
         assert_eq!(split_args("''").unwrap(), [""]);
         assert!(split_args("\"open").is_err());
@@ -268,8 +321,8 @@ mod tests {
 
     #[test]
     fn a_program_needs_an_absolute_path_and_a_port() {
-        let mut p: HashMap<String, String> = [("exec", "/usr/local/bin/tool"), ("args", "-c conf.json"), ("socks-port", "1080")]
-            .into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let mut p: HashMap<String, String> =
+            [("exec", "/usr/local/bin/tool"), ("args", "-c conf.json"), ("socks-port", "1080")].into_iter().map(|(k, v)| (k.into(), v.into())).collect();
         let program = Program::parse(&mut p).unwrap();
         assert_eq!(program, Program { exec: "/usr/local/bin/tool".into(), args: vec!["-c".into(), "conf.json".into()], port: 1080 });
         assert!(p.is_empty());
@@ -300,7 +353,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_programs_own_connections_leave_directly() {
-        let cfg = crate::config::Config::parse("[Proxy]\nTool = external, exec=/bin/sh, socks-port=7890\n[Proxy Group]\nP = select, Tool\n[Rule]\nFINAL,P\n").unwrap();
+        let cfg = crate::config::Config::parse("[Proxy]\nTool = external, exec=/bin/sh, socks-port=7890\n[Proxy Group]\nP = select, Tool\n[Rule]\nFINAL,P\n")
+            .unwrap();
         let router = crate::router::Router::new(&cfg).unwrap();
         let target = crate::util::Target::new("server.example", 443);
         let owner = |path: &str| crate::process::Owner { pid: 1, name: "x".into(), path: Some(path.into()) };
@@ -315,7 +369,9 @@ mod tests {
     fn a_program_is_only_ever_a_chains_first_hop() {
         let base = "[Proxy]\nTool = external, exec=/bin/sh, socks-port=7890\nHK = socks5, hk.example, 1080\n[Proxy Group]\n";
         assert!(crate::router::Router::new(&crate::config::Config::parse(&format!("{base}C = relay, Tool, HK\n[Rule]\nFINAL,C\n")).unwrap()).is_ok());
-        let error = crate::router::Router::new(&crate::config::Config::parse(&format!("{base}C = relay, HK, Tool\n[Rule]\nFINAL,C\n")).unwrap()).err().expect("refused");
+        let error = crate::router::Router::new(&crate::config::Config::parse(&format!("{base}C = relay, HK, Tool\n[Rule]\nFINAL,C\n")).unwrap())
+            .err()
+            .expect("refused");
         assert!(format!("{error:#}").contains("first hop"), "{error:#}");
     }
 
@@ -340,11 +396,15 @@ mod tests {
         retain(&HashSet::new());
         assert!(!RUNNING.lock().contains_key(&program));
         for _ in 0..50 {
-            if unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 { break; }
+            if unsafe { libc::kill(pid as libc::pid_t, 0) } != 0 {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
         let mut status = 0;
-        unsafe { libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG); }
+        unsafe {
+            libc::waitpid(pid as libc::pid_t, &mut status, libc::WNOHANG);
+        }
         assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "the program ended with its node");
 
         let failing = Program { exec: "/usr/bin/false".into(), args: Vec::new(), port };

@@ -1,0 +1,4 @@
+# Closest to how the code was already written; vendor/ keeps its upstream formatting.
+edition = "2021"
+max_width = 160
+use_small_heuristics = "Max"

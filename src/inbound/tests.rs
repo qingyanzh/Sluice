@@ -23,13 +23,17 @@ async fn socks_udp_retirement_keeps_distinct_guard_and_alias_references() {
     let mut routes = HashMap::new();
     let markers = Mutex::new(HashMap::new());
     let mut peers = Vec::new();
-    let keys = [UdpAssociationKey::new("P", "same:443", false, Some(0)),
-                UdpAssociationKey::new("P", "same:443", false, Some(1)),
-                UdpAssociationKey::new("P", "same:443", true, None)];
+    let keys = [
+        UdpAssociationKey::new("P", "same:443", false, Some(0)),
+        UdpAssociationKey::new("P", "same:443", false, Some(1)),
+        UdpAssociationKey::new("P", "same:443", true, None),
+    ];
     for (index, key) in keys.iter().enumerate() {
         let target = format!("guard-reference-{index}:443");
         let live = crate::live::UdpLive::new(crate::live::ConnMeta { target: target.clone(), ..Default::default() });
-        if index == 0 { live.0.close(); }
+        if index == 0 {
+            live.0.close();
+        }
         let last_sent = tokio::time::Instant::now() - if index == 2 { UDP_FLOW_IDLE } else { Duration::ZERO };
         let flow = SocksUdpFlow::new(live, key.clone());
         *flow.activity.lock() = last_sent;
@@ -38,7 +42,10 @@ async fn socks_udp_retirement_keeps_distinct_guard_and_alias_references() {
         routes.insert(target, None);
         let (app, peer) = crate::udp::pipe_pair();
         let UdpPipe { tx, rx } = app;
-        let reply = replies.spawn(async move { std::future::pending::<()>().await; drop(rx); });
+        let reply = replies.spawn(async move {
+            std::future::pending::<()>().await;
+            drop(rx);
+        });
         assocs.insert(key.clone(), SocksUdpAssociation { tx, reply, activity: Arc::new(Mutex::new(last_sent)) });
         peers.push(peer);
     }
@@ -75,10 +82,11 @@ async fn explicit_close_retires_only_the_final_active_shared_reference() {
     let (app, peer) = crate::udp::pipe_pair();
     let UdpPipe { tx, rx } = app;
     let mut replies = tokio::task::JoinSet::new();
-    let reply = replies.spawn(async move { std::future::pending::<()>().await; drop(rx); });
-    let mut assocs = HashMap::from([(key.clone(), SocksUdpAssociation {
-        tx, reply, activity: Arc::new(Mutex::new(tokio::time::Instant::now())),
-    })]);
+    let reply = replies.spawn(async move {
+        std::future::pending::<()>().await;
+        drop(rx);
+    });
+    let mut assocs = HashMap::from([(key.clone(), SocksUdpAssociation { tx, reply, activity: Arc::new(Mutex::new(tokio::time::Instant::now())) })]);
     flows["shared-close-0:443"].live.0.close();
     retire_socks_udp_associations(&mut flows, &mut assocs, &mut routes, &markers);
     assert!(assocs.contains_key(&key));
@@ -112,8 +120,7 @@ async fn socks_udp_failed_first_send_leaves_no_owner_and_closed_transport_can_re
     target.write_socks_addr(&mut packet).unwrap();
     packet.extend_from_slice(b"ping");
     client.send_to(&packet, bound.to_string()).await.unwrap();
-    tokio::time::timeout(Duration::from_millis(100), failed.closed()).await
-        .expect("a failed first send must drop its local reply receiver");
+    tokio::time::timeout(Duration::from_millis(100), failed.closed()).await.expect("a failed first send must drop its local reply receiver");
     assert!(!crate::live::active().iter().any(|flow| flow.meta.target == target.to_string()));
     let (app, mut first) = crate::udp::pipe_pair();
     router.test_datagrams.lock().as_mut().unwrap().push_back(("DIRECT".into(), app));
@@ -124,8 +131,7 @@ async fn socks_udp_failed_first_send_leaves_no_owner_and_closed_transport_can_re
     router.test_datagrams.lock().as_mut().unwrap().push_back(("DIRECT".into(), app));
     client.send_to(&packet, bound.to_string()).await.unwrap();
     assert_eq!(tokio::time::timeout(Duration::from_secs(1), next.rx.recv()).await.unwrap().unwrap().data, b"ping");
-    tokio::time::timeout(Duration::from_millis(100), first.tx.closed()).await
-        .expect("replacing a closed transport must retire its previous reply task");
+    tokio::time::timeout(Duration::from_millis(100), first.tx.closed()).await.expect("replacing a closed transport must retire its previous reply task");
     assert!(!next.tx.is_closed());
     drop(control);
     tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
@@ -161,12 +167,15 @@ async fn assert_socks_idle_associations_retire(alias: bool, close_active: bool) 
     let mut head = [0; 3];
     control.read_exact(&mut head).await.unwrap();
     let bound = crate::udp::read_socks_addr(&mut control).await.unwrap();
-    let packets: Vec<_> = destinations.iter().map(|target| {
-        let mut bytes = vec![0, 0, 0];
-        target.write_socks_addr(&mut bytes).unwrap();
-        bytes.extend_from_slice(b"ping");
-        bytes
-    }).collect();
+    let packets: Vec<_> = destinations
+        .iter()
+        .map(|target| {
+            let mut bytes = vec![0, 0, 0];
+            target.write_socks_addr(&mut bytes).unwrap();
+            bytes.extend_from_slice(b"ping");
+            bytes
+        })
+        .collect();
     for (index, bytes) in packets.iter().enumerate() {
         client.send_to(bytes, bound.to_string()).await.unwrap();
         let packet = tokio::time::timeout(Duration::from_secs(1), peers[if alias { index } else { 0 }].rx.recv()).await.unwrap().unwrap();
@@ -175,7 +184,9 @@ async fn assert_socks_idle_associations_retire(alias: bool, close_active: bool) 
     async fn advance_clock(seconds: u64) {
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(seconds)).await;
-        for _ in 0..4 { tokio::task::yield_now().await; }
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
         tokio::time::resume();
     }
     advance_clock(30).await;
@@ -189,10 +200,11 @@ async fn assert_socks_idle_associations_retire(alias: bool, close_active: bool) 
         while crate::live::active().iter().any(|flow| flow.meta.target == first_name) {
             tokio::task::yield_now().await;
         }
-    }).await.expect("the first destination must actually expire");
+    })
+    .await
+    .expect("the first destination must actually expire");
     if alias {
-        tokio::time::timeout(Duration::from_millis(100), peers[0].tx.closed()).await
-            .expect("the idle alias association must release its reply receiver");
+        tokio::time::timeout(Duration::from_millis(100), peers[0].tx.closed()).await.expect("the idle alias association must release its reply receiver");
         assert!(peers[0].rx.is_closed());
     }
     assert!(!peers[active].tx.is_closed(), "another live target keeps the shared association");
@@ -215,7 +227,9 @@ async fn assert_socks_idle_associations_retire(alias: bool, close_active: bool) 
         client.send_to(&packets[1], bound.to_string()).await.unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(1);
         let packet = loop {
-            if let Ok(packet) = reopened.rx.try_recv() { break packet; }
+            if let Ok(packet) = reopened.rx.try_recv() {
+                break packet;
+            }
             assert!(std::time::Instant::now() < deadline, "closed flow must open a fresh transport");
             // A runnable test prevents automatic paused-clock advancement.
             tokio::task::yield_now().await;
@@ -223,7 +237,8 @@ async fn assert_socks_idle_associations_retire(alias: bool, close_active: bool) 
         assert_eq!(tokio::time::Instant::now(), frozen);
         tokio::time::resume();
         assert_eq!(packet.data, b"ping");
-        tokio::time::timeout(Duration::from_millis(100), peers[active].tx.closed()).await
+        tokio::time::timeout(Duration::from_millis(100), peers[active].tx.closed())
+            .await
             .expect("explicit closure must retire the previous transport despite recent downstream activity");
         assert!(!reopened.tx.is_closed());
         drop(control);
@@ -241,21 +256,22 @@ async fn assert_socks_idle_associations_retire(alias: bool, close_active: bool) 
     // A flow that still receives must stay listed: the guard audit and the
     // API can close only listed flows, and closing it must stop its replies.
     let active_name = if alias { format!("socks-idle-{port}-two.test:{port}") } else { destinations[1].to_string() };
-    let listed = crate::live::active().into_iter().find(|flow| flow.meta.target == active_name)
+    let listed = crate::live::active()
+        .into_iter()
+        .find(|flow| flow.meta.target == active_name)
         .expect("a downstream-only flow must stay listed while its replies are delivered");
     advance_clock(30).await;
     peers[active].tx.send(Packet { addr: destinations[1].clone(), data: b"still flowing".to_vec() }).await.unwrap();
     let (n, _) = tokio::time::timeout(Duration::from_secs(1), client.recv_from(&mut buf)).await.unwrap().unwrap();
     assert_eq!(&buf[3 + parse_socks_addr(&buf[3..n]).unwrap().1..n], b"still flowing");
     advance_clock(31).await;
-    assert!(crate::live::active().iter().any(|flow| flow.id == listed.id),
-        "downstream delivered 31 seconds ago keeps the flow listed");
+    assert!(crate::live::active().iter().any(|flow| flow.id == listed.id), "downstream delivered 31 seconds ago keeps the flow listed");
     listed.close();
     peers[active].tx.send(Packet { addr: destinations[1].clone(), data: b"after close".to_vec() }).await.unwrap();
-    assert!(tokio::time::timeout(Duration::from_millis(200), client.recv_from(&mut buf)).await.is_err(),
-        "a closed flow must not deliver further replies");
+    assert!(tokio::time::timeout(Duration::from_millis(200), client.recv_from(&mut buf)).await.is_err(), "a closed flow must not deliver further replies");
     advance_clock(61).await;
-    tokio::time::timeout(Duration::from_millis(100), peers[active].tx.closed()).await
+    tokio::time::timeout(Duration::from_millis(100), peers[active].tx.closed())
+        .await
         .expect("the final idle reference must retire the association while TCP stays open");
     assert!(peers[active].rx.is_closed());
     let (app, mut reopened) = crate::udp::pipe_pair();
@@ -286,17 +302,17 @@ async fn explicitly_closed_socks_flow_retires_recently_active_transport_before_n
 
 #[test]
 fn udp_associations_keep_guard_ownership_while_plain_flows_share() {
-    let first=super::UdpAssociationKey::new("P","service:443",false,Some(0));
-    let second=super::UdpAssociationKey::new("P","service:443",false,Some(1));
-    let mut associations=std::collections::HashMap::new();
-    associations.insert(first.clone(),"guard zero");
-    associations.insert(second.clone(),"guard one");
-    assert_eq!(associations.len(),2);
-    assert_eq!(associations[&first],"guard zero");
-    assert_eq!(associations[&second],"guard one");
-    assert_ne!(first,super::UdpAssociationKey::new("P","service:443",true,None));
-    assert_eq!(super::UdpAssociationKey::new("P","a:443",false,None),super::UdpAssociationKey::new("P","b:53",false,None));
-    assert_ne!(super::UdpAssociationKey::new("P","a:443",true,None),super::UdpAssociationKey::new("P","b:443",true,None));
+    let first = super::UdpAssociationKey::new("P", "service:443", false, Some(0));
+    let second = super::UdpAssociationKey::new("P", "service:443", false, Some(1));
+    let mut associations = std::collections::HashMap::new();
+    associations.insert(first.clone(), "guard zero");
+    associations.insert(second.clone(), "guard one");
+    assert_eq!(associations.len(), 2);
+    assert_eq!(associations[&first], "guard zero");
+    assert_eq!(associations[&second], "guard one");
+    assert_ne!(first, super::UdpAssociationKey::new("P", "service:443", true, None));
+    assert_eq!(super::UdpAssociationKey::new("P", "a:443", false, None), super::UdpAssociationKey::new("P", "b:53", false, None));
+    assert_ne!(super::UdpAssociationKey::new("P", "a:443", true, None), super::UdpAssociationKey::new("P", "b:443", true, None));
 }
 #[tokio::test]
 async fn socks5_rejects_invalid_request_version_and_reserved_byte() {
@@ -315,32 +331,60 @@ async fn a_pipelined_connect_hello_is_inspected_before_opening_any_outbound() {
     let (_peer, outbound) = tokio::io::duplex(1024);
     *router.test_streams.lock() = Some([(String::from("DIRECT"), Box::new(outbound) as BoxStream)].into());
     let (_client, server) = tokio::io::duplex(65536);
-    tokio::time::timeout(Duration::from_secs(1), open_after_name(
-        server, &router, &Target::new("192.0.2.1", 443), ConnInfo::default(),
-        b"HTTP/1.1 200 Connection Established\r\n\r\n", tls_hello("chatgpt.com"),
-    )).await.unwrap().unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        open_after_name(
+            server,
+            &router,
+            &Target::new("192.0.2.1", 443),
+            ConnInfo::default(),
+            b"HTTP/1.1 200 Connection Established\r\n\r\n",
+            tls_hello("chatgpt.com"),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     let status = router.guard().status_json(&|_| Vec::new());
     assert!(status.contains("sends it directly"), "the pipelined name must be guarded: {status}");
 }
 #[tokio::test]
 async fn lan_clients_are_limited_to_private_addresses_and_may_have_to_authenticate() {
-    let cfg = crate::config::Config::parse("[General]\nallow-lan = true\nhttp-listen = 127.0.0.1:6252\nsocks5-listen = 6253\nlan-auth = me:secret\n[Rule]\nFINAL,DIRECT\n").unwrap();
+    let cfg = crate::config::Config::parse(
+        "[General]\nallow-lan = true\nhttp-listen = 127.0.0.1:6252\nsocks5-listen = 6253\nlan-auth = me:secret\n[Rule]\nFINAL,DIRECT\n",
+    )
+    .unwrap();
     assert_eq!(cfg.general.http_listen.as_deref(), Some("0.0.0.0:6252"));
     assert_eq!(cfg.general.socks5_listen.as_deref(), Some("0.0.0.0:6253"));
     let lan = LanPolicy::new(&cfg.general).unwrap();
-    for (ip, admitted, auth) in [("127.0.0.1", true, false), ("::1", true, false), ("192.168.1.20", true, true), ("10.1.2.3", true, true),
-                                  ("fe80::1", true, true), ("203.0.113.9", false, true), ("8.8.8.8", false, true)] {
+    for (ip, admitted, auth) in [
+        ("127.0.0.1", true, false),
+        ("::1", true, false),
+        ("192.168.1.20", true, true),
+        ("10.1.2.3", true, true),
+        ("fe80::1", true, true),
+        ("203.0.113.9", false, true),
+        ("8.8.8.8", false, true),
+    ] {
         let ip: std::net::IpAddr = ip.parse().unwrap();
         assert_eq!(lan.admits(ip), admitted, "{ip}");
-        if admitted { assert_eq!(lan.credentials_for(ip).is_some(), auth, "{ip}"); }
+        if admitted {
+            assert_eq!(lan.credentials_for(ip).is_some(), auth, "{ip}");
+        }
     }
     let narrow = crate::config::Config::parse("[General]\nlan-allowed-ips = 192.168.8.0/24\n[Rule]\nFINAL,DIRECT\n").unwrap();
     let narrow = LanPolicy::new(&narrow.general).unwrap();
     assert!(narrow.admits("192.168.8.7".parse().unwrap()) && !narrow.admits("192.168.9.7".parse().unwrap()));
-    assert!(crate::config::Config::parse("[General]\ngateway-mode = true\n[Rule]\nFINAL,DIRECT\n").unwrap().general.gateway_mode, "kept, and inactive until enhanced mode runs");
+    assert!(
+        crate::config::Config::parse("[General]\ngateway-mode = true\n[Rule]\nFINAL,DIRECT\n").unwrap().general.gateway_mode,
+        "kept, and inactive until enhanced mode runs"
+    );
     assert!(crate::config::Config::parse("[General]\nlan-auth = nopassword\n[Rule]\nFINAL,DIRECT\n").is_err());
 
-    let head = format!("CONNECT a.example:443 HTTP/1.1\r\nHost: a.example\r\nProxy-Authorization: Basic {}\r\n\r\n", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "me:secret"));
+    let head = format!(
+        "CONNECT a.example:443 HTTP/1.1\r\nHost: a.example\r\nProxy-Authorization: Basic {}\r\n\r\n",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "me:secret")
+    );
     assert!(http_authorized(&head, "me", "secret"));
     assert!(!http_authorized(&head, "me", "other"));
     assert!(!http_authorized("CONNECT a.example:443 HTTP/1.1\r\n\r\n", "me", "secret"));
@@ -416,7 +460,9 @@ async fn http_idle_and_trickling_headers_hit_the_absolute_deadline() {
         let (mut client, mut server) = tokio::io::duplex(1024);
         let writer = tokio::spawn(async move {
             loop {
-                if trickle && client.write_all(b"a").await.is_err() { return; }
+                if trickle && client.write_all(b"a").await.is_err() {
+                    return;
+                }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         });
@@ -431,8 +477,11 @@ async fn http_idle_and_trickling_headers_hit_the_absolute_deadline() {
 async fn socks_deadline_covers_greeting_methods_request_address_and_port() {
     let slots = Arc::new(Semaphore::new(1));
     for partial in [
-        &b""[..], &b"\x05"[..], &b"\x05\x02\x00"[..],
-        &b"\x05\x01\x00"[..], &b"\x05\x01\x00\x05\x01"[..],
+        &b""[..],
+        &b"\x05"[..],
+        &b"\x05\x02\x00"[..],
+        &b"\x05\x01\x00"[..],
+        &b"\x05\x01\x00\x05\x01"[..],
         &b"\x05\x01\x00\x05\x01\x00\x03\x04ab"[..],
         &b"\x05\x01\x00\x05\x01\x00\x01\x7f\x00\x00\x01\x00"[..],
     ] {
@@ -455,17 +504,19 @@ async fn accept_errors_are_retried_instead_of_stopping_the_listener() {
     let mut attempts = 0;
     let result = accept_with_backoff("test", || {
         attempts += 1;
-        std::future::ready(if attempts < 3 {
-            Err(std::io::Error::from_raw_os_error(libc::EMFILE))
-        } else { Ok(42) })
-    }).await;
+        std::future::ready(if attempts < 3 { Err(std::io::Error::from_raw_os_error(libc::EMFILE)) } else { Ok(42) })
+    })
+    .await;
     assert_eq!(result, 42);
     assert_eq!(attempts, 3);
 }
 
 fn tls_hello(name: &str) -> Vec<u8> {
     let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions().unwrap().with_root_certificates(rustls::RootCertStore::empty()).with_no_client_auth();
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(rustls::RootCertStore::empty())
+        .with_no_client_auth();
     let mut client = rustls::ClientConnection::new(Arc::new(tls), name.to_string().try_into().unwrap()).unwrap();
     let mut records = Vec::new();
     client.write_tls(&mut records).unwrap();
@@ -509,7 +560,11 @@ async fn a_proxy_request_for_a_bare_address_is_guarded_by_the_name_it_sends() {
         let r = router.clone();
         let server = tokio::spawn(async move {
             let (sock, _) = listener.accept().await.unwrap();
-            if socks { socks5_conn(sock, r).await } else { http_conn(sock, r).await }
+            if socks {
+                socks5_conn(sock, r).await
+            } else {
+                http_conn(sock, r).await
+            }
         });
         let mut client = TcpStream::connect(addr).await.unwrap();
         let mut reply = vec![0u8; 64];
@@ -530,8 +585,7 @@ async fn a_proxy_request_for_a_bare_address_is_guarded_by_the_name_it_sends() {
         server.await.unwrap().unwrap();
     }
     // Like the tunnel: an address whose hello names a guarded service goes to that name.
-    assert!(crate::conns::recent().iter().any(|c| c.target == "chatgpt.com:443" && c.rule == "GUARD,chatgpt"),
-            "the guard judged it by the name");
+    assert!(crate::conns::recent().iter().any(|c| c.target == "chatgpt.com:443" && c.rule == "GUARD,chatgpt"), "the guard judged it by the name");
 }
 
 /// A router whose rules send `name` DIRECT and everything else to REJECT: a connection
@@ -550,7 +604,11 @@ async fn serve_one(router: Arc<Router>, socks: bool) -> (TcpStream, tokio::task:
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let (sock, _) = listener.accept().await.unwrap();
-        if socks { socks5_conn(sock, router).await } else { http_conn(sock, router).await }
+        if socks {
+            socks5_conn(sock, router).await
+        } else {
+            http_conn(sock, router).await
+        }
     });
     (TcpStream::connect(addr).await.unwrap(), server)
 }
@@ -632,7 +690,7 @@ async fn a_lost_fake_address_goes_by_the_name_it_sends_or_nowhere() {
     let (router, _peer) = fake_ip_router(name, "");
     let (mut client, server) = serve_one(router.clone(), false).await;
     assert!(connect_to(&mut client, false, "198.18.0.251:443".parse().unwrap()).await);
-    client.write_all(b"\x16\x03\x01\x00\x02\x01\x00").await.unwrap();   // a hello with no name in it
+    client.write_all(b"\x16\x03\x01\x00\x02\x01\x00").await.unwrap(); // a hello with no name in it
     let mut buf = [0u8; 8];
     let closed = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf)).await;
     assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "closed: the app asks DNS again");
@@ -661,8 +719,7 @@ async fn a_fake_address_of_a_guarded_name_is_guarded_on_the_proxy_listeners() {
         assert!(matches!(closed, Ok(Ok(0)) | Ok(Err(_))), "refused, not sent directly");
         server.await.unwrap().unwrap();
     }
-    assert!(crate::conns::recent().iter().any(|c| c.target == format!("{name}:443") && c.rule == "GUARD,chatgpt"),
-            "judged by the guard under its name");
+    assert!(crate::conns::recent().iter().any(|c| c.target == format!("{name}:443") && c.rule == "GUARD,chatgpt"), "judged by the guard under its name");
 }
 
 /// SOCKS5 UDP to a fake address: sent to the name it stands for, and every reply comes
@@ -733,15 +790,17 @@ async fn closing_socks_control_cancels_a_blocked_udp_worker_and_its_reply_task()
     tokio::time::timeout(Duration::from_secs(1), async {
         // The live flow is installed only after sending to the protocol pipe;
         // restored input capacity then proves its worker consumed the packet.
-        while !crate::live::active().iter().any(|flow| flow.meta.target == destination.to_string())
-            || observed.capacity() != observed.max_capacity() {
+        while !crate::live::active().iter().any(|flow| flow.meta.target == destination.to_string()) || observed.capacity() != observed.max_capacity() {
             tokio::task::yield_now().await;
         }
-    }).await.expect("SOCKS packet must reach the blocked protocol worker");
+    })
+    .await
+    .expect("SOCKS packet must reach the blocked protocol worker");
     drop(observed);
     drop(control);
     tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
-    tokio::time::timeout(Duration::from_millis(100), remote.tx.closed()).await
+    tokio::time::timeout(Duration::from_millis(100), remote.tx.closed())
+        .await
         .expect("closing control must retire the reply task and release the blocked worker");
     assert!(remote.rx.is_closed());
     let mut received = 0;

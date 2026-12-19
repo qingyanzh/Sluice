@@ -35,19 +35,30 @@ impl Router {
             Host::Domain(name) => Some(name.as_str()),
             Host::Ip(_) => None,
         });
-        let ip = match &target.host { Host::Ip(ip) => Some(*ip), Host::Domain(_) => None };
+        let ip = match &target.host {
+            Host::Ip(ip) => Some(*ip),
+            Host::Domain(_) => None,
+        };
         // The earliest DOMAIN, DOMAIN-SUFFIX or IP-CIDR rule that matches; only the other
         // rules in front of it are checked one by one.
         let first = self.rule_index.first(domain, ip);
         for &i in self.rule_index.scan(ip.is_some()) {
-            if first.is_some_and(|first| i > first) { break; }
+            if first.is_some_and(|first| i > first) {
+                break;
+            }
             let rule = &self.rules[i];
             // Most of these are plain comparisons too: decided here, without the boxed future
             // `eval` needs for the rules that may wait (DNS, process lookup, scripts).
             let hit = match Self::eval_plain(&rule.matcher, target, ctx, domain, resolved) {
                 Some(hit) => hit,
-                None => crate::dns::privacy::using(self.dns(), crate::dns::privacy::Cause::new("rule_match", format!("{rule},{}", rule.policy)),
-                    self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache)).await,
+                None => {
+                    crate::dns::privacy::using(
+                        self.dns(),
+                        crate::dns::privacy::Cause::new("rule_match", format!("{rule},{}", rule.policy)),
+                        self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache),
+                    )
+                    .await
+                }
             };
             if hit {
                 return rule;
@@ -65,7 +76,9 @@ impl Router {
         let mut resolved = None;
         let mut script_cache = HashMap::new();
         for rule in &self.rules {
-            if self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache).await { return rule; }
+            if self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache).await {
+                return rule;
+            }
         }
         self.rules.last().expect("FINAL rule validated")
     }
@@ -110,25 +123,28 @@ impl Router {
             });
             match m {
                 Matcher::Script { name, requires_resolve } => {
-                    if ctx.internal || crate::script::internal() { return false; }
+                    if ctx.internal || crate::script::internal() {
+                        return false;
+                    }
                     let key = (name.clone(), *requires_resolve);
-                    if let Some(value) = script_cache.get(&key) { return *value; }
+                    if let Some(value) = script_cache.get(&key) {
+                        return *value;
+                    }
                     let ip = if *requires_resolve { Self::ip_of(target, false, resolved).await } else { resolved.flatten() };
                     ctx.process().await;
                     let request = serde_json::json!({"hostname":domain,"destPort":target.port,
                         "sourceIP":ctx.src.map(|s| s.ip().to_string()),"sourcePort":ctx.src.map(|s| s.port()),
                         "listenPort":ctx.in_port,"protocol":ctx.proto.name(),"processPath":ctx.known_owner().and_then(|o| o.path.as_deref()),
                         "userAgent":null,"url":ctx.url,"dnsResult":ip.map(|ip| ip.to_string())});
-                    let result = self.scripts.run_named(name,"rule",serde_json::json!({"$request":request})).await.value["matched"].as_bool()==Some(true);
-                    script_cache.insert(key,result); result
+                    let result = self.scripts.run_named(name, "rule", serde_json::json!({"$request":request})).await.value["matched"].as_bool() == Some(true);
+                    script_cache.insert(key, result);
+                    result
                 }
                 Matcher::Final => true,
                 Matcher::Domain(_) | Matcher::DomainSuffix(_) | Matcher::DomainKeyword(_) | Matcher::DomainRegex(_) | Matcher::DomainWildcard { .. } => {
                     domain.is_some_and(|name| m.match_domain(name))
                 }
-                Matcher::IpCidr { cidr, no_resolve, .. } => {
-                    Self::ip_of(target, *no_resolve, resolved).await.is_some_and(|ip| cidr.contains(ip))
-                }
+                Matcher::IpCidr { cidr, no_resolve, .. } => Self::ip_of(target, *no_resolve, resolved).await.is_some_and(|ip| cidr.contains(ip)),
                 Matcher::GeoIp { country, no_resolve } => match Self::ip_of(target, *no_resolve, resolved).await {
                     Some(ip) => self.country(ip).as_deref() == Some(country.as_str()),
                     None => false,
@@ -184,12 +200,7 @@ impl Router {
                         let data = set.data.read();
                         (domain.is_some_and(|name| data.match_domain(name)), data.has_ip_rules(), data.others())
                     };
-                    if domain_hit
-                        || (has_ip
-                            && Self::ip_of(target, *no_resolve, &mut *resolved)
-                                .await
-                                .is_some_and(|ip| set.data.read().match_ip(ip)))
-                    {
+                    if domain_hit || (has_ip && Self::ip_of(target, *no_resolve, &mut *resolved).await.is_some_and(|ip| set.data.read().match_ip(ip))) {
                         return true;
                     }
                     for sub in others.iter() {

@@ -2,24 +2,24 @@
 //! (one domain per line, `.example.com` meaning the domain and its subdomains).
 //! Lists are loaded from a file or URL, cached on disk and refreshed periodically.
 
+use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::io::Read;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use parking_lot::RwLock;
 use std::time::{Duration, SystemTime};
 
-use anyhow::{anyhow, bail, ensure, Context, Result};
 use crate::problem::{Cause, Code, Failure, ResultExt};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use http_body_util::BodyExt;
+use hyper::body::Body;
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use http_body_util::BodyExt;
-use hyper::body::Body;
 
-use crate::rule::{Cidr, Matcher};
 use crate::proxy::trojan::tls_client_alpn;
+use crate::rule::{Cidr, Matcher};
 use crate::util::{connect_tcp, BoxStream};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -55,36 +55,50 @@ pub(crate) async fn as_requested<T>(future: impl std::future::Future<Output = T>
 /// A background download the network kept from running (`netstate`): the cached copy stands
 /// without counting as a failed update; the retry comes once the network works.
 fn network_deferred(error: &anyhow::Error) -> bool {
-    if REQUESTED.try_with(|_| ()).is_ok() || !crate::netstate::is_network(error) { return false; }
+    if REQUESTED.try_with(|_| ()).is_ok() || !crate::netstate::is_network(error) {
+        return false;
+    }
     let _ = NETWORK_DEFERRED.try_with(|deferred| deferred.set(true));
     true
 }
 
-fn note_stale(error: &anyhow::Error) { let _ = STALE_ERROR.try_with(|stale| *stale.borrow_mut() = Some(Failure::of(error))); }
+fn note_stale(error: &anyhow::Error) {
+    let _ = STALE_ERROR.try_with(|stale| *stale.borrow_mut() = Some(Failure::of(error)));
+}
 
 /// Runs a reload as the scheduled update of remote resources.
 pub(crate) async fn as_scheduled_refresh<T>(future: impl std::future::Future<Output = T>) -> T {
     SCHEDULED_REFRESH.scope((), future).await
 }
 
-fn scheduled_refresh() -> bool { SCHEDULED_REFRESH.try_with(|_| ()).is_ok() }
-
-pub(crate) async fn with_refresh_status<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
-    REFRESH_FAILED.scope(std::cell::Cell::new(false), async {
-        let result = future.await;
-        (result, REFRESH_FAILED.with(|failed| failed.get()))
-    }).await
+fn scheduled_refresh() -> bool {
+    SCHEDULED_REFRESH.try_with(|_| ()).is_ok()
 }
 
-fn refresh_failed() { let _ = REFRESH_FAILED.try_with(|failed| failed.set(true)); }
+pub(crate) async fn with_refresh_status<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
+    REFRESH_FAILED
+        .scope(std::cell::Cell::new(false), async {
+            let result = future.await;
+            (result, REFRESH_FAILED.with(|failed| failed.get()))
+        })
+        .await
+}
+
+fn refresh_failed() {
+    let _ = REFRESH_FAILED.try_with(|failed| failed.set(true));
+}
 
 pub(crate) async fn with_startup_cache<T>(future: impl std::future::Future<Output = T>) -> (T, bool) {
-    STARTUP_DEADLINE.scope(tokio::time::Instant::now() + Duration::from_secs(15), async {
-        STARTUP_CACHE.scope(std::cell::Cell::new(false), async {
-            let result = future.await;
-            (result, STARTUP_CACHE.with(|used| used.get()))
-        }).await
-    }).await
+    STARTUP_DEADLINE
+        .scope(tokio::time::Instant::now() + Duration::from_secs(15), async {
+            STARTUP_CACHE
+                .scope(std::cell::Cell::new(false), async {
+                    let result = future.await;
+                    (result, STARTUP_CACHE.with(|used| used.get()))
+                })
+                .await
+        })
+        .await
 }
 
 /// Strict configuration validation may reuse expired resources during a mode switch.
@@ -99,17 +113,23 @@ async fn startup_download<T>(future: impl std::future::Future<Output = Result<T>
         if tokio::time::Instant::now() >= deadline {
             Err(anyhow!("startup download budget exhausted; refresh deferred until readiness"))
         } else {
-            tokio::time::timeout_at(deadline, future).await
-                .context("startup download budget exhausted; refresh deferred until readiness").and_then(|result| result)
+            tokio::time::timeout_at(deadline, future)
+                .await
+                .context("startup download budget exhausted; refresh deferred until readiness")
+                .and_then(|result| result)
         }
     } else {
         return future.await;
     };
-    if result.is_err() { let _ = STARTUP_CACHE.try_with(|used| used.set(true)); }
+    if result.is_err() {
+        let _ = STARTUP_CACHE.try_with(|used| used.set(true));
+    }
     result
 }
 
-fn startup_cache_enabled() -> bool { STARTUP_CACHE.try_with(|_| ()).is_ok() }
+fn startup_cache_enabled() -> bool {
+    STARTUP_CACHE.try_with(|_| ()).is_ok()
+}
 
 fn used_startup_cache(source: &str) {
     let _ = STARTUP_CACHE.try_with(|used| used.set(true));
@@ -174,8 +194,9 @@ impl SetData {
             }
             let ok = match kind {
                 SetKind::Domains => {
-                    if line.contains(['<', '>', '/', ',']) || line.chars().any(char::is_whitespace) { false }
-                    else {
+                    if line.contains(['<', '>', '/', ',']) || line.chars().any(char::is_whitespace) {
+                        false
+                    } else {
                         match line.strip_prefix("+.").or_else(|| line.strip_prefix('.')) {
                             Some(s) => d.suffix.insert(s.to_ascii_lowercase()),
                             None => d.exact.insert(line.to_ascii_lowercase()),
@@ -185,7 +206,10 @@ impl SetData {
                 }
                 SetKind::Rules => d.add_rule(line),
                 SetKind::IpCidrs => match Cidr::parse(line) {
-                    Ok(cidr) => { d.cidr.push(cidr); true }
+                    Ok(cidr) => {
+                        d.cidr.push(cidr);
+                        true
+                    }
                     Err(_) => false,
                 },
                 SetKind::SingBoxBinary | SetKind::MihomoBinary | SetKind::GeoIpDat => false,
@@ -226,10 +250,20 @@ impl SetData {
     }
 
     pub fn len(&self) -> usize {
-        self.exact.len() + self.suffix.len() + self.below.len() + self.keyword.len() + self.regex.len() + self.cidr.len() + self.others.len() + self.raw_suffix.len() + self.ip_ranges.len()
+        self.exact.len()
+            + self.suffix.len()
+            + self.below.len()
+            + self.keyword.len()
+            + self.regex.len()
+            + self.cidr.len()
+            + self.others.len()
+            + self.raw_suffix.len()
+            + self.ip_ranges.len()
     }
 
-    pub fn is_empty(&self) -> bool { self.len() == 0 }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 
     pub fn others(&self) -> Arc<Vec<Matcher>> {
         self.others.clone()
@@ -240,8 +274,11 @@ impl SetData {
     }
 
     pub fn match_domain(&self, domain: &str) -> bool {
-        if self.exact.contains(domain) || self.raw_suffix.iter().any(|s| domain.ends_with(s)) || self.keyword.iter().any(|k| domain.contains(k.as_str()))
-            || self.regex.iter().any(|re| re.is_match(domain)) {
+        if self.exact.contains(domain)
+            || self.raw_suffix.iter().any(|s| domain.ends_with(s))
+            || self.keyword.iter().any(|k| domain.contains(k.as_str()))
+            || self.regex.iter().any(|re| re.is_match(domain))
+        {
             return true;
         }
         let mut rest = domain;
@@ -251,7 +288,10 @@ impl SetData {
                 return true;
             }
             match rest.split_once('.') {
-                Some((_, tail)) => { rest = tail; strictly_below = true; }
+                Some((_, tail)) => {
+                    rest = tail;
+                    strictly_below = true;
+                }
                 None => return false,
             }
         }
@@ -293,21 +333,46 @@ impl RuleSet {
     pub fn new(source: &str, kind: SetKind) -> Arc<Self> {
         let (source, option) = if matches!(kind, SetKind::SingBoxBinary | SetKind::MihomoBinary | SetKind::GeoIpDat) {
             source.rsplit_once('|').map_or((source, None), |(source, option)| (source, Some(option.to_owned())))
-        } else { (source, None) };
+        } else {
+            (source, None)
+        };
         let (download_via, geoip_tag) = if kind == SetKind::GeoIpDat { (None, option) } else { (option, None) };
-        Arc::new(RuleSet { source: source.to_string(), kind, geosite_tag: None, download_via, geoip_tag, data: RwLock::new(SetData::default()), hits: Default::default(), status: Default::default() })
+        Arc::new(RuleSet {
+            source: source.to_string(),
+            kind,
+            geosite_tag: None,
+            download_via,
+            geoip_tag,
+            data: RwLock::new(SetData::default()),
+            hits: Default::default(),
+            status: Default::default(),
+        })
     }
 
     pub fn geosite(tag: &str, source: &str) -> Arc<Self> {
-        Arc::new(RuleSet { source: source.into(), kind: SetKind::Domains, geosite_tag: Some(tag.into()), download_via: None, geoip_tag: None, data: RwLock::new(SetData::default()), hits: Default::default(), status: Default::default() })
+        Arc::new(RuleSet {
+            source: source.into(),
+            kind: SetKind::Domains,
+            geosite_tag: Some(tag.into()),
+            download_via: None,
+            geoip_tag: None,
+            data: RwLock::new(SetData::default()),
+            hits: Default::default(),
+            status: Default::default(),
+        })
     }
 
-    pub fn hit(&self) { self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+    pub fn hit(&self) {
+        self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 
     /// Same source, type and options: the set a reload rebuilt from the same rule.
     fn same_source(&self, other: &RuleSet) -> bool {
-        self.source == other.source && self.kind == other.kind && self.geosite_tag == other.geosite_tag
-            && self.geoip_tag == other.geoip_tag && self.download_via == other.download_via
+        self.source == other.source
+            && self.kind == other.kind
+            && self.geosite_tag == other.geosite_tag
+            && self.geoip_tag == other.geoip_tag
+            && self.download_via == other.download_via
     }
 
     /// After a reload, each set takes the hits of the running router's copy of the same
@@ -317,7 +382,9 @@ impl RuleSet {
     pub(crate) fn carry_hits(new: &[Arc<RuleSet>], old: &[Arc<RuleSet>]) {
         let mut taken = vec![false; old.len()];
         // A set the running router already holds (the same `Arc`) keeps its own count.
-        for (i, previous) in old.iter().enumerate() { taken[i] = new.iter().any(|set| Arc::ptr_eq(set, previous)); }
+        for (i, previous) in old.iter().enumerate() {
+            taken[i] = new.iter().any(|set| Arc::ptr_eq(set, previous));
+        }
         for set in new.iter().filter(|set| !old.iter().any(|previous| Arc::ptr_eq(previous, set))) {
             let Some(i) = (0..old.len()).find(|&i| !taken[i] && old[i].same_source(set)) else { continue };
             taken[i] = true;
@@ -329,7 +396,9 @@ impl RuleSet {
     /// same source instead of matching nothing, so a briefly unreadable list or download does
     /// not silently send its traffic to the next rule. Returns whether it took the old data.
     pub(crate) fn keep_previous_on_failure(&self, previous: &[Arc<RuleSet>]) -> bool {
-        if self.data.read().loaded { return false; }
+        if self.data.read().loaded {
+            return false;
+        }
         let Some(error) = self.status.lock().error.clone() else { return false };
         let Some(old) = previous.iter().find(|old| old.same_source(self) && old.data.read().loaded) else { return false };
         *self.data.write() = old.data.read().clone();
@@ -344,7 +413,9 @@ impl RuleSet {
             Ok((entries, from)) => {
                 *status = SetStatus {
                     updated_at: Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()),
-                    entries: *entries, from: Some(from.clone()), error: None,
+                    entries: *entries,
+                    from: Some(from.clone()),
+                    error: None,
                 };
             }
             Err(e) => status.error = Some(Failure::of(e)),
@@ -365,7 +436,9 @@ impl RuleSet {
     }
 }
 
-fn cache_dir() -> PathBuf { crate::resource_cache::directory() }
+fn cache_dir() -> PathBuf {
+    crate::resource_cache::directory()
+}
 
 /// Response metadata is cached alongside the subscription body. Times are Unix seconds.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
@@ -415,7 +488,9 @@ pub(crate) fn cache_path(source: &str, user_agent: Option<&str>) -> PathBuf {
     cache_dir().join(format!("{}.txt", &hex::encode(hash.finalize())[..24]))
 }
 
-fn age(path: &Path) -> Option<Duration> { crate::resource_cache::age(path) }
+fn age(path: &Path) -> Option<Duration> {
+    crate::resource_cache::age(path)
+}
 
 /// Reads a file or HTTP(S) source, with a disk cache and stale fallback on errors.
 pub async fn fetch(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>) -> Result<FetchResult> {
@@ -440,13 +515,17 @@ const TEMPLATE_KEY: &str = include_str!("../resources/sparkle-public-key.txt");
 /// Where signed templates are published (`<name>.yaml` and `<name>.yaml.sig`).
 fn template_base() -> String {
     #[cfg(test)]
-    if let Ok(base) = TEST_TEMPLATES.try_with(|t| t.0.clone()) { return base; }
+    if let Ok(base) = TEST_TEMPLATES.try_with(|t| t.0.clone()) {
+        return base;
+    }
     std::env::var("SLUICE_TEMPLATE_BASE").unwrap_or_else(|_| "https://sluice.top/downloads/templates".into())
 }
 
 fn template_key() -> String {
     #[cfg(test)]
-    if let Ok(key) = TEST_TEMPLATES.try_with(|t| t.1.clone()) { return key; }
+    if let Ok(key) = TEST_TEMPLATES.try_with(|t| t.1.clone()) {
+        return key;
+    }
     TEMPLATE_KEY.to_string()
 }
 
@@ -472,11 +551,15 @@ pub fn template_version(text: &str) -> u64 {
 /// `# sluice-template-renames: Old=New, Other=New`: groups a template no longer has, and the
 /// group that took over their traffic. Saved choices of the old group carry over.
 pub fn template_renames(text: &str) -> Vec<(String, String)> {
-    template_header(text, "renames").into_iter().flat_map(|v| v.split(',')).filter_map(|pair| {
-        let (old, new) = pair.split_once('=')?;
-        let (old, new) = (old.trim(), new.trim());
-        (!old.is_empty() && !new.is_empty() && old != new).then(|| (old.to_string(), new.to_string()))
-    }).collect()
+    template_header(text, "renames")
+        .into_iter()
+        .flat_map(|v| v.split(','))
+        .filter_map(|pair| {
+            let (old, new) = pair.split_once('=')?;
+            let (old, new) = (old.trim(), new.trim());
+            (!old.is_empty() && !new.is_empty() && old != new).then(|| (old.to_string(), new.to_string()))
+        })
+        .collect()
 }
 
 fn version_parts(version: &str) -> Vec<u64> {
@@ -499,7 +582,8 @@ pub(crate) fn verify_template(text: &str, signature: &str, key: &str) -> Result<
     let engine = base64::engine::general_purpose::STANDARD;
     let key = engine.decode(key.trim()).map_err(|_| anyhow!("invalid template key"))?;
     let signature = engine.decode(signature.trim()).map_err(|_| anyhow!("invalid template signature"))?;
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key).verify(text.as_bytes(), &signature)
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key)
+        .verify(text.as_bytes(), &signature)
         .map_err(|_| anyhow!("template signature does not match"))?;
     template_supports_version(text, env!("SLUICE_VERSION"))?;
     let doc = crate::yaml_nodes::load(text)?;
@@ -539,7 +623,9 @@ fn install_id() -> String {
     if let Ok(bytes) = crate::resource_cache::read(&path) {
         let id = String::from_utf8_lossy(&bytes);
         let id = id.trim();
-        if id.len() >= 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) { return id.to_string(); }
+        if id.len() >= 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return id.to_string();
+        }
     }
     let id = hex::encode(rand::random::<[u8; 16]>());
     let _ = crate::resource_cache::write(&path, id.as_bytes());
@@ -562,8 +648,8 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
     let accepted_path = cache_path(&format!("{url}.sig#accepted"), None);
     // Never go back: not below the built-in copy, nor below the version last accepted here.
     let accepted_version_path = cache_path(&format!("{url}#version"), None);
-    let floor = template_version(builtin).max(crate::resource_cache::read(&accepted_version_path).ok()
-        .and_then(|b| String::from_utf8(b).ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0));
+    let floor = template_version(builtin)
+        .max(crate::resource_cache::read(&accepted_version_path).ok().and_then(|b| String::from_utf8(b).ok()).and_then(|v| v.trim().parse().ok()).unwrap_or(0));
     #[cfg(test)]
     let enabled = std::env::var_os("SLUICE_TEMPLATE_BASE").is_some() || TEST_TEMPLATES.try_with(|_| ()).is_ok();
     #[cfg(not(test))]
@@ -583,7 +669,9 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
                 use base64::Engine;
                 ensure!(base64::engine::general_purpose::STANDARD.decode(text.trim()).map(|s| s.len()) == Ok(64), "invalid template signature");
                 Ok(())
-            }).await?.text;
+            })
+            .await?
+            .text;
             let result = fetch_cached_validated(&url, max_age, None, &cache_path(&url, None), |text| admits(text, &signature)).await?;
             let _ = crate::resource_cache::write(&accepted_path, signature.as_bytes());
             let _ = crate::resource_cache::write(&accepted_version_path, template_version(&result.text).to_string().as_bytes());
@@ -593,7 +681,8 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
             Ok(result) => return Ok(FetchResult { from: "signed", ..result }),
             Err(e) => {
                 let previous = crate::resource_cache::read(&accepted_path).ok().and_then(|sig| String::from_utf8(sig).ok()).and_then(|signature| {
-                    crate::resource_cache::candidates(&cache_path(&url, None)).iter()
+                    crate::resource_cache::candidates(&cache_path(&url, None))
+                        .iter()
                         .filter_map(|p| crate::resource_cache::read(p).ok().and_then(|b| String::from_utf8(b).ok()))
                         .find(|text| admits(text, &signature).is_ok())
                 });
@@ -616,8 +705,16 @@ async fn template(source: &str, max_age: Duration, validate: &impl Fn(&str) -> R
     Ok(FetchResult { text: builtin.to_string(), from: "builtin", metadata: FetchMetadata::default(), last_error: None })
 }
 
-pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_agent: Option<&str>, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
-    if source.starts_with("sluice:") { return template(source, max_age, &validate).await; }
+pub async fn fetch_validated(
+    source: &str,
+    base: &Path,
+    max_age: Duration,
+    user_agent: Option<&str>,
+    validate: impl Fn(&str) -> Result<()>,
+) -> Result<FetchResult> {
+    if source.starts_with("sluice:") {
+        return template(source, max_age, &validate).await;
+    }
     if !(source.starts_with("http://") || source.starts_with("https://")) {
         let path = if source.starts_with("file://") {
             url::Url::parse(source)?.to_file_path().map_err(|_| anyhow!("invalid local file URL"))?
@@ -636,7 +733,9 @@ pub async fn fetch_validated(source: &str, base: &Path, max_age: Duration, user_
 /// whatever its privileges, so the file has to move.
 fn protected_folder(path: &Path) -> Option<&'static str> {
     let parts: Vec<_> = path.components().filter_map(|c| c.as_os_str().to_str()).filter(|c| *c != "/").collect();
-    if parts.len() < 4 || parts[0] != "Users" { return None; }
+    if parts.len() < 4 || parts[0] != "Users" {
+        return None;
+    }
     match (parts[2], parts[3]) {
         ("Desktop", _) => Some("Desktop"),
         ("Documents", _) => Some("Documents"),
@@ -664,32 +763,46 @@ async fn fetch_cached(source: &str, max_age: Duration, user_agent: Option<&str>,
     fetch_cached_validated(source, max_age, user_agent, cache, |_| Ok(())).await
 }
 
-async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Option<&str>, cache: &Path, validate: impl Fn(&str) -> Result<()>) -> Result<FetchResult> {
+async fn fetch_cached_validated(
+    source: &str,
+    max_age: Duration,
+    user_agent: Option<&str>,
+    cache: &Path,
+    validate: impl Fn(&str) -> Result<()>,
+) -> Result<FetchResult> {
     let cached = crate::resource_cache::candidates(cache).into_iter().find_map(|path| {
         let bytes = crate::resource_cache::read(&path).ok()?;
         let text = String::from_utf8(bytes).ok()?;
         validate(&text).ok()?;
-        let metadata = crate::resource_cache::read(&path.with_extension("meta.json")).ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let metadata =
+            crate::resource_cache::read(&path.with_extension("meta.json")).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
         let fresh = age(&path).is_some_and(|age| age < max_age);
         if path != cache || crate::resource_cache::needs_owner_repair(&path) {
             let modified = std::fs::metadata(&path).ok().and_then(|meta| meta.modified().ok());
             let _ = crate::resource_cache::write_dated(cache, text.as_bytes(), modified);
-            if let Ok(bytes) = serde_json::to_vec(&metadata) { let _ = crate::resource_cache::write_dated(&cache.with_extension("meta.json"), &bytes, modified); }
+            if let Ok(bytes) = serde_json::to_vec(&metadata) {
+                let _ = crate::resource_cache::write_dated(&cache.with_extension("meta.json"), &bytes, modified);
+            }
         }
         Some((FetchResult { text, from: "cache", metadata, last_error: None }, fresh))
     });
     if cached.as_ref().is_some_and(|(_, fresh)| *fresh || startup_cache_enabled()) {
         let (mut result, fresh) = cached.unwrap();
-        if !fresh { used_startup_cache(source); result.from = "startup cache"; }
+        if !fresh {
+            used_startup_cache(source);
+            result.from = "startup cache";
+        }
         return Ok(result);
     }
     let downloaded = startup_download(async {
         let result = http_get(source, user_agent).await?;
         validate(&result.text).cause(Code::FetchInvalid, "downloaded resource is invalid")?;
         Ok::<_, anyhow::Error>(result)
-    }).await;
-    if downloaded.is_err() { refresh_failed(); }
+    })
+    .await;
+    if downloaded.is_err() {
+        refresh_failed();
+    }
     match downloaded {
         Ok(result) => {
             let save = || -> Result<()> {
@@ -697,7 +810,9 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
                 write_cache(&cache.with_extension("meta.json"), &serde_json::to_vec(&result.metadata)?)?;
                 Ok(())
             };
-            if let Err(e) = save() { warn!("{source}: cannot write cache: {e:#}"); }
+            if let Err(e) = save() {
+                warn!("{source}: cannot write cache: {e:#}");
+            }
             Ok(result)
         }
         Err(e) => match cached {
@@ -723,7 +838,9 @@ async fn fetch_cached_validated(source: &str, max_age: Duration, user_agent: Opt
 fn read_binary(path: &Path) -> Result<Vec<u8>> {
     // Explicit local assets retain normal file semantics, including user symlinks.
     // Cache entries below use the stricter no-follow reader instead.
-    if std::fs::metadata(path)?.len() > MAX_BODY as u64 { bail!("geosite database too large"); }
+    if std::fs::metadata(path)?.len() > MAX_BODY as u64 {
+        bail!("geosite database too large");
+    }
     Ok(std::fs::read(path)?)
 }
 
@@ -754,12 +871,18 @@ async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>
             let signature = fetch_cached_validated(&signature_url, max_age, None, &cache_path(&signature_url, None), |text| {
                 ensure!(engine.decode(text.trim()).map(|s| s.len()) == Ok(64), "invalid GeoSite signature");
                 Ok(())
-            }).await?.text;
+            })
+            .await?
+            .text;
             let accepted = crate::resource_cache::read(&accepted_path).ok().and_then(|b| String::from_utf8(b).ok());
             let public = engine.decode(key.trim()).map_err(|_| anyhow!("invalid template key"))?;
             // The cached body may still be the previous release, verified by the signature it came with.
-            let verifies = |bytes: &[u8], signature: &str| engine.decode(signature.trim()).ok().is_some_and(|sig|
-                ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &public).verify(bytes, &sig).is_ok());
+            let verifies = |bytes: &[u8], signature: &str| {
+                engine
+                    .decode(signature.trim())
+                    .ok()
+                    .is_some_and(|sig| ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &public).verify(bytes, &sig).is_ok())
+            };
             // Set when the copy in use is the one the current signature belongs to.
             let current = std::sync::atomic::AtomicBool::new(false);
             let data = fetch_binary_cached(&url, max_age, &cache_path(&url, None).with_extension("dat"), None, |bytes| {
@@ -768,12 +891,18 @@ async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>
                 let data = parse(bytes)?;
                 current.store(now, std::sync::atomic::Ordering::Relaxed);
                 Ok(data)
-            }).await?;
-            if current.load(std::sync::atomic::Ordering::Relaxed) { let _ = crate::resource_cache::write(&accepted_path, signature.as_bytes()); }
+            })
+            .await?;
+            if current.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = crate::resource_cache::write(&accepted_path, signature.as_bytes());
+            }
             anyhow::Ok(data)
         };
         match signed.await {
-            Ok(data) => { *UNAVAILABLE.lock() = None; return Ok(data) }
+            Ok(data) => {
+                *UNAVAILABLE.lock() = None;
+                return Ok(data);
+            }
             Err(e) => {
                 *UNAVAILABLE.lock() = Some(std::time::Instant::now());
                 warn!("Sluice GeoSite database unavailable ({e:#}); using {}", crate::geosite::DEFAULT_DATABASE);
@@ -784,11 +913,15 @@ async fn sluice_geosite<T>(max_age: Duration, parse: impl Fn(&[u8]) -> Result<T>
 }
 
 async fn fetch_binary<T>(source: &str, base: &Path, max_age: Duration, via: DownloadVia<'_>, parse: impl Fn(&[u8]) -> Result<T>) -> Result<T> {
-    if source == SLUICE_GEOSITE { return sluice_geosite(max_age, parse).await; }
+    if source == SLUICE_GEOSITE {
+        return sluice_geosite(max_age, parse).await;
+    }
     if !(source.starts_with("http://") || source.starts_with("https://")) {
         let path = if source.starts_with("file://") {
             url::Url::parse(source)?.to_file_path().map_err(|_| anyhow!("invalid local file URL"))?
-        } else { base.join(source) };
+        } else {
+            base.join(source)
+        };
         return parse(&read_binary(&path).with_context(|| format!("read {}", path.display()))?);
     }
     fetch_binary_cached(source, max_age, &cache_path(source, None).with_extension("dat"), via, parse).await
@@ -796,9 +929,12 @@ async fn fetch_binary<T>(source: &str, base: &Path, max_age: Duration, via: Down
 
 pub async fn fetch_bytes(source: &str, base: &Path, max_age: Duration, max_size: usize) -> Result<Vec<u8>> {
     fetch_binary(source, base, max_age, None, |bytes| {
-        if bytes.len() > max_size { bail!("resource exceeds size limit ({max_size} bytes)"); }
+        if bytes.len() > max_size {
+            bail!("resource exceeds size limit ({max_size} bytes)");
+        }
         Ok(bytes.to_vec())
-    }).await
+    })
+    .await
 }
 
 async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, via: DownloadVia<'_>, parse: impl Fn(&[u8]) -> Result<T>) -> Result<T> {
@@ -814,18 +950,25 @@ async fn fetch_binary_cached<T>(source: &str, max_age: Duration, cache: &Path, v
     });
     if cached.as_ref().is_some_and(|(_, fresh)| *fresh || startup_cache_enabled()) {
         let (data, fresh) = cached.unwrap();
-        if !fresh { used_startup_cache(source); }
+        if !fresh {
+            used_startup_cache(source);
+        }
         return Ok(data);
     }
     let downloaded = startup_download(async {
         let result = http_get_bytes(source, None, via).await?;
         let data = parse(&result.bytes)?;
         Ok::<_, anyhow::Error>((result.bytes, data))
-    }).await;
-    if downloaded.is_err() { refresh_failed(); }
+    })
+    .await;
+    if downloaded.is_err() {
+        refresh_failed();
+    }
     match downloaded {
         Ok((bytes, data)) => {
-            if let Err(e) = write_cache(cache, &bytes) { warn!("{source}: cannot write binary cache: {e:#}"); }
+            if let Err(e) = write_cache(cache, &bytes) {
+                warn!("{source}: cannot write binary cache: {e:#}");
+            }
             Ok(data)
         }
         Err(e) => match cached {
@@ -856,19 +999,25 @@ pub(crate) async fn load_on(set: &RuleSet, base: &Path, max_age: Duration, route
 /// stale cache is an error here (the set keeps matching what it had), not a refresh.
 pub(crate) async fn refresh_on(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<usize> {
     match load_reporting(set, base, max_age, router).await {
-        (Ok(_), Some(stale)) => Err(anyhow::Error::new(Cause::from_failure(&stale, format!("rule set {}: download failed, kept the cached copy: {stale}", set.source)))),
+        (Ok(_), Some(stale)) => {
+            Err(anyhow::Error::new(Cause::from_failure(&stale, format!("rule set {}: download failed, kept the cached copy: {stale}", set.source))))
+        }
         (outcome, _) => outcome,
     }
 }
 
 async fn load_reporting(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> (Result<usize>, Option<Failure>) {
-    let ((outcome, stale), deferred) = NETWORK_DEFERRED.scope(std::cell::Cell::new(false), async {
-        let result = STALE_ERROR.scope(std::cell::RefCell::new(None), async {
-            let outcome = load_inner(set, base, max_age, router).await;
-            (outcome, STALE_ERROR.with(|stale| stale.borrow_mut().take()))
-        }).await;
-        (result, NETWORK_DEFERRED.with(|deferred| deferred.get()))
-    }).await;
+    let ((outcome, stale), deferred) = NETWORK_DEFERRED
+        .scope(std::cell::Cell::new(false), async {
+            let result = STALE_ERROR
+                .scope(std::cell::RefCell::new(None), async {
+                    let outcome = load_inner(set, base, max_age, router).await;
+                    (outcome, STALE_ERROR.with(|stale| stale.borrow_mut().take()))
+                })
+                .await;
+            (result, NETWORK_DEFERRED.with(|deferred| deferred.get()))
+        })
+        .await;
     match &stale {
         // Still the cached copy, kept because the network did not let the download run: the
         // last update time and any earlier failure stay as they were.
@@ -893,7 +1042,8 @@ async fn load_reporting(set: &RuleSet, base: &Path, max_age: Duration, router: O
 
 async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<(usize, String)> {
     if let Some(tag) = &set.geosite_tag {
-        let data = fetch_binary(&set.source, base, max_age, None, |bytes| crate::geosite::parse(bytes, tag)).await
+        let data = fetch_binary(&set.source, base, max_age, None, |bytes| crate::geosite::parse(bytes, tag))
+            .await
             .with_context(|| format!("GEOSITE {tag}: database {}", set.source))?;
         let n = data.len();
         *set.data.write() = SetData { loaded: true, ..data };
@@ -901,14 +1051,18 @@ async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Optio
         return Ok((n, "database".into()));
     }
     if matches!(set.kind, SetKind::SingBoxBinary | SetKind::MihomoBinary | SetKind::GeoIpDat) {
-        let via = set.download_via.as_deref().map(|policy| Ok::<_, anyhow::Error>(
-            (router.ok_or_else(|| anyhow!("rule set download policy {policy:?} is not ready"))?, policy)
-        )).transpose()?;
+        let via = set
+            .download_via
+            .as_deref()
+            .map(|policy| Ok::<_, anyhow::Error>((router.ok_or_else(|| anyhow!("rule set download policy {policy:?} is not ready"))?, policy)))
+            .transpose()?;
         let data = fetch_binary(&set.source, base, max_age, via, |bytes| match set.kind {
             SetKind::SingBoxBinary => crate::srs::parse(bytes),
             SetKind::MihomoBinary => crate::mrs::parse(bytes),
             _ => crate::geosite::parse_geoip(bytes, set.geoip_tag.as_deref().ok_or_else(|| anyhow!("GEOIP-DAT requires a country"))?),
-        }).await.with_context(|| format!("binary rule set {}", set.source))?;
+        })
+        .await
+        .with_context(|| format!("binary rule set {}", set.source))?;
         let n = data.len();
         *set.data.write() = SetData { loaded: true, ..data };
         return Ok((n, if set.is_remote() { "network or cache" } else { "file" }.into()));
@@ -919,22 +1073,31 @@ async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Optio
             bail!("rule list contains no supported entries");
         }
         Ok(())
-    }).await.with_context(|| format!("rule set {}", set.source))?;
-    let from = match &result.last_error { Some(e) => format!("{} (download failed: {e})", result.from), None => result.from.to_string() };
+    })
+    .await
+    .with_context(|| format!("rule set {}", set.source))?;
+    let from = match &result.last_error {
+        Some(e) => format!("{} (download failed: {e})", result.from),
+        None => result.from.to_string(),
+    };
     Ok((set.install(&result.text, result.from), from))
 }
 
 /// Re-downloads remote sets every `interval`.
 /// Stops once the sets are dropped (their router was replaced by a reload).
 pub(crate) async fn refresh_task(sets: Vec<Arc<RuleSet>>, interval: Duration, path: String) {
-    refresh_loop(sets,interval,path,|| async {
+    refresh_loop(sets, interval, path, || async {
         crate::netstate::wait_ready().await;
         tokio::time::sleep(crate::netstate::stagger()).await;
-    }).await;
+    })
+    .await;
 }
 
 pub(crate) async fn refresh_loop<F, Fut>(sets: Vec<Arc<RuleSet>>, interval: Duration, path: String, ready: F)
-where F: Fn() -> Fut, Fut: std::future::Future<Output=()> {
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     let remote: Vec<std::sync::Weak<RuleSet>> = sets.iter().filter(|s| s.is_remote()).map(Arc::downgrade).collect();
     let local: Vec<std::sync::Weak<RuleSet>> = sets.iter().filter(|s| !s.is_remote()).map(Arc::downgrade).collect();
     if remote.is_empty() {
@@ -942,24 +1105,23 @@ where F: Fn() -> Fut, Fut: std::future::Future<Output=()> {
     }
     drop(sets);
     loop {
-            tokio::time::sleep(interval).await;
-            // Due, but only downloaded once the network works (`netstate`).
-            ready().await;
-            let live: Vec<Arc<RuleSet>> = remote.iter().filter_map(std::sync::Weak::upgrade).collect();
-            if live.is_empty() {
-                return;
+        tokio::time::sleep(interval).await;
+        // Due, but only downloaded once the network works (`netstate`).
+        ready().await;
+        let live: Vec<Arc<RuleSet>> = remote.iter().filter_map(std::sync::Weak::upgrade).collect();
+        if live.is_empty() {
+            return;
+        }
+        for s in &live {
+            // max_age zero forces a download; the cache is still the fallback.
+            // Categories share one binary database; download it once per cycle.
+            let max_age = if s.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
+            if let Err(e) = crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(load(s, Path::new("."), max_age))).await {
+                warn!("{e:#}");
             }
-            for s in &live {
-                // max_age zero forces a download; the cache is still the fallback.
-                // Categories share one binary database; download it once per cycle.
-                let max_age = if s.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
-                if let Err(e) = crate::resource_cache::with_profile(&path,
-                    crate::resource_cache::transaction(load(s, Path::new("."), max_age))).await {
-                    warn!("{e:#}");
-                }
-            }
-            let every: Vec<Arc<RuleSet>> = live.iter().cloned().chain(local.iter().filter_map(std::sync::Weak::upgrade)).collect();
-            crate::problem::replace("rule_sets", crate::problem::of_rule_sets(&every));
+        }
+        let every: Vec<Arc<RuleSet>> = live.iter().cloned().chain(local.iter().filter_map(std::sync::Weak::upgrade)).collect();
+        crate::problem::replace("rule_sets", crate::problem::of_rule_sets(&every));
     }
 }
 
@@ -969,7 +1131,9 @@ fn decode_body(body: Vec<u8>, encoding: Option<&str>) -> Result<Vec<u8>> {
     fn bounded(reader: impl Read) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         reader.take(MAX_BODY as u64 + 1).read_to_end(&mut out)?;
-        if out.len() > MAX_BODY { bail!("decoded body too large"); }
+        if out.len() > MAX_BODY {
+            bail!("decoded body too large");
+        }
         Ok(out)
     }
     let mut body = body;
@@ -977,8 +1141,7 @@ fn decode_body(body: Vec<u8>, encoding: Option<&str>) -> Result<Vec<u8>> {
         body = match encoding.to_ascii_lowercase().as_str() {
             "" | "identity" => body,
             "gzip" | "x-gzip" => bounded(flate2::read::MultiGzDecoder::new(body.as_slice()))?,
-            "deflate" => bounded(flate2::read::ZlibDecoder::new(body.as_slice()))
-                .or_else(|_| bounded(flate2::read::DeflateDecoder::new(body.as_slice())))?,
+            "deflate" => bounded(flate2::read::ZlibDecoder::new(body.as_slice())).or_else(|_| bounded(flate2::read::DeflateDecoder::new(body.as_slice())))?,
             other => bail!("unsupported Content-Encoding {other:?}"),
         };
     }
@@ -1010,7 +1173,9 @@ fn download_proxy() -> Result<Option<std::net::SocketAddr>> {
 
 fn parse_download_proxy(value: &str) -> Result<std::net::SocketAddr> {
     let addr: std::net::SocketAddr = value.parse().context("invalid download proxy address")?;
-    if !addr.ip().is_loopback() || addr.port() == 0 { bail!("download proxy must be a loopback listener"); }
+    if !addr.ip().is_loopback() || addr.port() == 0 {
+        bail!("download proxy must be a loopback listener");
+    }
     Ok(addr)
 }
 
@@ -1019,7 +1184,9 @@ async fn proxy_tunnel(proxy: std::net::SocketAddr, target: &crate::util::Target)
     tcp.write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes()).await?;
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
-        if head.len() >= 16384 { bail!("download proxy response headers too large"); }
+        if head.len() >= 16384 {
+            bail!("download proxy response headers too large");
+        }
         head.push(tcp.read_u8().await.context("read download proxy response")?);
     }
     let line = std::str::from_utf8(&head)?.lines().next().unwrap_or_default();
@@ -1035,22 +1202,28 @@ type DownloadVia<'a> = Option<(&'a crate::router::Router, &'a str)>;
 async fn download_transport(host: &str, port: u16, attempt: usize, proxy: Option<std::net::SocketAddr>, via: DownloadVia<'_>) -> Result<BoxStream> {
     if let Some((router, policy)) = via {
         let target = crate::util::Target::new(host, port);
-        return router.connect(&router.resolve(policy)?, &target).await?
-            .ok_or_else(|| anyhow!("rule set download rejected by {policy:?}"));
+        return router.connect(&router.resolve(policy)?, &target).await?.ok_or_else(|| anyhow!("rule set download rejected by {policy:?}"));
     }
     let local = host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) || host.eq_ignore_ascii_case("localhost");
     if !local {
         let target = crate::util::Target::new(host, port);
-        if let Some(proxy) = proxy { return proxy_tunnel(proxy, &target).await; }
+        if let Some(proxy) = proxy {
+            return proxy_tunnel(proxy, &target).await;
+        }
         let handle = DOWNLOAD_ROUTER.read().as_ref().and_then(std::sync::Weak::upgrade);
         if let Some(handle) = handle {
             let router = handle.current();
             let decision = router.decide(&target).await?;
-            return router.connect_decided(&decision, &target, &crate::rule::ConnInfo::default()).await?.ok_or_else(|| anyhow!("download rejected by current routing policy"));
+            return router
+                .connect_decided(&decision, &target, &crate::rule::ConnInfo::default())
+                .await?
+                .ok_or_else(|| anyhow!("download rejected by current routing policy"));
         }
     }
     let addresses = crate::util::resolve(host, port).await.cause(Code::FetchDns, "resolve download server")?;
-    if addresses.is_empty() { bail!(Cause::new(Code::FetchDns, "download server has no addresses")); }
+    if addresses.is_empty() {
+        bail!(Cause::new(Code::FetchDns, "download server has no addresses"));
+    }
     let addr = addresses[attempt % addresses.len()];
     Ok(Box::new(connect_tcp(&addr.ip().to_string(), port).await.context("connect download server")?))
 }
@@ -1058,55 +1231,80 @@ async fn download_transport(host: &str, port: u16, attempt: usize, proxy: Option
 fn retryable_download(error: &anyhow::Error) -> bool {
     error.chain().any(|e| {
         if let Some(e) = e.downcast_ref::<std::io::Error>() {
-            return matches!(e.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
-                | std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::TimedOut);
+            return matches!(
+                e.kind(),
+                std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+                    | std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::UnexpectedEof
+                    | std::io::ErrorKind::TimedOut
+            );
         }
-        if let Some(e) = e.downcast_ref::<hyper::Error>() { return e.is_incomplete_message() || e.is_closed(); }
+        if let Some(e) = e.downcast_ref::<hyper::Error>() {
+            return e.is_incomplete_message() || e.is_closed();
+        }
         e.is::<tokio::time::error::Elapsed>()
     })
 }
 
-async fn http_exchange(url: &url::Url, user_agent: &str, attempt: usize, proxy: Option<std::net::SocketAddr>, via: DownloadVia<'_>) -> Result<(u16, http::HeaderMap, bytes::Bytes)> {
+async fn http_exchange(
+    url: &url::Url,
+    user_agent: &str,
+    attempt: usize,
+    proxy: Option<std::net::SocketAddr>,
+    via: DownloadVia<'_>,
+) -> Result<(u16, http::HeaderMap, bytes::Bytes)> {
     let host = url.host_str().ok_or_else(|| anyhow!("URL without host"))?.trim_matches(['[', ']']);
     let port = url.port_or_known_default().ok_or_else(|| anyhow!("URL without port"))?;
     let transport = tokio::time::timeout(Duration::from_secs(8), download_transport(host, port, attempt, proxy, via))
-        .await.cause(Code::FetchTimeout, "connect download server timed out")??;
+        .await
+        .cause(Code::FetchTimeout, "connect download server timed out")??;
     let stream: BoxStream = if url.scheme() == "https" {
         let (connector, sni) = tls_client_alpn(host, None, false, &[b"http/1.1"])?;
-        Box::new(tokio::time::timeout(Duration::from_secs(6), connector.connect(sni, transport))
-            .await.cause(Code::FetchTimeout, "TLS handshake with download server timed out")?.cause(Code::FetchTls, "TLS handshake with download server")?)
-    } else { transport };
+        Box::new(
+            tokio::time::timeout(Duration::from_secs(6), connector.connect(sni, transport))
+                .await
+                .cause(Code::FetchTimeout, "TLS handshake with download server timed out")?
+                .cause(Code::FetchTls, "TLS handshake with download server")?,
+        )
+    } else {
+        transport
+    };
     let path = &url[url::Position::BeforePath..url::Position::AfterQuery];
     let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
-    let request = http::Request::builder().uri(path)
+    let request = http::Request::builder()
+        .uri(path)
         .header(http::header::HOST, authority)
         .header(http::header::USER_AGENT, user_agent)
         .header(http::header::ACCEPT_ENCODING, "gzip")
         .header(http::header::CONNECTION, "close")
         .body(http_body_util::Empty::<bytes::Bytes>::new())?;
-    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
-        .title_case_headers(true).max_buf_size(65536)
-        .handshake(hyper_util::rt::TokioIo::new(stream)).await?;
+    let (mut sender, connection) =
+        hyper::client::conn::http1::Builder::new().title_case_headers(true).max_buf_size(65536).handshake(hyper_util::rt::TokioIo::new(stream)).await?;
     // Dropping this set closes the connection even if the peer ignores
     // Connection: close, or if the enclosing download times out.
     let mut driver = tokio::task::JoinSet::new();
     driver.spawn(connection);
-    let response = tokio::time::timeout(DOWNLOAD_STALL, sender.send_request(request)).await
-        .cause(Code::FetchTimeout, "download server did not answer")?.context("read HTTP response")?;
+    let response = tokio::time::timeout(DOWNLOAD_STALL, sender.send_request(request))
+        .await
+        .cause(Code::FetchTimeout, "download server did not answer")?
+        .context("read HTTP response")?;
     let (parts, body) = response.into_parts();
-    if body.size_hint().lower() > MAX_BODY as u64 { bail!("HTTP body too large"); }
+    if body.size_hint().lower() > MAX_BODY as u64 {
+        bail!("HTTP body too large");
+    }
     // Hyper finishes Content-Length/chunked bodies at their protocol boundary instead of
     // waiting for a possibly delayed TCP/TLS EOF. A slow link may take long for a large
     // database; only a transfer that stops (`DOWNLOAD_STALL` without data) times out.
     let mut body = http_body_util::Limited::new(body, MAX_BODY);
     let mut bytes = Vec::new();
-    while let Some(frame) = tokio::time::timeout(DOWNLOAD_STALL, body.frame()).await
-        .cause(Code::FetchTimeout, "download stalled")? {
+    while let Some(frame) = tokio::time::timeout(DOWNLOAD_STALL, body.frame()).await.cause(Code::FetchTimeout, "download stalled")? {
         let frame = frame.map_err(anyhow::Error::from_boxed).context("read HTTP body")?;
-        if let Ok(data) = frame.into_data() { bytes.extend_from_slice(&data); }
+        if let Ok(data) = frame.into_data() {
+            bytes.extend_from_slice(&data);
+        }
     }
     Ok::<_, anyhow::Error>((parts.status.as_u16(), parts.headers, bytes::Bytes::from(bytes)))
-
 }
 
 async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia<'_>) -> Result<BinaryDownload> {
@@ -1115,7 +1313,9 @@ async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia
     let proxy = download_proxy()?;
     let mut url = url::Url::parse(source)?;
     for redirects in 0..=5 {
-        if !matches!(url.scheme(), "http" | "https") { bail!("unsupported URL scheme"); }
+        if !matches!(url.scheme(), "http" | "https") {
+            bail!("unsupported URL scheme");
+        }
         let attempt_network = crate::netstate::Attempt::begin();
         let (status, headers, body) = tokio::time::timeout(DOWNLOAD_LIMIT, async {
             for attempt in 0..3 {
@@ -1128,10 +1328,16 @@ async fn http_get_bytes(source: &str, user_agent: Option<&str>, via: DownloadVia
                 }
             }
             unreachable!()
-        }).await.cause(Code::FetchTimeout, "download timed out").and_then(|r| r).map_err(|e| attempt_network.tag(e))?;
+        })
+        .await
+        .cause(Code::FetchTimeout, "download timed out")
+        .and_then(|r| r)
+        .map_err(|e| attempt_network.tag(e))?;
         let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).map(str::trim);
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
-            if redirects == 5 { bail!("too many redirects (limit 5)"); }
+            if redirects == 5 {
+                bail!("too many redirects (limit 5)");
+            }
             let location = header("location").ok_or_else(|| anyhow!("HTTP {status}: redirect without Location"))?;
             url = url.join(location)?;
             continue;

@@ -36,17 +36,9 @@ fn k1_sample_rate_and_latency_boundaries() {
         (98, 2, 500, "problem"),
         (89, 11, 1, "problem"),
     ] {
-        assert_eq!(
-            summary(ok, failed, Some(ms)).verdict,
-            Some(verdict),
-            "{ok}/{failed}/{ms}"
-        );
+        assert_eq!(summary(ok, failed, Some(ms)).verdict, Some(verdict), "{ok}/{failed}/{ms}");
     }
-    assert_eq!(
-        summary(10, 0, None).verdict,
-        None,
-        "missing timing cannot certify normal"
-    );
+    assert_eq!(summary(10, 0, None).verdict, None, "missing timing cannot certify normal");
     assert_eq!(summary(9, 1, None).verdict, Some("attention"));
 }
 
@@ -77,16 +69,10 @@ fn k1_later_io_failure_revises_success_without_double_counting() {
     assert_eq!(window.snapshot(now).success, 1);
     *connection.failure.lock() = Some(Failure::new(Code::Timeout, Stage::Node));
     let s = window.snapshot(now);
-    assert_eq!(
-        (s.total, s.success, s.node_failures, s.connect_ms),
-        (1, 0, 1, None)
-    );
+    assert_eq!((s.total, s.success, s.node_failures, s.connect_ms), (1, 0, 1, None));
     *connection.failure.lock() = Some(Failure::new(Code::Tls, Stage::Target));
     let s = window.snapshot(now);
-    assert_eq!(
-        (s.total, s.success, s.node_failures, s.success_rate),
-        (1, 0, 0, None)
-    );
+    assert_eq!((s.total, s.success, s.node_failures, s.success_rate), (1, 0, 0, None));
 }
 
 #[test]
@@ -102,16 +88,7 @@ fn k1_target_only_samples_do_not_satisfy_minimum_or_improve_rate() {
     assert_eq!(window.snapshot(now).verdict, None);
     window.record(now, None, traffic(Some(Stage::Node)));
     let s = window.snapshot(now);
-    assert_eq!(
-        (
-            s.total,
-            s.success,
-            s.node_failures,
-            s.success_rate,
-            s.verdict
-        ),
-        (110, 9, 1, Some(0.9), Some("attention"))
-    );
+    assert_eq!((s.total, s.success, s.node_failures, s.success_rate, s.verdict), (110, 9, 1, Some(0.9), Some("attention")));
 }
 
 #[test]
@@ -121,19 +98,13 @@ fn k1_five_minute_window_expires_on_read_and_on_record() {
     for _ in 0..10 {
         window.record(now, Some(1), traffic(None));
     }
-    assert_eq!(
-        window.snapshot(now + Duration::from_millis(299999)).total,
-        10
-    );
+    assert_eq!(window.snapshot(now + Duration::from_millis(299999)).total, 10);
     assert_eq!(window.snapshot(now + Duration::from_secs(300)).total, 0);
     assert!(window.samples.is_empty());
     window.record(now, Some(1), traffic(None));
     window.record(now + Duration::from_secs(301), Some(1), traffic(None));
     assert_eq!(window.samples.len(), 1);
-    assert_eq!(
-        window.snapshot(now + Duration::from_secs(601)).verdict,
-        None
-    );
+    assert_eq!(window.snapshot(now + Duration::from_secs(601)).verdict, None);
     assert!(window.samples.is_empty());
 }
 

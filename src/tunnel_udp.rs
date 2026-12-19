@@ -12,15 +12,7 @@ pub(crate) async fn send(
 ) -> Result<()> {
     match (socket.local_addr()?, destination) {
         (SocketAddr::V6(source), SocketAddr::V6(destination)) if payload.len() + 48 > mtu => {
-            for packet in fragments(
-                *source.ip(),
-                source.port(),
-                *destination.ip(),
-                destination.port(),
-                payload,
-                mtu,
-                rand::random(),
-            )? {
+            for packet in fragments(*source.ip(), source.port(), *destination.ip(), destination.port(), payload, mtu, rand::random())? {
                 outgoing.send(packet).await?;
             }
         }
@@ -97,10 +89,7 @@ mod tests {
             assert!(packet.len() <= 1280);
             assert_eq!(&packet[6..8], &[44, 64]);
             assert_eq!(&packet[40..42], &[17, 0]);
-            assert_eq!(
-                u16::from_be_bytes(packet[42..44].try_into().unwrap()) & !7,
-                udp.len() as u16
-            );
+            assert_eq!(u16::from_be_bytes(packet[42..44].try_into().unwrap()) & !7, udp.len() as u16);
             assert_eq!(packet[43] & 1, u8::from(index + 1 != packets.len()));
             assert_eq!(&packet[44..48], &42u32.to_be_bytes());
             udp.extend_from_slice(&packet[48..]);
@@ -123,10 +112,7 @@ mod tests {
         let complete = complete.expect("all fragments received in reverse order");
         assert_eq!(complete[6], 17);
         assert_eq!(&complete[40..], udp);
-        assert_eq!(
-            u16::from_be_bytes(complete[4..6].try_into().unwrap()) as usize,
-            udp.len()
-        );
+        assert_eq!(u16::from_be_bytes(complete[4..6].try_into().unwrap()) as usize, udp.len());
         let mut overlaps = Reassembler::default();
         assert!(overlaps.feed(packets[0].clone()).is_none());
         assert!(overlaps.feed(packets[0].clone()).is_none());
@@ -176,10 +162,7 @@ impl Reassembler {
                 return None;
             }
         }
-        if next != 44
-            || offset + 8 > packet.len()
-            || usize::from(u16::from_be_bytes([packet[4], packet[5]])) + 40 != packet.len()
-        {
+        if next != 44 || offset + 8 > packet.len() || usize::from(u16::from_be_bytes([packet[4], packet[5]])) + 40 != packet.len() {
             return None;
         }
         let key = (
@@ -192,24 +175,13 @@ impl Reassembler {
         let more = field & 1 != 0;
         let data = &packet[offset + 8..];
         let end = start + data.len();
-        if packet[offset + 1] != 0
-            || field & 6 != 0
-            || data.is_empty()
-            || more && !data.len().is_multiple_of(8)
-            || end + offset - 40 > 65535
-        {
+        if packet[offset + 1] != 0 || field & 6 != 0 || data.is_empty() || more && !data.len().is_multiple_of(8) || end + offset - 40 > 65535 {
             self.pending.remove(&key);
             return None;
         }
-        self.pending
-            .retain(|_, value| value.touched.elapsed() < std::time::Duration::from_secs(30));
+        self.pending.retain(|_, value| value.touched.elapsed() < std::time::Duration::from_secs(30));
         if !self.pending.contains_key(&key) && self.pending.len() >= 32 {
-            if let Some(oldest) = self
-                .pending
-                .iter()
-                .min_by_key(|(_, value)| value.touched)
-                .map(|(key, _)| *key)
-            {
+            if let Some(oldest) = self.pending.iter().min_by_key(|(_, value)| value.touched).map(|(key, _)| *key) {
                 self.pending.remove(&oldest);
             }
         }
@@ -221,29 +193,15 @@ impl Reassembler {
             length: None,
             touched: std::time::Instant::now(),
         });
-        let overlap = partial
-            .pieces
-            .range(..=start)
-            .next_back()
-            .is_some_and(|(at, bytes)| *at + bytes.len() > start)
-            || partial
-                .pieces
-                .range(start..)
-                .next()
-                .is_some_and(|(at, _)| *at < end);
+        let overlap = partial.pieces.range(..=start).next_back().is_some_and(|(at, bytes)| *at + bytes.len() > start)
+            || partial.pieces.range(start..).next().is_some_and(|(at, _)| *at < end);
         let inconsistent = partial.prefix.len() != offset
             || partial.previous_next != previous_next
             || partial.next != packet[offset]
             || partial.prefix[..4] != packet[..4]
             || partial.prefix[6..] != packet[6..offset]
-            || partial
-                .length
-                .is_some_and(|length| end > length || !more && end != length)
-            || !more
-                && partial
-                    .pieces
-                    .iter()
-                    .any(|(at, bytes)| *at + bytes.len() > end);
+            || partial.length.is_some_and(|length| end > length || !more && end != length)
+            || !more && partial.pieces.iter().any(|(at, bytes)| *at + bytes.len() > end);
         if overlap || inconsistent {
             self.pending.remove(&key);
             return None;

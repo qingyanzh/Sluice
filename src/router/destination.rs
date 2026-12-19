@@ -29,7 +29,9 @@ impl Router {
         let Host::Ip(ip) = &raw.host else { return Ok(raw.clone()) };
         if let Some(pool) = crate::fakeip::current().filter(|pool| pool.contains_ip(ip)) {
             let std::net::IpAddr::V4(v4) = ip.to_canonical() else { unreachable!("the pool holds IPv4 only") };
-            if let Some(name) = pool.lookup(v4) { return Ok(Target::new(&name, raw.port)); }
+            if let Some(name) = pool.lookup(v4) {
+                return Ok(Target::new(&name, raw.port));
+            }
             if let Some(name) = sniffed {
                 pool.stats().stale_named.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 log::debug!("{raw}: fake address not in the table any more; going by the name it sent, {name}");
@@ -69,7 +71,9 @@ impl Router {
 
 /// A name a hello can carry: letters, digits, `-`, `_`, `.`, not an address.
 fn is_domain(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 253 && name.parse::<std::net::IpAddr>().is_err()
+    !name.is_empty()
+        && name.len() <= 253
+        && name.parse::<std::net::IpAddr>().is_err()
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 

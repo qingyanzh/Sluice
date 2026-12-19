@@ -112,9 +112,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for VlessStream<S> {
                 return Poll::Ready(Err(eof("closed before response header")));
             }
             this.head = match this.head {
-                Head::Version if got[0] != 0 => {
-                    return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, "vless: bad response version")))
-                }
+                Head::Version if got[0] != 0 => return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, "vless: bad response version"))),
                 Head::Version => Head::AddonsLen,
                 Head::AddonsLen if got[0] == 0 => Head::Done,
                 Head::AddonsLen => Head::Addons(got[0] as usize),
@@ -210,9 +208,10 @@ mod tests {
         let transport = Transport::new("memory.invalid".into(), 1, false, None, false, None).unwrap();
         let node = VlessServer::new(transport, "b831381d-6324-4d53-ad4f-8cda48b30811", None).unwrap();
         let header = request_header(&node.uuid, None, CMD_MUX, None).unwrap();
-        let mux = crate::proxy::singmux::Mux::new(crate::proxy::singmux::Base::Vless(node), crate::proxy::singmux::MuxOptions {
-            protocol: crate::proxy::singmux::Protocol::Smux, padding: false, only_tcp: true,
-        });
+        let mux = crate::proxy::singmux::Mux::new(
+            crate::proxy::singmux::Base::Vless(node),
+            crate::proxy::singmux::MuxOptions { protocol: crate::proxy::singmux::Protocol::Smux, padding: false, only_tcp: true },
+        );
         let target = Target::new("1.1.1.1", 53);
         let (wire, mut peer) = tokio::io::duplex(4096);
         let mut pipe = crate::transport::through(Box::new(wire), mux.open_udp_unshared(&target)).await.unwrap();

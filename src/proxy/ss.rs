@@ -213,7 +213,8 @@ enum Mode {
 }
 
 /// Stream ciphers (no integrity protection; for old servers only).
-const STREAM_METHODS: &[&str] = &["aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr", "chacha20", "chacha20-ietf", "rc4-md5"];
+const STREAM_METHODS: &[&str] =
+    &["aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr", "chacha20", "chacha20-ietf", "rc4-md5"];
 
 type Seal = Box<dyn Fn(&[u8]) -> Vec<u8> + Send>;
 type Open = Box<dyn Fn(&[u8]) -> Result<Vec<u8>> + Send>;
@@ -229,7 +230,9 @@ async fn stream_encrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         let n = src.read(&mut buf).await?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         enc(&mut buf[..n]);
         dst.write_all(&buf[..n]).await?;
     }
@@ -248,7 +251,9 @@ async fn stream_decrypt_loop<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(method
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         let n = src.read(&mut buf).await?;
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         dec(&mut buf[..n]);
         dst.write_all(&buf[..n]).await?;
     }
@@ -266,7 +271,9 @@ fn stream_udp_seal(method: &str, key: &[u8], plain: &[u8]) -> Vec<u8> {
 
 fn stream_udp_open(method: &str, key: &[u8], packet: &[u8]) -> Result<Vec<u8>> {
     let n = crate::proxy::ssr::iv_len(method);
-    if packet.len() <= n { bail!("shadowsocks UDP packet too short"); }
+    if packet.len() <= n {
+        bail!("shadowsocks UDP packet too short");
+    }
     let mut data = packet[n..].to_vec();
     crate::proxy::ssr::stream_cipher(method, key, &packet[..n], false)(&mut data);
     Ok(data)
@@ -382,29 +389,41 @@ impl SsServer {
             Mode::Aead(method, key) => {
                 let (method, k1, k2) = (*method, key.clone(), key.clone());
                 tasks.spawn(async move {
-                    if let Err(e) = encrypt_loop(method, &k1, header, ird, wr).await { debug!("ss upstream closed: {e:#}"); }
+                    if let Err(e) = encrypt_loop(method, &k1, header, ird, wr).await {
+                        debug!("ss upstream closed: {e:#}");
+                    }
                 });
                 tasks.spawn(async move {
-                    if let Err(e) = decrypt_loop(method, &k2, rd, iwr).await { debug!("ss downstream closed: {e:#}"); }
+                    if let Err(e) = decrypt_loop(method, &k2, rd, iwr).await {
+                        debug!("ss downstream closed: {e:#}");
+                    }
                 });
             }
             Mode::S2022(s) => {
                 let salt = s.new_salt();
                 let (up, down, request) = (s.clone(), s.clone(), salt.clone());
                 tasks.spawn(async move {
-                    if let Err(e) = up.encrypt_loop(header, salt, ird, wr).await { debug!("ss2022 upstream closed: {e:#}"); }
+                    if let Err(e) = up.encrypt_loop(header, salt, ird, wr).await {
+                        debug!("ss2022 upstream closed: {e:#}");
+                    }
                 });
                 tasks.spawn(async move {
-                    if let Err(e) = down.decrypt_loop(&request, rd, iwr).await { debug!("ss2022 downstream closed: {e:#}"); }
+                    if let Err(e) = down.decrypt_loop(&request, rd, iwr).await {
+                        debug!("ss2022 downstream closed: {e:#}");
+                    }
                 });
             }
             Mode::Stream(name, key) => {
                 let (n1, n2, k1, k2) = (name.clone(), name.clone(), key.clone(), key.clone());
                 tasks.spawn(async move {
-                    if let Err(e) = stream_encrypt_loop(&n1, &k1, header, ird, wr).await { debug!("ss stream upstream closed: {e:#}"); }
+                    if let Err(e) = stream_encrypt_loop(&n1, &k1, header, ird, wr).await {
+                        debug!("ss stream upstream closed: {e:#}");
+                    }
                 });
                 tasks.spawn(async move {
-                    if let Err(e) = stream_decrypt_loop(&n2, &k2, rd, iwr).await { debug!("ss stream downstream closed: {e:#}"); }
+                    if let Err(e) = stream_decrypt_loop(&n2, &k2, rd, iwr).await {
+                        debug!("ss stream downstream closed: {e:#}");
+                    }
                 });
             }
         }
@@ -445,13 +464,17 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_the_app_stream_closes_a_silent_peer_in_every_cipher_mode() {
-        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
         struct Closed(Arc<AtomicBool>);
-        impl Drop for Closed { fn drop(&mut self) { self.0.store(true, Ordering::SeqCst); } }
-        for (method, password) in [
-            ("aes-128-gcm", "secret"), ("aes-128-cfb", "secret"),
-            ("2022-blake3-aes-128-gcm", "BwcHBwcHBwcHBwcHBwcHBw=="),
-        ] {
+        impl Drop for Closed {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        for (method, password) in [("aes-128-gcm", "secret"), ("aes-128-cfb", "secret"), ("2022-blake3-aes-128-gcm", "BwcHBwcHBwcHBwcHBwcHBw==")] {
             let node = SsServer::new("must-not-dial.invalid".into(), 443, method, password, None).unwrap();
             let (raw, mut peer) = tokio::io::duplex(65536);
             let closed = Arc::new(AtomicBool::new(false));
@@ -461,25 +484,32 @@ mod tests {
             assert!(tokio::time::timeout(std::time::Duration::from_secs(1), peer.read(&mut request)).await.unwrap().unwrap() > 0);
             drop(stream);
             tokio::time::timeout(std::time::Duration::from_secs(1), async {
-                while !closed.load(Ordering::SeqCst) { tokio::task::yield_now().await; }
-            }).await.expect("silent peer socket must be released when the app stream is dropped");
+                while !closed.load(Ordering::SeqCst) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("silent peer socket must be released when the app stream is dropped");
         }
     }
     use super::*;
 
     #[tokio::test]
     async fn hysteria2_relay_hops_ports_after_real_http3_auth_without_losing_udp_session() {
+        use parking_lot::Mutex;
         use std::collections::{HashMap, HashSet};
         use std::net::SocketAddr;
         use std::sync::Arc;
-        use parking_lot::Mutex;
         use std::time::Duration;
         use tokio::net::UdpSocket;
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into());
         let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], key).unwrap();
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key)
+            .unwrap();
         tls.alpn_protocols = vec![b"h3".to_vec()];
         let config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
         let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
@@ -497,7 +527,11 @@ mod tests {
                 while stream.recv_data().await.unwrap().is_some() {}
                 stream.send_response(http::Response::builder().status(233).header("Hysteria-UDP", "true").body(()).unwrap()).await.unwrap();
                 stream.finish().await.unwrap();
-                loop { if http3.accept().await.unwrap().is_none() { break; } }
+                loop {
+                    if http3.accept().await.unwrap().is_none() {
+                        break;
+                    }
+                }
             };
             let packets = async {
                 loop {
@@ -535,7 +569,8 @@ mod tests {
                     forward.connect(server_address).await.unwrap();
                     let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(256);
                     slot.insert(tx);
-                    let entry = entry.clone(); let key = key.clone();
+                    let entry = entry.clone();
+                    let key = key.clone();
                     tokio::spawn(async move {
                         let mut response = vec![0; 65535];
                         loop {
@@ -568,30 +603,55 @@ mod tests {
         }
         assert_eq!(*observed.lock(), HashSet::from(ports));
         stop_tx.send(()).unwrap();
-        peer.await.unwrap(); relay.abort();
+        peer.await.unwrap();
+        relay.abort();
     }
 
     #[tokio::test]
     async fn udp_relay_encrypts_every_hop_and_preserves_reply_source() {
-        let entry=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let exit=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let entry_port=entry.local_addr().unwrap().port();let exit_address=exit.local_addr().unwrap();
-        let method=Method::Aes128Gcm;let key=evp_bytes_to_key(b"secret",method.key_len());let entry_key=key.clone();
-        let first=tokio::spawn(async move {
-            let mut bytes=vec![0;65535];let(count,client)=entry.recv_from(&mut bytes).await.unwrap();
-            let plain=udp_open(method,&entry_key,&bytes[..count]).unwrap();let(addr,offset)=parse_socks_addr(&plain).unwrap();assert_eq!(addr.to_string(),exit_address.to_string());
-            entry.send_to(&plain[offset..],exit_address).await.unwrap();let(count,source)=entry.recv_from(&mut bytes).await.unwrap();assert_eq!(source,exit_address);
-            let mut plain=Vec::new();Target::from(source).write_socks_addr(&mut plain).unwrap();plain.extend_from_slice(&bytes[..count]);entry.send_to(&udp_seal(method,&entry_key,&plain),client).await.unwrap();
+        let entry = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let exit = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let entry_port = entry.local_addr().unwrap().port();
+        let exit_address = exit.local_addr().unwrap();
+        let method = Method::Aes128Gcm;
+        let key = evp_bytes_to_key(b"secret", method.key_len());
+        let entry_key = key.clone();
+        let first = tokio::spawn(async move {
+            let mut bytes = vec![0; 65535];
+            let (count, client) = entry.recv_from(&mut bytes).await.unwrap();
+            let plain = udp_open(method, &entry_key, &bytes[..count]).unwrap();
+            let (addr, offset) = parse_socks_addr(&plain).unwrap();
+            assert_eq!(addr.to_string(), exit_address.to_string());
+            entry.send_to(&plain[offset..], exit_address).await.unwrap();
+            let (count, source) = entry.recv_from(&mut bytes).await.unwrap();
+            assert_eq!(source, exit_address);
+            let mut plain = Vec::new();
+            Target::from(source).write_socks_addr(&mut plain).unwrap();
+            plain.extend_from_slice(&bytes[..count]);
+            entry.send_to(&udp_seal(method, &entry_key, &plain), client).await.unwrap();
         });
-        let last=tokio::spawn(async move {
-            let mut bytes=vec![0;65535];let(count,client)=exit.recv_from(&mut bytes).await.unwrap();
-            let plain=udp_open(method,&key,&bytes[..count]).unwrap();let(addr,offset)=parse_socks_addr(&plain).unwrap();assert_eq!(addr.to_string(),"[2001:db8::8]:5353");assert_eq!(&plain[offset..],b"ping");
-            let mut response=Vec::new();Target::new("2001:db8::8",5353).write_socks_addr(&mut response).unwrap();response.extend_from_slice(b"pong");exit.send_to(&udp_seal(method,&key,&response),client).await.unwrap();
+        let last = tokio::spawn(async move {
+            let mut bytes = vec![0; 65535];
+            let (count, client) = exit.recv_from(&mut bytes).await.unwrap();
+            let plain = udp_open(method, &key, &bytes[..count]).unwrap();
+            let (addr, offset) = parse_socks_addr(&plain).unwrap();
+            assert_eq!(addr.to_string(), "[2001:db8::8]:5353");
+            assert_eq!(&plain[offset..], b"ping");
+            let mut response = Vec::new();
+            Target::new("2001:db8::8", 5353).write_socks_addr(&mut response).unwrap();
+            response.extend_from_slice(b"pong");
+            exit.send_to(&udp_seal(method, &key, &response), client).await.unwrap();
         });
         let config=crate::config::Config::parse(&format!("[Proxy]\nA=ss,127.0.0.1,{entry_port},encrypt-method=aes-128-gcm,password=secret\nB=ss,127.0.0.1,{},encrypt-method=aes-128-gcm,password=secret\n[Proxy Group]\nChain=relay,A,B\n[Rule]\nFINAL,Chain",exit_address.port())).unwrap();
-        let router=crate::router::Router::new(&config).unwrap();let target=Target::new("2001:db8::8",5353);let mut pipe=router.open_udp("Chain",&target).await.unwrap();
-        pipe.tx.send(Packet{addr:target,data:b"ping".to_vec()}).await.unwrap();
-        let packet=tokio::time::timeout(std::time::Duration::from_secs(3),pipe.rx.recv()).await.unwrap().unwrap();assert_eq!(packet.addr.to_string(),"[2001:db8::8]:5353");assert_eq!(packet.data,b"pong");first.await.unwrap();last.await.unwrap();
+        let router = crate::router::Router::new(&config).unwrap();
+        let target = Target::new("2001:db8::8", 5353);
+        let mut pipe = router.open_udp("Chain", &target).await.unwrap();
+        pipe.tx.send(Packet { addr: target, data: b"ping".to_vec() }).await.unwrap();
+        let packet = tokio::time::timeout(std::time::Duration::from_secs(3), pipe.rx.recv()).await.unwrap().unwrap();
+        assert_eq!(packet.addr.to_string(), "[2001:db8::8]:5353");
+        assert_eq!(packet.data, b"pong");
+        first.await.unwrap();
+        last.await.unwrap();
     }
 
     #[tokio::test]
@@ -628,9 +688,8 @@ mod tests {
     async fn owner_close_cancels_blocked_udp_send() {
         for method in ["aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "aes-256-cfb", "chacha20", "rc4-md5"] {
             let client = SsServer::new("127.0.0.1".into(), 12345, method, "pw", None).unwrap();
-            crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async {
-                crate::quic_pipe::through(network, client.open_udp()).await.unwrap()
-            }).await;
+            crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async { crate::quic_pipe::through(network, client.open_udp()).await.unwrap() })
+                .await;
         }
     }
 

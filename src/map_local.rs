@@ -17,16 +17,8 @@ pub struct MapLocal {
 
 impl MapLocal {
     pub fn parse(line: &str) -> Result<Self> {
-        let (pattern, rest) = line
-            .split_once(char::is_whitespace)
-            .ok_or_else(|| anyhow!("Map Local needs URL regex and options"))?;
-        let mut map = Self {
-            pattern: Regex::new(pattern)?,
-            file: None,
-            status: StatusCode::OK,
-            headers: HeaderMap::new(),
-            body: Vec::new(),
-        };
+        let (pattern, rest) = line.split_once(char::is_whitespace).ok_or_else(|| anyhow!("Map Local needs URL regex and options"))?;
+        let mut map = Self { pattern: Regex::new(pattern)?, file: None, status: StatusCode::OK, headers: HeaderMap::new(), body: Vec::new() };
         // Options are comma separated; quotes preserve commas in text and file paths.
         let mut quoted = false;
         let mut parts = Vec::new();
@@ -48,10 +40,7 @@ impl MapLocal {
         let mut data = None;
         let mut seen = std::collections::HashSet::new();
         for part in parts {
-            let (key, value) = part
-                .trim()
-                .split_once('=')
-                .ok_or_else(|| anyhow!("Map Local options require key=value"))?;
+            let (key, value) = part.trim().split_once('=').ok_or_else(|| anyhow!("Map Local options require key=value"))?;
             let key = key.trim();
             let value = value.trim().trim_matches('"');
             if !seen.insert(key) {
@@ -63,18 +52,12 @@ impl MapLocal {
                 "status-code" => map.status = value.parse()?,
                 "header" => {
                     for header in value.split('|') {
-                        let (name, value) = header
-                            .split_once(':')
-                            .ok_or_else(|| anyhow!("Map Local header requires name:value"))?;
+                        let (name, value) = header.split_once(':').ok_or_else(|| anyhow!("Map Local header requires name:value"))?;
                         let name: HeaderName = name.trim().parse()?;
-                        if matches!(
-                            name.as_str(),
-                            "transfer-encoding" | "content-length" | "connection"
-                        ) {
+                        if matches!(name.as_str(), "transfer-encoding" | "content-length" | "connection") {
                             bail!("Map Local cannot override framing headers");
                         }
-                        map.headers
-                            .append(name, HeaderValue::from_str(value.trim())?);
+                        map.headers.append(name, HeaderValue::from_str(value.trim())?);
                     }
                 }
                 _ => bail!("unsupported Map Local option {key:?}"),
@@ -110,9 +93,7 @@ impl MapLocal {
             }
             let path = base.join(path);
             use tokio::io::AsyncReadExt;
-            let file = tokio::fs::File::open(&path)
-                .await
-                .with_context(|| format!("Map Local file {}", path.display()))?;
+            let file = tokio::fs::File::open(&path).await.with_context(|| format!("Map Local file {}", path.display()))?;
             self.body.clear();
             file.take(MAX_BODY + 1).read_to_end(&mut self.body).await?;
             if self.body.len() as u64 > MAX_BODY {
@@ -143,7 +124,9 @@ mod tests {
             for index in 0..3 {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let mut head = Vec::new();
-                while !head.ends_with(b"\r\n\r\n") { head.push(stream.read_u8().await.unwrap()); }
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(stream.read_u8().await.unwrap());
+                }
                 let body = if index == 0 { server_bytes.clone() } else { vec![b'x'; MAX_BODY as usize + 1] };
                 stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes()).await.unwrap();
                 stream.write_all(&body).await.unwrap();
@@ -167,7 +150,9 @@ mod tests {
 
     #[tokio::test]
     async fn quoted_text_headers_and_relative_files() {
-        let map = MapLocal::parse(r#"^https://example\.com/test data-type=text, data="hello, world", status-code=201, header="Content-Type:text/plain|X-Test:yes""#).unwrap();
+        let map =
+            MapLocal::parse(r#"^https://example\.com/test data-type=text, data="hello, world", status-code=201, header="Content-Type:text/plain|X-Test:yes""#)
+                .unwrap();
         assert!(map.matches("https://example.com/test"));
         assert!(!map.matches("https://elsewhere.com/test"));
         assert_eq!(map.body, b"hello, world");

@@ -18,7 +18,9 @@ fn integer(bytes: &[u8], at: &mut usize) -> Option<u64> {
 }
 
 pub fn is_initial(bytes: &[u8]) -> bool {
-    if bytes.len() < 7 || bytes[0] & 0xc0 != 0xc0 { return false; }
+    if bytes.len() < 7 || bytes[0] & 0xc0 != 0xc0 {
+        return false;
+    }
     match u32::from_be_bytes(bytes[1..5].try_into().unwrap()) {
         1 => bytes[0] & 0x30 == 0,
         0x6b3343cf => bytes[0] & 0x30 == 0x10,
@@ -37,13 +39,19 @@ pub fn inspect(datagrams: &[Vec<u8>]) -> Option<ClientHello> {
             let bytes = &datagram[begin..];
             let version = if bytes[4] == 1 { rustls::quic::Version::V1 } else { rustls::quic::Version::V2 };
             let destination_length = usize::from(bytes[5]);
-            if destination_length > 20 { return None; }
+            if destination_length > 20 {
+                return None;
+            }
             let destination = bytes.get(6..6 + destination_length)?;
-            if connection_id.as_deref().is_some_and(|id| id != destination) { return None; }
+            if connection_id.as_deref().is_some_and(|id| id != destination) {
+                return None;
+            }
             connection_id = Some(destination.to_vec());
             let mut at = 6 + destination_length;
             let source_length = usize::from(*bytes.get(at)?);
-            if source_length > 20 { return None; }
+            if source_length > 20 {
+                return None;
+            }
             at = at.checked_add(1 + source_length)?;
             let token_length = usize::try_from(integer(bytes, &mut at)?).ok()?;
             at = at.checked_add(token_length)?;
@@ -61,8 +69,11 @@ pub fn inspect(datagrams: &[Vec<u8>]) -> Option<ClientHello> {
             let expected = largest.map_or(0, |value| value + 1);
             let window = 1u64 << (number_length * 8);
             let mut number = (expected & !(window - 1)) | truncated;
-            if number + window / 2 <= expected { number += window; }
-            else if number > expected + window / 2 && number >= window { number -= window; }
+            if number + window / 2 <= expected {
+                number += window;
+            } else if number > expected + window / 2 && number >= window {
+                number -= window;
+            }
             largest = Some(largest.map_or(number, |old| old.max(number)));
             let header_end = at + number_length;
             let (header, payload) = packet.split_at_mut(header_end);
@@ -70,38 +81,58 @@ pub fn inspect(datagrams: &[Vec<u8>]) -> Option<ClientHello> {
             let mut frame_at = 0;
             while frame_at < plaintext.len() {
                 match integer(plaintext, &mut frame_at)? {
-                    0 | 1 => {},
+                    0 | 1 => {}
                     kind @ (2 | 3) => {
                         integer(plaintext, &mut frame_at)?;
                         integer(plaintext, &mut frame_at)?;
                         let ranges = integer(plaintext, &mut frame_at)?;
-                        if ranges > 256 { return None; }
+                        if ranges > 256 {
+                            return None;
+                        }
                         integer(plaintext, &mut frame_at)?;
-                        for _ in 0..ranges { integer(plaintext, &mut frame_at)?; integer(plaintext, &mut frame_at)?; }
-                        if kind == 3 { for _ in 0..3 { integer(plaintext, &mut frame_at)?; } }
-                    },
+                        for _ in 0..ranges {
+                            integer(plaintext, &mut frame_at)?;
+                            integer(plaintext, &mut frame_at)?;
+                        }
+                        if kind == 3 {
+                            for _ in 0..3 {
+                                integer(plaintext, &mut frame_at)?;
+                            }
+                        }
+                    }
                     6 => {
                         let offset = usize::try_from(integer(plaintext, &mut frame_at)?).ok()?;
                         let count = usize::try_from(integer(plaintext, &mut frame_at)?).ok()?;
                         let stop = offset.checked_add(count)?;
-                        if stop > 65536 { return None; }
+                        if stop > 65536 {
+                            return None;
+                        }
                         let fragment = plaintext.get(frame_at..frame_at.checked_add(count)?)?;
-                        if crypto.len() < stop { crypto.resize(stop, 0); present.resize(stop, false); }
+                        if crypto.len() < stop {
+                            crypto.resize(stop, 0);
+                            present.resize(stop, false);
+                        }
                         for (index, byte) in fragment.iter().enumerate() {
-                            if present[offset + index] && crypto[offset + index] != *byte { return None; }
+                            if present[offset + index] && crypto[offset + index] != *byte {
+                                return None;
+                            }
                             crypto[offset + index] = *byte;
                             present[offset + index] = true;
                         }
                         frame_at += count;
-                    },
+                    }
                     _ => return None,
                 }
             }
             begin += end;
             if crypto.len() >= 4 && present[..4].iter().all(|value| *value) {
-                if crypto[0] != 1 { return None; }
+                if crypto[0] != 1 {
+                    return None;
+                }
                 let hello_length = ((usize::from(crypto[1]) << 16) | (usize::from(crypto[2]) << 8) | usize::from(crypto[3])) + 4;
-                if hello_length > 65536 { return None; }
+                if hello_length > 65536 {
+                    return None;
+                }
                 if crypto.len() >= hello_length && present[..hello_length].iter().all(|value| *value) {
                     let mut records = Vec::new();
                     for part in crypto[..hello_length].chunks(16384) {
@@ -112,7 +143,9 @@ pub fn inspect(datagrams: &[Vec<u8>]) -> Option<ClientHello> {
                     let mut acceptor = rustls::server::Acceptor::default();
                     let mut input = Cursor::new(records);
                     loop {
-                        if acceptor.read_tls(&mut input).ok()? == 0 { return None; }
+                        if acceptor.read_tls(&mut input).ok()? == 0 {
+                            return None;
+                        }
                         if let Some(accepted) = acceptor.accept().ok()? {
                             let hello = accepted.client_hello();
                             return Some(ClientHello {
@@ -123,7 +156,9 @@ pub fn inspect(datagrams: &[Vec<u8>]) -> Option<ClientHello> {
                     }
                 }
             }
-            if begin == datagram.len() { break; }
+            if begin == datagram.len() {
+                break;
+            }
         }
     }
     None
@@ -139,14 +174,18 @@ mod tests {
         {
             let version = 1;
             let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions().unwrap().with_root_certificates(rustls::RootCertStore::empty()).with_no_client_auth();
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(rustls::RootCertStore::empty())
+                .with_no_client_auth();
             tls.alpn_protocols = vec![b"h3".to_vec()];
             let mut config = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls).unwrap()));
             config.version(version);
             let peer = "127.0.0.1:443".parse().unwrap();
             let (client, mut capture) = crate::udp::pipe_pair();
             let socket = crate::quic_pipe::DatagramSocket::new(client, peer, peer.into());
-            let mut endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
+            let mut endpoint =
+                quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime)).unwrap();
             endpoint.set_default_client_config(config);
             let connecting = endpoint.connect(peer, "inspect.example").unwrap();
             let packet = tokio::time::timeout(std::time::Duration::from_secs(2), capture.rx.recv()).await.unwrap().unwrap().data;
@@ -166,7 +205,10 @@ mod tests {
         // Quinn currently negotiates QUIC v1. Independently construct a v2
         // Initial from a real TLS ClientHello using RFC 9369 protection keys.
         let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap().with_root_certificates(rustls::RootCertStore::empty()).with_no_client_auth();
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
         tls.alpn_protocols = vec![b"h3".to_vec()];
         let mut client = rustls::ClientConnection::new(Arc::new(tls), "v2.example".try_into().unwrap()).unwrap();
         let mut records = Vec::new();

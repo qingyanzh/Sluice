@@ -3,40 +3,74 @@ use std::net::{IpAddr, SocketAddr};
 #[test]
 fn owned_setting_audit_confirms_changes_and_never_writes_on_unknown_readings() {
     use std::cell::Cell;
-    let current=Cell::new(0);let writes=Cell::new(0);
-    assert_eq!(super::audit_value(&1,||Ok(current.get()),|| { writes.set(writes.get()+1);current.set(1);Ok(()) }),(0,0,1));
-    assert_eq!(writes.get(),1);
-    assert_eq!(super::audit_value(&1,||Ok(1),||panic!("no write when correct")),(0,0,0));
-    assert_eq!(super::audit_value(&1,||anyhow::bail!("unreadable"),||panic!("unknown must not overwrite")),(0,1,0));
-    assert_eq!(super::audit_value(&1,||Ok(0),||anyhow::bail!("write failed")),(1,0,0));
-    let calls=Cell::new(0);
-    assert_eq!(super::audit_value(&1,|| {calls.set(calls.get()+1);if calls.get()==1 {Ok(0)} else {anyhow::bail!("confirmation failed")}},||Ok(())),(1,1,0));
+    let current = Cell::new(0);
+    let writes = Cell::new(0);
+    assert_eq!(
+        super::audit_value(
+            &1,
+            || Ok(current.get()),
+            || {
+                writes.set(writes.get() + 1);
+                current.set(1);
+                Ok(())
+            }
+        ),
+        (0, 0, 1)
+    );
+    assert_eq!(writes.get(), 1);
+    assert_eq!(super::audit_value(&1, || Ok(1), || panic!("no write when correct")), (0, 0, 0));
+    assert_eq!(super::audit_value(&1, || anyhow::bail!("unreadable"), || panic!("unknown must not overwrite")), (0, 1, 0));
+    assert_eq!(super::audit_value(&1, || Ok(0), || anyhow::bail!("write failed")), (1, 0, 0));
+    let calls = Cell::new(0);
+    assert_eq!(
+        super::audit_value(
+            &1,
+            || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    Ok(0)
+                } else {
+                    anyhow::bail!("confirmation failed")
+                }
+            },
+            || Ok(())
+        ),
+        (1, 1, 0)
+    );
 }
 
 #[test]
 fn route_audit_checks_blocking_flags_repairs_and_confirms_without_guessing() {
     use super::*;
     let cancelled = AtomicBool::new(false);
-    let nets = vec![("::/1".to_string(),true),("8000::/1".to_string(),true)];
-    let mut calls=Vec::new(); let mut first=true;
-    let result=audit_routes("utun6",&nets,&cancelled,&mut |p,a| {
-        calls.push(format!("{p} {}",a.join(" ")));
+    let nets = vec![("::/1".to_string(), true), ("8000::/1".to_string(), true)];
+    let mut calls = Vec::new();
+    let mut first = true;
+    let result = audit_routes("utun6", &nets, &cancelled, &mut |p, a| {
+        calls.push(format!("{p} {}", a.join(" ")));
         if a.contains(&"get") {
-            if first { first=false; return Ok("interface: en0\nflags: <UP,STATIC>".into()); }
+            if first {
+                first = false;
+                return Ok("interface: en0\nflags: <UP,STATIC>".into());
+            }
             return Ok("interface: utun6\nflags: <UP,BLACKHOLE,STATIC>".into());
         }
         Ok(String::new())
     });
-    assert_eq!((result.1,result.2,result.3),(0,0,1));
-    assert!(calls.iter().any(|c|c.contains("add -inet6 -net ::/1 -interface utun6 -blackhole")));
-    let (_,failed,unknown,_)=audit_routes("utun6",&nets,&cancelled,&mut |_,_|anyhow::bail!("query unavailable"));
-    assert_eq!((failed,unknown),(0,2));
-    let (_,failed,unknown,_)=audit_routes("utun6",&nets,&cancelled,&mut |_,a| {
-        if a.contains(&"get") {Ok("interface: en0\nflags: <UP>".into())} else {anyhow::bail!("refused")}
+    assert_eq!((result.1, result.2, result.3), (0, 0, 1));
+    assert!(calls.iter().any(|c| c.contains("add -inet6 -net ::/1 -interface utun6 -blackhole")));
+    let (_, failed, unknown, _) = audit_routes("utun6", &nets, &cancelled, &mut |_, _| anyhow::bail!("query unavailable"));
+    assert_eq!((failed, unknown), (0, 2));
+    let (_, failed, unknown, _) = audit_routes("utun6", &nets, &cancelled, &mut |_, a| {
+        if a.contains(&"get") {
+            Ok("interface: en0\nflags: <UP>".into())
+        } else {
+            anyhow::bail!("refused")
+        }
     });
-    assert_eq!((failed,unknown),(2,0));
-    let (_,failed,_,repaired)=audit_routes("utun6",&nets,&cancelled,&mut |_,_|Ok("interface: utun6\nflags: <UP>".into()));
-    assert_eq!((failed,repaired),(2,0),"same interface with missing blocking flag is not healthy");
+    assert_eq!((failed, unknown), (2, 0));
+    let (_, failed, _, repaired) = audit_routes("utun6", &nets, &cancelled, &mut |_, _| Ok("interface: utun6\nflags: <UP>".into()));
+    assert_eq!((failed, repaired), (2, 0), "same interface with missing blocking flag is not healthy");
     assert!(observe_route("interface: utun6").is_none());
 }
 
@@ -44,22 +78,27 @@ fn route_audit_checks_blocking_flags_repairs_and_confirms_without_guessing() {
 fn a_reject_route_on_the_right_interface_is_not_reported_as_capture() {
     use super::*;
     let cancelled = AtomicBool::new(false);
-    let nets = vec![("0.0.0.0/1".to_string(),false)];
+    let nets = vec![("0.0.0.0/1".to_string(), false)];
     let mut calls = Vec::new();
-    let (_,failed,unknown,repaired) = audit_routes("utun6",&nets,&cancelled,&mut |p,a| {
-        calls.push(format!("{p} {}",a.join(" ")));
-        if a.contains(&"add") { anyhow::bail!("File exists"); }
+    let (_, failed, unknown, repaired) = audit_routes("utun6", &nets, &cancelled, &mut |p, a| {
+        calls.push(format!("{p} {}", a.join(" ")));
+        if a.contains(&"add") {
+            anyhow::bail!("File exists");
+        }
         Ok("interface: utun6\nflags: <UP,REJECT,STATIC>".into())
     });
-    assert_eq!((failed,unknown,repaired),(1,0,0));
+    assert_eq!((failed, unknown, repaired), (1, 0, 0));
     assert!(calls.iter().any(|line| line.contains(" change ")), "the rejected route needs repair");
     let mut rejecting = true;
-    let (_,failed,unknown,repaired) = audit_routes("utun6",&nets,&cancelled,&mut |_,a| {
+    let (_, failed, unknown, repaired) = audit_routes("utun6", &nets, &cancelled, &mut |_, a| {
         if a.contains(&"get") {
-            Ok(format!("interface: utun6\nflags: <UP,STATIC{}>",if rejecting {",REJECT"} else {""}))
-        } else { rejecting = false; Ok(String::new()) }
+            Ok(format!("interface: utun6\nflags: <UP,STATIC{}>", if rejecting { ",REJECT" } else { "" }))
+        } else {
+            rejecting = false;
+            Ok(String::new())
+        }
     });
-    assert_eq!((failed,unknown,repaired),(0,0,1));
+    assert_eq!((failed, unknown, repaired), (0, 0, 1));
 }
 
 #[test]
@@ -69,17 +108,17 @@ fn cancelling_a_route_session_waits_only_for_the_inflight_command_and_does_not_p
     use std::time::Duration;
     let cancelled = Arc::new(AtomicBool::new(false));
     let audit_turn = Arc::new(parking_lot::Mutex::new(()));
-    let (entered_tx,entered_rx) = mpsc::channel();
-    let (release_tx,release_rx) = mpsc::channel();
-    let (cancelled_tx,cancelled_rx) = mpsc::channel();
-    let (cleaned_tx,cleaned_rx) = mpsc::channel();
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (cancelled_tx, cancelled_rx) = mpsc::channel();
+    let (cleaned_tx, cleaned_rx) = mpsc::channel();
     let worker_cancelled = cancelled.clone();
     let worker_turn = audit_turn.clone();
     let worker = std::thread::spawn(move || {
         let _turn = worker_turn.lock();
-        let nets = vec![("::/1".to_string(),true); 100];
+        let nets = vec![("::/1".to_string(), true); 100];
         let mut commands = 0;
-        audit_routes("utun6",&nets,&worker_cancelled,&mut |_,_| {
+        audit_routes("utun6", &nets, &worker_cancelled, &mut |_, _| {
             commands += 1;
             entered_tx.send(()).unwrap();
             release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -90,25 +129,25 @@ fn cancelling_a_route_session_waits_only_for_the_inflight_command_and_does_not_p
     entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     let stopping = cancelled.clone();
     let stop = std::thread::spawn(move || {
-        stopping.store(true,Ordering::Release);
+        stopping.store(true, Ordering::Release);
         cancelled_tx.send(()).unwrap();
         let _turn = audit_turn.lock();
         cleaned_tx.send(()).unwrap();
     });
     cancelled_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(matches!(cleaned_rx.try_recv(),Err(mpsc::TryRecvError::Empty)), "cleanup must wait for the current command");
+    assert!(matches!(cleaned_rx.try_recv(), Err(mpsc::TryRecvError::Empty)), "cleanup must wait for the current command");
     release_tx.send(()).unwrap();
     cleaned_rx.recv_timeout(Duration::from_secs(2)).expect("cleanup must not wait for all remaining routes");
-    assert_eq!(worker.join().unwrap(),1,"no repair or query can follow cancellation");
+    assert_eq!(worker.join().unwrap(), 1, "no repair or query can follow cancellation");
     stop.join().unwrap();
     let fresh = Arc::new(AtomicBool::new(false));
-    assert!(!Arc::ptr_eq(&fresh,&cancelled));
+    assert!(!Arc::ptr_eq(&fresh, &cancelled));
     let mut commands = 0;
-    let (_,failed,unknown,repaired) = audit_routes("utun7",&[("::/1".into(),true)],&fresh,&mut |_,_| {
+    let (_, failed, unknown, repaired) = audit_routes("utun7", &[("::/1".into(), true)], &fresh, &mut |_, _| {
         commands += 1;
         Ok("interface: utun7\nflags: <UP,BLACKHOLE>".into())
     });
-    assert_eq!((commands,failed,unknown,repaired),(1,0,0,0),"the next session has its own active token");
+    assert_eq!((commands, failed, unknown, repaired), (1, 0, 0, 0), "the next session has its own active token");
 }
 
 #[test]
@@ -140,16 +179,25 @@ mod ipv6_follows_the_network {
     use crate::policy::PhysicalNetwork;
     use std::time::{Duration, Instant};
 
-    struct Recorder { commands: Vec<String>, fail_on: Option<&'static str> }
+    struct Recorder {
+        commands: Vec<String>,
+        fail_on: Option<&'static str>,
+    }
     impl Recorder {
         fn run(&mut self, program: &str, args: &[&str]) -> anyhow::Result<String> {
             let line = format!("{program} {}", args.join(" "));
-            if program == "netstat" { return Ok("Destination Gateway Flags Netif\ndefault fe80::9%en0 UGc en0\n".into()); }
+            if program == "netstat" {
+                return Ok("Destination Gateway Flags Netif\ndefault fe80::9%en0 UGc en0\n".into());
+            }
             self.commands.push(line.clone());
-            if self.fail_on.is_some_and(|f| line.contains(f)) { anyhow::bail!("refused: {line}"); }
+            if self.fail_on.is_some_and(|f| line.contains(f)) {
+                anyhow::bail!("refused: {line}");
+            }
             Ok(String::new())
         }
-        fn take(&mut self) -> Vec<String> { std::mem::take(&mut self.commands) }
+        fn take(&mut self) -> Vec<String> {
+            std::mem::take(&mut self.commands)
+        }
         fn take_mode(&mut self) -> Vec<String> {
             self.take().into_iter().filter(|c| !c.contains("/2 ") && !c.contains("inet6 fe80::1 ")).collect()
         }
@@ -157,11 +205,11 @@ mod ipv6_follows_the_network {
     fn net(router6: Option<&str>) -> PhysicalNetwork {
         PhysicalNetwork { interface: "en0".into(), router: Some("10.152.0.1".parse().unwrap()), router6: router6.map(String::from), dns: Vec::new() }
     }
-    fn plan(hold: bool) -> RoutePlan { RoutePlan { capture_ipv6: hold, ..Default::default() } }
-    const HELD: [&str; 2] = ["route -n add -inet6 -net ::/1 -interface utun6 -blackhole",
-                             "route -n add -inet6 -net 8000::/1 -interface utun6 -blackhole"];
-    const UNHOLD: [&str; 2] = ["route -n delete -inet6 -net 8000::/1 -interface utun6",
-                               "route -n delete -inet6 -net ::/1 -interface utun6"];
+    fn plan(hold: bool) -> RoutePlan {
+        RoutePlan { capture_ipv6: hold, ..Default::default() }
+    }
+    const HELD: [&str; 2] = ["route -n add -inet6 -net ::/1 -interface utun6 -blackhole", "route -n add -inet6 -net 8000::/1 -interface utun6 -blackhole"];
+    const UNHOLD: [&str; 2] = ["route -n delete -inet6 -net 8000::/1 -interface utun6", "route -n delete -inet6 -net ::/1 -interface utun6"];
 
     /// The network WeChat failed on: a router advertising an IPv6 default route but no
     /// prefix. Enhanced mode used to read the route as "has IPv6", capture IPv6 and never
@@ -186,10 +234,15 @@ mod ipv6_follows_the_network {
         assert_eq!(state.follow(&net(router), true, at(2 + crate::ipv6net::SETTLE.as_secs()), &mut run).unwrap(), Some(Ipv6Mode::Captured));
         drop(run);
         let mut expected: Vec<String> = UNHOLD.iter().map(|c| c.to_string()).collect();
-        expected.extend(["ifconfig utun6 inet6 fdfe:dcba:9876::1 prefixlen 64",
-                         "route -n add -inet6 -ifscope en0 -net default fe80::434:cfff:fe2f:2964%en0",
-                         "route -n add -inet6 -net ::/1 -interface utun6",
-                         "route -n add -inet6 -net 8000::/1 -interface utun6"].map(String::from));
+        expected.extend(
+            [
+                "ifconfig utun6 inet6 fdfe:dcba:9876::1 prefixlen 64",
+                "route -n add -inet6 -ifscope en0 -net default fe80::434:cfff:fe2f:2964%en0",
+                "route -n add -inet6 -net ::/1 -interface utun6",
+                "route -n add -inet6 -net 8000::/1 -interface utun6",
+            ]
+            .map(String::from),
+        );
         assert_eq!(rec.take_mode(), expected);
         // The router moves (another access point): the routes follow it.
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
@@ -200,10 +253,14 @@ mod ipv6_follows_the_network {
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
         assert_eq!(state.follow(&net(router), false, at(42), &mut run).unwrap(), Some(Ipv6Mode::Held));
         drop(run);
-        let mut expected: Vec<String> = ["route -n delete -inet6 -net 8000::/1 -interface utun6",
-                                         "route -n delete -inet6 -net ::/1 -interface utun6",
-                                         "route -n delete -inet6 -ifscope en0 -net default",
-                                         "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete"].map(String::from).to_vec();
+        let mut expected: Vec<String> = [
+            "route -n delete -inet6 -net 8000::/1 -interface utun6",
+            "route -n delete -inet6 -net ::/1 -interface utun6",
+            "route -n delete -inet6 -ifscope en0 -net default",
+            "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete",
+        ]
+        .map(String::from)
+        .to_vec();
         expected.extend(HELD.iter().map(|c| c.to_string()));
         assert_eq!(rec.take_mode(), expected);
         // Stopping removes the held routes.
@@ -269,8 +326,11 @@ mod ipv6_follows_the_network {
         state.hold_when_absent = false;
         assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(4), &mut run).unwrap(), Some(Ipv6Mode::Off));
         state.refuse = false;
-        assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(6), &mut run).unwrap(), Some(Ipv6Mode::Captured),
-                   "the network's IPv6 had long settled");
+        assert_eq!(
+            state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(6), &mut run).unwrap(),
+            Some(Ipv6Mode::Captured),
+            "the network's IPv6 had long settled"
+        );
     }
 
     /// Another interface carrying the traffic is no IPv6 for the pinned one (enhanced mode
@@ -332,26 +392,39 @@ mod ipv6_follows_the_network {
                 let step = Cell::new(0);
                 let checking = Cell::new(false);
                 let mut run = |p: &str, a: &[&str]| -> anyhow::Result<String> {
-                    if p == "netstat" { return Ok("Destination Gateway Flags Netif\ndefault fe80::9%en0 UGc en0\n".into()); }
+                    if p == "netstat" {
+                        return Ok("Destination Gateway Flags Netif\ndefault fe80::9%en0 UGc en0\n".into());
+                    }
                     if checking.get() {
                         step.set(step.get() + 1);
-                        if step.get() == fail_at { anyhow::bail!("injected failure"); }
+                        if step.get() == fail_at {
+                            anyhow::bail!("injected failure");
+                        }
                     }
                     if p == "route" && a.contains(&"-interface") {
                         let dest = a[a.iter().position(|s| *s == "-net").unwrap() + 1];
-                        if a.contains(&"add") { assert!(routes.insert(dest.to_string()), "duplicate route: {dest}"); }
-                        if a.contains(&"delete") { assert!(routes.remove(dest), "forgot a deletion: {dest}"); }
+                        if a.contains(&"add") {
+                            assert!(routes.insert(dest.to_string()), "duplicate route: {dest}");
+                        }
+                        if a.contains(&"delete") {
+                            assert!(routes.remove(dest), "forgot a deletion: {dest}");
+                        }
                     }
                     if checking.get() {
                         for (half, quarters) in [("::/1", ["::/2", "4000::/2"]), ("8000::/1", ["8000::/2", "c000::/2"])] {
-                            assert!(routes.contains(half) || quarters.iter().all(|q| routes.contains(*q)),
-                                "gap: from usable {from_usable}, fail at {fail_at}, step {}, {p} {a:?}, routes {routes:?}", step.get());
+                            assert!(
+                                routes.contains(half) || quarters.iter().all(|q| routes.contains(*q)),
+                                "gap: from usable {from_usable}, fail at {fail_at}, step {}, {p} {a:?}, routes {routes:?}",
+                                step.get()
+                            );
                         }
                     }
                     Ok(String::new())
                 };
                 state.follow(if from_usable { &router } else { &absent }, from_usable, at, &mut run).unwrap();
-                if !from_usable { state.follow(&router, true, at + Duration::from_secs(1), &mut run).unwrap(); }
+                if !from_usable {
+                    state.follow(&router, true, at + Duration::from_secs(1), &mut run).unwrap();
+                }
                 checking.set(true);
                 let _ = state.follow(if from_usable { &absent } else { &router }, !from_usable, at + Duration::from_secs(20), &mut run);
                 state.follow(if from_usable { &absent } else { &router }, !from_usable, at + Duration::from_secs(22), &mut run).unwrap();
@@ -361,7 +434,6 @@ mod ipv6_follows_the_network {
             }
         }
     }
-
 }
 
 #[test]
@@ -371,26 +443,40 @@ fn ipv6_refresh_repairs_stale_gateways_without_claiming_existing_routes() {
     let result = scoped_default6("en0", "fe80::b%en0", |program, args| {
         calls.push((program.to_string(), args.iter().map(|s| s.to_string()).collect::<Vec<_>>()));
         Ok(if program == "netstat" { table.to_string() } else { String::new() })
-    }).unwrap();
+    })
+    .unwrap();
     assert_eq!(result, ScopedRouteChange::Repaired, "an existing route stays owned by its original creator");
     assert_eq!(calls[1].0, "route");
     assert_eq!(calls[1].1, ["-n", "change", "-inet6", "-ifscope", "en0", "-net", "default", "fe80::b%en0"]);
-    assert_eq!(scoped_default6("en0", "fe80::a", |program, _| {
-        assert_eq!(program, "netstat", "a correct gateway needs no mutation");
-        Ok(table.into())
-    }).unwrap(), ScopedRouteChange::Unchanged);
+    assert_eq!(
+        scoped_default6("en0", "fe80::a", |program, _| {
+            assert_eq!(program, "netstat", "a correct gateway needs no mutation");
+            Ok(table.into())
+        })
+        .unwrap(),
+        ScopedRouteChange::Unchanged
+    );
     let mut verbs = Vec::new();
-    assert_eq!(scoped_default6("en2", "fe80::c", |program, args| {
-        if program == "route" { verbs.push(args[1].to_string()); }
-        Ok(table.into())
-    }).unwrap(), ScopedRouteChange::Added, "only newly added routes require later deletion");
+    assert_eq!(
+        scoped_default6("en2", "fe80::c", |program, args| {
+            if program == "route" {
+                verbs.push(args[1].to_string());
+            }
+            Ok(table.into())
+        })
+        .unwrap(),
+        ScopedRouteChange::Added,
+        "only newly added routes require later deletion"
+    );
     assert_eq!(verbs, ["add"]);
     assert!(scoped_default6("en0", "fe80::b", |program, _| {
-        if program == "route" { bail!("injected route failure"); }
+        if program == "route" {
+            bail!("injected route failure");
+        }
         Ok(table.into())
-    }).is_err());
+    })
+    .is_err());
 }
-
 
 #[test]
 fn a_partial_gateway_setup_restores_forwarding_without_touching_the_system() {
@@ -399,14 +485,21 @@ fn a_partial_gateway_setup_restores_forwarding_without_touching_the_system() {
             ("net.inet.ip.forwarding".to_string(), "0".to_string()),
             ("net.inet6.ip6.forwarding".to_string(), "0".to_string()),
         ]));
-        let result = super::enable_forwarding(|key| {
-            if fail_read && key.contains("inet6") { anyhow::bail!("read failed"); }
-            Ok(state.borrow()[key].clone())
-        }, &|key, value| {
-            if !fail_read && key.contains("inet6") && value == "1" { anyhow::bail!("write failed"); }
-            state.borrow_mut().insert(key.to_string(), value.to_string());
-            Ok(())
-        });
+        let result = super::enable_forwarding(
+            |key| {
+                if fail_read && key.contains("inet6") {
+                    anyhow::bail!("read failed");
+                }
+                Ok(state.borrow()[key].clone())
+            },
+            &|key, value| {
+                if !fail_read && key.contains("inet6") && value == "1" {
+                    anyhow::bail!("write failed");
+                }
+                state.borrow_mut().insert(key.to_string(), value.to_string());
+                Ok(())
+            },
+        );
         assert!(result.is_err());
         assert!(state.borrow().values().all(|value| value == "0"));
     }
@@ -508,9 +601,9 @@ fn tunnel_routes_are_probed_inside_and_read_back_from_route_get() {
 
 #[test]
 fn route_plan_validates_and_normalizes_exceptions_without_changing_network() {
-    let plan = RoutePlan::new("198.18.0.0/15",
-        &["192.168.1.99/32".into(), "2001:db8:1::123/64".into()],
-        &["203.0.113.19/32".into(), "2001:db8:2::9/64".into()]).unwrap();
+    let plan =
+        RoutePlan::new("198.18.0.0/15", &["192.168.1.99/32".into(), "2001:db8:1::123/64".into()], &["203.0.113.19/32".into(), "2001:db8:2::9/64".into()])
+            .unwrap();
     assert_eq!(plan.included4, ["192.168.1.99/32"]);
     assert_eq!(plan.included6, ["2001:db8:1::/64"]);
     assert_eq!(plan.excluded4, ["203.0.113.19/32"]);
@@ -524,13 +617,7 @@ fn route_plan_validates_and_normalizes_exceptions_without_changing_network() {
         let error = RoutePlan::new("198.18.0.0/15", &include, &exclude).unwrap_err().to_string();
         assert!(error.contains(reason), "{error}");
     }
-    let error = RoutePlan::new(
-        "198.18.0.0/15",
-        &["203.0.113.0/24".into()],
-        &["203.0.113.99/24".into()],
-    )
-    .unwrap_err()
-    .to_string();
+    let error = RoutePlan::new("198.18.0.0/15", &["203.0.113.0/24".into()], &["203.0.113.99/24".into()]).unwrap_err().to_string();
     assert!(error.contains("both included and excluded"), "{error}");
 }
 
@@ -538,11 +625,17 @@ fn route_plan_validates_and_normalizes_exceptions_without_changing_network() {
 fn dns_restore_attempts_every_service_and_keeps_failure_visible() {
     let backup = vec![("Wi-Fi".into(), vec!["192.0.2.53".into()]), ("Ethernet".into(), vec![])];
     let calls = parking_lot::Mutex::new(Vec::new());
-    let ok = restore_dns_services(&backup, &|service, servers| {
-        calls.lock().push((service.to_string(), servers.to_vec()));
-        if service == "Wi-Fi" { bail!("fixture failure"); }
-        Ok(())
-    }, std::time::Duration::ZERO);
+    let ok = restore_dns_services(
+        &backup,
+        &|service, servers| {
+            calls.lock().push((service.to_string(), servers.to_vec()));
+            if service == "Wi-Fi" {
+                bail!("fixture failure");
+            }
+            Ok(())
+        },
+        std::time::Duration::ZERO,
+    );
     assert!(!ok);
     let calls = calls.into_inner();
     assert_eq!(calls.iter().filter(|(service, _)| service == "Wi-Fi").count(), 2);
@@ -553,10 +646,16 @@ fn dns_restore_attempts_every_service_and_keeps_failure_visible() {
 fn dns_restore_retries_transient_failure_without_repeating_successful_service() {
     let backup = vec![("Wi-Fi".into(), vec![])];
     let attempts = std::sync::atomic::AtomicUsize::new(0);
-    assert!(restore_dns_services(&backup, &|_, _| {
-        if attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 { bail!("retry"); }
-        Ok(())
-    }, std::time::Duration::ZERO));
+    assert!(restore_dns_services(
+        &backup,
+        &|_, _| {
+            if attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                bail!("retry");
+            }
+            Ok(())
+        },
+        std::time::Duration::ZERO
+    ));
     assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 

@@ -47,10 +47,7 @@ struct Feature {
 }
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        serde_json::from_str(include_str!("../resources/service-checks.json"))
-            .expect("embedded service checks")
-    })
+    CATALOG.get_or_init(|| serde_json::from_str(include_str!("../resources/service-checks.json")).expect("embedded service checks"))
 }
 
 #[derive(Deserialize)]
@@ -85,10 +82,7 @@ pub(crate) struct Probe {
 impl Probe {
     fn target(&self) -> Target {
         // Url::host_str retains brackets around IPv6; Host itself must not.
-        Target::new(
-            self.url.host_str().unwrap().trim_matches(['[', ']']),
-            self.url.port_or_known_default().unwrap(),
-        )
+        Target::new(self.url.host_str().unwrap().trim_matches(['[', ']']), self.url.port_or_known_default().unwrap())
     }
 }
 
@@ -106,43 +100,20 @@ pub(crate) fn parse_request(body: &str) -> Result<Vec<Probe>> {
             let (name, target) = match input {
                 Input::Text(s) => (None, s),
                 Input::Item(i) => {
-                    let target = i
-                        .target
-                        .or_else(|| i.name.clone())
-                        .ok_or_else(|| anyhow!("name or target is required"))?;
+                    let target = i.target.or_else(|| i.name.clone()).ok_or_else(|| anyhow!("name or target is required"))?;
                     (i.name, target)
                 }
             };
             if target.len() > 2048 || target.chars().any(|c| c.is_control() || c.is_whitespace()) {
                 bail!("invalid target");
             }
-            if name
-                .as_ref()
-                .is_some_and(|s| s.len() > 128 || s.chars().any(char::is_control))
-            {
+            if name.as_ref().is_some_and(|s| s.len() > 128 || s.chars().any(char::is_control)) {
                 bail!("invalid name");
             }
-            let preset = catalog()
-                .presets
-                .iter()
-                .find(|(key, p)| {
-                    target.eq_ignore_ascii_case(key) || target.eq_ignore_ascii_case(&p.name)
-                })
-                .map(|(_, p)| p);
-            let address = preset.map(|p| p.url.clone()).unwrap_or_else(|| {
-                if target.contains("://") {
-                    target.clone()
-                } else {
-                    format!("https://{target}")
-                }
-            });
+            let preset = catalog().presets.iter().find(|(key, p)| target.eq_ignore_ascii_case(key) || target.eq_ignore_ascii_case(&p.name)).map(|(_, p)| p);
+            let address = preset.map(|p| p.url.clone()).unwrap_or_else(|| if target.contains("://") { target.clone() } else { format!("https://{target}") });
             let mut url = url::Url::parse(&address)?;
-            if url.scheme() != "https"
-                || url.host_str().is_none()
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url.port() == Some(0)
-            {
+            if url.scheme() != "https" || url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() || url.port() == Some(0) {
                 bail!("target must be HTTPS without credentials");
             }
             // DNS trailing dots do not create a new rate-limit identity or feature scope.
@@ -154,16 +125,8 @@ pub(crate) fn parse_request(body: &str) -> Result<Vec<Probe>> {
                 url.set_host(Some(&host))?;
             }
             url.set_fragment(None);
-            let key = format!(
-                "{}:{}",
-                url.host_str().unwrap(),
-                url.port_or_known_default().unwrap()
-            );
-            let name = name.unwrap_or_else(|| {
-                preset
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| url.host_str().unwrap().to_string())
-            });
+            let key = format!("{}:{}", url.host_str().unwrap(), url.port_or_known_default().unwrap());
+            let name = name.unwrap_or_else(|| preset.map(|p| p.name.clone()).unwrap_or_else(|| url.host_str().unwrap().to_string()));
             Ok(Probe { name, url, key })
         })
         .collect()
@@ -235,21 +198,14 @@ impl CheckResult {
     }
     fn fail(&mut self, error: &anyhow::Error, stage: Stage, fallback: Code) {
         let failure = Failure::of(error, stage, fallback);
-        self.status = if failure.code == Code::Timeout {
-            Status::Timeout
-        } else {
-            Status::Unavailable
-        };
+        self.status = if failure.code == Code::Timeout { Status::Timeout } else { Status::Unavailable };
         self.evidence.failure_code = Some(failure.code);
         self.evidence.failure_stage = Some(failure.stage);
     }
 }
 fn preset_for(probe: &Probe) -> Option<&'static Preset> {
     let host = probe.url.host_str()?;
-    catalog()
-        .presets
-        .values()
-        .find(|p| p.domains.iter().any(|d| d == host))
+    catalog().presets.values().find(|p| p.domains.iter().any(|d| d == host))
 }
 
 fn body_matches(feature: &Feature, body: &[u8]) -> bool {
@@ -261,22 +217,13 @@ fn body_matches(feature: &Feature, body: &[u8]) -> bool {
     };
     // Complete JSON only: field names in unrelated localization dictionaries or
     // a truncated player response cannot establish a service restriction.
-    let json = serde_json::from_slice::<serde_json::Value>(body)
-        .ok()
-        .or_else(|| {
-            let prefix = feature
-                .body_json_prefix
-                .as_ref()
-                .filter(|s| !s.is_empty())?;
-            let start = body
-                .windows(prefix.len())
-                .position(|w| w == prefix.as_bytes())?
-                + prefix.len();
-            let mut deserializer = serde_json::Deserializer::from_slice(&body[start..]);
-            serde_json::Value::deserialize(&mut deserializer).ok()
-        });
-    json.and_then(|json| json.pointer(pointer).cloned())
-        .is_some_and(|value| value.to_string().contains(marker))
+    let json = serde_json::from_slice::<serde_json::Value>(body).ok().or_else(|| {
+        let prefix = feature.body_json_prefix.as_ref().filter(|s| !s.is_empty())?;
+        let start = body.windows(prefix.len()).position(|w| w == prefix.as_bytes())? + prefix.len();
+        let mut deserializer = serde_json::Deserializer::from_slice(&body[start..]);
+        serde_json::Value::deserialize(&mut deserializer).ok()
+    });
+    json.and_then(|json| json.pointer(pointer).cloned()).is_some_and(|value| value.to_string().contains(marker))
 }
 
 fn classify(probe: &Probe, evidence: &mut Evidence, body: &[u8]) -> Status {
@@ -340,9 +287,7 @@ impl Checker {
     fn reserve(&self, probe: &Probe, now: Instant) -> Option<Reservation> {
         let mut entries = self.entries.lock();
         // Never evict an in-flight target, even if a caller stalled beyond the interval.
-        entries.retain(|_, e| {
-            now.saturating_duration_since(e.started) < INTERVAL || e.result.try_lock().is_err()
-        });
+        entries.retain(|_, e| now.saturating_duration_since(e.started) < INTERVAL || e.result.try_lock().is_err());
         if let Some(entry) = entries.get(&probe.key) {
             return Some(Reservation::Cached(entry.result.clone()));
         }
@@ -355,25 +300,14 @@ impl Checker {
         result.retry_after_ms = INTERVAL.as_millis() as u64;
         let result = Arc::new(tokio::sync::Mutex::new(result));
         let guard = result.clone().try_lock_owned().expect("new result");
-        entries.insert(
-            probe.key.clone(),
-            Entry {
-                started: now,
-                result,
-            },
-        );
+        entries.insert(probe.key.clone(), Entry { started: now, result });
         Some(Reservation::Fresh(guard))
     }
     pub(crate) async fn batch(&self, router: &Router, probes: Vec<Probe>) -> Vec<CheckResult> {
-        let mut results = stream::iter(
-            probes
-                .into_iter()
-                .enumerate()
-                .map(|(i, probe)| async move { (i, self.check(router, probe, None).await) }),
-        )
-        .buffer_unordered(4)
-        .collect::<Vec<_>>()
-        .await;
+        let mut results = stream::iter(probes.into_iter().enumerate().map(|(i, probe)| async move { (i, self.check(router, probe, None).await) }))
+            .buffer_unordered(4)
+            .collect::<Vec<_>>()
+            .await;
         results.sort_by_key(|(i, _)| *i);
         results.into_iter().map(|(_, result)| result).collect()
     }
@@ -384,8 +318,11 @@ impl Checker {
         // Keyed by the node's definition too: a reload that changes the node under the same
         // name must not get the old node's cached answer.
         let fingerprint = router.node_fingerprint(node);
-        let probe = Probe { name: format!("exit:{node}"), url: url::Url::parse(EXIT_URL).expect("exit check URL"),
-                            key: format!("exit|{node}|{}", fingerprint.as_deref().unwrap_or("")) };
+        let probe = Probe {
+            name: format!("exit:{node}"),
+            url: url::Url::parse(EXIT_URL).expect("exit check URL"),
+            key: format!("exit|{node}|{}", fingerprint.as_deref().unwrap_or("")),
+        };
         let result = self.check(router, probe, Some(node)).await;
         crate::stats::quality::ExitReading { node: Some(node.to_string()), fingerprint, outcome: exit_outcome(&result), checked: true }
     }
@@ -404,12 +341,16 @@ impl Checker {
         // relaunch). A check still in flight is shared as it is: its owner decides readiness.
         let in_flight = entry.as_ref().is_some_and(|(_, e)| e.try_lock().is_err());
         if via.is_none() && !in_flight {
-            if let Some(skipped) = self.preflight(router, &probe, crate::netstate::failed_exit()).await { return skipped; }
+            if let Some(skipped) = self.preflight(router, &probe, crate::netstate::failed_exit()).await {
+                return skipped;
+            }
         }
         if let Some((started, entry)) = entry {
             let mut result = entry.lock().await.clone();
             if via.is_none() {
-                if let Some(skipped) = stale_through_failed_exit(&result, crate::netstate::failed_exit().as_deref()) { return skipped; }
+                if let Some(skipped) = stale_through_failed_exit(&result, crate::netstate::failed_exit().as_deref()) {
+                    return skipped;
+                }
             }
             result.cached = true;
             result.name = probe.name;
@@ -430,21 +371,12 @@ impl Checker {
                 let result = match tokio::time::timeout(TIMEOUT, self.slots.acquire()).await {
                     Ok(permit) => {
                         let _slot = permit.expect("checker is not closed");
-                        if crate::netstate::Attempt::begin().disrupted()
-                            || !crate::netstate::ready()
-                        {
+                        if crate::netstate::Attempt::begin().disrupted() || !crate::netstate::ready() {
                             let mut result = CheckResult::empty(&probe);
                             result.skipped = Some("network_not_ready");
                             result
                         } else {
-                            self.probe_for(
-                                router,
-                                &probe,
-                                TIMEOUT.saturating_sub(started.elapsed()),
-                                true,
-                                via,
-                            )
-                            .await
+                            self.probe_for(router, &probe, TIMEOUT.saturating_sub(started.elapsed()), true, via).await
                         }
                     }
                     Err(error) => {
@@ -481,7 +413,8 @@ impl Checker {
         let decision = crate::router::preview_route(router.decide_with(&probe.target(), &crate::rule::ConnInfo::default())).await.ok()?;
         let guard_leaf = router.preview_leaf(&decision.policy);
         let (skipped, reason) = skip_reason(Some(&decision), &decision.outbound, guard_leaf.as_deref(), failed_exit.as_deref())?;
-        result.route = Some(Route { rule: decision.rule.clone(), policy: decision.policy.clone(), outbound: decision.outbound.clone(), path: decision.path().to_vec() });
+        result.route =
+            Some(Route { rule: decision.rule.clone(), policy: decision.policy.clone(), outbound: decision.outbound.clone(), path: decision.path().to_vec() });
         result.skipped = Some(skipped);
         result.evidence.guard_reason = reason;
         Some(result)
@@ -489,17 +422,9 @@ impl Checker {
 
     #[cfg(test)]
     async fn probe(&self, router: &Router, probe: &Probe) -> CheckResult {
-        self.probe_for(router, probe, self.timeout.unwrap_or(TIMEOUT), false, None)
-            .await
+        self.probe_for(router, probe, self.timeout.unwrap_or(TIMEOUT), false, None).await
     }
-    async fn probe_for(
-        &self,
-        router: &Router,
-        probe: &Probe,
-        timeout: Duration,
-        gated: bool,
-        via: Option<&str>,
-    ) -> CheckResult {
+    async fn probe_for(&self, router: &Router, probe: &Probe, timeout: Duration, gated: bool, via: Option<&str>) -> CheckResult {
         let attempt = crate::netstate::Attempt::begin();
         let mut result = CheckResult::empty(probe);
         result.checked_at = Some(timestamp());
@@ -510,26 +435,15 @@ impl Checker {
             let target = probe.target();
             let decision = match via {
                 Some(_) => None,
-                None => Some(
-                    crate::router::preview_route(
-                        router.decide_with(&target, &crate::rule::ConnInfo::default()),
-                    )
-                    .await?,
-                ),
+                None => Some(crate::router::preview_route(router.decide_with(&target, &crate::rule::ConnInfo::default())).await?),
             };
             result.route = Some(match (&decision, via) {
-                (Some(decision), _) => Route {
-                    rule: decision.rule.clone(),
-                    policy: decision.policy.clone(),
-                    outbound: decision.outbound.clone(),
-                    path: decision.path().to_vec(),
-                },
-                (None, via) => Route {
-                    rule: "FINAL".into(),
-                    policy: router.fallback_policy(),
-                    outbound: via.unwrap_or_default().to_string(),
-                    path: Vec::new(),
-                },
+                (Some(decision), _) => {
+                    Route { rule: decision.rule.clone(), policy: decision.policy.clone(), outbound: decision.outbound.clone(), path: decision.path().to_vec() }
+                }
+                (None, via) => {
+                    Route { rule: "FINAL".into(), policy: router.fallback_policy(), outbound: via.unwrap_or_default().to_string(), path: Vec::new() }
+                }
             });
             if gated && (attempt.disrupted() || !crate::netstate::ready()) {
                 result.checked_at = None;
@@ -551,24 +465,14 @@ impl Checker {
                 Some(decision) => router.open_probe_decided(decision, &target).await?,
                 None => router.open_probe_via(&outbound, &target).await?,
             };
-            let wire = opened.ok_or_else(|| {
-                Failure::new(Code::Denied, stage).error("route rejected service probe")
-            })?;
+            let wire = opened.ok_or_else(|| Failure::new(Code::Denied, stage).error("route rejected service probe"))?;
             stage = Stage::Target;
             result.evidence.phase = Some("tls");
             let host = target.host_str();
             let (tls, name) = crate::proxy::trojan::tls_client(&host, None, false)?;
             #[cfg(test)]
-            let tls = self
-                .tls
-                .clone()
-                .map(tokio_rustls::TlsConnector::from)
-                .unwrap_or(tls);
-            let wire: BoxStream = Box::new(
-                tls.connect(name, wire)
-                    .await
-                    .map_err(|e| Failure::new(Code::Tls, Stage::Target).wrap(e))?,
-            );
+            let tls = self.tls.clone().map(tokio_rustls::TlsConnector::from).unwrap_or(tls);
+            let wire: BoxStream = Box::new(tls.connect(name, wire).await.map_err(|e| Failure::new(Code::Tls, Stage::Target).wrap(e))?);
             result.evidence.phase = Some("http");
             exchange(wire, probe, &mut result).await
         };
@@ -586,10 +490,17 @@ impl Checker {
 /// route ahead, so the core skips it). Exit checks pass no failed exit: they are what proves it.
 /// `guard_leaf`: for a guard's refusal (outbound REJECT), the node its policy leads to now. The
 /// failed exit comes first: a guard's reason about a node that is down says nothing current.
-fn skip_reason(decision: Option<&crate::router::Decision>, outbound: &str, guard_leaf: Option<&str>, failed_exit: Option<&str>) -> Option<(&'static str, Option<String>)> {
+fn skip_reason(
+    decision: Option<&crate::router::Decision>,
+    outbound: &str,
+    guard_leaf: Option<&str>,
+    failed_exit: Option<&str>,
+) -> Option<(&'static str, Option<String>)> {
     let refused = decision.filter(|d| d.guard.is_some() && d.outbound == "REJECT");
     let node = if refused.is_some() { guard_leaf.unwrap_or(outbound) } else { outbound };
-    if failed_exit.is_some_and(|failed| failed == node) { return Some(("exit_failed", None)); }
+    if failed_exit.is_some_and(|failed| failed == node) {
+        return Some(("exit_failed", None));
+    }
     let refused = refused?;
     Some(("guard_refused", refused.notes.iter().find(|n| n.kind == "guard").and_then(|n| n.detail.clone())))
 }
@@ -598,7 +509,9 @@ fn skip_reason(decision: Option<&crate::router::Decision>, outbound: &str, guard
 /// skipped (`exit_failed`) with its route, never as the old timeout (VM round 22).
 fn stale_through_failed_exit(cached: &CheckResult, failed_exit: Option<&str>) -> Option<CheckResult> {
     let node = cached.route.as_ref().map(|r| r.outbound.as_str())?;
-    if failed_exit != Some(node) { return None; }
+    if failed_exit != Some(node) {
+        return None;
+    }
     let mut skipped = cached.clone();
     skipped.status = Status::Unavailable;
     skipped.evidence = Evidence::default();
@@ -622,17 +535,11 @@ fn exit_outcome(result: &CheckResult) -> crate::stats::quality::ExitOutcome {
 }
 
 fn timestamp() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 async fn exchange(wire: BoxStream, probe: &Probe, result: &mut CheckResult) -> Result<()> {
-    let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
-        .max_buf_size(16 * 1024)
-        .handshake(TokioIo::new(wire))
-        .await?;
+    let (mut sender, connection) = hyper::client::conn::http1::Builder::new().max_buf_size(16 * 1024).handshake(TokioIo::new(wire)).await?;
     struct Driver(tokio::task::JoinHandle<()>);
     impl Drop for Driver {
         fn drop(&mut self) {
@@ -660,21 +567,13 @@ async fn exchange(wire: BoxStream, probe: &Probe, result: &mut CheckResult) -> R
         .body(Empty::<bytes::Bytes>::new())?;
     let response = sender.send_request(request).await?;
     result.evidence.http_status = Some(response.status().as_u16());
-    result.evidence.redirect_target = response
-        .headers()
-        .get(hyper::header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string);
+    result.evidence.redirect_target = response.headers().get(hyper::header::LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
     // Redirects are evidence, never a second request, including same-origin redirects.
     result.status = classify(probe, &mut result.evidence, b"");
     if result.status == Status::RegionRestricted || response.status().is_redirection() {
         return Ok(());
     }
-    if response
-        .headers()
-        .get(hyper::header::CONTENT_ENCODING)
-        .is_some_and(|v| v != "identity")
-    {
+    if response.headers().get(hyper::header::CONTENT_ENCODING).is_some_and(|v| v != "identity") {
         // Do not turn compressed data into invented page evidence.
         return Ok(());
     }

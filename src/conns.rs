@@ -1,9 +1,9 @@
 //! Recent routing decisions, newest last, for the control API's `/v1/connections`.
 
+use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Finished decisions kept for `/v1/connections`. Ones still open are kept on top of these
@@ -52,8 +52,7 @@ impl Traffic {
 
     /// The current rates, or none once it ended (a finished request has no speed).
     pub fn rates(&self) -> Option<(u64, u64)> {
-        (self.ended_ms.load(Ordering::Relaxed) == 0)
-            .then(|| (self.rate_up.load(Ordering::Relaxed), self.rate_down.load(Ordering::Relaxed)))
+        (self.ended_ms.load(Ordering::Relaxed) == 0).then(|| (self.rate_up.load(Ordering::Relaxed), self.rate_down.load(Ordering::Relaxed)))
     }
 }
 
@@ -90,10 +89,21 @@ pub struct Note {
 }
 
 impl Note {
-    pub fn new(kind: &'static str) -> Self { Note { kind, node: None, ms: None, detail: None } }
-    pub fn node(mut self, node: &str) -> Self { self.node = Some(node.to_string()); self }
-    pub fn ms(mut self, ms: u64) -> Self { self.ms = Some(ms); self }
-    pub fn detail(mut self, detail: impl Into<String>) -> Self { self.detail = Some(detail.into()); self }
+    pub fn new(kind: &'static str) -> Self {
+        Note { kind, node: None, ms: None, detail: None }
+    }
+    pub fn node(mut self, node: &str) -> Self {
+        self.node = Some(node.to_string());
+        self
+    }
+    pub fn ms(mut self, ms: u64) -> Self {
+        self.ms = Some(ms);
+        self
+    }
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
 }
 
 /// Where a connection went: the node's server for a proxy, with what GeoIP knows of it.
@@ -164,7 +174,9 @@ pub struct BodyPreview {
 }
 
 impl BodyPreview {
-    pub fn truncated(&self) -> bool { self.total > self.bytes.len() as u64 }
+    pub fn truncated(&self) -> bool {
+        self.total > self.bytes.len() as u64
+    }
 }
 
 /// A body preview shared between the forwarding stream that fills it and the log entry.
@@ -178,11 +190,15 @@ impl BodyCapture {
         let room = BODY_PREVIEW.saturating_sub(preview.bytes.len());
         preview.bytes.extend_from_slice(&data[..data.len().min(room)]);
     }
-    pub fn snapshot(&self) -> BodyPreview { self.0.lock().clone() }
+    pub fn snapshot(&self) -> BodyPreview {
+        self.0.lock().clone()
+    }
 }
 
 impl PartialEq for BodyCapture {
-    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) || self.snapshot() == other.snapshot() }
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.snapshot() == other.snapshot()
+    }
 }
 
 const KEEP_HTTP: usize = 300;
@@ -192,31 +208,42 @@ static HTTP: Mutex<VecDeque<(u64, HttpExchange)>> = Mutex::new(VecDeque::new());
 
 /// Header pairs for an [`HttpExchange`], with oversized values truncated.
 pub fn header_pairs(headers: &http::HeaderMap) -> Vec<(String, String)> {
-    headers.iter().map(|(name, value)| {
-        let mut text = String::from_utf8_lossy(value.as_bytes()).into_owned();
-        if text.len() > MAX_HEADER_VALUE {
-            let mut end = MAX_HEADER_VALUE;
-            while !text.is_char_boundary(end) { end -= 1; }
-            text.truncate(end);
-            text.push('…');
-        }
-        (name.as_str().to_string(), text)
-    }).collect()
+    headers
+        .iter()
+        .map(|(name, value)| {
+            let mut text = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            if text.len() > MAX_HEADER_VALUE {
+                let mut end = MAX_HEADER_VALUE;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push('…');
+            }
+            (name.as_str().to_string(), text)
+        })
+        .collect()
 }
 
 /// Stores or replaces the HTTP details of connection `id` (0 means "not recorded").
 pub fn attach_http(id: u64, exchange: HttpExchange) {
-    if id == 0 { return; }
+    if id == 0 {
+        return;
+    }
     attach_http_to(&mut HTTP.lock(), id, exchange);
 }
 
 fn attach_http_to(q: &mut VecDeque<(u64, HttpExchange)>, id: u64, exchange: HttpExchange) {
-    if id == 0 { return; }
+    if id == 0 {
+        return;
+    }
     if let Some(slot) = q.iter_mut().find(|(known, _)| *known == id) {
         slot.1 = exchange;
         return;
     }
-    if q.len() >= KEEP_HTTP { q.pop_front(); }
+    if q.len() >= KEEP_HTTP {
+        q.pop_front();
+    }
     q.push_back((id, exchange));
 }
 
@@ -248,7 +275,9 @@ fn settled(r: &ConnRecord) -> bool {
 /// Frees a place for one more record: the oldest settled one goes first, an open connection
 /// only when the list is at `CEILING`.
 fn make_room(q: &mut VecDeque<ConnRecord>) {
-    if q.len() < KEEP { return; }
+    if q.len() < KEEP {
+        return;
+    }
     if let Some(i) = q.iter().position(settled) {
         q.remove(i);
     } else if q.len() >= CEILING {
@@ -261,7 +290,9 @@ fn make_room(q: &mut VecDeque<ConnRecord>) {
 pub fn identify(traffic: &Arc<Traffic>, owner: &crate::process::Owner) {
     let mut q = RECENT.lock();
     if let Some(r) = q.iter_mut().rev().find(|r| Arc::ptr_eq(&r.traffic, traffic)) {
-        if r.process.is_some() { return; }
+        if r.process.is_some() {
+            return;
+        }
         r.process = Some(owner.name.clone());
         r.client.pid = (owner.pid > 0).then_some(owner.pid);
         r.client.path = owner.path.clone();
@@ -278,9 +309,24 @@ mod tests {
     use super::*;
 
     fn decision(traffic: Arc<Traffic>) -> ConnRecord {
-        ConnRecord { id: 0, time_ms: 0, network: "TCP", target: "example.com:443".into(), src: None, rule: "FINAL".into(),
-            policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, url: None, mitm: false, traffic,
-            client: Client::default(), remote: Remote::default(), timing: Timing::default(), notes: Vec::new() }
+        ConnRecord {
+            id: 0,
+            time_ms: 0,
+            network: "TCP",
+            target: "example.com:443".into(),
+            src: None,
+            rule: "FINAL".into(),
+            policy: "DIRECT".into(),
+            outbound: "DIRECT".into(),
+            process: None,
+            url: None,
+            mitm: false,
+            traffic,
+            client: Client::default(),
+            remote: Remote::default(),
+            timing: Timing::default(),
+            notes: Vec::new(),
+        }
     }
 
     /// 2026-11-28: a 27 GB download stayed at 2.3 GB in the app because 500 newer requests
@@ -330,7 +376,8 @@ mod tests {
         let _ = std::thread::spawn(move || {
             let _held = worker_table.lock();
             panic!("panicked while holding the HTTP table");
-        }).join();
+        })
+        .join();
         attach_http_to(&mut table.lock(), 1, HttpExchange { method: "GET".into(), ..Default::default() });
         assert_eq!(table.lock()[0].1.method, "GET");
     }
@@ -345,7 +392,9 @@ mod tests {
         attach_http_to(&mut table, base, HttpExchange { method: "GET".into(), ..Default::default() });
         attach_http_to(&mut table, base, HttpExchange { method: "GET".into(), status: Some(204), ..Default::default() });
         assert_eq!((table.len(), table[0].1.status), (1, Some(204)), "the response replaces the pending entry");
-        for i in 1..=KEEP_HTTP as u64 { attach_http_to(&mut table, base + i, HttpExchange::default()); }
+        for i in 1..=KEEP_HTTP as u64 {
+            attach_http_to(&mut table, base + i, HttpExchange::default());
+        }
         assert!(!table.iter().any(|(id, _)| *id == base), "the oldest entry is dropped once the log is full");
         assert_eq!(table.len(), KEEP_HTTP);
 

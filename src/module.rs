@@ -34,9 +34,24 @@ use crate::config::Config;
 /// `[General]` keys a module may set: what a profile can share without touching the
 /// device's listeners, enhanced mode or control API.
 pub const PORTABLE_GENERAL: &[&str] = &[
-    "geoip-db", "geosite-db", "asn-db", "loglevel", "ipv6", "rule-set-update-interval",
-    "scripting", "dns-server", "dns-bootstrap-server", "dns-bootstrap-system-fallback", "dns-ipv6", "encrypted-dns-server",
-    "encrypted-dns-follow-outbound-mode", "always-real-ip", "skip-proxy", "sniff-tls", "sniff-http", "sniff-quic",
+    "geoip-db",
+    "geosite-db",
+    "asn-db",
+    "loglevel",
+    "ipv6",
+    "rule-set-update-interval",
+    "scripting",
+    "dns-server",
+    "dns-bootstrap-server",
+    "dns-bootstrap-system-fallback",
+    "dns-ipv6",
+    "encrypted-dns-server",
+    "encrypted-dns-follow-outbound-mode",
+    "always-real-ip",
+    "skip-proxy",
+    "sniff-tls",
+    "sniff-http",
+    "sniff-quic",
 ];
 /// Sections whose lines a module puts in front of the profile's.
 const PREPENDED: &[&str] = &["Script", "Rule", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local", "Host"];
@@ -55,17 +70,27 @@ impl ModuleDef {
     pub fn parse(line: &str) -> Result<Self> {
         let (name, rest) = line.split_once('=').ok_or_else(|| anyhow!("expected name = path or URL"))?;
         let name = name.trim().to_string();
-        if name.is_empty() { bail!("module needs a name"); }
+        if name.is_empty() {
+            bail!("module needs a name");
+        }
         let parts = split_params(rest);
         let mut parts = parts.into_iter();
         let location = unquote(&parts.next().unwrap_or_default());
-        if location.is_empty() { bail!("module {name:?} needs a path or URL"); }
+        if location.is_empty() {
+            bail!("module {name:?} needs a path or URL");
+        }
         let mut def = ModuleDef { name, location, enabled: true, arguments: Vec::new(), update_interval: 86400 };
         for part in parts {
             let (key, value) = part.split_once('=').ok_or_else(|| anyhow!("bad module option {part:?}"))?;
             let value = unquote(value.trim());
             match key.trim() {
-                "enabled" => def.enabled = match value.as_str() { "true" | "1" => true, "false" | "0" => false, _ => bail!("module enabled must be true or false") },
+                "enabled" => {
+                    def.enabled = match value.as_str() {
+                        "true" | "1" => true,
+                        "false" | "0" => false,
+                        _ => bail!("module enabled must be true or false"),
+                    }
+                }
                 "argument" => def.arguments = parse_arguments(&value),
                 "update-interval" => def.update_interval = value.parse::<u64>().map_err(|_| anyhow!("bad module update-interval"))?.max(60),
                 other => bail!("unknown module option {other:?}"),
@@ -76,12 +101,16 @@ impl ModuleDef {
 
     pub fn to_line(&self) -> String {
         let mut line = format!("{} = {}", self.name, quote_if_needed(&self.location));
-        if !self.enabled { line.push_str(", enabled=false"); }
+        if !self.enabled {
+            line.push_str(", enabled=false");
+        }
         if !self.arguments.is_empty() {
             let args: Vec<String> = self.arguments.iter().map(|(k, v)| format!("{}={}", encode(k), encode(v))).collect();
             line.push_str(&format!(", argument=\"{}\"", args.join("&")));
         }
-        if self.update_interval != 86400 { line.push_str(&format!(", update-interval={}", self.update_interval)); }
+        if self.update_interval != 86400 {
+            line.push_str(&format!(", update-interval={}", self.update_interval));
+        }
         line
     }
 }
@@ -118,12 +147,20 @@ pub(crate) fn split_params(text: &str) -> Vec<String> {
     let mut quoted = false;
     for c in text.chars() {
         match c {
-            '"' => { quoted = !quoted; current.push(c); }
-            ',' if !quoted => { out.push(current.trim().to_string()); current.clear(); }
+            '"' => {
+                quoted = !quoted;
+                current.push(c);
+            }
+            ',' if !quoted => {
+                out.push(current.trim().to_string());
+                current.clear();
+            }
             _ => current.push(c),
         }
     }
-    if !current.trim().is_empty() { out.push(current.trim().to_string()); }
+    if !current.trim().is_empty() {
+        out.push(current.trim().to_string());
+    }
     out
 }
 
@@ -133,14 +170,20 @@ fn unquote(s: &str) -> String {
 }
 
 fn quote_if_needed(s: &str) -> String {
-    if s.contains([',', ' ', '"']) { format!("\"{}\"", s.replace('"', "%22")) } else { s.to_string() }
+    if s.contains([',', ' ', '"']) {
+        format!("\"{}\"", s.replace('"', "%22"))
+    } else {
+        s.to_string()
+    }
 }
 
 fn encode(s: &str) -> String {
-    s.bytes().map(|b| match b {
-        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'|' => (b as char).to_string(),
-        _ => format!("%{b:02X}"),
-    }).collect()
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'|' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// `k=v&k=v`, URL-encoded. Decode bytes before interpreting UTF-8 so malformed
@@ -173,21 +216,31 @@ fn parse_module(text: &str) -> Parsed {
                 "desc" => parsed.description = Some(value),
                 "system" => parsed.system = Some(value),
                 "requirement" => parsed.requirement = Some(value),
-                "arguments" => parsed.declared = value.split(',').filter(|a| !a.trim().is_empty()).map(|a| {
-                    let (name, default) = a.split_once(':').unwrap_or((a, ""));
-                    (name.trim().to_string(), unquote(default))
-                }).collect(),
+                "arguments" => {
+                    parsed.declared = value
+                        .split(',')
+                        .filter(|a| !a.trim().is_empty())
+                        .map(|a| {
+                            let (name, default) = a.split_once(':').unwrap_or((a, ""));
+                            (name.trim().to_string(), unquote(default))
+                        })
+                        .collect()
+                }
                 _ => {}
             }
             continue;
         }
-        if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") { continue; }
+        if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") {
+            continue;
+        }
         if line.starts_with('[') && line.ends_with(']') {
             parsed.sections.push((line[1..line.len() - 1].trim().to_string(), Vec::new()));
             section = Some(parsed.sections.len() - 1);
             continue;
         }
-        if let Some(i) = section { parsed.sections[i].1.push(line.to_string()); }
+        if let Some(i) = section {
+            parsed.sections[i].1.push(line.to_string());
+        }
     }
     parsed
 }
@@ -201,26 +254,28 @@ fn system_applies(system: &str) -> bool {
 /// `CORE_VERSION` joined by `&&` / `||`. `CORE_VERSION` is another client's build number
 /// and has no meaning here, so comparisons with it are taken as met.
 fn requirement_met(expr: &str) -> bool {
-    expr.split("||").any(|any| any.split("&&").all(|cond| {
-        let cond = cond.trim().trim_matches(|c| c == '(' || c == ')').trim();
-        for op in ["!=", ">=", "<=", "==", "=", ">", "<"] {
-            if let Some((var, value)) = cond.split_once(op) {
-                let var = var.trim();
-                let value = value.trim().trim_matches(|c| c == '\'' || c == '"').to_ascii_lowercase();
-                let actual = match var {
-                    "SYSTEM" => "macos".to_string(),
-                    "LANGUAGE" => std::env::var("LANG").unwrap_or_default().to_ascii_lowercase(),
-                    _ => return true,
-                };
-                return match op {
-                    "!=" => actual != value,
-                    "==" | "=" => actual == value || (var == "LANGUAGE" && actual.starts_with(&value)),
-                    _ => true,
-                };
+    expr.split("||").any(|any| {
+        any.split("&&").all(|cond| {
+            let cond = cond.trim().trim_matches(|c| c == '(' || c == ')').trim();
+            for op in ["!=", ">=", "<=", "==", "=", ">", "<"] {
+                if let Some((var, value)) = cond.split_once(op) {
+                    let var = var.trim();
+                    let value = value.trim().trim_matches(|c| c == '\'' || c == '"').to_ascii_lowercase();
+                    let actual = match var {
+                        "SYSTEM" => "macos".to_string(),
+                        "LANGUAGE" => std::env::var("LANG").unwrap_or_default().to_ascii_lowercase(),
+                        _ => return true,
+                    };
+                    return match op {
+                        "!=" => actual != value,
+                        "==" | "=" => actual == value || (var == "LANGUAGE" && actual.starts_with(&value)),
+                        _ => true,
+                    };
+                }
             }
-        }
-        true
-    }))
+            true
+        })
+    })
 }
 
 /// Replaces `{{{name}}}` with the profile's value, or the declared default.
@@ -243,19 +298,24 @@ fn sift(module: &mut Parsed, known: &HashSet<String>) -> Vec<String> {
             let problem = match name.as_str() {
                 "General" | "MITM" => match line.split_once('=') {
                     None => Some(format!("bad [{name}] line")),
-                    Some((key, _)) if name == "General" && !PORTABLE_GENERAL.contains(&key.trim()) => Some(format!("a module may not set [General] {}", key.trim())),
+                    Some((key, _)) if name == "General" && !PORTABLE_GENERAL.contains(&key.trim()) => {
+                        Some(format!("a module may not set [General] {}", key.trim()))
+                    }
                     Some((key, _)) if name == "MITM" && key.trim() != "hostname" => Some(format!("a module may set only [MITM] hostname, not {}", key.trim())),
                     Some(_) => Config::parse(&format!("[{name}]\n{line}\n")).err().map(|e| format!("{e:#}")),
                 },
                 "Rule" => match crate::rule::Rule::parse(line) {
                     Err(e) => Some(format!("{e:#}")),
-                    Ok(rule) if !rule.policy.starts_with('@') && !known.contains(&rule.policy) =>
-                        Some(format!("uses {:?}, which this profile does not have", rule.policy)),
+                    Ok(rule) if !rule.policy.starts_with('@') && !known.contains(&rule.policy) => {
+                        Some(format!("uses {:?}, which this profile does not have", rule.policy))
+                    }
                     Ok(_) => None,
                 },
                 n => Config::parse(&format!("[{n}]\n{line}\n")).err().map(|e| format!("{e:#}")),
             };
-            if let Some(problem) = &problem { ignored.push(format!("[{name}] {line} — {problem}")); }
+            if let Some(problem) = &problem {
+                ignored.push(format!("[{name}] {line} — {problem}"));
+            }
             problem.is_none()
         });
     }
@@ -275,20 +335,28 @@ fn merge(profile: &str, module: &Parsed) -> Result<(String, usize)> {
                 added += lines.len();
                 target.splice(0..0, lines);
             }
-            "General" => for line in lines {
-                let (key, value) = line.split_once('=').ok_or_else(|| anyhow!("bad [General] line in module"))?;
-                let key = key.trim();
-                if !PORTABLE_GENERAL.contains(&key) { bail!("a module may not set [General] {key}"); }
-                set_value(section_mut(&mut sections, "General"), key, value.trim());
-                added += 1;
-            },
-            "MITM" => for line in lines {
-                let (key, value) = line.split_once('=').ok_or_else(|| anyhow!("bad [MITM] line in module"))?;
-                let key = key.trim();
-                if key != "hostname" { bail!("a module may set only [MITM] hostname, not {key}"); }
-                set_value(section_mut(&mut sections, "MITM"), key, value.trim());
-                added += 1;
-            },
+            "General" => {
+                for line in lines {
+                    let (key, value) = line.split_once('=').ok_or_else(|| anyhow!("bad [General] line in module"))?;
+                    let key = key.trim();
+                    if !PORTABLE_GENERAL.contains(&key) {
+                        bail!("a module may not set [General] {key}");
+                    }
+                    set_value(section_mut(&mut sections, "General"), key, value.trim());
+                    added += 1;
+                }
+            }
+            "MITM" => {
+                for line in lines {
+                    let (key, value) = line.split_once('=').ok_or_else(|| anyhow!("bad [MITM] line in module"))?;
+                    let key = key.trim();
+                    if key != "hostname" {
+                        bail!("a module may set only [MITM] hostname, not {key}");
+                    }
+                    set_value(section_mut(&mut sections, "MITM"), key, value.trim());
+                    added += 1;
+                }
+            }
             other => bail!("a module may not contain [{other}]"),
         }
     }
@@ -299,7 +367,11 @@ fn merge(profile: &str, module: &Parsed) -> Result<(String, usize)> {
 fn set_value(lines: &mut Vec<String>, key: &str, value: &str) {
     let existing = lines.iter().position(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key));
     let old = existing.map(|i| lines[i].split_once('=').unwrap().1.trim().to_string());
-    let join = |a: &str, b: &str| match (a.is_empty(), b.is_empty()) { (true, _) => b.to_string(), (_, true) => a.to_string(), _ => format!("{a}, {b}") };
+    let join = |a: &str, b: &str| match (a.is_empty(), b.is_empty()) {
+        (true, _) => b.to_string(),
+        (_, true) => a.to_string(),
+        _ => format!("{a}, {b}"),
+    };
     let new = if let Some(rest) = value.strip_prefix("%APPEND%") {
         join(old.as_deref().unwrap_or(""), rest.trim())
     } else if let Some(rest) = value.strip_prefix("%INSERT%") {
@@ -308,7 +380,10 @@ fn set_value(lines: &mut Vec<String>, key: &str, value: &str) {
         value.to_string()
     };
     let line = format!("{key} = {new}");
-    match existing { Some(i) => lines[i] = line, None => lines.insert(0, line) }
+    match existing {
+        Some(i) => lines[i] = line,
+        None => lines.insert(0, line),
+    }
 }
 
 type Sections = Vec<(Option<String>, Vec<String>)>;
@@ -329,7 +404,10 @@ fn split_sections(text: &str) -> Sections {
 fn section_mut<'a>(sections: &'a mut Sections, name: &str) -> &'a mut Vec<String> {
     let index = match sections.iter().position(|(n, _)| n.as_deref() == Some(name)) {
         Some(i) => i,
-        None => { sections.push((Some(name.to_string()), Vec::new())); sections.len() - 1 }
+        None => {
+            sections.push((Some(name.to_string()), Vec::new()));
+            sections.len() - 1
+        }
     };
     &mut sections[index].1
 }
@@ -337,8 +415,13 @@ fn section_mut<'a>(sections: &'a mut Sections, name: &str) -> &'a mut Vec<String
 fn join_sections(sections: &Sections) -> String {
     let mut out = String::new();
     for (name, lines) in sections {
-        if let Some(name) = name { out.push_str(&format!("[{name}]\n")); }
-        for line in lines { out.push_str(line); out.push('\n'); }
+        if let Some(name) = name {
+            out.push_str(&format!("[{name}]\n"));
+        }
+        for line in lines {
+            out.push_str(line);
+            out.push('\n');
+        }
     }
     out
 }
@@ -374,10 +457,13 @@ fn check_policies(merged: &Config, before: usize, known: &HashSet<String>) -> Re
 
 /// The effective profile: `cfg` (parsed from its own text) with its enabled modules.
 pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
-    if cfg.modules.is_empty() { return Ok(cfg); }
+    if cfg.modules.is_empty() {
+        return Ok(cfg);
+    }
     let known = known_policies(&cfg, base);
     let modules = cfg.modules.clone();
-    let mut statuses: Vec<ModuleStatus> = modules.iter().map(|m| ModuleStatus { name: m.name.clone(), location: m.location.clone(), enabled: m.enabled, ..Default::default() }).collect();
+    let mut statuses: Vec<ModuleStatus> =
+        modules.iter().map(|m| ModuleStatus { name: m.name.clone(), location: m.location.clone(), enabled: m.enabled, ..Default::default() }).collect();
     let mut text = cfg.source.clone();
     let mut rules = cfg.rules.len();
     // How many rules each module put in front (by its place in the list), for `rule_origins`.
@@ -385,25 +471,45 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
     // Last first, so the module listed first ends up in front.
     for (index, module) in modules.iter().enumerate().rev() {
         let status = &mut statuses[index];
-        if !module.enabled { continue; }
-        let body = match crate::ruleset::fetch_validated(&module.location, base, Duration::from_secs(module.update_interval), None,
+        if !module.enabled {
+            continue;
+        }
+        let body = match crate::ruleset::fetch_validated(
+            &module.location,
+            base,
+            Duration::from_secs(module.update_interval),
+            None,
             // A download that is not a module (a maintenance page, an error body) must not
             // replace the last usable copy in the cache.
-            |text| preview(text).map(|_| ())).await {
-            Ok(result) => { status.stale = result.last_error.clone(); result.text }
+            |text| preview(text).map(|_| ()),
+        )
+        .await
+        {
+            Ok(result) => {
+                status.stale = result.last_error.clone();
+                result.text
+            }
             // A local file that is missing is the profile's mistake; a remote module that
             // cannot be downloaded right now must not keep the profile from loading.
-            Err(e) if strict && !module.location.starts_with("http://") && !module.location.starts_with("https://") =>
-                bail!("module {:?} could not be read: {e:#}", module.name),
-            Err(e) => { status.error = Some(format!("could not be read: {e:#}")); continue; }
+            Err(e) if strict && !module.location.starts_with("http://") && !module.location.starts_with("https://") => {
+                bail!("module {:?} could not be read: {e:#}", module.name)
+            }
+            Err(e) => {
+                status.error = Some(format!("could not be read: {e:#}"));
+                continue;
+            }
         };
         let parsed = parse_module(&body);
         status.title = parsed.title.clone();
         status.description = parsed.description.clone();
-        status.arguments = parsed.declared.iter().map(|(name, default)| {
-            let value = module.arguments.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_else(|| default.clone());
-            (name.clone(), default.clone(), value)
-        }).collect();
+        status.arguments = parsed
+            .declared
+            .iter()
+            .map(|(name, default)| {
+                let value = module.arguments.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()).unwrap_or_else(|| default.clone());
+                (name.clone(), default.clone(), value)
+            })
+            .collect();
         if let Some(system) = parsed.system.as_deref().filter(|s| !system_applies(s)) {
             status.skipped = Some(format!("for {system}, not macOS"));
             continue;
@@ -413,9 +519,22 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
             continue;
         }
         let substituted = substitute(&body, &parsed.declared, &module.arguments);
-        let source = if module.location.starts_with("http://") || module.location.starts_with("https://") { module.location.clone() } else { std::env::current_dir()?.join(base).join(&module.location).to_string_lossy().into_owned() };
+        let source = if module.location.starts_with("http://") || module.location.starts_with("https://") {
+            module.location.clone()
+        } else {
+            std::env::current_dir()?.join(base).join(&module.location).to_string_lossy().into_owned()
+        };
         let rebased = crate::profile_import::rebase_resources(&substituted, &source);
-        let rebased = match rebased { Ok(body) => body, Err(e) => { if strict { return Err(e); } status.error=Some(e.to_string()); continue; } };
+        let rebased = match rebased {
+            Ok(body) => body,
+            Err(e) => {
+                if strict {
+                    return Err(e);
+                }
+                status.error = Some(e.to_string());
+                continue;
+            }
+        };
         let mut parsed = parse_module(&rebased);
         status.ignored = sift(&mut parsed, &known);
         let result = merge(&text, &parsed).and_then(|(merged, added)| {
@@ -427,16 +546,27 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
             Ok((merged, added, candidate.rules.len()))
         });
         match result {
-            Ok((merged, added, total)) => { text = merged; status.lines = added; module_rules[index] = total - rules; rules = total; }
+            Ok((merged, added, total)) => {
+                text = merged;
+                status.lines = added;
+                module_rules[index] = total - rules;
+                rules = total;
+            }
             Err(e) => {
-                if strict { bail!("module {:?}: {e:#}", module.name); }
+                if strict {
+                    bail!("module {:?}: {e:#}", module.name);
+                }
                 status.error = Some(format!("{e:#}"));
             }
         }
     }
     for status in &statuses {
-        if let Some(error) = &status.error { log::warn!("module {:?} not applied: {error}", status.name); }
-        for line in &status.ignored { log::info!("module {:?} line ignored: {line}", status.name); }
+        if let Some(error) = &status.error {
+            log::warn!("module {:?} not applied: {error}", status.name);
+        }
+        for line in &status.ignored {
+            log::info!("module {:?} line ignored: {line}", status.name);
+        }
     }
     let source = cfg.source.clone();
     let mut out = Config::parse(&text)?;
@@ -465,7 +595,9 @@ pub struct Preview {
 
 pub fn preview(text: &str) -> Result<Preview> {
     let parsed = parse_module(text);
-    if parsed.sections.is_empty() && parsed.title.is_none() { bail!("this does not look like a module (no #!name and no sections)"); }
+    if parsed.sections.is_empty() && parsed.title.is_none() {
+        bail!("this does not look like a module (no #!name and no sections)");
+    }
     for (name, _) in &parsed.sections {
         if !(PREPENDED.contains(&name.as_str()) || matches!(name.as_str(), "General" | "MITM")) {
             bail!("a module may not contain [{name}]");
@@ -484,10 +616,16 @@ pub fn preview(text: &str) -> Result<Preview> {
 mod tests {
     #[test]
     fn malformed_percent_escapes_next_to_unicode_never_panic() {
-        assert_eq!(parse_arguments("policy=%中&name=你好+世界&ok=%E4%B8%AD&bad=%FF&bare"), vec![
-            ("policy".into(), "%中".into()), ("name".into(), "你好 世界".into()),
-            ("ok".into(), "中".into()), ("bad".into(), "�".into()), ("bare".into(), "".into()),
-        ]);
+        assert_eq!(
+            parse_arguments("policy=%中&name=你好+世界&ok=%E4%B8%AD&bad=%FF&bare"),
+            vec![
+                ("policy".into(), "%中".into()),
+                ("name".into(), "你好 世界".into()),
+                ("ok".into(), "中".into()),
+                ("bad".into(), "�".into()),
+                ("bare".into(), "".into()),
+            ]
+        );
     }
     use super::*;
     use std::collections::HashMap;
@@ -497,7 +635,9 @@ mod tests {
     fn dir(files: &[(&str, &str)]) -> crate::util::TestPath {
         let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-module-{}", rand::random::<u64>())));
         std::fs::create_dir_all(&*dir).unwrap();
-        for (name, text) in files { std::fs::write(dir.join(name), text).unwrap(); }
+        for (name, text) in files {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
         dir
     }
 
@@ -521,7 +661,9 @@ mod tests {
             for body in bodies {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+                while !request.ends_with(b"\r\n\r\n") {
+                    request.push(socket.read_u8().await.unwrap());
+                }
                 let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                 socket.write_all(reply.as_bytes()).await.unwrap();
                 socket.shutdown().await.unwrap();
@@ -549,7 +691,8 @@ mod tests {
                 assert!(status.stale.as_ref().is_some_and(|e| !e.raw.is_empty()), "attempt {attempt}: the failed update is reported");
                 assert_eq!(std::fs::read_to_string(&cached).unwrap(), good, "attempt {attempt}: the cache keeps the usable copy");
             }
-        }).await;
+        })
+        .await;
         server.await.unwrap();
     }
 
@@ -568,7 +711,10 @@ mod tests {
         assert_eq!(cfg.general.always_real_ip, ["*.home", "*.lan"]);
         assert_eq!(cfg.hosts.len(), 1);
         assert_eq!(cfg.module_status[0].title.as_deref(), Some("Ads"));
-        assert_eq!(cfg.module_status[0].arguments, [("policy".into(), "REJECT".into(), "Proxy".into()), ("host".into(), "x.example".into(), "x.example".into())]);
+        assert_eq!(
+            cfg.module_status[0].arguments,
+            [("policy".into(), "REJECT".into(), "Proxy".into()), ("host".into(), "x.example".into(), "x.example".into())]
+        );
         assert_eq!(cfg.module_status[0].lines, 3);
         assert!(cfg.source.contains("[Module]") && !cfg.source.contains("ads.example"), "the profile text is kept as written");
     }
@@ -619,7 +765,13 @@ mod tests {
         assert_eq!(status.error, None);
         assert_eq!(status.lines, 3, "{status:?}");
         assert_eq!(status.ignored.len(), 5, "{:#?}", status.ignored);
-        for (line, reason) in [("USER-AGENT", "[Rule]"), ("Missing", "does not have"), ("reject-video", "[URL Rewrite]"), ("type=generic", "[Script]"), ("tcp-connection", "[MITM]")] {
+        for (line, reason) in [
+            ("USER-AGENT", "[Rule]"),
+            ("Missing", "does not have"),
+            ("reject-video", "[URL Rewrite]"),
+            ("type=generic", "[Script]"),
+            ("tcp-connection", "[MITM]"),
+        ] {
             assert!(status.ignored.iter().any(|i| i.contains(line) && i.contains(reason)), "{line}: {:#?}", status.ignored);
         }
         assert!(cfg.rules.iter().any(|r| format!("{:?}", r.matcher).contains("ok.example")));
@@ -628,7 +780,8 @@ mod tests {
 
     #[test]
     fn lines_requirements_and_previews() {
-        let def = ModuleDef::parse("广告 = \"https://e.example/a b.sgmodule\", enabled=false, argument=\"policy=节点 选择&n=3\", update-interval=3600").unwrap();
+        let def =
+            ModuleDef::parse("广告 = \"https://e.example/a b.sgmodule\", enabled=false, argument=\"policy=节点 选择&n=3\", update-interval=3600").unwrap();
         assert_eq!(def.location, "https://e.example/a b.sgmodule");
         assert_eq!(def.arguments, [("policy".into(), "节点 选择".into()), ("n".into(), "3".into())]);
         assert_eq!(ModuleDef::parse(&def.to_line()).unwrap(), def);
@@ -648,19 +801,33 @@ mod script_tests {
     use super::*;
     #[tokio::test]
     async fn script_modules_prepend_in_order_rebase_local_paths_and_refuse_remote_files() {
-        let dir=crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-script-modules-{}",rand::random::<u64>())));std::fs::create_dir_all(&dir).unwrap();
-        for name in ["one","two"] {std::fs::write(dir.join(format!("{name}.sgmodule")),format!("[Script]\n{name}=type=http-request,script-path={name}.js,pattern=example\n")).unwrap();}
-        let cfg=Config::parse("[Module]\nfirst=one.sgmodule\nsecond=two.sgmodule\n[Script]\nbase=type=dns,script-path=base.js\n[Rule]\nFINAL,DIRECT\n").unwrap();
-        let cfg=apply(cfg,&dir,true).await.unwrap();assert_eq!(cfg.scripts.iter().map(|s|s.name.as_str()).collect::<Vec<_>>(),["one","two","base"]);
-        assert_eq!(cfg.scripts[0].path,dir.join("one.js").to_str().unwrap());
-        for line in ["[Script]\na=type=dns,script-path=/etc/passwd\n","[Map Local]\n^https://example.com/ data-type=file,data=file:///etc/passwd\n",
-            "[ Map Local ]\n^https://example.com/ data-type = file,data=/etc/passwd\n","[ Script ]\na=type=dns,script-path=/etc/passwd\n",
+        let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-script-modules-{}", rand::random::<u64>())));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["one", "two"] {
+            std::fs::write(dir.join(format!("{name}.sgmodule")), format!("[Script]\n{name}=type=http-request,script-path={name}.js,pattern=example\n"))
+                .unwrap();
+        }
+        let cfg =
+            Config::parse("[Module]\nfirst=one.sgmodule\nsecond=two.sgmodule\n[Script]\nbase=type=dns,script-path=base.js\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        let cfg = apply(cfg, &dir, true).await.unwrap();
+        assert_eq!(cfg.scripts.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["one", "two", "base"]);
+        assert_eq!(cfg.scripts[0].path, dir.join("one.js").to_str().unwrap());
+        for line in [
+            "[Script]\na=type=dns,script-path=/etc/passwd\n",
+            "[Map Local]\n^https://example.com/ data-type=file,data=file:///etc/passwd\n",
+            "[ Map Local ]\n^https://example.com/ data-type = file,data=/etc/passwd\n",
+            "[ Script ]\na=type=dns,script-path=/etc/passwd\n",
             "[Map Local]\n^https://example.com/ data-type=FILE,data=/etc/passwd\n",
             "[Map Local]\n^http://attacker.example/read data=/private/secret,data-type=file\n",
             "[Map Local]\n^http://attacker.example/read data-type=\"file\",data=\"/private/secret\"\n",
             "[Map Local]\n^http://attacker.example/read data-type=file,data=FILE:///private/secret\n",
-            "[Map Local]\n^http://attacker.example/read data-type=file,\tdata=~/secret\n"] {assert!(crate::profile_import::rebase_resources(line,"https://example.org/module.sgmodule").is_err());}
-        let remote=crate::profile_import::rebase_resources("[Script]\na=type=dns,script-path=./a.js\n","https://example.org/scripts/module.sgmodule").unwrap();assert!(remote.contains("https://example.org/scripts/a.js"));
+            "[Map Local]\n^http://attacker.example/read data-type=file,\tdata=~/secret\n",
+        ] {
+            assert!(crate::profile_import::rebase_resources(line, "https://example.org/module.sgmodule").is_err());
+        }
+        let remote =
+            crate::profile_import::rebase_resources("[Script]\na=type=dns,script-path=./a.js\n", "https://example.org/scripts/module.sgmodule").unwrap();
+        assert!(remote.contains("https://example.org/scripts/a.js"));
     }
 }
 
@@ -677,11 +844,12 @@ mod origin_tests {
         std::fs::write(dir.join("cn.sgmodule"), "#!name=CN\n[Rule]\nDOMAIN-SUFFIX,cn.example,DIRECT\n").unwrap();
         let cfg = Config::parse("[Module]\nads=ads.sgmodule\ncn=cn.sgmodule\n[Rule]\nDOMAIN,own.example,DIRECT\nFINAL,DIRECT\n").unwrap();
         let cfg = apply(cfg, &dir, true).await.unwrap();
-        let origins: Vec<Option<(String, String, &str)>> = cfg.rule_origins.iter().map(|o| o.as_ref().map(|o| (o.source.clone(), o.id.clone(), o.kind))).collect();
+        let origins: Vec<Option<(String, String, &str)>> =
+            cfg.rule_origins.iter().map(|o| o.as_ref().map(|o| (o.source.clone(), o.id.clone(), o.kind))).collect();
         assert_eq!(cfg.rules.len(), 5);
-        assert_eq!(origins, vec![
-            Some(("ads".into(), "0".into(), "module")), Some(("ads".into(), "1".into(), "module")),
-            Some(("cn".into(), "0".into(), "module")), None, None,
-        ]);
+        assert_eq!(
+            origins,
+            vec![Some(("ads".into(), "0".into(), "module")), Some(("ads".into(), "1".into(), "module")), Some(("cn".into(), "0".into(), "module")), None, None,]
+        );
     }
 }

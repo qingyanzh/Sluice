@@ -5,9 +5,7 @@ async fn owner_close_cancels_blocked_udp_send() {
     for protocol in PROTOCOLS {
         let config = Config::new("127.0.0.1".into(), 12345, "aes-256-cfb", "pw", protocol, "7:userkey", "plain", "").unwrap();
         let client = SsrServer::new(config).unwrap();
-        crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async {
-            crate::quic_pipe::through(network, client.open_udp()).await.unwrap()
-        }).await;
+        crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async { crate::quic_pipe::through(network, client.open_udp()).await.unwrap() }).await;
     }
 }
 
@@ -21,8 +19,10 @@ async fn dropping_the_app_stream_releases_a_silent_peer_for_every_protocol() {
         let raw = crate::util::keep_stream(Box::new(raw), closed);
         let stream = crate::transport::through(raw, node.connect(&Target::new("example.test", 443))).await.unwrap();
         drop(stream);
-        tokio::time::timeout(std::time::Duration::from_secs(1), released).await
-            .expect("dropping an SSR stream must release both halves of a silent peer").unwrap_err();
+        tokio::time::timeout(std::time::Duration::from_secs(1), released)
+            .await
+            .expect("dropping an SSR stream must release both halves of a silent peer")
+            .unwrap_err();
     }
 }
 
@@ -36,7 +36,13 @@ fn names_and_links() {
 
     // server:port:protocol:method:obfs:base64(password)/?obfsparam=..&protoparam=..&remarks=..
     let enc = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s);
-    let inner = format!("1.2.3.4:8388:auth_chain_a:chacha20-ietf:tls1.2_ticket_auth:{}/?obfsparam={}&protoparam={}&remarks={}", enc("p@ss"), enc("cloudflare.com"), enc("12:key"), enc("香港 01"));
+    let inner = format!(
+        "1.2.3.4:8388:auth_chain_a:chacha20-ietf:tls1.2_ticket_auth:{}/?obfsparam={}&protoparam={}&remarks={}",
+        enc("p@ss"),
+        enc("cloudflare.com"),
+        enc("12:key"),
+        enc("香港 01")
+    );
     let (name, c) = parse_link(&format!("ssr://{}", enc(&inner))).unwrap();
     assert_eq!(name.as_deref(), Some("香港 01"));
     assert_eq!(c, Config::new("1.2.3.4".into(), 8388, "chacha20-ietf", "p@ss", "auth_chain_a", "12:key", "tls1.2_ticket_auth", "cloudflare.com").unwrap());
@@ -53,9 +59,14 @@ fn stream_ciphers_round_trip_in_pieces() {
         let msg: Vec<u8> = (0..5000u32).map(|i| i as u8).collect();
         let mut data = msg.clone();
         let (mut e, mut d) = (stream_cipher(m, &key, &iv, true), stream_cipher(m, &key, &iv, false));
-        e(&mut data[..7]); e(&mut data[7..3001]); e(&mut data[3001..]);
-        if *m != "none" { assert_ne!(data, msg, "{m}"); }
-        d(&mut data[..2000]); d(&mut data[2000..]);
+        e(&mut data[..7]);
+        e(&mut data[7..3001]);
+        e(&mut data[3001..]);
+        if *m != "none" {
+            assert_ne!(data, msg, "{m}");
+        }
+        d(&mut data[..2000]);
+        d(&mut data[2000..]);
         assert_eq!(data, msg, "{m}");
     }
     // AES-128-CFB matches the NIST SP 800-38A F.3.13 vector.
@@ -148,7 +159,9 @@ fn auth_chain_a_frames() {
         let mut data = out[pos + start..pos + start + len].to_vec();
         dec(&mut data);
         got.extend(data);
-        last = hash; id += 1; pos += 4 + len + r;
+        last = hash;
+        id += 1;
+        pos += 4 + len + r;
     }
     assert_eq!(got, [&[1u8, 1, 2, 3, 4, 0, 80][..], &[7u8; 4000]].concat());
 
@@ -163,7 +176,9 @@ fn auth_chain_a_frames() {
         reply.extend_from_slice(&((data.len() as u16) ^ u16::from_le_bytes([last[14], last[15]])).to_le_bytes());
         let r = chain_rand_len(data.len(), &last, &mut rng);
         let s = chain_start_pos(r, &mut rng);
-        reply.extend(random_bytes(s)); reply.extend(&data); reply.extend(random_bytes(r - s));
+        reply.extend(random_bytes(s));
+        reply.extend(&data);
+        reply.extend(random_bytes(r - s));
         last = hmac_md5(&[&b"userkey"[..], &(i as u32 + 1).to_le_bytes()].concat(), &[&reply[start..]]);
         reply.extend_from_slice(&last[..2]);
     }
@@ -192,7 +207,8 @@ fn http_obfs_request_and_response() {
     buf.extend_from_slice(b"more");
     assert_eq!(o.decode(&mut buf).unwrap(), b"more");
 
-    let mut o = Obfs::Http { post: true, host: "h".into(), port: 80, param: "x.com#User-Agent: test\\nX-A: 1".into(), iv_len: 0, sent: false, response_done: false };
+    let mut o =
+        Obfs::Http { post: true, host: "h".into(), port: 80, param: "x.com#User-Agent: test\\nX-A: 1".into(), iv_len: 0, sent: false, response_done: false };
     let text = String::from_utf8(o.encode(b"abc")).unwrap();
     assert_eq!(text, "POST /%61%62%63 HTTP/1.1\r\nHost: x.com\r\nUser-Agent: test\r\nX-A: 1\r\n\r\n");
 }
@@ -231,10 +247,15 @@ async fn tls_obfs_handshake_against_a_mirror() {
         let mut random = random_bytes(22);
         let tag = mac(&random);
         random.extend(tag);
-        sh.extend(random); sh.push(32); sh.extend_from_slice(&client_id); sh.extend(hex::decode("c02f000005ff01000100").unwrap());
+        sh.extend(random);
+        sh.push(32);
+        sh.extend_from_slice(&client_id);
+        sh.extend(hex::decode("c02f000005ff01000100").unwrap());
         let mut flight = vec![0x16, 0x03, 0x03];
         flight.extend_from_slice(&((sh.len() + 4) as u16).to_be_bytes());
-        flight.extend_from_slice(&[0x02, 0x00]); flight.extend_from_slice(&(sh.len() as u16).to_be_bytes()); flight.extend(sh);
+        flight.extend_from_slice(&[0x02, 0x00]);
+        flight.extend_from_slice(&(sh.len() as u16).to_be_bytes());
+        flight.extend(sh);
         flight.extend(hex::decode("14030300010116030300200000").unwrap()[..11].to_vec());
         flight.extend(random_bytes(22));
         let tag = mac(&flight);
@@ -254,7 +275,10 @@ async fn tls_obfs_handshake_against_a_mirror() {
             let n = s.read(&mut buf).await.unwrap();
             raw.extend_from_slice(&buf[..n]);
             let mut p = obfs.decode(&mut raw).unwrap();
-            if dec.is_none() { let iv: Vec<u8> = p.drain(..16).collect(); dec = Some(stream_cipher("aes-256-cfb", &key, &iv, false)); }
+            if dec.is_none() {
+                let iv: Vec<u8> = p.drain(..16).collect();
+                dec = Some(stream_cipher("aes-256-cfb", &key, &iv, false));
+            }
             dec.as_mut().unwrap()(&mut p);
             plain.extend(p);
         }

@@ -11,7 +11,10 @@ pub struct Limiter {
     last_prune: Mutex<Option<Instant>>,
 }
 
-struct Bucket { hits: VecDeque<Instant>, retention: Duration }
+struct Bucket {
+    hits: VecDeque<Instant>,
+    retention: Duration,
+}
 const MAX_KEYS: usize = 100_000;
 
 impl Limiter {
@@ -22,7 +25,9 @@ impl Limiter {
     }
 
     pub fn check_at(&self, key: &str, max: usize, window: Duration, now: Instant) -> Result<(), Duration> {
-        if max == 0 { return Err(window); }
+        if max == 0 {
+            return Err(window);
+        }
         let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
         if !hits.contains_key(key) && hits.len() >= MAX_KEYS {
             // A flood against a full table must not rescan every identity on every request.
@@ -33,7 +38,9 @@ impl Limiter {
             }
             // Preserve existing limits: evicting live buckets would let a flood
             // of new identities reset another account's daily quota.
-            if hits.len() >= MAX_KEYS { return Err(window); }
+            if hits.len() >= MAX_KEYS {
+                return Err(window);
+            }
         }
         let bucket = hits.entry(key.to_string()).or_insert_with(|| Bucket { hits: VecDeque::new(), retention: window });
         bucket.retention = bucket.retention.max(window);
@@ -73,7 +80,9 @@ mod tests {
         let hour = Duration::from_secs(3600);
         let day = hour * 24;
         limit.check_at("daily", 1, day, now).unwrap();
-        for index in 1..MAX_KEYS { limit.check_at(&index.to_string(), 1, hour, now).unwrap(); }
+        for index in 1..MAX_KEYS {
+            limit.check_at(&index.to_string(), 1, hour, now).unwrap();
+        }
         assert_eq!(limit.check_at("extra", 1, hour, now), Err(hour));
         assert_eq!(limit.hits.lock().unwrap().len(), MAX_KEYS);
         for millis in 1..100 {

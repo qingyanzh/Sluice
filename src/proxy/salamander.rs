@@ -18,10 +18,18 @@ type Blake2b256 = Blake2b<blake2::digest::consts::U32>;
 
 /// Which obfuscation a wrapped socket applies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scheme { Salamander, XPlus }
+pub enum Scheme {
+    Salamander,
+    XPlus,
+}
 
 impl Scheme {
-    fn salt(self) -> usize { match self { Scheme::Salamander => 8, Scheme::XPlus => 16 } }
+    fn salt(self) -> usize {
+        match self {
+            Scheme::Salamander => 8,
+            Scheme::XPlus => 16,
+        }
+    }
 
     fn keystream(self, password: &[u8], salt: &[u8]) -> [u8; 32] {
         match self {
@@ -48,7 +56,9 @@ fn xor(data: &mut [u8], key: &[u8; 32]) {
     }
 }
 
-pub fn obfuscate(password: &[u8], payload: &[u8]) -> Vec<u8> { obfuscate_with(Scheme::Salamander, password, payload) }
+pub fn obfuscate(password: &[u8], payload: &[u8]) -> Vec<u8> {
+    obfuscate_with(Scheme::Salamander, password, payload)
+}
 
 pub fn obfuscate_with(scheme: Scheme, password: &[u8], payload: &[u8]) -> Vec<u8> {
     let salt = scheme.salt();
@@ -61,7 +71,9 @@ pub fn obfuscate_with(scheme: Scheme, password: &[u8], payload: &[u8]) -> Vec<u8
 }
 
 /// Reverses [`obfuscate`] in place; returns the payload length (0 if too short).
-pub fn deobfuscate_in_place(password: &[u8], packet: &mut [u8]) -> usize { deobfuscate_with(Scheme::Salamander, password, packet) }
+pub fn deobfuscate_in_place(password: &[u8], packet: &mut [u8]) -> usize {
+    deobfuscate_with(Scheme::Salamander, password, packet)
+}
 
 pub fn deobfuscate_with(scheme: Scheme, password: &[u8], packet: &mut [u8]) -> usize {
     let salt = scheme.salt();
@@ -128,7 +140,9 @@ impl AsyncUdpSocket for Salamander {
                 let segment = stride.min(m.len - read);
                 let len = deobfuscate_with(self.scheme, &self.password, &mut buf[read..read + segment]);
                 buf.copy_within(read..read + len, written);
-                if new_stride == 0 { new_stride = len; }
+                if new_stride == 0 {
+                    new_stride = len;
+                }
                 read += segment;
                 written += len;
             }

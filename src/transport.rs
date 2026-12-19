@@ -13,8 +13,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 use tokio_rustls::TlsConnector;
 
-use rustls::ClientConfig;
 use crate::util::BoxStream;
+use rustls::ClientConfig;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_FRAME: usize = 16 * 1024;
@@ -86,7 +86,9 @@ pub enum Layer {
     /// client's bytes and one response head before the server's, then the raw stream.
     HttpHeader(WsOpts),
     /// Xray/V2Ray "gun": the stream rides one gRPC call `/<service>/Tun` over HTTP/2.
-    Grpc { service: String },
+    Grpc {
+        service: String,
+    },
     /// Xray XHTTP (SplitHTTP): the stream split over plain HTTP/2 requests.
     Xhttp(XhttpOpts),
     /// V2Ray/mihomo `h2`: the stream is the body of one HTTP/2 `PUT` request and its response.
@@ -183,14 +185,7 @@ pub struct Transport {
 }
 
 impl Transport {
-    pub fn new(
-        server: String,
-        port: u16,
-        tls: bool,
-        sni: Option<String>,
-        skip_cert_verify: bool,
-        layer: Option<Layer>,
-    ) -> Result<Self> {
+    pub fn new(server: String, port: u16, tls: bool, sni: Option<String>, skip_cert_verify: bool, layer: Option<Layer>) -> Result<Self> {
         Self::with_reality(server, port, tls, sni, skip_cert_verify, layer, None)
     }
 
@@ -209,23 +204,36 @@ impl Transport {
         let requires_http2 = matches!(layer, Some(Layer::Grpc { .. } | Layer::Xhttp(_) | Layer::H2(_)));
         let alpn: &[&[u8]] = if requires_http2 { &[b"h2"] } else { &[] };
         let tls_verifier = tls.then(|| certificate_verifier(skip_cert_verify, false)).transpose()?;
-        let tls = tls_verifier.as_ref().map(|verifier| {
-            stream_tls_config(&server, sni, alpn, None, verifier.clone())
-        }).transpose()?;
-        Ok(Transport { server, port, tls, tls_verifier, custom_identity: false, requires_http2,
-                       reality, layer, default_host, #[cfg(test)] test_wire: None })
+        let tls = tls_verifier.as_ref().map(|verifier| stream_tls_config(&server, sni, alpn, None, verifier.clone())).transpose()?;
+        Ok(Transport {
+            server,
+            port,
+            tls,
+            tls_verifier,
+            custom_identity: false,
+            requires_http2,
+            reality,
+            layer,
+            default_host,
+            #[cfg(test)]
+            test_wire: None,
+        })
     }
 
     pub fn http2(server: String, port: u16, tls: bool, sni: Option<String>, skip: bool) -> Result<Self> {
         let mut transport = Self::new(server, port, tls, sni, skip, None)?;
         transport.requires_http2 = true;
-        if let Some((config, _)) = &mut transport.tls { Arc::make_mut(config).alpn_protocols = vec![b"h2".to_vec()]; }
+        if let Some((config, _)) = &mut transport.tls {
+            Arc::make_mut(config).alpn_protocols = vec![b"h2".to_vec()];
+        }
         Ok(transport)
     }
 
     pub fn http2_identity(server: String, port: u16, sni: Option<String>, skip: bool, identity: &crate::proxy::h3_tunnel::ClientIdentity) -> Result<Self> {
         let mut transport = Self::http2(server, port, true, sni, skip)?;
-        if let Some((config, _)) = &mut transport.tls { identity.apply(Arc::make_mut(config))?; }
+        if let Some((config, _)) = &mut transport.tls {
+            identity.apply(Arc::make_mut(config))?;
+        }
         transport.custom_identity = true;
         Ok(transport)
     }
@@ -243,8 +251,19 @@ impl Transport {
         let default_host = sni.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| server.clone());
         let tls_verifier = certificate_verifier(skip, true)?;
         let tls = Some(stream_tls_config(&server, sni, &protocols, fingerprint, tls_verifier.clone())?);
-        Ok(Transport { server, port, tls, tls_verifier: Some(tls_verifier), custom_identity: false, requires_http2: false,
-                       reality: None, layer: None, default_host, #[cfg(test)] test_wire: None })
+        Ok(Transport {
+            server,
+            port,
+            tls,
+            tls_verifier: Some(tls_verifier),
+            custom_identity: false,
+            requires_http2: false,
+            reality: None,
+            layer: None,
+            default_host,
+            #[cfg(test)]
+            test_wire: None,
+        })
     }
 
     /// Apply imported TLS settings while preserving certificate verification and client identity.
@@ -267,18 +286,21 @@ impl Transport {
             return Ok(self);
         }
         let Some((config, _)) = &mut self.tls else {
-            if options.alpn.as_ref().is_some_and(|alpn| !alpn.is_empty())
-                || fingerprint.is_some_and(|value| !matches!(value, "" | "none")) {
+            if options.alpn.as_ref().is_some_and(|alpn| !alpn.is_empty()) || fingerprint.is_some_and(|value| !matches!(value, "" | "none")) {
                 bail!("TLS settings require TLS to be enabled");
             }
             return Ok(self);
         };
         if fingerprint.is_some() {
-            if self.custom_identity { bail!("changing the TLS profile after a custom certificate identity is unsupported"); }
+            if self.custom_identity {
+                bail!("changing the TLS profile after a custom certificate identity is unsupported");
+            }
             let provider = tls_crypto_provider(fingerprint)?;
             let verifier = self.tls_verifier.as_ref().expect("TLS transport has a verifier").clone();
-            let mut updated = ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions()?
-                .dangerous().with_custom_certificate_verifier(verifier)
+            let mut updated = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()?
+                .dangerous()
+                .with_custom_certificate_verifier(verifier)
                 .with_client_cert_resolver(config.client_auth_cert_resolver.clone());
             updated.alpn_protocols = config.alpn_protocols.clone();
             *config = Arc::new(updated);
@@ -302,18 +324,24 @@ impl Transport {
             let (local, remote) = tokio::io::duplex(256 * 1024);
             wire.send(Box::new(remote)).map_err(|_| anyhow::anyhow!("test listener closed"))?;
             Box::new(local)
-        } else { dial_stream(&self.server, self.port).await? };
+        } else {
+            dial_stream(&self.server, self.port).await?
+        };
         #[cfg(not(test))]
         let tcp: BoxStream = dial_stream(&self.server, self.port).await?;
         let stream: BoxStream = match (&self.reality, &self.tls) {
-            (Some(r), _) => crate::proxy::reality::connect(tcp, r).await.map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?,
+            (Some(r), _) => crate::proxy::reality::connect(tcp, r)
+                .await
+                .map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?,
             (None, Some((config, sni))) => {
-                let stream = TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await.map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e))?;
+                let stream = TlsConnector::from(config.clone()).connect(sni.clone(), tcp).await.map_err(|e| {
+                    crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Node).wrap(e)
+                })?;
                 if self.requires_http2 && stream.get_ref().1.alpn_protocol() != Some(b"h2") {
                     bail!("proxy server did not negotiate HTTP/2");
                 }
                 Box::new(stream)
-            },
+            }
             (None, None) => tcp,
         };
         match &self.layer {
@@ -370,8 +398,7 @@ impl rustls::client::danger::ServerCertVerifier for AnyTlsNoVerify {
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        let mut schemes = rustls::crypto::ring::default_provider()
-            .signature_verification_algorithms.supported_schemes();
+        let mut schemes = rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes();
         // Legacy TLS 1.2 servers may only sign ServerKeyExchange with SHA-1.
         schemes.extend([rustls::SignatureScheme::RSA_PKCS1_SHA1, rustls::SignatureScheme::ECDSA_SHA1_Legacy]);
         schemes
@@ -391,11 +418,15 @@ fn tls_crypto_provider(fingerprint: Option<&str>) -> Result<Arc<rustls::crypto::
         // Only the explicitly named Chrome-like profile is accepted.
         use rustls::crypto::ring::{cipher_suite::*, kx_group};
         provider.cipher_suites = vec![
-            TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384,
+            TLS13_AES_128_GCM_SHA256,
+            TLS13_AES_256_GCM_SHA384,
             TLS13_CHACHA20_POLY1305_SHA256,
-            TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-            TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-            TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+            TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+            TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+            TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+            TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+            TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
         ];
         provider.kx_groups = vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
     }
@@ -423,7 +454,9 @@ fn stream_tls_config(
 ) -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
     let mut config = ClientConfig::builder_with_provider(tls_crypto_provider(fingerprint)?)
         .with_safe_default_protocol_versions()?
-        .dangerous().with_custom_certificate_verifier(verifier).with_no_client_auth();
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
     config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     let name = sni.filter(|s| !s.is_empty()).unwrap_or_else(|| server.to_string());
     // ServerName::IpAddress suppresses the SNI extension, including explicit IP SNI.
@@ -433,8 +466,13 @@ fn stream_tls_config(
 }
 
 #[cfg(test)]
-fn anytls_tls_config(server: &str, sni: Option<String>, skip: bool, alpn: &[&[u8]], fingerprint: Option<&str>)
-    -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
+fn anytls_tls_config(
+    server: &str,
+    sni: Option<String>,
+    skip: bool,
+    alpn: &[&[u8]],
+    fingerprint: Option<&str>,
+) -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
     stream_tls_config(server, sni, alpn, fingerprint, certificate_verifier(skip, true)?)
 }
 
@@ -448,9 +486,7 @@ impl Transport {
         let mut raw: BoxStream = dial_stream(&self.server, self.port).await?;
         let tls: Box<dyn crate::proxy::vision::RecordLayer> = match (&self.reality, &self.tls) {
             (Some(r), _) => Box::new(crate::proxy::reality::handshake(&mut raw, r).await?),
-            (None, Some((config, sni))) => {
-                Box::new(crate::proxy::vision::rustls_handshake(&mut raw, config.clone(), sni.clone()).await?)
-            }
+            (None, Some((config, sni))) => Box::new(crate::proxy::vision::rustls_handshake(&mut raw, config.clone(), sni.clone()).await?),
             (None, None) => bail!("{} needs TLS or REALITY", crate::proxy::vision::FLOW),
         };
         Ok((raw, tls))
@@ -615,7 +651,9 @@ async fn http2_stream(stream: BoxStream, path: &str, authority: &str, tls: bool)
     let (client, conn) = h2::client::handshake(stream).await?;
     let mut tasks = StreamTasks::default();
     tasks.spawn(async move {
-        if let Err(e) = conn.await { debug!("h2 connection closed: {e}"); }
+        if let Err(e) = conn.await {
+            debug!("h2 connection closed: {e}");
+        }
     });
     let scheme = if tls { "https" } else { "http" };
     let path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
@@ -626,15 +664,22 @@ async fn http2_stream(stream: BoxStream, path: &str, authority: &str, tls: bool)
     tasks.spawn(async move {
         let mut buf = vec![0u8; MAX_FRAME];
         loop {
-            let n = match ird.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => n };
-            if !send_h2(&mut send, bytes::Bytes::copy_from_slice(&buf[..n]), false).await { return; }
+            let n = match ird.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            };
+            if !send_h2(&mut send, bytes::Bytes::copy_from_slice(&buf[..n]), false).await {
+                return;
+            }
         }
         let _ = send.send_data(bytes::Bytes::new(), true);
     });
     tasks.spawn(async move {
         let result: Result<()> = async {
             let response = response.await?;
-            if response.status() != 200 { bail!("h2 transport refused: HTTP {} (check h2-opts path and host)", response.status()); }
+            if response.status() != 200 {
+                bail!("h2 transport refused: HTTP {} (check h2-opts path and host)", response.status());
+            }
             let mut body = response.into_body();
             while let Some(chunk) = body.data().await {
                 let chunk = chunk?;
@@ -642,8 +687,11 @@ async fn http2_stream(stream: BoxStream, path: &str, authority: &str, tls: bool)
                 iwr.write_all(&chunk).await?;
             }
             Ok(())
-        }.await;
-        if let Err(e) = result { debug!("h2 stream ended: {e:#}"); }
+        }
+        .await;
+        if let Err(e) = result {
+            debug!("h2 stream ended: {e:#}");
+        }
         let _ = iwr.shutdown().await;
     });
     Ok(crate::util::keep_stream(Box::new(app), tasks))
@@ -939,7 +987,9 @@ fn http_header_request(o: &WsOpts, host: &str) -> String {
         head.push_str("User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36\r\n");
     }
     for (k, v) in [("Accept-Encoding", "gzip, deflate"), ("Connection", "keep-alive"), ("Pragma", "no-cache")] {
-        if !has(k) { head.push_str(&format!("{k}: {v}\r\n")); }
+        if !has(k) {
+            head.push_str(&format!("{k}: {v}\r\n"));
+        }
     }
     head.push_str("\r\n");
     head
@@ -961,7 +1011,11 @@ struct HeadStripped {
 }
 
 impl AsyncRead for HeadStripped {
-    fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
         use std::task::Poll;
         let this = &mut *self;
         loop {
@@ -1019,9 +1073,7 @@ async fn websocket(mut stream: BoxStream, ws: &WsOpts, host: &str) -> Result<Box
     let extra = format!("Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n");
     let (head, leftover) = upgrade(&mut stream, ws, host, &extra).await?;
     let expected = accept_key(&key);
-    let accepted = head.lines().any(|l| {
-        l.split_once(':').is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("sec-websocket-accept") && v.trim() == expected)
-    });
+    let accepted = head.lines().any(|l| l.split_once(':').is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("sec-websocket-accept") && v.trim() == expected));
     if !accepted {
         bail!("websocket: bad Sec-WebSocket-Accept");
     }
@@ -1100,18 +1152,23 @@ pub async fn dial_stream(server: &str, port: u16) -> Result<BoxStream> {
 
 /// Consume a relay wire synchronously before spawning protocol workers.
 pub(crate) fn take_relay_stream() -> Result<BoxStream> {
-    RELAY_WIRE.try_with(|wire| wire.lock().take())
-        .ok().flatten().ok_or_else(|| anyhow::anyhow!("relay transport has no supplied connection"))
+    RELAY_WIRE.try_with(|wire| wire.lock().take()).ok().flatten().ok_or_else(|| anyhow::anyhow!("relay transport has no supplied connection"))
 }
 
-pub fn supplied() -> bool { RELAY_WIRE.try_with(|_| ()).is_ok() }
+pub fn supplied() -> bool {
+    RELAY_WIRE.try_with(|_| ()).is_ok()
+}
 
 pub async fn through<T, F: std::future::Future<Output = Result<T>>>(wire: BoxStream, handshake: F) -> Result<T> {
-    RELAY_WIRE.scope(parking_lot::Mutex::new(Some(wire)), async {
-        let result = handshake.await?;
-        if RELAY_WIRE.with(|wire| wire.lock().is_some()) { bail!("relay handshake did not use the supplied connection"); }
-        Ok(result)
-    }).await
+    RELAY_WIRE
+        .scope(parking_lot::Mutex::new(Some(wire)), async {
+            let result = handshake.await?;
+            if RELAY_WIRE.with(|wire| wire.lock().is_some()) {
+                bail!("relay handshake did not use the supplied connection");
+            }
+            Ok(result)
+        })
+        .await
 }
 
 #[cfg(test)]
@@ -1153,7 +1210,10 @@ mod h2_tests {
 
     #[test]
     fn every_way_of_writing_it_reads_the_same() {
-        let (_, line) = crate::config::parse_proxy("V = vmess, h.example, 443, username=11111111-1111-1111-1111-111111111111, tls=true, h2=true, h2-path=/p, h2-host=a.example|b.example").unwrap();
+        let (_, line) = crate::config::parse_proxy(
+            "V = vmess, h.example, 443, username=11111111-1111-1111-1111-111111111111, tls=true, h2=true, h2-path=/p, h2-host=a.example|b.example",
+        )
+        .unwrap();
         let (_, again) = crate::config::parse_proxy(&line.to_line("V")).unwrap();
         assert_eq!(format!("{line:?}"), format!("{again:?}"));
         let yaml = "proxies:\n  - {name: V, type: vmess, server: h.example, port: 443, uuid: 11111111-1111-1111-1111-111111111111, alterId: 0, cipher: auto, tls: true, network: h2, h2-opts: {host: [a.example, b.example], path: /p}}\n";
@@ -1165,4 +1225,3 @@ mod h2_tests {
         assert!(format!("{def:?}").contains("H2(H2Opts { path: \"/p\", hosts: [\"a.example\", \"b.example\"] })"), "{def:?}");
     }
 }
-

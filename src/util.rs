@@ -1,6 +1,6 @@
+use parking_lot::RwLock;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroU32;
-use parking_lot::RwLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -20,9 +20,13 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub fn listen_error(name: &str, addr: &str, error: std::io::Error) -> anyhow::Error {
     let kind = error.kind();
     let message = format!("bind {name} on {addr}: {kind:?}");
-    if kind != std::io::ErrorKind::AddrInUse { return anyhow::Error::new(error).context(message); }
+    if kind != std::io::ErrorKind::AddrInUse {
+        return anyhow::Error::new(error).context(message);
+    }
     let mut cause = crate::problem::Cause::new(crate::problem::Code::ListenInUse, message);
-    if let Some(port) = addr.rsplit_once(':').and_then(|(_, port)| port.parse().ok()) { cause = cause.port(port); }
+    if let Some(port) = addr.rsplit_once(':').and_then(|(_, port)| port.parse().ok()) {
+        cause = cause.port(port);
+    }
     anyhow::Error::new(cause.wrapping(error))
 }
 
@@ -109,9 +113,7 @@ impl Target {
             (&rest[..end], port)
         } else {
             match s.rsplit_once(':') {
-                Some((h, p)) if !h.contains(':') => {
-                    (h, p.parse().with_context(|| format!("bad port in {s:?}"))?)
-                }
+                Some((h, p)) if !h.contains(':') => (h, p.parse().with_context(|| format!("bad port in {s:?}"))?),
                 _ => (s, default_port),
             }
         };
@@ -177,7 +179,9 @@ pub fn set_egress(e: Egress) {
 
 /// The network changed on the same interface: its DNS servers replace the old ones.
 pub fn set_egress_dns(dns: Vec<SocketAddr>) {
-    if let Some(e) = EGRESS.write().as_mut() { e.dns = dns; }
+    if let Some(e) = EGRESS.write().as_mut() {
+        e.dns = dns;
+    }
 }
 
 /// A DIRECT policy pinned to one interface (`interface=`): sockets opened while it is in
@@ -226,14 +230,14 @@ pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Resu
         // A router advertising a default route without a prefix leaves only a link-local
         // address: the SYN would leave from it and never be answered, so an app (WeChat
         // retrying its IPv6 servers) waited the full connect timeout every time.
-        return Err(std::io::Error::new(std::io::ErrorKind::NetworkUnreachable,
-            "the egress interface has no routable IPv6 address"));
+        return Err(std::io::Error::new(std::io::ErrorKind::NetworkUnreachable, "the egress interface has no routable IPv6 address"));
     }
     match index {
         Some(idx) if dest.is_ipv6() => sock.bind_device_by_index_v6(Some(idx)),
         Some(idx) => sock.bind_device_by_index_v4(Some(idx)),
         None => Ok(()),
-    }.map_err(|e| note_bad_descriptor("bind to the egress interface", dest, e))
+    }
+    .map_err(|e| note_bad_descriptor("bind to the egress interface", dest, e))
 }
 
 /// Says which step of opening one of Sluice's own sockets met a descriptor that is not open,
@@ -241,7 +245,9 @@ pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Resu
 /// of Sluice's own closes these sockets before they are used, so EBADF here means some code
 /// closed a number it did not own; the step tells where to look (2026-12-05).
 fn note_bad_descriptor(step: &str, dest: &SocketAddr, e: std::io::Error) -> std::io::Error {
-    if e.raw_os_error() == Some(libc::EBADF) { log::warn!("egress socket for {dest}: {step}: {e}"); }
+    if e.raw_os_error() == Some(libc::EBADF) {
+        log::warn!("egress socket for {dest}: {step}: {e}");
+    }
     e
 }
 
@@ -258,17 +264,25 @@ pub(crate) fn ipv6_unroutable(dest: &SocketAddr) -> bool {
 
 pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     let result = resolve_inner(host, port).await;
-    if host.parse::<IpAddr>().is_ok() { return result; }
-    result.and_then(|addresses| {
-        anyhow::ensure!(!addresses.is_empty(), "{host}: no addresses");
-        Ok(addresses)
-    }).map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Dns, crate::connection_failure::Stage::Target).wrap(e))
+    if host.parse::<IpAddr>().is_ok() {
+        return result;
+    }
+    result
+        .and_then(|addresses| {
+            anyhow::ensure!(!addresses.is_empty(), "{host}: no addresses");
+            Ok(addresses)
+        })
+        .map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Dns, crate::connection_failure::Stage::Target).wrap(e))
 }
 
 async fn resolve_inner(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
-    if let Some(ip)=crate::script::pinned(host,port) {return Ok(vec![SocketAddr::new(ip,port)]); }
+    if let Some(ip) = crate::script::pinned(host, port) {
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        if ip.is_ipv6() && !crate::dns::resolver().ipv6_enabled() { bail!("IPv6 is disabled in the current profile"); }
+        if ip.is_ipv6() && !crate::dns::resolver().ipv6_enabled() {
+            bail!("IPv6 is disabled in the current profile");
+        }
         return Ok(vec![SocketAddr::new(ip, port)]);
     }
     if let Some(Binding { dns: Some(servers), .. }) = binding() {
@@ -302,23 +316,29 @@ pub fn egress_dns() -> Vec<SocketAddr> {
 }
 
 pub async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
-    use crate::connection_failure::{Code, Failure, Stage, tag};
+    use crate::connection_failure::{tag, Code, Failure, Stage};
     let addrs = resolve(host, port).await.with_context(|| format!("resolve {host}"))?;
-    if addrs.is_empty() { return Err(Failure::new(Code::Dns, Stage::Target).error(format!("{host}: no addresses"))); }
+    if addrs.is_empty() {
+        return Err(Failure::new(Code::Dns, Stage::Target).error(format!("{host}: no addresses")));
+    }
     connect_tcp_addresses(host, port, addrs, false).await.map_err(|e| tag(e, Stage::Target, Code::Connect))
 }
 
 pub(crate) async fn connect_proxy_tcp(host: &str, port: u16) -> Result<TcpStream> {
     let addrs = resolve_proxy(host, port).await.with_context(|| format!("resolve proxy endpoint {host}"))?;
-    use crate::connection_failure::{Code, Failure, Stage, tag};
-    if addrs.is_empty() { return Err(Failure::new(Code::Dns, Stage::Node).error(format!("{host}: no addresses"))); }
+    use crate::connection_failure::{tag, Code, Failure, Stage};
+    if addrs.is_empty() {
+        return Err(Failure::new(Code::Dns, Stage::Node).error(format!("{host}: no addresses")));
+    }
     connect_tcp_addresses(host, port, addrs, true).await.map_err(|e| tag(e, Stage::Node, Code::Connect))
 }
 
 /// `node`: the destination is a node server (a first hop every proxied connection shares).
 async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>, node: bool) -> Result<TcpStream> {
     // Unreachable IPv6 would only fail; with IPv4 there too, start IPv4 without the stagger.
-    if addrs.iter().any(|a| a.is_ipv4() || !ipv6_unroutable(a)) { addrs.retain(|a| !ipv6_unroutable(a)); }
+    if addrs.iter().any(|a| a.is_ipv4() || !ipv6_unroutable(a)) {
+        addrs.retain(|a| !ipv6_unroutable(a));
+    }
     if addrs.iter().any(SocketAddr::is_ipv4) && addrs.iter().any(SocketAddr::is_ipv6) {
         let mut attempts = tokio::task::JoinSet::new();
         for (index, address) in addrs.iter().copied().take(16).enumerate() {
@@ -326,21 +346,30 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
                 tokio::time::sleep(Duration::from_millis(index as u64 * 200)).await;
                 let socket = egress_tcp(&address)?;
                 bind_egress(SockRef::from(&socket), &address)?;
-                tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(address)).await
+                tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(address))
+                    .await
                     .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
             }));
         }
         let mut last_error = None;
         while let Some(result) = attempts.join_next().await {
             if let Ok(Ok(socket)) = result {
-                if let Ok(peer) = socket.peer_addr() { note_first_hop_reached(&peer); }
+                if let Ok(peer) = socket.peer_addr() {
+                    note_first_hop_reached(&peer);
+                }
                 socket.set_nodelay(true)?;
                 return Ok(socket);
             }
-            if let Ok(Err(error)) = result { last_error = Some(error); }
+            if let Ok(Err(error)) = result {
+                last_error = Some(error);
+            }
         }
-        if let (Some(error), Some(addr)) = (&last_error, addrs.first()) { note_first_hop(host, addr, error, node); }
-        return Err(last_error.map(anyhow::Error::new).unwrap_or_else(|| anyhow!("no reachable IPv4/IPv6 address"))
+        if let (Some(error), Some(addr)) = (&last_error, addrs.first()) {
+            note_first_hop(host, addr, error, node);
+        }
+        return Err(last_error
+            .map(anyhow::Error::new)
+            .unwrap_or_else(|| anyhow!("no reachable IPv4/IPv6 address"))
             .context(format!("connect to {host}:{port}")));
     }
     let mut last = anyhow!("{host}: no addresses");
@@ -353,7 +382,10 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
                 s.set_nodelay(true)?;
                 return Ok(s);
             }
-            Ok(Err(e)) => { note_first_hop(host, &addr, &e, node); last = e.into() }
+            Ok(Err(e)) => {
+                note_first_hop(host, &addr, &e, node);
+                last = e.into()
+            }
             Err(elapsed) => {
                 note_first_hop(host, &addr, &std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"), node);
                 last = elapsed.into()
@@ -367,26 +399,31 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
 /// internet (rule 3 of its path). A DIRECT policy pinned to another interface is not the
 /// physical network.
 fn note_first_hop(host: &str, addr: &SocketAddr, error: &std::io::Error, node: bool) {
-    if binding().is_none() { crate::netstate::note_first_hop_failure(host, addr, error, node); }
+    if binding().is_none() {
+        crate::netstate::note_first_hop_failure(host, addr, error, node);
+    }
 }
 
 /// A first hop connected; like a failure, only over the physical interface.
 fn note_first_hop_reached(addr: &SocketAddr) {
-    if binding().is_none() { crate::netstate::note_success(addr); }
+    if binding().is_none() {
+        crate::netstate::note_success(addr);
+    }
 }
 
 /// A UDP first hop got its first reply from `addr` (a QUIC handshake that completed, or a
 /// datagram back from a direct target or node server): the same evidence as a TCP connection
 /// (`netstate` rule 3). No reply is no evidence: UDP cannot tell loss from blocking.
-pub(crate) fn note_udp_reply(addr: &SocketAddr) { note_first_hop_reached(addr); }
+pub(crate) fn note_udp_reply(addr: &SocketAddr) {
+    note_first_hop_reached(addr);
+}
 
 /// One TCP connection over the physical interface to `addr`, for `netstate`'s own probes
 /// only: no DNS, no rules, and nothing registered, since the probe reports its own result.
 pub(crate) async fn connect_physical(addr: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
     let socket = egress_tcp(&addr)?;
     bind_egress(SockRef::from(&socket), &addr)?;
-    tokio::time::timeout(timeout, socket.connect(addr)).await
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
+    tokio::time::timeout(timeout, socket.connect(addr)).await.map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
 }
 
 /// A new socket for one of Sluice's own connections to `dest`: from netops when the core
@@ -394,7 +431,9 @@ pub(crate) async fn connect_physical(addr: SocketAddr, timeout: Duration) -> std
 fn egress_socket(dest: &SocketAddr, udp: bool) -> std::io::Result<socket2::Socket> {
     use socket2::{Domain, Type};
     let from_netops = crate::privileged::egress_socket(dest.is_ipv6(), udp).map_err(|e| {
-        if format!("{e:#}").contains("Bad file descriptor") { log::warn!("egress socket for {dest}: from netops: {e:#}"); }
+        if format!("{e:#}").contains("Bad file descriptor") {
+            log::warn!("egress socket for {dest}: from netops: {e:#}");
+        }
         std::io::Error::other(e)
     })?;
     match from_netops {
@@ -426,14 +465,29 @@ pub fn udp_socket(dest: &SocketAddr) -> std::io::Result<UdpSocket> {
 
 /// Retain a transport/session while a derived byte stream remains open.
 pub fn keep_stream<T: Send + Unpin + 'static>(wire: BoxStream, owner: T) -> BoxStream {
-    struct Kept<T> { wire: BoxStream, _owner: T }
+    struct Kept<T> {
+        wire: BoxStream,
+        _owner: T,
+    }
     impl<T: Unpin> AsyncRead for Kept<T> {
-        fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> { std::pin::Pin::new(&mut self.wire).poll_read(cx, buf) }
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.wire).poll_read(cx, buf)
+        }
     }
     impl<T: Unpin> AsyncWrite for Kept<T> {
-        fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> { std::pin::Pin::new(&mut self.wire).poll_write(cx, buf) }
-        fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> { std::pin::Pin::new(&mut self.wire).poll_flush(cx) }
-        fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> { std::pin::Pin::new(&mut self.wire).poll_shutdown(cx) }
+        fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut self.wire).poll_write(cx, buf)
+        }
+        fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.wire).poll_flush(cx)
+        }
+        fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut self.wire).poll_shutdown(cx)
+        }
     }
     Box::new(Kept { wire, _owner: owner })
 }
@@ -445,18 +499,24 @@ pub struct TestPath(pub std::path::PathBuf);
 
 #[cfg(test)]
 impl TestPath {
-    pub fn new(path: std::path::PathBuf) -> Self { TestPath(path) }
+    pub fn new(path: std::path::PathBuf) -> Self {
+        TestPath(path)
+    }
 }
 
 #[cfg(test)]
 impl std::ops::Deref for TestPath {
     type Target = std::path::PathBuf;
-    fn deref(&self) -> &std::path::PathBuf { &self.0 }
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
 }
 
 #[cfg(test)]
 impl AsRef<std::path::Path> for TestPath {
-    fn as_ref(&self) -> &std::path::Path { &self.0 }
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
 }
 
 #[cfg(test)]
@@ -496,15 +556,7 @@ mod tests {
             for fd in [listener.as_raw_fd(), server.as_raw_fd()] {
                 let mut enabled: libc::c_int = 0;
                 let mut len = std::mem::size_of_val(&enabled) as libc::socklen_t;
-                let result = unsafe {
-                    libc::getsockopt(
-                        fd,
-                        libc::SOL_SOCKET,
-                        libc::SO_REUSESHAREUID,
-                        std::ptr::from_mut(&mut enabled).cast(),
-                        &mut len,
-                    )
-                };
+                let result = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_REUSESHAREUID, std::ptr::from_mut(&mut enabled).cast(), &mut len) };
                 assert_eq!(result, 0);
                 assert_ne!(enabled, 0, "UID handoff must survive accept");
             }
@@ -530,7 +582,8 @@ mod tests {
         let binding = Some(Binding { if_index: index, dns: None });
         let started = std::time::Instant::now();
         let err = with_binding(binding.clone(), connect_tcp_addresses("wechat", 443, vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap()], false))
-            .await.unwrap_err();
+            .await
+            .unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
         let io = err.chain().find_map(|e| e.downcast_ref::<std::io::Error>()).unwrap();
         assert_eq!(io.kind(), std::io::ErrorKind::NetworkUnreachable, "{err:#}");
@@ -538,10 +591,11 @@ mod tests {
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let v4 = listener.local_addr().unwrap();
-        tokio::spawn(async move { let _ = listener.accept().await; });
+        tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
         let started = std::time::Instant::now();
-        with_binding(binding, connect_tcp_addresses("dual", v4.port(), vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap(), v4], false))
-            .await.unwrap();
+        with_binding(binding, connect_tcp_addresses("dual", v4.port(), vec!["[2409:8c20:6ed1:121:3e::1c]:443".parse().unwrap(), v4], false)).await.unwrap();
         assert!(started.elapsed() < Duration::from_millis(150), "IPv4 starts without waiting behind IPv6: {:?}", started.elapsed());
     }
 
@@ -560,10 +614,7 @@ mod tests {
     async fn listener_retry_is_bounded_when_port_stays_occupied() {
         let old = listen_tcp("127.0.0.1:0", Duration::ZERO).await.unwrap();
         let addr = old.local_addr().unwrap().to_string();
-        let error = tokio::time::timeout(Duration::from_secs(1), listen_tcp(&addr, Duration::from_millis(150)))
-            .await
-            .unwrap()
-            .unwrap_err();
+        let error = tokio::time::timeout(Duration::from_secs(1), listen_tcp(&addr, Duration::from_millis(150))).await.unwrap().unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
     }
 
@@ -590,7 +641,6 @@ mod tests {
         assert!(Target::parse_authority(":80", 80).is_err());
     }
 }
-
 
 /// Logs a failed connection once per target and error a minute. Apps retry hosts that do not
 /// resolve (no A or AAAA records) or do not answer every few seconds; logging each try filled
@@ -626,12 +676,18 @@ impl RepeatThrottle {
             }
             let repeated = std::mem::take(repeats);
             *since = now;
-            return Some(if repeated > 0 { format!("{target}: {error} (repeated {repeated} more times in the last minute)") } else { format!("{target}: {error}") });
+            return Some(if repeated > 0 {
+                format!("{target}: {error} (repeated {repeated} more times in the last minute)")
+            } else {
+                format!("{target}: {error}")
+            });
         }
         if self.seen.len() >= self.capacity {
             let window = self.window;
             self.seen.retain(|_, (since, _)| now.duration_since(*since) < window);
-            if self.seen.len() >= self.capacity { self.seen.clear(); }
+            if self.seen.len() >= self.capacity {
+                self.seen.clear();
+            }
         }
         self.seen.insert(key, (now, 0));
         Some(format!("{target}: {error}"))
@@ -648,11 +704,15 @@ mod repeat_throttle_tests {
         let mut throttle = RepeatThrottle::new(Duration::from_secs(60), 8);
         let t0 = Instant::now();
         assert_eq!(throttle.note("a:443", "no A records", t0).as_deref(), Some("a:443: no A records"));
-        for s in 1..10 { assert!(throttle.note("a:443", "no A records", t0 + Duration::from_secs(s * 6)).is_none()); }
+        for s in 1..10 {
+            assert!(throttle.note("a:443", "no A records", t0 + Duration::from_secs(s * 6)).is_none());
+        }
         assert!(throttle.note("a:443", "timed out", t0 + Duration::from_secs(1)).is_some(), "a different error is logged");
         assert!(throttle.note("b:443", "no A records", t0 + Duration::from_secs(1)).is_some(), "a different host is logged");
-        assert_eq!(throttle.note("a:443", "no A records", t0 + Duration::from_secs(61)).as_deref(),
-                   Some("a:443: no A records (repeated 9 more times in the last minute)"));
+        assert_eq!(
+            throttle.note("a:443", "no A records", t0 + Duration::from_secs(61)).as_deref(),
+            Some("a:443: no A records (repeated 9 more times in the last minute)")
+        );
     }
 }
 
@@ -668,8 +728,7 @@ impl NameFilter {
     pub fn new(pattern: &str) -> anyhow::Result<Self> {
         match regex::Regex::new(pattern) {
             Ok(re) => Ok(Self::Plain(re)),
-            Err(plain) => fancy_regex::Regex::new(pattern).map(|re| Self::Fancy(Box::new(re)))
-                .map_err(|_| anyhow::anyhow!("{plain}")),
+            Err(plain) => fancy_regex::Regex::new(pattern).map(|re| Self::Fancy(Box::new(re))).map_err(|_| anyhow::anyhow!("{plain}")),
         }
     }
 

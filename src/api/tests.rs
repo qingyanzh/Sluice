@@ -5,9 +5,14 @@ use tokio::net::TcpListener;
 async fn missing_endpoint_identifiers_return_not_found_without_panicking() {
     let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
     let core = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "/tmp/sluice-api-missing-id.conf");
-    for (method, path) in [("POST", "/v1/scripts/enabled?enabled=true"), ("POST", "/v1/scripts/run"),
-                           ("POST", "/v1/scripts//enabled?enabled=true"), ("POST", "/v1/scripts//run"),
-                           ("GET", "/v1/connections/http"), ("GET", "/v1/connections//http")] {
+    for (method, path) in [
+        ("POST", "/v1/scripts/enabled?enabled=true"),
+        ("POST", "/v1/scripts/run"),
+        ("POST", "/v1/scripts//enabled?enabled=true"),
+        ("POST", "/v1/scripts//run"),
+        ("GET", "/v1/connections/http"),
+        ("GET", "/v1/connections//http"),
+    ] {
         let (mut client, server) = tokio::io::duplex(4096);
         let serving = tokio::spawn(handle_stream(server, core.clone(), Arc::new("token".into()), 6170));
         client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost:6170\r\nAuthorization: Bearer token\r\n\r\n").as_bytes()).await.unwrap();
@@ -74,13 +79,19 @@ async fn policy_test_results_include_errors() {
     let router = Arc::new(crate::router::Router::new(&cfg).unwrap());
     let results = router.check_group("G", crate::stats::node_tests::Source::Api).await.unwrap();
     let body: serde_json::Value = serde_json::from_str(&health_result_json(&results[0].0, &results[0].1)).unwrap();
-    assert_eq!(body, serde_json::json!({"name":"REJECT", "ok":false, "connect_ms":null, "first_response_ms":null, "rtt_ms":null,
-        "rtt_unavailable":null, "latency_ms":null, "error":"rejected"}));
+    assert_eq!(
+        body,
+        serde_json::json!({"name":"REJECT", "ok":false, "connect_ms":null, "first_response_ms":null, "rtt_ms":null,
+        "rtt_unavailable":null, "latency_ms":null, "error":"rejected"})
+    );
     let readings = crate::router::Readings { connect_ms: 1, first_response_ms: 3, rtt_ms: None, rtt_unavailable: Some("closed".into()) };
     let success = crate::router::HealthCheck { readings: Some(readings), error: None };
     let body: serde_json::Value = serde_json::from_str(&health_result_json("healthy", &success)).unwrap();
-    assert_eq!(body, serde_json::json!({"name":"healthy", "ok":true, "connect_ms":1, "first_response_ms":3, "rtt_ms":null,
-        "rtt_unavailable":"closed", "latency_ms":3, "error":null}));
+    assert_eq!(
+        body,
+        serde_json::json!({"name":"healthy", "ok":true, "connect_ms":1, "first_response_ms":3, "rtt_ms":null,
+        "rtt_unavailable":"closed", "latency_ms":3, "error":null})
+    );
     let failure = crate::router::HealthCheck { readings: None, error: Some("TLS: \"bad signature\"\n雪".into()) };
     let body: serde_json::Value = serde_json::from_str(&health_result_json("failed", &failure)).unwrap();
     assert_eq!(body["error"], "TLS: \"bad signature\"\n雪");
@@ -94,7 +105,8 @@ async fn policy_stream_sends_fast_result_before_the_slow_probe_and_completion() 
     let (release, wait) = tokio::sync::oneshot::channel();
     let responder = tokio::spawn(async move {
         let (mut socket, _) = target.accept().await.unwrap();
-        let mut request = [0; 1024]; assert!(socket.read(&mut request).await.unwrap() > 0);
+        let mut request = [0; 1024];
+        assert!(socket.read(&mut request).await.unwrap() > 0);
         wait.await.unwrap();
         socket.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
     });
@@ -102,29 +114,38 @@ async fn policy_stream_sends_fast_result_before_the_slow_probe_and_completion() 
     let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move { let (socket, _) = listener.accept().await.unwrap(); handle(socket, reloader, Arc::new("test-token".into())).await.unwrap(); });
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        handle(socket, reloader, Arc::new("test-token".into())).await.unwrap();
+    });
     let mut client = TcpStream::connect(address).await.unwrap();
     client.write_all(b"POST /v1/policies/G/test?stream=1 HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer test-token\r\n\r\n").await.unwrap();
     let mut reader = BufReader::new(client);
     loop {
         let mut line = String::new();
         tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line)).await.unwrap().unwrap();
-        if line == "\r\n" { break; }
+        if line == "\r\n" {
+            break;
+        }
     }
     let mut line = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(2), reader.read_line(&mut line)).await.unwrap().unwrap();
     let first: serde_json::Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(first["kind"], "result"); assert_eq!(first["name"], "REJECT");
+    assert_eq!(first["kind"], "result");
+    assert_eq!(first["name"], "REJECT");
     assert_eq!((first["done"].as_u64(), first["total"].as_u64()), (Some(1), Some(2)), "Each frame says how far the group is");
     assert_eq!(first["error"], "rejected");
     assert!(!server.is_finished(), "The response must stream before the group is complete");
     release.send(()).unwrap();
-    let mut remaining = String::new(); reader.read_to_string(&mut remaining).await.unwrap();
+    let mut remaining = String::new();
+    reader.read_to_string(&mut remaining).await.unwrap();
     let frames = remaining.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()).collect::<Vec<_>>();
     assert_eq!(frames[0]["name"], "DIRECT");
     assert_eq!((frames[0]["done"].as_u64(), frames[0]["total"].as_u64()), (Some(2), Some(2)));
-    assert_eq!(frames[1]["kind"], "complete"); assert_eq!(frames[1]["results"].as_array().unwrap().len(), 2);
-    responder.await.unwrap(); server.await.unwrap();
+    assert_eq!(frames[1]["kind"], "complete");
+    assert_eq!(frames[1]["results"].as_array().unwrap().len(), 2);
+    responder.await.unwrap();
+    server.await.unwrap();
 }
 
 #[tokio::test]
@@ -136,7 +157,10 @@ async fn node_history_lists_every_test_with_who_asked() {
         async move {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
-            let server = tokio::spawn(async move { let (socket, _) = listener.accept().await.unwrap(); handle(socket, reloader, Arc::new("t".into())).await.unwrap(); });
+            let server = tokio::spawn(async move {
+                let (socket, _) = listener.accept().await.unwrap();
+                handle(socket, reloader, Arc::new("t".into())).await.unwrap();
+            });
             let mut client = TcpStream::connect(address).await.unwrap();
             client.write_all(format!("{request} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer t\r\n\r\n").as_bytes()).await.unwrap();
             let mut response = String::new();
@@ -146,7 +170,10 @@ async fn node_history_lists_every_test_with_who_asked() {
         }
     };
     let test = ask("POST /v1/nodes/REJECT/test?source=manual").await;
-    assert_eq!((test["ok"].clone(), test["rtt_ms"].clone(), test["first_response_ms"].clone()), (false.into(), serde_json::Value::Null, serde_json::Value::Null));
+    assert_eq!(
+        (test["ok"].clone(), test["rtt_ms"].clone(), test["first_response_ms"].clone()),
+        (false.into(), serde_json::Value::Null, serde_json::Value::Null)
+    );
     ask("POST /v1/policies/G/test").await;
     let policies = ask("GET /v1/policies").await;
     assert_eq!(policies[0]["options"][0]["latency_ms"], -1, "a failure keeps its old -1");
@@ -164,10 +191,26 @@ async fn subscriptions_endpoint_exposes_metadata_additively() {
     let cfg = crate::config::Config {
         subscriptions: vec![crate::subscription::SubscriptionInfo {
             skipped: Vec::new(),
-            group: "Airport".into(), url: "http://127.0.0.1/sub".into(),
-            metadata: crate::ruleset::FetchMetadata { upload: Some(10), download: Some(20), total: Some(100), expire: Some(1800000000), update_interval_hours: Some(6), last_fetch: Some(1700000000) },
-            last_error: Some(crate::problem::Failure::new(crate::problem::Code::FetchDenied, "HTTP 403: 禁止访问")), node_count: 2, notices: vec![], nodes: vec![], groups: vec![], rules: None, change: None, template: None,
-        }], ..crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()
+            group: "Airport".into(),
+            url: "http://127.0.0.1/sub".into(),
+            metadata: crate::ruleset::FetchMetadata {
+                upload: Some(10),
+                download: Some(20),
+                total: Some(100),
+                expire: Some(1800000000),
+                update_interval_hours: Some(6),
+                last_fetch: Some(1700000000),
+            },
+            last_error: Some(crate::problem::Failure::new(crate::problem::Code::FetchDenied, "HTTP 403: 禁止访问")),
+            node_count: 2,
+            notices: vec![],
+            nodes: vec![],
+            groups: vec![],
+            rules: None,
+            change: None,
+            template: None,
+        }],
+        ..crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()
     };
     let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
     for path in ["/v1/subscriptions", "/v1/policies"] {
@@ -183,12 +226,19 @@ async fn subscriptions_endpoint_exposes_metadata_additively() {
         assert!(raw.starts_with("HTTP/1.1 200 OK"));
         let body: serde_json::Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
         if path == "/v1/subscriptions" {
-            assert_eq!(body, serde_json::json!([{"group":"Airport", "url":"http://127.0.0.1/sub", "upload":10, "download":20, "total":100, "expire":1800000000, "update_interval_hours":6, "last_fetch":1700000000, "last_error":"HTTP 403: 禁止访问", "node_count":2, "notices":[], "change":null}]));
-        } else { assert_eq!(body, serde_json::json!([])); }
+            assert_eq!(
+                body,
+                serde_json::json!([{"group":"Airport", "url":"http://127.0.0.1/sub", "upload":10, "download":20, "total":100, "expire":1800000000, "update_interval_hours":6, "last_fetch":1700000000, "last_error":"HTTP 403: 禁止访问", "node_count":2, "notices":[], "change":null}])
+            );
+        } else {
+            assert_eq!(body, serde_json::json!([]));
+        }
     }
     // Without the token nothing is read.
     let (mut client, socket) = tokio::io::duplex(64 * 1024);
-    let server = tokio::spawn(async move { handle_stream(socket, reloader, Arc::new("test-token".into()), 6170).await.unwrap(); });
+    let server = tokio::spawn(async move {
+        handle_stream(socket, reloader, Arc::new("test-token".into()), 6170).await.unwrap();
+    });
     client.write_all(b"GET /v1/subscriptions HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
     let mut raw = String::new();
     client.read_to_string(&mut raw).await.unwrap();
@@ -229,8 +279,11 @@ async fn global_endpoint_validates_and_selects_without_changing_rule_groups() {
         server.await.unwrap();
         assert!(raw.starts_with(&format!("HTTP/1.1 {expected_status}")), "{raw}");
         let body: serde_json::Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
-        if let Some(selected) = expected_selected { assert_eq!(body["selected"], selected); }
-        else { assert!(body["error"].is_string()); }
+        if let Some(selected) = expected_selected {
+            assert_eq!(body["selected"], selected);
+        } else {
+            assert!(body["error"].is_string());
+        }
     }
     assert_eq!(reloader.handle.current().groups()[0].selected, "HK Node");
 }
@@ -283,12 +336,19 @@ async fn http_details_need_the_token_and_report_headers_in_order() {
     let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
     let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
     let id = 8_000_000_123u64;
-    crate::conns::attach_http(id, crate::conns::HttpExchange {
-        method: "POST".into(), url: "https://api.example.com/v1/items?x=1".into(),
-        request_headers: vec![("authorization".into(), "Bearer \"quoted\"".into()), ("accept".into(), "*/*".into())],
-        status: Some(201), response_headers: vec![("content-type".into(), "application/json".into())],
-        duration_ms: Some(42), error: None, ..Default::default()
-    });
+    crate::conns::attach_http(
+        id,
+        crate::conns::HttpExchange {
+            method: "POST".into(),
+            url: "https://api.example.com/v1/items?x=1".into(),
+            request_headers: vec![("authorization".into(), "Bearer \"quoted\"".into()), ("accept".into(), "*/*".into())],
+            status: Some(201),
+            response_headers: vec![("content-type".into(), "application/json".into())],
+            duration_ms: Some(42),
+            error: None,
+            ..Default::default()
+        },
+    );
     for (path, token, expected) in [
         (format!("/v1/connections/{id}/http"), None, "401 Unauthorized"),
         (format!("/v1/connections/{id}/http"), Some("wrong"), "401 Unauthorized"),

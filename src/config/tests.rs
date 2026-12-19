@@ -25,11 +25,22 @@ fn smart_and_subnet_round_trip_order_case_and_validation() {
     assert_eq!(parse_group(&smart.to_line()).unwrap().kind, smart.kind);
     let group = parse_group("Network = subnet, SSID:Office-*=HK, TYPE:WIFI=JP, default=DIRECT, IP-CIDR:10.0.0.0/8=HK").unwrap();
     let GroupKind::Subnet { default, entries } = &group.kind else { panic!() };
-    assert_eq!(default, "DIRECT"); assert_eq!(entries[0].0, "SSID:Office-*"); assert_eq!(entries[1].0, "TYPE:WIFI");
+    assert_eq!(default, "DIRECT");
+    assert_eq!(entries[0].0, "SSID:Office-*");
+    assert_eq!(entries[1].0, "TYPE:WIFI");
     assert_eq!(parse_group(&group.to_line()).unwrap().kind, group.kind);
     assert!(parse_group("N = ssid, default=DIRECT").is_err(), "only subnet");
     assert!(parse_group("N = subnet, Office=DIRECT, default=DIRECT").is_err(), "a condition names its type");
-    for line in ["N = subnet, TYPE:WIFI=DIRECT", "N = subnet, default=DIRECT, TYPE:INVALID=DIRECT", "N = subnet, default=DIRECT, ROUTER:wrong=DIRECT", "N = subnet, default=DIRECT, IP-CIDR:no=DIRECT", "S = smart, HK, policy-priority=\"HK:0\"", "S = smart, HK, policy-priority=\"HK:NaN\""] { assert!(parse_group(line).is_err(), "{line}"); }
+    for line in [
+        "N = subnet, TYPE:WIFI=DIRECT",
+        "N = subnet, default=DIRECT, TYPE:INVALID=DIRECT",
+        "N = subnet, default=DIRECT, ROUTER:wrong=DIRECT",
+        "N = subnet, default=DIRECT, IP-CIDR:no=DIRECT",
+        "S = smart, HK, policy-priority=\"HK:0\"",
+        "S = smart, HK, policy-priority=\"HK:NaN\"",
+    ] {
+        assert!(parse_group(line).is_err(), "{line}");
+    }
 }
 
 #[test]
@@ -73,7 +84,12 @@ fn source_region_exclusions_roundtrip_and_require_valid_paired_inputs() {
     assert_eq!(back.node_exclude_regions, ["HK", "CN"]);
     assert_eq!(back.node_exclude_region_filter, group.node_exclude_region_filter);
     assert_eq!(back.node_exclude_filter, group.node_exclude_filter);
-    for options in ["node-exclude-regions=HKG, node-exclude-region-filter=HK", "node-exclude-regions=HK", "node-exclude-region-filter=HK", "node-exclude-regions=HK, node-exclude-region-filter=["] {
+    for options in [
+        "node-exclude-regions=HKG, node-exclude-region-filter=HK",
+        "node-exclude-regions=HK",
+        "node-exclude-region-filter=HK",
+        "node-exclude-regions=HK, node-exclude-region-filter=[",
+    ] {
         assert!(parse_group(&format!("Service = select, use=*, {options}")).is_err(), "{options}");
     }
 }
@@ -112,7 +128,9 @@ fn ignored_stream_transports_and_conflicting_ss_plugins_are_rejected() {
         "anytls, h, 443, password=p, ws=true",
         "ss, h, 443, password=p, encrypt-method=aes-128-gcm, grpc=true, grpc-service-name=x",
         "ss, h, 443, password=p, encrypt-method=aes-128-gcm, obfs=http, plugin=v2ray-plugin",
-    ] { assert!(parse_proxy(&format!("Test = {node}")).is_err(), "{node}"); }
+    ] {
+        assert!(parse_proxy(&format!("Test = {node}")).is_err(), "{node}");
+    }
 }
 
 // ProxyDef and Layer do not implement PartialEq; compare every field via Debug.
@@ -126,23 +144,42 @@ fn every_proxy_and_transport_parses_and_roundtrips() {
         (
             "ss, ss.example, 8388, encrypt-method=chacha20-ietf-poly1305, password=secret:with=punctuation".to_string(),
             ProxyDef::Shadowsocks {
-                server: "ss.example".into(), port: 8388,
-                method: "chacha20-ietf-poly1305".into(), password: "secret:with=punctuation".into(), plugin: None,
+                server: "ss.example".into(),
+                port: 8388,
+                method: "chacha20-ietf-poly1305".into(),
+                password: "secret:with=punctuation".into(),
+                plugin: None,
             },
         ),
         (
-            "hy2, ::1, 8443, password=secret, sni=tls.example, skip-cert-verify=1, obfs=salamander, obfs-password=mask, ports=443;5000-5002, hop-interval=15s".to_string(),
+            "hy2, ::1, 8443, password=secret, sni=tls.example, skip-cert-verify=1, obfs=salamander, obfs-password=mask, ports=443;5000-5002, hop-interval=15s"
+                .to_string(),
             ProxyDef::Hysteria2 {
-                server: "::1".into(), port: 8443, password: "secret".into(),
-                sni: Some("tls.example".into()), skip_cert_verify: true, obfs: Some("mask".into()),
-                ports: Some("443,5000-5002".into()), hop_interval: Some(15), up_mbps: None, down_mbps: None,
+                server: "::1".into(),
+                port: 8443,
+                password: "secret".into(),
+                sni: Some("tls.example".into()),
+                skip_cert_verify: true,
+                obfs: Some("mask".into()),
+                ports: Some("443,5000-5002".into()),
+                hop_interval: Some(15),
+                up_mbps: None,
+                down_mbps: None,
             },
         ),
         (
             "hysteria2, h.example, 443, password=secret, obfs=none".to_string(),
             ProxyDef::Hysteria2 {
-                server: "h.example".into(), port: 443, password: "secret".into(),
-                sni: None, skip_cert_verify: false, obfs: None, ports: None, hop_interval: None, up_mbps: None, down_mbps: None,
+                server: "h.example".into(),
+                port: 443,
+                password: "secret".into(),
+                sni: None,
+                skip_cert_verify: false,
+                obfs: None,
+                ports: None,
+                hop_interval: None,
+                up_mbps: None,
+                down_mbps: None,
             },
         ),
     ];
@@ -151,7 +188,8 @@ fn every_proxy_and_transport_parses_and_roundtrips() {
         (
             ", ws=1, ws-path=/socket, ws-headers=host:cdn.example|User-Agent:sluice|X-Test:a:b".into(),
             Some(Layer::Ws(WsOpts {
-                path: "/socket".into(), host: Some("cdn.example".into()),
+                path: "/socket".into(),
+                host: Some("cdn.example".into()),
                 headers: vec![("User-Agent".into(), "sluice".into()), ("X-Test".into(), "a:b".into())],
             })),
         ),
@@ -170,22 +208,40 @@ fn every_proxy_and_transport_parses_and_roundtrips() {
                 (
                     format!("trojan, proxy.example, 443, password=secret, {}", opts.replace("tls=false", "tls=true")),
                     ProxyDef::Trojan {
-                        server: "proxy.example".into(), port: 443, password: "secret".into(),
-                        sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(),
+                        server: "proxy.example".into(),
+                        port: 443,
+                        password: "secret".into(),
+                        sni: Some("tls.example".into()),
+                        skip_cert_verify: true,
+                        layer: layer.clone(),
                     },
                 ),
                 (
                     format!("vmess, proxy.example, 443, username=test-uuid, encrypt-method=aes-128-gcm, {opts}"),
                     ProxyDef::Vmess {
-                        server: "proxy.example".into(), port: 443, uuid: "test-uuid".into(), method: "aes-128-gcm".into(),
-                        tls, sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(), alter_id: 0,
+                        server: "proxy.example".into(),
+                        port: 443,
+                        uuid: "test-uuid".into(),
+                        method: "aes-128-gcm".into(),
+                        tls,
+                        sni: Some("tls.example".into()),
+                        skip_cert_verify: true,
+                        layer: layer.clone(),
+                        alter_id: 0,
                     },
                 ),
                 (
                     format!("vless, proxy.example, 443, uuid=test-uuid, {opts}"),
                     ProxyDef::Vless {
-                        server: "proxy.example".into(), port: 443, uuid: "test-uuid".into(),
-                        tls, sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(), reality: None, flow: None,
+                        server: "proxy.example".into(),
+                        port: 443,
+                        uuid: "test-uuid".into(),
+                        tls,
+                        sni: Some("tls.example".into()),
+                        skip_cert_verify: true,
+                        layer: layer.clone(),
+                        reality: None,
+                        flow: None,
                     },
                 ),
             ]);
@@ -208,22 +264,56 @@ fn every_proxy_and_transport_parses_and_roundtrips() {
 #[test]
 fn proxy_defaults_and_aliases() {
     for (line, expected) in [
-        ("V = VMESS, h, 1, UUID=u", ProxyDef::Vmess {
-            server: "h".into(), port: 1, uuid: "u".into(), method: "auto".into(),
-            tls: false, sni: None, skip_cert_verify: false, layer: None, alter_id: 0,
-        }),
-        ("V = VLESS, h, 1, USERNAME=\"u\"", ProxyDef::Vless {
-            server: "h".into(), port: 1, uuid: "u".into(), tls: false, sni: None,
-            skip_cert_verify: false, layer: None, reality: None, flow: None,
-        }),
-        ("T = trojan, h, 1, password=p, ws=true", ProxyDef::Trojan {
-            server: "h".into(), port: 1, password: "p".into(), sni: None, skip_cert_verify: false,
-            layer: Some(Layer::Ws(WsOpts { path: "/".into(), host: None, headers: vec![] })),
-        }),
-        ("T = trojan, h, 1, password=p, xhttp=true", ProxyDef::Trojan {
-            server: "h".into(), port: 1, password: "p".into(), sni: None, skip_cert_verify: false,
-            layer: Some(Layer::Xhttp(XhttpOpts::default())),
-        }),
+        (
+            "V = VMESS, h, 1, UUID=u",
+            ProxyDef::Vmess {
+                server: "h".into(),
+                port: 1,
+                uuid: "u".into(),
+                method: "auto".into(),
+                tls: false,
+                sni: None,
+                skip_cert_verify: false,
+                layer: None,
+                alter_id: 0,
+            },
+        ),
+        (
+            "V = VLESS, h, 1, USERNAME=\"u\"",
+            ProxyDef::Vless {
+                server: "h".into(),
+                port: 1,
+                uuid: "u".into(),
+                tls: false,
+                sni: None,
+                skip_cert_verify: false,
+                layer: None,
+                reality: None,
+                flow: None,
+            },
+        ),
+        (
+            "T = trojan, h, 1, password=p, ws=true",
+            ProxyDef::Trojan {
+                server: "h".into(),
+                port: 1,
+                password: "p".into(),
+                sni: None,
+                skip_cert_verify: false,
+                layer: Some(Layer::Ws(WsOpts { path: "/".into(), host: None, headers: vec![] })),
+            },
+        ),
+        (
+            "T = trojan, h, 1, password=p, xhttp=true",
+            ProxyDef::Trojan {
+                server: "h".into(),
+                port: 1,
+                password: "p".into(),
+                sni: None,
+                skip_cert_verify: false,
+                layer: Some(Layer::Xhttp(XhttpOpts::default())),
+            },
+        ),
     ] {
         let (name, actual) = parse_proxy(line).unwrap();
         assert_proxy_eq(&actual, &expected);
@@ -236,11 +326,14 @@ fn reality_and_vision_roundtrip() {
     for flow in ["xtls-rprx-vision", "xtls-rprx-vision-udp443"] {
         for short_id in ["", "abcd"] {
             let expected = ProxyDef::Vless {
-                server: "r.example".into(), port: 443, uuid: "u".into(), tls: false,
-                sni: Some("www.example.com".into()), skip_cert_verify: false, layer: None,
-                reality: Some(RealityDef {
-                    public_key: "9I6Pn-IkB7bhN8WjQWdKJhwFS7VS9qGcApt5SmR43G4".into(), short_id: short_id.into(),
-                }),
+                server: "r.example".into(),
+                port: 443,
+                uuid: "u".into(),
+                tls: false,
+                sni: Some("www.example.com".into()),
+                skip_cert_verify: false,
+                layer: None,
+                reality: Some(RealityDef { public_key: "9I6Pn-IkB7bhN8WjQWdKJhwFS7VS9qGcApt5SmR43G4".into(), short_id: short_id.into() }),
                 flow: Some(flow.into()),
             };
             let line = expected.to_line("Reality");
@@ -287,8 +380,7 @@ fn stream_flags_defaults_and_disabled_transports() {
             let line = format!("Test = {kind}, h, 443, {credentials}, tls={value}, skip-cert-verify={value}");
             let (_, def) = parse_proxy(&line).unwrap();
             match def {
-                ProxyDef::Vmess { tls, skip_cert_verify, layer: None, .. }
-                | ProxyDef::Vless { tls, skip_cert_verify, layer: None, .. } => {
+                ProxyDef::Vmess { tls, skip_cert_verify, layer: None, .. } | ProxyDef::Vless { tls, skip_cert_verify, layer: None, .. } => {
                     assert_eq!((tls, skip_cert_verify), (enabled, enabled), "{line}");
                 }
                 other => panic!("{line}: {other:?}"),
@@ -362,7 +454,9 @@ fn malformed_groups_report_line_and_reason() {
 fn subscription_user_agent_roundtrip() {
     for agent in [None, Some("Other/5.0"), Some("Custom agent/1.0 (a, b) token=123")] {
         let mut line = "Sub = url-test, DIRECT, policy-path=https://example.invalid/sub, policy-regex-filter=HK|JP, tolerance=50".to_string();
-        if let Some(agent) = agent { line.push_str(&format!(", user-agent=\"{agent}\"")); }
+        if let Some(agent) = agent {
+            line.push_str(&format!(", user-agent=\"{agent}\""));
+        }
         let original = parse_group(&line).unwrap();
         assert_eq!(original.user_agent.as_deref(), agent);
         let back = parse_group(&original.to_line()).unwrap();
@@ -373,7 +467,8 @@ fn subscription_user_agent_roundtrip() {
 
 #[test]
 fn general_settings_comments_and_hosts() {
-    let cfg = Config::parse(r#"
+    let cfg = Config::parse(
+        r#"
 # comment
 ; comment
 // comment
@@ -395,20 +490,40 @@ hijack-dns = *:53, , 8.8.8.8:53
 [Host]
 example.com = 1.2.3.4, ::1
 *.lan = server:192.168.1.1
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let expected = General {
         scripting: None,
-        allow_lan: false, lan_allowed_ips: Vec::new(), lan_auth: None, gateway_mode: false,
-        ipv6: None, dns_ipv6: None, dns_bootstrap: Vec::new(), dns_bootstrap_system_fallback: false,
-        sniff_tls: Vec::new(), sniff_http: Vec::new(), sniff_quic: Vec::new(),
-        http_listen: Some("127.0.0.1:8080".into()), socks5_listen: Some("[::1]:1080".into()),
-        api_listen: Some("127.0.0.2:9090".into()), geoip_db: Some("geoip.mmdb".into()),
-        geosite_db: None, asn_db: Some("asn.mmdb".into()), loglevel: Some("debug".into()), enhanced_mode: true, enhanced_backend: None,
-        tun_mtu: Some(1500), fake_ip_range: Some("198.18.0.0/15".into()),
+        allow_lan: false,
+        lan_allowed_ips: Vec::new(),
+        lan_auth: None,
+        gateway_mode: false,
+        ipv6: None,
+        dns_ipv6: None,
+        dns_bootstrap: Vec::new(),
+        dns_bootstrap_system_fallback: false,
+        sniff_tls: Vec::new(),
+        sniff_http: Vec::new(),
+        sniff_quic: Vec::new(),
+        http_listen: Some("127.0.0.1:8080".into()),
+        socks5_listen: Some("[::1]:1080".into()),
+        api_listen: Some("127.0.0.2:9090".into()),
+        geoip_db: Some("geoip.mmdb".into()),
+        geosite_db: None,
+        asn_db: Some("asn.mmdb".into()),
+        loglevel: Some("debug".into()),
+        enhanced_mode: true,
+        enhanced_backend: None,
+        tun_mtu: Some(1500),
+        fake_ip_range: Some("198.18.0.0/15".into()),
         dns_server: vec!["1.1.1.1".into(), "8.8.8.8".into()],
         encrypted_dns_server: vec!["https://dns.example/query".into(), "tls://dns.example".into()],
-        encrypted_dns_follow_outbound_mode: true, hijack_dns: vec!["*:53".into(), "8.8.8.8:53".into()], always_real_ip: Vec::new(),
-        tun_included_routes: Vec::new(), tun_excluded_routes: Vec::new(),
+        encrypted_dns_follow_outbound_mode: true,
+        hijack_dns: vec!["*:53".into(), "8.8.8.8:53".into()],
+        always_real_ip: Vec::new(),
+        tun_included_routes: Vec::new(),
+        tun_excluded_routes: Vec::new(),
         rule_set_update_interval: Some(3600),
     };
     assert_eq!(format!("{:?}", cfg.general), format!("{expected:?}"));
@@ -470,7 +585,8 @@ fn parse_sample() {
 
 #[test]
 fn xhttp_roundtrip() {
-    let line = "X = vless, v.example, 443, uuid=u, tls=true, xhttp=true, xhttp-path=/xh, xhttp-host=cdn.example, xhttp-mode=stream-up, xhttp-padding-bytes=10-20";
+    let line =
+        "X = vless, v.example, 443, uuid=u, tls=true, xhttp=true, xhttp-path=/xh, xhttp-host=cdn.example, xhttp-mode=stream-up, xhttp-padding-bytes=10-20";
     let (name, def) = parse_proxy(line).unwrap();
     let expected = XhttpOpts { path: "/xh".into(), host: Some("cdn.example".into()), mode: XhttpMode::StreamUp, padding: (10, 20) };
     assert!(matches!(&def, ProxyDef::Vless { layer: Some(Layer::Xhttp(x)), .. } if *x == expected));

@@ -17,9 +17,9 @@
 //!
 //! Every code is listed in `resources/problem-codes.txt`; tests on both sides check the
 //! kernel, that file and the app catalog agree.
+use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::fmt;
-use parking_lot::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -91,7 +91,9 @@ impl Code {
 }
 
 impl fmt::Display for Code {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(self.name()) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// A failure's code, attached in the error chain where the failure is known. It displays as
@@ -125,10 +127,22 @@ impl Cause {
         Cause { status: failure.status, line: failure.line, other: failure.other.clone(), port: failure.port, ..Cause::new(failure.code, message) }
     }
 
-    pub fn at_line(mut self, line: usize) -> Self { self.line = Some(line); self }
-    pub fn other(mut self, other: impl Into<String>) -> Self { self.other = Some(other.into()); self }
-    pub fn about(mut self, kind: &str, name: impl Into<String>) -> Self { self.subject = Some(Subject::new(kind, name)); self }
-    pub fn port(mut self, port: u16) -> Self { self.port = Some(port); self }
+    pub fn at_line(mut self, line: usize) -> Self {
+        self.line = Some(line);
+        self
+    }
+    pub fn other(mut self, other: impl Into<String>) -> Self {
+        self.other = Some(other.into());
+        self
+    }
+    pub fn about(mut self, kind: &str, name: impl Into<String>) -> Self {
+        self.subject = Some(Subject::new(kind, name));
+        self
+    }
+    pub fn port(mut self, port: u16) -> Self {
+        self.port = Some(port);
+        self
+    }
 
     /// Wraps `source`, keeping it as the error this cause classifies.
     pub fn wrapping(mut self, source: impl Into<anyhow::Error>) -> Self {
@@ -138,12 +152,17 @@ impl Cause {
 }
 
 impl fmt::Display for Cause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.message) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
 }
 
 impl std::error::Error for Cause {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.source.as_ref().map(|e| { let e: &(dyn std::error::Error + Send + Sync + 'static) = e.as_ref(); e as &(dyn std::error::Error + 'static) })
+        self.source.as_ref().map(|e| {
+            let e: &(dyn std::error::Error + Send + Sync + 'static) = e.as_ref();
+            e as &(dyn std::error::Error + 'static)
+        })
     }
 }
 
@@ -175,12 +194,21 @@ pub struct Failure {
 }
 
 impl Failure {
-    pub fn new(code: Code, raw: impl Into<String>) -> Self { Failure { code, status: None, line: None, other: None, port: None, raw: raw.into() } }
+    pub fn new(code: Code, raw: impl Into<String>) -> Self {
+        Failure { code, status: None, line: None, other: None, port: None, raw: raw.into() }
+    }
 
     pub fn of(error: &anyhow::Error) -> Failure {
         let cause = error.chain().filter_map(|e| e.downcast_ref::<Cause>()).last();
         let (code, status, line) = classify(error);
-        Failure { code, status, line, other: cause.and_then(|c| c.other.clone()), port: cause.and_then(|c| c.port), raw: crate::diag::redact(&crate::connection_failure::chain_text(error)) }
+        Failure {
+            code,
+            status,
+            line,
+            other: cause.and_then(|c| c.other.clone()),
+            port: cause.and_then(|c| c.port),
+            raw: crate::diag::redact(&crate::connection_failure::chain_text(error)),
+        }
     }
 }
 
@@ -194,20 +222,31 @@ pub fn settled_failure(source: &str, failure: Option<Failure>, fetched: bool) ->
     static REAL: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, Failure>>> = std::sync::OnceLock::new();
     let mut real = REAL.get_or_init(Default::default).lock();
     match failure {
-        None if fetched => { real.remove(source); None }
+        None if fetched => {
+            real.remove(source);
+            None
+        }
         None => real.get(source).cloned(),
         Some(f) if f.code == Code::NetworkNotReady => Some(real.get(source).cloned().unwrap_or(f)),
-        Some(f) => { real.insert(source.to_string(), f.clone()); Some(f) }
+        Some(f) => {
+            real.insert(source.to_string(), f.clone());
+            Some(f)
+        }
     }
 }
 
 impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&self.raw) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.raw)
+    }
 }
 
 /// Serializes an optional failure as its text, for API fields that were plain error strings.
 pub fn serialize_text<S: serde::Serializer>(failure: &Option<Failure>, serializer: S) -> Result<S::Ok, S::Error> {
-    match failure { Some(f) => serializer.serialize_some(&f.raw), None => serializer.serialize_none() }
+    match failure {
+        Some(f) => serializer.serialize_some(&f.raw),
+        None => serializer.serialize_none(),
+    }
 }
 
 /// The code of an error: the innermost `Cause` (closest to where it happened), else typed
@@ -222,22 +261,30 @@ pub fn classify(error: &anyhow::Error) -> (Code, Option<u16>, Option<usize>) {
         return (cause.code, cause.status, cause.line);
     }
     for e in error.chain() {
-        if e.is::<tokio::time::error::Elapsed>() { return (Code::FetchTimeout, None, None); }
-        if e.is::<rustls::Error>() { return (Code::FetchTls, None, None); }
+        if e.is::<tokio::time::error::Elapsed>() {
+            return (Code::FetchTimeout, None, None);
+        }
+        if e.is::<rustls::Error>() {
+            return (Code::FetchTls, None, None);
+        }
         if let Some(io) = e.downcast_ref::<std::io::Error>() {
             use std::io::ErrorKind::*;
-            if io.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) { return (Code::FetchTls, None, None); }
+            if io.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) {
+                return (Code::FetchTls, None, None);
+            }
             match io.kind() {
                 TimedOut => return (Code::FetchTimeout, None, None),
-                ConnectionRefused | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe | UnexpectedEof
-                | NetworkUnreachable | HostUnreachable | NetworkDown | AddrNotAvailable => return (Code::FetchUnreachable, None, None),
+                ConnectionRefused | ConnectionReset | ConnectionAborted | NotConnected | BrokenPipe | UnexpectedEof | NetworkUnreachable | HostUnreachable
+                | NetworkDown | AddrNotAvailable => return (Code::FetchUnreachable, None, None),
                 NotFound => return (Code::FileMissing, None, None),
                 AddrInUse => return (Code::ListenInUse, None, None),
                 _ => {}
             }
         }
         if let Some(h) = e.downcast_ref::<hyper::Error>() {
-            if h.is_incomplete_message() || h.is_closed() { return (Code::FetchUnreachable, None, None); }
+            if h.is_incomplete_message() || h.is_closed() {
+                return (Code::FetchUnreachable, None, None);
+            }
         }
     }
     (Code::Failed, None, None)
@@ -253,7 +300,9 @@ pub struct Subject {
 }
 
 impl Subject {
-    pub fn new(kind: &str, name: impl Into<String>) -> Self { Subject { kind: kind.into(), name: name.into() } }
+    pub fn new(kind: &str, name: impl Into<String>) -> Self {
+        Subject { kind: kind.into(), name: name.into() }
+    }
 }
 
 /// One current problem.
@@ -289,11 +338,26 @@ impl Problem {
         Problem { code, subject: None, cache_at: None, status: None, count: None, line: None, port: None, other: None, raw: None, since_ms: 0 }
     }
 
-    pub fn about(mut self, kind: &str, name: impl Into<String>) -> Self { self.subject = Some(Subject::new(kind, name)); self }
-    pub fn count(mut self, count: usize) -> Self { self.count = Some(count); self }
-    pub fn port(mut self, port: u16) -> Self { self.port = Some(port); self }
-    pub fn other(mut self, other: impl Into<String>) -> Self { self.other = Some(other.into()); self }
-    pub fn raw(mut self, raw: impl AsRef<str>) -> Self { self.raw = Some(crate::diag::redact(raw.as_ref())); self }
+    pub fn about(mut self, kind: &str, name: impl Into<String>) -> Self {
+        self.subject = Some(Subject::new(kind, name));
+        self
+    }
+    pub fn count(mut self, count: usize) -> Self {
+        self.count = Some(count);
+        self
+    }
+    pub fn port(mut self, port: u16) -> Self {
+        self.port = Some(port);
+        self
+    }
+    pub fn other(mut self, other: impl Into<String>) -> Self {
+        self.other = Some(other.into());
+        self
+    }
+    pub fn raw(mut self, raw: impl AsRef<str>) -> Self {
+        self.raw = Some(crate::diag::redact(raw.as_ref()));
+        self
+    }
 
     /// A failure about `subject`, with the stale copy's date when one was used instead.
     pub fn failure(failure: &Failure, kind: &str, name: impl Into<String>, cache_at: Option<u64>) -> Self {
@@ -350,7 +414,9 @@ impl Board {
             new.insert(key, problem);
         }
         let changed = !same(&old, &new);
-        if !new.is_empty() { self.sections.insert(section.to_string(), new); }
+        if !new.is_empty() {
+            self.sections.insert(section.to_string(), new);
+        }
         changed
     }
 
@@ -372,7 +438,9 @@ pub fn replace(section: &str, problems: Vec<Problem>) {
     let list = {
         let mut board = BOARD.lock();
         let board = board.get_or_insert_with(Board::default);
-        if !board.replace(section, problems, crate::live::now_ms()) { return; }
+        if !board.replace(section, problems, crate::live::now_ms()) {
+            return;
+        }
         board.list()
     };
     crate::live::publish("problems", &serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()));
@@ -391,7 +459,9 @@ pub fn clear_prefix(prefix: &str) {
         let Some(board) = board.as_mut() else { return };
         let before = board.sections.len();
         board.sections.retain(|name, _| !name.starts_with(prefix));
-        if board.sections.len() == before { return; }
+        if board.sections.len() == before {
+            return;
+        }
         board.list()
     };
     crate::live::publish("problems", &serde_json::to_string(&list).unwrap_or_else(|_| "[]".into()));
@@ -415,20 +485,28 @@ pub fn of_config(cfg: &crate::config::Config) -> Vec<Problem> {
         }
         let meta = &source.metadata;
         if let (Some(total), Some(up), Some(down)) = (meta.total, meta.upload, meta.download) {
-            if total > 0 && up.saturating_add(down) >= total { problems.push(Problem::new(Code::SubscriptionDepleted).about("subscription", &source.group)); }
+            if total > 0 && up.saturating_add(down) >= total {
+                problems.push(Problem::new(Code::SubscriptionDepleted).about("subscription", &source.group));
+            }
         }
         if meta.expire.is_some_and(|expire| expire > 0 && expire <= now) {
             problems.push(Problem::new(Code::SubscriptionExpired).about("subscription", &source.group));
         }
     }
     for module in &cfg.module_status {
-        if let Some(error) = &module.error { problems.push(Problem::new(Code::ModuleFailed).about("module", &module.name).raw(error)); }
-        if let Some(failure) = &module.stale { problems.push(Problem::failure(failure, "module", &module.name, None)); }
+        if let Some(error) = &module.error {
+            problems.push(Problem::new(Code::ModuleFailed).about("module", &module.name).raw(error));
+        }
+        if let Some(failure) = &module.stale {
+            problems.push(Problem::failure(failure, "module", &module.name, None));
+        }
     }
     for group in cfg.groups.iter().filter(|g| g.empty) {
         problems.push(Problem::new(Code::GroupEmpty).about("group", &group.name));
     }
-    if cfg.node_scope_missing > 0 { problems.push(Problem::new(Code::ScopeMissing).count(cfg.node_scope_missing)); }
+    if cfg.node_scope_missing > 0 {
+        problems.push(Problem::new(Code::ScopeMissing).count(cfg.node_scope_missing));
+    }
     use crate::rule::Matcher;
     if cfg.general.geoip_db.is_none() && cfg.rules.iter().any(|r| matches!(r.matcher, Matcher::GeoIp { .. })) {
         problems.push(Problem::new(Code::RuleNoDatabase).about("rule_type", "GEOIP"));
@@ -442,13 +520,15 @@ pub fn of_config(cfg: &crate::config::Config) -> Vec<Problem> {
 /// Rule sets and databases whose latest load failed; a set that still matches its last copy
 /// carries that copy's date.
 pub fn of_rule_sets(sets: &[std::sync::Arc<crate::ruleset::RuleSet>]) -> Vec<Problem> {
-    sets.iter().filter_map(|set| {
-        let status = set.status.lock();
-        let failure = status.error.as_ref()?;
-        let kind = if set.geosite_tag.is_some() || set.geoip_tag.is_some() { "database" } else { "rule_set" };
-        let kept = set.data.read().loaded;
-        Some(Problem::failure(failure, kind, &set.source, if kept { status.updated_at } else { None }))
-    }).collect()
+    sets.iter()
+        .filter_map(|set| {
+            let status = set.status.lock();
+            let failure = status.error.as_ref()?;
+            let kind = if set.geosite_tag.is_some() || set.geoip_tag.is_some() { "database" } else { "rule_set" };
+            let kept = set.data.read().loaded;
+            Some(Problem::failure(failure, kind, &set.source, if kept { status.updated_at } else { None }))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -481,14 +561,22 @@ mod tests {
     fn the_innermost_cause_names_the_failure() {
         let error = Err::<(), _>(anyhow::Error::new(Cause::new(Code::FetchNoNodes, "subscription contains notices but no usable nodes")))
             .cause(Code::FetchInvalid, "downloaded resource is invalid")
-            .context("download failed").unwrap_err();
+            .context("download failed")
+            .unwrap_err();
         assert_eq!(classify(&error).0, Code::FetchNoNodes);
         assert_eq!(format!("{error:#}"), "download failed: downloaded resource is invalid: subscription contains notices but no usable nodes");
     }
 
     #[test]
     fn http_statuses_have_their_own_codes() {
-        for (status, code) in [(403, Code::FetchDenied), (401, Code::FetchDenied), (404, Code::FetchNotFound), (429, Code::FetchRateLimited), (502, Code::FetchServerError), (418, Code::FetchInvalid)] {
+        for (status, code) in [
+            (403, Code::FetchDenied),
+            (401, Code::FetchDenied),
+            (404, Code::FetchNotFound),
+            (429, Code::FetchRateLimited),
+            (502, Code::FetchServerError),
+            (418, Code::FetchInvalid),
+        ] {
             let error = anyhow::Error::new(Cause::http(status, format!("HTTP {status}"))).context("download failed after 1 attempt(s)");
             assert_eq!(classify(&error), (code, Some(status), None), "{status}");
         }
@@ -524,9 +612,24 @@ mod tests {
     fn a_profile_reports_its_failed_sources_with_the_copy_in_use() {
         let mut cfg = crate::config::Config::default();
         let source = |name: &str, nodes: usize, failure: Option<Failure>| crate::subscription::SubscriptionInfo {
-            group: name.into(), url: format!("https://example.com/{name}"),
-            metadata: crate::ruleset::FetchMetadata { last_fetch: Some(1_795_679_602), total: Some(100), upload: Some(60), download: Some(40), ..Default::default() },
-            last_error: failure, node_count: nodes, notices: vec![], skipped: vec![], nodes: vec![], groups: vec![], rules: None, change: None, template: None,
+            group: name.into(),
+            url: format!("https://example.com/{name}"),
+            metadata: crate::ruleset::FetchMetadata {
+                last_fetch: Some(1_795_679_602),
+                total: Some(100),
+                upload: Some(60),
+                download: Some(40),
+                ..Default::default()
+            },
+            last_error: failure,
+            node_count: nodes,
+            notices: vec![],
+            skipped: vec![],
+            nodes: vec![],
+            groups: vec![],
+            rules: None,
+            change: None,
+            template: None,
         };
         cfg.subscriptions.push(source("测试", 12, Some(Failure::new(Code::FetchNoNodes, "subscription contains notices but no usable nodes"))));
         cfg.subscriptions.push(source("新订阅", 0, Some(Failure::new(Code::FetchTimeout, "download timed out"))));

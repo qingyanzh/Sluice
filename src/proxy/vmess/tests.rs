@@ -13,8 +13,10 @@ async fn dropping_the_app_stream_releases_a_silent_peer_in_every_body_mode() {
             let mut header = [0; 1024];
             assert!(tokio::time::timeout(std::time::Duration::from_secs(1), peer.read(&mut header)).await.unwrap().unwrap() > 0);
             drop(stream);
-            tokio::time::timeout(std::time::Duration::from_secs(1), released).await
-                .expect("dropping a VMess stream must release both halves of a silent peer").unwrap_err();
+            tokio::time::timeout(std::time::Duration::from_secs(1), released)
+                .await
+                .expect("dropping a VMess stream must release both halves of a silent peer")
+                .unwrap_err();
         }
     }
 }
@@ -51,7 +53,7 @@ fn fnv() {
 fn none_and_zero_keep_their_wire_security_and_framing() {
     let target = Target::new("test.example", 443);
     for (security, options) in [(Security::None, 5), (Security::Zero, 0)] {
-        let header = request_header(security, &[1;16], &[2;16], 3, 1, Some(&target)).unwrap();
+        let header = request_header(security, &[1; 16], &[2; 16], 3, 1, Some(&target)).unwrap();
         assert_eq!(header[34], options);
         assert_eq!(header[35] & 15, 5);
     }
@@ -61,9 +63,12 @@ fn none_and_zero_keep_their_wire_security_and_framing() {
 async fn zero_writes_raw_body_without_chunk_lengths_and_preserves_eof() {
     let (input, mut source) = tokio::io::duplex(64);
     let (output, mut reader) = tokio::io::duplex(64);
-    let task = tokio::spawn(encrypt_loop(Security::Zero, [1;16], [2;16], b"header".to_vec(), input, output));
-    source.write_all(b"raw body").await.unwrap(); source.shutdown().await.unwrap();
-    let mut body=Vec::new(); reader.read_to_end(&mut body).await.unwrap(); task.await.unwrap().unwrap();
+    let task = tokio::spawn(encrypt_loop(Security::Zero, [1; 16], [2; 16], b"header".to_vec(), input, output));
+    source.write_all(b"raw body").await.unwrap();
+    source.shutdown().await.unwrap();
+    let mut body = Vec::new();
+    reader.read_to_end(&mut body).await.unwrap();
+    task.await.unwrap().unwrap();
     assert_eq!(body, b"headerraw body");
 }
 
@@ -90,7 +95,11 @@ async fn mock_mux_session(wire: &mut BoxStream, cmd_key: &[u8; 16], sec: Securit
     let key: [u8; 16] = head[17..33].try_into().unwrap();
     let iv: [u8; 16] = head[1..17].try_into().unwrap();
     let sess = Session {
-        sec, key, iv, resp_v: head[33], legacy: false,
+        sec,
+        key,
+        iv,
+        resp_v: head[33],
+        legacy: false,
         resp_key: sha256(&[&key])[..16].try_into().unwrap(),
         resp_iv: sha256(&[&iv])[..16].try_into().unwrap(),
     };
@@ -98,12 +107,10 @@ async fn mock_mux_session(wire: &mut BoxStream, cmd_key: &[u8; 16], sec: Securit
     let mut sealed = gcm_seal(
         &kdf16(&sess.resp_key, &[b"AEAD Resp Header Len Key"]),
         &kdf(&sess.resp_iv, &[b"AEAD Resp Header Len IV"]),
-        &(response.len() as u16).to_be_bytes(), b"",
+        &(response.len() as u16).to_be_bytes(),
+        b"",
     );
-    sealed.extend(gcm_seal(
-        &kdf16(&sess.resp_key, &[b"AEAD Resp Header Key"]),
-        &kdf(&sess.resp_iv, &[b"AEAD Resp Header IV"]), &response, b"",
-    ));
+    sealed.extend(gcm_seal(&kdf16(&sess.resp_key, &[b"AEAD Resp Header Key"]), &kdf(&sess.resp_iv, &[b"AEAD Resp Header IV"]), &response, b""));
     wire.write_all(&sealed).await.unwrap();
     sess
 }
@@ -122,7 +129,9 @@ async fn mock_xudp_packet(wire: &mut BoxStream, state: &mut BodyState, pending: 
     assert_eq!(&pending[2..7], &[0, 0, if first { 1 } else { 2 }, 1, 2]);
     let (addr, used) = crate::udp::parse_port_addr(&pending[7..2 + meta_len]).unwrap();
     assert_eq!(meta_len, 5 + used + if first { 8 } else { 0 });
-    if first { assert_eq!(&pending[7 + used..2 + meta_len], &[0; 8]); }
+    if first {
+        assert_eq!(&pending[7 + used..2 + meta_len], &[0; 8]);
+    }
     let size = u16::from_be_bytes(pending[needed - 2..needed].try_into().unwrap()) as usize;
     let start = needed;
     needed += size;
@@ -197,7 +206,9 @@ async fn udp_roundtrip_keeps_one_vmess_connection() {
             }
             assert!(pipe.rx.recv().await.is_none());
             server.await.unwrap();
-        }).await.expect("VMess UDP round trip timed out");
+        })
+        .await
+        .expect("VMess UDP round trip timed out");
     }
 }
 
@@ -221,9 +232,10 @@ async fn only_tcp_mux_udp_over_supplied_relay_stream_preserves_xudp_reply() {
         down.seal_chunk(&frame, &mut encrypted);
         wire.write_all(&encrypted).await.unwrap();
     });
-    let mux = crate::proxy::singmux::Mux::new(crate::proxy::singmux::Base::Vmess(vmess), crate::proxy::singmux::MuxOptions {
-        protocol: crate::proxy::singmux::Protocol::Smux, padding: false, only_tcp: true,
-    });
+    let mux = crate::proxy::singmux::Mux::new(
+        crate::proxy::singmux::Base::Vmess(vmess),
+        crate::proxy::singmux::MuxOptions { protocol: crate::proxy::singmux::Protocol::Smux, padding: false, only_tcp: true },
+    );
     let mut pipe = crate::transport::through(Box::new(client), mux.open_udp_unshared(&target)).await.unwrap();
     pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: b"probe".to_vec() }).await.unwrap();
     let reply = tokio::time::timeout(std::time::Duration::from_secs(2), pipe.rx.recv()).await.unwrap().unwrap();

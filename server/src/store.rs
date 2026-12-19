@@ -310,11 +310,19 @@ impl License {
     }
     /// "trial" only while nothing has been paid for.
     pub fn kind_now(&self) -> &str {
-        if self.lifetime_seats > 0 { "paid" } else { &self.kind }
+        if self.lifetime_seats > 0 {
+            "paid"
+        } else {
+            &self.kind
+        }
     }
     /// When the license stops allowing use (2100-01-01 with lifetime seats).
     pub fn expires_now(&self) -> i64 {
-        if self.lifetime_seats > 0 { crate::billing::LIFETIME_EXPIRES } else { self.expires }
+        if self.lifetime_seats > 0 {
+            crate::billing::LIFETIME_EXPIRES
+        } else {
+            self.expires
+        }
     }
 }
 
@@ -370,7 +378,15 @@ pub struct AccountRow {
 /// A column the console may sort a list by; anything else keeps the newest first.
 pub fn account_order(sort: &str, ascending: bool) -> String {
     // Columns of `list_accounts`'s SELECT by position, so no expression is repeated.
-    let column = match sort { "email" => 1, "state" => 10, "expires" => 6, "devices" => 7, "last" => 8, "paid" => 11, _ => return "a.created DESC".into() };
+    let column = match sort {
+        "email" => 1,
+        "state" => 10,
+        "expires" => 6,
+        "devices" => 7,
+        "last" => 8,
+        "paid" => 11,
+        _ => return "a.created DESC".into(),
+    };
     format!("{column} {}, a.created DESC", if ascending { "ASC" } else { "DESC" })
 }
 
@@ -478,7 +494,9 @@ impl Store {
         for (i, migration) in MIGRATIONS.iter().enumerate().skip(version) {
             let tx = db.transaction()?;
             tx.execute_batch(migration)?;
-            if i == 10 { crate::entitlement::migrate(&tx)?; }
+            if i == 10 {
+                crate::entitlement::migrate(&tx)?;
+            }
             tx.pragma_update(None, "user_version", i64::try_from(i + 1)?)?;
             tx.commit()?;
         }
@@ -490,25 +508,26 @@ impl Store {
     }
 
     pub fn account(&self, email: &str) -> Result<Option<Account>> {
-        Ok(self.db().query_row(
-            "SELECT id, email, created, plan, key_hash, key_tail, key_issued, disabled FROM accounts WHERE email = ?1",
-            [email],
-            row_account,
-        ).optional()?)
+        Ok(self
+            .db()
+            .query_row("SELECT id, email, created, plan, key_hash, key_tail, key_issued, disabled FROM accounts WHERE email = ?1", [email], row_account)
+            .optional()?)
     }
 
     pub fn account_by_id(&self, id: i64) -> Result<Option<Account>> {
-        Ok(self.db().query_row(
-            "SELECT id, email, created, plan, key_hash, key_tail, key_issued, disabled FROM accounts WHERE id = ?1",
-            [id],
-            row_account,
-        ).optional()?)
+        Ok(self
+            .db()
+            .query_row("SELECT id, email, created, plan, key_hash, key_tail, key_issued, disabled FROM accounts WHERE id = ?1", [id], row_account)
+            .optional()?)
     }
 
     pub fn create_account(&self, email: &str, key_hash: &str, key_tail: &str, now: i64) -> Result<Account> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        let id: i64 = tx.query_row("UPDATE account_identity SET last_id = last_id + 1 WHERE id = 1 AND last_id < 9223372036854775807 RETURNING last_id", [], |r| r.get(0))?;
+        let id: i64 =
+            tx.query_row("UPDATE account_identity SET last_id = last_id + 1 WHERE id = 1 AND last_id < 9223372036854775807 RETURNING last_id", [], |r| {
+                r.get(0)
+            })?;
         tx.execute(
             "INSERT INTO accounts (id, email, created, key_hash, key_tail, key_issued) VALUES (?5, ?1, ?2, ?3, ?4, ?2)",
             params![email, now, key_hash, key_tail, id],
@@ -524,16 +543,28 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let account_id = account.id;
-        let current = tx.query_row("SELECT key_hash, disabled FROM accounts WHERE id = ?1", [account_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))).optional()?;
-        if current != Some((account.key_hash.clone(), false)) { return Ok(false); }
+        let current = tx
+            .query_row("SELECT key_hash, disabled FROM accounts WHERE id = ?1", [account_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+            .optional()?;
+        if current != Some((account.key_hash.clone(), false)) {
+            return Ok(false);
+        }
         let device: Option<String> = if let Some(mac) = keep {
-            let session = tx.query_row("SELECT device_id FROM sessions WHERE token_mac = ?1 AND account_id = ?2 AND expires >= ?3", params![mac, account_id, now], |r| r.get::<_, Option<String>>(0)).optional()?;
+            let session = tx
+                .query_row("SELECT device_id FROM sessions WHERE token_mac = ?1 AND account_id = ?2 AND expires >= ?3", params![mac, account_id, now], |r| {
+                    r.get::<_, Option<String>>(0)
+                })
+                .optional()?;
             let Some(device) = session else { return Ok(false) };
             if let Some(id) = &device {
-                if !tx.query_row("SELECT EXISTS(SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2)", params![account_id, id], |r| r.get::<_, bool>(0))? { return Ok(false); }
+                if !tx.query_row("SELECT EXISTS(SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2)", params![account_id, id], |r| r.get::<_, bool>(0))? {
+                    return Ok(false);
+                }
             }
             device
-        } else { None };
+        } else {
+            None
+        };
         tx.execute("UPDATE accounts SET key_hash = ?2, key_tail = ?3, key_issued = ?4 WHERE id = ?1", params![account_id, key_hash, key_tail, now])?;
         tx.execute("DELETE FROM sessions WHERE account_id = ?1 AND token_mac IS NOT ?2", params![account_id, keep])?;
         tx.execute("DELETE FROM devices WHERE account_id = ?1 AND id IS NOT ?2", params![account_id, device])?;
@@ -556,11 +587,11 @@ impl Store {
     /// after `max_attempts` the code is discarded.
     pub fn check_code(&self, email: &str, purpose: &str, code_mac: &str, now: i64, max_attempts: i64) -> Result<CodeCheck> {
         let db = self.db();
-        let row: Option<(String, i64, i64)> = db.query_row(
-            "SELECT code_mac, expires, attempts FROM codes WHERE email = ?1 AND purpose = ?2",
-            params![email, purpose],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        ).optional()?;
+        let row: Option<(String, i64, i64)> = db
+            .query_row("SELECT code_mac, expires, attempts FROM codes WHERE email = ?1 AND purpose = ?2", params![email, purpose], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .optional()?;
         let Some((stored, expires, attempts)) = row else { return Ok(CodeCheck::Wrong) };
         if expires < now {
             db.execute("DELETE FROM codes WHERE email = ?1 AND purpose = ?2", params![email, purpose])?;
@@ -591,32 +622,51 @@ impl Store {
         let mut db = self.db();
         let tx = db.transaction()?;
         let account_id = request.account.id;
-        let current = tx.query_row("SELECT key_hash, disabled FROM accounts WHERE id = ?1", [account_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
-        }).optional()?;
+        let current = tx
+            .query_row("SELECT key_hash, disabled FROM accounts WHERE id = ?1", [account_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+            .optional()?;
         let Some((hash, disabled)) = current else { return Ok(LoginOutcome::InvalidCredentials) };
-        if hash != request.account.key_hash { return Ok(LoginOutcome::InvalidCredentials); }
-        if disabled { return Ok(LoginOutcome::Disabled); }
+        if hash != request.account.key_hash {
+            return Ok(LoginOutcome::InvalidCredentials);
+        }
+        if disabled {
+            return Ok(LoginOutcome::Disabled);
+        }
         let mut new_device = false;
         if let Some(device) = &request.device {
-            let known = tx.query_row("SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2", params![account_id, device.id], |_| Ok(())).optional()?.is_some();
+            let known =
+                tx.query_row("SELECT 1 FROM devices WHERE account_id = ?1 AND id = ?2", params![account_id, device.id], |_| Ok(())).optional()?.is_some();
             if !known {
                 let license = ensure_license(&tx, account_id, request.now, request.trial_seconds)?;
                 let count: i64 = tx.query_row("SELECT COUNT(*) FROM devices WHERE account_id = ?1", [account_id], |r| r.get(0))?;
-                if count >= license.seats_now(request.now) { return Ok(LoginOutcome::SeatsFull); }
+                if count >= license.seats_now(request.now) {
+                    return Ok(LoginOutcome::SeatsFull);
+                }
                 if license.kind_now() == "trial" {
-                    let used = tx.query_row("SELECT 1 FROM trial_devices WHERE device_id = ?1 AND account_id != ?2", params![device.id, account_id], |_| Ok(())).optional()?.is_some();
-                    if used { return Ok(LoginOutcome::TrialUsed); }
-                    tx.execute("INSERT OR IGNORE INTO trial_devices (device_id, account_id, at) VALUES (?1, ?2, ?3)", params![device.id, account_id, request.now])?;
+                    let used = tx
+                        .query_row("SELECT 1 FROM trial_devices WHERE device_id = ?1 AND account_id != ?2", params![device.id, account_id], |_| Ok(()))
+                        .optional()?
+                        .is_some();
+                    if used {
+                        return Ok(LoginOutcome::TrialUsed);
+                    }
+                    tx.execute(
+                        "INSERT OR IGNORE INTO trial_devices (device_id, account_id, at) VALUES (?1, ?2, ?3)",
+                        params![device.id, account_id, request.now],
+                    )?;
                 }
             }
-            tx.execute("INSERT INTO devices (id, account_id, name, model, os, created, last_seen) VALUES (?2, ?1, ?3, ?4, ?5, ?6, ?6)
+            tx.execute(
+                "INSERT INTO devices (id, account_id, name, model, os, created, last_seen) VALUES (?2, ?1, ?3, ?4, ?5, ?6, ?6)
                 ON CONFLICT(account_id, id) DO UPDATE SET name = excluded.name, model = excluded.model, os = excluded.os, last_seen = excluded.last_seen",
-                params![account_id, device.id, device.name, device.model, device.os, request.now])?;
+                params![account_id, device.id, device.name, device.model, device.os, request.now],
+            )?;
             new_device = !known;
         }
-        tx.execute("INSERT INTO sessions (token_mac, account_id, device_id, created, last_seen, expires) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
-            params![request.token_mac, account_id, request.device.as_ref().map(|d| d.id), request.now, request.expires])?;
+        tx.execute(
+            "INSERT INTO sessions (token_mac, account_id, device_id, created, last_seen, expires) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+            params![request.token_mac, account_id, request.device.as_ref().map(|d| d.id), request.now, request.expires],
+        )?;
         tx.commit()?;
         Ok(LoginOutcome::SignedIn { new_device })
     }
@@ -624,11 +674,9 @@ impl Store {
     /// The live session for a token, extending a web session's expiry (sliding window).
     pub fn touch_session(&self, token_mac: &str, now: i64, web_ttl: i64) -> Result<Option<Session>> {
         let db = self.db();
-        let row: Option<(i64, Option<String>, i64)> = db.query_row(
-            "SELECT account_id, device_id, expires FROM sessions WHERE token_mac = ?1",
-            [token_mac],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        ).optional()?;
+        let row: Option<(i64, Option<String>, i64)> = db
+            .query_row("SELECT account_id, device_id, expires FROM sessions WHERE token_mac = ?1", [token_mac], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .optional()?;
         let Some((account_id, device_id, expires)) = row else { return Ok(None) };
         if expires < now {
             db.execute("DELETE FROM sessions WHERE token_mac = ?1", [token_mac])?;
@@ -652,15 +700,19 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare("SELECT id, name, last_seen, model, os, created FROM devices WHERE account_id = ?1 ORDER BY last_seen DESC")?;
         let mut devices: Vec<Device> = stmt
-            .query_map([account_id], |r| Ok(Device { id: r.get(0)?, name: r.get(1)?, kind: "mac".into(), last: r.get(2)?, model: r.get(3)?, os: r.get(4)?, created: r.get(5)? }))?
+            .query_map([account_id], |r| {
+                Ok(Device { id: r.get(0)?, name: r.get(1)?, kind: "mac".into(), last: r.get(2)?, model: r.get(3)?, os: r.get(4)?, created: r.get(5)? })
+            })?
             .collect::<Result<_, _>>()?;
-        let web: Option<i64> = db.query_row(
-            "SELECT MAX(last_seen) FROM sessions WHERE account_id = ?1 AND device_id IS NULL AND expires >= ?2",
-            params![account_id, now],
-            |r| r.get(0),
-        )?;
+        let web: Option<i64> =
+            db.query_row("SELECT MAX(last_seen) FROM sessions WHERE account_id = ?1 AND device_id IS NULL AND expires >= ?2", params![account_id, now], |r| {
+                r.get(0)
+            })?;
         if let Some(last) = web {
-            devices.insert(0, Device { id: "web".into(), name: "Web".into(), kind: "browser".into(), last, model: String::new(), os: String::new(), created: last });
+            devices.insert(
+                0,
+                Device { id: "web".into(), name: "Web".into(), kind: "browser".into(), last, model: String::new(), os: String::new(), created: last },
+            );
         }
         Ok(devices)
     }
@@ -694,8 +746,12 @@ impl Store {
     // ----- licenses -----
 
     pub fn license(&self, account_id: i64) -> Result<Option<License>> {
-        Ok(self.db().query_row("SELECT kind, seats, expires, lifetime_seats FROM licenses WHERE account_id = ?1", [account_id],
-            |r| Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)?, lifetime_seats: r.get(3)? })).optional()?)
+        Ok(self
+            .db()
+            .query_row("SELECT kind, seats, expires, lifetime_seats FROM licenses WHERE account_id = ?1", [account_id], |r| {
+                Ok(License { kind: r.get(0)?, seats: r.get(1)?, expires: r.get(2)?, lifetime_seats: r.get(3)? })
+            })
+            .optional()?)
     }
 
     /// The account's license, starting a trial the first time one is asked for.
@@ -738,7 +794,9 @@ impl Store {
         anyhow::ensure!((1..=3650).contains(&days), "invalid extension");
         let mut db = self.db();
         let tx = db.transaction()?;
-        if !crate::entitlement::current(&tx, account_id)?.is_some_and(|l| l.seats > 0) { return Ok(false); }
+        if !crate::entitlement::current(&tx, account_id)?.is_some_and(|l| l.seats > 0) {
+            return Ok(false);
+        }
         crate::entitlement::append(&tx, account_id, now, None, &crate::entitlement::Entry::Extension(days * 86400))?;
         crate::entitlement::project(&tx, account_id, now)?;
         tx.commit()?;
@@ -762,7 +820,9 @@ impl Store {
     pub fn set_disabled(&self, account_id: i64, disabled: bool) -> Result<()> {
         let db = self.db();
         db.execute("UPDATE accounts SET disabled = ?2 WHERE id = ?1", params![account_id, disabled as i64])?;
-        if disabled { db.execute("DELETE FROM sessions WHERE account_id = ?1", [account_id])?; }
+        if disabled {
+            db.execute("DELETE FROM sessions WHERE account_id = ?1", [account_id])?;
+        }
         Ok(())
     }
 
@@ -773,16 +833,32 @@ impl Store {
     pub fn make_room_for_order(&self, account_id: i64, now: i64) -> Result<()> {
         let mut db = self.db();
         let tx = db.transaction()?;
-        tx.execute("UPDATE orders SET status = 'expired' WHERE account_id = ?1 AND status = 'pending' AND created < ?2", params![account_id, now.saturating_sub(ORDER_TTL)])?;
-        tx.execute("UPDATE orders SET status = 'canceled', note = 'replaced by a newer order' WHERE id IN (
+        tx.execute(
+            "UPDATE orders SET status = 'expired' WHERE account_id = ?1 AND status = 'pending' AND created < ?2",
+            params![account_id, now.saturating_sub(ORDER_TTL)],
+        )?;
+        tx.execute(
+            "UPDATE orders SET status = 'canceled', note = 'replaced by a newer order' WHERE id IN (
             SELECT id FROM orders WHERE account_id = ?1 AND status = 'pending' ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?2)",
-            params![account_id, MAX_PENDING - 1])?;
+            params![account_id, MAX_PENDING - 1],
+        )?;
         tx.commit()?;
         Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn create_order(&self, id: &str, account_id: i64, plan: &str, mode: &str, seats: i64, amount: i64, currency: &str, now: i64, quoted_revision: Option<i64>) -> Result<()> {
+    pub fn create_order(
+        &self,
+        id: &str,
+        account_id: i64,
+        plan: &str,
+        mode: &str,
+        seats: i64,
+        amount: i64,
+        currency: &str,
+        now: i64,
+        quoted_revision: Option<i64>,
+    ) -> Result<()> {
         self.db().execute(
             "INSERT INTO orders (id, account_id, seats, amount, currency, status, created, plan, mode, quoted_revision) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, ?9)",
             params![id, account_id, seats, amount, currency, now, plan, mode, quoted_revision],
@@ -827,24 +903,34 @@ impl Store {
                 return Ok(None);
             }
         }
-        let order = tx.query_row("SELECT account_id, plan, mode, seats, status, manual_review FROM orders WHERE id = ?1", [id], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, bool>(5)?))
-        }).optional()?;
+        let order = tx
+            .query_row("SELECT account_id, plan, mode, seats, status, manual_review FROM orders WHERE id = ?1", [id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, bool>(5)?))
+            })
+            .optional()?;
         let Some((account_id, plan, mode, seats, status, manual_review)) = order else { return Ok(None) };
-        if status != if payment.is_some() { "pending" } else { "paid" } { return Ok(None); }
+        if status != if payment.is_some() { "pending" } else { "paid" } {
+            return Ok(None);
+        }
         let current = ensure_license(&tx, account_id, now, trial_seconds)?;
         if let Some(method) = payment {
             if mode == "upgrade" {
                 let quoted: Option<i64> = tx.query_row("SELECT quoted_revision FROM orders WHERE id = ?1", [id], |r| r.get(0))?;
-                if quoted != Some(entitlement_revision(&tx, account_id)?) { return Ok(None); }
+                if quoted != Some(entitlement_revision(&tx, account_id)?) {
+                    return Ok(None);
+                }
             }
             crate::entitlement::append(&tx, account_id, now, Some(id), &crate::entitlement::Entry::Purchase { plan, mode, seats })?;
-            tx.execute("UPDATE orders SET status = 'paid', paid_at = ?2, method = ?3, note = ?4,
+            tx.execute(
+                "UPDATE orders SET status = 'paid', paid_at = ?2, method = ?3, note = ?4,
                 prev_kind = ?5, prev_seats = ?6, prev_expires = ?7, prev_lifetime = ?8 WHERE id = ?1",
-                params![id, now, method, note, current.kind, current.seats, current.expires, current.lifetime_seats])?;
+                params![id, now, method, note, current.kind, current.seats, current.expires, current.lifetime_seats],
+            )?;
         } else {
             let recorded = tx.query_row("SELECT 1 FROM entitlements WHERE order_id = ?1 AND kind = 'purchase'", [id], |_| Ok(())).optional()?.is_some();
-            if manual_review || !recorded { return Ok(None); }
+            if manual_review || !recorded {
+                return Ok(None);
+            }
             crate::entitlement::append(&tx, account_id, now, Some(id), &crate::entitlement::Entry::Refund)?;
             tx.execute("UPDATE orders SET status = 'refunded', note = ?2 WHERE id = ?1", params![id, note])?;
         }
@@ -870,7 +956,9 @@ impl Store {
         let mut stmt = db.prepare(&format!(
             "{} WHERE (?1 IS NULL OR o.status = ?1) AND (?2 = '' OR o.id LIKE '%' || ?2 || '%' ESCAPE '\\' OR a.email LIKE '%' || ?2 || '%' ESCAPE '\\')
                AND (?5 IS NULL OR o.plan = ?5) AND (?6 IS NULL OR o.created >= ?6) AND (?7 IS NULL OR o.created < ?7)
-             ORDER BY o.created DESC LIMIT ?3 OFFSET ?4", Self::ORDER_SELECT))?;
+             ORDER BY o.created DESC LIMIT ?3 OFFSET ?4",
+            Self::ORDER_SELECT
+        ))?;
         let rows = stmt.query_map(params![f.status, escaped, limit, offset, f.plan, f.from, f.to], row_order)?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
@@ -915,10 +1003,15 @@ impl Store {
     pub fn audit_page(&self, query: &str, limit: i64, offset: i64) -> Result<Vec<AuditEntry>> {
         let db = self.db();
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        let mut stmt = db.prepare("SELECT at, admin, action, target, detail FROM audit
+        let mut stmt = db.prepare(
+            "SELECT at, admin, action, target, detail FROM audit
             WHERE ?3 = '' OR (target || ' ' || admin || ' ' || action || ' ' || detail) LIKE '%' || ?3 || '%' ESCAPE '\\'
-            ORDER BY id DESC LIMIT ?1 OFFSET ?2")?;
-        let rows = stmt.query_map(params![limit, offset, escaped], |r| Ok(AuditEntry { at: r.get(0)?, admin: r.get(1)?, action: r.get(2)?, target: r.get(3)?, detail: r.get(4)? }))?
+            ORDER BY id DESC LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![limit, offset, escaped], |r| {
+                Ok(AuditEntry { at: r.get(0)?, admin: r.get(1)?, action: r.get(2)?, target: r.get(3)?, detail: r.get(4)? })
+            })?
             .collect::<Result<_, _>>()?;
         Ok(rows)
     }
@@ -933,7 +1026,9 @@ impl Store {
     pub fn license_state(&self, account_id: i64, now: i64) -> Result<String> {
         Ok(self.db().query_row(
             &format!("SELECT {} FROM accounts a LEFT JOIN licenses l ON l.account_id = a.id WHERE a.id = ?1", license_state_sql("?2")),
-            params![account_id, now], |r| r.get(0))?)
+            params![account_id, now],
+            |r| r.get(0),
+        )?)
     }
 
     /// `order` comes from [`account_order`], never from a request.
@@ -964,10 +1059,24 @@ impl Store {
             state = license_state_sql("?4"),
         ))?;
         let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
-        let rows = stmt.query_map(params![escaped, limit, offset, now], |r| Ok(AccountRow {
-            email: r.get(0)?, created: r.get(1)?, disabled: r.get::<_, i64>(2)? != 0, kind: r.get(3)?, seats: r.get(4)?, expires: r.get(5)?, devices: r.get(6)?,
-            last_seen: r.get::<_, i64>(7).ok().filter(|t| *t > 0), mac: r.get(8)?, state: r.get(9)?, paid: r.get(10)?, app_version: r.get(11)?,
-        }))?.collect::<Result<_, _>>()?;
+        let rows = stmt
+            .query_map(params![escaped, limit, offset, now], |r| {
+                Ok(AccountRow {
+                    email: r.get(0)?,
+                    created: r.get(1)?,
+                    disabled: r.get::<_, i64>(2)? != 0,
+                    kind: r.get(3)?,
+                    seats: r.get(4)?,
+                    expires: r.get(5)?,
+                    devices: r.get(6)?,
+                    last_seen: r.get::<_, i64>(7).ok().filter(|t| *t > 0),
+                    mac: r.get(8)?,
+                    state: r.get(9)?,
+                    paid: r.get(10)?,
+                    app_version: r.get(11)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
         Ok(rows)
     }
 
@@ -1009,14 +1118,15 @@ impl Store {
     }
 }
 
-
 /// Called while the caller holds the database lock (or a transaction).
 fn entitlement_revision(db: &Connection, account_id: i64) -> Result<i64> {
     Ok(db.query_row("SELECT COALESCE(MAX(id), 0) FROM entitlements WHERE account_id = ?1", [account_id], |r| r.get(0))?)
 }
 
 fn ensure_license(db: &Connection, account_id: i64, now: i64, trial_seconds: i64) -> Result<License> {
-    if let Some(license) = crate::entitlement::current(db, account_id)? { return Ok(license); }
+    if let Some(license) = crate::entitlement::current(db, account_id)? {
+        return Ok(license);
+    }
     let trial = License::term("trial", 1, now.saturating_add(trial_seconds));
     crate::entitlement::append(db, account_id, now, None, &crate::entitlement::Entry::Baseline(trial))?;
     crate::entitlement::project(db, account_id, now)
@@ -1029,19 +1139,43 @@ fn row_previous_license(r: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Licens
 pub(crate) fn row_previous_license_at(r: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<Option<License>> {
     Ok(match (r.get::<_, Option<String>>(offset)?, r.get::<_, Option<i64>>(offset + 1)?, r.get::<_, Option<i64>>(offset + 2)?) {
         // Older lifetime orders recorded the whole license before separate seats existed.
-        (Some(kind), Some(seats), Some(expires)) if expires >= crate::billing::LIFETIME_EXPIRES && r.get::<_, Option<i64>>(offset + 3)?.is_none() =>
-            Some(License { kind, seats: 0, expires: 0, lifetime_seats: seats }),
+        (Some(kind), Some(seats), Some(expires)) if expires >= crate::billing::LIFETIME_EXPIRES && r.get::<_, Option<i64>>(offset + 3)?.is_none() => {
+            Some(License { kind, seats: 0, expires: 0, lifetime_seats: seats })
+        }
         (Some(kind), Some(seats), Some(expires)) => Some(License { kind, seats, expires, lifetime_seats: r.get::<_, Option<i64>>(offset + 3)?.unwrap_or(0) }),
         _ => None,
     })
 }
 
 fn row_order(r: &rusqlite::Row<'_>) -> rusqlite::Result<Order> {
-    Ok(Order { id: r.get(0)?, email: r.get(1)?, seats: r.get(2)?, amount: r.get(3)?, currency: r.get(4)?, status: r.get(5)?, created: r.get(6)?, paid_at: r.get(7)?, method: r.get(8)?, note: r.get(9)?, plan: r.get(11)?, mode: r.get(12)?, manual_review: r.get(13)? })
+    Ok(Order {
+        id: r.get(0)?,
+        email: r.get(1)?,
+        seats: r.get(2)?,
+        amount: r.get(3)?,
+        currency: r.get(4)?,
+        status: r.get(5)?,
+        created: r.get(6)?,
+        paid_at: r.get(7)?,
+        method: r.get(8)?,
+        note: r.get(9)?,
+        plan: r.get(11)?,
+        mode: r.get(12)?,
+        manual_review: r.get(13)?,
+    })
 }
 
 fn row_account(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
-    Ok(Account { id: r.get(0)?, email: r.get(1)?, created: r.get(2)?, plan: r.get(3)?, key_hash: r.get(4)?, key_tail: r.get(5)?, key_issued: r.get(6)?, disabled: r.get::<_, i64>(7)? != 0 })
+    Ok(Account {
+        id: r.get(0)?,
+        email: r.get(1)?,
+        created: r.get(2)?,
+        plan: r.get(3)?,
+        key_hash: r.get(4)?,
+        key_tail: r.get(5)?,
+        key_issued: r.get(6)?,
+        disabled: r.get::<_, i64>(7)? != 0,
+    })
 }
 
 #[cfg(test)]
@@ -1091,8 +1225,14 @@ mod settlement_tests {
             store.create_order(email, a.id, "year", "add", 1, paid, "CNY", 100, None).unwrap();
             store.settle_order(email, Some("bank"), "", 200, 3600).unwrap().unwrap();
         }
-        let emails = |sort: &str, ascending: bool, limit, offset| store.list_accounts_by("", "", 300, limit, offset, &account_order(sort, ascending)).unwrap()
-            .into_iter().map(|r| (r.email, r.paid)).collect::<Vec<_>>();
+        let emails = |sort: &str, ascending: bool, limit, offset| {
+            store
+                .list_accounts_by("", "", 300, limit, offset, &account_order(sort, ascending))
+                .unwrap()
+                .into_iter()
+                .map(|r| (r.email, r.paid))
+                .collect::<Vec<_>>()
+        };
         let of = |list: &[(&str, i64)]| list.iter().map(|(e, p)| (e.to_string(), *p)).collect::<Vec<_>>();
         assert_eq!(emails("paid", false, 10, 0), of(&[("a@x", 300), ("c@x", 200), ("b@x", 100)]));
         assert_eq!(emails("email", true, 1, 1), of(&[("b@x", 100)]), "sorted before the page is cut");
@@ -1107,17 +1247,38 @@ mod settlement_tests {
     fn the_account_list_and_the_licence_mix_name_licences_alike() {
         let store = Store::open(":memory:").unwrap();
         let now = 10_000;
-        for (email, kind, expires, lifetime) in [("trial@x", "trial", now + 1, 0), ("ended@x", "trial", now - 1, 0), ("year@x", "paid", now + 1, 0),
-                                                 ("lapsed@x", "paid", now - 1, 0), ("life@x", "paid", now - 1, 2), ("both@x", "paid", now + 1, 1)] {
+        for (email, kind, expires, lifetime) in [
+            ("trial@x", "trial", now + 1, 0),
+            ("ended@x", "trial", now - 1, 0),
+            ("year@x", "paid", now + 1, 0),
+            ("lapsed@x", "paid", now - 1, 0),
+            ("life@x", "paid", now - 1, 2),
+            ("both@x", "paid", now + 1, 1),
+        ] {
             let a = store.create_account(email, "hash", "tail", 100).unwrap();
-            store.db().execute("INSERT INTO licenses (account_id, kind, seats, expires, lifetime_seats, updated) VALUES (?1, ?2, 1, ?3, ?4, 100)",
-                               params![a.id, kind, expires, lifetime]).unwrap();
+            store
+                .db()
+                .execute(
+                    "INSERT INTO licenses (account_id, kind, seats, expires, lifetime_seats, updated) VALUES (?1, ?2, 1, ?3, ?4, 100)",
+                    params![a.id, kind, expires, lifetime],
+                )
+                .unwrap();
         }
         store.create_account("none@x", "hash", "tail", 100).unwrap();
-        let listed: std::collections::HashMap<String, String> = store.list_accounts("", "", now, 50, 0).unwrap().into_iter().map(|r| (r.email, r.state)).collect();
-        let expect = [("trial@x", "trial"), ("ended@x", "trial_expired"), ("year@x", "year"), ("lapsed@x", "paid_expired"),
-                      ("life@x", "lifetime"), ("both@x", "lifetime_year"), ("none@x", "none")];
-        for (email, state) in expect { assert_eq!(listed[email], state, "{email}"); }
+        let listed: std::collections::HashMap<String, String> =
+            store.list_accounts("", "", now, 50, 0).unwrap().into_iter().map(|r| (r.email, r.state)).collect();
+        let expect = [
+            ("trial@x", "trial"),
+            ("ended@x", "trial_expired"),
+            ("year@x", "year"),
+            ("lapsed@x", "paid_expired"),
+            ("life@x", "lifetime"),
+            ("both@x", "lifetime_year"),
+            ("none@x", "none"),
+        ];
+        for (email, state) in expect {
+            assert_eq!(listed[email], state, "{email}");
+        }
         let (mix, _) = store.license_breakdown(now).unwrap();
         for (_, state) in expect.iter().filter(|(_, s)| *s != "none") {
             assert!(mix.iter().any(|b| b.label == *state && b.count == 1), "{state} in {mix:?}");
@@ -1130,7 +1291,8 @@ mod settlement_tests {
         let account = store.create_account("settle@example.com", "hash", "tail", 100).unwrap();
         let trial = store.ensure_license(account.id, 100, 3600).unwrap();
         store.create_order("order", account.id, "year", "add", 2, 6000, "CNY", 100, None).unwrap();
-        let fail = || store.db().execute_batch("CREATE TRIGGER reject_license BEFORE UPDATE ON licenses BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
+        let fail =
+            || store.db().execute_batch("CREATE TRIGGER reject_license BEFORE UPDATE ON licenses BEGIN SELECT RAISE(ABORT, 'injected failure'); END;").unwrap();
         let allow = || store.db().execute_batch("DROP TRIGGER reject_license;").unwrap();
         fail();
         assert!(store.settle_order("order", Some("bank"), "paid", 200, 3600).is_err());
@@ -1156,7 +1318,9 @@ mod settlement_tests {
         let store = Store::open(":memory:").unwrap();
         let account = store.create_account("refund@example.com", "hash", "tail", 100).unwrap();
         let trial = store.ensure_license(account.id, 100, 3600).unwrap();
-        for id in ["first", "second", "legacy"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100, None).unwrap(); }
+        for id in ["first", "second", "legacy"] {
+            store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100, None).unwrap();
+        }
         store.settle_order("first", Some("bank"), "", 200, 3600).unwrap().unwrap();
         store.settle_order("second", Some("bank"), "", 201, 3600).unwrap().unwrap();
         let remaining = store.settle_order("first", None, "", 300, 3600).unwrap().unwrap();
@@ -1179,7 +1343,9 @@ mod settlement_tests {
     fn legacy_migration_preserves_rights_and_marks_ambiguous_orders() {
         let mut db = Connection::open_in_memory().unwrap();
         db.execute_batch(SCHEMA).unwrap();
-        for migration in &MIGRATIONS[..10] { db.execute_batch(migration).unwrap(); }
+        for migration in &MIGRATIONS[..10] {
+            db.execute_batch(migration).unwrap();
+        }
         db.execute_batch("INSERT INTO accounts (id, email, created, key_hash, key_tail, key_issued) VALUES (1, 'known@example.com', 100, 'hash', 'tail', 100), (2, 'unknown@example.com', 100, 'hash', 'tail', 100);
             INSERT INTO licenses (account_id, kind, seats, expires, updated, lifetime_seats) VALUES (1, 'paid', 0, 0, 200, 2), (2, 'paid', 0, 0, 200, 5);
             INSERT INTO orders (id, account_id, seats, amount, currency, status, created, paid_at, plan, prev_kind, prev_seats, prev_expires, prev_lifetime) VALUES
@@ -1203,7 +1369,9 @@ mod settlement_tests {
     fn concurrent_payments_stack_without_lost_updates() {
         let store = Store::open(":memory:").unwrap();
         let account = store.create_account("parallel@example.com", "hash", "tail", 100).unwrap();
-        for id in ["first", "second"] { store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100, None).unwrap(); }
+        for id in ["first", "second"] {
+            store.create_order(id, account.id, "lifetime", "add", 1, 10800, "CNY", 100, None).unwrap();
+        }
         std::thread::scope(|scope| {
             for id in ["first", "second"] {
                 let store = &store;
@@ -1220,8 +1388,12 @@ mod login_tests {
 
     fn login(store: &Store, account: &Account, token: &str, device: Option<&str>) -> Result<LoginOutcome> {
         store.login(LoginRequest {
-            account, token_mac: token, device: device.map(|id| LoginDevice { id, name: "Mac", model: "", os: "" }),
-            now: 100, expires: 200, trial_seconds: 3600,
+            account,
+            token_mac: token,
+            device: device.map(|id| LoginDevice { id, name: "Mac", model: "", os: "" }),
+            now: 100,
+            expires: 200,
+            trial_seconds: 3600,
         })
     }
 
@@ -1294,15 +1466,26 @@ mod review_tests {
         for action in ["recovery", "revoke", "expire", "disable", "key-change"] {
             let store = Store::open(":memory:").unwrap();
             let account = store.create_account("race@example.com", "old", "tail", 10).unwrap();
-            assert!(matches!(store.login(LoginRequest { account: &account, token_mac: "caller", device: None, now: 10, expires: 30, trial_seconds: 3600 }).unwrap(), LoginOutcome::SignedIn { .. }));
+            assert!(matches!(
+                store.login(LoginRequest { account: &account, token_mac: "caller", device: None, now: 10, expires: 30, trial_seconds: 3600 }).unwrap(),
+                LoginOutcome::SignedIn { .. }
+            ));
             // Capture the authenticated account before hashing, then let the owner's action
             // complete at precisely the boundary before the replacement transaction.
             match action {
-                "recovery" => { assert!(store.replace_key(&account, "recovered", "tail", 20, None).unwrap()); }
-                "revoke" => { store.delete_session("caller").unwrap(); }
+                "recovery" => {
+                    assert!(store.replace_key(&account, "recovered", "tail", 20, None).unwrap());
+                }
+                "revoke" => {
+                    store.delete_session("caller").unwrap();
+                }
                 "expire" => {}
-                "disable" => { store.set_disabled(account.id, true).unwrap(); }
-                "key-change" => { store.db().execute("UPDATE accounts SET key_hash = 'changed' WHERE id = ?1", [account.id]).unwrap(); }
+                "disable" => {
+                    store.set_disabled(account.id, true).unwrap();
+                }
+                "key-change" => {
+                    store.db().execute("UPDATE accounts SET key_hash = 'changed' WHERE id = ?1", [account.id]).unwrap();
+                }
                 _ => unreachable!(),
             }
             assert!(!store.replace_key(&account, "attacker", "tail", if action == "expire" { 31 } else { 20 }, Some("caller")).unwrap(), "{action}");
@@ -1316,7 +1499,16 @@ mod review_tests {
         for i in 0..3 {
             let account = store.create_account("again@example.com", "hash", "tail", 10).unwrap();
             assert_eq!(account.id, i + 1);
-            let outcome = store.login(LoginRequest { account: &account, token_mac: "token", device: Some(LoginDevice { id: "same-Mac", name: "Mac", model: "", os: "" }), now: 10, expires: 100, trial_seconds: 3600 }).unwrap();
+            let outcome = store
+                .login(LoginRequest {
+                    account: &account,
+                    token_mac: "token",
+                    device: Some(LoginDevice { id: "same-Mac", name: "Mac", model: "", os: "" }),
+                    now: 10,
+                    expires: 100,
+                    trial_seconds: 3600,
+                })
+                .unwrap();
             assert_eq!(outcome, if i == 0 { LoginOutcome::SignedIn { new_device: true } } else { LoginOutcome::TrialUsed });
             store.delete_account(account.id, &account.email).unwrap();
         }
@@ -1329,23 +1521,42 @@ mod review_tests {
         {
             let db = Connection::open(&path).unwrap();
             db.execute_batch(SCHEMA).unwrap();
-            for migration in &MIGRATIONS[..11] { db.execute_batch(migration).unwrap(); }
+            for migration in &MIGRATIONS[..11] {
+                db.execute_batch(migration).unwrap();
+            }
             db.pragma_update(None, "user_version", 11).unwrap();
-            db.execute_batch("INSERT INTO accounts (id, email, created, key_hash, key_tail, key_issued) VALUES (1, 'surviving@example.com', 10, 'hash', 'tail', 10);
-                INSERT INTO trial_devices VALUES ('historic-Mac', 50, 10);").unwrap();
+            db.execute_batch(
+                "INSERT INTO accounts (id, email, created, key_hash, key_tail, key_issued) VALUES (1, 'surviving@example.com', 10, 'hash', 'tail', 10);
+                INSERT INTO trial_devices VALUES ('historic-Mac', 50, 10);",
+            )
+            .unwrap();
             db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
         }
         let store = Store::open(copy.to_str().unwrap()).unwrap();
         assert_eq!(store.account("surviving@example.com").unwrap().unwrap().id, 1);
         let account = store.create_account("new@example.com", "hash", "tail", 10).unwrap();
         assert_eq!(account.id, 51);
-        assert_eq!(store.login(LoginRequest { account: &account, token_mac: "token", device: Some(LoginDevice { id: "historic-Mac", name: "Mac", model: "", os: "" }), now: 10, expires: 100, trial_seconds: 3600 }).unwrap(), LoginOutcome::TrialUsed);
+        assert_eq!(
+            store
+                .login(LoginRequest {
+                    account: &account,
+                    token_mac: "token",
+                    device: Some(LoginDevice { id: "historic-Mac", name: "Mac", model: "", os: "" }),
+                    now: 10,
+                    expires: 100,
+                    trial_seconds: 3600
+                })
+                .unwrap(),
+            LoginOutcome::TrialUsed
+        );
         store.delete_account(account.id, &account.email).unwrap();
         drop(store);
         let store = Store::open(copy.to_str().unwrap()).unwrap();
         assert_eq!(store.create_account("later@example.com", "hash", "tail", 10).unwrap().id, 52);
         drop(store);
-        for file in [path, copy] { std::fs::remove_file(file).unwrap(); }
+        for file in [path, copy] {
+            std::fs::remove_file(file).unwrap();
+        }
     }
 
     #[test]
@@ -1356,17 +1567,27 @@ mod review_tests {
             store.create_order("purchase", account.id, "year", "add", 1, 3600, "CNY", 100, None).unwrap();
             store.settle_order("purchase", Some("bank"), "", 100, 3600).unwrap().unwrap();
             let (_, revision) = store.license_quote(account.id, 100, 3600).unwrap();
-            store.create_order("upgrade", account.id, "lifetime", "upgrade", 2, 18000, "CNY", 100, if change == "legacy" { None } else { Some(revision) }).unwrap();
+            store
+                .create_order("upgrade", account.id, "lifetime", "upgrade", 2, 18000, "CNY", 100, if change == "legacy" { None } else { Some(revision) })
+                .unwrap();
             match change {
-                "admin" => { let license = store.license(account.id).unwrap().unwrap(); store.set_license(account.id, &license, 100).unwrap(); }
-                "refund" => { store.settle_order("purchase", None, "", 100, 3600).unwrap().unwrap(); }
-                "extension" => { assert!(store.extend_license(account.id, 1, 100).unwrap()); }
+                "admin" => {
+                    let license = store.license(account.id).unwrap().unwrap();
+                    store.set_license(account.id, &license, 100).unwrap();
+                }
+                "refund" => {
+                    store.settle_order("purchase", None, "", 100, 3600).unwrap().unwrap();
+                }
+                "extension" => {
+                    assert!(store.extend_license(account.id, 1, 100).unwrap());
+                }
                 _ => {}
             }
             let before = store.license(account.id).unwrap().unwrap();
             let settled = store.settle_order("upgrade", Some("bank"), "", 101, 3600).unwrap();
-            if change == "none" { assert_eq!(settled.unwrap().lifetime_seats, 2); }
-            else {
+            if change == "none" {
+                assert_eq!(settled.unwrap().lifetime_seats, 2);
+            } else {
                 assert!(settled.is_none(), "{change}");
                 assert_eq!(store.order("upgrade").unwrap().unwrap().0.status, "pending");
                 assert_eq!(store.license(account.id).unwrap().unwrap(), before);

@@ -2,7 +2,9 @@
 use super::*;
 
 impl Router {
-    pub fn guard(&self) -> &crate::guard::Guard { &self.guard }
+    pub fn guard(&self) -> &crate::guard::Guard {
+        &self.guard
+    }
 
     /// Whether `name` is a proxy node (not a group, DIRECT or REJECT).
     pub fn is_proxy(&self, name: &str) -> bool {
@@ -17,17 +19,23 @@ impl Router {
             if !def.policy.is_empty() && !known(&def.policy) {
                 bail!("egress guard {:?} refers to unknown policy {:?}", def.name, def.policy);
             }
-            if !def.route { continue; }
+            if !def.route {
+                continue;
+            }
             let mut usable = false;
             for entry in &def.nodes {
-                if !known(entry) { bail!("egress guard {:?} refers to unknown node or group {entry:?}", def.name); }
+                if !known(entry) {
+                    bail!("egress guard {:?} refers to unknown node or group {entry:?}", def.name);
+                }
                 let leaves = self.guard_policy_nodes(entry);
                 if let Some(direct) = leaves.iter().find(|n| matches!(self.outbounds.get(*n), Some(Outbound::Direct | Outbound::BoundDirect(_)))) {
                     bail!("egress guard {:?}: {entry:?} can reach {direct:?}, which connects directly; use proxy nodes only", def.name);
                 }
                 usable |= leaves.iter().any(|n| !matches!(self.outbounds.get(n), Some(Outbound::Reject)));
             }
-            if !usable { bail!("egress guard {:?}: has no proxy node among its exit nodes", def.name); }
+            if !usable {
+                bail!("egress guard {:?}: has no proxy node among its exit nodes", def.name);
+            }
         }
         Ok(())
     }
@@ -40,7 +48,11 @@ impl Router {
         let sources: Vec<&String> = if def.route { def.nodes.iter().collect() } else { (!def.policy.is_empty()).then_some(&def.policy).into_iter().collect() };
         let mut out: Vec<String> = Vec::new();
         for source in sources {
-            for node in self.guard_policy_nodes(source) { if !out.contains(&node) { out.push(node); } }
+            for node in self.guard_policy_nodes(source) {
+                if !out.contains(&node) {
+                    out.push(node);
+                }
+            }
         }
         out.retain(|n| !matches!(self.outbounds.get(n), Some(Outbound::Reject) | None));
         out
@@ -49,16 +61,25 @@ impl Router {
     /// Manual checks also follow the current rule for watch-only guards without a policy.
     pub async fn guard_check_nodes(&self, index: usize) -> Vec<String> {
         let Some(def) = self.guard.config.defs.get(index) else { return Vec::new() };
-        if def.route || !def.policy.is_empty() { return self.guard_def_nodes(index); }
+        if def.route || !def.policy.is_empty() {
+            return self.guard_def_nodes(index);
+        }
         let mut nodes = Vec::new();
         for domain in &def.domains {
             let target = Target::new(domain, 443);
             if let Ok(decision) = preview_route(self.decide_unguarded(&target, &ConnInfo::default())).await {
                 if !matches!(self.outbounds.get(&decision.outbound), Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject) | None)
-                    && !nodes.contains(&decision.outbound) { nodes.push(decision.outbound); }
+                    && !nodes.contains(&decision.outbound)
+                {
+                    nodes.push(decision.outbound);
+                }
             }
         }
-        for node in self.guard.recently_used(index) { if !nodes.contains(&node) { nodes.push(node); } }
+        for node in self.guard.recently_used(index) {
+            if !nodes.contains(&node) {
+                nodes.push(node);
+            }
+        }
         nodes
     }
 
@@ -70,7 +91,9 @@ impl Router {
         let mut seen = std::collections::HashSet::new();
         let mut stack = vec![policy];
         while let Some(name) = stack.pop() {
-            if !seen.insert(name) { continue; }
+            if !seen.insert(name) {
+                continue;
+            }
             if self.outbounds.contains_key(name) {
                 out.push(name.to_string());
             } else if let Some(group) = self.group(name) {
@@ -89,18 +112,25 @@ impl Router {
 
     pub(super) fn guard_nodes_from(&self, policy: &str, target: &Target, source: Option<IpAddr>) -> Vec<String> {
         let mut out: Vec<String> = self.resolve_path_from(policy, Some(target), source).ok().and_then(|p| p.last().cloned()).into_iter().collect();
-        for node in self.guard_policy_nodes(policy) { if !out.contains(&node) { out.push(node); } }
+        for node in self.guard_policy_nodes(policy) {
+            if !out.contains(&node) {
+                out.push(node);
+            }
+        }
         out.retain(|n| !matches!(self.outbounds.get(n), Some(Outbound::Reject) | None));
         out
     }
 
     /// Whether UDP flows should be looked at for STUN before they are routed.
-    pub fn blocks_webrtc_leak(&self) -> bool { self.guard.config.block_webrtc_leak }
+    pub fn blocks_webrtc_leak(&self) -> bool {
+        self.guard.config.block_webrtc_leak
+    }
 
     /// Associations are cached, but their later datagrams can change protocol. Check every
     /// packet before sending: a harmless first packet must not make later STUN go DIRECT.
     pub(crate) fn stun_datagram_would_leak(&self, outbound: &str, data: &[u8]) -> bool {
-        self.guard.config.block_webrtc_leak && crate::guard::is_stun_request(data)
+        self.guard.config.block_webrtc_leak
+            && crate::guard::is_stun_request(data)
             && matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)))
     }
 
@@ -110,7 +140,10 @@ impl Router {
     pub(super) fn webrtc_would_leak(&self, target: &Target, ctx: &ConnInfo, outbound: &str) -> bool {
         self.guard.config.block_webrtc_leak
             && matches!(ctx.proto, crate::rule::Proto::Tcp | crate::rule::Proto::Https | crate::rule::Proto::Udp | crate::rule::Proto::Quic)
-            && !ctx.internal && !ctx.is_internal() && ctx.src.is_some() && ctx.is_local_client()
+            && !ctx.internal
+            && !ctx.is_internal()
+            && ctx.src.is_some()
+            && ctx.is_local_client()
             && (ctx.stun || crate::guard::is_webrtc_discovery(target.port))
             && matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)))
     }
@@ -118,14 +151,23 @@ impl Router {
     /// Strict egress guard: an app's own encrypted DNS is refused (Sluice's own lookups have
     /// no client and are not affected).
     pub(super) fn encrypted_dns_decision(&self, target: &Target, ctx: &ConnInfo) -> Option<Decision> {
-        if self.guard.is_empty() || !self.guard.config.strict || !self.guard.config.block_encrypted_dns || ctx.src.is_none() { return None; }
+        if self.guard.is_empty() || !self.guard.config.strict || !self.guard.config.block_encrypted_dns || ctx.src.is_none() {
+            return None;
+        }
         let what = crate::guard::encrypted_dns(target)?;
         warn!("egress guard: rejected {target}: {what}, which would hide guarded names");
         Some(Decision {
-            rule: "GUARD-DNS".into(), policy: "REJECT".into(), outbound: "REJECT".into(), process: ctx.known_process().map(str::to_string),
-            traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(),
+            rule: "GUARD-DNS".into(),
+            policy: "REJECT".into(),
+            outbound: "REJECT".into(),
+            process: ctx.known_process().map(str::to_string),
+            traffic: Default::default(),
+            record: 0,
+            client: Default::default(),
+            timing: Default::default(),
             notes: vec![crate::conns::Note::new("guard").detail(format!("{what} is blocked in strict mode; the app uses the system DNS instead"))],
-            path: vec!["REJECT".into()], guard: None,
+            path: vec!["REJECT".into()],
+            guard: None,
         })
     }
 
@@ -133,23 +175,32 @@ impl Router {
     pub(super) fn resolves_locally(&self, outbound: &str) -> bool {
         match self.outbounds.get(outbound) {
             Some(Outbound::WireGuard(_) | Outbound::Masque(_)) => true,
-            Some(Outbound::Relay) => self.relay_nodes(outbound, &mut Vec::new()).ok()
-                .and_then(|nodes| nodes.last().cloned()).is_some_and(|last| matches!(self.outbounds.get(&last), Some(Outbound::WireGuard(_) | Outbound::Masque(_)))),
+            Some(Outbound::Relay) => self
+                .relay_nodes(outbound, &mut Vec::new())
+                .ok()
+                .and_then(|nodes| nodes.last().cloned())
+                .is_some_and(|last| matches!(self.outbounds.get(&last), Some(Outbound::WireGuard(_) | Outbound::Masque(_)))),
             _ => false,
         }
     }
 
     /// The `[Egress Guard]` entry covering a connection, if any.
     pub(super) async fn guard_match(&self, target: &Target, ctx: &ConnInfo) -> Option<usize> {
-        if self.guard.is_empty() { return None; }
+        if self.guard.is_empty() {
+            return None;
+        }
         let (path, pid) = if self.guard.uses_apps() {
             ctx.process().await;
             ctx.known_owner().map_or((None, None), |o| (o.path.clone(), Some(o.pid)))
-        } else { (None, None) };
+        } else {
+            (None, None)
+        };
         // A connection is judged by the name it carries too (TLS server name, HTTP Host): an
         // address that names a guarded service, or a domain that names another one.
         if let Some(name) = ctx.sniffed_domain.as_deref().filter(|name| !name.eq_ignore_ascii_case(&target.host_str())) {
-            if let Some(index) = self.guard.matches_process(&Target::new(name, target.port), path.as_deref(), pid) { return Some(index); }
+            if let Some(index) = self.guard.matches_process(&Target::new(name, target.port), path.as_deref(), pid) {
+                return Some(index);
+            }
         }
         self.guard.matches_process(target, path.as_deref(), pid)
     }
@@ -166,10 +217,17 @@ impl Router {
             warn!("egress guard {}: rejected {target}: {reason}", def.name);
         }
         Decision {
-            rule: crate::guard::rule_name(&def.name), policy: policy.to_string(), outbound: "REJECT".into(),
-            process: ctx.known_process().map(str::to_string), traffic: Default::default(), record: 0,
-            client: Default::default(), timing: Default::default(), notes: vec![crate::conns::Note::new("guard").detail(reason)],
-            path: vec![policy.to_string(), "REJECT".into()], guard: Some(index),
+            rule: crate::guard::rule_name(&def.name),
+            policy: policy.to_string(),
+            outbound: "REJECT".into(),
+            process: ctx.known_process().map(str::to_string),
+            traffic: Default::default(),
+            record: 0,
+            client: Default::default(),
+            timing: Default::default(),
+            notes: vec![crate::conns::Note::new("guard").detail(reason)],
+            path: vec![policy.to_string(), "REJECT".into()],
+            guard: Some(index),
         }
     }
 
@@ -180,9 +238,9 @@ impl Router {
         // fake-IP origin when both services have distinct protection requirements.
         if self.guard.config.ech {
             let original = self.guard.domain_guard(&target.host_str());
-            let outer = ctx.sniffed_domain.as_deref().and_then(|name|self.guard.domain_guard(name));
-            if original.zip(outer).is_some_and(|(a,b)|a != b) {
-                return Some(self.guard_reject(index,target,ctx,&def.policy,None,"conflicting guarded origin and outer server names".into()));
+            let outer = ctx.sniffed_domain.as_deref().and_then(|name| self.guard.domain_guard(name));
+            if original.zip(outer).is_some_and(|(a, b)| a != b) {
+                return Some(self.guard_reject(index, target, ctx, &def.policy, None, "conflicting guarded origin and outer server names".into()));
             }
         }
         let reason = if matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) && !def.udp {
@@ -193,7 +251,9 @@ impl Router {
             "guarded ICMP is blocked"
         } else if matches!(target.host, Host::Ip(IpAddr::V6(_))) && !def.expect.iter().any(|n| matches!(n, ipnet::IpNet::V6(_))) {
             "guarded IPv6 is blocked: no IPv6 exit is allowed"
-        } else { return None };
+        } else {
+            return None;
+        };
         Some(self.guard_reject(index, target, ctx, &def.policy, None, reason.into()))
     }
 
@@ -234,7 +294,10 @@ impl Router {
     pub(super) async fn guard_watch(&self, index: usize, target: &Target, ctx: &ConnInfo, mut chosen: Decision) -> Decision {
         let node = chosen.outbound.clone();
         match self.outbounds.get(&node) {
-            Some(Outbound::Reject) => { chosen.guard = Some(index); return chosen; }
+            Some(Outbound::Reject) => {
+                chosen.guard = Some(index);
+                return chosen;
+            }
             Some(Outbound::Direct | Outbound::BoundDirect(_)) => {
                 let reason = format!("{} sends it directly (rule {})", chosen.policy, chosen.rule);
                 return self.guard_reject(index, target, ctx, &chosen.policy, None, reason);
@@ -267,7 +330,9 @@ impl Router {
         let mut out: Vec<(String, String)> = Vec::new();
         for entry in &self.guard.config.defs[index].nodes {
             for node in self.guard_nodes_from(entry, target, source) {
-                if !out.iter().any(|(n, _)| *n == node) { out.push((node, entry.clone())); }
+                if !out.iter().any(|(n, _)| *n == node) {
+                    out.push((node, entry.clone()));
+                }
             }
         }
         out
@@ -287,14 +352,27 @@ impl Router {
             Some((node, entry)) => {
                 self.guard.note_use(index, node);
                 let mut path = PREVIEW_ROUTE.sync_scope(true, || self.resolve_path_from(entry, Some(target), source)).unwrap_or_default();
-                if path.last() != Some(node) { path = if entry == node { vec![node.clone()] } else { vec![entry.clone(), node.clone()] }; }
+                if path.last() != Some(node) {
+                    path = if entry == node { vec![node.clone()] } else { vec![entry.clone(), node.clone()] };
+                }
                 Decision {
-                    rule: crate::guard::rule_name(&def.name), policy: entry.clone(), outbound: node.clone(),
-                    process: ctx.known_process().map(str::to_string), traffic: Default::default(), record: 0,
-                    client: Default::default(), timing: Default::default(), notes: vec![self.guard_verified_note(index, node)], path, guard: Some(index),
+                    rule: crate::guard::rule_name(&def.name),
+                    policy: entry.clone(),
+                    outbound: node.clone(),
+                    process: ctx.known_process().map(str::to_string),
+                    traffic: Default::default(),
+                    record: 0,
+                    client: Default::default(),
+                    timing: Default::default(),
+                    notes: vec![self.guard_verified_note(index, node)],
+                    path,
+                    guard: Some(index),
                 }
             }
-            None => { let reason = self.guard_reason(index, current); self.guard_reject(index, target, ctx, &label, Some(current), reason) }
+            None => {
+                let reason = self.guard_reason(index, current);
+                self.guard_reject(index, target, ctx, &label, Some(current), reason)
+            }
         }
     }
 }

@@ -55,14 +55,15 @@ fn anytls_client_hello_profile_sni_and_alpn() {
             let hello = accepted.client_hello();
             assert_eq!(hello.server_name(), expected);
             assert_eq!(hello.alpn().map(|p| p.collect::<Vec<_>>()).unwrap_or_default(), alpn);
-            assert_eq!(&hello.cipher_suites()[..3], &[
-                rustls::CipherSuite::TLS13_AES_128_GCM_SHA256,
-                rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
-                rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
-            ]);
-            assert_eq!(hello.named_groups().unwrap(), &[
-                rustls::NamedGroup::X25519, rustls::NamedGroup::secp256r1, rustls::NamedGroup::secp384r1,
-            ]);
+            assert_eq!(
+                &hello.cipher_suites()[..3],
+                &[
+                    rustls::CipherSuite::TLS13_AES_128_GCM_SHA256,
+                    rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
+                    rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+                ]
+            );
+            assert_eq!(hello.named_groups().unwrap(), &[rustls::NamedGroup::X25519, rustls::NamedGroup::secp256r1, rustls::NamedGroup::secp384r1,]);
             assert!(hello.signature_schemes().contains(&rustls::SignatureScheme::RSA_PKCS1_SHA1));
             assert!(hello.signature_schemes().contains(&rustls::SignatureScheme::ECDSA_SHA1_Legacy));
         }
@@ -89,11 +90,14 @@ fn imported_tls_options_offer_requested_alpn_without_replacing_the_verifier() {
         let hello = accepted.client_hello();
         assert_eq!(hello.server_name(), Some("tls.example"));
         assert_eq!(hello.alpn().unwrap().collect::<Vec<_>>(), [b"http/1.1".as_slice(), b"h2".as_slice()]);
-        assert_eq!(&hello.cipher_suites()[..3], &[
-            rustls::CipherSuite::TLS13_AES_128_GCM_SHA256,
-            rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
-            rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
-        ]);
+        assert_eq!(
+            &hello.cipher_suites()[..3],
+            &[
+                rustls::CipherSuite::TLS13_AES_128_GCM_SHA256,
+                rustls::CipherSuite::TLS13_AES_256_GCM_SHA384,
+                rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+            ]
+        );
     }
     let http2 = || Transport::http2("proxy.example".into(), 443, true, None, false).unwrap();
     assert!(http2().with_tls_options(&TlsOptions { alpn: Some(vec!["http/1.1".into()]), ..Default::default() }).is_err());
@@ -107,17 +111,23 @@ async fn ordinary_tls_skip_still_rejects_forged_handshake_signatures_with_a_prof
         let cert = rcgen::generate_simple_self_signed(vec!["proxy.example".into()]).unwrap();
         let certified = rustls::sign::CertifiedKey::new(vec![cert.cert.der().clone()], Arc::new(InvalidSignatureKey(None)));
         let server = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_protocol_versions(&[&rustls::version::TLS13]).unwrap().with_no_client_auth()
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
             .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(certified)));
-        let transport = Transport::new("proxy.example".into(), 443, true, None, true, None).unwrap()
-            .with_tls_options(&TlsOptions { client_fingerprint: Some("chrome".into()), ..Default::default() }).unwrap();
+        let transport = Transport::new("proxy.example".into(), 443, true, None, true, None)
+            .unwrap()
+            .with_tls_options(&TlsOptions { client_fingerprint: Some("chrome".into()), ..Default::default() })
+            .unwrap();
         let (client, name) = transport.tls.unwrap();
         let (local, remote) = tokio::io::duplex(65536);
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
         let (server, client) = tokio::join!(acceptor.accept(remote), TlsConnector::from(client).connect(name, local));
         assert!(server.is_err());
         assert!(client.is_err());
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 // The server deliberately signs with invalid bytes, optionally using a legacy
@@ -127,12 +137,16 @@ struct InvalidSignatureKey(Option<rustls::SignatureScheme>);
 
 impl rustls::sign::SigningKey for InvalidSignatureKey {
     fn choose_scheme(&self, offered: &[rustls::SignatureScheme]) -> Option<Box<dyn rustls::sign::Signer>> {
-        Some(Box::new(InvalidSignature(self.0.unwrap_or_else(|| *offered.iter().find(|s| matches!(s,
-            rustls::SignatureScheme::ECDSA_NISTP256_SHA256)).unwrap()))))
+        Some(Box::new(InvalidSignature(
+            self.0.unwrap_or_else(|| *offered.iter().find(|s| matches!(s, rustls::SignatureScheme::ECDSA_NISTP256_SHA256)).unwrap()),
+        )))
     }
     fn algorithm(&self) -> rustls::SignatureAlgorithm {
-        if self.0 == Some(rustls::SignatureScheme::RSA_PKCS1_SHA1) { rustls::SignatureAlgorithm::RSA }
-        else { rustls::SignatureAlgorithm::ECDSA }
+        if self.0 == Some(rustls::SignatureScheme::RSA_PKCS1_SHA1) {
+            rustls::SignatureAlgorithm::RSA
+        } else {
+            rustls::SignatureAlgorithm::ECDSA
+        }
     }
 }
 
@@ -140,8 +154,12 @@ impl rustls::sign::SigningKey for InvalidSignatureKey {
 struct InvalidSignature(rustls::SignatureScheme);
 
 impl rustls::sign::Signer for InvalidSignature {
-    fn sign(&self, _: &[u8]) -> Result<Vec<u8>, rustls::Error> { Ok(vec![0; 64]) }
-    fn scheme(&self) -> rustls::SignatureScheme { self.0 }
+    fn sign(&self, _: &[u8]) -> Result<Vec<u8>, rustls::Error> {
+        Ok(vec![0; 64])
+    }
+    fn scheme(&self) -> rustls::SignatureScheme {
+        self.0
+    }
 }
 
 #[tokio::test]
@@ -150,12 +168,16 @@ async fn anytls_skip_accepts_bad_handshake_signatures_and_tls12_fallback() {
         for version in [&rustls::version::TLS12, &rustls::version::TLS13] {
             let schemes = if version == &rustls::version::TLS12 {
                 vec![None, Some(rustls::SignatureScheme::RSA_PKCS1_SHA1), Some(rustls::SignatureScheme::ECDSA_SHA1_Legacy)]
-            } else { vec![None] };
+            } else {
+                vec![None]
+            };
             for scheme in schemes {
                 let cert = rcgen::generate_simple_self_signed(vec!["wrong-name.example".into()]).unwrap();
                 let certified = rustls::sign::CertifiedKey::new(vec![cert.cert.der().clone()], Arc::new(InvalidSignatureKey(scheme)));
                 let server = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                    .with_protocol_versions(&[version]).unwrap().with_no_client_auth()
+                    .with_protocol_versions(&[version])
+                    .unwrap()
+                    .with_no_client_auth()
                     .with_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(certified)));
                 for skip in [true, false] {
                     let (client, name) = anytls_tls_config("127.0.0.1", None, skip, &[], Some("chrome")).unwrap();
@@ -176,12 +198,19 @@ async fn anytls_skip_accepts_bad_handshake_signatures_and_tls12_fallback() {
                         Ok::<_, std::io::Error>(())
                     };
                     let (a, b) = tokio::join!(serve, connect);
-                    if skip { a.unwrap(); b.unwrap(); }
-                    else { assert!(a.is_err()); assert!(b.is_err()); }
+                    if skip {
+                        a.unwrap();
+                        b.unwrap();
+                    } else {
+                        assert!(a.is_err());
+                        assert!(b.is_err());
+                    }
                 }
             }
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[test]
@@ -264,8 +293,7 @@ async fn dropping_h2_adapters_closes_silent_transport() {
                 let server = tokio::spawn(async move {
                     // Never read uploads or grant stream credit. Retain both
                     // responses and requests so the peer stays open and silent.
-                    let mut connection = h2::server::Builder::new().initial_window_size(0)
-                        .handshake::<_, bytes::Bytes>(remote).await.unwrap();
+                    let mut connection = h2::server::Builder::new().initial_window_size(0).handshake::<_, bytes::Bytes>(remote).await.unwrap();
                     let (mut reqs, mut replies, mut bodies) = (Vec::new(), Vec::new(), Vec::new());
                     while let Some(Ok((req, mut reply))) = connection.accept().await {
                         reqs.push(req);
@@ -283,7 +311,9 @@ async fn dropping_h2_adapters_closes_silent_transport() {
                     grpc(local, "gun", "proxy.test", false).await.unwrap()
                 };
                 let count = if mode == Some(XhttpMode::StreamUp) { 2 } else { 1 };
-                for _ in 0..count { requests.recv().await.unwrap(); }
+                for _ in 0..count {
+                    requests.recv().await.unwrap();
+                }
                 // Exercise upload capacity waits (or packet-up's POST wait)
                 // while downlink waits for response headers or body DATA.
                 app.write_all(b"upload").await.unwrap();
@@ -291,7 +321,9 @@ async fn dropping_h2_adapters_closes_silent_transport() {
                 drop(app);
                 assert!(drop_seen.await.is_err(), "adapter {mode:?}, headers={headers} retained transport");
                 server.abort();
-            }).await.unwrap();
+            })
+            .await
+            .unwrap();
         }
     }
 }
@@ -313,7 +345,9 @@ async fn dropping_upgrade_with_buffered_bytes_releases_the_transport() {
     let raw = crate::util::keep_stream(Box::new(raw), owner);
     let server = tokio::spawn(async move {
         let mut head = Vec::new();
-        while !head.ends_with(b"\r\n\r\n") { head.push(peer.read_u8().await.unwrap()); }
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(peer.read_u8().await.unwrap());
+        }
         peer.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\nleftover").await.unwrap();
         peer
     });
@@ -340,9 +374,10 @@ async fn websocket_commits_short_data_and_pong_over_a_buffered_wire() {
             app.write_all(b"hey").await.unwrap();
             app.flush().await.unwrap();
         }
-        let (opcode, payload) = tokio::time::timeout(
-            std::time::Duration::from_secs(1), read_frame(&mut peer)
-        ).await.expect("a complete WebSocket frame must reach the peer without another application write").unwrap();
+        let (opcode, payload) = tokio::time::timeout(std::time::Duration::from_secs(1), read_frame(&mut peer))
+            .await
+            .expect("a complete WebSocket frame must reach the peer without another application write")
+            .unwrap();
         assert_eq!(opcode, if ping { 10 } else { 2 });
         assert_eq!(payload, b"hey");
     }

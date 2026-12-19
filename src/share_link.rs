@@ -42,7 +42,9 @@ fn build(name: &str, def: &ProxyDef) -> Result<String> {
                 (Some(reality), _) => {
                     q.add("security", "reality");
                     q.add("pbk", &reality.public_key);
-                    if !reality.short_id.is_empty() { q.add("sid", &reality.short_id); }
+                    if !reality.short_id.is_empty() {
+                        q.add("sid", &reality.short_id);
+                    }
                 }
                 (None, true) => q.add("security", "tls"),
                 (None, false) => {}
@@ -58,8 +60,12 @@ fn build(name: &str, def: &ProxyDef) -> Result<String> {
                 "v": "2", "ps": name, "add": server, "port": port.to_string(), "id": uuid,
                 "aid": alter_id.to_string(), "scy": method, "tls": if *tls { "tls" } else { "" },
             });
-            if let Some(sni) = sni { json["sni"] = sni.clone().into(); }
-            if *skip_cert_verify { json["allowInsecure"] = "1".into(); }
+            if let Some(sni) = sni {
+                json["sni"] = sni.clone().into();
+            }
+            if *skip_cert_verify {
+                json["allowInsecure"] = "1".into();
+            }
             let (net, kind, host, path) = match layer {
                 None => ("tcp", None, None, None),
                 Some(Layer::Ws(o)) if o.headers.is_empty() => ("ws", None, o.host.clone(), Some(o.path.clone())),
@@ -70,16 +76,25 @@ fn build(name: &str, def: &ProxyDef) -> Result<String> {
                 Some(_) => bail!("this transport has no share-link form"),
             };
             json["net"] = net.into();
-            if let Some(kind) = kind { json["type"] = kind.into(); }
-            if let Some(host) = host { json["host"] = host.into(); }
-            if let Some(path) = path { json["path"] = path.into(); }
+            if let Some(kind) = kind {
+                json["type"] = kind.into();
+            }
+            if let Some(host) = host {
+                json["host"] = host.into();
+            }
+            if let Some(path) = path {
+                json["path"] = path.into();
+            }
             format!("vmess://{}", base64::engine::general_purpose::STANDARD.encode(json.to_string()))
         }
         ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval: None, up_mbps: None, down_mbps: None } => {
             let mut q = Query::default();
             q.opt("sni", sni.as_deref());
             q.flag("insecure", *skip_cert_verify);
-            if let Some(obfs) = obfs { q.add("obfs", "salamander"); q.add("obfs-password", obfs); }
+            if let Some(obfs) = obfs {
+                q.add("obfs", "salamander");
+                q.add("obfs-password", obfs);
+            }
             q.opt("mport", ports.as_deref());
             format!("hysteria2://{}{}{fragment}", at(password, server, *port), q.text())
         }
@@ -88,8 +103,12 @@ fn build(name: &str, def: &ProxyDef) -> Result<String> {
             q.opt("sni", sni.as_deref());
             q.flag("insecure", *skip_cert_verify);
             q.flag("tfo", *tfo);
-            if !alpn.is_empty() { q.add("alpn", &alpn.join(",")); }
-            if !udp { q.add("udp", "false"); }
+            if !alpn.is_empty() {
+                q.add("alpn", &alpn.join(","));
+            }
+            if !udp {
+                q.add("udp", "false");
+            }
             format!("anytls://{}{}{fragment}", at(password, server, *port), q.text())
         }
         ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify }
@@ -113,11 +132,33 @@ fn build(name: &str, def: &ProxyDef) -> Result<String> {
 fn layer_query(q: &mut Query, layer: Option<&Layer>) -> Result<()> {
     match layer {
         None => {}
-        Some(Layer::Ws(o)) if o.headers.is_empty() => { q.add("type", "ws"); q.add("path", &o.path); q.opt("host", o.host.as_deref()); }
-        Some(Layer::HttpUpgrade(o)) if o.headers.is_empty() => { q.add("type", "httpupgrade"); q.add("path", &o.path); q.opt("host", o.host.as_deref()); }
-        Some(Layer::HttpHeader(o)) if o.headers.is_empty() => { q.add("type", "tcp"); q.add("headerType", "http"); q.add("path", &o.path); q.opt("host", o.host.as_deref()); }
-        Some(Layer::Grpc { service }) => { q.add("type", "grpc"); q.add("serviceName", service); }
-        Some(Layer::H2(o)) => { q.add("type", "h2"); q.add("path", &o.path); if !o.hosts.is_empty() { q.add("host", &o.hosts.join(",")); } }
+        Some(Layer::Ws(o)) if o.headers.is_empty() => {
+            q.add("type", "ws");
+            q.add("path", &o.path);
+            q.opt("host", o.host.as_deref());
+        }
+        Some(Layer::HttpUpgrade(o)) if o.headers.is_empty() => {
+            q.add("type", "httpupgrade");
+            q.add("path", &o.path);
+            q.opt("host", o.host.as_deref());
+        }
+        Some(Layer::HttpHeader(o)) if o.headers.is_empty() => {
+            q.add("type", "tcp");
+            q.add("headerType", "http");
+            q.add("path", &o.path);
+            q.opt("host", o.host.as_deref());
+        }
+        Some(Layer::Grpc { service }) => {
+            q.add("type", "grpc");
+            q.add("serviceName", service);
+        }
+        Some(Layer::H2(o)) => {
+            q.add("type", "h2");
+            q.add("path", &o.path);
+            if !o.hosts.is_empty() {
+                q.add("host", &o.hosts.join(","));
+            }
+        }
         Some(_) => bail!("this transport has no share-link form"),
     }
     Ok(())
@@ -126,23 +167,46 @@ fn layer_query(q: &mut Query, layer: Option<&Layer>) -> Result<()> {
 #[derive(Default)]
 struct Query(Vec<String>);
 impl Query {
-    fn add(&mut self, key: &str, value: &str) { self.0.push(format!("{key}={}", encode(value))); }
-    fn opt(&mut self, key: &str, value: Option<&str>) { if let Some(v) = value.filter(|v| !v.is_empty()) { self.add(key, v); } }
-    fn flag(&mut self, key: &str, on: bool) { if on { self.add(key, "1"); } }
-    fn text(&self) -> String { if self.0.is_empty() { String::new() } else { format!("?{}", self.0.join("&")) } }
+    fn add(&mut self, key: &str, value: &str) {
+        self.0.push(format!("{key}={}", encode(value)));
+    }
+    fn opt(&mut self, key: &str, value: Option<&str>) {
+        if let Some(v) = value.filter(|v| !v.is_empty()) {
+            self.add(key, v);
+        }
+    }
+    fn flag(&mut self, key: &str, on: bool) {
+        if on {
+            self.add(key, "1");
+        }
+    }
+    fn text(&self) -> String {
+        if self.0.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", self.0.join("&"))
+        }
+    }
 }
 
 /// A host for a URL authority: IPv6 in brackets.
 fn host(server: &str) -> String {
-    if server.contains(':') && !server.starts_with('[') { format!("[{server}]") } else { server.to_string() }
+    if server.contains(':') && !server.starts_with('[') {
+        format!("[{server}]")
+    } else {
+        server.to_string()
+    }
 }
 
 /// Percent-encodes all but RFC 3986's unreserved characters.
 fn encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') { out.push(byte as char); }
-        else { out.push_str(&format!("%{byte:02X}")); }
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
     }
     out
 }
@@ -174,7 +238,10 @@ mod tests {
             assert_eq!(format!("{back:?}"), format!("{def:?}"), "{link}");
         }
         // vmess, from a proxy line (its link is JSON).
-        let cfg = crate::config::Config::parse("[Proxy]\nV = vmess, v.example, 443, username=11111111-2222-3333-4444-555555555555, ws=true, ws-path=/v, tls=true, sni=v.example\n").unwrap();
+        let cfg = crate::config::Config::parse(
+            "[Proxy]\nV = vmess, v.example, 443, username=11111111-2222-3333-4444-555555555555, ws=true, ws-path=/v, tls=true, sni=v.example\n",
+        )
+        .unwrap();
         let (name, def) = &cfg.proxies[0];
         let link = share_link(name, def).unwrap();
         assert!(link.starts_with("vmess://"));
@@ -183,7 +250,9 @@ mod tests {
     /// A node a link cannot fully say has no link, rather than a link to another node.
     #[test]
     fn a_node_links_cannot_say_has_none() {
-        let cfg = crate::config::Config::parse("[Proxy]\nS = snell, s.example, 443, psk=x, version=4\nH = hysteria2, h.example, 443, password=p, up=50, down=100\n").unwrap();
+        let cfg =
+            crate::config::Config::parse("[Proxy]\nS = snell, s.example, 443, psk=x, version=4\nH = hysteria2, h.example, 443, password=p, up=50, down=100\n")
+                .unwrap();
         for (name, def) in &cfg.proxies {
             assert!(share_link(name, def).is_err(), "{name} must have no link");
         }

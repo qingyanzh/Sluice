@@ -11,13 +11,23 @@ fn clock(at: u64) -> (Clock, Arc<AtomicU64>) {
 const NOW: u64 = 100 * 24 * 3600 * 1000;
 const HOUR: u64 = 3600 * 1000;
 
-fn fresh() -> History { History::new(clock(NOW).0) }
+fn fresh() -> History {
+    History::new(clock(NOW).0)
+}
 
 fn record(node: &str, time_ms: u64, rtt: Option<u64>) -> Record {
     Record {
-        time_ms, node: node.into(), identity: Some(format!("ss|{node}.example|1")), source: Source::Background,
-        test_url: "http://test.invalid/".into(), outbound: Some(node.into()), ok: rtt.is_some(),
-        connect_ms: rtt.map(|_| 10), first_response_ms: rtt.map(|_| 30), rtt_ms: rtt, rtt_unavailable: None,
+        time_ms,
+        node: node.into(),
+        identity: Some(format!("ss|{node}.example|1")),
+        source: Source::Background,
+        test_url: "http://test.invalid/".into(),
+        outbound: Some(node.into()),
+        ok: rtt.is_some(),
+        connect_ms: rtt.map(|_| 10),
+        first_response_ms: rtt.map(|_| 30),
+        rtt_ms: rtt,
+        rtt_unavailable: None,
         error: rtt.is_none().then(|| "refused".into()),
     }
 }
@@ -31,8 +41,12 @@ fn scratch(tag: &str) -> PathBuf {
 #[test]
 fn repeated_failures_and_equal_readings_are_each_a_record() {
     let history = fresh();
-    for t in 0..3 { history.record(record("A", NOW - 10 + t, None)); }
-    for t in 0..2 { history.record(record("A", NOW - 5 + t, Some(42))); }
+    for t in 0..3 {
+        history.record(record("A", NOW - 10 + t, None));
+    }
+    for t in 0..2 {
+        history.record(record("A", NOW - 5 + t, Some(42)));
+    }
     let records = history.query(&[], 0).records;
     assert_eq!(records.len(), 5);
     assert_eq!(records.iter().filter(|r| !r.ok).count(), 3);
@@ -80,7 +94,9 @@ fn past_a_limit_the_oldest_fold_into_hours_and_past_retention_they_go() {
     let (clock, now) = clock(NOW);
     let history = History::new(clock);
     history.record(record("Old", NOW - RETENTION_MS - HOUR, Some(1)));
-    for i in 0..PER_NODE_LIMIT as u64 + 10 { history.record(record("Busy", NOW - 100_000 + i, Some(1))); }
+    for i in 0..PER_NODE_LIMIT as u64 + 10 {
+        history.record(record("Busy", NOW - 100_000 + i, Some(1)));
+    }
     let busy = history.query(&["Busy".into()], 0);
     assert_eq!(busy.records.len(), PER_NODE_LIMIT);
     assert_eq!(busy.records[0].time_ms, NOW - 100_000 + 10);
@@ -100,7 +116,9 @@ fn the_total_limit_folds_the_oldest_records_of_any_node() {
     let history = fresh();
     let nodes = TOTAL_LIMIT / PER_NODE_LIMIT + 1;
     for n in 0..nodes {
-        for i in 0..PER_NODE_LIMIT as u64 { history.record(record(&format!("N{n}"), NOW - 10_000_000 + (n as u64) * 10_000 + i, Some(1))); }
+        for i in 0..PER_NODE_LIMIT as u64 {
+            history.record(record(&format!("N{n}"), NOW - 10_000_000 + (n as u64) * 10_000 + i, Some(1)));
+        }
     }
     let span = history.query(&[], 0);
     assert_eq!(span.records.len(), TOTAL_LIMIT);
@@ -135,7 +153,9 @@ fn a_process_that_exits_after_testing_flushes_its_records() {
     let file = dir.join(FILE_NAME);
     let cli = fresh();
     cli.attach(file.clone());
-    for t in 0..50 { cli.record(record("A", NOW - 100 + t, Some(1))); }
+    for t in 0..50 {
+        cli.record(record("A", NOW - 100 + t, Some(1)));
+    }
     cli.flush();
     assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 50, "all in the file when flush returns");
     std::fs::remove_dir_all(dir).unwrap();
@@ -150,7 +170,10 @@ fn recording_never_waits_for_the_file_or_a_reader() {
     // Another process holds the lock, and a query is stuck behind it: recording still returns at once.
     let held = lock(&file, libc::LOCK_EX).unwrap();
     history.record(record("A", NOW - 1, Some(1)));
-    let reader = { let history = history.clone(); std::thread::spawn(move || history.query(&[], 0)) };
+    let reader = {
+        let history = history.clone();
+        std::thread::spawn(move || history.query(&[], 0))
+    };
     std::thread::sleep(std::time::Duration::from_millis(50));
     let started = std::time::Instant::now();
     history.record(record("A", NOW, Some(1)));
@@ -195,7 +218,9 @@ fn the_file_is_rewritten_by_size_into_hours_and_the_detailed_day() {
     writer.record(record("New", NOW, Some(1)));
     let line = serde_json::to_string(&record("New", NOW, Some(1))).unwrap().len() as u64 + 1;
     let size = std::fs::metadata(&file).unwrap().len();
-    for _ in 0..size.div_ceil(line) + 10 { writer.record(record("New", NOW, Some(1))); }
+    for _ in 0..size.div_ceil(line) + 10 {
+        writer.record(record("New", NOW, Some(1)));
+    }
     writer.flush();
     let text = std::fs::read_to_string(&file).unwrap();
     assert!((text.len() as u64) < REWRITE_BYTES, "rewritten to {} bytes", text.len());

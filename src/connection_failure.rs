@@ -91,11 +91,7 @@ impl Failure {
     pub fn wrap(self, error: impl Into<anyhow::Error>) -> anyhow::Error {
         let error = error.into();
         let message = error.to_string();
-        anyhow::Error::new(Cause {
-            failure: self,
-            message,
-            source: error,
-        })
+        anyhow::Error::new(Cause { failure: self, message, source: error })
     }
     pub fn error(self, message: impl Into<String>) -> anyhow::Error {
         self.wrap(anyhow::anyhow!(message.into()))
@@ -151,8 +147,12 @@ pub fn chain_text(error: &anyhow::Error) -> String {
     let mut last: Option<String> = None;
     for link in error.chain() {
         let text = link.to_string();
-        if last.as_deref() == Some(text.as_str()) { continue; }
-        if !out.is_empty() { out.push_str(": "); }
+        if last.as_deref() == Some(text.as_str()) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str(": ");
+        }
         out.push_str(&text);
         last = Some(text);
     }
@@ -163,13 +163,7 @@ fn annotated(error: &(dyn Error + 'static)) -> Option<Failure> {
     error
         .downcast_ref::<Cause>()
         .map(|c| c.failure)
-        .or_else(|| {
-            error
-                .downcast_ref::<io::Error>()
-                .and_then(io::Error::get_ref)
-                .and_then(|inner| inner.downcast_ref::<Cause>())
-                .map(|c| c.failure)
-        })
+        .or_else(|| error.downcast_ref::<io::Error>().and_then(io::Error::get_ref).and_then(|inner| inner.downcast_ref::<Cause>()).map(|c| c.failure))
 }
 
 fn typed_code(error: &(dyn Error + 'static)) -> Option<Code> {
@@ -182,21 +176,9 @@ fn typed_code(error: &(dyn Error + 'static)) -> Option<Code> {
     if let Some(quic) = error.downcast_ref::<quinn::ConnectionError>() {
         match quic {
             quinn::ConnectionError::TimedOut => return Some(Code::Timeout),
-            quinn::ConnectionError::TransportError(e)
-                if (0x100..0x200).contains(&u64::from(e.code)) =>
-            {
-                return Some(Code::Tls)
-            }
-            quinn::ConnectionError::ConnectionClosed(e)
-                if (0x100..0x200).contains(&u64::from(e.error_code)) =>
-            {
-                return Some(Code::Tls)
-            }
-            quinn::ConnectionError::TransportError(e)
-                if e.code == quinn::TransportErrorCode::CONNECTION_REFUSED =>
-            {
-                return Some(Code::Refused)
-            }
+            quinn::ConnectionError::TransportError(e) if (0x100..0x200).contains(&u64::from(e.code)) => return Some(Code::Tls),
+            quinn::ConnectionError::ConnectionClosed(e) if (0x100..0x200).contains(&u64::from(e.error_code)) => return Some(Code::Tls),
+            quinn::ConnectionError::TransportError(e) if e.code == quinn::TransportErrorCode::CONNECTION_REFUSED => return Some(Code::Refused),
             _ => {}
         }
     }
@@ -208,9 +190,7 @@ fn typed_code(error: &(dyn Error + 'static)) -> Option<Code> {
         return match error.kind() {
             TimedOut => Some(Code::Timeout),
             ConnectionRefused => Some(Code::Refused),
-            NetworkUnreachable | HostUnreachable | NetworkDown | AddrNotAvailable => {
-                Some(Code::Unreachable)
-            }
+            NetworkUnreachable | HostUnreachable | NetworkDown | AddrNotAvailable => Some(Code::Unreachable),
             PermissionDenied => Some(Code::Denied),
             _ => None,
         };
@@ -249,7 +229,11 @@ mod tests {
     fn every_link_keeps_its_type() {
         #[derive(Debug)]
         struct Custom;
-        impl std::fmt::Display for Custom { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("custom") } }
+        impl std::fmt::Display for Custom {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("custom")
+            }
+        }
         impl Error for Custom {}
         // Any error type, the core's own included (`ScriptAbort`, `hyper::Error`): no allowlist.
         let wrapped = Failure::new(Code::Failed, Stage::Target).wrap(anyhow::Error::new(Custom).context("custom step"));
@@ -262,22 +246,14 @@ mod tests {
 
     #[test]
     fn k4_catalog_is_complete_unique_and_separate_from_notices() {
-        let listed: Vec<_> = include_str!("../resources/connection-failure-codes.txt")
-            .lines()
-            .filter(|s| !s.is_empty() && !s.starts_with('#'))
-            .collect();
+        let listed: Vec<_> = include_str!("../resources/connection-failure-codes.txt").lines().filter(|s| !s.is_empty() && !s.starts_with('#')).collect();
         let names: Vec<_> = Code::ALL.iter().map(|c| c.name()).collect();
         assert_eq!(listed, names);
         let unique: std::collections::HashSet<_> = names.iter().collect();
         assert_eq!(unique.len(), names.len());
         for code in Code::ALL {
-            assert_eq!(
-                serde_json::to_string(code).unwrap(),
-                format!("\"{}\"", code.name())
-            );
-            assert!(!crate::problem::Code::ALL
-                .iter()
-                .any(|c| c.name() == code.name()));
+            assert_eq!(serde_json::to_string(code).unwrap(), format!("\"{}\"", code.name()));
+            assert!(!crate::problem::Code::ALL.iter().any(|c| c.name() == code.name()));
         }
     }
 
@@ -291,57 +267,26 @@ mod tests {
                 (io::ErrorKind::PermissionDenied, Code::Denied),
                 (io::ErrorKind::UnexpectedEof, Code::Handshake),
             ] {
-                let error =
-                    anyhow::Error::new(io::Error::new(kind, "DNS TLS timeout authentication"));
-                assert_eq!(
-                    Failure::of(&error, stage, Code::Handshake),
-                    Failure::new(code, stage)
-                );
+                let error = anyhow::Error::new(io::Error::new(kind, "DNS TLS timeout authentication"));
+                assert_eq!(Failure::of(&error, stage, Code::Handshake), Failure::new(code, stage));
             }
-            let error = anyhow::anyhow!(
-                "TLS certificate expired, DNS failed, connection refused, timed out"
-            );
-            assert_eq!(
-                Failure::of(&error, stage, Code::Failed),
-                Failure::new(Code::Failed, stage)
-            );
-            let error =
-                anyhow::Error::new(io::Error::other(rustls::Error::General("fixture".into())));
+            let error = anyhow::anyhow!("TLS certificate expired, DNS failed, connection refused, timed out");
+            assert_eq!(Failure::of(&error, stage, Code::Failed), Failure::new(Code::Failed, stage));
+            let error = anyhow::Error::new(io::Error::other(rustls::Error::General("fixture".into())));
             assert_eq!(Failure::of(&error, stage, Code::Failed).code, Code::Tls);
-            let tagged = Failure::new(Code::Dns, stage)
-                .wrap(io::Error::new(io::ErrorKind::TimedOut, "fixture"));
-            assert_eq!(
-                Failure::of(
-                    &tagged.context("outer wording"),
-                    Stage::Node,
-                    Code::Handshake
-                ),
-                Failure::new(Code::Dns, stage)
-            );
+            let tagged = Failure::new(Code::Dns, stage).wrap(io::Error::new(io::ErrorKind::TimedOut, "fixture"));
+            assert_eq!(Failure::of(&tagged.context("outer wording"), Stage::Node, Code::Handshake), Failure::new(Code::Dns, stage));
         }
     }
 
     #[test]
     fn k4_quic_crypto_alerts_and_timeouts_keep_their_types() {
         for (error, code) in [
-            (
-                quinn::ConnectionError::TransportError(
-                    quinn::TransportErrorCode::crypto(42).into(),
-                ),
-                Code::Tls,
-            ),
-            (
-                quinn::ConnectionError::TransportError(
-                    quinn::TransportErrorCode::CONNECTION_REFUSED.into(),
-                ),
-                Code::Refused,
-            ),
+            (quinn::ConnectionError::TransportError(quinn::TransportErrorCode::crypto(42).into()), Code::Tls),
+            (quinn::ConnectionError::TransportError(quinn::TransportErrorCode::CONNECTION_REFUSED.into()), Code::Refused),
             (quinn::ConnectionError::TimedOut, Code::Timeout),
         ] {
-            assert_eq!(
-                Failure::of(&anyhow::Error::new(error), Stage::Node, Code::Handshake),
-                Failure::new(code, Stage::Node)
-            );
+            assert_eq!(Failure::of(&anyhow::Error::new(error), Stage::Node, Code::Handshake), Failure::new(code, Stage::Node));
         }
     }
 
@@ -350,18 +295,9 @@ mod tests {
         let error = Failure::new(Code::Refused, Stage::Target).error("target reply");
         let failure = Failure::of(&error, Stage::Node, Code::Handshake);
         let rebased = Failure::new(failure.code, Stage::Node).wrap(error);
-        assert_eq!(
-            Failure::of(&rebased, Stage::Target, Code::Failed),
-            Failure::new(Code::Refused, Stage::Node)
-        );
-        let error = io::Error::other(Cause {
-            failure: Failure::new(Code::Tls, Stage::Target),
-            message: "TLS fixture".into(),
-            source: anyhow::anyhow!("fixture"),
-        });
-        assert_eq!(
-            Failure::of_io(&error, Stage::Node),
-            Failure::new(Code::Tls, Stage::Target)
-        );
+        assert_eq!(Failure::of(&rebased, Stage::Target, Code::Failed), Failure::new(Code::Refused, Stage::Node));
+        let error =
+            io::Error::other(Cause { failure: Failure::new(Code::Tls, Stage::Target), message: "TLS fixture".into(), source: anyhow::anyhow!("fixture") });
+        assert_eq!(Failure::of_io(&error, Stage::Node), Failure::new(Code::Tls, Stage::Target));
     }
 }

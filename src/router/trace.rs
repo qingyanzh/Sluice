@@ -86,10 +86,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_trace_names_the_rule_the_chain_the_server_and_the_http_steps() {
-        let cfg = Config::parse("[Proxy]\nHK = ss, hk.example, 8388, encrypt-method=aes-128-gcm, password=pw\n\
+        let cfg = Config::parse(
+            "[Proxy]\nHK = ss, hk.example, 8388, encrypt-method=aes-128-gcm, password=pw\n\
             [Proxy Group]\nProxy = select, Region\nRegion = select, HK\n\
             [Rule]\nDOMAIN,other.test,DIRECT\nDOMAIN-SUFFIX,example.com,Proxy\nFINAL,DIRECT\n\
-            [URL Rewrite]\n^https://example\\.com/ads _ reject-dict\n").unwrap();
+            [URL Rewrite]\n^https://example\\.com/ads _ reject-dict\n",
+        )
+        .unwrap();
         let router = Router::new(&cfg).unwrap();
         let target = Target::new("www.example.com", 443);
         let trace = router.trace(&target, &ConnInfo::default(), Some("https://example.com/ads/1")).await.unwrap();

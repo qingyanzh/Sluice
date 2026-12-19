@@ -214,14 +214,21 @@ fn message(code: &str, lang: Lang) -> &'static str {
         "order_state" => ("这个订单的状态不允许此操作", "The order's status does not allow this"),
         "no_contact" => ("这份报告没有联系邮箱，无法回复", "This report has no contact address to reply to"),
         "upgrade_nothing" => ("还没有可升级的授权，请直接购买", "There's nothing to upgrade yet; buy a plan instead"),
-        "upgrade_seats" => ("升级后的设备数必须多于现在的终身名额，且不少于现有的设备数", "An upgrade must have more Macs than your lifetime seats and no fewer than you have now"),
+        "upgrade_seats" => (
+            "升级后的设备数必须多于现在的终身名额，且不少于现有的设备数",
+            "An upgrade must have more Macs than your lifetime seats and no fewer than you have now",
+        ),
         "too_many_orders" => ("待支付的订单太多，请先取消不需要的订单", "Too many unpaid orders; cancel the ones you don't need"),
         "device_only" => ("只能在应用中进行此操作", "This can only be done from the app"),
         "forbidden" => ("没有权限进行此操作", "You don't have permission for this"),
         "human_check" => ("人机验证未通过，请重试", "The human check failed; try again"),
         _ => ("服务暂时不可用，请稍后再试", "The service is unavailable; try again later"),
     };
-    if lang == Lang::Zh { zh } else { en }
+    if lang == Lang::Zh {
+        zh
+    } else {
+        en
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -248,11 +255,19 @@ pub(crate) fn normalize_email(raw: &str, lang: Lang) -> Result<String, ApiError>
     let email = raw.trim().to_lowercase();
     let valid = email.len() <= 254
         && email.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && local.len() <= 64 && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+            !local.is_empty()
+                && local.len() <= 64
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
                 && !email.chars().any(|c| c.is_whitespace() || c.is_control())
         })
         && email.matches('@').count() == 1;
-    if valid { Ok(email) } else { Err(ApiError::new(StatusCode::BAD_REQUEST, "email_invalid", lang)) }
+    if valid {
+        Ok(email)
+    } else {
+        Err(ApiError::new(StatusCode::BAD_REQUEST, "email_invalid", lang))
+    }
 }
 
 // ---------- helpers ----------
@@ -273,7 +288,8 @@ impl Service {
 
     async fn issue_code(&self, email: &str, purpose: &str, lang: Lang) -> Result<(), ApiError> {
         let code = crypto::new_code();
-        self.store.put_code(email, purpose, &self.code_mac(email, purpose, &code), crate::now() + self.config.code_ttl)
+        self.store
+            .put_code(email, purpose, &self.code_mac(email, purpose, &code), crate::now() + self.config.code_ttl)
             .map_err(|e| ApiError::internal(lang, e))?;
         let notice = if purpose == "signup" { Notice::SignupCode { code } } else { Notice::RecoverCode { code } };
         self.mailer.send(email, notice, lang).await.map_err(|e| ApiError::internal(lang, e))
@@ -284,7 +300,9 @@ impl Service {
         if code.len() != 6 {
             return Err(ApiError::new(StatusCode::BAD_REQUEST, "code_invalid", lang));
         }
-        match self.store.check_code(email, purpose, &self.code_mac(email, purpose, &code), crate::now(), self.config.code_attempts)
+        match self
+            .store
+            .check_code(email, purpose, &self.code_mac(email, purpose, &code), crate::now(), self.config.code_attempts)
             .map_err(|e| ApiError::internal(lang, e))?
         {
             CodeCheck::Ok => Ok(()),
@@ -298,7 +316,9 @@ impl Service {
     pub(crate) fn session(&self, headers: &HeaderMap, lang: Lang) -> Result<(crate::store::Session, String), ApiError> {
         let token = bearer(headers).or_else(|| cookie(headers, COOKIE)).ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
         let mac = self.token_mac(&token);
-        let session = self.store.touch_session(&mac, crate::now(), self.config.web_session_ttl)
+        let session = self
+            .store
+            .touch_session(&mac, crate::now(), self.config.web_session_ttl)
             .map_err(|e| ApiError::internal(lang, e))?
             .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
         Ok((session, mac))
@@ -307,7 +327,10 @@ impl Service {
     /// The signed-in account; a disabled one counts as signed out.
     pub(crate) fn signed_in(&self, headers: &HeaderMap, lang: Lang) -> Result<(crate::store::Session, crate::store::Account), ApiError> {
         let (session, _) = self.session(headers, lang)?;
-        let account = self.store.account_by_id(session.account_id).map_err(|e| ApiError::internal(lang, e))?
+        let account = self
+            .store
+            .account_by_id(session.account_id)
+            .map_err(|e| ApiError::internal(lang, e))?
             .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
         // Disabling ends sessions; a token that slipped through still gets a clear answer.
         if account.disabled {
@@ -320,18 +343,25 @@ impl Service {
     async fn guard_codes(&self, headers: &HeaderMap, captcha: Option<&str>, lang: Lang) -> Result<(), ApiError> {
         let ip = client_ip(headers);
         if let Some(ip) = &ip {
-            self.limits.check(&format!("code-ip:{ip}"), self.config.codes_per_ip_hour, Duration::from_secs(3600))
+            self.limits
+                .check(&format!("code-ip:{ip}"), self.config.codes_per_ip_hour, Duration::from_secs(3600))
                 .map_err(|w| ApiError::rate_limited(lang, w))?;
         }
         let Some(t) = &self.config.turnstile else { return Ok(()) };
         let failed = || ApiError::new(StatusCode::BAD_REQUEST, "human_check", lang);
         let response = captcha.filter(|c| !c.is_empty() && c.len() <= 2048).ok_or_else(failed)?;
         let mut form = vec![("secret", t.secret.as_str()), ("response", response)];
-        if let Some(ip) = &ip { form.push(("remoteip", ip.as_str())); }
-        let reply = reqwest::Client::new().post(&t.verify_url).timeout(Duration::from_secs(10)).form(&form).send().await
-            .map_err(|e| ApiError::internal(lang, e))?;
+        if let Some(ip) = &ip {
+            form.push(("remoteip", ip.as_str()));
+        }
+        let reply =
+            reqwest::Client::new().post(&t.verify_url).timeout(Duration::from_secs(10)).form(&form).send().await.map_err(|e| ApiError::internal(lang, e))?;
         let body: Value = reply.json().await.map_err(|e| ApiError::internal(lang, e))?;
-        if body["success"].as_bool() == Some(true) { Ok(()) } else { Err(failed()) }
+        if body["success"].as_bool() == Some(true) {
+            Ok(())
+        } else {
+            Err(failed())
+        }
     }
 
     fn session_cookie(&self, token: &str, max_age: i64) -> HeaderValue {
@@ -369,14 +399,15 @@ impl KeyWorkers {
     }
 
     async fn run<T: Send + 'static>(&self, lang: Lang, work: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
-        let slot = self.slots.clone().try_acquire_owned()
-            .map_err(|_| ApiError::rate_limited(lang, Duration::from_secs(1)))?;
+        let slot = self.slots.clone().try_acquire_owned().map_err(|_| ApiError::rate_limited(lang, Duration::from_secs(1)))?;
         let worker = self.workers.clone().acquire_owned().await.map_err(|e| ApiError::internal(lang, e))?;
         tokio::task::spawn_blocking(move || {
             // Aborting the waiter cannot release capacity while Argon2 still runs.
             let (_slot, _worker) = (slot, worker);
             work()
-        }).await.map_err(|e| ApiError::internal(lang, e))
+        })
+        .await
+        .map_err(|e| ApiError::internal(lang, e))
     }
 }
 
@@ -390,10 +421,12 @@ async fn hash_key(normalized: String, lang: Lang) -> Result<String, ApiError> {
 }
 
 async fn verify_key(normalized: String, hash: Option<String>, lang: Lang) -> Result<bool, ApiError> {
-    key_workers().run(lang, move || {
-        // Initializing the timing-equalization hash is also expensive: keep it off Tokio.
-        crypto::verify_key(&normalized, hash.as_deref().unwrap_or_else(|| crypto::dummy_key_hash()))
-    }).await
+    key_workers()
+        .run(lang, move || {
+            // Initializing the timing-equalization hash is also expensive: keep it off Tokio.
+            crypto::verify_key(&normalized, hash.as_deref().unwrap_or_else(|| crypto::dummy_key_hash()))
+        })
+        .await
 }
 
 /// ISO 8601 UTC for Unix seconds.
@@ -419,7 +452,8 @@ pub fn iso(secs: i64) -> String {
 struct EmailBody {
     email: String,
     /// The Turnstile response, when the human check is on.
-    #[serde(default)] captcha: Option<String>,
+    #[serde(default)]
+    captcha: Option<String>,
 }
 
 async fn public_config(State(s): State<AppState>) -> Json<Value> {
@@ -427,14 +461,19 @@ async fn public_config(State(s): State<AppState>) -> Json<Value> {
 }
 
 #[derive(Deserialize)]
-struct CodeBody { email: String, code: String }
+struct CodeBody {
+    email: String,
+    code: String,
+}
 
 #[derive(Deserialize)]
 struct DeviceInfo {
     id: String,
     name: String,
-    #[serde(default)] model: String,
-    #[serde(default)] os: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    os: String,
 }
 
 #[derive(Deserialize)]
@@ -469,8 +508,7 @@ async fn signup_verify(State(s): State<AppState>, headers: HeaderMap, body: Byte
     let key = crypto::new_key();
     let normalized = crypto::normalize_key(&key).expect("generated key is valid");
     let hash = hash_key(normalized.clone(), lang).await?;
-    let account = s.store.create_account(&email, &hash, &normalized[12..], crate::now())
-        .map_err(|e| ApiError::internal(lang, e))?;
+    let account = s.store.create_account(&email, &hash, &normalized[12..], crate::now()).map_err(|e| ApiError::internal(lang, e))?;
     s.store.ensure_license(account.id, crate::now(), s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
     if let Err(e) = s.mailer.send(&email, Notice::KeyIssued, lang).await {
         tracing::warn!("welcome mail failed: {e:#}");
@@ -496,8 +534,8 @@ async fn recover_verify(State(s): State<AppState>, headers: HeaderMap, body: Byt
     let req: CodeBody = parse(&body, lang)?;
     let email = normalize_email(&req.email, lang)?;
     s.check_code(&email, "recover", &req.code, lang)?;
-    let account = s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?
-        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "code_invalid", lang))?;
+    let account =
+        s.store.account(&email).map_err(|e| ApiError::internal(lang, e))?.ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "code_invalid", lang))?;
     if account.disabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "account_disabled", lang));
     }
@@ -550,11 +588,17 @@ async fn sign_in(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> 
     }
     let ttl = if device.is_some() { 10 * 365 * 86400 } else { s.config.web_session_ttl };
     use crate::store::{LoginDevice, LoginOutcome, LoginRequest};
-    let outcome = s.store.login(LoginRequest {
-        account: &account, token_mac: &mac,
-        device: device.as_ref().map(|d| LoginDevice { id: &d.id, name: &d.name, model: &d.model, os: &d.os }),
-        now, expires: now.saturating_add(ttl), trial_seconds: s.config.trial_seconds,
-    }).map_err(|e| ApiError::internal(lang, e))?;
+    let outcome = s
+        .store
+        .login(LoginRequest {
+            account: &account,
+            token_mac: &mac,
+            device: device.as_ref().map(|d| LoginDevice { id: &d.id, name: &d.name, model: &d.model, os: &d.os }),
+            now,
+            expires: now.saturating_add(ttl),
+            trial_seconds: s.config.trial_seconds,
+        })
+        .map_err(|e| ApiError::internal(lang, e))?;
     let new_device = match outcome {
         LoginOutcome::SignedIn { new_device } => new_device,
         LoginOutcome::InvalidCredentials => return Err(ApiError::new(StatusCode::UNAUTHORIZED, "credentials_invalid", lang)),
@@ -589,7 +633,10 @@ async fn account(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let lang = lang(&headers);
     let (_, account) = s.signed_in(&headers, lang)?;
     let license = crate::billing::license_json(&s, account.id, lang)?;
-    let devices: Vec<Value> = s.store.devices(account.id, crate::now()).map_err(|e| ApiError::internal(lang, e))?
+    let devices: Vec<Value> = s
+        .store
+        .devices(account.id, crate::now())
+        .map_err(|e| ApiError::internal(lang, e))?
         .into_iter()
         .map(|d| json!({ "id": d.id, "name": d.name, "kind": d.kind, "last": iso(d.last), "model": d.model, "os": d.os, "created": iso(d.created) }))
         .collect();
@@ -601,13 +648,17 @@ async fn account(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
         "devices": devices,
         "license": license,
         "admin": s.config.admin_emails.contains(&account.email),
-    })).into_response())
+    }))
+    .into_response())
 }
 
 async fn rotate_key(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let lang = lang(&headers);
     let (session, mac) = s.session(&headers, lang)?;
-    let account = s.store.account_by_id(session.account_id).map_err(|e| ApiError::internal(lang, e))?
+    let account = s
+        .store
+        .account_by_id(session.account_id)
+        .map_err(|e| ApiError::internal(lang, e))?
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
     let key = crypto::new_key();
     let normalized = crypto::normalize_key(&key).expect("generated key is valid");
@@ -623,14 +674,19 @@ async fn rotate_key(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
 }
 
 #[derive(Deserialize)]
-struct DeleteBody { confirm_email: String }
+struct DeleteBody {
+    confirm_email: String,
+}
 
 /// Deletes the signed-in account. The address must be typed again as confirmation.
 async fn delete_account(State(s): State<AppState>, headers: HeaderMap, body: Bytes) -> ApiResult {
     let lang = lang(&headers);
     let (session, _) = s.session(&headers, lang)?;
     let req: DeleteBody = parse(&body, lang)?;
-    let account = s.store.account_by_id(session.account_id).map_err(|e| ApiError::internal(lang, e))?
+    let account = s
+        .store
+        .account_by_id(session.account_id)
+        .map_err(|e| ApiError::internal(lang, e))?
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", lang))?;
     if normalize_email(&req.confirm_email, lang).ok().as_deref() != Some(account.email.as_str()) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "confirm_mismatch", lang));
@@ -664,7 +720,12 @@ mod tests {
         let (release, wait) = std::sync::mpsc::channel();
         let worker = pool.clone();
         let request = tokio::spawn(async move {
-            worker.run(Lang::En, move || { let _ = started.send(()); wait.recv().unwrap(); }).await
+            worker
+                .run(Lang::En, move || {
+                    let _ = started.send(());
+                    wait.recv().unwrap();
+                })
+                .await
         });
         running.await.unwrap();
         request.abort();
@@ -673,8 +734,12 @@ mod tests {
         assert!(matches!(rejected, Err(ApiError { status: StatusCode::TOO_MANY_REQUESTS, .. })));
         release.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while pool.slots.available_permits() == 0 { tokio::task::yield_now().await; }
-        }).await.unwrap();
+            while pool.slots.available_permits() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
         assert!(pool.run(Lang::En, || 42).await.is_ok());
     }
 

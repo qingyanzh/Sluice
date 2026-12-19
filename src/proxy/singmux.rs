@@ -8,11 +8,11 @@
 //! prior knowledge, one `CONNECT localhost` request per stream, the default in sing-box and
 //! mihomo). `yamux` is not implemented. With padding, the session header is version 1 and
 //! the first 16 writes and reads each way carry 256–767 bytes of padding.
+use parking_lot::Mutex as StdMutex;
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
-use parking_lot::Mutex as StdMutex;
 use std::task::{Context, Poll};
 
 use anyhow::{anyhow, bail, Result};
@@ -82,7 +82,9 @@ impl MuxOptions {
         let padding = flag(params.remove("smux-padding"), "smux-padding")?;
         let only_tcp = flag(params.remove("smux-only-tcp"), "smux-only-tcp")?;
         if !enabled {
-            if protocol.is_some() || padding || only_tcp { bail!("smux options need smux=true"); }
+            if protocol.is_some() || padding || only_tcp {
+                bail!("smux options need smux=true");
+            }
             return Ok(None);
         }
         Ok(Some(MuxOptions { protocol: Protocol::parse(protocol.as_deref().unwrap_or(""))?, padding, only_tcp }))
@@ -90,9 +92,15 @@ impl MuxOptions {
 
     pub fn parts(&self) -> Vec<String> {
         let mut parts = vec!["smux=true".to_string()];
-        if self.protocol != Protocol::H2Mux { parts.push(format!("smux-protocol={}", self.protocol.as_str())); }
-        if self.padding { parts.push("smux-padding=true".into()); }
-        if self.only_tcp { parts.push("smux-only-tcp=true".into()); }
+        if self.protocol != Protocol::H2Mux {
+            parts.push(format!("smux-protocol={}", self.protocol.as_str()));
+        }
+        if self.padding {
+            parts.push("smux-padding=true".into());
+        }
+        if self.only_tcp {
+            parts.push("smux-only-tcp=true".into());
+        }
         parts
     }
 }
@@ -215,7 +223,9 @@ impl Mux {
     }
 
     pub async fn open_udp(&self, first: &Target) -> Result<UdpPipe> {
-        if self.options.only_tcp { return self.base.open_udp(first).await; }
+        if self.options.only_tcp {
+            return self.base.open_udp(first).await;
+        }
         let stream = self.open().await?;
         Self::udp_over(stream, first).await
     }
@@ -232,7 +242,9 @@ fn stream_request(flags: u16, target: &Target) -> Result<Vec<u8>> {
 
 /// The session header: `version protocol [padding [len(u16) bytes]]`.
 fn session_header(options: &MuxOptions) -> Vec<u8> {
-    if !options.padding { return vec![0, options.protocol.number()]; }
+    if !options.padding {
+        return vec![0, options.protocol.number()];
+    }
     let len = rand::thread_rng().gen_range(256..768usize);
     let mut out = vec![1, options.protocol.number(), 1];
     out.extend_from_slice(&(len as u16).to_be_bytes());
@@ -258,7 +270,9 @@ impl Session {
                 let closed = Arc::new(AtomicBool::new(false));
                 let flag = closed.clone();
                 let driver = tokio::spawn(async move {
-                    if let Err(e) = connection.await { debug!("sing-mux h2mux: session ended: {e}"); }
+                    if let Err(e) = connection.await {
+                        debug!("sing-mux h2mux: session ended: {e}");
+                    }
                     flag.store(true, Ordering::Relaxed);
                 });
                 Session::H2 { client, closed, driver }
@@ -276,7 +290,10 @@ impl Session {
     fn close(&self) {
         match self {
             Session::Smux(s) => s.close(),
-            Session::H2 { closed, driver, .. } => { closed.store(true, Ordering::Relaxed); driver.abort(); }
+            Session::H2 { closed, driver, .. } => {
+                closed.store(true, Ordering::Relaxed);
+                driver.abort();
+            }
         }
     }
 
@@ -293,7 +310,9 @@ impl Session {
 }
 
 impl Drop for Session {
-    fn drop(&mut self) { self.close(); }
+    fn drop(&mut self) {
+        self.close();
+    }
 }
 
 /// One h2mux stream: writes go out as the request body at once; reads wait for the
@@ -314,8 +333,7 @@ fn h2_bridge(mut send: h2::SendStream<Bytes>, response: h2::client::ResponseFutu
                 let mut data = Bytes::copy_from_slice(&buf[..count]);
                 while !data.is_empty() {
                     send.reserve_capacity(data.len());
-                    let capacity = std::future::poll_fn(|cx| send.poll_capacity(cx)).await
-                        .ok_or_else(|| anyhow!("h2mux stream closed"))??;
+                    let capacity = std::future::poll_fn(|cx| send.poll_capacity(cx)).await.ok_or_else(|| anyhow!("h2mux stream closed"))??;
                     if capacity > 0 {
                         let chunk = data.split_to(capacity.min(data.len()));
                         send.send_data(chunk, false)?;
@@ -338,7 +356,9 @@ fn h2_bridge(mut send: h2::SendStream<Bytes>, response: h2::client::ResponseFutu
             output.shutdown().await?;
             Ok::<_, anyhow::Error>(())
         };
-        if let Err(e) = tokio::try_join!(upload, download) { debug!("sing-mux h2mux stream: {e:#}"); }
+        if let Err(e) = tokio::try_join!(upload, download) {
+            debug!("sing-mux h2mux stream: {e:#}");
+        }
     });
     crate::util::keep_stream(Box::new(app), tasks)
 }
@@ -376,13 +396,13 @@ impl Drop for SmuxStreamOwner {
     fn drop(&mut self) {
         self.tasks.abort_all();
         self.streams.lock().remove(&self.sid);
-        if !self.finished.swap(true, Ordering::Relaxed)
-            && self.frames.try_send(smux_frame(CMD_FIN, self.sid, &[])).is_err()
-        {
+        if !self.finished.swap(true, Ordering::Relaxed) && self.frames.try_send(smux_frame(CMD_FIN, self.sid, &[])).is_err() {
             // A lost FIN leaves an unreachable server stream on a live session.
             // Bound cleanup by closing that session instead of spawning waiters.
             self.closed.store(true, Ordering::Relaxed);
-            for task in &self.session_tasks { task.abort(); }
+            for task in &self.session_tasks {
+                task.abort();
+            }
             self.streams.lock().clear();
         }
     }
@@ -405,7 +425,9 @@ impl SmuxSession {
         let writer_closed = closed.clone();
         let writer = tokio::spawn(async move {
             while let Some(frame) = queue.recv().await {
-                if wr.write_all(&frame).await.is_err() || wr.flush().await.is_err() { break; }
+                if wr.write_all(&frame).await.is_err() || wr.flush().await.is_err() {
+                    break;
+                }
             }
             writer_closed.store(true, Ordering::Relaxed);
         });
@@ -427,17 +449,24 @@ impl SmuxSession {
                         CMD_PSH if !payload.is_empty() => {
                             let sender = table.lock().get(&sid).cloned();
                             if let Some(sender) = sender {
-                                if sender.send(payload).await.is_err() { table.lock().remove(&sid); }
+                                if sender.send(payload).await.is_err() {
+                                    table.lock().remove(&sid);
+                                }
                             }
                         }
                         // Dropping the sender ends that stream's reads.
-                        CMD_FIN => { table.lock().remove(&sid); }
+                        CMD_FIN => {
+                            table.lock().remove(&sid);
+                        }
                         CMD_SYN | CMD_NOP | CMD_PSH => {}
                         _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "smux: unknown command")),
                     }
                 }
-            }.await;
-            if let Err(e) = result { debug!("sing-mux smux: session ended: {e}"); }
+            }
+            .await;
+            if let Err(e) = result {
+                debug!("sing-mux smux: session ended: {e}");
+            }
             reader_closed.store(true, Ordering::Relaxed);
             table.lock().clear();
         });
@@ -446,12 +475,16 @@ impl SmuxSession {
 
     fn close(&self) {
         self.closed.store(true, Ordering::Relaxed);
-        for task in &self.tasks { task.abort(); }
+        for task in &self.tasks {
+            task.abort();
+        }
         self.streams.lock().clear();
     }
 
     async fn open(&self) -> Result<BoxStream> {
-        if self.closed.load(Ordering::Relaxed) { bail!("smux session closed"); }
+        if self.closed.load(Ordering::Relaxed) {
+            bail!("smux session closed");
+        }
         // The client's first stream is 3, then 5, 7… (xtaci/smux).
         let sid = self.next.fetch_add(2, Ordering::Relaxed) + 2;
         let (incoming, mut received) = mpsc::channel::<Vec<u8>>(128);
@@ -471,26 +504,42 @@ impl SmuxSession {
                 loop {
                     match input.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => if frames.send(smux_frame(CMD_PSH, sid, &buf[..n])).await.is_err() { return },
+                        Ok(n) => {
+                            if frames.send(smux_frame(CMD_PSH, sid, &buf[..n])).await.is_err() {
+                                return;
+                            }
+                        }
                     }
                 }
                 if let Ok(permit) = frames.reserve().await {
-                    if !closing.swap(true, Ordering::Relaxed) { permit.send(smux_frame(CMD_FIN, sid, &[])); }
+                    if !closing.swap(true, Ordering::Relaxed) {
+                        permit.send(smux_frame(CMD_FIN, sid, &[]));
+                    }
                 }
             };
             let download = async {
                 while let Some(data) = received.recv().await {
-                    if output.write_all(&data).await.is_err() { break; }
+                    if output.write_all(&data).await.is_err() {
+                        break;
+                    }
                 }
                 let _ = output.shutdown().await;
             };
             tokio::join!(upload, download);
             streams.lock().remove(&sid);
         });
-        Ok(crate::util::keep_stream(Box::new(app), SmuxStreamOwner {
-            tasks, frames: self.frames.clone(), streams: self.streams.clone(), sid, finished,
-            closed: self.closed.clone(), session_tasks: self.tasks.each_ref().map(|task| task.abort_handle()),
-        }))
+        Ok(crate::util::keep_stream(
+            Box::new(app),
+            SmuxStreamOwner {
+                tasks,
+                frames: self.frames.clone(),
+                streams: self.streams.clone(),
+                sid,
+                finished,
+                closed: self.closed.clone(),
+                session_tasks: self.tasks.each_ref().map(|task| task.abort_handle()),
+            },
+        ))
     }
 }
 
@@ -507,7 +556,9 @@ enum Status {
 }
 
 impl StatusChecked {
-    fn new(inner: BoxStream) -> Self { StatusChecked { inner, state: Status::Pending(Vec::new()) } }
+    fn new(inner: BoxStream) -> Self {
+        StatusChecked { inner, state: Status::Pending(Vec::new()) }
+    }
 }
 
 /// The error message in `buf` after the status byte, once it is complete.
@@ -517,11 +568,17 @@ fn error_message(buf: &[u8]) -> Option<String> {
         let byte = *buf.get(at)?;
         at += 1;
         len |= ((byte & 0x7f) as usize) << shift;
-        if byte & 0x80 == 0 { break; }
+        if byte & 0x80 == 0 {
+            break;
+        }
         shift += 7;
-        if shift > 28 { return Some("malformed error".into()); }
+        if shift > 28 {
+            return Some("malformed error".into());
+        }
     }
-    if len > 4096 { return Some("error message exceeds 4096 bytes".into()); }
+    if len > 4096 {
+        return Some("error message exceeds 4096 bytes".into());
+    }
     buf.get(at..at + len).map(|m| String::from_utf8_lossy(m).into_owned())
 }
 
@@ -571,7 +628,9 @@ impl AsyncRead for StatusChecked {
                     return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "sing-mux: stream closed before its status")));
                 }
                 Poll::Ready(Ok(())) => {
-                    if let Status::Pending(buf) = &mut this.state { buf.extend_from_slice(read.filled()); }
+                    if let Status::Pending(buf) = &mut this.state {
+                        buf.extend_from_slice(read.filled());
+                    }
                 }
             }
         }
@@ -643,7 +702,9 @@ impl Padded {
         while !self.pending.is_empty() {
             match Pin::new(&mut self.inner).poll_write(cx, &self.pending) {
                 Poll::Ready(Ok(0)) => return Poll::Ready(Err(std::io::ErrorKind::WriteZero.into())),
-                Poll::Ready(Ok(n)) => { self.pending.drain(..n); }
+                Poll::Ready(Ok(n)) => {
+                    self.pending.drain(..n);
+                }
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Pending => return Poll::Pending,
             }
@@ -655,7 +716,9 @@ impl Padded {
 impl AsyncWrite for Padded {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
         let this = &mut *self;
-        if this.drain(cx)?.is_pending() { return Poll::Pending; }
+        if this.drain(cx)?.is_pending() {
+            return Poll::Pending;
+        }
         if this.written >= PADDED_FRAMES || data.is_empty() {
             return Pin::new(&mut this.inner).poll_write(cx, data);
         }
@@ -673,11 +736,15 @@ impl AsyncWrite for Padded {
         Poll::Ready(Ok(chunk.len()))
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        if self.drain(cx)?.is_pending() { return Poll::Pending; }
+        if self.drain(cx)?.is_pending() {
+            return Poll::Pending;
+        }
         Pin::new(&mut self.inner).poll_flush(cx)
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        if self.drain(cx)?.is_pending() { return Poll::Pending; }
+        if self.drain(cx)?.is_pending() {
+            return Poll::Pending;
+        }
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
@@ -692,7 +759,9 @@ impl AsyncRead for Padded {
                 return match Pin::new(&mut this.inner).poll_read(cx, &mut limited) {
                     Poll::Ready(Ok(())) => {
                         let n = limited.filled().len();
-                        if n == 0 { return Poll::Ready(Err(std::io::ErrorKind::UnexpectedEof.into())); }
+                        if n == 0 {
+                            return Poll::Ready(Err(std::io::ErrorKind::UnexpectedEof.into()));
+                        }
                         out.advance(n);
                         this.data_left -= n;
                         Poll::Ready(Ok(()))
@@ -706,7 +775,10 @@ impl AsyncRead for Padded {
                 let mut buf = ReadBuf::new(&mut skip[..want]);
                 match Pin::new(&mut this.inner).poll_read(cx, &mut buf) {
                     Poll::Ready(Ok(())) if buf.filled().is_empty() => return Poll::Ready(Err(std::io::ErrorKind::UnexpectedEof.into())),
-                    Poll::Ready(Ok(())) => { this.pad_left -= buf.filled().len(); continue; }
+                    Poll::Ready(Ok(())) => {
+                        this.pad_left -= buf.filled().len();
+                        continue;
+                    }
                     Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                     Poll::Pending => return Poll::Pending,
                 }

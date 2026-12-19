@@ -8,7 +8,9 @@ use tokio::io::DuplexStream;
 
 const URL: &str = "http://fixture.test/check";
 
-fn router(text: &str) -> Router { Router::new(&Config::parse(text).unwrap()).unwrap() }
+fn router(text: &str) -> Router {
+    Router::new(&Config::parse(text).unwrap()).unwrap()
+}
 
 /// A router whose next DIRECT stream is the client side of a pipe, opened after `open`.
 fn with_stream(open: Duration) -> (Router, DuplexStream) {
@@ -24,14 +26,21 @@ async fn request(server: &mut DuplexStream) -> Option<String> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
-        if server.read(&mut byte).await.ok()? == 0 { return None; }
+        if server.read(&mut byte).await.ok()? == 0 {
+            return None;
+        }
         head.push(byte[0]);
     }
     Some(String::from_utf8(head).unwrap())
 }
 
 /// A server that answers the first request after `first` and the second after `second`.
-fn answering(mut server: DuplexStream, first: Duration, first_reply: &'static str, second: Option<(Duration, &'static str)>) -> tokio::task::JoinHandle<Vec<String>> {
+fn answering(
+    mut server: DuplexStream,
+    first: Duration,
+    first_reply: &'static str,
+    second: Option<(Duration, &'static str)>,
+) -> tokio::task::JoinHandle<Vec<String>> {
     tokio::spawn(async move {
         let mut seen = Vec::new();
         seen.push(request(&mut server).await.unwrap());
@@ -54,8 +63,12 @@ fn answering(mut server: DuplexStream, first: Duration, first_reply: &'static st
 #[tokio::test(start_paused = true)]
 async fn each_reading_ends_at_its_own_boundary() {
     let (r, server) = with_stream(Duration::from_millis(20));
-    let fixture = answering(server, Duration::from_millis(30), "HTTP/1.1 204 No Content\r\n\r\n",
-        Some((Duration::from_millis(7), "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")));
+    let fixture = answering(
+        server,
+        Duration::from_millis(30),
+        "HTTP/1.1 204 No Content\r\n\r\n",
+        Some((Duration::from_millis(7), "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")),
+    );
     let test = r.test_node("DIRECT", URL, PROBE_TIMEOUT, Source::Manual).await.unwrap();
     assert_eq!(test.readings, Readings { connect_ms: 20, first_response_ms: 50, rtt_ms: Some(7), rtt_unavailable: None });
     assert_eq!(test.status, 204);
@@ -98,7 +111,9 @@ async fn a_connection_that_cannot_be_reused_has_no_round_trip_and_says_why() {
                 drop(server);
                 Vec::new()
             })
-        } else { answering(server, Duration::from_millis(10), first_reply, second) };
+        } else {
+            answering(server, Duration::from_millis(10), first_reply, second)
+        };
         let test = r.test_node("DIRECT", URL, PROBE_TIMEOUT, Source::Background).await.unwrap_or_else(|e| panic!("{case}: {e:#}"));
         assert_eq!((test.readings.connect_ms, test.readings.first_response_ms, test.readings.rtt_ms), (5, 15, None), "{case}");
         let why = test.readings.rtt_unavailable.clone().unwrap_or_default();
@@ -113,16 +128,28 @@ async fn a_connection_that_cannot_be_reused_has_no_round_trip_and_says_why() {
 async fn failures_and_timeouts_rest_on_the_first_request_and_each_is_recorded() {
     // Never answered: a timeout in the phase it stopped in, as before.
     let (r, mut server) = with_stream(Duration::ZERO);
-    let silent = tokio::spawn(async move { request(&mut server).await; tokio::time::sleep(Duration::from_secs(3600)).await; drop(server); });
+    let silent = tokio::spawn(async move {
+        request(&mut server).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        drop(server);
+    });
     let error = r.test_node("DIRECT", URL, Duration::from_millis(500), Source::Api).await.err().unwrap().to_string();
     assert!(error.contains("timed out after 500ms while waiting for HTTP response"), "{error}");
     silent.abort();
     // An error status fails the test whatever a second request would say.
-    *r.test_streams.lock() = Some(std::iter::repeat_with(|| {
-        let (client, mut server) = tokio::io::duplex(4096);
-        tokio::spawn(async move { request(&mut server).await; server.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await.unwrap(); let _ = server.read_to_end(&mut Vec::new()).await; });
-        ("DIRECT".to_string(), Box::new(client) as BoxStream)
-    }).take(2).collect());
+    *r.test_streams.lock() = Some(
+        std::iter::repeat_with(|| {
+            let (client, mut server) = tokio::io::duplex(4096);
+            tokio::spawn(async move {
+                request(&mut server).await;
+                server.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await.unwrap();
+                let _ = server.read_to_end(&mut Vec::new()).await;
+            });
+            ("DIRECT".to_string(), Box::new(client) as BoxStream)
+        })
+        .take(2)
+        .collect(),
+    );
     for _ in 0..2 {
         let error = r.test_node("DIRECT", URL, PROBE_TIMEOUT, Source::Api).await.err().unwrap().to_string();
         assert!(error.contains("HTTP 502"), "{error}");
@@ -146,7 +173,9 @@ async fn equal_readings_in_a_row_are_each_recorded_whoever_asked() {
         queue.push_back(("DIRECT".to_string(), Box::new(client) as BoxStream));
     }
     *r.test_streams.lock() = Some(queue);
-    for source in sources { r.test_node("DIRECT", URL, PROBE_TIMEOUT, source).await.unwrap(); }
+    for source in sources {
+        r.test_node("DIRECT", URL, PROBE_TIMEOUT, source).await.unwrap();
+    }
     let records = r.test_history().query(&[], 0).records;
     assert_eq!(records.iter().map(|r| r.source).collect::<Vec<_>>(), sources);
     assert!(records.iter().all(|r| (r.connect_ms, r.first_response_ms, r.rtt_ms) == (Some(0), Some(40), Some(9))));
@@ -161,10 +190,15 @@ fn reuse_follows_the_response_head() {
 }
 
 fn passed(connect: u64, first: u64, rtt: Option<u64>) -> HealthCheck {
-    HealthCheck { readings: Some(Readings { connect_ms: connect, first_response_ms: first, rtt_ms: rtt, rtt_unavailable: rtt.is_none().then(|| "closed".into()) }), error: None }
+    HealthCheck {
+        readings: Some(Readings { connect_ms: connect, first_response_ms: first, rtt_ms: rtt, rtt_unavailable: rtt.is_none().then(|| "closed".into()) }),
+        error: None,
+    }
 }
 
-fn failed() -> HealthCheck { HealthCheck { readings: None, error: Some("refused".into()) } }
+fn failed() -> HealthCheck {
+    HealthCheck { readings: None, error: Some("refused".into()) }
+}
 
 #[test]
 fn url_test_compares_the_chosen_reading_with_tolerance_in_that_reading() {
@@ -209,7 +243,9 @@ async fn a_url_test_group_selects_by_its_parameter() {
     // Quick opens its tunnel and answers first sooner; Near has the shorter round trip.
     // A tolerance written without a reading is in first responses (`LEGACY_TOLERANCE_METRIC`).
     for (metric, expected) in [(", latency-metric=rtt", "Near"), ("", "Quick"), (", latency-metric=first-response", "Quick")] {
-        let r = Arc::new(router(&format!("[Proxy Group]\nNear = select, DIRECT\nQuick = select, DIRECT\nAuto = url-test, Quick, Near, url={URL}, tolerance=0{metric}\n[Rule]\nFINAL,Auto\n")));
+        let r = Arc::new(router(&format!(
+            "[Proxy Group]\nNear = select, DIRECT\nQuick = select, DIRECT\nAuto = url-test, Quick, Near, url={URL}, tolerance=0{metric}\n[Rule]\nFINAL,Auto\n"
+        )));
         // Starts from the other option, so the expected one is a switch.
         r.selected.write().insert("Auto".into(), if expected == "Near" { "Quick" } else { "Near" }.into());
         // One option at a time (concurrency 1), so each takes its own fixture: Quick, then Near.
@@ -235,7 +271,8 @@ async fn a_url_test_group_selects_by_its_parameter() {
         assert_eq!((quick.connect_ms, quick.first_response_ms, quick.rtt_ms), (10, 100, Some(90)));
         let group = r.groups().into_iter().find(|g| g.name == "Auto").unwrap();
         assert_eq!(group.selected, expected, "{metric:?}");
-        let expected_metric = if metric.is_empty() { crate::config::LEGACY_TOLERANCE_METRIC } else { LatencyMetric::parse(metric.rsplit('=').next().unwrap()).unwrap() };
+        let expected_metric =
+            if metric.is_empty() { crate::config::LEGACY_TOLERANCE_METRIC } else { LatencyMetric::parse(metric.rsplit('=').next().unwrap()).unwrap() };
         assert_eq!(group.latency_metric, Some(expected_metric));
     }
 }
@@ -248,7 +285,10 @@ fn the_parameter_parses_defaults_and_belongs_to_url_test_only() {
     let first = parse("Auto = url-test, A, B, latency-metric=first-response, tolerance=30").unwrap();
     assert_eq!(first.kind, GroupKind::UrlTest { tolerance_ms: 30, metric: LatencyMetric::FirstResponse });
     assert_eq!(parse(&first.to_line()).unwrap().kind, first.kind);
-    assert_eq!(parse("Auto = url-test, A, latency-metric=FIRST-RESPONSE").unwrap().kind, GroupKind::UrlTest { tolerance_ms: 100, metric: LatencyMetric::FirstResponse });
+    assert_eq!(
+        parse("Auto = url-test, A, latency-metric=FIRST-RESPONSE").unwrap().kind,
+        GroupKind::UrlTest { tolerance_ms: 100, metric: LatencyMetric::FirstResponse }
+    );
     assert!(parse("Auto = url-test, A, latency-metric=median").unwrap_err().to_string().contains("rtt or first-response"));
     // Connect time stops at different points for different protocols: never a basis for choosing.
     assert!(parse("Auto = url-test, A, latency-metric=connect").unwrap_err().to_string().contains("not supported"));
@@ -318,7 +358,9 @@ async fn a_head_in_pieces_still_gives_a_round_trip_and_late_stray_bytes_only_los
 
 #[tokio::test(start_paused = true)]
 async fn a_group_whose_servers_hold_the_second_request_finishes_in_the_short_budget() {
-    let r = Arc::new(router(&format!("[Proxy Group]\nA = select, DIRECT\nB = select, DIRECT\nC = select, DIRECT\nAuto = url-test, A, B, C, url={URL}\n[Rule]\nFINAL,Auto\n")));
+    let r = Arc::new(router(&format!(
+        "[Proxy Group]\nA = select, DIRECT\nB = select, DIRECT\nC = select, DIRECT\nAuto = url-test, A, B, C, url={URL}\n[Rule]\nFINAL,Auto\n"
+    )));
     let mut queue = std::collections::VecDeque::new();
     for _ in 0..3 {
         let (client, server) = tokio::io::duplex(4096);
@@ -339,8 +381,11 @@ async fn over_https_connect_time_stops_before_the_target_tls_and_both_requests_s
     let fixture = tokio::spawn(async move {
         let cert = rcgen::generate_simple_self_signed(vec!["fixture.test".into()]).unwrap();
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into())).unwrap();
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into()))
+            .unwrap();
         // The target answers TLS only at 25 ms, after the tunnel opened at 10: that wait belongs
         // to the first response, not to connect time.
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -349,7 +394,10 @@ async fn over_https_connect_time_stops_before_the_target_tls_and_both_requests_s
         for (delay, reply) in [(30, "HTTP/1.1 204 No Content\r\n\r\n"), (7, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")] {
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
-            while !head.ends_with(b"\r\n\r\n") { tls.read_exact(&mut byte).await.unwrap(); head.push(byte[0]); }
+            while !head.ends_with(b"\r\n\r\n") {
+                tls.read_exact(&mut byte).await.unwrap();
+                head.push(byte[0]);
+            }
             heads.push(String::from_utf8(head).unwrap());
             tokio::time::sleep(Duration::from_millis(delay)).await;
             tls.write_all(reply.as_bytes()).await.unwrap();
@@ -369,7 +417,12 @@ async fn serve_target<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(s
     for reply in ["HTTP/1.1 204 No Content\r\n\r\n", "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"] {
         let mut head = Vec::new();
         let mut byte = [0u8; 1];
-        while !head.ends_with(b"\r\n\r\n") { if stream.read(&mut byte).await.unwrap() == 0 { return; } head.push(byte[0]); }
+        while !head.ends_with(b"\r\n\r\n") {
+            if stream.read(&mut byte).await.unwrap() == 0 {
+                return;
+            }
+            head.push(byte[0]);
+        }
         stream.write_all(reply.as_bytes()).await.unwrap();
     }
 }
@@ -410,8 +463,12 @@ async fn a_shadowsocks_node_sends_without_waiting_so_reaching_the_target_is_in_t
         let (mut plain, plain_in) = tokio::io::duplex(4096);
         let (reply_out, reply) = tokio::io::duplex(4096);
         let (k1, k2) = (key.clone(), key);
-        tokio::spawn(async move { let _ = decrypt_loop(Method::Aes128Gcm, &k1, rd, plain_in).await; });
-        tokio::spawn(async move { let _ = encrypt_loop(Method::Aes128Gcm, &k2, Vec::new(), reply, wr).await; });
+        tokio::spawn(async move {
+            let _ = decrypt_loop(Method::Aes128Gcm, &k1, rd, plain_in).await;
+        });
+        tokio::spawn(async move {
+            let _ = encrypt_loop(Method::Aes128Gcm, &k2, Vec::new(), reply, wr).await;
+        });
         let mut address = [0u8; 7]; // ATYP=1 addr(4) port(2)
         plain.read_exact(&mut address).await.unwrap();
         tokio::time::sleep(NODE_TO_TARGET).await;

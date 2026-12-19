@@ -1,9 +1,9 @@
+use parking_lot::RwLock;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use parking_lot::RwLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -12,14 +12,14 @@ use rand::Rng;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::config::{Config, GroupDef, GroupKind, ProxyDef};
-use crate::rule::{ConnInfo, Matcher, Rule};
-use crate::proxy::ss::SsServer;
-use crate::transport::Transport;
-use crate::proxy::trojan::TrojanServer;
 use crate::proxy::hysteria::HysteriaServer;
 use crate::proxy::hysteria2::Hy2Server;
+use crate::proxy::ss::SsServer;
+use crate::proxy::trojan::TrojanServer;
 use crate::proxy::vless::VlessServer;
 use crate::proxy::vmess::VmessServer;
+use crate::rule::{ConnInfo, Matcher, Rule};
+use crate::transport::Transport;
 use crate::util::{connect_tcp, BoxStream, Host, Target};
 
 tokio::task_local! {
@@ -36,21 +36,22 @@ pub(crate) async fn preview_route<T>(future: impl Future<Output = T>) -> T {
 
 /// A decision made for Sluice's own look ahead (a route preview, a service check): no app asked,
 /// so it is never a guard's refusal of an app, never in its tally or its recent list.
-pub(crate) fn previewing() -> bool { PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false) }
+pub(crate) fn previewing() -> bool {
+    PREVIEW_ROUTE.try_with(|preview| *preview).unwrap_or(false)
+}
 mod destination;
 mod guard;
-mod privacy;
-mod health;
-mod relay;
-mod rules;
-mod trace;
 #[cfg(test)]
 mod guard_tests;
+mod health;
 #[cfg(test)]
 mod latency_tests;
+mod privacy;
+mod relay;
+mod rules;
 #[cfg(test)]
 mod tests;
-
+mod trace;
 
 // Built once at startup and kept in a map; boxing the big variants would buy nothing.
 #[allow(clippy::large_enum_variant)]
@@ -86,7 +87,7 @@ pub type RuleSetUse = (Vec<Arc<crate::ruleset::RuleSet>>, Vec<(usize, String, St
 
 pub struct Router {
     #[cfg(test)]
-    pub(crate) test_streams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,BoxStream)>>>,
+    pub(crate) test_streams: parking_lot::Mutex<Option<std::collections::VecDeque<(String, BoxStream)>>>,
     /// How long opening each queued test stream takes (the proxy handshake a fixture stands
     /// for), in queue order; none left means at once.
     /// Accepts any certificate from a probe's https:// test target (fixtures sign their own).
@@ -95,7 +96,7 @@ pub struct Router {
     #[cfg(test)]
     pub(crate) test_open_delays: parking_lot::Mutex<std::collections::VecDeque<Duration>>,
     #[cfg(test)]
-    pub(crate) test_datagrams: parking_lot::Mutex<Option<std::collections::VecDeque<(String,crate::udp::UdpPipe)>>>,
+    pub(crate) test_datagrams: parking_lot::Mutex<Option<std::collections::VecDeque<(String, crate::udp::UdpPipe)>>>,
     pub scripts: Arc<crate::script::ScriptHost>,
     pub(crate) script_ports: Vec<u16>,
     /// The programs behind external nodes (canonical paths): their own connections leave
@@ -169,17 +170,22 @@ impl Maintenance {
         tokio::pin!(work, stopped);
         std::future::poll_fn(|cx| {
             let _active = self.polling.read();
-            if stopped.as_mut().poll(cx).is_ready() { return std::task::Poll::Ready(None); }
+            if stopped.as_mut().poll(cx).is_ready() {
+                return std::task::Poll::Ready(None);
+            }
             // Check cancellation on every resumption, including after awaited probes,
             // network captures and sleeps. The lock covers synchronous guard effects
             // in this poll, and is released whenever the work yields.
             work.as_mut().poll(cx).map(Some)
-        }).await
+        })
+        .await
     }
 
     fn spawn(self: &Arc<Self>, work: impl Future<Output = ()> + Send + 'static) {
         let maintenance = self.clone();
-        tokio::spawn(async move { maintenance.run(work).await; });
+        tokio::spawn(async move {
+            maintenance.run(work).await;
+        });
     }
 }
 
@@ -273,7 +279,9 @@ impl HealthCheck {
         }
     }
 
-    pub fn passed(&self) -> bool { self.readings.is_some() }
+    pub fn passed(&self) -> bool {
+        self.readings.is_some()
+    }
 
     pub fn reading(&self, metric: crate::config::LatencyMetric) -> Option<u64> {
         self.readings.as_ref().and_then(|r| r.get(metric))
@@ -334,9 +342,13 @@ fn kind_name(k: &GroupKind) -> &'static str {
 
 /// Splits an `http://host[:port]/path` test URL.
 fn parse_test_url(url: &str) -> Result<(Target, String)> {
-    let (rest, port) = if let Some(rest) = url.strip_prefix("http://") { (rest, 80) }
-        else if let Some(rest) = url.strip_prefix("https://") { (rest, 443) }
-        else { bail!("test url must be http:// or https:// ({url})"); };
+    let (rest, port) = if let Some(rest) = url.strip_prefix("http://") {
+        (rest, 80)
+    } else if let Some(rest) = url.strip_prefix("https://") {
+        (rest, 443)
+    } else {
+        bail!("test url must be http:// or https:// ({url})");
+    };
     let (authority, path) = rest.find('/').map_or((rest, "/"), |i| (&rest[..i], &rest[i..]));
     Ok((Target::parse_authority(authority, port)?, path.to_string()))
 }
@@ -360,7 +372,9 @@ pub struct Decision {
 }
 
 impl Decision {
-    pub(crate) fn path(&self) -> &[String] { &self.path }
+    pub(crate) fn path(&self) -> &[String] {
+        &self.path
+    }
 }
 
 /// The outbound for one proxy definition. Fails when its settings cannot be used
@@ -400,24 +414,29 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
             let transport = Transport::new("127.0.0.1".into(), program.port, false, None, false, None)?;
             Outbound::Upstream(crate::upstream::Upstream::new(transport, crate::upstream::Protocol::Socks5, None, None)?.with_program(program))
         }
-        ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => {
-            Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::Socks5, username, password)?)
-        }
-        ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } => {
-            Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::http2(server, port, tls, sni, skip_cert_verify)?)?, crate::upstream::Protocol::H2Connect, username, password)?)
-        }
-        ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
-            Outbound::Upstream(crate::upstream::Upstream::new(configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?, crate::upstream::Protocol::HttpConnect, username, password)?)
-        }
+        ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify } => Outbound::Upstream(crate::upstream::Upstream::new(
+            configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?,
+            crate::upstream::Protocol::Socks5,
+            username,
+            password,
+        )?),
+        ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify } => Outbound::Upstream(crate::upstream::Upstream::new(
+            configure_tls(Transport::http2(server, port, tls, sni, skip_cert_verify)?)?,
+            crate::upstream::Protocol::H2Connect,
+            username,
+            password,
+        )?),
+        ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => Outbound::Upstream(crate::upstream::Upstream::new(
+            configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, None)?)?,
+            crate::upstream::Protocol::HttpConnect,
+            username,
+            password,
+        )?),
 
-        ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
-            Outbound::Shadowsocks(SsServer::new(server, port, &method, &password, plugin)?)
-        }
+        ProxyDef::Shadowsocks { server, port, method, password, plugin } => Outbound::Shadowsocks(SsServer::new(server, port, &method, &password, plugin)?),
         ProxyDef::Direct(config) if config.interface.is_empty() => Outbound::Direct,
         ProxyDef::Direct(config) => Outbound::BoundDirect(crate::direct::BoundDirect::new(config)),
-        ProxyDef::Ssr(config) => {
-            Outbound::Ssr(crate::proxy::ssr::SsrServer::new(config)?)
-        }
+        ProxyDef::Ssr(config) => Outbound::Ssr(crate::proxy::ssr::SsrServer::new(config)?),
         ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
             let transport = Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?;
             Outbound::AnyTls(crate::proxy::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
@@ -440,12 +459,24 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
                 flow.as_deref(),
             )?)
         }
-        ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, up_mbps, down_mbps } => {
-            Outbound::Hysteria2(Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?
-                .with_bandwidth(crate::proxy::hysteria::rate_bps(up_mbps.unwrap_or(0))?, crate::proxy::hysteria::rate_bps(down_mbps.unwrap_or(0))?))
-        }
+        ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, up_mbps, down_mbps } => Outbound::Hysteria2(
+            Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?
+                .with_bandwidth(crate::proxy::hysteria::rate_bps(up_mbps.unwrap_or(0))?, crate::proxy::hysteria::rate_bps(down_mbps.unwrap_or(0))?),
+        ),
         ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } => {
-            Outbound::Hysteria(HysteriaServer::new(crate::proxy::hysteria::Settings { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval })?)
+            Outbound::Hysteria(HysteriaServer::new(crate::proxy::hysteria::Settings {
+                server,
+                port,
+                auth,
+                sni,
+                skip_cert_verify,
+                obfs,
+                alpn,
+                up_mbps,
+                down_mbps,
+                ports,
+                hop_interval,
+            })?)
         }
         ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
             let transport = configure_tls(Transport::new(server, port, tls, sni, skip_cert_verify, layer)?)?;
@@ -479,13 +510,20 @@ impl Router {
         for rule in &cfg.dns_rules {
             if let Some(policy) = rule.outbound.as_deref().filter(|policy| !exists(policy)) {
                 return Err(crate::problem::Cause::new(crate::problem::Code::ConfigUnknownPolicy, format!("[DNS Rule] refers to unknown policy {policy:?}"))
-                    .about("dns_rule", rule.matcher.clone()).other(policy).into());
+                    .about("dns_rule", rule.matcher.clone())
+                    .other(policy)
+                    .into());
             }
         }
         for g in &cfg.groups {
             if let Some(bad) = g.options.iter().find(|o| !exists(o)) {
-                return Err(crate::problem::Cause::new(crate::problem::Code::ConfigUnknownPolicy, format!("group {:?} refers to unknown policy {bad:?}", g.name))
-                    .about("group", g.name.clone()).other(bad.clone()).into());
+                return Err(crate::problem::Cause::new(
+                    crate::problem::Code::ConfigUnknownPolicy,
+                    format!("group {:?} refers to unknown policy {bad:?}", g.name),
+                )
+                .about("group", g.name.clone())
+                .other(bad.clone())
+                .into());
             }
         }
         for g in &cfg.groups {
@@ -499,8 +537,13 @@ impl Router {
         }
         for rule in &cfg.rules {
             if !exists(&rule.policy) {
-                return Err(crate::problem::Cause::new(crate::problem::Code::ConfigUnknownPolicy, format!("rule `{rule}` refers to unknown policy {:?}", rule.policy))
-                    .about("rule", rule.to_string()).other(rule.policy.clone()).into());
+                return Err(crate::problem::Cause::new(
+                    crate::problem::Code::ConfigUnknownPolicy,
+                    format!("rule `{rule}` refers to unknown policy {:?}", rule.policy),
+                )
+                .about("rule", rule.to_string())
+                .other(rule.policy.clone())
+                .into());
             }
         }
         if !matches!(cfg.rules.last().map(|r| &r.matcher), Some(Matcher::Final)) {
@@ -537,11 +580,21 @@ impl Router {
             #[cfg(test)]
             test_datagrams: parking_lot::Mutex::new(None),
             scripts: crate::script::ScriptHost::new(cfg),
-            external_programs: cfg.proxies.iter().filter_map(|(_, def)| match def.underlying() {
-                ProxyDef::External(program) => Some(std::fs::canonicalize(&program.exec).map_or_else(|_| program.exec.clone(), |p| p.to_string_lossy().into_owned())),
-                _ => None,
-            }).collect(),
-            script_ports: [&cfg.general.http_listen, &cfg.general.socks5_listen, &cfg.general.api_listen].into_iter().flatten().filter_map(|a| a.rsplit_once(':').and_then(|(_,p)| p.parse().ok())).collect(),
+            external_programs: cfg
+                .proxies
+                .iter()
+                .filter_map(|(_, def)| match def.underlying() {
+                    ProxyDef::External(program) => {
+                        Some(std::fs::canonicalize(&program.exec).map_or_else(|_| program.exec.clone(), |p| p.to_string_lossy().into_owned()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            script_ports: [&cfg.general.http_listen, &cfg.general.socks5_listen, &cfg.general.api_listen]
+                .into_iter()
+                .flatten()
+                .filter_map(|a| a.rsplit_once(':').and_then(|(_, p)| p.parse().ok()))
+                .collect(),
             maintenance: Arc::new(Maintenance::default()),
             script_retests: parking_lot::Mutex::new(HashSet::new()),
             dns: Arc::new(crate::dns::Resolver::new(cfg)?),
@@ -549,19 +602,37 @@ impl Router {
             sniff_tls: cfg.general.sniff_tls.clone(),
             sniff_http: cfg.general.sniff_http.clone(),
             sniff_quic: cfg.general.sniff_quic.clone(),
-            rules: crate::geosite::configure_rules(&cfg.rules, cfg.general.geosite_db.as_deref()
-                .or(cfg.providers.iter().any(|p| p.template && p.path.starts_with("sluice:template/")).then_some(crate::ruleset::SLUICE_GEOSITE))),
+            rules: crate::geosite::configure_rules(
+                &cfg.rules,
+                cfg.general.geosite_db.as_deref().or(cfg
+                    .providers
+                    .iter()
+                    .any(|p| p.template && p.path.starts_with("sluice:template/"))
+                    .then_some(crate::ruleset::SLUICE_GEOSITE)),
+            ),
             rule_index: Default::default(),
             rule_hits: Vec::new(),
-            connection_quality: RwLock::new(outbounds.iter().filter(|(_, out)| !matches!(out, Outbound::Reject))
-                .map(|(name, _)| (name.clone(), Arc::new(parking_lot::Mutex::new(Default::default())))).collect()),
+            connection_quality: RwLock::new(
+                outbounds
+                    .iter()
+                    .filter(|(_, out)| !matches!(out, Outbound::Reject))
+                    .map(|(name, _)| (name.clone(), Arc::new(parking_lot::Mutex::new(Default::default()))))
+                    .collect(),
+            ),
             outbounds,
             library_chains: cfg.library_chains.iter().cloned().collect(),
-            global_nodes: crate::subscription::scoped_node_names(cfg)?.map(|names|names.into_iter().collect()),
+            global_nodes: crate::subscription::scoped_node_names(cfg)?.map(|names| names.into_iter().collect()),
             udp_disabled: cfg.proxies.iter().filter(|(_, def)| !def.udp_enabled()).map(|(name, _)| name.clone()).collect(),
             udp_explicitly_disabled: cfg.proxies.iter().filter(|(_, def)| def.udp_disabled_by_user()).map(|(name, _)| name.clone()).collect(),
-            node_egress: cfg.proxies.iter().filter_map(|(name, def)| def.egress().map(|e| (name.clone(), (
-                (!e.interface.interface.is_empty()).then(|| crate::direct::BoundDirect::new(e.interface.clone())), e.block_quic)))).collect(),
+            node_egress: cfg
+                .proxies
+                .iter()
+                .filter_map(|(name, def)| {
+                    def.egress().map(|e| {
+                        (name.clone(), ((!e.interface.interface.is_empty()).then(|| crate::direct::BoundDirect::new(e.interface.clone())), e.block_quic))
+                    })
+                })
+                .collect(),
             groups: cfg.groups.clone(),
             ipv6: cfg.general.ipv6.unwrap_or(true),
             proxy_targets: cfg.proxies.iter().map(|(name, def)| (name.clone(), def.endpoint())).collect(),
@@ -598,11 +669,12 @@ impl Router {
         // Catches group cycles at load time rather than on first request.
         for g in &router.groups {
             router.resolve(&g.name)?;
-            if g.kind == GroupKind::Relay { router.relay_nodes(&g.name, &mut Vec::new())?; }
+            if g.kind == GroupKind::Relay {
+                router.relay_nodes(&g.name, &mut Vec::new())?;
+            }
         }
         Ok(router)
     }
-
 
     pub(crate) fn country(&self, ip: IpAddr) -> Option<String> {
         let country: maxminddb::geoip2::Country = self.geoip.as_ref()?.lookup(ip).ok()?.decode().ok()??;
@@ -619,10 +691,9 @@ impl Router {
         asn.autonomous_system_organization.map(String::from)
     }
     pub(crate) fn script_network(&self) -> serde_json::Value {
-        let n=self.network.read();
+        let n = self.network.read();
         serde_json::json!({"wifi":{"ssid":n.ssid,"bssid":n.bssid},"v4":{"primaryAddress":n.addresses.iter().find(|ip| ip.is_ipv4()).map(|ip| ip.to_string())},"v6":{"primaryAddress":n.addresses.iter().find(|ip| ip.is_ipv6()).map(|ip| ip.to_string())},"dns":self.dns.script_servers()})
     }
-
 
     fn group(&self, name: &str) -> Option<&GroupDef> {
         self.groups.iter().find(|g| g.name == name)
@@ -657,7 +728,9 @@ impl Router {
                 return Ok(path);
             }
             let g = self.group(&cur).ok_or_else(|| anyhow!("unknown policy {cur:?}"))?;
-            if g.options.is_empty() { bail!("group {:?} has no options", g.name); }
+            if g.options.is_empty() {
+                bail!("group {:?} has no options", g.name);
+            }
             cur = if let GroupKind::Subnet { default, entries } = &g.kind {
                 let network = self.network.read();
                 entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone()
@@ -676,19 +749,25 @@ impl Router {
                     continue;
                 }
                 // Untested options count as healthy; if all failed, try any.
-                let healthy: Vec<&String> =
-                    g.options.iter().filter(|o| latency.get(*o).is_none_or(|l| l.passed())).collect();
+                let healthy: Vec<&String> = g.options.iter().filter(|o| latency.get(*o).is_none_or(|l| l.passed())).collect();
                 let pool: Vec<&String> = if healthy.is_empty() { g.options.iter().collect() } else { healthy };
                 if let Some(target) = target.filter(|_| g.persistent) {
                     // Stable rendezvous hash: ordering changes do not reshuffle destinations.
                     use sha2::{Digest, Sha256};
                     let host = target.host_str();
-                    pool.into_iter().max_by_key(|node| {
-                        let mut hash = Sha256::new();
-                        hash.update(host.as_bytes()); hash.update([0]); hash.update(node.as_bytes());
-                        <[u8; 32]>::from(hash.finalize())
-                    }).unwrap().clone()
-                } else { pool[rand::thread_rng().gen_range(0..pool.len())].clone() }
+                    pool.into_iter()
+                        .max_by_key(|node| {
+                            let mut hash = Sha256::new();
+                            hash.update(host.as_bytes());
+                            hash.update([0]);
+                            hash.update(node.as_bytes());
+                            <[u8; 32]>::from(hash.finalize())
+                        })
+                        .unwrap()
+                        .clone()
+                } else {
+                    pool[rand::thread_rng().gen_range(0..pool.len())].clone()
+                }
             } else {
                 selected[&cur].clone()
             };
@@ -702,14 +781,20 @@ impl Router {
 
     pub fn set_mode(&self, mode: Mode) {
         let changed = std::mem::replace(&mut *self.mode.write(), mode) != mode;
-        if changed { crate::live::policies_changed(); self.reroute_guarded("the outbound mode changed"); }
+        if changed {
+            crate::live::policies_changed();
+            self.reroute_guarded("the outbound mode changed");
+        }
     }
 
     /// Whether `old` routes guarded traffic exactly as this router does: the same guards, rules,
     /// groups and nodes. Selections, the mode and the global exit are carried over on reload.
     /// Each rule with the connections it decided: (index, rule, policy, hits), in order.
     pub fn rule_hits(&self) -> Vec<(usize, String, String, u64)> {
-        self.rules.iter().zip(&self.rule_hits).enumerate()
+        self.rules
+            .iter()
+            .zip(&self.rule_hits)
+            .enumerate()
             .map(|(i, (rule, hits))| (i, rule.matcher.to_string(), rule.policy.clone(), hits.load(std::sync::atomic::Ordering::Relaxed)))
             .collect()
     }
@@ -718,10 +803,14 @@ impl Router {
     pub(super) fn credit_rule(&self, rule: &Rule) {
         let range = self.rules.as_ptr_range();
         let ptr = rule as *const Rule;
-        if !range.contains(&ptr) { return; }
+        if !range.contains(&ptr) {
+            return;
+        }
         // SAFETY: `ptr` lies inside `self.rules` (checked above), one allocation.
         let index = unsafe { ptr.offset_from(range.start) } as usize;
-        if let Some(hits) = self.rule_hits.get(index) { hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        if let Some(hits) = self.rule_hits.get(index) {
+            hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// After a reload, each rule takes the hits of the same rule (text and policy) in `old`; of
@@ -738,7 +827,9 @@ impl Router {
     }
 
     pub fn routes_like(&self, old: &Router) -> bool {
-        if self.scripts.enabled != old.scripts.enabled || serde_json::to_value(&self.scripts.scripts).ok() != serde_json::to_value(&old.scripts.scripts).ok() { return false; }
+        if self.scripts.enabled != old.scripts.enabled || serde_json::to_value(&self.scripts.scripts).ok() != serde_json::to_value(&old.scripts.scripts).ok() {
+            return false;
+        }
         let identity = |r: &Router| r.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).collect::<Vec<_>>();
         format!("{:?}", self.guard.config.defs) == format!("{:?}", old.guard.config.defs)
             && self.same_rules(old)
@@ -751,17 +842,23 @@ impl Router {
     /// path and is checked again. A connection opened before a node switch (or before the guard
     /// existed) would otherwise keep its old path for as long as the app keeps it open.
     pub fn reroute_guarded(&self, why: &str) {
-        if self.guard.is_empty() { return; }
-        if self.outbounds.values().any(|outbound|matches!(outbound,Outbound::Relay)) {
-            self.guard.invalidate_nodes(&|node|matches!(self.outbounds.get(node),Some(Outbound::Relay)));
+        if self.guard.is_empty() {
+            return;
+        }
+        if self.outbounds.values().any(|outbound| matches!(outbound, Outbound::Relay)) {
+            self.guard.invalidate_nodes(&|node| matches!(self.outbounds.get(node), Some(Outbound::Relay)));
         }
         let mut closed = 0;
         for c in crate::live::active() {
             let Ok(target) = Target::parse_authority(&c.meta.target, 443) else { continue };
             let guarded = c.meta.guard.is_some() || self.guard.matches_process(&target, c.meta.client.path.as_deref(), c.meta.client.pid).is_some();
-            if guarded && crate::live::close(c.id) { closed += 1; }
+            if guarded && crate::live::close(c.id) {
+                closed += 1;
+            }
         }
-        if closed > 0 { info!("egress guard: {why}; closed {closed} guarded connection(s) to reconnect and be checked again"); }
+        if closed > 0 {
+            info!("egress guard: {why}; closed {closed} guarded connection(s) to reconnect and be checked again");
+        }
     }
 
     /// After a reload from `old`: closes the guarded connections whose path could differ now,
@@ -769,10 +866,16 @@ impl Router {
     /// program left the guard) keeps going on the path it has: it was held to a stricter path
     /// than it needs now, and cutting it would drop the conversation the user is in.
     pub fn reroute_after_reload(&self, old: &Router) {
-        if self.guard.is_empty() { return; }
+        if self.guard.is_empty() {
+            return;
+        }
         let others_same = self.same_rules(old)
             && format!("{:?}", self.groups) == format!("{:?}", old.groups)
-            && self.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))).eq(old.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))))
+            && self
+                .proxy_defs
+                .iter()
+                .map(|(n, d)| format!("{n}={}", d.to_line("identity")))
+                .eq(old.proxy_defs.iter().map(|(n, d)| format!("{n}={}", d.to_line("identity"))))
             && self.selected.read().clone() == old.selected.read().clone();
         let def = |r: &Router, name: &str| r.guard.config.defs.iter().find(|d| d.name == name).cloned();
         let mut closed = 0;
@@ -780,45 +883,62 @@ impl Router {
             let Ok(target) = Target::parse_authority(&c.meta.target, 443) else { continue };
             let Some(now) = self.guard.matches_process(&target, c.meta.client.path.as_deref(), c.meta.client.pid) else { continue };
             let name = &self.guard.config.defs[now].name;
-            let keep = c.meta.guard.as_deref() == Some(name.as_str())
-                && def(old, name) == def(self, name)
-                && others_same;
-            if !keep && crate::live::close(c.id) { closed += 1; }
+            let keep = c.meta.guard.as_deref() == Some(name.as_str()) && def(old, name) == def(self, name) && others_same;
+            if !keep && crate::live::close(c.id) {
+                closed += 1;
+            }
         }
-        if closed > 0 { info!("egress guard: the guards or routing changed; closed {closed} guarded connection(s) to reconnect and be checked again"); }
+        if closed > 0 {
+            info!("egress guard: the guards or routing changed; closed {closed} guarded connection(s) to reconnect and be checked again");
+        }
     }
 
     /// Existing UDP associations keep their router. Recreate direct discovery-capable flows
     /// when this option changes, including when there are no named guards at all.
     pub(crate) fn reroute_privacy_changes(&self, old: &Router) {
-        if self.guard.config.block_webrtc_leak == old.guard.config.block_webrtc_leak { return; }
+        if self.guard.config.block_webrtc_leak == old.guard.config.block_webrtc_leak {
+            return;
+        }
         for c in crate::live::active() {
-            if !matches!(old.outbounds.get(&c.meta.outbound), Some(Outbound::Direct | Outbound::BoundDirect(_))) { continue; }
-            let (Ok(target), Some(source)) = (Target::parse_authority(&c.meta.target, 443), c.meta.src.as_deref().and_then(|s| s.parse().ok())) else { continue; };
+            if !matches!(old.outbounds.get(&c.meta.outbound), Some(Outbound::Direct | Outbound::BoundDirect(_))) {
+                continue;
+            }
+            let (Ok(target), Some(source)) = (Target::parse_authority(&c.meta.target, 443), c.meta.src.as_deref().and_then(|s| s.parse().ok())) else {
+                continue;
+            };
             let proto = crate::rule::Proto::parse(c.meta.network).unwrap_or(crate::rule::Proto::Tcp);
             let discovery = matches!(proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic) || crate::guard::is_webrtc_discovery(target.port);
-            if discovery && ConnInfo::new(proto, Some(source), None, target.port).is_local_client() { crate::live::close(c.id); }
+            if discovery && ConnInfo::new(proto, Some(source), None, target.port).is_local_client() {
+                crate::live::close(c.id);
+            }
         }
     }
 
-    pub fn ipv6_enabled(&self) -> bool { self.ipv6 }
+    pub fn ipv6_enabled(&self) -> bool {
+        self.ipv6
+    }
 
     fn same_rules(&self, old: &Router) -> bool {
         self.rules.len() == old.rules.len() && self.rules.iter().zip(&old.rules).all(|(a, b)| a.same_definition(b))
     }
 
     /// The `[Egress Guard]` switches, with or without any guard defined.
-    pub fn guard_config(&self) -> &crate::guard::GuardConfig { &self.guard.config }
+    pub fn guard_config(&self) -> &crate::guard::GuardConfig {
+        &self.guard.config
+    }
 
     pub fn global_policy(&self) -> String {
-        self.global_policy.read().clone().unwrap_or_else(||
-            self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final))
-                .map_or_else(|| "DIRECT".to_string(), |r|
-                    if self.global_candidate(&r.policy) {r.policy.clone()} else {"REJECT".into()}))
+        self.global_policy.read().clone().unwrap_or_else(|| {
+            self.rules
+                .iter()
+                .find(|r| matches!(r.matcher, Matcher::Final))
+                .map_or_else(|| "DIRECT".to_string(), |r| if self.global_candidate(&r.policy) { r.policy.clone() } else { "REJECT".into() })
+        })
     }
 
     fn global_candidate(&self, name: &str) -> bool {
-        name == "DIRECT" || self.global_nodes.as_ref().is_none_or(|nodes|nodes.contains(name))
+        name == "DIRECT"
+            || self.global_nodes.as_ref().is_none_or(|nodes| nodes.contains(name))
             || (self.group(name).is_some() && !self.library_chains.contains(name))
     }
 
@@ -833,18 +953,24 @@ impl Router {
         }
         if let Some(rule) = self.rules.iter().find(|r| matches!(r.matcher, Matcher::Final)) {
             let fallback = if self.global_candidate(&rule.policy) { &rule.policy } else { "REJECT" };
-            if !names.iter().any(|name|name == fallback) { names.push(fallback.to_string()); }
+            if !names.iter().any(|name| name == fallback) {
+                names.push(fallback.to_string());
+            }
         }
         names.sort();
         names
     }
 
     pub fn select_global(&self, name: &str) -> Result<()> {
-        if !self.global_options().iter().any(|option| option == name) { bail!("unknown global outbound {name:?}"); }
+        if !self.global_options().iter().any(|option| option == name) {
+            bail!("unknown global outbound {name:?}");
+        }
         let previous = self.global_policy.write().replace(name.to_string());
         if previous.as_deref() != Some(name) {
             crate::live::policies_changed();
-            if self.mode() == Mode::Global { self.reroute_guarded("the global outbound changed"); }
+            if self.mode() == Mode::Global {
+                self.reroute_guarded("the global outbound changed");
+            }
         }
         Ok(())
     }
@@ -860,16 +986,34 @@ impl Router {
         // address or a named one, whether or not its entry point resolved it already.
         let resolved = self.destination(target, ctx.sniffed_domain.as_deref())?;
         let target = &resolved;
-        if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
-        if let Some(decision) = self.encrypted_dns_decision(target, ctx) { return Ok(decision); }
-        if !self.external_programs.is_empty() && { ctx.process().await; ctx.known_owner().and_then(|o| o.path.as_deref()).is_some_and(|path| self.external_programs.contains(path)) } {
+        if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) {
+            self.update_network_environment(false).await;
+        }
+        if let Some(decision) = self.encrypted_dns_decision(target, ctx) {
+            return Ok(decision);
+        }
+        if !self.external_programs.is_empty() && {
+            ctx.process().await;
+            ctx.known_owner().and_then(|o| o.path.as_deref()).is_some_and(|path| self.external_programs.contains(path))
+        } {
             // An external node's program reaching its own server: through a node would loop.
-            return Ok(Decision { rule: "EXTERNAL-PROGRAM".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: ctx.known_process().map(str::to_string), traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path: vec!["DIRECT".into()], guard: None });
+            return Ok(Decision {
+                rule: "EXTERNAL-PROGRAM".into(),
+                policy: "DIRECT".into(),
+                outbound: "DIRECT".into(),
+                process: ctx.known_process().map(str::to_string),
+                traffic: Default::default(),
+                record: 0,
+                client: Default::default(),
+                timing: Default::default(),
+                notes: Vec::new(),
+                path: vec!["DIRECT".into()],
+                guard: None,
+            });
         }
         // The guarded path is boxed: every caller embeds this future, and the checks (probes
         // through a node) are large; the unguarded path stays inline.
-        let mut d = if self.guard.is_empty() { self.decide_unguarded(target, ctx).await? }
-            else { Box::pin(self.decide_guarded(target, ctx)).await? };
+        let mut d = if self.guard.is_empty() { self.decide_unguarded(target, ctx).await? } else { Box::pin(self.decide_guarded(target, ctx)).await? };
         self.protect_address_discovery(target, ctx, &mut d);
         Ok(d)
     }
@@ -878,10 +1022,14 @@ impl Router {
         let Some(index) = self.guard_match(target, ctx).await else { return Box::pin(self.decide_unguarded(target, ctx)).await };
         // Who asked, for the guard's record of what it refused (looked up once per connection).
         ctx.process().await;
-        if let Some(rejected) = self.guard_precheck(index, target, ctx) { return Ok(rejected); }
+        if let Some(rejected) = self.guard_precheck(index, target, ctx) {
+            return Ok(rejected);
+        }
         // Route mode picks the path itself; watch mode (the default) lets the rules and the
         // outbound mode pick it and only checks the node they chose.
-        if self.guard.config.defs[index].route { return Ok(Box::pin(self.guard_route(index, target, ctx)).await); }
+        if self.guard.config.defs[index].route {
+            return Ok(Box::pin(self.guard_route(index, target, ctx)).await);
+        }
         let chosen = Box::pin(self.decide_unguarded(target, ctx)).await?;
         Ok(Box::pin(self.guard_watch(index, target, ctx, chosen)).await)
     }
@@ -892,19 +1040,45 @@ impl Router {
         let explicit_mode = self.rules.iter().any(|rule| matches!(rule.matcher, Matcher::OutboundMode(value) if value == mode));
         match mode {
             Mode::Direct if !explicit_mode => {
-                return Ok(Decision { rule: "DIRECT-MODE".into(), policy: "DIRECT".into(), outbound: "DIRECT".into(), process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path: vec!["DIRECT".into()], guard: None })
+                return Ok(Decision {
+                    rule: "DIRECT-MODE".into(),
+                    policy: "DIRECT".into(),
+                    outbound: "DIRECT".into(),
+                    process: None,
+                    traffic: Default::default(),
+                    record: 0,
+                    client: Default::default(),
+                    timing: Default::default(),
+                    notes: Vec::new(),
+                    path: vec!["DIRECT".into()],
+                    guard: None,
+                })
             }
             Mode::Global if !explicit_mode => {
                 let policy = self.global_policy();
                 let path = self.resolve_path_from(&policy, Some(target), ctx.src.map(|address| address.ip()))?;
-                return Ok(Decision { rule: "GLOBAL-MODE".into(), outbound: path.last().unwrap().clone(), policy, process: None, traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(), path, guard: None });
+                return Ok(Decision {
+                    rule: "GLOBAL-MODE".into(),
+                    outbound: path.last().unwrap().clone(),
+                    policy,
+                    process: None,
+                    traffic: Default::default(),
+                    record: 0,
+                    client: Default::default(),
+                    timing: Default::default(),
+                    notes: Vec::new(),
+                    path,
+                    guard: None,
+                });
             }
             _ => {}
         }
         let rule = self.match_rule(target, ctx).await;
         let policy = if matches!(rule.matcher, Matcher::OutboundMode(Mode::Global)) {
             self.global_policy.read().clone().unwrap_or_else(|| rule.policy.clone())
-        } else { rule.policy.clone() };
+        } else {
+            rule.policy.clone()
+        };
         let path = self.resolve_path_from(&policy, Some(target), ctx.src.map(|address| address.ip()))?;
         Ok(Decision {
             rule: rule.to_string(),
@@ -912,7 +1086,11 @@ impl Router {
             outbound: path.last().unwrap().clone(),
             path,
             process: ctx.known_process().map(str::to_string),
-            traffic: Default::default(), record: 0, client: Default::default(), timing: Default::default(), notes: Vec::new(),
+            traffic: Default::default(),
+            record: 0,
+            client: Default::default(),
+            timing: Default::default(),
+            notes: Vec::new(),
             guard: None,
         })
     }
@@ -969,7 +1147,9 @@ impl Router {
             timing: d.timing.clone(),
             notes: d.notes.clone(),
         });
-        if let (Some(index), "REJECT") = (d.guard, d.outbound.as_str()) { self.guard.link_block(index, &target.to_string(), d.record); }
+        if let (Some(index), "REJECT") = (d.guard, d.outbound.as_str()) {
+            self.guard.link_block(index, &target.to_string(), d.record);
+        }
     }
 
     /// Where `outbound` sends a connection to `target`: the node's server, or the target
@@ -980,12 +1160,11 @@ impl Router {
             Some(Outbound::Reject) | None => None,
             _ => self.proxy_defs.iter().find(|(name, _)| name == outbound).map(|(_, def)| def.endpoint()).filter(|t| t.port != 0),
         };
-        let ip = address.as_ref().and_then(|t| match &t.host { Host::Ip(ip) => Some(*ip), Host::Domain(_) => None });
-        crate::conns::Remote {
-            address: address.map(|t| t.to_string()),
-            country: ip.and_then(|ip| self.country(ip)),
-            asn: ip.and_then(|ip| self.asn_of(ip)),
-        }
+        let ip = address.as_ref().and_then(|t| match &t.host {
+            Host::Ip(ip) => Some(*ip),
+            Host::Domain(_) => None,
+        });
+        crate::conns::Remote { address: address.map(|t| t.to_string()), country: ip.and_then(|ip| self.country(ip)), asn: ip.and_then(|ip| self.asn_of(ip)) }
     }
 
     /// The groups followed from `policy` down to `outbound`, `outbound` last. Load-balance
@@ -1009,7 +1188,9 @@ impl Router {
             out.push(cur.clone());
         }
         if matches!(self.outbounds.get(outbound), Some(Outbound::Relay)) {
-            if let Ok(nodes) = self.relay_nodes(outbound, &mut Vec::new()) { out.extend(nodes); }
+            if let Ok(nodes) = self.relay_nodes(outbound, &mut Vec::new()) {
+                out.extend(nodes);
+            }
             return out;
         }
         if out.last().map(String::as_str) != Some(outbound) {
@@ -1021,7 +1202,9 @@ impl Router {
     fn decision_chain(&self, decision: &Decision) -> Vec<String> {
         let mut path = decision.path.clone();
         if matches!(self.outbounds.get(&decision.outbound), Some(Outbound::Relay)) {
-            if let Ok(nodes) = self.relay_nodes(&decision.outbound, &mut Vec::new()) { path.extend(nodes); }
+            if let Ok(nodes) = self.relay_nodes(&decision.outbound, &mut Vec::new()) {
+                path.extend(nodes);
+            }
         }
         path
     }
@@ -1048,7 +1231,9 @@ impl Router {
         }
         if let Some(index) = d.guard {
             candidates.retain(|c| c == "REJECT" || self.guard.allows(index, c));
-            if candidates.is_empty() { candidates.push("REJECT".into()); }
+            if candidates.is_empty() {
+                candidates.push("REJECT".into());
+            }
         }
         // A smart group's failed proxy must not turn address discovery into a direct retry.
         candidates.retain(|candidate| !self.webrtc_would_leak(target, ctx, candidate));
@@ -1057,46 +1242,78 @@ impl Router {
         let mut stream = None;
         let mut last_error = None;
         for (index, candidate) in candidates.into_iter().take(3).enumerate() {
-            if index > 0 { d.notes.push(crate::conns::Note::new("retry").node(&candidate)); }
+            if index > 0 {
+                d.notes.push(crate::conns::Note::new("retry").node(&candidate));
+            }
             let opening = std::time::Instant::now();
             let attempt = async {
-                tokio::time::timeout(if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT }, crate::dns::privacy::because(crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)), self.open_as(&candidate, target, family))).await
-            }.await;
+                tokio::time::timeout(
+                    if smart { PROBE_TIMEOUT } else { OPEN_TIMEOUT },
+                    crate::dns::privacy::because(
+                        crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)),
+                        self.open_as(&candidate, target, family),
+                    ),
+                )
+                .await
+            }
+            .await;
             let took = opening.elapsed().as_millis() as u64;
             match attempt {
                 Ok(Ok(opened)) => {
-                    if opened.is_some() { self.record_connection_quality(&candidate, Some(took), d.traffic.clone()); }
+                    if opened.is_some() {
+                        self.record_connection_quality(&candidate, Some(took), d.traffic.clone());
+                    }
                     d.timing.connect_ms = Some(took);
-                    d.notes.push(if opened.is_some() { crate::conns::Note::new("connected").node(&candidate).ms(took) } else { crate::conns::Note::new("rejected").node(&candidate) });
-                    d.outbound = candidate.clone(); *d.path.last_mut().unwrap() = candidate; stream = opened; last_error = None; break;
-                },
+                    d.notes.push(if opened.is_some() {
+                        crate::conns::Note::new("connected").node(&candidate).ms(took)
+                    } else {
+                        crate::conns::Note::new("rejected").node(&candidate)
+                    });
+                    d.outbound = candidate.clone();
+                    *d.path.last_mut().unwrap() = candidate;
+                    stream = opened;
+                    last_error = None;
+                    break;
+                }
                 Ok(Err(error)) => {
                     let error = crate::connection_failure::tag(error, self.failure_stage(&candidate), crate::connection_failure::Code::Handshake);
                     self.record_quality_failure(&candidate, &error);
                     // The caller logs the final failure once (`util::warn_failed_connection`);
                     // each attempt is only worth a debug line.
                     debug!("connection via {candidate} failed: {error:#}");
-                    if let Some(index) = d.guard { self.guard.mark_stale(index, &candidate); }
+                    if let Some(index) = d.guard {
+                        self.guard.mark_stale(index, &candidate);
+                    }
                     d.notes.push(crate::conns::Note::new("failed").node(&candidate).ms(took).detail(crate::diag::redact(&format!("{error:#}"))));
                     last_error = Some(error);
-                },
+                }
                 Err(elapsed) => {
-                    if smart { self.quality.lock().record(&candidate, Some(&target.host_str()), None); }
+                    if smart {
+                        self.quality.lock().record(&candidate, Some(&target.host_str()), None);
+                    }
                     warn!("connection via {candidate} timed out");
                     d.notes.push(crate::conns::Note::new("timeout").node(&candidate).ms(took));
-                    let error = crate::connection_failure::tag(anyhow::Error::new(elapsed).context(format!("connection via {candidate} timed out")), self.failure_stage(&candidate), crate::connection_failure::Code::Timeout);
+                    let error = crate::connection_failure::tag(
+                        anyhow::Error::new(elapsed).context(format!("connection via {candidate} timed out")),
+                        self.failure_stage(&candidate),
+                        crate::connection_failure::Code::Timeout,
+                    );
                     self.record_quality_failure(&candidate, &error);
                     last_error = Some(error);
-                },
+                }
             }
         }
         self.log_decision(target, ctx, &mut d).await;
-        if last_error.is_some() || stream.is_none() { d.traffic.end(); }
+        if last_error.is_some() || stream.is_none() {
+            d.traffic.end();
+        }
         if let Some(error) = last_error {
             d.traffic.fail(&error, crate::connection_failure::Code::Handshake);
             return Err(error);
         }
-        if stream.is_some() { crate::dns::privacy::routed(target, self.is_proxy(&d.outbound), &d.rule, &d.outbound); }
+        if stream.is_some() {
+            crate::dns::privacy::routed(target, self.is_proxy(&d.outbound), &d.rule, &d.outbound);
+        }
         let meta = self.live_meta(&d, target, ctx);
         Ok(stream.map(|s| self.counted_live(s, meta)))
     }
@@ -1109,8 +1326,12 @@ impl Router {
         let live = crate::live::register(meta);
         if let Some(index) = self.guard.missed_companion(&live.meta, std::time::Instant::now()) {
             live.close();
-            warn!("egress guard {}: closed {} of {}: companion host made outside the guard as the service was reached",
-                  self.guard.config.defs[index].name, live.meta.target, live.meta.client.path.as_deref().unwrap_or("unknown"));
+            warn!(
+                "egress guard {}: closed {} of {}: companion host made outside the guard as the service was reached",
+                self.guard.config.defs[index].name,
+                live.meta.target,
+                live.meta.client.path.as_deref().unwrap_or("unknown")
+            );
         }
         crate::stats::counted_registered(stream, live)
     }
@@ -1132,7 +1353,9 @@ impl Router {
             guard: d.guard.map(|i| self.guard.config.defs[i].name.clone()),
             name: ctx.sniffed_domain.clone(),
             lookup: (unknown && ctx.is_local_client() && !ctx.is_internal())
-                .then_some(ctx.src).flatten().map(|src| (matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic), src, ctx.app_remote_port)),
+                .then_some(ctx.src)
+                .flatten()
+                .map(|src| (matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic), src, ctx.app_remote_port)),
         }
     }
 
@@ -1140,7 +1363,9 @@ impl Router {
     pub async fn route_udp_decision_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<Decision>> {
         let resolved = self.destination(target, ctx.sniffed_domain.as_deref())?;
         let target = &resolved;
-        if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
+        if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) {
+            bail!("IPv6 is disabled in the current profile");
+        }
         let d = self.decide_logged(target, ctx).await?;
         Ok((!matches!(self.outbounds[&d.outbound], Outbound::Reject)).then_some(d))
     }
@@ -1160,7 +1385,9 @@ impl Router {
             guard: d.guard.map(|i| self.guard.config.defs[i].name.clone()),
             name: ctx.sniffed_domain.clone(),
             lookup: (d.process.is_none() && ctx.is_local_client() && !ctx.is_internal())
-                .then_some(ctx.src).flatten().map(|src| (matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic), src, ctx.app_remote_port)),
+                .then_some(ctx.src)
+                .flatten()
+                .map(|src| (matches!(ctx.proto, crate::rule::Proto::Udp | crate::rule::Proto::Quic), src, ctx.app_remote_port)),
         }
     }
 
@@ -1171,7 +1398,7 @@ impl Router {
 
     async fn open_udp_inner(&self, outbound: &str, first: &Target) -> Result<crate::udp::UdpPipe> {
         self.refuse_fake_dial(outbound, first)?;
-        self.require_udp_capability(self.udp_capability(outbound,first.port),outbound)?;
+        self.require_udp_capability(self.udp_capability(outbound, first.port), outbound)?;
         #[cfg(test)]
         {
             let mut datagrams = self.test_datagrams.lock();
@@ -1187,30 +1414,32 @@ impl Router {
         // hold the flow's task and socket forever, since idle handling starts after setup.
         // Keep the protocol union on the heap: relay setup recursively re-enters
         // this dispatcher and must fit on an ordinary executor/test-thread stack.
-        let setup = Box::pin(async { Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
-            Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct_proxy()) }).await?,
-            Outbound::Tuic(s) => s.open_udp().await?,
-            Outbound::Juicity(s) => s.open_udp(first).await?,
-            Outbound::Mieru(s) => s.open_udp().await?,
-            Outbound::WireGuard(s) => s.open_udp().await?,
-            Outbound::Masque(node) => node.open_udp().await?,
-            Outbound::TrustTunnel(node) => node.open_udp().await?,
-            Outbound::Snell(node) => node.open_udp().await?,
-            Outbound::Ssh(_) => bail!("SSH direct-tcpip does not carry UDP"),
-            Outbound::Reject => bail!("{outbound} rejects UDP"),
-            Outbound::Relay => self.open_relay_udp(outbound, first).await?,
-            Outbound::Direct => crate::udp::direct(),
-            Outbound::BoundDirect(d) => d.open_udp().await?,
-            Outbound::Shadowsocks(s) => s.open_udp().await?,
-            Outbound::Ssr(s) => s.open_udp().await?,
-            Outbound::Trojan(t) => t.open_udp(first).await?,
-            Outbound::AnyTls(a) => a.open_udp().await?,
-            Outbound::Vless(v) => v.open_udp(first),
-            Outbound::Vmess(v) => v.open_udp(first),
-            Outbound::Hysteria2(h) => h.open_udp().await?,
-            Outbound::Hysteria(h) => h.open_udp().await?,
-            Outbound::Mux(m) => m.open_udp(first).await?,
-        }) });
+        let setup = Box::pin(async {
+            Ok(match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
+                Outbound::Upstream(node) => node.open_udp(&self.proxy_targets[outbound], |_| async { Ok(crate::udp::direct_proxy()) }).await?,
+                Outbound::Tuic(s) => s.open_udp().await?,
+                Outbound::Juicity(s) => s.open_udp(first).await?,
+                Outbound::Mieru(s) => s.open_udp().await?,
+                Outbound::WireGuard(s) => s.open_udp().await?,
+                Outbound::Masque(node) => node.open_udp().await?,
+                Outbound::TrustTunnel(node) => node.open_udp().await?,
+                Outbound::Snell(node) => node.open_udp().await?,
+                Outbound::Ssh(_) => bail!("SSH direct-tcpip does not carry UDP"),
+                Outbound::Reject => bail!("{outbound} rejects UDP"),
+                Outbound::Relay => self.open_relay_udp(outbound, first).await?,
+                Outbound::Direct => crate::udp::direct(),
+                Outbound::BoundDirect(d) => d.open_udp().await?,
+                Outbound::Shadowsocks(s) => s.open_udp().await?,
+                Outbound::Ssr(s) => s.open_udp().await?,
+                Outbound::Trojan(t) => t.open_udp(first).await?,
+                Outbound::AnyTls(a) => a.open_udp().await?,
+                Outbound::Vless(v) => v.open_udp(first),
+                Outbound::Vmess(v) => v.open_udp(first),
+                Outbound::Hysteria2(h) => h.open_udp().await?,
+                Outbound::Hysteria(h) => h.open_udp().await?,
+                Outbound::Mux(m) => m.open_udp(first).await?,
+            })
+        });
         let result: Result<crate::udp::UdpPipe> = match tokio::time::timeout(OPEN_TIMEOUT, crate::util::with_binding(binding, setup)).await {
             Ok(result) => result,
             Err(elapsed) => Err(anyhow::Error::new(elapsed).context(format!("opening UDP through {outbound:?} timed out after {}s", OPEN_TIMEOUT.as_secs()))),
@@ -1218,13 +1447,18 @@ impl Router {
         if self.smart_node(outbound) {
             return match result {
                 Ok(pipe) => Ok(crate::policy::observed_udp(pipe, self.quality.clone(), outbound)),
-                Err(error) => { self.quality.lock().record(outbound, Some(&first.host_str()), None); Err(error) },
+                Err(error) => {
+                    self.quality.lock().record(outbound, Some(&first.host_str()), None);
+                    Err(error)
+                }
             };
         }
         result
     }
 
-    pub fn lan(&self) -> &crate::inbound::LanPolicy { &self.lan }
+    pub fn lan(&self) -> &crate::inbound::LanPolicy {
+        &self.lan
+    }
 
     pub fn mitm(&self) -> Option<&Arc<crate::mitm::Mitm>> {
         self.mitm.as_ref()
@@ -1244,37 +1478,41 @@ impl Router {
                     Some(Outbound::WireGuard(node)) => {
                         let path = self.nodes_udp(prefix, endpoint).await?;
                         crate::quic_pipe::through(path, node.echo(destination, payload)).await
-                    },
+                    }
                     Some(Outbound::Masque(node)) if node.requires_udp() => {
                         let path = self.nodes_udp(prefix, endpoint).await?;
                         crate::quic_pipe::through(path, node.echo(destination, payload)).await
-                    },
+                    }
                     Some(Outbound::TrustTunnel(node)) if node.requires_udp() => {
                         let path = self.nodes_udp(prefix, endpoint).await?;
                         crate::quic_pipe::through(path, node.echo(destination, payload)).await
-                    },
+                    }
                     Some(Outbound::Masque(node)) => {
                         let path = self.nodes_tcp(prefix, endpoint).await?;
                         crate::transport::through(path, node.echo(destination, payload)).await
-                    },
+                    }
                     Some(Outbound::TrustTunnel(node)) => {
                         let path = self.nodes_tcp(prefix, endpoint).await?;
                         crate::transport::through(path, node.echo(destination, payload)).await
-                    },
+                    }
                     _ => bail!("ICMP relay exit must carry ICMP (WireGuard, MASQUE or TrustTunnel)"),
                 }
-            },
+            }
             _ => bail!("outbound {outbound:?} does not carry ICMP"),
         }
     }
 
     /// `[MITM] http-capture`: send plain HTTP through the HTTP engine to record it.
-    pub fn http_capture(&self) -> bool { self.http_capture }
+    pub fn http_capture(&self) -> bool {
+        self.http_capture
+    }
 
     pub(crate) fn sniff_ports(&self, port: u16) -> (bool, bool, bool) {
-        (self.sniff_tls.iter().any(|range| range.contains(port)),
-         self.sniff_http.iter().any(|range| range.contains(port)),
-         self.sniff_quic.iter().any(|range| range.contains(port)))
+        (
+            self.sniff_tls.iter().any(|range| range.contains(port)),
+            self.sniff_http.iter().any(|range| range.contains(port)),
+            self.sniff_quic.iter().any(|range| range.contains(port)),
+        )
     }
 
     pub fn rewrites(&self) -> &Arc<crate::rewrite::Rewrites> {
@@ -1289,7 +1527,8 @@ impl Router {
     /// A service probe uses exactly the previewed decision and guard family, without
     /// connection-log or real-traffic quality registration.
     pub(crate) async fn open_probe_decided(&self, decision: &Decision, target: &Target) -> Result<Option<BoxStream>> {
-        self.open_as(&decision.outbound, target, self.exit_family(decision)).await
+        self.open_as(&decision.outbound, target, self.exit_family(decision))
+            .await
             .map_err(|e| crate::connection_failure::tag(e, self.failure_stage(&decision.outbound), crate::connection_failure::Code::Handshake))
     }
 
@@ -1305,35 +1544,50 @@ impl Router {
     pub async fn connect_decided(&self, d: &Decision, target: &Target, ctx: &ConnInfo) -> Result<Option<BoxStream>> {
         *d.traffic.failure_stage.lock() = self.failure_stage(&d.outbound);
         let started = Instant::now();
-        let opening = tokio::time::timeout(OPEN_TIMEOUT, crate::dns::privacy::because(crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)), self.open_as(&d.outbound, target, self.exit_family(d)))).await;
+        let opening = tokio::time::timeout(
+            OPEN_TIMEOUT,
+            crate::dns::privacy::because(
+                crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)),
+                self.open_as(&d.outbound, target, self.exit_family(d)),
+            ),
+        )
+        .await;
         let result = match opening {
             Ok(result) => result,
             Err(elapsed) => Err(elapsed.into()),
         };
         match result {
             Ok(opened) => {
-                if opened.is_some() { self.record_connection_quality(&d.outbound, Some(started.elapsed().as_millis() as u64), d.traffic.clone()); }
-                if opened.is_none() { d.traffic.end(); }
+                if opened.is_some() {
+                    self.record_connection_quality(&d.outbound, Some(started.elapsed().as_millis() as u64), d.traffic.clone());
+                }
+                if opened.is_none() {
+                    d.traffic.end();
+                }
                 Ok(opened.map(|s| self.counted_live(s, self.live_meta(d, target, ctx))))
-            },
+            }
             Err(error) => {
                 let error = crate::connection_failure::tag(error, self.failure_stage(&d.outbound), crate::connection_failure::Code::Handshake);
                 self.record_quality_failure(&d.outbound, &error);
                 d.traffic.fail(&error, crate::connection_failure::Code::Handshake);
                 Err(error)
-            },
+            }
         }
     }
 
     pub(crate) fn failure_stage(&self, outbound: &str) -> crate::connection_failure::Stage {
         if matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_))) {
             crate::connection_failure::Stage::Target
-        } else { crate::connection_failure::Stage::Node }
+        } else {
+            crate::connection_failure::Stage::Node
+        }
     }
 
     fn record_connection_quality(&self, outbound: &str, connect_ms: Option<u64>, traffic: Arc<crate::conns::Traffic>) {
         let window = self.connection_quality.read().get(outbound).cloned();
-        if let Some(window) = window { window.lock().record(crate::stats::quality::now(), connect_ms, traffic); }
+        if let Some(window) = window {
+            window.lock().record(crate::stats::quality::now(), connect_ms, traffic);
+        }
     }
 
     fn record_quality_failure(&self, outbound: &str, error: &anyhow::Error) {
@@ -1358,7 +1612,9 @@ impl Router {
     pub(crate) fn fallback_node(&self) -> Option<String> {
         let mut node = self.fallback_policy();
         for _ in 0..16 {
-            if self.outbounds.contains_key(&node) { return Some(node); }
+            if self.outbounds.contains_key(&node) {
+                return Some(node);
+            }
             let g = self.group(&node)?;
             node = match &g.kind {
                 GroupKind::LoadBalance => return None,
@@ -1385,8 +1641,9 @@ impl Router {
         let outcome = match self.outbounds.get(&node) {
             Some(Outbound::Direct | Outbound::BoundDirect(_)) => ExitOutcome::Forwarding,
             Some(Outbound::Reject) | None => ExitOutcome::Unknown,
-            Some(_) => self.connection_quality.read().get(&node).cloned()
-                .map_or(ExitOutcome::Unknown, |w| w.lock().exit_outcome(crate::stats::quality::now(), since)),
+            Some(_) => {
+                self.connection_quality.read().get(&node).cloned().map_or(ExitOutcome::Unknown, |w| w.lock().exit_outcome(crate::stats::quality::now(), since))
+            }
         };
         ExitReading { fingerprint: self.node_fingerprint(&node), node: Some(node), outcome, checked: false }
     }
@@ -1408,7 +1665,8 @@ impl Router {
     /// An exit check opens `target` through `outbound` itself, like a service probe: no
     /// connection log, no real-traffic quality.
     pub(crate) async fn open_probe_via(&self, outbound: &str, target: &Target) -> Result<Option<BoxStream>> {
-        self.open_as(outbound, target, crate::guard::ExitFamily::Any).await
+        self.open_as(outbound, target, crate::guard::ExitFamily::Any)
+            .await
             .map_err(|e| crate::connection_failure::tag(e, self.failure_stage(outbound), crate::connection_failure::Code::Handshake))
     }
 
@@ -1423,16 +1681,21 @@ impl Router {
             entries.insert(name.clone(), entry);
         }
         let groups = self.groups();
-        let selections: HashMap<_, _> = groups.iter().filter(|g| g.kind != "load-balance")
-            .map(|g| (g.name.as_str(), g.selected.as_str())).collect();
+        let selections: HashMap<_, _> = groups.iter().filter(|g| g.kind != "load-balance").map(|g| (g.name.as_str(), g.selected.as_str())).collect();
         for group in &groups {
-            if self.outbounds.contains_key(&group.name) { continue; }
+            if self.outbounds.contains_key(&group.name) {
+                continue;
+            }
             let mut node = group.name.as_str();
             for _ in 0..16 {
-                let Some(next) = selections.get(node) else { break; };
+                let Some(next) = selections.get(node) else {
+                    break;
+                };
                 node = next;
             }
-            if let Some(entry) = entries.get(node).cloned() { entries.insert(group.name.clone(), entry); }
+            if let Some(entry) = entries.get(node).cloned() {
+                entries.insert(group.name.clone(), entry);
+            }
         }
         entries.into()
     }
@@ -1448,11 +1711,16 @@ impl Router {
     /// [`open`], for a guard whose exit must use `family` (`exit-family=`): the name is
     /// resolved through the node for that family and the node is handed the address, so it
     /// cannot pick the other family itself. An address of the other family is refused.
-    fn open_as<'a>(&'a self, outbound: &'a str, target: &'a Target, family: crate::guard::ExitFamily) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
+    fn open_as<'a>(
+        &'a self,
+        outbound: &'a str,
+        target: &'a Target,
+        family: crate::guard::ExitFamily,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
         Box::pin(crate::dns::privacy::using(self.dns(), crate::dns::privacy::Cause::new("outbound", outbound), async move {
             use crate::guard::ExitFamily;
-            let pinned=crate::script::pinned(&target.host_str(),target.port).map(|ip|Target {host:Host::Ip(ip),port:target.port});
-            let target=pinned.as_ref().unwrap_or(target);
+            let pinned = crate::script::pinned(&target.host_str(), target.port).map(|ip| Target { host: Host::Ip(ip), port: target.port });
+            let target = pinned.as_ref().unwrap_or(target);
             self.refuse_fake_dial(outbound, target)?;
             let proxied = !matches!(self.outbounds.get(outbound), Some(Outbound::Reject | Outbound::Direct) | None);
             // A node that tunnels addresses (WireGuard, MASQUE) needs the name resolved first.
@@ -1460,14 +1728,16 @@ impl Router {
             let resolved;
             let target = match &target.host {
                 Host::Domain(name) if proxied && family != ExitFamily::Any => {
-                    let ip = crate::guard::resolve_through(self, outbound, name, family).await
+                    let ip = crate::guard::resolve_through(self, outbound, name, family)
+                        .await
                         .map_err(|e| crate::connection_failure::tag(e, crate::connection_failure::Stage::Target, crate::connection_failure::Code::Dns))
                         .with_context(|| format!("resolving guarded {name} through {outbound} for an {} exit", family.name()))?;
                     resolved = Target { host: Host::Ip(ip), port: target.port };
                     &resolved
                 }
                 Host::Domain(name) if !self.guard.is_empty() && self.guard.domain_guard(name).is_some() && self.resolves_locally(outbound) => {
-                    let ip = crate::guard::resolve_through(self, outbound, name, ExitFamily::Any).await
+                    let ip = crate::guard::resolve_through(self, outbound, name, ExitFamily::Any)
+                        .await
                         .map_err(|e| crate::connection_failure::tag(e, crate::connection_failure::Stage::Target, crate::connection_failure::Code::Dns))
                         .with_context(|| format!("resolving guarded {name} through {outbound}"))?;
                     resolved = Target { host: Host::Ip(ip), port: target.port };
@@ -1487,10 +1757,15 @@ impl Router {
         Box::pin(async move {
             let start = Instant::now();
             let result = self.open_raw(outbound, target).await;
-            if !self.smart_node(outbound) { return result; }
+            if !self.smart_node(outbound) {
+                return result;
+            }
             match result {
                 Ok(Some(stream)) => Ok(Some(crate::policy::observed_stream(stream, self.quality.clone(), outbound, target, start))),
-                Err(error) => { self.quality.lock().record(outbound, Some(&target.host_str()), None); Err(error) },
+                Err(error) => {
+                    self.quality.lock().record(outbound, Some(&target.host_str()), None);
+                    Err(error)
+                }
                 other => other,
             }
         })
@@ -1513,53 +1788,60 @@ impl Router {
 
     fn open_unbound<'a>(&'a self, outbound: &'a str, target: &'a Target) -> Pin<Box<dyn Future<Output = Result<Option<BoxStream>>> + Send + 'a>> {
         Box::pin(async move {
-        // `[General] ipv6 = false` keeps this Mac off IPv6. A node's own IPv6 exit, asked for by
-        // a guard's `exit-family=ipv6` or by an exit check, is the node's business: allowed.
-        let remote_v6 = REMOTE_V6.try_with(|v| *v).unwrap_or(false) && !matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)));
-        if !self.ipv6 && !remote_v6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) { bail!("IPv6 is disabled in the current profile"); }
-        #[cfg(test)]
-        {
-            let queued = self.test_streams.lock().as_mut().map(|streams| streams.pop_front());
-            if let Some(queued) = queued {
-                let (expected,stream)=queued.ok_or_else(|| anyhow!("test stream queue empty"))?;
-                anyhow::ensure!(expected==outbound,"unexpected test outbound {outbound}");
-                let delay = self.test_open_delays.lock().pop_front();
-                if let Some(delay) = delay { tokio::time::sleep(delay).await; }
-                return Ok(Some(stream));
+            // `[General] ipv6 = false` keeps this Mac off IPv6. A node's own IPv6 exit, asked for by
+            // a guard's `exit-family=ipv6` or by an exit check, is the node's business: allowed.
+            let remote_v6 =
+                REMOTE_V6.try_with(|v| *v).unwrap_or(false) && !matches!(self.outbounds.get(outbound), Some(Outbound::Direct | Outbound::BoundDirect(_)));
+            if !self.ipv6 && !remote_v6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) {
+                bail!("IPv6 is disabled in the current profile");
             }
-        }
-        let stream: BoxStream = match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
-            Outbound::Reject => return Ok(None),
-            Outbound::Relay => self.open_relay(outbound, target).await?,
-            Outbound::Direct => Box::new(connect_tcp(&target.host_str(), target.port).await?),
-            Outbound::BoundDirect(d) => Box::new(d.connect(target).await?),
-            Outbound::Upstream(s) => s.connect(target).await?,
-            Outbound::Masque(s) => s.connect(target).await?,
-            Outbound::TrustTunnel(s) => s.connect(target).await?,
-            Outbound::Snell(s) => s.connect(target).await?,
-            Outbound::Ssh(s) => s.connect(target).await?,
-            Outbound::Tuic(s) => s.connect(target).await?,
-            Outbound::Juicity(s) => s.connect(target).await?,
-            Outbound::Mieru(s) => s.connect(target).await?,
-            Outbound::WireGuard(s) => s.connect(target).await?,
-            Outbound::Shadowsocks(s) => s.connect(target).await?,
-            Outbound::Ssr(s) => s.connect(target).await?,
-            Outbound::Trojan(t) => t.connect(target).await?,
-            Outbound::AnyTls(a) => a.connect(target).await?,
-            Outbound::Vless(v) => v.connect(target).await?,
-            Outbound::Vmess(v) => v.connect(target).await?,
-            Outbound::Hysteria2(h) => h.connect(target).await?,
-            Outbound::Hysteria(h) => h.connect(target).await?,
-            Outbound::Mux(m) => m.connect(target).await?,
-        };
-        if self.is_proxy(outbound) && !self.resolves_locally(outbound) && matches!(target.host, Host::Domain(_)) {
-            crate::dns::privacy::domain_handoff();
-        }
-        Ok(Some(stream))
+            #[cfg(test)]
+            {
+                let queued = self.test_streams.lock().as_mut().map(|streams| streams.pop_front());
+                if let Some(queued) = queued {
+                    let (expected, stream) = queued.ok_or_else(|| anyhow!("test stream queue empty"))?;
+                    anyhow::ensure!(expected == outbound, "unexpected test outbound {outbound}");
+                    let delay = self.test_open_delays.lock().pop_front();
+                    if let Some(delay) = delay {
+                        tokio::time::sleep(delay).await;
+                    }
+                    return Ok(Some(stream));
+                }
+            }
+            let stream: BoxStream = match self.outbounds.get(outbound).ok_or_else(|| anyhow!("unknown outbound {outbound:?}"))? {
+                Outbound::Reject => return Ok(None),
+                Outbound::Relay => self.open_relay(outbound, target).await?,
+                Outbound::Direct => Box::new(connect_tcp(&target.host_str(), target.port).await?),
+                Outbound::BoundDirect(d) => Box::new(d.connect(target).await?),
+                Outbound::Upstream(s) => s.connect(target).await?,
+                Outbound::Masque(s) => s.connect(target).await?,
+                Outbound::TrustTunnel(s) => s.connect(target).await?,
+                Outbound::Snell(s) => s.connect(target).await?,
+                Outbound::Ssh(s) => s.connect(target).await?,
+                Outbound::Tuic(s) => s.connect(target).await?,
+                Outbound::Juicity(s) => s.connect(target).await?,
+                Outbound::Mieru(s) => s.connect(target).await?,
+                Outbound::WireGuard(s) => s.connect(target).await?,
+                Outbound::Shadowsocks(s) => s.connect(target).await?,
+                Outbound::Ssr(s) => s.connect(target).await?,
+                Outbound::Trojan(t) => t.connect(target).await?,
+                Outbound::AnyTls(a) => a.connect(target).await?,
+                Outbound::Vless(v) => v.connect(target).await?,
+                Outbound::Vmess(v) => v.connect(target).await?,
+                Outbound::Hysteria2(h) => h.connect(target).await?,
+                Outbound::Hysteria(h) => h.connect(target).await?,
+                Outbound::Mux(m) => m.connect(target).await?,
+            };
+            if self.is_proxy(outbound) && !self.resolves_locally(outbound) && matches!(target.host, Host::Domain(_)) {
+                crate::dns::privacy::domain_handoff();
+            }
+            Ok(Some(stream))
         })
     }
 
-    pub(crate) fn dns(&self) -> Arc<crate::dns::Resolver> { self.dns.clone() }
+    pub(crate) fn dns(&self) -> Arc<crate::dns::Resolver> {
+        self.dns.clone()
+    }
 
     /// Rule sets grouped by what they read (each rule has its own copy of a set), with the
     /// rules that use them (number in matching order, rule, policy); sets only DNS rules
@@ -1578,7 +1860,9 @@ impl Router {
             rule.matcher.collect_rule_sets(&mut sets);
             for set in sets {
                 if let Some((_, uses)) = out.iter_mut().find(|(group, _)| group.iter().any(|s| Arc::ptr_eq(s, &set))) {
-                    if uses.last().map(|(i, _, _)| *i) != Some(index + 1) { uses.push((index + 1, rule.matcher.to_string(), rule.policy.clone())); }
+                    if uses.last().map(|(i, _, _)| *i) != Some(index + 1) {
+                        uses.push((index + 1, rule.matcher.to_string(), rule.policy.clone()));
+                    }
                 }
             }
         }
@@ -1587,7 +1871,9 @@ impl Router {
 
     pub fn rule_sets(&self) -> Vec<Arc<crate::ruleset::RuleSet>> {
         let mut sets = self.dns.rule_sets();
-        for rule in &self.rules { rule.matcher.collect_rule_sets(&mut sets); }
+        for rule in &self.rules {
+            rule.matcher.collect_rule_sets(&mut sets);
+        }
         sets
     }
 
@@ -1600,20 +1886,31 @@ impl Router {
                 name: g.name.clone(),
                 kind: kind_name(&g.kind),
                 // Load-balance picks per connection, so there is no single selection.
-                selected: if g.kind == GroupKind::LoadBalance { "*".to_string() } else if let GroupKind::Subnet { default, entries } = &g.kind {
+                selected: if g.kind == GroupKind::LoadBalance {
+                    "*".to_string()
+                } else if let GroupKind::Subnet { default, entries } = &g.kind {
                     let network = self.network.read();
                     entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone()
                 } else if let GroupKind::Smart { priorities } = &g.kind {
                     self.quality.lock().candidates(&g.options, &selected[&g.name], None, priorities)[0].clone()
-                } else { selected[&g.name].clone() },
+                } else {
+                    selected[&g.name].clone()
+                },
                 options: g.options.iter().map(|o| OptionStatus { name: o.clone(), result: latency.get(o).cloned() }).collect(),
-                url: g.url.clone(), interval: g.interval_secs, note: g.note,
+                url: g.url.clone(),
+                interval: g.interval_secs,
+                note: g.note,
                 tolerance: if let GroupKind::UrlTest { tolerance_ms, .. } = g.kind { Some(tolerance_ms) } else { None },
                 latency_metric: if let GroupKind::UrlTest { metric, .. } = g.kind { Some(metric) } else { None },
                 parameters: match &g.kind {
                     GroupKind::LoadBalance if g.strategy.is_some() => vec![format!("strategy={}", g.strategy.unwrap().name())],
-                    GroupKind::Subnet { default, entries } => std::iter::once(format!("default={default}")).chain(entries.iter().map(|(condition, policy)| format!("{condition}={policy}"))).collect(),
-                    GroupKind::Smart { priorities } if !priorities.is_empty() => vec![format!("policy-priority=\"{}\"", priorities.iter().map(|(pattern, factor)| format!("{pattern}:{factor}")).collect::<Vec<_>>().join(";"))],
+                    GroupKind::Subnet { default, entries } => {
+                        std::iter::once(format!("default={default}")).chain(entries.iter().map(|(condition, policy)| format!("{condition}={policy}"))).collect()
+                    }
+                    GroupKind::Smart { priorities } if !priorities.is_empty() => vec![format!(
+                        "policy-priority=\"{}\"",
+                        priorities.iter().map(|(pattern, factor)| format!("{pattern}:{factor}")).collect::<Vec<_>>().join(";")
+                    )],
                     _ => Vec::new(),
                 },
             })
@@ -1639,7 +1936,9 @@ impl Router {
         // 1 = on the current path, 2 = finished. Iterative, so a long chain cannot overflow.
         let mut state: HashMap<&str, u8> = HashMap::new();
         for root in &self.groups {
-            if state.contains_key(root.name.as_str()) { continue; }
+            if state.contains_key(root.name.as_str()) {
+                continue;
+            }
             let mut stack: Vec<(&str, Vec<&str>, usize)> = vec![(root.name.as_str(), edges(&root.name), 0)];
             state.insert(root.name.as_str(), 1);
             while let Some(top) = stack.last_mut() {
@@ -1650,11 +1949,16 @@ impl Router {
                     continue;
                 };
                 top.2 += 1;
-                if self.group(child).is_none() { continue; }
+                if self.group(child).is_none() {
+                    continue;
+                }
                 match state.get(child) {
                     Some(1) => bail!("policy loop: group {child:?} can reach itself through {name:?}"),
                     Some(_) => {}
-                    None => { state.insert(child, 1); stack.push((child, edges(child), 0)); }
+                    None => {
+                        state.insert(child, 1);
+                        stack.push((child, edges(child), 0));
+                    }
                 }
             }
         }
@@ -1666,32 +1970,50 @@ impl Router {
         // memoized, so a subgraph shared by many groups is walked once instead of once per
         // path (exponential in the nesting); a memoized group still counts towards the limit
         // of 16 groups along the path that reaches it.
-        fn height<'a>(router: &'a Router, selected: &'a HashMap<String, String>, name: &'a str, stack: &mut Vec<&'a str>, memo: &mut HashMap<&'a str, usize>) -> Result<usize> {
+        fn height<'a>(
+            router: &'a Router,
+            selected: &'a HashMap<String, String>,
+            name: &'a str,
+            stack: &mut Vec<&'a str>,
+            memo: &mut HashMap<&'a str, usize>,
+        ) -> Result<usize> {
             let Some(group) = router.group(name) else { return Ok(0) };
             let fail = || anyhow!("subnet policy path contains a loop or exceeds 16 groups at {name:?}");
             if let Some(&h) = memo.get(name) {
                 return if stack.len() + h > 16 { Err(fail()) } else { Ok(h) };
             }
-            if stack.len() >= 16 || stack.contains(&name) { return Err(fail()); }
+            if stack.len() >= 16 || stack.contains(&name) {
+                return Err(fail());
+            }
             stack.push(name);
             let mut below = 0;
-            if group.kind == GroupKind::Select { below = height(router, selected, &selected[name], stack, memo)?; }
-            else { for option in &group.options { below = below.max(height(router, selected, option, stack, memo)?); } }
+            if group.kind == GroupKind::Select {
+                below = height(router, selected, &selected[name], stack, memo)?;
+            } else {
+                for option in &group.options {
+                    below = below.max(height(router, selected, option, stack, memo)?);
+                }
+            }
             stack.pop();
             memo.insert(name, below + 1);
             Ok(below + 1)
         }
         let selected = self.selected.read();
         let mut memo = HashMap::new();
-        for group in self.groups.iter().filter(|g| matches!(g.kind, GroupKind::Subnet { .. })) { height(self, &selected, &group.name, &mut Vec::new(), &mut memo)?; }
+        for group in self.groups.iter().filter(|g| matches!(g.kind, GroupKind::Subnet { .. })) {
+            height(self, &selected, &group.name, &mut Vec::new(), &mut memo)?;
+        }
         Ok(())
     }
 
     /// Install saved choices together: applying them one at a time can temporarily
     /// form a cycle with a default choice even when the complete saved graph is valid.
     fn selections_valid(&self) -> bool {
-        self.groups.iter().all(|group| self.resolve(&group.name).is_ok()
-            && (group.kind != GroupKind::Relay || self.relay_nodes(&group.name, &mut Vec::new()).is_ok())) && self.validate_subnet_paths().is_ok() && self.validate_group_cycles().is_ok()
+        self.groups
+            .iter()
+            .all(|group| self.resolve(&group.name).is_ok() && (group.kind != GroupKind::Relay || self.relay_nodes(&group.name, &mut Vec::new()).is_ok()))
+            && self.validate_subnet_paths().is_ok()
+            && self.validate_group_cycles().is_ok()
     }
 
     /// Which server a node is, apart from its name: protocol, host and port. Providers
@@ -1713,12 +2035,20 @@ impl Router {
     /// points at its new name.
     fn follow_renames(&self, saved: &std::collections::BTreeMap<String, String>) -> std::collections::BTreeMap<String, String> {
         let mut out = saved.clone();
-        if self.group_renames.is_empty() { return out; }
+        if self.group_renames.is_empty() {
+            return out;
+        }
         let renamed = |name: &String| self.group_renames.iter().find(|(old, _)| old == name).map_or_else(|| name.clone(), |(_, new)| new.clone());
-        for value in out.values_mut() { *value = renamed(value); }
+        for value in out.values_mut() {
+            *value = renamed(value);
+        }
         for (old, new) in &self.group_renames {
-            if out.contains_key(new) || self.groups.iter().any(|g| &g.name == old) { continue; }
-            if let Some(choice) = saved.get(old) { out.insert(new.clone(), renamed(choice)); }
+            if out.contains_key(new) || self.groups.iter().any(|g| &g.name == old) {
+                continue;
+            }
+            if let Some(choice) = saved.get(old) {
+                out.insert(new.clone(), renamed(choice));
+            }
         }
         out
     }
@@ -1761,7 +2091,9 @@ impl Router {
         let validated = self.resolve(group).and_then(|_| {
             self.validate_subnet_paths()?;
             self.validate_group_cycles()?;
-            for relay in self.groups.iter().filter(|g| g.kind == GroupKind::Relay) { self.relay_nodes(&relay.name, &mut Vec::new())?; }
+            for relay in self.groups.iter().filter(|g| g.kind == GroupKind::Relay) {
+                self.relay_nodes(&relay.name, &mut Vec::new())?;
+            }
             Ok(())
         });
         if let Err(e) = validated {
@@ -1769,19 +2101,23 @@ impl Router {
             return Err(e);
         }
         info!("group {group} -> {option}");
-        if previous.as_deref() != Some(option) { crate::live::policies_changed(); self.reroute_guarded("a group switched nodes"); }
+        if previous.as_deref() != Some(option) {
+            crate::live::policies_changed();
+            self.reroute_guarded("a group switched nodes");
+        }
         Ok(())
     }
-
 
     /// Stops background enforcement and sampling without touching existing streams.
     /// Rule downloads share the same retirement barrier as audits and probes: a
     /// long-lived old data-plane connection must not keep its refresh job active.
     pub(crate) fn spawn_rule_set_refresh(self: &Arc<Self>, interval: Duration, path: &str) {
-        self.maintenance.spawn(crate::ruleset::refresh_task(self.rule_sets(),interval,path.to_string()));
+        self.maintenance.spawn(crate::ruleset::refresh_task(self.rule_sets(), interval, path.to_string()));
     }
 
-    pub(crate) fn retire(&self) { self.maintenance.retire(); }
+    pub(crate) fn retire(&self) {
+        self.maintenance.retire();
+    }
 
     /// Background events belong to the active configuration, unlike request hooks
     /// which may finish on an old connection after a reload.
@@ -1792,10 +2128,15 @@ impl Router {
 
     /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
     fn watches_network(&self) -> bool {
-        self.scripts.scripts.iter().any(|s| s.enabled && s.kind == "event" && s.event_name.as_deref()==Some("network-changed")) || self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. })) || crate::dns::resolver().follows_network() || !self.guard.is_empty()
+        self.scripts.scripts.iter().any(|s| s.enabled && s.kind == "event" && s.event_name.as_deref() == Some("network-changed"))
+            || self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. }))
+            || crate::dns::resolver().follows_network()
+            || !self.guard.is_empty()
     }
 
-    pub async fn refresh_network_environment(&self) { self.update_network_environment(true).await; }
+    pub async fn refresh_network_environment(&self) {
+        self.update_network_environment(true).await;
+    }
 
     /// Reads the network again; true when it is not the one seen before.
     async fn refresh_network_environment_changed(&self) -> bool {
@@ -1806,14 +2147,21 @@ impl Router {
 
     async fn update_network_environment(&self, force: bool) {
         let _singleflight = self.network_refresh.lock().await;
-        if !force && self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { return; }
-        if !self.watches_network() { self.network_initialized.store(true, std::sync::atomic::Ordering::Release); return; }
+        if !force && self.network_initialized.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        if !self.watches_network() {
+            self.network_initialized.store(true, std::sync::atomic::Ordering::Release);
+            return;
+        }
         // An unreadable moment is not another network: keep the one seen before. With no
         // reading yet (a sandbox that cannot reach configd), start from "no network" as
         // before, so DNS and subnet groups still get a network to follow.
         let Ok(Some(mut network)) = tokio::task::spawn_blocking(crate::policy::NetworkEnvironment::capture).await else {
             debug!("the outgoing network could not be read; keeping the previous reading");
-            if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(Default::default()); }
+            if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) {
+                self.set_network_environment(Default::default());
+            }
             return;
         };
         // While Wi-Fi renegotiates its link (quality flipping between good and poor) one
@@ -1843,7 +2191,11 @@ impl Router {
                 // connections are checked again from scratch. The same network seen again
                 // (Wi-Fi roaming, IPv6 temporary addresses) keeps the checked exits and the
                 // open connections; only the own address is looked up again.
-                if environment.moved_from(&network) { self.guard.invalidate_all(); } else { self.guard.forget_real(); }
+                if environment.moved_from(&network) {
+                    self.guard.invalidate_all();
+                } else {
+                    self.guard.forget_real();
+                }
             }
             *network = environment;
             self.scripts.fire_event("network-changed", serde_json::json!({"interface":network.interface,"ssid":network.ssid}));
@@ -1862,20 +2214,34 @@ impl Router {
         *self.mode.write() = old.mode();
         // Compare the full canonical proxy definition in memory. It includes server,
         // credentials and transport options; never log these identity strings.
-        let unchanged: std::collections::HashSet<String> = self.proxy_defs.iter().filter(|(name, definition)| {
-            self.smart_node(name) && old.proxy_defs.iter().any(|(old_name, old_definition)| old_name == name && old_definition.to_line("identity") == definition.to_line("identity"))
-        }).map(|(name, _)| name.clone()).collect();
+        let unchanged: std::collections::HashSet<String> = self
+            .proxy_defs
+            .iter()
+            .filter(|(name, definition)| {
+                self.smart_node(name)
+                    && old
+                        .proxy_defs
+                        .iter()
+                        .any(|(old_name, old_definition)| old_name == name && old_definition.to_line("identity") == definition.to_line("identity"))
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
         let quality = old.quality.lock().retained(&unchanged);
         *self.quality.lock() = quality;
-        let same_node = |name: &str| self.proxy_defs.iter().any(|(n, d)| n == name
-            && old.proxy_defs.iter().any(|(o, od)| o == name && od.to_line("identity") == d.to_line("identity")));
+        let same_node = |name: &str| {
+            self.proxy_defs.iter().any(|(n, d)| n == name && old.proxy_defs.iter().any(|(o, od)| o == name && od.to_line("identity") == d.to_line("identity")))
+        };
         for (name, window) in self.connection_quality.write().iter_mut() {
             if name == "DIRECT" || same_node(name) {
-                if let Some(previous) = old.connection_quality.read().get(name) { *window = previous.clone(); }
+                if let Some(previous) = old.connection_quality.read().get(name) {
+                    *window = previous.clone();
+                }
             }
         }
         self.guard.inherit(&old.guard, &same_node);
-        if old.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.set_network_environment(old.network.read().clone()); }
+        if old.network_initialized.load(std::sync::atomic::Ordering::Acquire) {
+            self.set_network_environment(old.network.read().clone());
+        }
         if let Some(global) = old.global_policy.read().clone().filter(|g| self.global_options().contains(g)) {
             *self.global_policy.write() = Some(global);
         }
@@ -1909,12 +2275,16 @@ impl Router {
 
 impl Router {
     /// The record of every node test (`/v1/nodes/history`).
-    pub fn test_history(&self) -> Arc<crate::stats::node_tests::History> { self.test_history.read().clone() }
+    pub fn test_history(&self) -> Arc<crate::stats::node_tests::History> {
+        self.test_history.read().clone()
+    }
 
     /// Keeps test records beside the profile at `config` (`stats::node_tests::path_for`); a path
     /// that is not a file keeps them in memory only.
     pub fn attach_test_history(&self, config: &str) {
-        if let Some(file) = crate::stats::node_tests::path_for(config) { self.test_history().attach(file); }
+        if let Some(file) = crate::stats::node_tests::path_for(config) {
+            self.test_history().attach(file);
+        }
     }
 }
 
@@ -1926,9 +2296,10 @@ impl Router {
     }
 
     /// Replaces the egress guard's network probe: (node, url) -> exit address.
-    pub(crate) fn set_guard_probe(&mut self, probe: crate::guard::ProbeFn) { self.guard.probe = Some(probe); }
+    pub(crate) fn set_guard_probe(&mut self, probe: crate::guard::ProbeFn) {
+        self.guard.probe = Some(probe);
+    }
 }
-
 
 /// A site reachable without a proxy, for testing DIRECT in a manual group. Also the app's
 /// name for "test DIRECT": `test_node` then races `DIRECT_PROBE_SITES`.
@@ -1951,20 +2322,33 @@ pub(crate) fn option_probe_url(kind: &GroupKind, option: &str, group_url: &str) 
     }
 }
 
-
 /// Points enhanced mode's tunnel routes back at its utun when another program moved them,
 /// and tells the app who it was (`takeover` on the live feed).
 async fn reclaim_tunnel_routes() {
     let Ok(found) = tokio::task::spawn_blocking(|| {
-        crate::sysnet::reclaim_routes().into_iter().map(|t| {
-            let pid = crate::process::utun_owner(&t.interface);
-            (t, pid, pid.and_then(crate::process::path_of))
-        }).collect::<Vec<_>>()
-    }).await else { return };
-    if found.is_empty() { return; }
-    let items: Vec<serde_json::Value> = found.iter().map(|(t, pid, path)| serde_json::json!({
-        "net": t.net, "interface": t.interface, "restored": t.restored, "pid": pid, "process_path": path,
-    })).collect();
+        crate::sysnet::reclaim_routes()
+            .into_iter()
+            .map(|t| {
+                let pid = crate::process::utun_owner(&t.interface);
+                (t, pid, pid.and_then(crate::process::path_of))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    else {
+        return;
+    };
+    if found.is_empty() {
+        return;
+    }
+    let items: Vec<serde_json::Value> = found
+        .iter()
+        .map(|(t, pid, path)| {
+            serde_json::json!({
+                "net": t.net, "interface": t.interface, "restored": t.restored, "pid": pid, "process_path": path,
+            })
+        })
+        .collect();
     crate::live::publish("takeover", &serde_json::json!({ "kind": "routes", "items": items }).to_string());
 }
 

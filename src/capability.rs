@@ -6,8 +6,8 @@
 //! The states are in `GET /v1/status` (`capabilities`), are logged when they change, and are
 //! written to `capabilities.json` in the log directory, which the diagnostics bundle collects;
 //! a real-machine check reads them there instead of guessing from symptoms.
-use std::collections::BTreeMap;
 use parking_lot::Mutex;
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -33,12 +33,20 @@ pub fn set(name: &str, state: &str, detail: impl Into<String>) {
     let detail = crate::diag::redact(&detail.into());
     let snapshot = {
         let mut states = STATES.lock();
-        if states.get(name).is_some_and(|c| c.state == state && c.detail == detail) { return; }
+        if states.get(name).is_some_and(|c| c.state == state && c.detail == detail) {
+            return;
+        }
         states.insert(name.to_string(), Capability { state: state.into(), detail: detail.clone(), since_ms: crate::live::now_ms() });
         serde_json::to_string_pretty(&*states).unwrap_or_default()
     };
-    if detail.is_empty() { log::info!("capability {name}: {state}"); } else { log::info!("capability {name}: {state} ({detail})"); }
-    if !cfg!(test) && RECORDING.load(std::sync::atomic::Ordering::Acquire) { write(&snapshot); }
+    if detail.is_empty() {
+        log::info!("capability {name}: {state}");
+    } else {
+        log::info!("capability {name}: {state} ({detail})");
+    }
+    if !cfg!(test) && RECORDING.load(std::sync::atomic::Ordering::Acquire) {
+        write(&snapshot);
+    }
 }
 
 /// Every recorded state, by name.
@@ -57,8 +65,15 @@ pub struct Check {
 }
 impl Check {
     pub fn state(&self) -> &'static str {
-        if self.failed > 0 { "degraded" } else if self.unknown > 0 { "unknown" }
-        else if self.checked == 0 { "not_applicable" } else { "passed" }
+        if self.failed > 0 {
+            "degraded"
+        } else if self.unknown > 0 {
+            "unknown"
+        } else if self.checked == 0 {
+            "not_applicable"
+        } else {
+            "passed"
+        }
     }
 }
 static CHECKS: Mutex<BTreeMap<String, Check>> = Mutex::new(BTreeMap::new());
@@ -70,15 +85,29 @@ pub fn record_check(name: &'static str, checked: usize, failed: usize, unknown: 
     // checked_ms remains live-only; identical checks do not rewrite the file every round.
     set(&format!("check/{name}"), report.state(), format!("checked={checked}; failed={failed}; unknown={unknown}; repaired={repaired}"));
     let key = format!("selfcheck/{name}");
-    crate::problem::set(&key, (failed > 0).then(|| crate::problem::Problem::new(crate::problem::Code::NetworkProtectionFailed).about("selfcheck",name).count(failed)));
+    crate::problem::set(
+        &key,
+        (failed > 0).then(|| crate::problem::Problem::new(crate::problem::Code::NetworkProtectionFailed).about("selfcheck", name).count(failed)),
+    );
 }
 
 pub fn checks() -> Value {
     let checks = CHECKS.lock();
-    serde_json::to_value(checks.iter().map(|(name, check)| (name, serde_json::json!({
-        "state":check.state(), "checked":check.checked, "failed":check.failed,
-        "unknown":check.unknown, "repaired":check.repaired, "checked_ms":check.checked_ms
-    }))).collect::<BTreeMap<_,_>>()).unwrap_or(Value::Null)
+    serde_json::to_value(
+        checks
+            .iter()
+            .map(|(name, check)| {
+                (
+                    name,
+                    serde_json::json!({
+                        "state":check.state(), "checked":check.checked, "failed":check.failed,
+                        "unknown":check.unknown, "repaired":check.repaired, "checked_ms":check.checked_ms
+                    }),
+                )
+            })
+            .collect::<BTreeMap<_, _>>(),
+    )
+    .unwrap_or(Value::Null)
 }
 
 /// The state of one capability, if recorded.
@@ -89,7 +118,9 @@ pub fn get(name: &str) -> Option<Capability> {
 /// `capabilities.json` beside the logs; written whole and renamed into place.
 fn write(text: &str) {
     let dir = crate::diag::log_dir();
-    if std::fs::create_dir_all(&dir).is_err() { return; }
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
     let path = dir.join("capabilities.json");
     let staging = dir.join(format!(".capabilities.{}.tmp", std::process::id()));
     if std::fs::write(&staging, text).is_ok() && std::fs::rename(&staging, &path).is_err() {
@@ -111,17 +142,17 @@ mod tests {
 
     #[test]
     fn self_check_distinguishes_failure_unknown_repair_and_inapplicability() {
-        let report = |checked,failed,unknown,repaired| Check {checked,failed,unknown,repaired,checked_ms:0};
-        assert_eq!(report(0,0,0,0).state(),"not_applicable");
-        assert_eq!(report(3,0,0,1).state(),"passed");
-        assert_eq!(report(3,0,1,0).state(),"unknown");
-        assert_eq!(report(3,1,1,0).state(),"degraded");
-        record_check("test-check",3,1,0,0);
-        assert_eq!(checks()["test-check"]["state"],"degraded");
-        record_check("test-check",3,0,0,1);
-        assert_eq!(checks()["test-check"]["repaired"],1);
-        record_check("test-check",0,0,0,0);
-        assert_eq!(checks()["test-check"]["state"],"not_applicable");
+        let report = |checked, failed, unknown, repaired| Check { checked, failed, unknown, repaired, checked_ms: 0 };
+        assert_eq!(report(0, 0, 0, 0).state(), "not_applicable");
+        assert_eq!(report(3, 0, 0, 1).state(), "passed");
+        assert_eq!(report(3, 0, 1, 0).state(), "unknown");
+        assert_eq!(report(3, 1, 1, 0).state(), "degraded");
+        record_check("test-check", 3, 1, 0, 0);
+        assert_eq!(checks()["test-check"]["state"], "degraded");
+        record_check("test-check", 3, 0, 0, 1);
+        assert_eq!(checks()["test-check"]["repaired"], 1);
+        record_check("test-check", 0, 0, 0, 0);
+        assert_eq!(checks()["test-check"]["state"], "not_applicable");
     }
 
     #[test]

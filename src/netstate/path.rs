@@ -56,11 +56,17 @@ table! {
 
 /// Why a layer failed: one of netstate's own reasons, or K4's code for a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Code { Network(Reason), Connection(crate::connection_failure::Code) }
+pub enum Code {
+    Network(Reason),
+    Connection(crate::connection_failure::Code),
+}
 
 impl Code {
     pub fn name(self) -> &'static str {
-        match self { Code::Network(r) => r.name(), Code::Connection(c) => c.name() }
+        match self {
+            Code::Network(r) => r.name(),
+            Code::Connection(c) => c.name(),
+        }
     }
 }
 
@@ -80,24 +86,34 @@ impl LayerReport {
         LayerReport { layer, state, source, code: None, node: None }
     }
 
-    pub(super) fn because(mut self, code: Code) -> Self { self.code = Some(code); self }
+    pub(super) fn because(mut self, code: Code) -> Self {
+        self.code = Some(code);
+        self
+    }
 }
 
 /// The one conclusion: the lowest failed layer; an unknown layer below a failure is what is
 /// being confirmed instead (a node failure is never reported while the network is unproven);
 /// an unknown exit alone is no problem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Verdict { pub layer: Option<Layer>, pub state: LayerState }
+pub struct Verdict {
+    pub layer: Option<Layer>,
+    pub state: LayerState,
+}
 
 pub fn verdict(layers: &[LayerReport]) -> Verdict {
     let mut unknown = None;
     for report in layers {
         match report.state {
-            LayerState::Failed => return match unknown {
-                Some(layer) => Verdict { layer: Some(layer), state: LayerState::Unknown },
-                None => Verdict { layer: Some(report.layer), state: LayerState::Failed },
-            },
-            LayerState::Unknown => { unknown.get_or_insert(report.layer); }
+            LayerState::Failed => {
+                return match unknown {
+                    Some(layer) => Verdict { layer: Some(layer), state: LayerState::Unknown },
+                    None => Verdict { layer: Some(report.layer), state: LayerState::Failed },
+                }
+            }
+            LayerState::Unknown => {
+                unknown.get_or_insert(report.layer);
+            }
             LayerState::Ok => {}
         }
     }
@@ -148,8 +164,12 @@ const CAPTIVE_MARK: &[u8] = b"success";
 pub fn portal_location(response: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(&response[..response.len().min(16 * 1024)]);
     let lower = text.to_ascii_lowercase();
-    let target = lower.lines().take_while(|l| !l.trim().is_empty()).position(|l| l.starts_with("location:"))
-        .and_then(|i| text.lines().nth(i)).map(|l| l["location:".len()..].trim().to_string())
+    let target = lower
+        .lines()
+        .take_while(|l| !l.trim().is_empty())
+        .position(|l| l.starts_with("location:"))
+        .and_then(|i| text.lines().nth(i))
+        .map(|l| l["location:".len()..].trim().to_string())
         .or_else(|| {
             let at = lower.find("http-equiv=\"refresh\"").or_else(|| lower.find("http-equiv='refresh'"))?;
             let url = lower[at..].find("url=")? + at + 4;
@@ -162,10 +182,13 @@ pub fn portal_location(response: &[u8]) -> Option<String> {
 
 /// Reads a raw HTTP/1 response to the web-login check.
 pub fn classify_captive(response: &[u8]) -> CaptiveAnswer {
-    if response.is_empty() { return CaptiveAnswer::Silent; }
+    if response.is_empty() {
+        return CaptiveAnswer::Silent;
+    }
     let head_end = response.windows(4).position(|w| w == b"\r\n\r\n");
     let line_end = response.iter().position(|&b| b == b'\n').unwrap_or(response.len());
-    let status = std::str::from_utf8(&response[..line_end]).ok()
+    let status = std::str::from_utf8(&response[..line_end])
+        .ok()
         .and_then(|line| line.strip_prefix("HTTP/1."))
         .and_then(|rest| rest.get(2..5))
         .and_then(|code| code.parse::<u16>().ok());

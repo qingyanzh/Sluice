@@ -3,12 +3,12 @@
 //! Everything that leaves the machine through a bundle goes through [`redact`] first:
 //! passwords, UUIDs, keys, tokens, share links and subscription URLs are masked.
 
+use parking_lot::Mutex;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use parking_lot::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -21,9 +21,13 @@ pub const VERSION: &str = env!("SLUICE_VERSION");
 
 static STARTED_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
 /// Marks when this core started (`sluice run`, the tunnel's start); the first call counts.
-pub fn mark_started() { STARTED_MS.get_or_init(crate::live::now_ms); }
+pub fn mark_started() {
+    STARTED_MS.get_or_init(crate::live::now_ms);
+}
 /// When this core started, in Unix milliseconds (`GET /v1/status`: the activity page's 运行时长).
-pub fn started_ms() -> u64 { *STARTED_MS.get_or_init(crate::live::now_ms) }
+pub fn started_ms() -> u64 {
+    *STARTED_MS.get_or_init(crate::live::now_ms)
+}
 const LOG_NAME: &str = "sluice.log";
 const LOG_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const LOG_KEEP: usize = 5;
@@ -99,7 +103,9 @@ impl RotatingLog {
     /// then go to a file no one can read. At most every few seconds, a deleted file (no links
     /// left) is replaced with a new one in a recreated folder.
     fn reopen_if_deleted(&mut self) -> io::Result<()> {
-        if self.checked.elapsed() < std::time::Duration::from_secs(5) { return Ok(()); }
+        if self.checked.elapsed() < std::time::Duration::from_secs(5) {
+            return Ok(());
+        }
         self.checked = std::time::Instant::now();
         use std::os::unix::fs::MetadataExt;
         let deleted = self.file.as_ref().is_none_or(|f| f.metadata().map_or(true, |m| m.nlink() == 0));
@@ -114,7 +120,9 @@ impl RotatingLog {
         self.reopen_if_deleted()?;
         let mut offset = 0;
         while offset < buf.len() {
-            if self.size >= self.max_bytes { self.rotate()?; }
+            if self.size >= self.max_bytes {
+                self.rotate()?;
+            }
             let count = (buf.len() - offset).min((self.max_bytes - self.size).min(usize::MAX as u64) as usize);
             if let Some(f) = self.file.as_mut() {
                 f.write_all(&buf[offset..offset + count])?;
@@ -192,8 +200,7 @@ pub fn set_crash_config(path: &str) {
 }
 
 fn is_closed_output(payload: &(dyn std::any::Any + Send)) -> bool {
-    let message = payload.downcast_ref::<String>().map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or_default();
+    let message = payload.downcast_ref::<String>().map(String::as_str).or_else(|| payload.downcast_ref::<&str>().copied()).unwrap_or_default();
     (message.starts_with("failed printing to stdout:") || message.starts_with("failed printing to stderr:"))
         // The reader is gone: broken pipe, closed descriptor, a terminal that went away
         // (EIO, ENXIO) or a disconnected socket. A full disk and the like stay crashes.
@@ -215,8 +222,14 @@ pub fn install_panic_hook() {
         let config = CRASH_CONFIG.get().and_then(|m| m.lock().clone());
         let report = crash_report(&msg, config.as_deref());
         match write_crash(&report) {
-            Ok(p) => { let mut err = io::stderr(); let _ = writeln!(err, "crash report written to {}", p.display()); }
-            Err(e) => { let mut err = io::stderr(); let _ = writeln!(err, "couldn't write crash report: {e}"); }
+            Ok(p) => {
+                let mut err = io::stderr();
+                let _ = writeln!(err, "crash report written to {}", p.display());
+            }
+            Err(e) => {
+                let mut err = io::stderr();
+                let _ = writeln!(err, "couldn't write crash report: {e}");
+            }
         }
         default(info);
     }));
@@ -272,8 +285,7 @@ fn config_summary(path: Option<&str>) -> String {
 // MARK: redaction
 
 /// Schemes whose whole body is a credential (share links).
-const LINK_SCHEMES: &[&str] =
-    &["ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "hy2", "tuic", "socks", "socks5", "anytls", "wireguard"];
+const LINK_SCHEMES: &[&str] = &["ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "hy2", "tuic", "socks", "socks5", "anytls", "wireguard"];
 
 fn url_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -358,7 +370,9 @@ fn private_host(host: &str) -> String {
     // This Mac's own addresses are no one's secret and stay readable, in a URL and in the error
     // text alike, so the two always agree (VM round 15: “http://host-12ca17b4.invalid:1/…
     // to 127.0.0.1:1”).
-    if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) { return host; }
+    if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+        return host;
+    }
     let host = match url::Host::parse(&host) {
         Ok(url::Host::Domain(domain)) => domain,
         _ => host,
@@ -394,16 +408,18 @@ fn redact_servers(text: &str, servers: &[String]) -> String {
         let re = Regex::new(&format!("(?i){}", regex::escape(&server))).unwrap();
         let replacement = private_host(&server);
         let host_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-        out = re.replace_all(&out, |c: &Captures| {
-            let m = c.get(0).unwrap();
-            let before = out[..m.start()].chars().next_back();
-            let after = out[m.end()..].chars().next();
-            if before.is_some_and(host_char) || after.is_some_and(host_char) {
-                m.as_str().to_string()
-            } else {
-                replacement.clone()
-            }
-        }).into_owned();
+        out = re
+            .replace_all(&out, |c: &Captures| {
+                let m = c.get(0).unwrap();
+                let before = out[..m.start()].chars().next_back();
+                let after = out[m.end()..].chars().next();
+                if before.is_some_and(host_char) || after.is_some_and(host_char) {
+                    m.as_str().to_string()
+                } else {
+                    replacement.clone()
+                }
+            })
+            .into_owned();
     }
     out
 }
@@ -416,7 +432,9 @@ fn bundle_servers(config: Option<&str>) -> Vec<String> {
     let cache = crate::resource_cache::directory_for_profile(Path::new(path)).ok();
     let mut servers = Vec::new();
     let mut sources = vec![bytes];
-    if let Ok(library) = read_nofollow(&base.join(crate::subscription::NODE_LIBRARY_FILE)) { sources.push(library); }
+    if let Ok(library) = read_nofollow(&base.join(crate::subscription::NODE_LIBRARY_FILE)) {
+        sources.push(library);
+    }
     for bytes in sources {
         let text = String::from_utf8_lossy(&bytes);
         servers.extend(proxy_servers(&text));
@@ -425,7 +443,9 @@ fn bundle_servers(config: Option<&str>) -> Vec<String> {
         for (source, user_agent) in locations {
             let source_path = if source.starts_with("https://") || source.starts_with("http://") {
                 if let Ok(url) = url::Url::parse(source) {
-                    if let Some(host) = url.host_str() { servers.push(host.to_string()); }
+                    if let Some(host) = url.host_str() {
+                        servers.push(host.to_string());
+                    }
                 }
                 let Some(cache) = &cache else { continue };
                 let name = crate::ruleset::cache_path(source, user_agent);
@@ -439,9 +459,14 @@ fn bundle_servers(config: Option<&str>) -> Vec<String> {
             };
             if let Ok(bytes) = read_nofollow(&source_path) {
                 for (_, def) in crate::subscription::parse(&String::from_utf8_lossy(&bytes)).0 {
-                    if matches!(def.underlying(), crate::config::ProxyDef::Direct(_)) { continue; }
+                    if matches!(def.underlying(), crate::config::ProxyDef::Direct(_)) {
+                        continue;
+                    }
                     let target = def.endpoint();
-                    servers.push(match target.host { crate::util::Host::Domain(d) => d, crate::util::Host::Ip(ip) => ip.to_string() });
+                    servers.push(match target.host {
+                        crate::util::Host::Domain(d) => d,
+                        crate::util::Host::Ip(ip) => ip.to_string(),
+                    });
                 }
             }
         }
@@ -472,7 +497,9 @@ pub fn redact(text: &str) -> String {
         let rest = &c[2];
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
         if let Ok(u) = url::Url::parse(&format!("{}://{authority}/", &c[1])) {
-            if let Some(host) = u.host_str() { url_hosts.push(host.trim_matches(['[', ']']).to_string()); }
+            if let Some(host) = u.host_str() {
+                url_hosts.push(host.trim_matches(['[', ']']).to_string());
+            }
         }
     }
     let t = url_re().replace_all(text, |c: &Captures| redact_url(&c[1], &c[2]));
@@ -513,7 +540,9 @@ fn capture(program: &str, args: &[&str], timeout: Duration) -> String {
     fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
         std::thread::spawn(move || {
             let mut out = Vec::new();
-            if let Some(pipe) = pipe { let _ = std::io::Read::read_to_end(&mut std::io::Read::take(pipe, 4 << 20), &mut out); }
+            if let Some(pipe) = pipe {
+                let _ = std::io::Read::read_to_end(&mut std::io::Read::take(pipe, 4 << 20), &mut out);
+            }
             out
         })
     }
@@ -523,19 +552,20 @@ fn capture(program: &str, args: &[&str], timeout: Duration) -> String {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
-            Ok(None) => { let _ = child.kill(); break child.wait(); }
-            Err(e) => { let _ = child.kill(); let _ = child.wait(); break Err(e); }
+            Ok(None) => {
+                let _ = child.kill();
+                break child.wait();
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(e);
+            }
         }
     };
     let (stdout, stderr) = (stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default());
     match status {
-        Ok(status) => format!(
-            "$ {program} {}\nexit: {}\n{}{}",
-            args.join(" "),
-            status,
-            String::from_utf8_lossy(&stdout),
-            String::from_utf8_lossy(&stderr)
-        ),
+        Ok(status) => format!("$ {program} {}\nexit: {}\n{}{}", args.join(" "), status, String::from_utf8_lossy(&stdout), String::from_utf8_lossy(&stderr)),
         Err(e) => format!("$ {program} {}\nfailed: {e}\n", args.join(" ")),
     }
 }
@@ -571,10 +601,14 @@ const BUNDLE_ARCHIVE_WINDOW: Duration = Duration::from_secs(72 * 3600);
 /// The cut time in an archive name: `core-20261205T063000Z.log.gz` (or `-2.log.gz` …).
 fn archive_time(name: &str) -> Option<SystemTime> {
     let (_, rest) = name.split_once('-')?;
-    if !(name.ends_with(".log.gz") || name.ends_with(".log")) || rest.len() < 16 { return None; }
+    if !(name.ends_with(".log.gz") || name.ends_with(".log")) || rest.len() < 16 {
+        return None;
+    }
     let stamp = rest.get(..16)?;
     let b = stamp.as_bytes();
-    if b[8] != b'T' || b[15] != b'Z' { return None; }
+    if b[8] != b'T' || b[15] != b'Z' {
+        return None;
+    }
     let n = |r: std::ops::Range<usize>| stamp.get(r)?.parse::<i64>().ok();
     let (y, mo, d, h, mi, s) = (n(0..4)?, n(4..6)?, n(6..8)?, n(9..11)?, n(11..13)?, n(13..15)?);
     // Days from the civil date (Howard Hinnant's algorithm).
@@ -595,9 +629,13 @@ fn copy_archives_redacted(src: &Path, dst: &Path, now: SystemTime) -> Result<usi
     let mut n = 0;
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if !e.file_type().is_ok_and(|t| t.is_file()) { continue; }
+        if !e.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
         let Some(cut) = archive_time(&name) else { continue };
-        if now.duration_since(cut).is_ok_and(|age| age > BUNDLE_ARCHIVE_WINDOW) { continue; }
+        if now.duration_since(cut).is_ok_and(|age| age > BUNDLE_ARCHIVE_WINDOW) {
+            continue;
+        }
         let Ok(bytes) = read_nofollow(&e.path()) else { continue };
         let text = if name.ends_with(".gz") {
             let mut out = Vec::new();
@@ -676,7 +714,9 @@ fn fill(root: &Path, config: Option<&str>) -> Result<()> {
     copy_dir_redacted(&log_dir(), &root.join("logs"), |_| true)?;
     // Helper-owned cores write outside the invoking user's log directory. Keep
     // the file separate and pass it through the same no-symlink/redaction path.
-    copy_dir_redacted(Path::new(PROTECTED_LOGS), &root.join("helper-logs"), |name| matches!(name, "core.log" | "events.log" | "core.previous.log" | "capabilities.json"))?;
+    copy_dir_redacted(Path::new(PROTECTED_LOGS), &root.join("helper-logs"), |name| {
+        matches!(name, "core.log" | "events.log" | "core.previous.log" | "capabilities.json")
+    })?;
     copy_archives_redacted(Path::new(PROTECTED_LOGS), &root.join("helper-logs"), SystemTime::now())?;
     fs::write(root.join("helper-logs-state.txt"), protected_store_state(Path::new(PROTECTED_LOGS)))?;
     copy_dir_redacted(&crash_dir(), &root.join("crashes"), |_| true)?;

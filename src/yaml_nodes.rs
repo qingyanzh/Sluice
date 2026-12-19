@@ -1,7 +1,7 @@
 //! YAML subscriptions: the `proxies:` list, mapped onto Sluice's proxy types.
 
-use base64::Engine as _;
 use anyhow::{anyhow, bail, Result};
+use base64::Engine as _;
 use serde_norway::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -11,9 +11,11 @@ use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
 /// Whether `text` looks like a Clash YAML config: a top-level `proxies:` key, or the
 /// groups or providers of a profile whose nodes all come from providers.
 pub fn looks_like(text: &str) -> bool {
-    text.lines().any(|l| ["proxies:", "proxy-groups:", "proxy-providers:"].iter().any(|key| {
-        l.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '#']))
-    }))
+    text.lines().any(|l| {
+        ["proxies:", "proxy-groups:", "proxy-providers:"]
+            .iter()
+            .any(|key| l.strip_prefix(key).is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '#'])))
+    })
 }
 
 /// Parses a YAML profile with `<<: *anchor` merge keys applied, as Clash does.
@@ -44,8 +46,7 @@ fn explicitly_disabled(v: &Value) -> bool {
 fn is_default_option(kind: &str, key: &str, value: &Value) -> bool {
     match key {
         "tfo" | "mptcp" => explicitly_disabled(value),
-        "smux" => value.as_mapping().is_some()
-            && value.get("enabled").is_none_or(explicitly_disabled),
+        "smux" => value.as_mapping().is_some() && value.get("enabled").is_none_or(explicitly_disabled),
         "interface-name" | "dialer-proxy" => value.as_str() == Some(""),
         // SO_MARK exists only on Linux; mihomo on macOS sets nothing for it either.
         "routing-mark" => true,
@@ -88,8 +89,12 @@ const NESTED: &[(&str, &[&str])] = &[
 
 /// Nested options in the same performance-only category, as `parent.key`: read, not used.
 const DEGRADABLE_NESTED: &[(&str, &str)] = &[
-    ("smux", "max-connections"), ("smux", "min-streams"), ("smux", "max-streams"), ("smux", "statistic"),
-    ("ws-opts", "max-early-data"), ("ws-opts", "early-data-header-name"),
+    ("smux", "max-connections"),
+    ("smux", "min-streams"),
+    ("smux", "max-streams"),
+    ("smux", "statistic"),
+    ("ws-opts", "max-early-data"),
+    ("ws-opts", "early-data-header-name"),
     ("reality-opts", "support-x25519mlkem768"),
     // HTTP/2 receive window per stream: buffer tuning only.
     ("xhttp-opts", "max-receive-buffer-per-stream"),
@@ -99,22 +104,126 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint", "smux"],
         "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
-        "trojan" => &["password", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "h2-opts", "alpn", "client-fingerprint", "smux"],
-        "vmess" => &["uuid", "alterId", "cipher", "tls", "sni", "servername", "skip-cert-verify", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "h2-opts", "http-opts", "alpn", "client-fingerprint", "smux"],
-        "vless" => &["uuid", "flow", "tls", "sni", "servername", "skip-cert-verify", "reality-opts", "network", "ws-opts", "ws-path", "ws-headers", "grpc-opts", "xhttp-opts", "h2-opts", "alpn", "client-fingerprint", "smux"],
+        "trojan" => &[
+            "password",
+            "tls",
+            "sni",
+            "servername",
+            "skip-cert-verify",
+            "network",
+            "ws-opts",
+            "ws-path",
+            "ws-headers",
+            "grpc-opts",
+            "xhttp-opts",
+            "h2-opts",
+            "alpn",
+            "client-fingerprint",
+            "smux",
+        ],
+        "vmess" => &[
+            "uuid",
+            "alterId",
+            "cipher",
+            "tls",
+            "sni",
+            "servername",
+            "skip-cert-verify",
+            "network",
+            "ws-opts",
+            "ws-path",
+            "ws-headers",
+            "grpc-opts",
+            "xhttp-opts",
+            "h2-opts",
+            "http-opts",
+            "alpn",
+            "client-fingerprint",
+            "smux",
+        ],
+        "vless" => &[
+            "uuid",
+            "flow",
+            "tls",
+            "sni",
+            "servername",
+            "skip-cert-verify",
+            "reality-opts",
+            "network",
+            "ws-opts",
+            "ws-path",
+            "ws-headers",
+            "grpc-opts",
+            "xhttp-opts",
+            "h2-opts",
+            "alpn",
+            "client-fingerprint",
+            "smux",
+        ],
         "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
         "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval", "up", "down"],
         "hysteria" => &["auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"],
         // `multiplexing`, `handshake-mode` and `traffic-pattern` only shape how sessions are
         // shared and padded; the server accepts this client without them.
         "mieru" => &["username", "password", "transport", "port-range", "multiplexing", "handshake-mode", "traffic-pattern"],
-        "juicity" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "congestion-controller", "congestion-control", "congestion_control", "pinned-certchain-sha256", "pinned_certchain_sha256"],
-        "tuic" => &["uuid", "password", "sni", "servername", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "alpn", "disable-sni", "heartbeat-interval", "request-timeout"],
-        "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "persistent-keepalive", "ip", "ipv6", "reserved", "allowed-ips", "local-address"],
+        "juicity" => &[
+            "uuid",
+            "password",
+            "sni",
+            "servername",
+            "skip-cert-verify",
+            "congestion-controller",
+            "congestion-control",
+            "congestion_control",
+            "pinned-certchain-sha256",
+            "pinned_certchain_sha256",
+        ],
+        "tuic" => &[
+            "uuid",
+            "password",
+            "sni",
+            "servername",
+            "skip-cert-verify",
+            "udp-relay-mode",
+            "congestion-controller",
+            "congestion-control",
+            "alpn",
+            "disable-sni",
+            "heartbeat-interval",
+            "request-timeout",
+        ],
+        "wireguard" => &[
+            "private-key",
+            "public-key",
+            "pre-shared-key",
+            "mtu",
+            "keepalive",
+            "persistent-keepalive",
+            "ip",
+            "ipv6",
+            "reserved",
+            "allowed-ips",
+            "local-address",
+        ],
         "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
         "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
         "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
-        "masque" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version", "path", "mtu", "local-address", "ip", "ipv6", "client-cert", "client-key", "ca-cert"],
+        "masque" => &[
+            "username",
+            "password",
+            "sni",
+            "servername",
+            "skip-cert-verify",
+            "http-version",
+            "path",
+            "mtu",
+            "local-address",
+            "ip",
+            "ipv6",
+            "client-cert",
+            "client-key",
+            "ca-cert",
+        ],
         "socks5" | "http" | "https" | "http2" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify", "alpn", "client-fingerprint"],
         "direct" => &["interface-name"],
         _ => return None,
@@ -128,8 +237,11 @@ fn unsupported_options(kind: &str, v: &Value) -> Result<Vec<String>> {
     for (key, value) in v.as_mapping().ok_or_else(|| anyhow!("node must be a mapping"))? {
         let key = key.as_str().ok_or_else(|| anyhow!("node option keys must be text"))?;
         // `dialer-proxy` becomes a relay chain around the node (see `dialer_chains`).
-        if !matches!(key, "name" | "type" | "server" | "port" | "udp" | "dialer-proxy") && !specific.contains(&key)
-            && !is_default_option(kind, key, value) && !is_degradable_option(kind, key, value) {
+        if !matches!(key, "name" | "type" | "server" | "port" | "udp" | "dialer-proxy")
+            && !specific.contains(&key)
+            && !is_default_option(kind, key, value)
+            && !is_degradable_option(kind, key, value)
+        {
             unsupported.push(key.to_string());
         }
     }
@@ -139,9 +251,10 @@ fn unsupported_options(kind: &str, v: &Value) -> Result<Vec<String>> {
 /// `(node, dialer)` for each `proxies:` entry with a `dialer-proxy`: the node is reached
 /// through that policy first.
 pub(crate) fn dialer_chains(doc: &Value) -> Vec<(String, String)> {
-    doc.get("proxies").and_then(Value::as_sequence).map(|items| items.iter().filter_map(|item| {
-        Some((s(item, "name")?, s(item, "dialer-proxy")?))
-    }).collect()).unwrap_or_default()
+    doc.get("proxies")
+        .and_then(Value::as_sequence)
+        .map(|items| items.iter().filter_map(|item| Some((s(item, "name")?, s(item, "dialer-proxy")?))).collect())
+        .unwrap_or_default()
 }
 
 fn need(v: &Value, key: &str) -> Result<String> {
@@ -176,14 +289,22 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
                     let key = key.as_str().ok_or_else(|| anyhow!("WS header name must be text"))?;
                     if key.eq_ignore_ascii_case("host") {
                         let value = value.as_str().ok_or_else(|| anyhow!("WS header value must be text"))?;
-                        let rank = match key { "Host" => 0, "host" => 1, _ => 2 };
-                        if !value.is_empty() && host.as_ref().is_none_or(|(r, _)| rank < *r) { host = Some((rank, value.to_string())); }
+                        let rank = match key {
+                            "Host" => 0,
+                            "host" => 1,
+                            _ => 2,
+                        };
+                        if !value.is_empty() && host.as_ref().is_none_or(|(r, _)| rank < *r) {
+                            host = Some((rank, value.to_string()));
+                        }
                         continue;
                     }
                     let value = value.as_str().ok_or_else(|| anyhow!("WS header value must be text"))?;
                     http::header::HeaderName::from_bytes(key.as_bytes()).map_err(|_| anyhow!("invalid WS header name"))?;
                     http::header::HeaderValue::from_str(value).map_err(|_| anyhow!("invalid WS header value"))?;
-                    if value.contains('|') { bail!("WS header values containing | cannot be represented in ws-headers"); }
+                    if value.contains('|') {
+                        bail!("WS header values containing | cannot be represented in ws-headers");
+                    }
                     headers.push((key.into(), value.into()));
                 }
             }
@@ -203,25 +324,39 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
                 value.as_sequence().and_then(|l| l.first()).and_then(Value::as_str).or(value.as_str()).map(str::to_string)
             };
             if let Some(method) = opts.and_then(|o| s(o, "method")) {
-                if !method.eq_ignore_ascii_case("GET") { bail!("http-opts method {method:?} not supported (only GET)"); }
+                if !method.eq_ignore_ascii_case("GET") {
+                    bail!("http-opts method {method:?} not supported (only GET)");
+                }
             }
             let mut opts_http = WsOpts { path: first("path").unwrap_or_else(|| "/".into()), ..Default::default() };
             if let Some(headers) = opts.and_then(|o| o.get("headers")) {
                 for (key, value) in headers.as_mapping().ok_or_else(|| anyhow!("http-opts headers must be a mapping"))? {
                     let key = key.as_str().ok_or_else(|| anyhow!("HTTP header name must be text"))?;
-                    let value = value.as_sequence().and_then(|l| l.first()).and_then(Value::as_str).or(value.as_str())
+                    let value = value
+                        .as_sequence()
+                        .and_then(|l| l.first())
+                        .and_then(Value::as_str)
+                        .or(value.as_str())
                         .ok_or_else(|| anyhow!("HTTP header value must be text"))?;
-                    if value.contains('|') { bail!("HTTP header values containing | cannot be represented"); }
+                    if value.contains('|') {
+                        bail!("HTTP header values containing | cannot be represented");
+                    }
                     http::header::HeaderName::from_bytes(key.as_bytes()).map_err(|_| anyhow!("invalid HTTP header name"))?;
                     http::header::HeaderValue::from_str(value).map_err(|_| anyhow!("invalid HTTP header value"))?;
-                    if key.eq_ignore_ascii_case("host") { opts_http.host = Some(value.into()); } else { opts_http.headers.push((key.into(), value.into())); }
+                    if key.eq_ignore_ascii_case("host") {
+                        opts_http.host = Some(value.into());
+                    } else {
+                        opts_http.headers.push((key.into(), value.into()));
+                    }
                 }
             }
             Ok(Some(Layer::HttpHeader(opts_http)))
         }
         Some("h2") => {
             let opts = v.get("h2-opts");
-            if opts.is_some_and(|o| !o.is_null() && !o.is_mapping()) { bail!("h2-opts must be a mapping"); }
+            if opts.is_some_and(|o| !o.is_null() && !o.is_mapping()) {
+                bail!("h2-opts must be a mapping");
+            }
             let path = match opts.and_then(|o| o.get("path")) {
                 None => "/".to_string(),
                 Some(value) => value.as_str().ok_or_else(|| anyhow!("h2-opts path must be text"))?.to_string(),
@@ -229,16 +364,18 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
             let hosts = match opts.and_then(|o| o.get("host")) {
                 None => Vec::new(),
                 Some(value) => match value.as_sequence() {
-                    Some(list) => list.iter().map(|h| h.as_str().map(str::to_string).ok_or_else(|| anyhow!("h2-opts host must be text"))).collect::<Result<_>>()?,
+                    Some(list) => {
+                        list.iter().map(|h| h.as_str().map(str::to_string).ok_or_else(|| anyhow!("h2-opts host must be text"))).collect::<Result<_>>()?
+                    }
                     None => vec![value.as_str().ok_or_else(|| anyhow!("h2-opts host must be text"))?.to_string()],
                 },
             };
-            if hosts.iter().any(|h| h.contains(['|', ',', '"'])) { bail!("h2-opts host contains | , or \""); }
+            if hosts.iter().any(|h| h.contains(['|', ',', '"'])) {
+                bail!("h2-opts host contains | , or \"");
+            }
             Ok(Some(Layer::H2(crate::transport::H2Opts { path, hosts })))
         }
-        Some("grpc") => Ok(Some(Layer::Grpc {
-            service: v.get("grpc-opts").and_then(|o| s(o, "grpc-service-name")).unwrap_or_default(),
-        })),
+        Some("grpc") => Ok(Some(Layer::Grpc { service: v.get("grpc-opts").and_then(|o| s(o, "grpc-service-name")).unwrap_or_default() })),
         Some("xhttp") => {
             let opts = v.get("xhttp-opts");
             let get = |k: &str| opts.and_then(|o| s(o, k));
@@ -258,9 +395,15 @@ fn transport(v: &Value) -> Result<Option<Layer>> {
 /// Linux kernel module on both ends and is refused.
 fn smux(v: &Value) -> Result<Option<crate::proxy::singmux::MuxOptions>> {
     let Some(value) = v.get("smux") else { return Ok(None) };
-    if value.as_mapping().is_none() { bail!("smux must be a mapping") }
-    if !flag(value, "enabled") { return Ok(None); }
-    if value.get("brutal-opts").is_some_and(|b| flag(b, "enabled")) { bail!("smux brutal-opts not supported"); }
+    if value.as_mapping().is_none() {
+        bail!("smux must be a mapping")
+    }
+    if !flag(value, "enabled") {
+        return Ok(None);
+    }
+    if value.get("brutal-opts").is_some_and(|b| flag(b, "enabled")) {
+        bail!("smux brutal-opts not supported");
+    }
     Ok(Some(crate::proxy::singmux::MuxOptions {
         protocol: crate::proxy::singmux::Protocol::parse(&s(value, "protocol").unwrap_or_default())?,
         padding: flag(value, "padding"),
@@ -301,15 +444,18 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
             if let Err(error) = crate::proxy::obfs::SsPlugin::parse(&name, &plugin_opts(v)) {
                 let text = format!("{error:#}");
                 // Name the plugin, so the report says what the node needs.
-                if crate::subscription::names_word(&text, &name) { return Err(error); }
+                if crate::subscription::names_word(&text, &name) {
+                    return Err(error);
+                }
                 bail!("ss plugin {name}: {text}");
             }
         }
         if let Some(fingerprint) = v.get("client-fingerprint").filter(|value| !value.is_null()) {
             let fingerprint = fingerprint.as_str().ok_or_else(|| anyhow!("ss client-fingerprint must be text"))?;
             // Mihomo does not use this field for plain SS, simple-obfs, or v2ray-plugin.
-            if !fingerprint.is_empty() && !matches!(s(v, "plugin").as_deref().map(str::trim),
-                None | Some("" | "obfs" | "obfs-local" | "simple-obfs" | "v2ray-plugin")) {
+            if !fingerprint.is_empty()
+                && !matches!(s(v, "plugin").as_deref().map(str::trim), None | Some("" | "obfs" | "obfs-local" | "simple-obfs" | "v2ray-plugin"))
+            {
                 bail!("ss client-fingerprint is not supported with this plugin");
             }
         }
@@ -321,20 +467,26 @@ pub(crate) fn validate_options(v: &Value) -> Result<()> {
             }
         }
     }
-    if matches!(kind.as_str(), "anytls" | "trojan") && v.get("tls").is_some() && !flag(v, "tls") { bail!("{kind} requires TLS"); }
+    if matches!(kind.as_str(), "anytls" | "trojan") && v.get("tls").is_some() && !flag(v, "tls") {
+        bail!("{kind} requires TLS");
+    }
     if flag(v, "udp") && matches!(kind.as_str(), "http" | "https" | "http2" | "ssh") {
         bail!("{kind} does not support UDP");
     }
     if kind == "vless" && v.get("reality-opts").is_some() {
         if let Some(fp) = s(v, "client-fingerprint").filter(|s| !s.is_empty() && s != "none") {
-            if fp != "chrome" || v.get("reality-opts").is_none() { bail!("VLESS client-fingerprint is only supported by the Chrome-like REALITY handshake"); }
+            if fp != "chrome" || v.get("reality-opts").is_none() {
+                bail!("VLESS client-fingerprint is only supported by the Chrome-like REALITY handshake");
+            }
         }
     }
     for (name, allowed) in NESTED {
         if let Some(options) = v.get(*name).filter(|o| !o.is_null()) {
             for key in options.as_mapping().ok_or_else(|| anyhow!("{name} must be a mapping"))?.keys() {
                 let key = key.as_str().unwrap_or_default();
-                if !allowed.contains(&key) { bail!("unsupported YAML node option {name}.{key}"); }
+                if !allowed.contains(&key) {
+                    bail!("unsupported YAML node option {name}.{key}");
+                }
             }
         }
     }
@@ -355,7 +507,9 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         // A named direct exit, optionally bound to one interface.
         validate_options(v)?;
         let mut params = std::collections::HashMap::new();
-        if let Some(interface) = s(v, "interface-name") { params.insert("interface".to_string(), interface); }
+        if let Some(interface) = s(v, "interface-name") {
+            params.insert("interface".to_string(), interface);
+        }
         let def = ProxyDef::Direct(crate::direct::Config::parse(&mut params)?);
         return Ok((name, if v.get("udp").is_some_and(explicitly_disabled) { ProxyDef::UdpDisabled(Box::new(def)) } else { def }));
     }
@@ -372,30 +526,50 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
         kind @ ("tuic" | "juicity" | "mieru" | "wireguard" | "snell" | "ssh" | "trusttunnel" | "trust-tunnel" | "masque") => {
             let mut params = std::collections::HashMap::new();
             let keys: &[&str] = match kind {
-                "tuic" => &["uuid", "password", "sni", "skip-cert-verify", "udp-relay-mode", "congestion-controller", "congestion-control", "disable-sni", "heartbeat-interval", "request-timeout"],
+                "tuic" => &[
+                    "uuid",
+                    "password",
+                    "sni",
+                    "skip-cert-verify",
+                    "udp-relay-mode",
+                    "congestion-controller",
+                    "congestion-control",
+                    "disable-sni",
+                    "heartbeat-interval",
+                    "request-timeout",
+                ],
                 "juicity" => &["uuid", "password", "skip-cert-verify", "congestion-controller", "pinned-certchain-sha256"],
                 "mieru" => &["username", "password", "transport", "port-range"],
                 "wireguard" => &["private-key", "public-key", "pre-shared-key", "mtu", "keepalive", "local-address"],
                 "snell" => &["psk", "version", "reuse", "udp-port"],
                 "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
-                _ => &["username", "password", "sni", "skip-cert-verify", "path", "mtu", "http-version", "local-address", "client-cert", "client-key", "ca-cert"],
+                _ => {
+                    &["username", "password", "sni", "skip-cert-verify", "path", "mtu", "http-version", "local-address", "client-cert", "client-key", "ca-cert"]
+                }
             };
-            for key in keys { if let Some(value) = s(v, key) { params.insert(if *key == "pre-shared-key" { "preshared-key".into() } else { key.to_string() }, value); } }
+            for key in keys {
+                if let Some(value) = s(v, key) {
+                    params.insert(if *key == "pre-shared-key" { "preshared-key".into() } else { key.to_string() }, value);
+                }
+            }
             if kind == "tuic" {
                 if let Some(value) = v.get("alpn") {
                     let values = value.as_sequence().map_or_else(|| vec![value], |values| values.iter().collect());
-                    let values = values.iter().map(|value| value.as_str().ok_or_else(|| anyhow!("TUIC alpn must contain text")))
-                        .collect::<Result<Vec<_>>>()?;
+                    let values = values.iter().map(|value| value.as_str().ok_or_else(|| anyhow!("TUIC alpn must contain text"))).collect::<Result<Vec<_>>>()?;
                     if values.iter().any(|value| value.is_empty() || value.len() > 255 || value.contains('|')) {
                         bail!("invalid TUIC ALPN protocol");
                     }
                     params.insert("alpn".into(), values.join("|"));
                 }
             }
-            if let Some(sni) = sni { params.insert("sni".into(), sni); }
+            if let Some(sni) = sni {
+                params.insert("sni".into(), sni);
+            }
             if kind == "wireguard" {
                 if let Some(keepalive) = s(v, "persistent-keepalive") {
-                    if params.insert("keepalive".into(), keepalive).is_some() { bail!("duplicate WireGuard keepalive option"); }
+                    if params.insert("keepalive".into(), keepalive).is_some() {
+                        bail!("duplicate WireGuard keepalive option");
+                    }
                 }
                 if let Some(allowed) = v.get("allowed-ips") {
                     validate_wireguard_routes(allowed)?;
@@ -403,39 +577,62 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             }
             if kind == "wireguard" || kind == "masque" {
                 let mut addresses = Vec::new();
-                if let Some(ip) = s(v, "ip") { addresses.push(if ip.contains('/') { ip } else { format!("{ip}/32") }); }
-                if let Some(ip) = s(v, "ipv6") { addresses.push(if ip.contains('/') { ip } else { format!("{ip}/128") }); }
-                if !addresses.is_empty() { params.insert("local-address".into(), addresses.join("|")); }
-                if let Some(values) = v.get("reserved").and_then(Value::as_sequence) { params.insert("reserved".into(), values.iter().map(|v| v.as_u64().unwrap_or(256).to_string()).collect::<Vec<_>>().join("|")); }
+                if let Some(ip) = s(v, "ip") {
+                    addresses.push(if ip.contains('/') { ip } else { format!("{ip}/32") });
+                }
+                if let Some(ip) = s(v, "ipv6") {
+                    addresses.push(if ip.contains('/') { ip } else { format!("{ip}/128") });
+                }
+                if !addresses.is_empty() {
+                    params.insert("local-address".into(), addresses.join("|"));
+                }
+                if let Some(values) = v.get("reserved").and_then(Value::as_sequence) {
+                    params.insert("reserved".into(), values.iter().map(|v| v.as_u64().unwrap_or(256).to_string()).collect::<Vec<_>>().join("|"));
+                }
             }
             if let Some(obfs) = v.get("obfs-opts") {
-                if kind != "snell" && !obfs.is_null() {bail!("unexpected obfs-opts");}
-                if let Some(mode)=s(obfs,"mode") {params.insert("obfs".into(),mode);}
-                if let Some(host)=s(obfs,"host") {params.insert("obfs-host".into(),host);}
+                if kind != "snell" && !obfs.is_null() {
+                    bail!("unexpected obfs-opts");
+                }
+                if let Some(mode) = s(obfs, "mode") {
+                    params.insert("obfs".into(), mode);
+                }
+                if let Some(host) = s(obfs, "host") {
+                    params.insert("obfs-host".into(), host);
+                }
             }
             match kind {
-                "tuic" => ProxyDef::Tuic(crate::proxy::tuic::Tuic::parse(server,port,&mut params)?),
-                "mieru" => ProxyDef::Mieru(crate::proxy::mieru::Mieru::parse(server,port,&mut params)?),
+                "tuic" => ProxyDef::Tuic(crate::proxy::tuic::Tuic::parse(server, port, &mut params)?),
+                "mieru" => ProxyDef::Mieru(crate::proxy::mieru::Mieru::parse(server, port, &mut params)?),
                 "juicity" => {
                     for alias in ["congestion-control", "congestion_control"] {
-                        if let Some(value) = s(v, alias) { params.insert("congestion-controller".into(), value); }
+                        if let Some(value) = s(v, alias) {
+                            params.insert("congestion-controller".into(), value);
+                        }
                     }
-                    if let Some(value) = s(v, "pinned_certchain_sha256") { params.insert("pinned-certchain-sha256".into(), value); }
-                    ProxyDef::Juicity(crate::proxy::juicity::Juicity::parse(server,port,&mut params)?)
+                    if let Some(value) = s(v, "pinned_certchain_sha256") {
+                        params.insert("pinned-certchain-sha256".into(), value);
+                    }
+                    ProxyDef::Juicity(crate::proxy::juicity::Juicity::parse(server, port, &mut params)?)
                 }
-                "wireguard" => ProxyDef::WireGuard(crate::proxy::wireguard::Config::parse(server,port,&mut params)?),
-                "snell" => ProxyDef::Snell(crate::proxy::snell::Config::parse(server,port,&mut params)?),
-                "ssh" => ProxyDef::Ssh(crate::proxy::ssh::SshConfig::parse(server,port,&mut params)?),
-                "masque" => ProxyDef::Masque(crate::proxy::masque::Config::parse(server,port,&mut params)?),
-                _ => ProxyDef::TrustTunnel(crate::proxy::trust_tunnel::Config::parse(server,port,&mut params)?),
+                "wireguard" => ProxyDef::WireGuard(crate::proxy::wireguard::Config::parse(server, port, &mut params)?),
+                "snell" => ProxyDef::Snell(crate::proxy::snell::Config::parse(server, port, &mut params)?),
+                "ssh" => ProxyDef::Ssh(crate::proxy::ssh::SshConfig::parse(server, port, &mut params)?),
+                "masque" => ProxyDef::Masque(crate::proxy::masque::Config::parse(server, port, &mut params)?),
+                _ => ProxyDef::TrustTunnel(crate::proxy::trust_tunnel::Config::parse(server, port, &mut params)?),
             }
         }
         kind @ ("socks5" | "http" | "https" | "http2") => {
-            let username = s(v, "username"); let password = s(v, "password");
+            let username = s(v, "username");
+            let password = s(v, "password");
             let tls = kind == "https" || flag(v, "tls") || (kind == "http2" && v.get("tls").is_none());
-            if kind == "socks5" { ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify: skip } }
-            else if kind == "http2" { ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify: skip } }
-            else { ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify: skip } }
+            if kind == "socks5" {
+                ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify: skip }
+            } else if kind == "http2" {
+                ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify: skip }
+            } else {
+                ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify: skip }
+            }
         }
         "ss" => {
             let plugin = match s(v, "plugin") {
@@ -445,9 +642,14 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             ProxyDef::Shadowsocks { server, port, method: need(v, "cipher")?, password: need(v, "password")?, plugin }
         }
         "ssr" => ProxyDef::Ssr(crate::proxy::ssr::Config::new(
-            server, port, &need(v, "cipher")?, &need(v, "password")?,
-            &s(v, "protocol").unwrap_or_default(), &s(v, "protocol-param").unwrap_or_default(),
-            &s(v, "obfs").unwrap_or_default(), &s(v, "obfs-param").unwrap_or_default(),
+            server,
+            port,
+            &need(v, "cipher")?,
+            &need(v, "password")?,
+            &s(v, "protocol").unwrap_or_default(),
+            &s(v, "protocol-param").unwrap_or_default(),
+            &s(v, "obfs").unwrap_or_default(),
+            &s(v, "obfs-param").unwrap_or_default(),
         )?),
         "vmess" => {
             let method = s(v, "cipher").unwrap_or_else(|| "auto".into());
@@ -471,39 +673,31 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
             }
             let reality = match v.get("reality-opts") {
                 Some(o) => {
-                    let def = crate::config::RealityDef {
-                        public_key: need(o, "public-key")?,
-                        short_id: s(o, "short-id").unwrap_or_default(),
-                    };
+                    let def = crate::config::RealityDef { public_key: need(o, "public-key")?, short_id: s(o, "short-id").unwrap_or_default() };
                     crate::proxy::reality::RealityOpts::parse(&def.public_key, &def.short_id, sni.as_deref().unwrap_or_default())?;
                     Some(def)
                 }
                 None => None,
             };
-            ProxyDef::Vless {
-                server,
-                port,
-                uuid: need(v, "uuid")?,
-                tls: flag(v, "tls"),
-                sni,
-                skip_cert_verify: skip,
-                layer: transport(v)?,
-                reality,
-                flow,
-            }
+            ProxyDef::Vless { server, port, uuid: need(v, "uuid")?, tls: flag(v, "tls"), sni, skip_cert_verify: skip, layer: transport(v)?, reality, flow }
         }
         "anytls" => {
             let alpn = match v.get("alpn") {
                 None => Vec::new(),
-                Some(Value::Sequence(items)) => items.iter().map(|v| {
-                    v.as_str().map(str::to_string).ok_or_else(|| anyhow!("bad anytls alpn"))
-                }).collect::<Result<Vec<_>>>()?,
+                Some(Value::Sequence(items)) => {
+                    items.iter().map(|v| v.as_str().map(str::to_string).ok_or_else(|| anyhow!("bad anytls alpn"))).collect::<Result<Vec<_>>>()?
+                }
                 Some(Value::String(s)) => s.split([',', '|']).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect(),
                 _ => bail!("bad anytls alpn"),
             };
             ProxyDef::AnyTls {
-                server, port, password: need(v, "password")?, sni, skip_cert_verify: skip,
-                tfo: flag(v, "tfo"), alpn,
+                server,
+                port,
+                password: need(v, "password")?,
+                sni,
+                skip_cert_verify: skip,
+                tfo: flag(v, "tfo"),
+                alpn,
                 client_fingerprint: s(v, "client-fingerprint"),
                 padding_scheme: s(v, "padding-scheme").map(|s| crate::proxy::anytls::normalize_padding_scheme(&s)).transpose()?,
                 udp: v.get("udp").is_none() || flag(v, "udp"),
@@ -525,7 +719,18 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 None => None,
             };
             let rate = |key: &str| s(v, key).map(|r| crate::proxy::hysteria::parse_rate_mbps(&r)).transpose().map(|r| r.filter(|r| *r > 0));
-            ProxyDef::Hysteria2 { server, port, password: need(v, "password")?, sni, skip_cert_verify: skip, obfs, ports, hop_interval, up_mbps: rate("up")?, down_mbps: rate("down")? }
+            ProxyDef::Hysteria2 {
+                server,
+                port,
+                password: need(v, "password")?,
+                sni,
+                skip_cert_verify: skip,
+                obfs,
+                ports,
+                hop_interval,
+                up_mbps: rate("up")?,
+                down_mbps: rate("down")?,
+            }
         }
         "hysteria" => {
             let auth = match (s(v, "auth-str").or_else(|| s(v, "auth_str")), s(v, "auth")) {
@@ -537,13 +742,21 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
                 (None, None) => String::new(),
             };
             let ports = s(v, "ports");
-            if let Some(p) = &ports { crate::proxy::udphop::parse_ports(p)?; }
+            if let Some(p) = &ports {
+                crate::proxy::udphop::parse_ports(p)?;
+            }
             let alpn = match v.get("alpn") {
                 Some(Value::Sequence(list)) => list.first().and_then(Value::as_str).map(str::to_string),
                 _ => s(v, "alpn"),
             };
             ProxyDef::Hysteria {
-                server, port, auth, sni, skip_cert_verify: skip, obfs: s(v, "obfs"), alpn,
+                server,
+                port,
+                auth,
+                sni,
+                skip_cert_verify: skip,
+                obfs: s(v, "obfs"),
+                alpn,
                 up_mbps: crate::proxy::hysteria::parse_rate_mbps(&need(v, "up")?)?,
                 down_mbps: crate::proxy::hysteria::parse_rate_mbps(&need(v, "down")?)?,
                 ports,
@@ -555,26 +768,41 @@ pub(crate) fn proxy(v: &Value) -> Result<(String, ProxyDef)> {
     let kind = need(v, "type")?;
     let def = match smux(v)? {
         Some(mux) => {
-            if matches!(&def, ProxyDef::Vless { flow: Some(_), .. }) { bail!("smux cannot be used with a VLESS flow"); }
+            if matches!(&def, ProxyDef::Vless { flow: Some(_), .. }) {
+                bail!("smux cannot be used with a VLESS flow");
+            }
             ProxyDef::Muxed { inner: Box::new(def), mux }
         }
         None => def,
     };
     let def = if matches!(kind.as_str(), "trojan" | "vmess" | "vless" | "socks5" | "http" | "https" | "http2")
-        && (v.get("alpn").is_some() || v.get("client-fingerprint").is_some()) {
-        let alpn = v.get("alpn").map(|value| -> Result<Vec<String>> {
-            let values = value.as_sequence().map_or_else(|| vec![value], |values| values.iter().collect());
-            values.into_iter().map(|value| {
-                let value = value.as_str().ok_or_else(|| anyhow!("TLS alpn must contain text"))?;
-                if value.is_empty() || value.len() > 255 || value.contains('|') { bail!("invalid TLS ALPN protocol"); }
-                Ok(value.to_string())
-            }).collect()
-        }).transpose()?;
-        let fingerprint = v.get("client-fingerprint").filter(|value| !value.is_null()).map(|value| {
-            value.as_str().map(String::from).ok_or_else(|| anyhow!("client-fingerprint must be text"))
-        }).transpose()?;
+        && (v.get("alpn").is_some() || v.get("client-fingerprint").is_some())
+    {
+        let alpn = v
+            .get("alpn")
+            .map(|value| -> Result<Vec<String>> {
+                let values = value.as_sequence().map_or_else(|| vec![value], |values| values.iter().collect());
+                values
+                    .into_iter()
+                    .map(|value| {
+                        let value = value.as_str().ok_or_else(|| anyhow!("TLS alpn must contain text"))?;
+                        if value.is_empty() || value.len() > 255 || value.contains('|') {
+                            bail!("invalid TLS ALPN protocol");
+                        }
+                        Ok(value.to_string())
+                    })
+                    .collect()
+            })
+            .transpose()?;
+        let fingerprint = v
+            .get("client-fingerprint")
+            .filter(|value| !value.is_null())
+            .map(|value| value.as_str().map(String::from).ok_or_else(|| anyhow!("client-fingerprint must be text")))
+            .transpose()?;
         ProxyDef::TlsConfigured { inner: Box::new(def), options: crate::transport::TlsOptions { alpn, client_fingerprint: fingerprint } }
-    } else { def };
+    } else {
+        def
+    };
     let def = if v.get("udp").is_some() && !flag(v, "udp") && kind != "anytls" { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
     Ok((name, def))
 }
@@ -588,14 +816,29 @@ struct Contract {
 
 fn contract(kind: &str) -> Option<&'static Contract> {
     static TABLE: std::sync::OnceLock<HashMap<String, Contract>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| {
-        let doc: serde_json::Value = serde_json::from_str(include_str!("../resources/mihomo-node-options.json")).expect("mihomo node options");
-        let list = |v: &serde_json::Value| v.as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
-        doc["nodes"].as_object().expect("nodes").iter().map(|(kind, node)| (kind.clone(), Contract {
-            options: list(&node["options"]),
-            maps: node["maps"].as_object().into_iter().flatten().map(|(name, keys)| (name.clone(), list(keys))).collect(),
-        })).collect()
-    }).get(match kind { "trust-tunnel" => "trusttunnel", other => other })
+    TABLE
+        .get_or_init(|| {
+            let doc: serde_json::Value = serde_json::from_str(include_str!("../resources/mihomo-node-options.json")).expect("mihomo node options");
+            let list = |v: &serde_json::Value| v.as_array().into_iter().flatten().filter_map(|k| k.as_str().map(str::to_string)).collect();
+            doc["nodes"]
+                .as_object()
+                .expect("nodes")
+                .iter()
+                .map(|(kind, node)| {
+                    (
+                        kind.clone(),
+                        Contract {
+                            options: list(&node["options"]),
+                            maps: node["maps"].as_object().into_iter().flatten().map(|(name, keys)| (name.clone(), list(keys))).collect(),
+                        },
+                    )
+                })
+                .collect()
+        })
+        .get(match kind {
+            "trust-tunnel" => "trusttunnel",
+            other => other,
+        })
 }
 
 /// What a key outside Sluice's reading of the type is, by the one rule for every node:
@@ -624,12 +867,16 @@ pub(crate) fn import(v: &Value) -> Result<(String, ProxyDef, Vec<String>)> {
     // too), so the same node must mean the same here.
     dash_keys(map);
     for (_, inner) in map.iter_mut() {
-        if let Some(inner) = inner.as_mapping_mut() { dash_keys(inner); }
+        if let Some(inner) = inner.as_mapping_mut() {
+            dash_keys(inner);
+        }
     }
     let keys: Vec<(String, Value)> = map.iter().filter_map(|(k, v)| Some((k.as_str()?.to_string(), v.clone()))).collect();
     for (key, value) in &keys {
-        if matches!(key.as_str(), "name" | "type" | "server" | "port" | "udp" | "dialer-proxy") || specific.contains(&key.as_str())
-            || is_default_option(&kind, key, value) {
+        if matches!(key.as_str(), "name" | "type" | "server" | "port" | "udp" | "dialer-proxy")
+            || specific.contains(&key.as_str())
+            || is_default_option(&kind, key, value)
+        {
             continue;
         }
         if is_degradable_option(&kind, key, value) {
@@ -647,7 +894,9 @@ pub(crate) fn import(v: &Value) -> Result<(String, ProxyDef, Vec<String>)> {
         for (key, value) in inner_keys {
             let path = format!("{name}.{key}");
             if allowed.contains(&key.as_str()) {
-                if DEGRADABLE_NESTED.contains(&(*name, key.as_str())) && !explicitly_disabled(&value) && !value.is_null() { ignored.push(path); }
+                if DEGRADABLE_NESTED.contains(&(*name, key.as_str())) && !explicitly_disabled(&value) && !value.is_null() {
+                    ignored.push(path);
+                }
             } else if mihomo_reads(&kind, Some(name), &key) {
                 bail!("unsupported YAML {kind} node option {path:?}");
             } else {
@@ -662,11 +911,15 @@ pub(crate) fn import(v: &Value) -> Result<(String, ProxyDef, Vec<String>)> {
 
 /// Spells `_` in keys as `-`, as mihomo's decoder does, unless the `-` spelling is also there.
 fn dash_keys(map: &mut serde_norway::Mapping) {
-    let renamed: Vec<(String, String)> = map.keys().filter_map(Value::as_str).filter(|k| k.contains('_'))
-        .map(|k| (k.to_string(), k.replace('_', "-"))).collect();
+    let renamed: Vec<(String, String)> =
+        map.keys().filter_map(Value::as_str).filter(|k| k.contains('_')).map(|k| (k.to_string(), k.replace('_', "-"))).collect();
     for (from, to) in renamed {
-        if map.contains_key(to.as_str()) { continue; }
-        if let Some(value) = map.remove(from.as_str()) { map.insert(Value::String(to), value); }
+        if map.contains_key(to.as_str()) {
+            continue;
+        }
+        if let Some(value) = map.remove(from.as_str()) {
+            map.insert(Value::String(to), value);
+        }
     }
 }
 
@@ -675,7 +928,9 @@ fn dash_keys(map: &mut serde_norway::Mapping) {
 /// reported), or `node:invalid`.
 fn failure_key(v: &Value, error: &anyhow::Error) -> String {
     let Some(kind) = s(v, "type") else { return "node:invalid".into() };
-    if specific_options(&kind).is_none() { return crate::subscription::issue_key("node-type", &kind); }
+    if specific_options(&kind).is_none() {
+        return crate::subscription::issue_key("node-type", &kind);
+    }
     let text = format!("{error:#}");
     let mut paths: Vec<String> = Vec::new();
     for (key, value) in v.as_mapping().into_iter().flatten() {
@@ -687,13 +942,21 @@ fn failure_key(v: &Value, error: &anyhow::Error) -> String {
     }
     // Where the error names an option (both parts, for an entry of an option map), the one it
     // names first is what it is about; the narrower path wins a tie.
-    let position = |word: &str| text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
-        .position(|w| w.eq_ignore_ascii_case(word));
-    let named = paths.iter().filter_map(|path| {
-        let at = path.split('.').map(position).collect::<Option<Vec<_>>>()?;
-        Some((at.into_iter().min()?, std::cmp::Reverse(path.matches('.').count()), path))
-    }).min().map(|(_, _, path)| path)
-        .or_else(|| paths.iter().filter(|p| !p.contains('.')).find(|key| s(v, key).or_else(|| s(v, &key.replace('-', "_"))).is_some_and(|value| crate::subscription::names_word(&text, &value))));
+    let position = |word: &str| text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))).position(|w| w.eq_ignore_ascii_case(word));
+    let named = paths
+        .iter()
+        .filter_map(|path| {
+            let at = path.split('.').map(position).collect::<Option<Vec<_>>>()?;
+            Some((at.into_iter().min()?, std::cmp::Reverse(path.matches('.').count()), path))
+        })
+        .min()
+        .map(|(_, _, path)| path)
+        .or_else(|| {
+            paths
+                .iter()
+                .filter(|p| !p.contains('.'))
+                .find(|key| s(v, key).or_else(|| s(v, &key.replace('-', "_"))).is_some_and(|value| crate::subscription::names_word(&text, &value)))
+        });
     named.map_or_else(|| "node:invalid".into(), |key| crate::subscription::issue_key("node-option", key))
 }
 

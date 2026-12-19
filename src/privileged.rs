@@ -13,12 +13,12 @@
 //! against [`check`] — routes only to its own utun or scoped to an interface, DNS servers
 //! only as addresses, forwarding only those two keys — and the utun and the bound socket
 //! come back as file descriptors (`SCM_RIGHTS`). Anything else is refused.
+use parking_lot::Mutex;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::OnceLock;
-use parking_lot::Mutex;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -73,14 +73,17 @@ pub struct CaptivePass {
 /// two system accounts' ids (`_captiveagent`, `_mdnsresponder`); a missing one adds no rule.
 pub fn captive_rules(pass: &CaptivePass, captiveagent: Option<u32>, mdns: Option<u32>) -> Result<String> {
     let name = &pass.interface;
-    ensure!(!name.is_empty() && name.len() <= 15 && name.bytes().all(|b| b.is_ascii_alphanumeric()) && !name.starts_with("utun") && !name.starts_with("lo"),
-            "not a physical interface: {name:?}");
+    ensure!(
+        !name.is_empty() && name.len() <= 15 && name.bytes().all(|b| b.is_ascii_alphanumeric()) && !name.starts_with("utun") && !name.starts_with("lo"),
+        "not a physical interface: {name:?}"
+    );
     ensure!(!pass.portal.is_empty() && pass.portal.len() <= 8, "one to eight login page addresses");
     ensure!(pass.dns.len() <= 4, "at most four DNS servers");
     for ip in pass.portal.iter().chain(&pass.dns) {
         let single = match ip {
-            IpAddr::V4(v4) => !(v4.is_unspecified() || v4.is_loopback() || v4.is_multicast() || v4.is_broadcast()
-                || (v4.octets()[0] == 198 && v4.octets()[1] & 0xfe == 18)),
+            IpAddr::V4(v4) => {
+                !(v4.is_unspecified() || v4.is_loopback() || v4.is_multicast() || v4.is_broadcast() || (v4.octets()[0] == 198 && v4.octets()[1] & 0xfe == 18))
+            }
             IpAddr::V6(v6) => !(v6.is_unspecified() || v6.is_loopback() || v6.is_multicast()),
         };
         ensure!(single, "not a single host address: {ip}");
@@ -110,9 +113,18 @@ pub fn captive_pf_local(rules: Option<&str>) -> Result<()> {
     use std::process::{Command, Stdio};
     let mut command = Command::new("/sbin/pfctl");
     command.args(["-a", CAPTIVE_ANCHOR]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
-    match rules { Some(_) => { command.args(["-f", "-"]); } None => { command.args(["-F", "rules"]); } }
+    match rules {
+        Some(_) => {
+            command.args(["-f", "-"]);
+        }
+        None => {
+            command.args(["-F", "rules"]);
+        }
+    }
     let mut child = command.spawn().context("run pfctl")?;
-    if let (Some(text), Some(mut stdin)) = (rules, child.stdin.take()) { stdin.write_all(text.as_bytes())?; }
+    if let (Some(text), Some(mut stdin)) = (rules, child.stdin.take()) {
+        stdin.write_all(text.as_bytes())?;
+    }
     let output = child.wait_with_output()?;
     ensure!(output.status.success(), "pfctl: {}", String::from_utf8_lossy(&output.stderr).trim());
     Ok(())
@@ -132,15 +144,26 @@ pub enum JournalOp {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Request { id: u64, op: Op }
+struct Request {
+    id: u64,
+    op: Op,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
-struct Reply { id: u64, result: std::result::Result<String, String>, fd: bool }
+struct Reply {
+    id: u64,
+    result: std::result::Result<String, String>,
+    fd: bool,
+}
 
 /// A plain socket for one of the core's own connections (`egress_socket`), on its own
 /// channel so a route command or a process scan never holds up a connection.
 #[derive(Debug, Serialize, Deserialize)]
-struct SocketRequest { id: u64, v6: bool, udp: bool }
+struct SocketRequest {
+    id: u64,
+    v6: bool,
+    udp: bool,
+}
 
 // ------------------------------------------------------------------ classification
 
@@ -188,7 +211,9 @@ pub fn check(program: &str, args: &[String], own_utun: Option<&str>) -> Result<(
             ensure!(matches!(verb, "add" | "delete" | "change"), "route {verb} is not allowed");
             rest = &rest[1..];
             let family = rest.first().copied().filter(|a| matches!(*a, "-inet" | "-inet6"));
-            if family.is_some() { rest = &rest[1..]; }
+            if family.is_some() {
+                rest = &rest[1..];
+            }
             let mut scope = None;
             if rest.first() == Some(&"-ifscope") {
                 let name = *rest.get(1).ok_or_else(|| anyhow!("-ifscope needs an interface"))?;
@@ -205,14 +230,22 @@ pub fn check(program: &str, args: &[String], own_utun: Option<&str>) -> Result<(
             rest = &rest[2..];
             match rest {
                 [] => ensure!(verb == "delete", "route {verb} needs a gateway or interface"),
-                ["-interface", name] => { ensure!(interface_name(name), "bad interface {name:?}"); utun_ok(name)?; }
+                ["-interface", name] => {
+                    ensure!(interface_name(name), "bad interface {name:?}");
+                    utun_ok(name)?;
+                }
                 // IPv6 holds and replacement barriers: only these fixed networks, explicitly
                 // IPv6, on the tunnel this core opened, as a blackhole.
                 ["-interface", name, "-blackhole"] => {
                     ensure!(name.starts_with("utun"), "a blackhole route is only for the tunnel");
                     utun_ok(name)?;
-                    ensure!(family == Some("-inet6") && matches!(verb,"add"|"change") && scope.is_none() && (crate::sysnet::HELD_IPV6.contains(&dest) || crate::sysnet::IPV6_BARRIER.contains(&dest)),
-                            "a blackhole route is only for holding IPv6 back");
+                    ensure!(
+                        family == Some("-inet6")
+                            && matches!(verb, "add" | "change")
+                            && scope.is_none()
+                            && (crate::sysnet::HELD_IPV6.contains(&dest) || crate::sysnet::IPV6_BARRIER.contains(&dest)),
+                        "a blackhole route is only for holding IPv6 back"
+                    );
                 }
                 [gateway] => ensure!(address(gateway), "bad gateway {gateway:?}"),
                 _ => bail!("unexpected route arguments {rest:?}"),
@@ -244,8 +277,7 @@ pub fn check(program: &str, args: &[String], own_utun: Option<&str>) -> Result<(
         "/usr/sbin/sysctl" | "sysctl" => match args.as_slice() {
             ["-w", setting] => {
                 let (key, value) = setting.split_once('=').ok_or_else(|| anyhow!("bad sysctl setting"))?;
-                ensure!(matches!(key, "net.inet.ip.forwarding" | "net.inet6.ip6.forwarding") && matches!(value, "0" | "1"),
-                    "sysctl {setting} is not allowed");
+                ensure!(matches!(key, "net.inet.ip.forwarding" | "net.inet6.ip6.forwarding") && matches!(value, "0" | "1"), "sysctl {setting} is not allowed");
                 Ok(())
             }
             _ => bail!("sysctl {args:?} is not allowed"),
@@ -286,9 +318,13 @@ fn send_with_fd(stream: &UnixStream, data: &[u8], fd: RawFd) -> std::io::Result<
         std::ptr::write_unaligned(libc::CMSG_DATA(cmsg) as *mut RawFd, fd);
         loop {
             let n = libc::sendmsg(stream.as_raw_fd(), &msg, 0);
-            if n >= 0 { return Ok(n as usize); }
+            if n >= 0 {
+                return Ok(n as usize);
+            }
             let e = std::io::Error::last_os_error();
-            if e.kind() != std::io::ErrorKind::Interrupted { return Err(e); }
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
         }
     }
 }
@@ -301,21 +337,30 @@ fn receive<T: for<'de> Deserialize<'de>>(stream: &UnixStream) -> Result<(T, Opti
 /// Why a frame could not be read. `lost`: part of it was consumed, or the channel ended, so
 /// the stream no longer starts at a frame; otherwise the frame that failed was either left
 /// whole (nothing read) or consumed whole, and the next one is intact.
-struct FrameError { lost: bool, error: anyhow::Error }
+struct FrameError {
+    lost: bool,
+    error: anyhow::Error,
+}
 
 fn receive_frame<T: for<'de> Deserialize<'de>>(stream: &UnixStream) -> std::result::Result<(T, Option<OwnedFd>), FrameError> {
     let clean = |error: anyhow::Error| FrameError { lost: false, error };
     let lost = |error: anyhow::Error| FrameError { lost: true, error };
     let mut length = [0u8; 4];
     let (mut got, fd) = recv_with_fd(stream, &mut length).map_err(|e| clean(e.into()))?;
-    if got == 0 { return Err(lost(anyhow!("privileged channel closed"))); }
+    if got == 0 {
+        return Err(lost(anyhow!("privileged channel closed")));
+    }
     while got < 4 {
         let n = read_retrying(stream, &mut length[got..]).map_err(|e| lost(e.into()))?;
-        if n == 0 { return Err(lost(anyhow!("privileged channel closed"))); }
+        if n == 0 {
+            return Err(lost(anyhow!("privileged channel closed")));
+        }
         got += n;
     }
     let length = u32::from_be_bytes(length) as usize;
-    if length > 1024 * 1024 { return Err(lost(anyhow!("privileged message too large"))); }
+    if length > 1024 * 1024 {
+        return Err(lost(anyhow!("privileged message too large")));
+    }
     let mut body = vec![0u8; length];
     (&*stream).read_exact(&mut body).map_err(|e| lost(e.into()))?;
     // The whole frame is read: whatever is wrong with it now leaves the next one intact.
@@ -348,9 +393,13 @@ fn recv_with_fd(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, 
         msg.msg_controllen = space as _;
         let n = loop {
             let n = libc::recvmsg(stream.as_raw_fd(), &mut msg, 0);
-            if n >= 0 { break n; }
+            if n >= 0 {
+                break n;
+            }
             let e = std::io::Error::last_os_error();
-            if e.kind() != std::io::ErrorKind::Interrupted { return Err(e); }
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(e);
+            }
         };
         let mut fd = Ok(None);
         let cmsg = libc::CMSG_FIRSTHDR(&msg);
@@ -358,10 +407,14 @@ fn recv_with_fd(stream: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, 
         // descriptor 0), and it is closed on exec at once: the core runs system commands, which
         // must not inherit a tunnel or a socket. A number that is already not open is not
         // taken either, so dropping it cannot close whatever reuses that number.
-        if !cmsg.is_null() && (*cmsg).cmsg_level == libc::SOL_SOCKET && (*cmsg).cmsg_type == libc::SCM_RIGHTS
-            && (*cmsg).cmsg_len as usize >= libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as usize {
+        if !cmsg.is_null()
+            && (*cmsg).cmsg_level == libc::SOL_SOCKET
+            && (*cmsg).cmsg_type == libc::SCM_RIGHTS
+            && (*cmsg).cmsg_len as usize >= libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as usize
+        {
             let raw = std::ptr::read_unaligned(libc::CMSG_DATA(cmsg) as *const RawFd);
-            fd = if libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) == 0 { Ok(Some(OwnedFd::from_raw_fd(raw))) } else { Err(std::io::Error::last_os_error()) };
+            fd =
+                if libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) == 0 { Ok(Some(OwnedFd::from_raw_fd(raw))) } else { Err(std::io::Error::last_os_error()) };
         }
         Ok((n as usize, fd))
     }
@@ -414,7 +467,11 @@ fn report(message: std::fmt::Arguments) {
 
 /// A route netops added for its core, by what `route delete` needs to remove it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RouteKey { inet6: bool, scope: Option<String>, dest: String }
+struct RouteKey {
+    inet6: bool,
+    scope: Option<String>,
+    dest: String,
+}
 
 impl RouteKey {
     /// The verb and route of an already checked `route` command.
@@ -438,8 +495,12 @@ impl RouteKey {
 
     fn delete(&self) -> Vec<String> {
         let mut args = vec!["-n".to_string(), "delete".into()];
-        if self.inet6 { args.push("-inet6".into()); }
-        if let Some(scope) = &self.scope { args.extend(["-ifscope".to_string(), scope.clone()]); }
+        if self.inet6 {
+            args.push("-inet6".into());
+        }
+        if let Some(scope) = &self.scope {
+            args.extend(["-ifscope".to_string(), scope.clone()]);
+        }
         args.extend(["-net".to_string(), self.dest.clone()]);
         args
     }
@@ -477,7 +538,9 @@ impl Ledger {
         };
         let output = (host.exec)("/usr/sbin/sysctl", args)?;
         self.forwarding.retain(|(k, _)| k != key);
-        if value != previous { self.forwarding.push((key.to_string(), previous)); }
+        if value != previous {
+            self.forwarding.push((key.to_string(), previous));
+        }
         Ok(output)
     }
 
@@ -486,11 +549,15 @@ impl Ledger {
     fn undo(&mut self, host: &Host, journal_held: bool) {
         if std::mem::take(&mut self.captive) {
             report(format_args!("the core ended with a web-login pass; clearing it"));
-            if let Err(e) = (host.captive_pf)(None) { report(format_args!("clear the web-login pass: {e:#}")); }
+            if let Err(e) = (host.captive_pf)(None) {
+                report(format_args!("clear the web-login pass: {e:#}"));
+            }
         }
         if std::mem::take(&mut self.tunnel_dns) {
             report(format_args!("the core ended without removing its DNS; removing it"));
-            if let Err(e) = (host.tunnel_dns)(None) { report(format_args!("remove the tunnel's DNS: {e:#}")); }
+            if let Err(e) = (host.tunnel_dns)(None) {
+                report(format_args!("remove the tunnel's DNS: {e:#}"));
+            }
         }
         if journal_held {
             if let Ok(Some(text)) = host.journal.read() {
@@ -498,14 +565,23 @@ impl Ledger {
                 let mut all = true;
                 for (service, servers) in crate::sysnet::parse_dns_journal(&text) {
                     let mut args = vec!["-setdnsservers".to_string(), service.clone()];
-                    if servers.is_empty() { args.push("Empty".into()); } else { args.extend(servers); }
+                    if servers.is_empty() {
+                        args.push("Empty".into());
+                    } else {
+                        args.extend(servers);
+                    }
                     let result = (host.exec)("networksetup", &args).or_else(|_| {
                         std::thread::sleep(std::time::Duration::from_millis(300));
                         (host.exec)("networksetup", &args)
                     });
-                    if let Err(e) = result { all = false; report(format_args!("restore DNS for {service}: {e:#}; journal kept")); }
+                    if let Err(e) = result {
+                        all = false;
+                        report(format_args!("restore DNS for {service}: {e:#}; journal kept"));
+                    }
                 }
-                if all { host.journal.clear(&text); }
+                if all {
+                    host.journal.clear(&text);
+                }
             }
         }
         for (key, previous) in self.forwarding.drain(..).rev() {
@@ -513,9 +589,13 @@ impl Ledger {
                 report(format_args!("restore {key}: {e:#}"));
             }
         }
-        if !self.routes.is_empty() { report(format_args!("removing {} routes the core left", self.routes.len())); }
+        if !self.routes.is_empty() {
+            report(format_args!("removing {} routes the core left", self.routes.len()));
+        }
         for route in self.routes.drain(..).rev() {
-            if let Err(e) = (host.exec)("route", &route.delete()) { report(format_args!("remove route {}: {e:#}", route.dest)); }
+            if let Err(e) = (host.exec)("route", &route.delete()) {
+                report(format_args!("remove route {}: {e:#}", route.dest));
+            }
         }
     }
 }
@@ -548,29 +628,42 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
             match request.op {
                 Op::Exec { program, args } => {
                     check(&program, &args, own_utun.as_ref().map(|(name, _)| name.as_str()))?;
-                    if program.ends_with("sysctl") { return ledger.set_forwarding(&host, &args); }
+                    if program.ends_with("sysctl") {
+                        return ledger.set_forwarding(&host, &args);
+                    }
                     let output = (host.exec)(&program, &args)?;
-                    if program == "route" { ledger.route_done(&args); }
+                    if program == "route" {
+                        ledger.route_done(&args);
+                    }
                     Ok(output)
                 }
                 Op::Processes(query) => crate::process::answer(query),
                 Op::RawIcmp { v6 } => {
                     use socket2::{Domain, Protocol, Socket, Type};
-                    let socket = if v6 { Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6)) }
-                        else { Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4)) }.context("open a raw ICMP socket")?;
+                    let socket = if v6 {
+                        Socket::new(Domain::IPV6, Type::RAW, Some(Protocol::ICMPV6))
+                    } else {
+                        Socket::new(Domain::IPV4, Type::RAW, Some(Protocol::ICMPV4))
+                    }
+                    .context("open a raw ICMP socket")?;
                     fd = Some(OwnedFd::from(socket));
                     Ok(String::new())
                 }
                 Op::Journal(op) => {
                     if op == JournalOp::Lock {
-                        if journal_lock.is_none() { journal_lock = Some(host.journal.lock()?); }
+                        if journal_lock.is_none() {
+                            journal_lock = Some(host.journal.lock()?);
+                        }
                         return Ok(String::new());
                     }
                     ensure!(journal_lock.is_some(), "the DNS journal is not locked");
                     match op {
                         JournalOp::Lock => unreachable!(),
                         JournalOp::Read => Ok(serde_json::to_string(&host.journal.read()?)?),
-                        JournalOp::Write { text } => { check_journal(&text)?; host.journal.write(&text).map(|_| String::new()) }
+                        JournalOp::Write { text } => {
+                            check_journal(&text)?;
+                            host.journal.write(&text).map(|_| String::new())
+                        }
                         JournalOp::Clear { generation } => Ok(host.journal.clear(&generation).to_string()),
                     }
                 }
@@ -601,7 +694,10 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
                             (host.captive_pf)(Some(&rules))?;
                             ledger.captive = true;
                         }
-                        None => { (host.captive_pf)(None)?; ledger.captive = false; }
+                        None => {
+                            (host.captive_pf)(None)?;
+                            ledger.captive = false;
+                        }
                     }
                     Ok(String::new())
                 }
@@ -612,9 +708,13 @@ pub fn serve(stream: UnixStream, host: Host) -> Result<()> {
                 }
             }
         })();
-        if let Err(e) = &result { report(format_args!("refused or failed: {e:#}")); }
+        if let Err(e) = &result {
+            report(format_args!("refused or failed: {e:#}"));
+        }
         let reply = Reply { id: request.id, result: result.map_err(|e| format!("{e:#}")), fd: fd.is_some() };
-        if send(&stream, &reply, fd.as_ref().map(AsRawFd::as_raw_fd)).is_err() { break; }
+        if send(&stream, &reply, fd.as_ref().map(AsRawFd::as_raw_fd)).is_err() {
+            break;
+        }
     }
     // The core is gone. Whatever it did not put back, netops does, before the utun closes.
     ledger.undo(&host, journal_lock.is_some());
@@ -636,10 +736,15 @@ pub fn serve_sockets(stream: UnixStream) {
         let socket = Socket::new(if request.v6 { Domain::IPV6 } else { Domain::IPV4 }, if request.udp { Type::DGRAM } else { Type::STREAM }, None);
         let (result, fd) = match socket {
             Ok(socket) => (Ok(String::new()), Some(OwnedFd::from(socket))),
-            Err(e) => { report(format_args!("could not create a socket: {e}")); (Err(e.to_string()), None) }
+            Err(e) => {
+                report(format_args!("could not create a socket: {e}"));
+                (Err(e.to_string()), None)
+            }
         };
         let reply = Reply { id: request.id, result, fd: fd.is_some() };
-        if send(&stream, &reply, fd.as_ref().map(AsRawFd::as_raw_fd)).is_err() { break; }
+        if send(&stream, &reply, fd.as_ref().map(AsRawFd::as_raw_fd)).is_err() {
+            break;
+        }
     }
 }
 
@@ -694,7 +799,9 @@ pub fn connect(fd: RawFd) -> Result<()> {
 }
 
 /// Whether privileged operations go to netops (the core itself is not root).
-pub fn remote() -> bool { REMOTE.get().is_some() }
+pub fn remote() -> bool {
+    REMOTE.get().is_some()
+}
 
 fn call(op: Op) -> Result<(String, Option<OwnedFd>)> {
     let remote = REMOTE.get().ok_or_else(|| anyhow!("not connected to netops"))?;
@@ -720,8 +827,12 @@ fn exchange<R: Serialize>(remote: &Remote, request: impl FnOnce(u64) -> R) -> Re
             Err(FrameError { lost: true, error }) => return Err(remote.lose(error.context(format!("read the reply to {id}")))),
             Err(FrameError { error, .. }) => return Err(error.context(format!("read the reply to {id} from netops"))),
         };
-        if reply.id < id { continue; }
-        if reply.id > id { return Err(remote.lose(anyhow!("netops answered request {} while {id} was waiting", reply.id))); }
+        if reply.id < id {
+            continue;
+        }
+        if reply.id > id {
+            return Err(remote.lose(anyhow!("netops answered request {} while {id} was waiting", reply.id)));
+        }
         let output = reply.result.map_err(|e| anyhow!("netops: {e}"))?;
         ensure!(reply.fd == fd.is_some(), "netops reply and descriptor disagree");
         return Ok((output, fd));
@@ -730,14 +841,18 @@ fn exchange<R: Serialize>(remote: &Remote, request: impl FnOnce(u64) -> R) -> Re
 
 /// Runs a system-changing network tool: here when root, else through netops.
 pub fn exec(program: &str, args: &[&str], local: impl FnOnce() -> Result<String>) -> Result<String> {
-    if !remote() { return local(); }
+    if !remote() {
+        return local();
+    }
     call(Op::Exec { program: program.to_string(), args: args.iter().map(|a| a.to_string()).collect() }).map(|(out, _)| out)
 }
 
 /// The utun device for enhanced mode: from netops when not root (fd and name), else `None`
 /// so the caller creates it itself.
 pub fn open_utun(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<Option<(OwnedFd, String)>> {
-    if !remote() { return Ok(None); }
+    if !remote() {
+        return Ok(None);
+    }
     let (name, fd) = call(Op::OpenUtun { address, peer, mtu })?;
     Ok(Some((fd.ok_or_else(|| anyhow!("netops sent no tunnel"))?, name)))
 }
@@ -755,9 +870,13 @@ pub fn tunnel_dns(interface: &str, servers: &[IpAddr]) -> Result<()> {
 /// here when this core is root; a core that is neither (the CLI as a user, the Network
 /// Extension) has no kill switch to open and does nothing.
 pub fn captive_pass(pass: Option<CaptivePass>) -> Result<()> {
-    if remote() { return call(Op::CaptivePass(pass)).map(|_| ()); }
+    if remote() {
+        return call(Op::CaptivePass(pass)).map(|_| ());
+    }
     // SAFETY: geteuid has no preconditions.
-    if unsafe { libc::geteuid() } != 0 { return Ok(()); }
+    if unsafe { libc::geteuid() } != 0 {
+        return Ok(());
+    }
     match pass {
         Some(pass) => captive_pf_local(Some(&captive_rules(&pass, account_id("_captiveagent"), account_id("_mdnsresponder"))?)),
         None => captive_pf_local(None),
@@ -776,7 +895,9 @@ pub fn processes(query: crate::process::Query) -> Result<String> {
 
 /// A raw ICMP socket from netops when not root, else `None` (the caller opens it itself).
 pub fn raw_icmp(v6: bool) -> Result<Option<OwnedFd>> {
-    if !remote() { return Ok(None); }
+    if !remote() {
+        return Ok(None);
+    }
     let (_, fd) = call(Op::RawIcmp { v6 })?;
     Ok(Some(fd.ok_or_else(|| anyhow!("netops sent no socket"))?))
 }
@@ -800,7 +921,9 @@ pub fn egress_socket(v6: bool, udp: bool) -> Result<Option<OwnedFd>> {
 
 /// A UDP socket on port 53 for gateway mode: from netops when not root, else `None`.
 pub fn bind_dns(addr: SocketAddr) -> Result<Option<std::net::UdpSocket>> {
-    if !remote() { return Ok(None); }
+    if !remote() {
+        return Ok(None);
+    }
     let (_, fd) = call(Op::BindUdp { addr })?;
     Ok(Some(std::net::UdpSocket::from(fd.ok_or_else(|| anyhow!("netops sent no socket"))?)))
 }
@@ -819,7 +942,9 @@ const SOCKETS_FD: RawFd = 5;
 /// reports it so the app's pid matches the one the helper gives it.
 static LAUNCHER: OnceLock<u32> = OnceLock::new();
 
-pub fn launcher_pid() -> u32 { LAUNCHER.get().copied().unwrap_or_else(std::process::id) }
+pub fn launcher_pid() -> u32 {
+    LAUNCHER.get().copied().unwrap_or_else(std::process::id)
+}
 
 /// The effective group of a core that runs as a user (`SluiceHelperInfo.coreGroup`). No group
 /// record has it, so only root can give it to a process: SluiceHelper reads it from the core
@@ -828,7 +953,12 @@ pub fn launcher_pid() -> u32 { LAUNCHER.get().copied().unwrap_or_else(std::proce
 pub const CORE_GID: libc::gid_t = 1_397_506_885;
 
 /// The account a split core runs as: the owner of its profile.
-struct Account { uid: libc::uid_t, gid: libc::gid_t, name: std::ffi::CString, home: std::ffi::OsString }
+struct Account {
+    uid: libc::uid_t,
+    gid: libc::gid_t,
+    name: std::ffi::CString,
+    home: std::ffi::OsString,
+}
 
 fn account(uid: libc::uid_t) -> Result<Account> {
     use std::os::unix::ffi::OsStrExt;
@@ -855,17 +985,25 @@ pub fn prepare(args: &[String]) {
             use std::os::unix::fs::MetadataExt;
             let owner = match std::fs::metadata(profile) {
                 Ok(metadata) => metadata.uid(),
-                Err(e) => { report(format_args!("read {profile}: {e}")); std::process::exit(1) }
+                Err(e) => {
+                    report(format_args!("read {profile}: {e}"));
+                    std::process::exit(1)
+                }
             };
             if owner == 0 {
                 // A root-owned profile: the core stays root in this process, in the core's
                 // group like a split core, which the kill switch lets through.
-                if unsafe { libc::setegid(CORE_GID) } != 0 { report(format_args!("setegid: {}", std::io::Error::last_os_error())); }
+                if unsafe { libc::setegid(CORE_GID) } != 0 {
+                    report(format_args!("setegid: {}", std::io::Error::last_os_error()));
+                }
                 return;
             }
             std::process::exit(match split(profile, owner) {
                 Ok(code) => code,
-                Err(e) => { report(format_args!("could not start the core as uid {owner}: {e:#}")); 1 }
+                Err(e) => {
+                    report(format_args!("could not start the core as uid {owner}: {e:#}"));
+                    1
+                }
             });
         }
         ["run", "--netops-child", uid, _] => {
@@ -905,7 +1043,9 @@ fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
     let signals = unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
         libc::sigemptyset(&mut set);
-        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] { libc::sigaddset(&mut set, signal); }
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::sigaddset(&mut set, signal);
+        }
         ensure!(libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) == 0, "block signals");
         set
     };
@@ -934,7 +1074,9 @@ fn split(profile: &str, uid: libc::uid_t) -> Result<i32> {
     // A stop request for netops is one for the core: it restores the system through us.
     std::thread::spawn(move || loop {
         let mut signal = 0;
-        if unsafe { libc::sigwait(&signals, &mut signal) } == 0 { unsafe { libc::kill(pid, signal) }; }
+        if unsafe { libc::sigwait(&signals, &mut signal) } == 0 {
+            unsafe { libc::kill(pid, signal) };
+        }
     });
     report(format_args!("core {pid} runs as uid {uid}"));
     serve(ours, Host::system())?;

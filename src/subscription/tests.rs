@@ -16,12 +16,22 @@ fn share_link_parameters_match_what_mihomo_reads() {
     assert_eq!(ignored, ["mode"], "multi mode is not used");
     let error = parse_link_reporting("trojan://p@t.example:443?security=reality&pbk=k#T").unwrap_err();
     assert_eq!(key_from_error(&format!("{error:#}")), "node-option:security");
-    let vmess = format!("vmess://{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD,
-        format!(r#"{{"v":"2","ps":"H2","add":"v.example","port":"443","id":"{uuid}","net":"h2","tls":"tls"}}"#)));
+    let vmess = format!(
+        "vmess://{}",
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            format!(r#"{{"v":"2","ps":"H2","add":"v.example","port":"443","id":"{uuid}","net":"h2","tls":"tls"}}"#)
+        )
+    );
     let (_, def, ignored) = parse_link_reporting(&vmess).unwrap();
     assert!(ignored.is_empty() && format!("{def:?}").contains("H2(H2Opts"), "{def:?} {ignored:?}");
-    let vmess = format!("vmess://{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD,
-        format!(r#"{{"v":"2","ps":"Q","add":"v.example","port":"443","id":"{uuid}","net":"quic","tls":"tls"}}"#)));
+    let vmess = format!(
+        "vmess://{}",
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            format!(r#"{{"v":"2","ps":"Q","add":"v.example","port":"443","id":"{uuid}","net":"quic","tls":"tls"}}"#)
+        )
+    );
     let error = parse_link_reporting(&vmess).unwrap_err();
     assert_eq!(key_from_error(&format!("{error:#}")), "node-option:network");
 }
@@ -37,7 +47,12 @@ fn imports_smart_and_subnet_with_namespaced_mapping_targets_and_order() {
     let mut cfg = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
     let nodes = parse("HK = trojan, hk.example, 443, password=p\nJP = trojan, jp.example, 443, password=p\n").0;
     register_nodes(&mut cfg, "Airport", &nodes).unwrap();
-    import_groups(&mut cfg, "Airport", "[Proxy Group]\nSmart = smart,HK,JP,policy-priority=\"^HK$:0.8\"\nNetwork = subnet,SSID:Home=Smart,TYPE:WIFI=JP,default=DIRECT\n").unwrap();
+    import_groups(
+        &mut cfg,
+        "Airport",
+        "[Proxy Group]\nSmart = smart,HK,JP,policy-priority=\"^HK$:0.8\"\nNetwork = subnet,SSID:Home=Smart,TYPE:WIFI=JP,default=DIRECT\n",
+    )
+    .unwrap();
     let crate::config::GroupKind::Subnet { default, entries } = &cfg.groups[1].kind else { panic!() };
     assert_eq!(default, "DIRECT");
     assert_eq!(entries, &[("SSID:Home".into(), "@Airport/group/Smart".into()), ("TYPE:WIFI".into(), "@Airport/JP".into())]);
@@ -92,7 +107,8 @@ fn unknown_group_sources_are_skipped_instead_of_importing_an_empty_group() {
 #[test]
 fn imported_server_addresses_cannot_inject_config_lines_or_parameters() {
     for server in ["host\n[General]\nallow-lan = true", "host,password=changed", "host\r\n[Rule]", "", "bad host"] {
-        let yaml = format!("proxies: [{{name: Test, type: ss, server: {}, port: 443, cipher: aes-128-gcm, password: p}}]", serde_json::to_string(server).unwrap());
+        let yaml =
+            format!("proxies: [{{name: Test, type: ss, server: {}, port: 443, cipher: aes-128-gcm, password: p}}]", serde_json::to_string(server).unwrap());
         let imported = manual_nodes(&yaml);
         assert!(imported.nodes.is_empty(), "invalid server was exported: {:?}", imported.nodes);
         assert!(!imported.skipped.is_empty());
@@ -136,15 +152,19 @@ fn options<'a>(cfg: &'a Config, group: &str) -> Vec<&'a str> {
 #[tokio::test]
 async fn a_subscription_keeps_its_dialer_chains_and_never_drops_one_silently() {
     let dir = library_dir("");
-    std::fs::write(dir.join("c.yaml"), concat!(
-        "proxies:\n",
-        "  - {name: 前置, type: trojan, server: f.example, port: 443, password: x}\n",
-        "  - {name: 落地, type: trojan, server: l.example, port: 443, password: x, dialer-proxy: 前置}\n",
-        "  - {name: 经组, type: trojan, server: g.example, port: 443, password: x, dialer-proxy: 自动选择}\n",
-        "  - {name: 甲, type: trojan, server: a.example, port: 443, password: x, dialer-proxy: 乙}\n",
-        "  - {name: 乙, type: trojan, server: b.example, port: 443, password: x, dialer-proxy: 甲}\n",
-        "proxy-groups:\n  - {name: 自动选择, type: url-test, proxies: [前置]}\n",
-    )).unwrap();
+    std::fs::write(
+        dir.join("c.yaml"),
+        concat!(
+            "proxies:\n",
+            "  - {name: 前置, type: trojan, server: f.example, port: 443, password: x}\n",
+            "  - {name: 落地, type: trojan, server: l.example, port: 443, password: x, dialer-proxy: 前置}\n",
+            "  - {name: 经组, type: trojan, server: g.example, port: 443, password: x, dialer-proxy: 自动选择}\n",
+            "  - {name: 甲, type: trojan, server: a.example, port: 443, password: x, dialer-proxy: 乙}\n",
+            "  - {name: 乙, type: trojan, server: b.example, port: 443, password: x, dialer-proxy: 甲}\n",
+            "proxy-groups:\n  - {name: 自动选择, type: url-test, proxies: [前置]}\n",
+        ),
+    )
+    .unwrap();
     let cfg = load(&dir, "[Subscription]\nC = policy-path=c.yaml\n[Proxy Group]\nP = select, use=C\n[Rule]\nFINAL,P\n").await.unwrap();
     assert_eq!(options(&cfg, "P"), ["@C/前置", "@C/落地"]);
     let chain = cfg.groups.iter().find(|g| g.name == "@C/落地").expect("the node is reached through its dialer");
@@ -178,15 +198,19 @@ async fn provider_nodes_and_base64_configs_keep_their_dialer_chains() {
 #[tokio::test]
 async fn dialer_chains_do_not_depend_on_node_order_and_hidden_hops_get_free_names() {
     let dir = library_dir("");
-    std::fs::write(dir.join("c.yaml"), concat!(
-        "proxies:\n",
-        "  - {name: E, type: trojan, server: e.example, port: 443, password: x}\n",
-        "  - {name: A, type: trojan, server: a.example, port: 443, password: x, dialer-proxy: E}\n",
-        "  - {name: B, type: trojan, server: b.example, port: 443, password: x, dialer-proxy: A}\n",
-        "  - {name: A#direct, type: trojan, server: d.example, port: 443, password: x}\n",
-        "  - {name: X, type: trojan, server: x.example, port: 443, password: x, dialer-proxy: Y}\n",
-        "  - {name: Y, type: trojan, server: y.example, port: 443, password: x, dialer-proxy: Missing}\n",
-    )).unwrap();
+    std::fs::write(
+        dir.join("c.yaml"),
+        concat!(
+            "proxies:\n",
+            "  - {name: E, type: trojan, server: e.example, port: 443, password: x}\n",
+            "  - {name: A, type: trojan, server: a.example, port: 443, password: x, dialer-proxy: E}\n",
+            "  - {name: B, type: trojan, server: b.example, port: 443, password: x, dialer-proxy: A}\n",
+            "  - {name: A#direct, type: trojan, server: d.example, port: 443, password: x}\n",
+            "  - {name: X, type: trojan, server: x.example, port: 443, password: x, dialer-proxy: Y}\n",
+            "  - {name: Y, type: trojan, server: y.example, port: 443, password: x, dialer-proxy: Missing}\n",
+        ),
+    )
+    .unwrap();
     let cfg = load(&dir, "[Subscription]\nC = policy-path=c.yaml\n[Proxy Group]\nP = select, use=C\n[Rule]\nFINAL,P\n").await.unwrap();
     let chain = |name: &str| cfg.groups.iter().find(|g| g.name == name).map(|g| g.options.clone());
     assert_eq!(chain("@C/A").unwrap()[0], "@C/E");
@@ -202,17 +226,26 @@ async fn a_full_configs_providers_are_nodes_of_that_one_subscription() {
     let dir = library_dir("");
     std::fs::write(dir.join("hk.yaml"), "proxies:\n  - {name: 香港 01, type: trojan, server: h1.example, port: 443, password: x}\n  - {name: 香港 高倍 x3, type: trojan, server: h2.example, port: 443, password: x}\n").unwrap();
     std::fs::write(dir.join("jp.yaml"), "proxies:\n  - {name: 香港 01, type: trojan, server: j1.example, port: 443, password: x}\n").unwrap();
-    std::fs::write(dir.join("full.yaml"), concat!(
-        "proxies:\n  - {name: 自有, type: trojan, server: o.example, port: 443, password: x}\n",
-        "proxy-providers:\n",
-        "  香港: {type: file, path: hk.yaml, exclude-filter: 高倍}\n",
-        "  日本: {type: file, path: jp.yaml, health-check: {enable: true, url: 'http://cp.example'}}\n",
-        "  坏的: {type: inline, payload: []}\n",
-        "proxy-groups:\n  - {name: 全部, type: select, use: [香港, 日本]}\n",
-        "rules:\n  - MATCH,全部\n",
-    )).unwrap();
+    std::fs::write(
+        dir.join("full.yaml"),
+        concat!(
+            "proxies:\n  - {name: 自有, type: trojan, server: o.example, port: 443, password: x}\n",
+            "proxy-providers:\n",
+            "  香港: {type: file, path: hk.yaml, exclude-filter: 高倍}\n",
+            "  日本: {type: file, path: jp.yaml, health-check: {enable: true, url: 'http://cp.example'}}\n",
+            "  坏的: {type: inline, payload: []}\n",
+            "proxy-groups:\n  - {name: 全部, type: select, use: [香港, 日本]}\n",
+            "rules:\n  - MATCH,全部\n",
+        ),
+    )
+    .unwrap();
     let cfg = load(&dir, "[Subscription]\n机场 = policy-path=full.yaml\n[Proxy Group]\nP = select, use=机场\n[Rule]\nFINAL,P\n").await.unwrap();
-    assert_eq!(options(&cfg, "P"), ["@机场/自有", "@机场/香港%2F香港%2001", "@机场/日本%2F香港%2001"], "same names from two providers stay apart: {:?}", cfg.subscriptions[0].skipped);
+    assert_eq!(
+        options(&cfg, "P"),
+        ["@机场/自有", "@机场/香港%2F香港%2001", "@机场/日本%2F香港%2001"],
+        "same names from two providers stay apart: {:?}",
+        cfg.subscriptions[0].skipped
+    );
     assert_eq!(cfg.subscriptions.len(), 1, "providers do not become subscriptions");
     let info = &cfg.subscriptions[0];
     assert_eq!(info.node_count, 3);
@@ -221,7 +254,10 @@ async fn a_full_configs_providers_are_nodes_of_that_one_subscription() {
     let names: Vec<_> = cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(names, ["自有", "香港 01", "香港 01"], "nodes keep their own names for display");
     assert!(cfg.groups.iter().all(|g| !g.name.contains("全部")), "the source's groups and rules are not imported");
-    let filtered = load(&dir, "[Subscription]\n机场 = policy-path=full.yaml, policy-regex-exclude=\"香港\"\n[Proxy Group]\nP = select, use=机场\n[Rule]\nFINAL,P\n").await.unwrap();
+    let filtered =
+        load(&dir, "[Subscription]\n机场 = policy-path=full.yaml, policy-regex-exclude=\"香港\"\n[Proxy Group]\nP = select, use=机场\n[Rule]\nFINAL,P\n")
+            .await
+            .unwrap();
     let names: Vec<_> = filtered.subscription_nodes.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(names, ["自有"], "the subscription's own exclude also covers its providers' nodes");
 }
@@ -294,13 +330,21 @@ async fn a_smart_profile_lists_one_default_exit_once_its_template_loads() {
 #[tokio::test]
 async fn library_names_never_shadow_a_profiles_own() {
     let dir = library_dir(LIBRARY);
-    for (profile, kind) in [("[Proxy Group]\nA = select, DIRECT\n", "策略组"), ("[Proxy]\n我的新加坡 = trojan, x.example, 443, password=y\n", "节点"),
-                            ("[Subscription]\n经新加坡到美国 = policy-path=b.yaml\n", "订阅")] {
+    for (profile, kind) in [
+        ("[Proxy Group]\nA = select, DIRECT\n", "策略组"),
+        ("[Proxy]\n我的新加坡 = trojan, x.example, 443, password=y\n", "节点"),
+        ("[Subscription]\n经新加坡到美国 = policy-path=b.yaml\n", "订阅"),
+    ] {
         let error = load(&dir, profile).await.unwrap_err().to_string();
         assert!(error.contains("同名") && error.contains(kind), "{error}");
     }
-    for bad in ["[Rule]\nFINAL,DIRECT\n", "[Proxy Group]\nP = select, DIRECT\n", "[Proxy Group]\nC = relay, 自动选择, @A/香港%2001\n",
-                "[Subscription]\nT = policy-path=sluice:template/smart-cn, template=true, import-groups=true, import-rules=true\n", "[General]\nhttp-listen = 127.0.0.1:1\n"] {
+    for bad in [
+        "[Rule]\nFINAL,DIRECT\n",
+        "[Proxy Group]\nP = select, DIRECT\n",
+        "[Proxy Group]\nC = relay, 自动选择, @A/香港%2001\n",
+        "[Subscription]\nT = policy-path=sluice:template/smart-cn, template=true, import-groups=true, import-rules=true\n",
+        "[General]\nhttp-listen = 127.0.0.1:1\n",
+    ] {
         assert!(node_library(bad).is_err(), "{bad}");
     }
     let mut cfg = Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
@@ -316,14 +360,14 @@ async fn a_node_scope_narrows_all_nodes_by_subscription_server_and_name() {
     assert_eq!(options(&cfg, "默认出口"), ["@A/日本%2001", "@B/美国%2001", "经新加坡到美国"], "the identity matches whatever the node is called");
     assert_eq!(cfg.node_scope_missing, 1);
     let router = crate::router::Router::new(&cfg).unwrap();
-    assert_eq!(router.global_options(),vec!["@A/日本%2001","@B/美国%2001","DIRECT","经新加坡到美国","默认出口"]);
+    assert_eq!(router.global_options(), vec!["@A/日本%2001", "@B/美国%2001", "DIRECT", "经新加坡到美国", "默认出口"]);
     assert!(router.select_global("@A/香港%2001").is_err());
     assert!(router.select_global("经新加坡到美国").is_ok());
-    let empty = load(&dir,"[Node Scope]\n[Proxy Group]\nP=select,use=*\n[Rule]\nFINAL,P\n").await.unwrap();
+    let empty = load(&dir, "[Node Scope]\n[Proxy Group]\nP=select,use=*\n[Rule]\nFINAL,P\n").await.unwrap();
     assert!(empty.node_scope.is_some());
-    assert_eq!(options(&empty,"P"),vec!["REJECT"]);
-    let router=crate::router::Router::new(&empty).unwrap();
-    assert_eq!(router.global_options(),vec!["DIRECT","P"]);
+    assert_eq!(options(&empty, "P"), vec!["REJECT"]);
+    let router = crate::router::Router::new(&empty).unwrap();
+    assert_eq!(router.global_options(), vec!["DIRECT", "P"]);
     assert!(Config::parse("[Node Scope]\nsomething = A\n").is_err());
     let scope = crate::config::NodeScope { subscriptions: vec![], nodes: vec!["HK".into(), "trojan|A2.example|443".into()] };
     assert!(scope.takes_node("HK") && !scope.takes_node("hk"), "manual nodes and chains named apart by case stay apart");
@@ -333,10 +377,12 @@ async fn a_node_scope_narrows_all_nodes_by_subscription_server_and_name() {
 #[tokio::test]
 async fn smart_templates_take_manual_nodes_and_chains_into_their_region_groups() {
     let dir = library_dir(&LIBRARY.replace("我的新加坡 = trojan", "新加坡 自建 = trojan").replace("relay, 我的新加坡", "relay, 新加坡 自建"));
-    let text = crate::profile_import::smart_profile("[General]\napi-listen = 127.0.0.1:0\n", "smart-cn", &[("A".into(), "a.yaml".into())]).unwrap()
+    let text = crate::profile_import::smart_profile("[General]\napi-listen = 127.0.0.1:0\n", "smart-cn", &[("A".into(), "a.yaml".into())])
+        .unwrap()
         .replace("A = policy-path=\"a.yaml\"\n", "");
     let cfg = load(&dir, &text).await.unwrap();
-    let group = |name: &str| options(&cfg, &group_reference(crate::profile_import::SMART_TEMPLATE_NAME, name)).into_iter().map(str::to_string).collect::<Vec<_>>();
+    let group =
+        |name: &str| options(&cfg, &group_reference(crate::profile_import::SMART_TEMPLATE_NAME, name)).into_iter().map(str::to_string).collect::<Vec<_>>();
     assert_eq!(group("新加坡"), ["新加坡 自建"], "a manual node joins its region by name");
     assert_eq!(group("美国"), ["@B/美国%2001", "经新加坡到美国"], "a chain joins the region it leaves from");
     assert!(group("全部节点").contains(&"@A/香港%2001".to_string()));
@@ -374,7 +420,13 @@ async fn service_filters_apply_to_confirmed_relay_exits_and_empty_node_scopes() 
 #[test]
 fn yaml_region_exclusions_reject_malformed_or_unpaired_metadata() {
     let sources = GroupSources::default();
-    for extra in ["sluice-exclude-regions: HK", "sluice-exclude-regions: [HKG], sluice-exclude-region-filter: HK", "sluice-exclude-region-filter: HK", "sluice-exclude-regions: [HK], sluice-exclude-region-filter: 42", "sluice-exclude-regions: [HK], sluice-exclude-region-filter: '['"] {
+    for extra in [
+        "sluice-exclude-regions: HK",
+        "sluice-exclude-regions: [HKG], sluice-exclude-region-filter: HK",
+        "sluice-exclude-region-filter: HK",
+        "sluice-exclude-regions: [HK], sluice-exclude-region-filter: 42",
+        "sluice-exclude-regions: [HK], sluice-exclude-region-filter: '['",
+    ] {
         let doc = crate::yaml_nodes::load(&format!("{{name: Service, type: select, proxies: [REJECT], {extra}}}")).unwrap();
         assert!(parse_yaml_group(&doc, &sources).is_err(), "{extra}");
     }
@@ -383,15 +435,42 @@ fn yaml_region_exclusions_reject_malformed_or_unpaired_metadata() {
 use base64::engine::general_purpose::STANDARD;
 
 const NOTICES: &[&str] = &[
-    "剩余流量：254.46 GB", "套餐到期：长期有效", "9.2 GB | 150 GB", "Expire Date：2026-12-22",
-    "官网", "重置", "Traffic: 254 GB", "Expire: never", "Placeholder", "Zero", "DNS", "Port one", "Port zero",
+    "剩余流量：254.46 GB",
+    "套餐到期：长期有效",
+    "9.2 GB | 150 GB",
+    "Expire Date：2026-12-22",
+    "官网",
+    "重置",
+    "Traffic: 254 GB",
+    "Expire: never",
+    "Placeholder",
+    "Zero",
+    "DNS",
+    "Port one",
+    "Port zero",
 ];
 
 fn pseudo_nodes() -> Vec<(&'static str, &'static str, u16)> {
-    NOTICES.iter().enumerate().map(|(i, name)| (*name,
-        match i { 8 => "127.0.0.1", 9 => "0.0.0.0", 10 => "1.1.1.1", _ => "node.example.com" },
-        match i { 11 => 1, 12 => 0, _ => 443 },
-    )).collect()
+    NOTICES
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            (
+                *name,
+                match i {
+                    8 => "127.0.0.1",
+                    9 => "0.0.0.0",
+                    10 => "1.1.1.1",
+                    _ => "node.example.com",
+                },
+                match i {
+                    11 => 1,
+                    12 => 0,
+                    _ => 443,
+                },
+            )
+        })
+        .collect()
 }
 
 #[test]
@@ -420,8 +499,17 @@ fn standard_proxy_links_roundtrip_credentials_tls_and_default_ports() {
 fn updates_record_added_and_removed_nodes_and_keep_the_last_change() {
     let info = |nodes: &[&str], error: Option<&str>| SubscriptionInfo {
         skipped: Vec::new(),
-        group: "A".into(), url: "u".into(), metadata: Default::default(), last_error: error.map(|e| crate::problem::Failure::new(crate::problem::Code::Failed, e)),
-        node_count: nodes.len(), notices: vec![], nodes: nodes.iter().map(|n| n.to_string()).collect(), groups: vec![], rules: None, change: None, template: None,
+        group: "A".into(),
+        url: "u".into(),
+        metadata: Default::default(),
+        last_error: error.map(|e| crate::problem::Failure::new(crate::problem::Code::Failed, e)),
+        node_count: nodes.len(),
+        notices: vec![],
+        nodes: nodes.iter().map(|n| n.to_string()).collect(),
+        groups: vec![],
+        rules: None,
+        change: None,
+        template: None,
     };
     let first = vec![info(&["HK", "JP"], None)];
     let mut same = vec![info(&["JP", "HK"], None)];
@@ -438,7 +526,8 @@ fn updates_record_added_and_removed_nodes_and_keep_the_last_change() {
     mark_changes(&changed, &mut other_url);
     assert_eq!(other_url[0].change, None);
     // A managed source also reports its groups and rule count.
-    let managed = |groups: &[&str], rules| SubscriptionInfo { groups: groups.iter().map(|g| g.to_string()).collect(), rules: Some(rules), ..info(&["HK", "SG"], None) };
+    let managed =
+        |groups: &[&str], rules| SubscriptionInfo { groups: groups.iter().map(|g| g.to_string()).collect(), rules: Some(rules), ..info(&["HK", "SG"], None) };
     let mut later = vec![managed(&["Main", "Video"], 120)];
     mark_changes(&[managed(&["Main", "AI"], 118)], &mut later);
     let change = later[0].change.clone().unwrap();
@@ -448,7 +537,13 @@ fn updates_record_added_and_removed_nodes_and_keep_the_last_change() {
 
 #[test]
 fn remote_empty_or_notice_only_responses_are_not_valid_replacements() {
-    for body in ["", "   \n", "# temporarily unavailable\n", "剩余流量：0 GB = trojan, notice.example, 443, password=p\n", "[Proxy]\n剩余流量：0 GB = trojan, notice.example, 443, password=p\n"] {
+    for body in [
+        "",
+        "   \n",
+        "# temporarily unavailable\n",
+        "剩余流量：0 GB = trojan, notice.example, 443, password=p\n",
+        "[Proxy]\n剩余流量：0 GB = trojan, notice.example, 443, password=p\n",
+    ] {
         assert!(validate_download(body, "https://subscription.example/sub").is_err(), "{body:?}");
     }
     for body in ["proxies: []\n", "[Proxy]\n"] {
@@ -463,7 +558,8 @@ async fn independent_sources_import_only_nodes_unless_groups_are_requested() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("source"), "[Proxy]\nHK = trojan, hk.example, 443, password=p\n[Proxy Group]\nMain = select, HK, DIRECT\n").unwrap();
     for (flag, count) in [("", 1), (", import-groups=false", 1)] {
-        let mut cfg = Config::parse(&format!("[Subscription]\nA = policy-path=source{flag}\n[Proxy Group]\nProxy = select, use=A\n[Rule]\nFINAL,Proxy\n")).unwrap();
+        let mut cfg =
+            Config::parse(&format!("[Subscription]\nA = policy-path=source{flag}\n[Proxy Group]\nProxy = select, use=A\n[Rule]\nFINAL,Proxy\n")).unwrap();
         expand(&mut cfg, &dir, true).await.unwrap();
         assert_eq!(cfg.groups.len(), count);
         assert_eq!(cfg.subscription_nodes[0].kind, "trojan");
@@ -482,7 +578,11 @@ async fn independent_sources_import_only_nodes_unless_groups_are_requested() {
 async fn subscription_exclusions_leave_matching_nodes_out() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-exclude-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
-    std::fs::write(dir.join("source"), "HK 01 = trojan, hk.example, 443, password=p\nHK 过期 = trojan, old.example, 443, password=p\nJP 01 = trojan, jp.example, 443, password=p\n").unwrap();
+    std::fs::write(
+        dir.join("source"),
+        "HK 01 = trojan, hk.example, 443, password=p\nHK 过期 = trojan, old.example, 443, password=p\nJP 01 = trojan, jp.example, 443, password=p\n",
+    )
+    .unwrap();
     let mut cfg = Config::parse("[Subscription]\nA = policy-path=source, policy-regex-filter=HK, policy-regex-exclude=\"过期\"\n[Proxy Group]\nProxy = select, use=A\n[Rule]\nFINAL,Proxy\n").unwrap();
     expand(&mut cfg, &dir, true).await.unwrap();
     assert_eq!(cfg.subscription_nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["HK 01"]);
@@ -581,8 +681,11 @@ fn local_subscriptions_keep_loopback_nodes() {
     let mut links = String::new();
     let real = ["AnyTLS-A", "AnyTLS-B", "IPv4", "IPv6", "Localhost"];
     for (name, server, port) in pseudo_nodes().into_iter().filter(|(name, _, _)| *name != "Placeholder").chain([
-        (real[0], "127.0.0.1", 19460), (real[1], "127.0.0.1", 19461),
-        (real[2], "127.42.0.2", 19460), (real[3], "::1", 19460), (real[4], "localhost", 19460),
+        (real[0], "127.0.0.1", 19460),
+        (real[1], "127.0.0.1", 19461),
+        (real[2], "127.42.0.2", 19460),
+        (real[3], "::1", 19460),
+        (real[4], "localhost", 19460),
     ]) {
         ini.push_str(&format!("{name} = anytls, {server}, {port}, password=p\n"));
         yaml.push_str(&format!("- {{name: '{name}', type: anytls, server: '{server}', port: {port}, password: p}}\n"));
@@ -593,7 +696,15 @@ fn local_subscriptions_keep_loopback_nodes() {
     let lines = ini.strip_prefix("[Proxy]\n").unwrap().to_string();
     for body in [yaml, links, ini, lines] {
         for body in [body.clone(), STANDARD.encode(body)] {
-            for source in ["http://127.0.0.1:16580/yaml", "http://127.42.0.2/sub", "http://[::1]/sub", "http://LOCALHOST./sub", "/tmp/nodes", "./nodes.yaml", "file:///tmp/nodes"] {
+            for source in [
+                "http://127.0.0.1:16580/yaml",
+                "http://127.42.0.2/sub",
+                "http://[::1]/sub",
+                "http://LOCALHOST./sub",
+                "/tmp/nodes",
+                "./nodes.yaml",
+                "file:///tmp/nodes",
+            ] {
                 let (nodes, skipped, notices) = parse_with_metadata(&body, source);
                 assert!(skipped.is_empty(), "{source}: {skipped:?}");
                 assert_eq!(nodes.iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), real, "{source}");
@@ -626,7 +737,8 @@ async fn file_subscription_expansion_counts_loopback_nodes() {
 async fn notices_never_become_selections_or_health_check_options() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-notices-{}", std::process::id())));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("nodes"), "剩余流量：254.46 GB = trojan, node.example.com, 443, password=p\nHK = trojan, hk.example.com, 443, password=p\n").unwrap();
+    std::fs::write(dir.join("nodes"), "剩余流量：254.46 GB = trojan, node.example.com, 443, password=p\nHK = trojan, hk.example.com, 443, password=p\n")
+        .unwrap();
     let mut cfg = Config::parse("[Subscription]\nN = policy-path=nodes\n[Proxy Group]\nS = select, use=N\nT = url-test, use=N\n[Rule]\nFINAL,S\n").unwrap();
     expand(&mut cfg, &dir, true).await.unwrap();
     let router = crate::router::Router::new(&cfg).unwrap();
@@ -634,7 +746,9 @@ async fn notices_never_become_selections_or_health_check_options() {
         assert_eq!(group.options.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["@N/HK"]);
         assert_eq!(group.selected, "@N/HK");
     }
-    for info in cfg.subscriptions { assert_eq!(info.notices, [NOTICES[0]]); }
+    for info in cfg.subscriptions {
+        assert_eq!(info.notices, [NOTICES[0]]);
+    }
     std::fs::write(dir.join("nodes"), "套餐到期：长期有效 = trojan, node.example.com, 443, password=p\n").unwrap();
     let mut cfg = Config::parse("[Subscription]\nN = policy-path=nodes\n[Proxy Group]\nS = select, use=N\n").unwrap();
     expand(&mut cfg, &dir, true).await.unwrap();
@@ -645,10 +759,11 @@ async fn notices_never_become_selections_or_health_check_options() {
 
 #[test]
 fn expansion_log_redacts_subscription_secrets() {
-    let message = expansion_summary("Subscription", 30,
-        "https://user:secret@host/api/v1/client/subscribe?token=private-token&format=yaml", "");
-    let failure = subscription_failure("Subscription",
-        "download https://user:secret@host/api/v1/client/subscribe?token=private-token&format=yaml: TLS handshake timed out");
+    let message = expansion_summary("Subscription", 30, "https://user:secret@host/api/v1/client/subscribe?token=private-token&format=yaml", "");
+    let failure = subscription_failure(
+        "Subscription",
+        "download https://user:secret@host/api/v1/client/subscribe?token=private-token&format=yaml: TLS handshake timed out",
+    );
     assert!(failure.contains("subscription \"Subscription\": download failed:"));
     assert!(failure.contains("TLS handshake timed out"));
     for secret in ["user", "secret", "private-token", "format=yaml"] {
@@ -669,13 +784,17 @@ async fn file_url_subscriptions_parse_all_fixture_formats() {
     let source = url::Url::from_file_path(&path).unwrap();
     // The local-check fixtures deliberately use placeholder servers; give this
     // format/import test real-looking endpoints without changing those fixtures.
-    let links = include_str!("../../tests/fixtures/local-check/links.txt").lines().map(|line| {
-        if let Some(body) = line.strip_prefix("vmess://") {
-            format!("vmess://{}", STANDARD.encode(b64_str(body).unwrap().replace("127.0.0.1", "node.example.com")))
-        } else {
-            line.replace("127.0.0.1", "node.example.com")
-        }
-    }).collect::<Vec<_>>().join("\n");
+    let links = include_str!("../../tests/fixtures/local-check/links.txt")
+        .lines()
+        .map(|line| {
+            if let Some(body) = line.strip_prefix("vmess://") {
+                format!("vmess://{}", STANDARD.encode(b64_str(body).unwrap().replace("127.0.0.1", "node.example.com")))
+            } else {
+                line.replace("127.0.0.1", "node.example.com")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     for (body, count) in [
         (links.to_string(), 8),
         (STANDARD.encode(&links), 8),
@@ -715,7 +834,10 @@ async fn expansion_tracks_each_group_and_failed_subscription() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-sub-expand-{}", std::process::id())));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("nodes.txt"), "[Proxy]\nHK = trojan, h, 443, password=p\nJP = trojan, h, 443, password=p\n[Rule]\nFINAL,DIRECT\n").unwrap();
-    let mut cfg = Config::parse("[Subscription]\nAll = policy-path=nodes.txt\nHKOnly = policy-path=nodes.txt, policy-regex-filter=HK\nMissing = policy-path=missing.txt\n").unwrap();
+    let mut cfg = Config::parse(
+        "[Subscription]\nAll = policy-path=nodes.txt\nHKOnly = policy-path=nodes.txt, policy-regex-filter=HK\nMissing = policy-path=missing.txt\n",
+    )
+    .unwrap();
     expand(&mut cfg, &dir, false).await.unwrap();
     assert_eq!(cfg.subscription_nodes.len(), 3); // All has HK/JP; HKOnly exposes HK.
     assert_eq!(cfg.subscriptions.iter().map(|s| (s.group.as_str(), s.node_count)).collect::<Vec<_>>(), [("All", 2), ("HKOnly", 1), ("Missing", 0)]);
@@ -749,8 +871,14 @@ const WG_PUBLIC: &str = "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=";
 fn wireguard_share_links_match_profile_lines() {
     let enc = |k: &str| k.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
     let line = format!("Test node = wireguard, wg.example, 51820, private-key={WG_PRIVATE}, public-key={WG_PUBLIC}, local-address=10.7.0.2/32|fd00:7::2/128, mtu=1280, keepalive=15, reserved=1|2|3");
-    assert_link_matches_line(&format!("wireguard://{}@wg.example:51820?publickey={}&address=10.7.0.2%2F32%2Cfd00%3A7%3A%3A2%2F128&mtu=1280&keepalive=15&reserved=1%2C2%2C3#Test%20node",
-        enc(WG_PRIVATE), enc(WG_PUBLIC)), &line);
+    assert_link_matches_line(
+        &format!(
+            "wireguard://{}@wg.example:51820?publickey={}&address=10.7.0.2%2F32%2Cfd00%3A7%3A%3A2%2F128&mtu=1280&keepalive=15&reserved=1%2C2%2C3#Test%20node",
+            enc(WG_PRIVATE),
+            enc(WG_PUBLIC)
+        ),
+        &line,
+    );
     // wg://, bare addresses, base64 reserved, key in the query, unencoded base64 and a full tunnel.
     assert_link_matches_line(&format!("wg://wg.example:51820?private_key={WG_PRIVATE}&peer_public_key={WG_PUBLIC}&ip=10.7.0.2,fd00:7::2&mtu=1280&persistent_keepalive=15&reserved=AQID&allowedips=0.0.0.0/0,::/0&flag=JP#Test%20node"), &line);
     let base = format!("wireguard://{}@wg.example:51820?publickey={}&address=10.7.0.2", enc(WG_PRIVATE), enc(WG_PUBLIC));
@@ -765,13 +893,17 @@ fn wireguard_share_links_match_profile_lines() {
 
 #[test]
 fn ssh_share_links_match_profile_lines() {
-    assert_link_matches_line("ssh://root:p%40ss@ssh.example:2222?hk=SHA256:abc#Test%20node",
-        "Test node = ssh, ssh.example, 2222, username=root, password=p@ss, host-key=SHA256:abc");
+    assert_link_matches_line(
+        "ssh://root:p%40ss@ssh.example:2222?hk=SHA256:abc#Test%20node",
+        "Test node = ssh, ssh.example, 2222, username=root, password=p@ss, host-key=SHA256:abc",
+    );
     // A raw OpenSSH host key becomes its SHA256 pin.
     let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
     let pin = russh::keys::ssh_key::PublicKey::from_openssh(key).unwrap().fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string();
-    assert_link_matches_line(&format!("ssh://root:pw@ssh.example:22?hk={}#Test%20node", key.replace(' ', "%20")),
-        &format!("Test node = ssh, ssh.example, 22, username=root, password=pw, host-key={pin}"));
+    assert_link_matches_line(
+        &format!("ssh://root:pw@ssh.example:22?hk={}#Test%20node", key.replace(' ', "%20")),
+        &format!("Test node = ssh, ssh.example, 22, username=root, password=pw, host-key={pin}"),
+    );
     assert!(parse_link("ssh://root@ssh.example:22").is_err(), "no password or key");
     assert!(parse_link("ssh://root:pw@ssh.example:22?pk=-----BEGIN").is_err(), "inline private key");
     assert!(parse_link("ssh://root:pw@ssh.example:22?hk=not-a-key").is_err(), "bad host key");
@@ -790,10 +922,14 @@ fn base64_subscriptions_carry_the_new_link_kinds() {
 
 #[test]
 fn snell_share_links_match_profile_lines() {
-    assert_link_matches_line("snell://secret@snell.example:443?version=4&obfs=http&obfs-host=www.bing.com&reuse=true#Test%20node",
-        "Test node = snell, snell.example, 443, psk=secret, version=4, obfs=http, obfs-host=www.bing.com, reuse=true");
-    assert_link_matches_line("snell://snell.example:443?psk=secret&v=5&udp-port=8443#Test%20node",
-        "Test node = snell, snell.example, 443, psk=secret, version=5, udp-port=8443");
+    assert_link_matches_line(
+        "snell://secret@snell.example:443?version=4&obfs=http&obfs-host=www.bing.com&reuse=true#Test%20node",
+        "Test node = snell, snell.example, 443, psk=secret, version=4, obfs=http, obfs-host=www.bing.com, reuse=true",
+    );
+    assert_link_matches_line(
+        "snell://snell.example:443?psk=secret&v=5&udp-port=8443#Test%20node",
+        "Test node = snell, snell.example, 443, psk=secret, version=5, udp-port=8443",
+    );
     assert!(parse_link("snell://snell.example:443").is_err(), "no psk");
     assert!(parse_link("snell://s@snell.example:443?version=9").is_err(), "bad version");
     assert_eq!(parse_link_reporting("snell://s@snell.example:443?cipher=x").unwrap().2, ["cipher"], "an unknown option is left off and reported");
@@ -801,18 +937,36 @@ fn snell_share_links_match_profile_lines() {
 
 #[test]
 fn anytls_share_links_roundtrip() {
-    assert_link_roundtrip("anytls://p%40ss%3Aword%25@[::1]:443?sni=tls%2Eexample&insecure=1&alpn=h2%2Chttp%2F1.1&udp=0&tfo=1#Test%20node", ProxyDef::AnyTls {
-        client_fingerprint: None,
-        padding_scheme: None,
-        server: "::1".into(), port: 443, password: "p@ss:word%".into(), sni: Some("tls.example".into()),
-        skip_cert_verify: true, tfo: true, alpn: vec!["h2".into(), "http/1.1".into()], udp: false,
-    });
-    assert_link_roundtrip("anytls://secret@h:8443#Test%20node", ProxyDef::AnyTls {
-        client_fingerprint: None,
-        padding_scheme: None,
-        server: "h".into(), port: 8443, password: "secret".into(), sni: None,
-        skip_cert_verify: false, tfo: false, alpn: vec![], udp: true,
-    });
+    assert_link_roundtrip(
+        "anytls://p%40ss%3Aword%25@[::1]:443?sni=tls%2Eexample&insecure=1&alpn=h2%2Chttp%2F1.1&udp=0&tfo=1#Test%20node",
+        ProxyDef::AnyTls {
+            client_fingerprint: None,
+            padding_scheme: None,
+            server: "::1".into(),
+            port: 443,
+            password: "p@ss:word%".into(),
+            sni: Some("tls.example".into()),
+            skip_cert_verify: true,
+            tfo: true,
+            alpn: vec!["h2".into(), "http/1.1".into()],
+            udp: false,
+        },
+    );
+    assert_link_roundtrip(
+        "anytls://secret@h:8443#Test%20node",
+        ProxyDef::AnyTls {
+            client_fingerprint: None,
+            padding_scheme: None,
+            server: "h".into(),
+            port: 8443,
+            password: "secret".into(),
+            sni: None,
+            skip_cert_verify: false,
+            tfo: false,
+            alpn: vec![],
+            udp: true,
+        },
+    );
     assert!(parse_link("anytls://h:443").is_err());
     assert!(parse_link("anytls://p@:443").is_err());
     let (_, def) = parse_link("anytls://a+b%2Bc@h:443").unwrap();
@@ -830,7 +984,9 @@ fn all_stream_proxy_transports_roundtrip() {
         ("&type=tcp".into(), "tcp", "", None),
         ("&type=ws".into(), "ws", "", Some(Layer::Ws(WsOpts { path: "/".into(), host: None, headers: vec![] }))),
         (
-            "&type=ws&path=%2Fsocket&host=cdn.example".into(), "ws", "/socket",
+            "&type=ws&path=%2Fsocket&host=cdn.example".into(),
+            "ws",
+            "/socket",
             Some(Layer::Ws(WsOpts { path: "/socket".into(), host: Some("cdn.example".into()), headers: vec![] })),
         ),
         ("&type=grpc".into(), "grpc", "", Some(Layer::Grpc { service: String::new() })),
@@ -840,7 +996,9 @@ fn all_stream_proxy_transports_roundtrip() {
     for net in ["xhttp", "splithttp"] {
         for mode in [XhttpMode::Auto, XhttpMode::PacketUp, XhttpMode::StreamUp, XhttpMode::StreamOne] {
             transports.push((
-                format!("&type={net}&path=%2Fupload&host=cdn.example&mode={}", mode.as_str()), net, "/upload",
+                format!("&type={net}&path=%2Fupload&host=cdn.example&mode={}", mode.as_str()),
+                net,
+                "/upload",
                 Some(Layer::Xhttp(XhttpOpts { path: "/upload".into(), host: Some("cdn.example".into()), mode, ..Default::default() })),
             ));
         }
@@ -852,15 +1010,26 @@ fn all_stream_proxy_transports_roundtrip() {
             assert_link_roundtrip(
                 &format!("vless://test-uuid@proxy.example:443{suffix}"),
                 ProxyDef::Vless {
-                    server: "proxy.example".into(), port: 443, uuid: "test-uuid".into(), tls,
-                    sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(), reality: None, flow: None,
+                    server: "proxy.example".into(),
+                    port: 443,
+                    uuid: "test-uuid".into(),
+                    tls,
+                    sni: Some("tls.example".into()),
+                    skip_cert_verify: true,
+                    layer: layer.clone(),
+                    reality: None,
+                    flow: None,
                 },
             );
             assert_link_roundtrip(
                 &format!("trojan://p%40ss%3Aword@proxy.example:443{suffix}"),
                 ProxyDef::Trojan {
-                    server: "proxy.example".into(), port: 443, password: "p@ss:word".into(),
-                    sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(),
+                    server: "proxy.example".into(),
+                    port: 443,
+                    password: "p@ss:word".into(),
+                    sni: Some("tls.example".into()),
+                    skip_cert_verify: true,
+                    layer: layer.clone(),
                 },
             );
             let (host, mode) = match &layer {
@@ -876,8 +1045,15 @@ fn all_stream_proxy_transports_roundtrip() {
             assert_link_roundtrip(
                 &format!("vmess://{}", STANDARD.encode(json.to_string())),
                 ProxyDef::Vmess {
-                    server: "proxy.example".into(), port: 443, uuid: "test-uuid".into(), method: "aes-128-gcm".into(),
-                    tls, sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(), alter_id: 0,
+                    server: "proxy.example".into(),
+                    port: 443,
+                    uuid: "test-uuid".into(),
+                    method: "aes-128-gcm".into(),
+                    tls,
+                    sni: Some("tls.example".into()),
+                    skip_cert_verify: true,
+                    layer: layer.clone(),
+                    alter_id: 0,
                 },
             );
         }
@@ -887,10 +1063,13 @@ fn all_stream_proxy_transports_roundtrip() {
 #[test]
 fn shadowsocks_encodings_and_ipv6_roundtrip() {
     use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
-    let expected = ProxyDef::Shadowsocks {
-        server: "::1".into(), port: 8388, method: "aes-256-gcm".into(), password: "p@ss:word".into(), plugin: None,
-    };
-    for creds in [STANDARD.encode("aes-256-gcm:p@ss:word"), STANDARD_NO_PAD.encode("aes-256-gcm:p@ss:word"), URL_SAFE_NO_PAD.encode("aes-256-gcm:p@ss:word"), "aes-256-gcm:p%40ss%3Aword".into()] {
+    let expected = ProxyDef::Shadowsocks { server: "::1".into(), port: 8388, method: "aes-256-gcm".into(), password: "p@ss:word".into(), plugin: None };
+    for creds in [
+        STANDARD.encode("aes-256-gcm:p@ss:word"),
+        STANDARD_NO_PAD.encode("aes-256-gcm:p@ss:word"),
+        URL_SAFE_NO_PAD.encode("aes-256-gcm:p@ss:word"),
+        "aes-256-gcm:p%40ss%3Aword".into(),
+    ] {
         assert_link_roundtrip(&format!("ss://{creds}@[::1]:8388#Test%20node"), expected.clone());
     }
     let legacy = STANDARD.encode("aes-256-gcm:p@ss:word@[::1]:8388");
@@ -908,8 +1087,16 @@ fn hysteria2_aliases_and_options_roundtrip() {
             assert_link_roundtrip(
                 &format!("{scheme}://p%40ss@[::1]:8443/?sni=tls.example&insecure=true{query}#Test%20node"),
                 ProxyDef::Hysteria2 {
-                    server: "::1".into(), port: 8443, password: "p@ss".into(), sni: Some("tls.example".into()),
-                    skip_cert_verify: true, obfs, ports, hop_interval: None, up_mbps: None, down_mbps: None,
+                    server: "::1".into(),
+                    port: 8443,
+                    password: "p@ss".into(),
+                    sni: Some("tls.example".into()),
+                    skip_cert_verify: true,
+                    obfs,
+                    ports,
+                    hop_interval: None,
+                    up_mbps: None,
+                    down_mbps: None,
                 },
             );
         }
@@ -921,13 +1108,24 @@ fn vmess_defaults_numeric_fields_and_security_aliases() {
     for cipher in [None, Some("auto"), Some("none"), Some("zero")] {
         for insecure in [serde_json::json!({"allowInsecure": 1}), serde_json::json!({"verify_cert": "false"})] {
             let mut json = serde_json::json!({"ps": "Test node", "add": "h", "port": "80", "id": "u", "host": "cdn.example"});
-            if let Some(cipher) = cipher { json["scy"] = cipher.into(); }
-            for (key, value) in insecure.as_object().unwrap() { json[key] = value.clone(); }
+            if let Some(cipher) = cipher {
+                json["scy"] = cipher.into();
+            }
+            for (key, value) in insecure.as_object().unwrap() {
+                json[key] = value.clone();
+            }
             assert_link_roundtrip(
                 &format!("vmess://{}", STANDARD.encode(json.to_string())),
                 ProxyDef::Vmess {
-                    server: "h".into(), port: 80, uuid: "u".into(), method: cipher.unwrap_or("auto").into(), tls: false,
-                    sni: Some("cdn.example".into()), skip_cert_verify: true, layer: None, alter_id: 0,
+                    server: "h".into(),
+                    port: 80,
+                    uuid: "u".into(),
+                    method: cipher.unwrap_or("auto").into(),
+                    tls: false,
+                    sni: Some("cdn.example".into()),
+                    skip_cert_verify: true,
+                    layer: None,
+                    alter_id: 0,
                 },
             );
         }
@@ -944,7 +1142,11 @@ fn xhttp_padding_forms_and_trojan_peer_alias() {
         assert_link_roundtrip(
             &format!("trojan://p@h:443?peer=tls.example&type=splithttp&extra={extra}#Test%20node"),
             ProxyDef::Trojan {
-                server: "h".into(), port: 443, password: "p".into(), sni: Some("tls.example".into()), skip_cert_verify: false,
+                server: "h".into(),
+                port: 443,
+                password: "p".into(),
+                sni: Some("tls.example".into()),
+                skip_cert_verify: false,
                 layer: Some(Layer::Xhttp(XhttpOpts { padding, ..Default::default() })),
             },
         );
@@ -1049,10 +1251,13 @@ fn link_components_decode_ipv6_credentials_names_and_queries() {
 fn security_flags_and_empty_optional_values() {
     for (flag, expected) in [("1", true), ("true", true), ("0", false), ("false", false), ("", false)] {
         let (_, def) = parse_link(&format!("VLESS://u@h:443?security=tls&allowInsecure={flag}&sni=&flow=&type=ws&host=")).unwrap();
-        assert!(matches!(def, ProxyDef::Vless {
+        assert!(
+            matches!(def, ProxyDef::Vless {
             tls: true, skip_cert_verify, sni: None, flow: None,
             layer: Some(Layer::Ws(WsOpts { host: None, .. })), ..
-        } if skip_cert_verify == expected), "{flag}");
+        } if skip_cert_verify == expected),
+            "{flag}"
+        );
         let (_, def) = parse_link(&format!("TROJAN://p@h:443?allowInsecure={flag}")).unwrap();
         assert!(matches!(def, ProxyDef::Trojan { skip_cert_verify, sni: None, layer: None, .. } if skip_cert_verify == expected));
         let (_, def) = parse_link(&format!("HY2://p@h:443?insecure={flag}&sni=&mport=&obfs=")).unwrap();
@@ -1064,7 +1269,11 @@ fn security_flags_and_empty_optional_values() {
 
 #[test]
 fn malformed_vmess_fields_and_json_are_rejected() {
-    for json in ["not JSON", "null", "[]", "{}",
+    for json in [
+        "not JSON",
+        "null",
+        "[]",
+        "{}",
         r#"{"add":"h","port":-1,"id":"u"}"#,
         r#"{"add":"h","port":65536,"id":"u"}"#,
         r#"{"add":"h","port":"bad","id":"u"}"#,
@@ -1092,8 +1301,14 @@ fn reality_requires_valid_key_short_id_and_sni() {
     assert_link_roundtrip(
         &format!("vless://u@h:443?security=reality&pbk={key}&sni=www.example.com#Test%20node"),
         ProxyDef::Vless {
-            server: "h".into(), port: 443, uuid: "u".into(), tls: false,
-            sni: Some("www.example.com".into()), skip_cert_verify: false, layer: None, flow: None,
+            server: "h".into(),
+            port: 443,
+            uuid: "u".into(),
+            tls: false,
+            sni: Some("www.example.com".into()),
+            skip_cert_verify: false,
+            layer: None,
+            flow: None,
             reality: Some(crate::config::RealityDef { public_key: key.into(), short_id: String::new() }),
         },
     );
@@ -1114,7 +1329,10 @@ fn xhttp_padding_defaults_and_invalid_scalar_ranges() {
 /// `none` value says nothing and is not. The node is used either way.
 #[test]
 fn link_parameters_that_are_not_read_are_reported() {
-    let (_, def, ignored) = parse_link_reporting("vless://11111111-1111-1111-1111-111111111111@h:443?security=tls&sni=a.example&fp=chrome&spx=%2F&headerType=none&encryption=none&type=tcp#N").unwrap();
+    let (_, def, ignored) = parse_link_reporting(
+        "vless://11111111-1111-1111-1111-111111111111@h:443?security=tls&sni=a.example&fp=chrome&spx=%2F&headerType=none&encryption=none&type=tcp#N",
+    )
+    .unwrap();
     assert!(matches!(def, ProxyDef::Vless { tls: true, .. }));
     assert_eq!(ignored, ["fp", "spx"]);
     let json = serde_json::json!({"v": "2", "ps": "N", "add": "h", "port": "443", "id": "11111111-1111-1111-1111-111111111111",
@@ -1175,7 +1393,9 @@ fn to_line_roundtrips() {
     // TCP with HTTP camouflage, as v2rayN writes it in vmess and vless links.
     let vmess = format!("vmess://{}", base64::engine::general_purpose::STANDARD.encode(r#"{"v":"2","ps":"H","add":"proxy.test","port":"80","id":"11111111-1111-1111-1111-111111111111","aid":"0","net":"tcp","type":"http","host":"cdn.test","path":"/video"}"#));
     let (_, def) = parse_link(&vmess).unwrap();
-    assert!(matches!(def.underlying(), ProxyDef::Vmess { layer: Some(Layer::HttpHeader(o)), .. } if o.path == "/video" && o.host.as_deref() == Some("cdn.test")));
+    assert!(
+        matches!(def.underlying(), ProxyDef::Vmess { layer: Some(Layer::HttpHeader(o)), .. } if o.path == "/video" && o.host.as_deref() == Some("cdn.test"))
+    );
     let (_, def) = parse_link("vless://11111111-1111-1111-1111-111111111111@proxy.test:80?type=tcp&headerType=http&host=cdn.test&path=%2Fv#V").unwrap();
     assert!(matches!(def.underlying(), ProxyDef::Vless { layer: Some(Layer::HttpHeader(o)), .. } if o.path == "/v"));
     for (name, def) in nodes {

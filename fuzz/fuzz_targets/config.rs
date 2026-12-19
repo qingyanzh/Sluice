@@ -2,5 +2,7 @@
 #![no_main]
 libfuzzer_sys::fuzz_target!(|text: &str| {
     let _ = sluice::config::Config::parse(text);
-    if let Some(line) = text.lines().next() { let _ = sluice::config::parse_proxy(line); }
+    if let Some(line) = text.lines().next() {
+        let _ = sluice::config::parse_proxy(line);
+    }
 });

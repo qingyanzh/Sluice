@@ -19,12 +19,12 @@
 //! - While no pool is installed nothing is treated as Sluice's: another app's TUN may use the
 //!   same range then, and its addresses are left alone.
 
+use parking_lot::{Mutex, RwLock};
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use parking_lot::{Mutex, RwLock};
 use std::time::Duration;
 
 /// Offsets 0..3 are the network address, the TUN address and the DNS address; the last
@@ -117,7 +117,9 @@ impl Pool {
             Ok(Some(text)) => {
                 let restored = pool.load(&text);
                 pool.stats.restored.store(restored as u64, Ordering::Relaxed);
-                if restored > 0 { log::info!("fake IPs: {restored} names kept from the last run ({})", store.path.display()); }
+                if restored > 0 {
+                    log::info!("fake IPs: {restored} names kept from the last run ({})", store.path.display());
+                }
             }
             Ok(None) => {}
             Err(error) => log::warn!("fake IPs: not reading {}: {error}", store.path.display()),
@@ -127,11 +129,17 @@ impl Pool {
     }
 
     /// The range as written in the profile.
-    pub fn range(&self) -> String { format!("{}/{}", Ipv4Addr::from(self.net), self.prefix) }
+    pub fn range(&self) -> String {
+        format!("{}/{}", Ipv4Addr::from(self.net), self.prefix)
+    }
 
-    pub fn addr(&self, offset: u32) -> Ipv4Addr { Ipv4Addr::from(self.net + offset) }
+    pub fn addr(&self, offset: u32) -> Ipv4Addr {
+        Ipv4Addr::from(self.net + offset)
+    }
 
-    pub fn contains(&self, ip: Ipv4Addr) -> bool { u32::from(ip) & !(self.size - 1) == self.net }
+    pub fn contains(&self, ip: Ipv4Addr) -> bool {
+        u32::from(ip) & !(self.size - 1) == self.net
+    }
 
     pub fn contains_ip(&self, ip: &IpAddr) -> bool {
         match ip {
@@ -140,15 +148,23 @@ impl Pool {
         }
     }
 
-    pub fn stats(&self) -> &Stats { &self.stats }
+    pub fn stats(&self) -> &Stats {
+        &self.stats
+    }
 
-    pub fn len(&self) -> usize { self.table.lock().by_offset.len() }
+    pub fn len(&self) -> usize {
+        self.table.lock().by_offset.len()
+    }
 
-    pub fn is_empty(&self) -> bool { self.len() == 0 }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 
     /// The name `ip` stands for; a connection to it counts as a use.
     pub fn lookup(&self, ip: Ipv4Addr) -> Option<String> {
-        if !self.contains(ip) { return None; }
+        if !self.contains(ip) {
+            return None;
+        }
         let offset = u32::from(ip) - self.net;
         let mut table = self.table.lock();
         let name = table.by_offset.get(&offset)?.name.clone();
@@ -170,7 +186,9 @@ impl Pool {
             Some(offset) => offset,
             None => {
                 let (_, offset) = table.order.pop_first().expect("a full table has entries");
-                if let Some(old) = table.by_offset.remove(&offset) { table.by_name.remove(&old.name); }
+                if let Some(old) = table.by_offset.remove(&offset) {
+                    table.by_name.remove(&old.name);
+                }
                 self.stats.recycled.fetch_add(1, Ordering::Relaxed);
                 offset
             }
@@ -184,15 +202,21 @@ impl Pool {
         self.addr(offset)
     }
 
-    fn capacity(&self) -> u32 { self.size.saturating_sub(FIRST_OFFSET + 1) }
+    fn capacity(&self) -> u32 {
+        self.size.saturating_sub(FIRST_OFFSET + 1)
+    }
 
     /// A never-used offset, or None when every usable one is taken.
     fn fresh_offset(&self, table: &mut Table) -> Option<u32> {
-        if table.by_offset.len() as u32 >= self.capacity() { return None; }
+        if table.by_offset.len() as u32 >= self.capacity() {
+            return None;
+        }
         loop {
             let offset = table.next;
             table.next = if offset + 1 >= self.size - 1 { FIRST_OFFSET } else { offset + 1 };
-            if !table.by_offset.contains_key(&offset) { return Some(offset); }
+            if !table.by_offset.contains_key(&offset) {
+                return Some(offset);
+            }
         }
     }
 
@@ -200,16 +224,22 @@ impl Pool {
     /// many names were taken.
     fn load(&self, text: &str) -> usize {
         let mut lines = text.lines();
-        if lines.next() != Some(&header(&self.range())) { return 0; }
-        let mut rows: Vec<(u64, u32, &str)> = lines.filter_map(|line| {
-            let mut fields = line.splitn(3, '\t');
-            let (offset, used, name) = (fields.next()?.parse::<u32>().ok()?, fields.next()?.parse::<u64>().ok()?, fields.next()?);
-            ((FIRST_OFFSET..self.size - 1).contains(&offset) && valid_name(name)).then_some((used, offset, name))
-        }).collect();
+        if lines.next() != Some(&header(&self.range())) {
+            return 0;
+        }
+        let mut rows: Vec<(u64, u32, &str)> = lines
+            .filter_map(|line| {
+                let mut fields = line.splitn(3, '\t');
+                let (offset, used, name) = (fields.next()?.parse::<u32>().ok()?, fields.next()?.parse::<u64>().ok()?, fields.next()?);
+                ((FIRST_OFFSET..self.size - 1).contains(&offset) && valid_name(name)).then_some((used, offset, name))
+            })
+            .collect();
         rows.sort_by_key(|(used, offset, _)| (*used, *offset));
         let mut table = self.table.lock();
         for (used_ms, offset, name) in rows {
-            if table.by_offset.contains_key(&offset) || table.by_name.contains_key(name) { continue; }
+            if table.by_offset.contains_key(&offset) || table.by_name.contains_key(name) {
+                continue;
+            }
             table.seq += 1;
             let seq = table.seq;
             table.by_name.insert(name.to_string(), offset);
@@ -223,7 +253,9 @@ impl Pool {
 
     fn render(&self) -> Option<String> {
         let mut table = self.table.lock();
-        if !table.dirty { return None; }
+        if !table.dirty {
+            return None;
+        }
         table.dirty = false;
         let mut text = header(&self.range());
         text.push('\n');
@@ -277,7 +309,9 @@ fn touch(table: &mut Table, offset: u32, now: u64) {
     table.dirty |= stale_on_disk;
 }
 
-fn header(range: &str) -> String { format!("# sluice fake-ip v1 {range}") }
+fn header(range: &str) -> String {
+    format!("# sluice fake-ip v1 {range}")
+}
 
 /// A name as DNS gave it: letters, digits, `-`, `_` and `.`, nothing that could break a line.
 fn valid_name(name: &str) -> bool {
@@ -294,8 +328,12 @@ fn read_store(path: &std::path::Path) -> std::io::Result<Option<String>> {
         Err(error) => return Err(error),
     };
     let meta = file.metadata()?;
-    if !meta.is_file() { return Err(std::io::Error::other("not a regular file")); }
-    if meta.len() as usize > MAX_FILE { return Err(std::io::Error::other("too large")); }
+    if !meta.is_file() {
+        return Err(std::io::Error::other("not a regular file"));
+    }
+    if meta.len() as usize > MAX_FILE {
+        return Err(std::io::Error::other("too large"));
+    }
     let mut text = String::new();
     file.take(MAX_FILE as u64).read_to_string(&mut text)?;
     Ok(Some(text))
@@ -313,13 +351,19 @@ thread_local! {
 /// The pool of the enhanced mode that runs now, if any.
 pub fn current() -> Option<Arc<Pool>> {
     #[cfg(test)]
-    { TEST_POOL.with(|pool| pool.borrow().clone()) }
+    {
+        TEST_POOL.with(|pool| pool.borrow().clone())
+    }
     #[cfg(not(test))]
-    { CURRENT.read().clone() }
+    {
+        CURRENT.read().clone()
+    }
 }
 
 /// Whether `ip` is one of the addresses of the running enhanced mode.
-pub fn is_ours(ip: &IpAddr) -> bool { current().is_some_and(|pool| pool.contains_ip(ip)) }
+pub fn is_ours(ip: &IpAddr) -> bool {
+    current().is_some_and(|pool| pool.contains_ip(ip))
+}
 
 /// Holds `pool` installed; dropping it writes the table back and uninstalls it.
 pub struct Installed(Arc<Pool>);
@@ -330,7 +374,9 @@ pub fn install(pool: Arc<Pool>) -> Installed {
     #[cfg(test)]
     TEST_POOL.with(|slot| *slot.borrow_mut() = Some(pool.clone()));
     #[cfg(not(test))]
-    { *CURRENT.write() = Some(pool.clone()); }
+    {
+        *CURRENT.write() = Some(pool.clone());
+    }
     report(&pool, None);
     if pool.store.is_some() && tokio::runtime::Handle::try_current().is_ok() {
         let weak = Arc::downgrade(&pool);
@@ -348,18 +394,26 @@ pub fn install(pool: Arc<Pool>) -> Installed {
 }
 
 impl Installed {
-    pub fn pool(&self) -> &Arc<Pool> { &self.0 }
+    pub fn pool(&self) -> &Arc<Pool> {
+        &self.0
+    }
 }
 
 impl Drop for Installed {
     fn drop(&mut self) {
         persist(&self.0);
         #[cfg(test)]
-        TEST_POOL.with(|slot| { if slot.borrow().as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) { *slot.borrow_mut() = None; } });
+        TEST_POOL.with(|slot| {
+            if slot.borrow().as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) {
+                *slot.borrow_mut() = None;
+            }
+        });
         #[cfg(not(test))]
         {
             let mut current = CURRENT.write();
-            if current.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) { *current = None; }
+            if current.as_ref().is_some_and(|p| Arc::ptr_eq(p, &self.0)) {
+                *current = None;
+            }
         }
         crate::capability::set("fake-ip", "off", "");
     }
@@ -386,10 +440,15 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    fn pool(prefix: u8) -> Pool { Pool::new(Ipv4Addr::new(198, 18, 0, 0), prefix) }
+    fn pool(prefix: u8) -> Pool {
+        Pool::new(Ipv4Addr::new(198, 18, 0, 0), prefix)
+    }
 
     #[derive(Clone, Debug)]
-    enum Op { Alloc(usize, bool), Lookup(u32) }
+    enum Op {
+        Alloc(usize, bool),
+        Lookup(u32),
+    }
 
     proptest! {
         /// Any sequence of allocations and lookups on a small table behaves like a plain
@@ -484,7 +543,14 @@ mod tests {
         let other_range = Pool::open(Ipv4Addr::new(10, 0, 0, 0), 16, store.clone());
         assert!(other_range.is_empty(), "a table for another range is not used");
         // Damaged lines are skipped, not trusted.
-        std::fs::write(&store.path, format!("{}\n5\t1\tok.example\nx\t1\tbad.example\n6\t1\tbad name\n7\t1\n1\t1\treserved.example\n5\t2\tsame-offset.example\n", header("198.18.0.0/15"))).unwrap();
+        std::fs::write(
+            &store.path,
+            format!(
+                "{}\n5\t1\tok.example\nx\t1\tbad.example\n6\t1\tbad name\n7\t1\n1\t1\treserved.example\n5\t2\tsame-offset.example\n",
+                header("198.18.0.0/15")
+            ),
+        )
+        .unwrap();
         let damaged = Pool::open(Ipv4Addr::new(198, 18, 0, 0), 15, store.clone());
         assert_eq!(damaged.len(), 1);
         assert_eq!(damaged.lookup(Ipv4Addr::new(198, 18, 0, 5)).as_deref(), Some("ok.example"));

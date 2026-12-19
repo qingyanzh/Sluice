@@ -26,11 +26,20 @@ async fn smart(dir: &std::path::Path, variant: &str, subscriptions: &[(&str, &[&
 }
 
 /// `regions`: (subscription index, node index, confirmed exit region).
-async fn smart_with_regions(dir: &std::path::Path, variant: &str, subscriptions: &[(&str, &[&str])], regions: &[(usize, usize, &str)]) -> (Config, crate::router::Router) {
+async fn smart_with_regions(
+    dir: &std::path::Path,
+    variant: &str,
+    subscriptions: &[(&str, &[&str])],
+    regions: &[(usize, usize, &str)],
+) -> (Config, crate::router::Router) {
     let mut subs = Vec::new();
     for (index, (name, nodes)) in subscriptions.iter().enumerate() {
         let file = dir.join(format!("{name}.yaml"));
-        let list: String = nodes.iter().enumerate().map(|(i, n)| format!("  - {{name: \"{n}\", type: trojan, server: n{i}.s{index}.example, port: 443, password: x}}\n")).collect();
+        let list: String = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| format!("  - {{name: \"{n}\", type: trojan, server: n{i}.s{index}.example, port: 443, password: x}}\n"))
+            .collect();
         std::fs::write(&file, if list.is_empty() { "proxies: []\n".to_string() } else { format!("proxies:\n{list}") }).unwrap();
         subs.push((name.to_string(), url::Url::from_file_path(&file).unwrap().to_string()));
     }
@@ -49,8 +58,16 @@ fn group_names(cfg: &Config) -> Vec<String> {
 
 fn members(cfg: &Config, name: &str) -> Vec<String> {
     let reference = group_reference(SMART_TEMPLATE_NAME, name);
-    cfg.groups.iter().find(|g| g.name == reference).unwrap().options.iter()
-        .map(|o| o.strip_prefix('@').and_then(|r| r.split_once('/')).map_or_else(|| o.clone(), |(_, rest)| unescape(rest.strip_prefix("group/").unwrap_or(rest)))).collect()
+    cfg.groups
+        .iter()
+        .find(|g| g.name == reference)
+        .unwrap()
+        .options
+        .iter()
+        .map(|o| {
+            o.strip_prefix('@').and_then(|r| r.split_once('/')).map_or_else(|| o.clone(), |(_, rest)| unescape(rest.strip_prefix("group/").unwrap_or(rest)))
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -80,9 +97,13 @@ async fn service_region_exclusions_prefer_confirmed_exits_over_names() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-service-proof-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
     for variant in ["smart-cn", "smart-global"] {
-        let (cfg, _) = smart_with_regions(&dir, variant,
+        let (cfg, _) = smart_with_regions(
+            &dir,
+            variant,
             &[("A", &["香港 01", "美国 01", "中国 回国", "日本 2x", "New Zealand"])],
-            &[(0, 0, "US"), (0, 1, "HK"), (0, 2, "JP"), (0, 3, "US")]).await;
+            &[(0, 0, "US"), (0, 1, "HK"), (0, 2, "JP"), (0, 3, "US")],
+        )
+        .await;
         for service in ["AI", "TikTok"] {
             assert_eq!(members(&cfg, &format!("{service} 自动")), ["香港 01", "中国 回国", "New Zealand"]);
             let def = cfg.groups.iter().find(|g| g.name == group_reference(SMART_TEMPLATE_NAME, service)).unwrap();
@@ -139,10 +160,15 @@ async fn detached_service_templates_keep_region_filters_on_dynamic_sources() {
 async fn smart_profiles_show_only_regions_that_have_nodes_and_leave_out_high_rates() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
-    let (cfg, router) = smart(&dir, "smart-cn", &[
-        ("机场A", &["🇭🇰 香港 01", "HK-02 x2", "香港 家宽 0.5x", "🇯🇵 日本 东京 01", "US-SJC 01", "Frankfurt 01"]),
-        ("机场B", &["🇸🇬 新加坡 01", "美国 高倍率 10x"]),
-    ]).await;
+    let (cfg, router) = smart(
+        &dir,
+        "smart-cn",
+        &[
+            ("机场A", &["🇭🇰 香港 01", "HK-02 x2", "香港 家宽 0.5x", "🇯🇵 日本 东京 01", "US-SJC 01", "Frankfurt 01"]),
+            ("机场B", &["🇸🇬 新加坡 01", "美国 高倍率 10x"]),
+        ],
+    )
+    .await;
     let groups = group_names(&cfg);
     assert!(!groups.contains(&"台湾".to_string()) && !groups.contains(&"韩国".to_string()), "{groups:?}");
     assert_eq!(members(&cfg, "香港"), ["🇭🇰 香港 01", "香港 家宽 0.5x"]);
@@ -175,15 +201,23 @@ async fn both_templates_load_every_rule_report_their_version_and_carry_renamed_c
         let written = text.lines().skip_while(|l| *l != "rules:").filter(|l| l.starts_with("  - ")).count();
         let info = cfg.subscriptions.iter().find(|s| s.group == SMART_TEMPLATE_NAME).unwrap();
         assert_eq!(info.rules, Some(written), "{variant}: every template rule converts");
-        assert_eq!(info.template, Some(crate::subscription::TemplateStatus { version: crate::ruleset::template_version(text), from: "builtin".into(), renamed_overrides: Vec::new() }));
+        assert_eq!(
+            info.template,
+            Some(crate::subscription::TemplateStatus {
+                version: crate::ruleset::template_version(text),
+                from: "builtin".into(),
+                renamed_overrides: Vec::new()
+            })
+        );
         let social = group_reference(SMART_TEMPLATE_NAME, "社交");
         let hong_kong = group_reference(SMART_TEMPLATE_NAME, "香港");
         router.restore_selections(&[(group_reference(SMART_TEMPLATE_NAME, "Telegram"), hong_kong.clone())].into());
         let selected = |name: &str| router.groups().into_iter().find(|g| g.name == name).unwrap().selected;
         assert_eq!(selected(&social), hong_kong, "{variant}");
         // A choice of 社交 itself wins over the folded group's.
-        router.restore_selections(&[(group_reference(SMART_TEMPLATE_NAME, "Telegram"), hong_kong.clone()),
-            (social.clone(), group_reference(SMART_TEMPLATE_NAME, "默认出口"))].into());
+        router.restore_selections(
+            &[(group_reference(SMART_TEMPLATE_NAME, "Telegram"), hong_kong.clone()), (social.clone(), group_reference(SMART_TEMPLATE_NAME, "默认出口"))].into(),
+        );
         assert_eq!(selected(&social), group_reference(SMART_TEMPLATE_NAME, "默认出口"));
     }
 }
@@ -203,13 +237,20 @@ async fn a_local_override_of_a_renamed_template_group_is_reported() {
     let social = group_reference(SMART_TEMPLATE_NAME, "社交");
     let with_groups = |groups: &[&str]| {
         let lines: String = groups.iter().map(|g| format!("{g} = select, DIRECT\n")).collect();
-        if base.contains("[Proxy Group]\n") { base.replacen("[Proxy Group]\n", &format!("[Proxy Group]\n{lines}"), 1) } else { format!("{base}\n[Proxy Group]\n{lines}") }
+        if base.contains("[Proxy Group]\n") {
+            base.replacen("[Proxy Group]\n", &format!("[Proxy Group]\n{lines}"), 1)
+        } else {
+            format!("{base}\n[Proxy Group]\n{lines}")
+        }
     };
-    let load = |text: String| { let dir = dir.to_path_buf(); async move {
-        let mut cfg = Config::parse(&text).unwrap();
-        crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
-        cfg.subscriptions.iter().find(|s| s.group == SMART_TEMPLATE_NAME).unwrap().template.clone().unwrap().renamed_overrides
-    }};
+    let load = |text: String| {
+        let dir = dir.to_path_buf();
+        async move {
+            let mut cfg = Config::parse(&text).unwrap();
+            crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
+            cfg.subscriptions.iter().find(|s| s.group == SMART_TEMPLATE_NAME).unwrap().template.clone().unwrap().renamed_overrides
+        }
+    };
     assert_eq!(load(with_groups(&[&telegram])).await, [crate::subscription::RenamedOverride { from: telegram.clone(), to: social.clone() }]);
     assert!(load(with_groups(&[&telegram, &social])).await.is_empty(), "社交 already has a local version");
     assert!(load(base.clone()).await.is_empty());
@@ -220,8 +261,8 @@ async fn confirmed_exit_regions_place_nodes_whatever_their_names_say() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-regions-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
     // "香港 01" actually exits in Japan; "Node X" in Germany; "HK-02 x2" really is in Hong Kong.
-    let (cfg, _) = smart_with_regions(&dir, "smart-cn", &[("机场", &["香港 01", "Node X", "HK-02 x2", "香港 03"])],
-        &[(0, 0, "JP"), (0, 1, "DE"), (0, 2, "HK")]).await;
+    let (cfg, _) =
+        smart_with_regions(&dir, "smart-cn", &[("机场", &["香港 01", "Node X", "HK-02 x2", "香港 03"])], &[(0, 0, "JP"), (0, 1, "DE"), (0, 2, "HK")]).await;
     assert_eq!(members(&cfg, "日本"), ["香港 01"]);
     assert_eq!(members(&cfg, "香港"), ["香港 03"], "a high-rate node stays out even when its exit is confirmed");
     assert_eq!(members(&cfg, "其他地区"), ["Node X"]);
@@ -233,7 +274,9 @@ async fn smart_profiles_list_the_subscription_entries_they_cannot_use() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-skip-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
     let yaml = dir.join("机场.yaml");
-    std::fs::write(&yaml, concat!(
+    std::fs::write(
+        &yaml,
+        concat!(
         "proxies:\n",
         "  - {name: 🇭🇰 香港 01, type: trojan, server: a.example, port: 443, password: x}\n",
         "  - {name: 🇭🇰 香港 Sudoku, type: sudoku, server: b.example, port: 443, key: secret-auth}\n",
@@ -241,12 +284,18 @@ async fn smart_profiles_list_the_subscription_entries_they_cannot_use() {
         "  - {name: 🇺🇸 美国 mieru, type: mieru, server: d.example, port: 2999, transport: UDP, username: u, password: secret-pw}\n",
         "  - {name: 🇸🇬 新加坡 坏, type: vless, server: e.example, port: 443, uuid: not-a-uuid-and-longer-than-thirty-bytes}\n",
         "  - {name: 🇯🇵 排除, type: juicity, server: f.example, port: 443, uuid: x, password: x}\n",
-    )).unwrap();
+    ),
+    )
+    .unwrap();
     let links = dir.join("links.txt");
-    std::fs::write(&links, "trojan://x@g.example:443#%E6%97%A5%E6%9C%AC%2002\nsudoku://h.example:443?key=secret#%E9%A6%99%E6%B8%AF%20Ju\nss://bad#坏链接\n").unwrap();
-    let subs = vec![("机场".to_string(), url::Url::from_file_path(&yaml).unwrap().to_string()),
-                    ("链接".to_string(), url::Url::from_file_path(&links).unwrap().to_string())];
-    let text = smart_profile(BASE, "smart-cn", &subs).unwrap()
+    std::fs::write(&links, "trojan://x@g.example:443#%E6%97%A5%E6%9C%AC%2002\nsudoku://h.example:443?key=secret#%E9%A6%99%E6%B8%AF%20Ju\nss://bad#坏链接\n")
+        .unwrap();
+    let subs = vec![
+        ("机场".to_string(), url::Url::from_file_path(&yaml).unwrap().to_string()),
+        ("链接".to_string(), url::Url::from_file_path(&links).unwrap().to_string()),
+    ];
+    let text = smart_profile(BASE, "smart-cn", &subs)
+        .unwrap()
         .replace(&format!("机场 = policy-path=\"{}\"", subs[0].1), &format!("机场 = policy-path=\"{}\", policy-regex-exclude=\"排除\"", subs[0].1));
     let mut cfg = Config::parse(&text).unwrap();
     crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
@@ -255,9 +304,16 @@ async fn smart_profiles_list_the_subscription_entries_they_cannot_use() {
     assert_eq!(airport.node_count, 1);
     let mut entries: Vec<_> = airport.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str(), n.kept)).collect();
     entries.sort();
-    assert_eq!(entries, [("🇭🇰 香港 Sudoku", "node-type:sudoku", false), ("🇯🇵 日本 smux", "node-option:smux.protocol", false),
-                         ("🇸🇬 新加坡 坏", "node:invalid", false), ("🇺🇸 美国 mieru", "node-option:transport", false)],
-               "a filtered-out entry is not listed");
+    assert_eq!(
+        entries,
+        [
+            ("🇭🇰 香港 Sudoku", "node-type:sudoku", false),
+            ("🇯🇵 日本 smux", "node-option:smux.protocol", false),
+            ("🇸🇬 新加坡 坏", "node:invalid", false),
+            ("🇺🇸 美国 mieru", "node-option:transport", false)
+        ],
+        "a filtered-out entry is not listed"
+    );
     let links = info("链接");
     assert_eq!(links.node_count, 1);
     let entries: Vec<_> = links.skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
@@ -291,7 +347,8 @@ async fn smart_profiles_hold_up_with_one_node_unknown_names_and_many_nodes() {
     assert_eq!(members(&cfg, "全部节点").len(), 1000);
     assert_eq!(members(&cfg, "香港").len(), 250);
     // Abroad, mainland sites go to 回国 (direct by default, or a mainland node), never DIRECT outright.
-    let mainland: Vec<_> = cfg.rules.iter().filter(|r| ["GEOIP,CN", "GEOSITE,cn"].contains(&r.matcher.to_string().as_str())).map(|r| r.policy.clone()).collect();
+    let mainland: Vec<_> =
+        cfg.rules.iter().filter(|r| ["GEOIP,CN", "GEOSITE,cn"].contains(&r.matcher.to_string().as_str())).map(|r| r.policy.clone()).collect();
     assert_eq!(mainland, [group_reference(SMART_TEMPLATE_NAME, "回国"), group_reference(SMART_TEMPLATE_NAME, "回国")]);
     assert_eq!(members(&cfg, "回国"), ["DIRECT"], "no mainland nodes: the 中国 group is left out");
     router.resolve(&group_reference(SMART_TEMPLATE_NAME, "默认出口")).unwrap();
@@ -307,7 +364,9 @@ async fn rules_copied_from_a_template_load_before_any_node_exists() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-smart-empty-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
     for variant in ["smart-cn", "smart-global"] {
-        let sources = [(SMART_TEMPLATE_NAME.to_string(), crate::ruleset::builtin_template(&format!("sluice:template/{variant}")).unwrap().to_string())].into_iter().collect();
+        let sources = [(SMART_TEMPLATE_NAME.to_string(), crate::ruleset::builtin_template(&format!("sluice:template/{variant}")).unwrap().to_string())]
+            .into_iter()
+            .collect();
         let detached = detach_reserving(&smart_profile(BASE, variant, &[]).unwrap(), &sources, &HashSet::new()).unwrap();
         let mut cfg = Config::parse(&detached.text).unwrap();
         crate::subscription::expand(&mut cfg, &dir, true).await.unwrap();
@@ -319,8 +378,10 @@ async fn rules_copied_from_a_template_load_before_any_node_exists() {
 
 #[test]
 fn references_are_renamed_only_where_they_stand_alone() {
-    assert_eq!(replace_reference("A = select, @S/group/X, @S/group/XY\nOR,((DOMAIN,a)),@S/group/X", "@S/group/X", "X"),
-        "A = select, X, @S/group/XY\nOR,((DOMAIN,a)),X");
+    assert_eq!(
+        replace_reference("A = select, @S/group/X, @S/group/XY\nOR,((DOMAIN,a)),@S/group/X", "@S/group/X", "X"),
+        "A = select, X, @S/group/XY\nOR,((DOMAIN,a)),X"
+    );
 }
 
 #[test]
@@ -353,16 +414,30 @@ rules:
     let yaml = crate::yaml_nodes::load(source).unwrap();
     let mut issues = Vec::new();
     let rules: Vec<String> = convert_rules_with_ids(source, Some(&yaml), "https://example.test/profile", &|p| Some(p.to_string()), &mut issues)
-        .unwrap().into_iter().map(|(_, line)| line).collect();
-    assert_eq!(rules, [
-        "DOMAIN-SUFFIX,ads.example,REJECT", "DOMAIN,exact.example,REJECT", r"DOMAIN-REGEX,^[^.]+\.one\.example$,REJECT",
-        "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve", "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
-        "PROCESS-NAME,curl,Main", "DOMAIN-KEYWORD,tracker,Main",
-        "MRS-SET,https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs,DIRECT",
-        "MRS-SET,https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geoip/jp.mrs,Main,no-resolve",
-        "MRS-SET,https://rules.example/own.mrs,Main",
-        "AND,((NETWORK,tcp),(DOMAIN-SUFFIX,google.com)),Main", "AND,((NETWORK,tcp)),DIRECT", "FINAL,Main",
-    ]);
+        .unwrap()
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            "DOMAIN-SUFFIX,ads.example,REJECT",
+            "DOMAIN,exact.example,REJECT",
+            r"DOMAIN-REGEX,^[^.]+\.one\.example$,REJECT",
+            "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+            "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+            "PROCESS-NAME,curl,Main",
+            "DOMAIN-KEYWORD,tracker,Main",
+            "MRS-SET,https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs,DIRECT",
+            "MRS-SET,https://github.com/MetaCubeX/meta-rules-dat/raw/meta/geo/geoip/jp.mrs,Main,no-resolve",
+            "MRS-SET,https://rules.example/own.mrs,Main",
+            "AND,((NETWORK,tcp),(DOMAIN-SUFFIX,google.com)),Main",
+            "AND,((NETWORK,tcp)),DIRECT",
+            "FINAL,Main",
+        ]
+    );
     assert!(issues.is_empty(), "{issues:?}");
-    for line in &rules { crate::rule::Rule::parse(line).unwrap_or_else(|e| panic!("{line}: {e:#}")); }
+    for line in &rules {
+        crate::rule::Rule::parse(line).unwrap_or_else(|e| panic!("{line}: {e:#}"));
+    }
 }

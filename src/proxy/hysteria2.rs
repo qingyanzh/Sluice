@@ -25,7 +25,9 @@ const AUTH_OK: u16 = 233;
 /// Hysteria 2's choice after auth: Brutal at `min(up, server rx)` (or `up` when the server
 /// names no limit) if we have an upload rate and the server did not ask for `auto`.
 fn brutal_rate(up_bps: u64, server_rx: Option<&str>) -> Option<u64> {
-    if up_bps == 0 { return None; }
+    if up_bps == 0 {
+        return None;
+    }
     match server_rx.map(str::trim) {
         Some("auto") => None,
         Some(rx) => match rx.parse::<u64>() {
@@ -91,7 +93,8 @@ async fn tcp_response<R: AsyncRead + Unpin>(recv: &mut R, target: &Target) -> Re
         bail!("hysteria2: truncated response padding");
     }
     if status != 0 {
-        return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Failed, crate::connection_failure::Stage::Target).error(format!("hysteria2 server refused {target}: {}", String::from_utf8_lossy(&msg))));
+        return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Failed, crate::connection_failure::Stage::Target)
+            .error(format!("hysteria2 server refused {target}: {}", String::from_utf8_lossy(&msg))));
     }
     Ok(())
 }
@@ -134,9 +137,13 @@ fn build_datagrams(session: u32, packet: u16, target: &str, payload: &[u8], max:
     head.extend_from_slice(&[0, 1]);
     put_varint(&mut head, target.len() as u64);
     head.extend_from_slice(target.as_bytes());
-    if payload.is_empty() { return if head.len() <= max { vec![Bytes::from(head)] } else { Vec::new() }; }
+    if payload.is_empty() {
+        return if head.len() <= max { vec![Bytes::from(head)] } else { Vec::new() };
+    }
     let Some(room) = max.checked_sub(head.len()).filter(|room| *room > 0) else { return Vec::new() };
-    if payload.len() > crate::udp::MAX_PACKET || payload.len().div_ceil(room) > 255 { return Vec::new(); }
+    if payload.len() > crate::udp::MAX_PACKET || payload.len().div_ceil(room) > 255 {
+        return Vec::new();
+    }
     let chunks: Vec<&[u8]> = payload.chunks(room).collect();
     let count = chunks.len() as u8;
     chunks
@@ -166,8 +173,7 @@ async fn demux_loop(conn: quinn::Connection, demux: Arc<UdpDemux>) {
         let tx = demux.sessions.lock().get(&d.session).cloned();
         let Some(tx) = tx.filter(|tx| !tx.is_closed()) else { continue };
         let Some(addr) = std::str::from_utf8(d.addr).ok().and_then(|a| Target::parse_authority(a, 0).ok()) else { continue };
-        if let Some(packet) = partial.feed((d.session, d.packet), d.frag_id, d.frag_count,
-            addr, d.payload, std::time::Instant::now()) {
+        if let Some(packet) = partial.feed((d.session, d.packet), d.frag_id, d.frag_count, addr, d.payload, std::time::Instant::now()) {
             let _ = tx.try_send(packet);
         }
     }
@@ -212,10 +218,7 @@ impl Hy2Server {
         hop_interval: Option<u64>,
     ) -> Result<Self> {
         let hop = match ports {
-            Some(spec) => Some((
-                crate::proxy::udphop::parse_ports(&spec)?,
-                hop_interval.map_or(crate::proxy::udphop::DEFAULT_INTERVAL, Duration::from_secs),
-            )),
+            Some(spec) => Some((crate::proxy::udphop::parse_ports(&spec)?, hop_interval.map_or(crate::proxy::udphop::DEFAULT_INTERVAL, Duration::from_secs))),
             None => None,
         };
         let tls = quic_tls_config(skip_cert_verify, b"h3")?;
@@ -236,10 +239,23 @@ impl Hy2Server {
     }
 
     pub fn isolated(&self) -> Arc<Self> {
-        Arc::new(Self { server: self.server.clone(), port: self.port, password: self.password.clone(), sni: self.sni.clone(), obfs: self.obfs.clone(), hop: self.hop.clone(), client_config: self.client_config.clone(), up_bps: self.up_bps, down_bps: self.down_bps, live: Mutex::new(None) })
+        Arc::new(Self {
+            server: self.server.clone(),
+            port: self.port,
+            password: self.password.clone(),
+            sni: self.sni.clone(),
+            obfs: self.obfs.clone(),
+            hop: self.hop.clone(),
+            client_config: self.client_config.clone(),
+            up_bps: self.up_bps,
+            down_bps: self.down_bps,
+            live: Mutex::new(None),
+        })
     }
 
-    pub fn hopping(&self) -> bool { self.hop.is_some() }
+    pub fn hopping(&self) -> bool {
+        self.hop.is_some()
+    }
 
     async fn dial(&self) -> Result<Live> {
         let addr = *resolve_proxy(&self.server, self.port).await?.first().ok_or_else(|| anyhow!("{}: no address", self.server))?;
@@ -256,7 +272,9 @@ impl Hy2Server {
                     Arc::new(crate::proxy::udphop::UdpHop::new(make, addr, ports.clone(), *interval)?)
                 }
             };
-            if let Some(password) = &self.obfs { socket = Arc::new(crate::proxy::salamander::Salamander::new(socket, password)); }
+            if let Some(password) = &self.obfs {
+                socket = Arc::new(crate::proxy::salamander::Salamander::new(socket, password));
+            }
             quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), None, socket, Arc::new(quinn::TokioRuntime))?
         } else if self.obfs.is_none() && self.hop.is_none() {
             quinn::Endpoint::new(quinn::EndpointConfig::default(), None, udp_socket_std(&addr)?, Arc::new(quinn::TokioRuntime))?
@@ -284,13 +302,10 @@ impl Hy2Server {
         transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
         transport.congestion_controller_factory(congestion.clone());
         client_config.transport_config(Arc::new(transport));
-        let conn = tokio::time::timeout(
-            Duration::from_secs(10),
-            endpoint.connect_with(client_config, addr, &self.sni)?,
-        )
-        .await
-        .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("QUIC handshake with {addr} timed out")))?
-        .context("QUIC handshake")?;
+        let conn = tokio::time::timeout(Duration::from_secs(10), endpoint.connect_with(client_config, addr, &self.sni)?)
+            .await
+            .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("QUIC handshake with {addr} timed out")))?
+            .context("QUIC handshake")?;
 
         let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(conn.clone())).await?;
         crate::util::note_udp_reply(&conn.remote_address());
@@ -314,7 +329,8 @@ impl Hy2Server {
         };
         let (status, server_rx) = status;
         if status != AUTH_OK {
-            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node).error(format!("hysteria2 auth rejected (HTTP {status}): wrong password?")));
+            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node)
+                .error(format!("hysteria2 auth rejected (HTTP {status}): wrong password?")));
         }
         if let Some(rate) = brutal_rate(self.up_bps, server_rx.as_deref()) {
             congestion.brutal.rate.store(rate, std::sync::atomic::Ordering::Relaxed);
@@ -413,8 +429,11 @@ mod tests {
     async fn udp_sessions_close_with_the_connection_or_the_application_receiver() {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let mut tls = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into()).unwrap();
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into())
+            .unwrap();
         tls.alpn_protocols = vec![b"h3".to_vec()];
         let config = quinn::ServerConfig::with_crypto(std::sync::Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
         let (network, endpoint) = crate::quic_pipe::test_server(config).unwrap();
@@ -437,8 +456,12 @@ mod tests {
         let super::UdpPipe { tx, rx } = pipe;
         drop(rx);
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            while !demux.sessions.lock().is_empty() { tokio::task::yield_now().await; }
-        }).await.expect("closing the receiver removes its UDP session even while the sender exists");
+            while !demux.sessions.lock().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("closing the receiver removes its UDP session even while the sender exists");
         drop(tx);
         let mut pipe = server.open_udp().await.unwrap();
         peer.close(0u32.into(), b"test complete");

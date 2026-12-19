@@ -2,27 +2,31 @@
 //! policy, per node and per app (process, exit and policy), and a 1s sampler keeps the last ten
 //! minutes of rates.
 
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::task::{Context, Poll};
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::util::BoxStream;
 
-pub(crate) mod quality;
 pub mod node_tests;
+pub(crate) mod quality;
 
 static UP: AtomicU64 = AtomicU64::new(0);
 static DOWN: AtomicU64 = AtomicU64::new(0);
 static ACTIVE: AtomicI64 = AtomicI64::new(0);
 
-pub fn udp_open() { ACTIVE.fetch_add(1, Ordering::Relaxed); }
-pub fn udp_close() { ACTIVE.fetch_sub(1, Ordering::Relaxed); }
+pub fn udp_open() {
+    ACTIVE.fetch_add(1, Ordering::Relaxed);
+}
+pub fn udp_close() {
+    ACTIVE.fetch_sub(1, Ordering::Relaxed);
+}
 
 pub fn add_up(n: usize) {
     UP.fetch_add(n as u64, Ordering::Relaxed);
@@ -151,11 +155,7 @@ pub fn history() -> Vec<Sample> {
 }
 
 pub fn sample_json(s: &Sample) -> String {
-    let per: Vec<String> = s
-        .policies
-        .iter()
-        .map(|(n, u, d)| format!("{{\"policy\":{},\"up\":{u},\"down\":{d}}}", crate::live::json_str(n)))
-        .collect();
+    let per: Vec<String> = s.policies.iter().map(|(n, u, d)| format!("{{\"policy\":{},\"up\":{u},\"down\":{d}}}", crate::live::json_str(n))).collect();
     format!("{{\"time_ms\":{},\"up\":{},\"down\":{},\"policies\":[{}]}}", s.time_ms, s.up, s.down, per.join(","))
 }
 
@@ -166,7 +166,9 @@ pub fn spawn_sampler() {
     // one in the same process (sleep, network recovery), which ends the old sampler with it.
     static SAMPLER: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>> = parking_lot::Mutex::new(None);
     let mut sampler = SAMPLER.lock();
-    if sampler.as_ref().is_some_and(|task| !task.is_finished()) { return; }
+    if sampler.as_ref().is_some_and(|task| !task.is_finished()) {
+        return;
+    }
     *sampler = Some({
         tokio::spawn(async {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
@@ -314,9 +316,15 @@ mod tests {
             }
         }
         impl AsyncWrite for Failing {
-            fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> { Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, "fixture"))) }
-            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> { Poll::Ready(Ok(())) }
-            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> { Poll::Ready(Ok(())) }
+            fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> {
+                Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, "fixture")))
+            }
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
         }
         for stage in [crate::connection_failure::Stage::Node, crate::connection_failure::Stage::Target] {
             let traffic = Arc::new(crate::conns::Traffic::default());
@@ -325,7 +333,11 @@ mod tests {
             assert!(stream.read_u8().await.is_err());
             let _ = stream.write_all(b"x").await;
             drop(stream);
-            assert_eq!(*traffic.failure.lock(), Some(crate::connection_failure::Failure::new(crate::connection_failure::Code::Timeout, stage)), "keep the first failure");
+            assert_eq!(
+                *traffic.failure.lock(),
+                Some(crate::connection_failure::Failure::new(crate::connection_failure::Code::Timeout, stage)),
+                "keep the first failure"
+            );
             assert!(traffic.ended_ms.load(Ordering::Relaxed) > 0);
         }
         let traffic = Arc::new(crate::conns::Traffic::default());
@@ -380,7 +392,8 @@ mod tests {
     async fn live_stream_is_listed_counted_and_closable() {
         let _serial = COUNTERS.lock().await;
         let (a, mut b) = tokio::io::duplex(1024);
-        let meta = crate::live::ConnMeta { network: "tcp", target: "stats-test:1".into(), policy: "StatsP".into(), outbound: "StatsN".into(), ..Default::default() };
+        let meta =
+            crate::live::ConnMeta { network: "tcp", target: "stats-test:1".into(), policy: "StatsP".into(), outbound: "StatsN".into(), ..Default::default() };
         let mut s = counted_live(Box::new(a), meta);
         let c = crate::live::active().into_iter().find(|c| c.meta.target == "stats-test:1").unwrap();
         s.write_all(b"abc").await.unwrap();

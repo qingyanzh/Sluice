@@ -20,7 +20,10 @@ pub fn guard(fds: &[RawFd]) -> usize {
         fds.iter().filter(|&&fd| sys::guard(fd)).count()
     }
     #[cfg(not(target_os = "macos"))]
-    { let _ = fds; 0 }
+    {
+        let _ = fds;
+        0
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -61,7 +64,14 @@ mod sys {
     const GUARD_TYPE_FD: u64 = 2;
 
     extern "C" {
-        fn change_fdguard_np(fd: libc::c_int, guard: *const GuardId, flags: u32, new_guard: *const GuardId, new_flags: u32, fdflags: *mut libc::c_int) -> libc::c_int;
+        fn change_fdguard_np(
+            fd: libc::c_int,
+            guard: *const GuardId,
+            flags: u32,
+            new_guard: *const GuardId,
+            new_flags: u32,
+            fdflags: *mut libc::c_int,
+        ) -> libc::c_int;
         fn mach_task_self() -> MachPort;
         fn mach_port_allocate(task: MachPort, right: u32, name: *mut MachPort) -> KernReturn;
         fn mach_port_insert_right(task: MachPort, name: MachPort, right: MachPort, kind: u32) -> KernReturn;
@@ -73,20 +83,45 @@ mod sys {
 
     #[repr(C, packed(4))]
     #[derive(Clone, Copy, Default)]
-    struct Header { bits: u32, size: u32, remote: MachPort, local: MachPort, voucher: MachPort, id: i32 }
+    struct Header {
+        bits: u32,
+        size: u32,
+        remote: MachPort,
+        local: MachPort,
+        voucher: MachPort,
+        id: i32,
+    }
 
     #[repr(C, packed(4))]
     #[derive(Clone, Copy, Default)]
-    struct PortDescriptor { name: MachPort, pad: u32, kind: u32 }
+    struct PortDescriptor {
+        name: MachPort,
+        pad: u32,
+        kind: u32,
+    }
 
     /// `mach_exception_raise` with 64-bit codes, and room for the trailer.
     #[repr(C, packed(4))]
     #[derive(Clone, Copy, Default)]
-    struct Request { header: Header, descriptors: u32, thread: PortDescriptor, task: PortDescriptor, ndr: u64, exception: i32, code_count: u32, code: [i64; 2], trailer: [u32; 16] }
+    struct Request {
+        header: Header,
+        descriptors: u32,
+        thread: PortDescriptor,
+        task: PortDescriptor,
+        ndr: u64,
+        exception: i32,
+        code_count: u32,
+        code: [i64; 2],
+        trailer: [u32; 16],
+    }
 
     #[repr(C, packed(4))]
     #[derive(Clone, Copy, Default)]
-    struct Reply { header: Header, ndr: u64, result: KernReturn }
+    struct Reply {
+        header: Header,
+        ndr: u64,
+        result: KernReturn,
+    }
 
     pub fn guard(fd: RawFd) -> bool {
         let mut flags = 0;
@@ -97,9 +132,15 @@ mod sys {
         unsafe {
             let task = mach_task_self();
             let mut port = 0;
-            if mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &mut port) != 0 { return None; }
-            if mach_port_insert_right(task, port, port, MACH_MSG_TYPE_MAKE_SEND) != 0 { return None; }
-            if task_set_exception_ports(task, EXC_MASK_GUARD, port, EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES, THREAD_STATE_NONE) != 0 { return None; }
+            if mach_port_allocate(task, MACH_PORT_RIGHT_RECEIVE, &mut port) != 0 {
+                return None;
+            }
+            if mach_port_insert_right(task, port, port, MACH_MSG_TYPE_MAKE_SEND) != 0 {
+                return None;
+            }
+            if task_set_exception_ports(task, EXC_MASK_GUARD, port, EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES, THREAD_STATE_NONE) != 0 {
+                return None;
+            }
             Some(port)
         }
     }
@@ -108,11 +149,18 @@ mod sys {
         loop {
             let mut request = Request::default();
             let received = unsafe { mach_msg(&mut request.header, MACH_RCV_MSG, 0, std::mem::size_of::<Request>() as u32, port, 0, 0) };
-            if received != 0 { continue; }
+            if received != 0 {
+                continue;
+            }
             let code = request.code[0] as u64;
             let thread = request.thread.name;
             let message = if code >> 61 == GUARD_TYPE_FD {
-                let what = match (code >> 32) & 0x1fff_ffff { 1 => "replaced (dup)".to_string(), 2 => "closed".to_string(), 4 => "sent".to_string(), f => format!("broken (flavor {f:#x})") };
+                let what = match (code >> 32) & 0x1fff_ffff {
+                    1 => "replaced (dup)".to_string(),
+                    2 => "closed".to_string(),
+                    4 => "sent".to_string(),
+                    f => format!("broken (flavor {f:#x})"),
+                };
                 format!("error: descriptor guard: code closed a descriptor it does not own: descriptor {} {what}; the core stops. Stack (atos -o <image> -l <base>):\n{}", code & 0xffff_ffff, stack(thread))
             } else {
                 format!("error: guard exception {code:#x}; the core stops. Stack:\n{}", stack(thread))
@@ -128,7 +176,14 @@ mod sys {
     fn reply(request: &Request) {
         let header = request.header;
         let mut answer = Reply {
-            header: Header { bits: header.bits & 0x1f, size: std::mem::size_of::<Reply>() as u32, remote: header.remote, local: 0, voucher: 0, id: header.id + 100 },
+            header: Header {
+                bits: header.bits & 0x1f,
+                size: std::mem::size_of::<Reply>() as u32,
+                remote: header.remote,
+                local: 0,
+                voucher: 0,
+                id: header.id + 100,
+            },
             ndr: request.ndr,
             result: KERN_FAILURE,
         };
@@ -143,7 +198,9 @@ mod sys {
         const ARM_THREAD_STATE64: i32 = 6;
         let mut state = [0u32; 68];
         let mut count = state.len() as u32;
-        if unsafe { thread_get_state(thread, ARM_THREAD_STATE64, state.as_mut_ptr(), &mut count) } != 0 { return "  (thread state unavailable)".into(); }
+        if unsafe { thread_get_state(thread, ARM_THREAD_STATE64, state.as_mut_ptr(), &mut count) } != 0 {
+            return "  (thread state unavailable)".into();
+        }
         let word = |i: usize| u64::from(state[2 * i]) | (u64::from(state[2 * i + 1]) << 32);
         // x0–x28, then fp, lr, sp, pc. Return addresses from arm64e system code carry a
         // pointer signature in the high bits.
@@ -154,22 +211,31 @@ mod sys {
         while fp != 0 && frames.len() < 48 {
             let mut pair = [0u64; 2];
             let mut read = 0;
-            if unsafe { mach_vm_read_overwrite(task, fp, 16, pair.as_mut_ptr() as u64, &mut read) } != 0 || pair[1] == 0 { break; }
+            if unsafe { mach_vm_read_overwrite(task, fp, 16, pair.as_mut_ptr() as u64, &mut read) } != 0 || pair[1] == 0 {
+                break;
+            }
             frames.push(strip(pair[1]));
-            if pair[0] <= fp { break; }
+            if pair[0] <= fp {
+                break;
+            }
             fp = pair[0];
         }
         frames.iter().enumerate().map(|(i, &address)| format!("  #{i} {}", describe(address))).collect::<Vec<_>>().join("\n")
     }
 
     #[cfg(not(target_arch = "aarch64"))]
-    fn stack(_: MachPort) -> String { "  (stack only recorded on Apple silicon)".into() }
+    fn stack(_: MachPort) -> String {
+        "  (stack only recorded on Apple silicon)".into()
+    }
 
     fn describe(address: u64) -> String {
         let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
-        if unsafe { libc::dladdr(address as *const libc::c_void, &mut info) } == 0 { return format!("{address:#x}"); }
+        if unsafe { libc::dladdr(address as *const libc::c_void, &mut info) } == 0 {
+            return format!("{address:#x}");
+        }
         let image = if info.dli_fname.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy().into_owned() };
-        let symbol = if info.dli_sname.is_null() { String::new() } else { format!(" {}", unsafe { std::ffi::CStr::from_ptr(info.dli_sname) }.to_string_lossy()) };
+        let symbol =
+            if info.dli_sname.is_null() { String::new() } else { format!(" {}", unsafe { std::ffi::CStr::from_ptr(info.dli_sname) }.to_string_lossy()) };
         format!("{address:#x} {image} base {:#x}{symbol}", info.dli_fbase as u64)
     }
 }
@@ -187,14 +253,25 @@ mod tests {
             assert_eq!(super::guard(&[fd]), 1);
             unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
             #[inline(never)]
-            fn stray_close(fd: i32) { unsafe { libc::close(fd); } }
+            fn stray_close(fd: i32) {
+                unsafe {
+                    libc::close(fd);
+                }
+            }
             stray_close(fd);
             println!("survived");
             return;
         }
         let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "fdguard::tests::closing_a_guarded_descriptor_is_reported_with_its_stack_and_ends_the_process", "--nocapture", "--test-threads=1"])
-            .env("SLUICE_TEST_FDGUARD_CHILD", "1").output().unwrap();
+            .args([
+                "--exact",
+                "fdguard::tests::closing_a_guarded_descriptor_is_reported_with_its_stack_and_ends_the_process",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("SLUICE_TEST_FDGUARD_CHILD", "1")
+            .output()
+            .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success() && !stdout.contains("survived"), "the process must end: {stdout}");

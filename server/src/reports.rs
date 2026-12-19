@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::account::{iso, lang, parse, ApiError, ApiResult, AppState};
-use crate::store::Store;
 use crate::admin::admin;
+use crate::store::Store;
 
 /// Largest upload the account service accepts (the gateway allows the same for this path).
 pub const MAX_REPORT: usize = 8 * 1024 * 1024;
@@ -72,9 +72,24 @@ const REPORT_COLUMNS: &str = "r.id, r.created, r.kind, r.account_id, a.email, r.
 
 fn row_report(r: &rusqlite::Row<'_>) -> rusqlite::Result<Report> {
     Ok(Report {
-        id: r.get(0)?, created: r.get(1)?, kind: r.get(2)?, account_id: r.get(3)?, email: r.get(4)?, device_id: r.get(5)?,
-        app_version: r.get(6)?, core_version: r.get(7)?, os: r.get(8)?, model: r.get(9)?, summary: r.get(10)?,
-        description: r.get(11)?, file_name: r.get(12)?, file_size: r.get(13)?, ip: r.get(14)?, status: r.get(15)?, note: r.get(16)?, contact: r.get(17)?,
+        id: r.get(0)?,
+        created: r.get(1)?,
+        kind: r.get(2)?,
+        account_id: r.get(3)?,
+        email: r.get(4)?,
+        device_id: r.get(5)?,
+        app_version: r.get(6)?,
+        core_version: r.get(7)?,
+        os: r.get(8)?,
+        model: r.get(9)?,
+        summary: r.get(10)?,
+        description: r.get(11)?,
+        file_name: r.get(12)?,
+        file_size: r.get(13)?,
+        ip: r.get(14)?,
+        status: r.get(15)?,
+        note: r.get(16)?,
+        contact: r.get(17)?,
     })
 }
 
@@ -125,13 +140,15 @@ impl Store {
                AND (?4 = '' OR (r.id || ' ' || COALESCE(a.email, '') || ' ' || r.contact || ' ' || r.summary || ' ' || r.device_id || ' ' || r.model) LIKE '%' || ?4 || '%' ESCAPE '\\')
                AND (?5 IS NULL OR r.account_id = ?5)
              ORDER BY r.created DESC LIMIT ?6 OFFSET ?7"))?;
-        let rows = stmt.query_map(params![f.kind, f.status, f.version, like(f.query), f.account_id, limit, offset], row_report)?
-            .collect::<Result<_, _>>()?;
+        let rows = stmt.query_map(params![f.kind, f.status, f.version, like(f.query), f.account_id, limit, offset], row_report)?.collect::<Result<_, _>>()?;
         Ok(rows)
     }
 
     pub fn report(&self, id: &str) -> anyhow::Result<Option<Report>> {
-        Ok(self.db().query_row(&format!("SELECT {REPORT_COLUMNS} FROM reports r LEFT JOIN accounts a ON a.id = r.account_id WHERE r.id = ?1"), [id], row_report).optional()?)
+        Ok(self
+            .db()
+            .query_row(&format!("SELECT {REPORT_COLUMNS} FROM reports r LEFT JOIN accounts a ON a.id = r.account_id WHERE r.id = ?1"), [id], row_report)
+            .optional()?)
     }
 
     pub fn report_file(&self, id: &str) -> anyhow::Result<Option<Vec<u8>>> {
@@ -152,9 +169,13 @@ impl Store {
         db.execute("DELETE FROM reports WHERE created < ?1", [now - KEEP_SECONDS])?;
         loop {
             let total: i64 = db.query_row("SELECT COALESCE(SUM(file_size), 0) FROM reports", [], |r| r.get(0))?;
-            if total <= KEEP_BYTES { break; }
+            if total <= KEEP_BYTES {
+                break;
+            }
             let removed = db.execute("DELETE FROM reports WHERE id IN (SELECT id FROM reports WHERE file_size > 0 ORDER BY created LIMIT 20)", [])?;
-            if removed == 0 { break; }
+            if removed == 0 {
+                break;
+            }
         }
         Ok(())
     }
@@ -175,8 +196,11 @@ impl Store {
 
     /// Days in the last `days` this account had a Mac check in.
     pub fn active_days(&self, account_id: i64, days: i64, now: i64) -> anyhow::Result<i64> {
-        Ok(self.db().query_row("SELECT COUNT(DISTINCT day) FROM activity WHERE account_id = ?1 AND day > ?2",
-            params![account_id, now.div_euclid(86400) - days], |r| r.get(0))?)
+        Ok(self.db().query_row(
+            "SELECT COUNT(DISTINCT day) FROM activity WHERE account_id = ?1 AND day > ?2",
+            params![account_id, now.div_euclid(86400) - days],
+            |r| r.get(0),
+        )?)
     }
 
     /// One point per day for the last `days` days, oldest first.
@@ -192,31 +216,38 @@ impl Store {
         let signups = per_day("SELECT created / 86400 AS d, COUNT(*), 0 FROM accounts WHERE created / 86400 >= ?1 GROUP BY d")?;
         let orders = per_day("SELECT paid_at / 86400 AS d, COUNT(*), SUM(amount) FROM orders WHERE status = 'paid' AND paid_at / 86400 >= ?1 GROUP BY d")?;
         let active = per_day("SELECT day, COUNT(DISTINCT account_id), COUNT(*) FROM activity WHERE day >= ?1 GROUP BY day")?;
-        let crashes = per_day("SELECT created / 86400 AS d, SUM(kind IN ('crash', 'core')), SUM(kind = 'diagnostics') FROM reports WHERE created / 86400 >= ?1 GROUP BY d")?;
+        let crashes = per_day(
+            "SELECT created / 86400 AS d, SUM(kind IN ('crash', 'core')), SUM(kind = 'diagnostics') FROM reports WHERE created / 86400 >= ?1 GROUP BY d",
+        )?;
         drop(db);
         let site = self.site_days(first)?;
-        Ok((first..=today).map(|d| {
-            let get = |m: &std::collections::HashMap<i64, (i64, i64)>| m.get(&d).copied().unwrap_or((0, 0));
-            DayPoint {
-                day: iso(d * 86400)[..10].to_string(),
-                signups: get(&signups).0,
-                orders: get(&orders).0,
-                revenue: get(&orders).1,
-                active_accounts: get(&active).0,
-                active_devices: get(&active).1,
-                crashes: get(&crashes).0,
-                diagnostics: get(&crashes).1,
-                views: site.get(&d).map_or(0, |v| v.0),
-                visitors: site.get(&d).map_or(0, |v| v.1),
-                downloads: site.get(&d).map_or(0, |v| v.2),
-            }
-        }).collect())
+        Ok((first..=today)
+            .map(|d| {
+                let get = |m: &std::collections::HashMap<i64, (i64, i64)>| m.get(&d).copied().unwrap_or((0, 0));
+                DayPoint {
+                    day: iso(d * 86400)[..10].to_string(),
+                    signups: get(&signups).0,
+                    orders: get(&orders).0,
+                    revenue: get(&orders).1,
+                    active_accounts: get(&active).0,
+                    active_devices: get(&active).1,
+                    crashes: get(&crashes).0,
+                    diagnostics: get(&crashes).1,
+                    views: site.get(&d).map_or(0, |v| v.0),
+                    visitors: site.get(&d).map_or(0, |v| v.1),
+                    downloads: site.get(&d).map_or(0, |v| v.2),
+                }
+            })
+            .collect())
     }
 
     /// Distinct accounts and Macs active in the last `days` days.
     pub fn active(&self, days: i64, now: i64) -> anyhow::Result<(i64, i64)> {
-        Ok(self.db().query_row("SELECT COUNT(DISTINCT account_id), COUNT(DISTINCT account_id || '/' || device_id) FROM activity WHERE day > ?1",
-            [now.div_euclid(86400) - days], |r| Ok((r.get(0)?, r.get(1)?)))?)
+        Ok(self.db().query_row(
+            "SELECT COUNT(DISTINCT account_id), COUNT(DISTINCT account_id || '/' || device_id) FROM activity WHERE day > ?1",
+            [now.div_euclid(86400) - days],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     fn buckets(&self, sql: &str, p: &[&dyn rusqlite::ToSql]) -> anyhow::Result<Vec<Bucket>> {
@@ -229,19 +260,22 @@ impl Store {
     /// App versions, macOS versions and Mac models of Macs seen in the last 30 days.
     pub fn device_breakdown(&self, now: i64) -> anyhow::Result<(Vec<Bucket>, Vec<Bucket>, Vec<Bucket>)> {
         let since = now - 30 * 86400;
-        let q = |col: &str| format!("SELECT CASE WHEN {col} = '' THEN '?' ELSE {col} END AS v, COUNT(*) FROM devices WHERE last_seen >= ?1 GROUP BY v ORDER BY 2 DESC LIMIT 12");
+        let q = |col: &str| {
+            format!("SELECT CASE WHEN {col} = '' THEN '?' ELSE {col} END AS v, COUNT(*) FROM devices WHERE last_seen >= ?1 GROUP BY v ORDER BY 2 DESC LIMIT 12")
+        };
         Ok((self.buckets(&q("app_version"), &[&since])?, self.buckets(&q("os"), &[&since])?, self.buckets(&q("model"), &[&since])?))
     }
 
     /// Licence mix: live trials, yearly, lifetime, lapsed trials, lapsed paid; and seats of
     /// live paid licences.
     pub fn license_breakdown(&self, now: i64) -> anyhow::Result<(Vec<Bucket>, Vec<Bucket>)> {
-        let mix = self.buckets(
-            &format!("SELECT {} AS k, COUNT(*) FROM licenses l GROUP BY k ORDER BY 2 DESC", crate::store::license_state_sql("?1")),
-            &[&now])?;
+        let mix =
+            self.buckets(&format!("SELECT {} AS k, COUNT(*) FROM licenses l GROUP BY k ORDER BY 2 DESC", crate::store::license_state_sql("?1")), &[&now])?;
         let seats = self.buckets(
             "SELECT (lifetime_seats + CASE WHEN kind = 'paid' AND expires >= ?1 THEN seats ELSE 0 END) || '' AS n, COUNT(*) FROM licenses
-             WHERE lifetime_seats > 0 OR (kind = 'paid' AND expires >= ?1) GROUP BY n ORDER BY CAST(n AS INTEGER)", &[&now])?;
+             WHERE lifetime_seats > 0 OR (kind = 'paid' AND expires >= ?1) GROUP BY n ORDER BY CAST(n AS INTEGER)",
+            &[&now],
+        )?;
         Ok((mix, seats))
     }
 
@@ -273,14 +307,17 @@ impl Store {
         let db = self.db();
         let mut stmt = db.prepare(
             "SELECT r.device_id, f.data FROM reports r JOIN report_files f ON f.id = r.id
-             WHERE r.kind = 'import-compat' AND r.created >= ?1 AND (?2 = '' OR r.app_version = ?2)")?;
+             WHERE r.kind = 'import-compat' AND r.created >= ?1 AND (?2 = '' OR r.app_version = ?2)",
+        )?;
         let rows = stmt.query_map(params![now - days * 86400, version], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
         let mut keys: std::collections::BTreeMap<String, (i64, i64, std::collections::HashSet<String>)> = Default::default();
         for row in rows {
             let (device, data) = row?;
             let Ok(counts) = serde_json::from_slice::<std::collections::BTreeMap<String, i64>>(&data) else { continue };
             for (key, count) in counts {
-                if count <= 0 { continue; }
+                if count <= 0 {
+                    continue;
+                }
                 let entry = keys.entry(key).or_default();
                 entry.0 = entry.0.saturating_add(count);
                 entry.1 += 1;
@@ -300,12 +337,15 @@ impl Store {
              FROM devices d JOIN accounts a ON a.id = d.account_id
              WHERE (?1 = '' OR (a.email || ' ' || d.name || ' ' || d.model || ' ' || d.os || ' ' || d.id) LIKE '%' || ?1 || '%' ESCAPE '\\')
                AND (?2 = '' OR d.app_version = ?2)
-             ORDER BY d.last_seen DESC LIMIT ?3 OFFSET ?4")?;
-        let rows = stmt.query_map(params![like(query), version, limit, offset], |r| Ok(json!({
-            "email": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
-            "model": r.get::<_, String>(3)?, "os": r.get::<_, String>(4)?, "app_version": r.get::<_, String>(5)?,
-            "created": iso(r.get(6)?), "last": iso(r.get(7)?), "disabled": r.get::<_, i64>(8)? != 0,
-        })))?;
+             ORDER BY d.last_seen DESC LIMIT ?3 OFFSET ?4",
+        )?;
+        let rows = stmt.query_map(params![like(query), version, limit, offset], |r| {
+            Ok(json!({
+                "email": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?,
+                "model": r.get::<_, String>(3)?, "os": r.get::<_, String>(4)?, "app_version": r.get::<_, String>(5)?,
+                "created": iso(r.get(6)?), "last": iso(r.get(7)?), "disabled": r.get::<_, i64>(8)? != 0,
+            }))
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }
@@ -315,14 +355,22 @@ impl Store {
 #[derive(Deserialize, Default)]
 struct Upload {
     kind: String,
-    #[serde(default)] app_version: String,
-    #[serde(default)] core_version: String,
-    #[serde(default)] os: String,
-    #[serde(default)] model: String,
-    #[serde(default)] summary: String,
-    #[serde(default)] description: String,
-    #[serde(default)] file_name: String,
-    #[serde(default)] contact: String,
+    #[serde(default)]
+    app_version: String,
+    #[serde(default)]
+    core_version: String,
+    #[serde(default)]
+    os: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    file_name: String,
+    #[serde(default)]
+    contact: String,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -352,8 +400,7 @@ async fn upload(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<U
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
     }
     // Used only for the in-memory rate limit, never stored.
-    let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-        .and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string()).unwrap_or_default();
+    let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string()).unwrap_or_default();
     let window = std::time::Duration::from_secs(3600);
     if let Err(wait) = s.limits.check(&format!("report-ip:{ip}"), PER_IP_HOUR, window) {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", lang).retry(wait));
@@ -379,8 +426,10 @@ async fn upload(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<U
         description: clip(&q.description, 2000),
         file_name: clip(&q.file_name, 120),
         // A reply address: what the user typed, else the account's.
-        contact: Some(clip(&q.contact, 120).to_lowercase()).filter(|c| c.contains('@') && !c.contains(char::is_whitespace))
-            .or_else(|| signed.as_ref().map(|(_, a)| a.email.clone())).unwrap_or_default(),
+        contact: Some(clip(&q.contact, 120).to_lowercase())
+            .filter(|c| c.contains('@') && !c.contains(char::is_whitespace))
+            .or_else(|| signed.as_ref().map(|(_, a)| a.email.clone()))
+            .unwrap_or_default(),
         ..Report::default()
     };
     s.store.insert_report(&report, &body).map_err(|e| ApiError::internal(lang, e))?;
@@ -388,7 +437,6 @@ async fn upload(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<U
 }
 
 // ---------------------------------------------------------------- admin
-
 
 pub fn report_json(r: &Report) -> Value {
     json!({
@@ -401,11 +449,16 @@ pub fn report_json(r: &Report) -> Value {
 
 #[derive(Deserialize, Default)]
 struct ListQuery {
-    #[serde(default)] kind: String,
-    #[serde(default)] status: String,
-    #[serde(default)] version: String,
-    #[serde(default)] q: String,
-    #[serde(default)] offset: i64,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    offset: i64,
 }
 
 async fn admin_list(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<ListQuery>) -> ApiResult {
@@ -471,7 +524,8 @@ async fn admin_file(State(s): State<AppState>, headers: HeaderMap, Path(id): Pat
 #[derive(Deserialize)]
 struct UpdateBody {
     status: String,
-    #[serde(default)] note: String,
+    #[serde(default)]
+    note: String,
 }
 
 async fn admin_update(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> ApiResult {
@@ -501,10 +555,13 @@ async fn admin_delete(State(s): State<AppState>, headers: HeaderMap, Path(id): P
 
 #[derive(Deserialize)]
 struct OverviewQuery {
-    #[serde(default = "default_days")] days: i64,
+    #[serde(default = "default_days")]
+    days: i64,
 }
 
-fn default_days() -> i64 { 30 }
+fn default_days() -> i64 {
+    30
+}
 
 /// Everything the console's overview draws, in one request.
 async fn overview(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<OverviewQuery>) -> ApiResult {
@@ -550,8 +607,10 @@ async fn overview(State(s): State<AppState>, headers: HeaderMap, Query(q): Query
 
 #[derive(Deserialize)]
 struct ImportCompatQuery {
-    #[serde(default = "default_days")] days: i64,
-    #[serde(default)] version: String,
+    #[serde(default = "default_days")]
+    days: i64,
+    #[serde(default)]
+    version: String,
 }
 
 /// What profile imports could not convert, summed across devices.
@@ -565,9 +624,12 @@ async fn import_compat(State(s): State<AppState>, headers: HeaderMap, Query(q): 
 
 #[derive(Deserialize, Default)]
 struct DeviceQuery {
-    #[serde(default)] q: String,
-    #[serde(default)] version: String,
-    #[serde(default)] offset: i64,
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    offset: i64,
 }
 
 async fn devices(State(s): State<AppState>, headers: HeaderMap, Query(q): Query<DeviceQuery>) -> ApiResult {
@@ -595,8 +657,7 @@ mod tests {
     #[test]
     fn report_counters_ignore_negative_values_and_saturate_totals() {
         let store = Store::open(":memory:").unwrap();
-        for (id, data) in [("one", r#"{"option":9223372036854775807,"negative":-1,"zero":0}"#),
-                           ("two", r#"{"option":2}"#)] {
+        for (id, data) in [("one", r#"{"option":9223372036854775807,"negative":-1,"zero":0}"#), ("two", r#"{"option":2}"#)] {
             store.insert_report(&Report { id: id.into(), kind: "import-compat".into(), created: 100, ..Default::default() }, data.as_bytes()).unwrap();
         }
         let keys = store.import_compat_summary(1, "", 100).unwrap();

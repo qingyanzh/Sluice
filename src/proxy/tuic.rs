@@ -66,17 +66,9 @@ impl Tuic {
         if server.is_empty() || port == 0 {
             bail!("TUIC needs a server and a nonzero port");
         }
-        let uuid = crate::proxy::vless::parse_uuid(
-            &options
-                .remove("uuid")
-                .ok_or_else(|| anyhow!("TUIC needs uuid"))?,
-        )?;
-        let password = options
-            .remove("password")
-            .ok_or_else(|| anyhow!("TUIC needs password"))?;
-        let mode = options
-            .remove("udp-relay-mode")
-            .unwrap_or_else(|| "native".into());
+        let uuid = crate::proxy::vless::parse_uuid(&options.remove("uuid").ok_or_else(|| anyhow!("TUIC needs uuid"))?)?;
+        let password = options.remove("password").ok_or_else(|| anyhow!("TUIC needs password"))?;
+        let mode = options.remove("udp-relay-mode").unwrap_or_else(|| "native".into());
         if !matches!(mode.as_str(), "native" | "quic") {
             bail!("TUIC udp-relay-mode must be native or quic");
         }
@@ -88,40 +80,23 @@ impl Tuic {
             }
         }
         let congestion = Congestion::parse(congestion.or(alias).as_deref().unwrap_or("cubic"))?;
-        let alpn: Vec<String> = options
-            .remove("alpn")
-            .map(|value| value.split('|').map(String::from).collect())
-            .unwrap_or_else(|| vec!["h3".into()]);
-        if alpn.iter().any(|value| {
-            value.is_empty()
-                || value.len() > 255
-                || value.chars().any(|ch| ch.is_control() || ch == ',')
-        }) || alpn.iter().map(|value| 1 + value.len()).sum::<usize>() > 65535
+        let alpn: Vec<String> = options.remove("alpn").map(|value| value.split('|').map(String::from).collect()).unwrap_or_else(|| vec!["h3".into()]);
+        if alpn.iter().any(|value| value.is_empty() || value.len() > 255 || value.chars().any(|ch| ch.is_control() || ch == ','))
+            || alpn.iter().map(|value| 1 + value.len()).sum::<usize>() > 65535
         {
             bail!("TUIC alpn must be nonempty protocols of at most 255 bytes, separated by | without empty items");
         }
         let millis = |value: Option<String>, name: &str, default: u64| -> Result<Duration> {
-            let value = value
-                .map(|value| value.parse::<u64>())
-                .transpose()
-                .map_err(|_| anyhow!("invalid TUIC {name}"))?
-                .unwrap_or(default);
+            let value = value.map(|value| value.parse::<u64>()).transpose().map_err(|_| anyhow!("invalid TUIC {name}"))?.unwrap_or(default);
             let duration = Duration::from_millis(value);
             if value == 0 || std::time::Instant::now().checked_add(duration).is_none() {
                 bail!("TUIC {name} is out of range");
             }
             Ok(duration)
         };
-        let heartbeat = millis(
-            options.remove("heartbeat-interval"),
-            "heartbeat-interval",
-            10_000,
-        )?;
+        let heartbeat = millis(options.remove("heartbeat-interval"), "heartbeat-interval", 10_000)?;
         let request_timeout = millis(options.remove("request-timeout"), "request-timeout", 8_000)?;
-        let _: quinn::IdleTimeout = heartbeat
-            .checked_mul(3)
-            .ok_or_else(|| anyhow!("TUIC heartbeat-interval is too large"))?
-            .try_into()?;
+        let _: quinn::IdleTimeout = heartbeat.checked_mul(3).ok_or_else(|| anyhow!("TUIC heartbeat-interval is too large"))?.try_into()?;
         let boolean = |value: Option<String>, name: &str| -> Result<bool> {
             match value.as_deref() {
                 None | Some("false" | "0") => Ok(false),
@@ -156,10 +131,7 @@ impl Tuic {
             format!("alpn={}", self.alpn.join("|")),
             format!("heartbeat-interval={}", self.heartbeat.as_millis()),
             format!("request-timeout={}", self.request_timeout.as_millis()),
-            format!(
-                "udp-relay-mode={}",
-                if self.stream_udp { "quic" } else { "native" }
-            ),
+            format!("udp-relay-mode={}", if self.stream_udp { "quic" } else { "native" }),
         ];
         if let Some(sni) = &self.sni {
             parts.push(format!("sni={sni}"));
@@ -173,59 +145,32 @@ impl Tuic {
         parts
     }
     async fn dial(&self) -> Result<(quinn::Endpoint, quinn::Connection)> {
-        let peer = crate::util::resolve_proxy(&self.server, self.port)
-            .await?
-            .into_iter()
-            .next()
-            .ok_or_else(|| anyhow!("no TUIC server address"))?;
+        let peer = crate::util::resolve_proxy(&self.server, self.port).await?.into_iter().next().ok_or_else(|| anyhow!("no TUIC server address"))?;
         let endpoint = match crate::quic_pipe::take()? {
             Some(pipe) => quinn::Endpoint::new_with_abstract_socket(
                 quinn::EndpointConfig::default(),
                 None,
-                crate::quic_pipe::DatagramSocket::new(
-                    pipe,
-                    peer,
-                    Target::new(&self.server, self.port),
-                ),
+                crate::quic_pipe::DatagramSocket::new(pipe, peer, Target::new(&self.server, self.port)),
                 Arc::new(quinn::TokioRuntime),
             )?,
-            None => quinn::Endpoint::new(
-                quinn::EndpointConfig::default(),
-                None,
-                crate::util::udp_socket_std(&peer)?,
-                Arc::new(quinn::TokioRuntime),
-            )?,
+            None => quinn::Endpoint::new(quinn::EndpointConfig::default(), None, crate::util::udp_socket_std(&peer)?, Arc::new(quinn::TokioRuntime))?,
         };
         let mut tls = crate::proxy::trojan::quic_tls_config(self.skip, b"h3")?;
-        tls.alpn_protocols = self
-            .alpn
-            .iter()
-            .map(|protocol| protocol.as_bytes().to_vec())
-            .collect();
+        tls.alpn_protocols = self.alpn.iter().map(|protocol| protocol.as_bytes().to_vec()).collect();
         tls.enable_sni = !self.disable_sni;
-        let mut client = quinn::ClientConfig::new(Arc::new(
-            quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
-        ));
+        let mut client = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls)?));
         let mut transport = quinn::TransportConfig::default();
         transport.congestion_controller_factory(self.congestion.factory());
         transport.keep_alive_interval(Some(self.heartbeat));
-        transport.max_idle_timeout(Some(
-            self.heartbeat
-                .checked_mul(3)
-                .ok_or_else(|| anyhow!("TUIC heartbeat-interval is too large"))?
-                .try_into()?,
-        ));
+        transport.max_idle_timeout(Some(self.heartbeat.checked_mul(3).ok_or_else(|| anyhow!("TUIC heartbeat-interval is too large"))?.try_into()?));
         client.transport_config(Arc::new(transport));
-        let connection = tokio::time::timeout(
-            self.request_timeout,
-            endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?,
-        )
-        .await.context("TUIC QUIC handshake timed out")?.context("TUIC QUIC handshake failed")?;
+        let connection = tokio::time::timeout(self.request_timeout, endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?)
+            .await
+            .context("TUIC QUIC handshake timed out")?
+            .context("TUIC QUIC handshake failed")?;
         crate::util::note_udp_reply(&connection.remote_address());
         let mut token = [0; 32];
-        connection
-            .export_keying_material(&mut token, &self.uuid, self.password.as_bytes())
-            .map_err(|_| anyhow!("TUIC TLS exporter failed"))?;
+        connection.export_keying_material(&mut token, &self.uuid, self.password.as_bytes()).map_err(|_| anyhow!("TUIC TLS exporter failed"))?;
         tokio::time::timeout(self.request_timeout, async {
             let mut auth = connection.open_uni().await?;
             let mut command = vec![5, 0];
@@ -235,7 +180,9 @@ impl Tuic {
             auth.finish()?;
             Ok::<_, anyhow::Error>(())
         })
-        .await.context("TUIC authentication timed out")?.context("TUIC authentication failed")?;
+        .await
+        .context("TUIC authentication timed out")?
+        .context("TUIC authentication failed")?;
         let heartbeat = connection.clone();
         let heartbeat_interval = self.heartbeat;
         tokio::spawn(async move {
@@ -258,7 +205,9 @@ impl Tuic {
             send.write_all(&header).await?;
             Ok::<_, anyhow::Error>((send, recv))
         })
-        .await.context("TUIC TCP stream setup timed out")?.context("TUIC TCP stream setup failed")?;
+        .await
+        .context("TUIC TCP stream setup timed out")?
+        .context("TUIC TCP stream setup failed")?;
         // The connection is this stream's own (one per request): it is closed once the stream
         // is dropped, which also ends its heartbeat (that otherwise keeps it alive for good).
         // A short grace lets the last data written before the drop reach the server.
@@ -271,13 +220,12 @@ impl Tuic {
                     connection.close(0u32.into(), b"");
                     drop(endpoint);
                 };
-                if let Ok(runtime) = tokio::runtime::Handle::try_current() { runtime.spawn(close); }
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    runtime.spawn(close);
+                }
             }
         }
-        Ok(crate::util::keep_stream(
-            Box::new(tokio::io::join(recv, send)),
-            CloseOnDrop(Some((endpoint, connection))),
-        ))
+        Ok(crate::util::keep_stream(Box::new(tokio::io::join(recv, send)), CloseOnDrop(Some((endpoint, connection)))))
     }
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         let (endpoint, connection) = self.dial().await?;
@@ -287,7 +235,9 @@ impl Tuic {
         tokio::spawn(async move {
             struct Close(quinn::Connection);
             impl Drop for Close {
-                fn drop(&mut self) { self.0.close(0u32.into(), b"association closed"); }
+                fn drop(&mut self) {
+                    self.0.close(0u32.into(), b"association closed");
+                }
             }
             let _close = Close(connection.clone());
             let _endpoint = endpoint;
@@ -345,7 +295,8 @@ impl Tuic {
                 stream.write_all(&data).await?;
                 stream.finish()?;
                 Ok::<_, anyhow::Error>(())
-            }).await;
+            })
+            .await;
         });
         Ok(app)
     }
@@ -376,32 +327,13 @@ fn decode_address(input: &[u8]) -> Option<(Option<Target>, usize)> {
         0xff => return Some((None, 1)),
         0 => {
             let len = *input.get(1)? as usize;
-            (
-                Host::Domain(std::str::from_utf8(input.get(2..2 + len)?).ok()?.into()),
-                2 + len,
-            )
+            (Host::Domain(std::str::from_utf8(input.get(2..2 + len)?).ok()?.into()), 2 + len)
         }
-        1 => (
-            Host::Ip(IpAddr::V4(Ipv4Addr::from(
-                <[u8; 4]>::try_from(input.get(1..5)?).ok()?,
-            ))),
-            5,
-        ),
-        2 => (
-            Host::Ip(IpAddr::V6(Ipv6Addr::from(
-                <[u8; 16]>::try_from(input.get(1..17)?).ok()?,
-            ))),
-            17,
-        ),
+        1 => (Host::Ip(IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(input.get(1..5)?).ok()?))), 5),
+        2 => (Host::Ip(IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(input.get(1..17)?).ok()?))), 17),
         _ => return None,
     };
-    Some((
-        Some(Target {
-            host,
-            port: u16::from_be_bytes(input.get(size..size + 2)?.try_into().ok()?),
-        }),
-        size + 2,
-    ))
+    Some((Some(Target { host, port: u16::from_be_bytes(input.get(size..size + 2)?.try_into().ok()?) }), size + 2))
 }
 fn fragment(association: u16, id: u16, packet: &Packet, max: usize) -> Result<Vec<Vec<u8>>> {
     if packet.data.len() > 65507 {
@@ -409,18 +341,14 @@ fn fragment(association: u16, id: u16, packet: &Packet, max: usize) -> Result<Ve
     }
     let mut address = Vec::new();
     encode_address(&packet.addr, &mut address)?;
-    let room = max
-        .checked_sub(10 + address.len())
-        .filter(|room| *room > 0)
-        .ok_or_else(|| anyhow!("TUIC datagram capacity too small"))?;
+    let room = max.checked_sub(10 + address.len()).filter(|room| *room > 0).ok_or_else(|| anyhow!("TUIC datagram capacity too small"))?;
     let total = packet.data.len().div_ceil(room).max(1);
     if total > 255 {
         bail!("too many TUIC fragments");
     }
     let mut output = Vec::new();
     for index in 0..total {
-        let part = &packet.data
-            [(index * room).min(packet.data.len())..((index + 1) * room).min(packet.data.len())];
+        let part = &packet.data[(index * room).min(packet.data.len())..((index + 1) * room).min(packet.data.len())];
         let mut frame = vec![5, 2];
         frame.extend_from_slice(&association.to_be_bytes());
         frame.extend_from_slice(&id.to_be_bytes());
@@ -442,14 +370,9 @@ struct Assembly {
     parts: Vec<Option<Vec<u8>>>,
     size: usize,
 }
-fn reassemble(
-    raw: &[u8],
-    association: u16,
-    partial: &mut HashMap<u16, Assembly>,
-) -> Option<Packet> {
+fn reassemble(raw: &[u8], association: u16, partial: &mut HashMap<u16, Assembly>) -> Option<Packet> {
     partial.retain(|_, value| value.started.elapsed() < Duration::from_secs(10));
-    if raw.get(..2)? != [5, 2] || u16::from_be_bytes(raw.get(2..4)?.try_into().ok()?) != association
-    {
+    if raw.get(..2)? != [5, 2] || u16::from_be_bytes(raw.get(2..4)?.try_into().ok()?) != association {
         return None;
     }
     let id = u16::from_be_bytes(raw.get(4..6)?.try_into().ok()?);
@@ -466,12 +389,7 @@ fn reassemble(
     if partial.len() >= 128 && !partial.contains_key(&id) {
         return None;
     }
-    let state = partial.entry(id).or_insert_with(|| Assembly {
-        started: std::time::Instant::now(),
-        address: None,
-        parts: vec![None; total],
-        size: 0,
-    });
+    let state = partial.entry(id).or_insert_with(|| Assembly { started: std::time::Instant::now(), address: None, parts: vec![None; total], size: 0 });
     if state.parts.len() != total || state.parts[index].is_some() {
         return None;
     }
@@ -488,10 +406,7 @@ fn reassemble(
         return None;
     }
     let state = partial.remove(&id)?;
-    Some(Packet {
-        addr: state.address?,
-        data: state.parts.into_iter().flatten().flatten().collect(),
-    })
+    Some(Packet { addr: state.address?, data: state.parts.into_iter().flatten().flatten().collect() })
 }
 
 #[cfg(test)]

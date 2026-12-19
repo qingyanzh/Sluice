@@ -4,17 +4,25 @@ use super::*;
 /// held while exits could not be checked had pushed every real refusal out of the list.
 #[test]
 fn held_requests_never_push_real_refusals_out_of_the_list() {
-    let g = Guard::new({ let mut c = GuardConfig::default(); c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c });
+    let g = Guard::new({
+        let mut c = GuardConfig::default();
+        c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        c
+    });
     let target = Target::new("claude.ai", 443);
     g.record_block(0, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS");
-    for _ in 0..500 { g.record_block(0, &target, Some("N"), "the exit of N is not checked yet", None, "HTTPS"); }
+    for _ in 0..500 {
+        g.record_block(0, &target, Some("N"), "the exit of N is not checked yet", None, "HTTPS");
+    }
     let status: serde_json::Value = serde_json::from_str(&g.status_json(&|_| Vec::new())).unwrap();
     let recent = status["guards"][0]["recent"].as_array().unwrap();
     assert_eq!(status["guards"][0]["blocked"], 1);
     assert_eq!(status["guards"][0]["held"], 500);
     assert!(recent.iter().any(|b| b["reason"].as_str().unwrap().contains("is outside")), "the refusal is still listed");
     assert_eq!(recent.len(), RECENT_BLOCKS + 1, "held requests keep their own latest {RECENT_BLOCKS}");
-    for _ in 0..100 { g.record_block(0, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS"); }
+    for _ in 0..100 {
+        g.record_block(0, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS");
+    }
     let status: serde_json::Value = serde_json::from_str(&g.status_json(&|_| Vec::new())).unwrap();
     assert_eq!(status["guards"][0]["recent"].as_array().unwrap().len(), 2 * RECENT_BLOCKS);
 }
@@ -22,7 +30,12 @@ fn held_requests_never_push_real_refusals_out_of_the_list() {
 /// VM round 13: three refused requests read 已拦截 2, then nothing, after a reload.
 #[test]
 fn refusal_counts_survive_a_reload() {
-    let config = |extra: &str| { let mut c = GuardConfig::default(); c.set(extra).unwrap(); c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c };
+    let config = |extra: &str| {
+        let mut c = GuardConfig::default();
+        c.set(extra).unwrap();
+        c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        c
+    };
     let old = Guard::new(config(r#"chatgpt = domains=chatgpt.com, policy=P, expect-ip=203.0.113.0/28"#));
     let target = Target::new("claude.ai", 443);
     old.record_block(1, &target, Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS");
@@ -116,10 +129,21 @@ fn a_check_that_cannot_measure_keeps_a_valid_verified_exit() {
     c.set(r#"chatgpt = domains="chatgpt.com", policy=P, expect-ip=203.0.113.7/32"#).unwrap();
     let g = Guard::new(c);
     g.record_exit_for_test(0, "N", State::Verified);
-    let conn = crate::live::register(crate::live::ConnMeta { network: "tcp", target: "chatgpt.com:443".into(),
-        outbound: "N".into(), guard: Some("chatgpt".into()), ..Default::default() });
-    let failed = |state| Exit { state, ips: vec!["198.51.100.4".parse().unwrap()], error: Some("probe timed out".into()),
-                                checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 0 };
+    let conn = crate::live::register(crate::live::ConnMeta {
+        network: "tcp",
+        target: "chatgpt.com:443".into(),
+        outbound: "N".into(),
+        guard: Some("chatgpt".into()),
+        ..Default::default()
+    });
+    let failed = |state| Exit {
+        state,
+        ips: vec!["198.51.100.4".parse().unwrap()],
+        error: Some("probe timed out".into()),
+        checked: Instant::now(),
+        asleep: crate::netstate::asleep_so_far(),
+        checked_ms: 0,
+    };
     g.record(0, "N", failed(State::Failed), 0);
     assert!(g.allows(0, "N"), "a timed-out probe does not revoke an exit verified moments ago");
     assert!(!conn.is_closed(), "and does not close its connections");
@@ -149,7 +173,14 @@ fn a_wrong_exit_in_the_other_family_is_a_dual_stack_node() {
     let mut c = GuardConfig::default();
     c.set(r#"v4 = domains="a.test", expect-ip="203.0.113.1/32""#).unwrap();
     let d = c.defs.remove(0);
-    let exit = |state, ips: &[&str]| Exit { state, ips: ips.iter().map(|i| i.parse().unwrap()).collect(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 0 };
+    let exit = |state, ips: &[&str]| Exit {
+        state,
+        ips: ips.iter().map(|i| i.parse().unwrap()).collect(),
+        error: None,
+        checked: Instant::now(),
+        asleep: crate::netstate::asleep_so_far(),
+        checked_ms: 0,
+    };
     assert!(dual_stack(&d, &exit(State::Mismatch, &["2001:db8::9"])), "IPv6 where only IPv4 is allowed");
     assert!(dual_stack(&d, &exit(State::Unstable, &["203.0.113.1", "2001:db8::9"])), "flipping between the two");
     assert!(!dual_stack(&d, &exit(State::Mismatch, &["198.51.100.9"])), "another IPv4 is just a wrong node");
@@ -172,8 +203,19 @@ fn status_keeps_node_state_and_dual_stack_types_and_exposes_running_checks() {
     assert_eq!(status()["checking"], true);
     drop(held);
     for state in [State::Verified, State::Mismatch, State::Failed] {
-        guard.record(0, "Node", Exit { state, ips: vec!["203.0.113.7".parse().unwrap()], error: None,
-            checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 123 }, 0);
+        guard.record(
+            0,
+            "Node",
+            Exit {
+                state,
+                ips: vec!["203.0.113.7".parse().unwrap()],
+                error: None,
+                checked: Instant::now(),
+                asleep: crate::netstate::asleep_so_far(),
+                checked_ms: 123,
+            },
+            0,
+        );
         let node = status();
         assert_eq!(node["state"], state.name());
         assert!(node["dual_stack"].is_boolean());
@@ -231,7 +273,9 @@ fn browsers_are_recognised_by_family_and_embedded_chromium_apps_are_not() {
         "/Applications/Spotify.app/Contents/Frameworks/Chromium Embedded Framework.framework/Helpers/Spotify Helper",
         "/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting",
         "/usr/bin/curl",
-    ] { assert!(!is_browser(path), "{path}"); }
+    ] {
+        assert!(!is_browser(path), "{path}");
+    }
 }
 
 #[test]
@@ -244,20 +288,24 @@ fn parses_guards_and_section_settings() {
     assert!(!d.udp, "UDP is blocked unless allowed");
     let mut c = GuardConfig::default();
     assert!(c.strict, "strict is the default");
-    c.set("strict = false").unwrap(); c.set("recheck = 30").unwrap();
-    assert!(!c.strict); assert_eq!(c.recheck, Duration::from_secs(30));
+    c.set("strict = false").unwrap();
+    c.set("recheck = 30").unwrap();
+    assert!(!c.strict);
+    assert_eq!(c.recheck, Duration::from_secs(30));
     for bad in [
-        "a = policy=P, expect-ip=1.2.3.4",                       // nothing to match
-        "a = domains=x.com, mode=route, expect-ip=1.2.3.4",      // route mode without a policy
+        "a = policy=P, expect-ip=1.2.3.4",                  // nothing to match
+        "a = domains=x.com, mode=route, expect-ip=1.2.3.4", // route mode without a policy
         "a = domains=x.com, mode=steer, expect-ip=1.2.3.4",
-        "a = domains=x.com, policy=P",                            // no expected exit
-        "a = domains=x.com, policy=P, expect-ip=0.0.0.0/0",       // allows everything
+        "a = domains=x.com, policy=P",                      // no expected exit
+        "a = domains=x.com, policy=P, expect-ip=0.0.0.0/0", // allows everything
         "a = domains=x.com, policy=P, expect-ip=nonsense",
         "a = domains=x.com, policy=P, expect-ip=1.2.3.4, probe=http://plain.test/",
         "a = domains=x.com, policy=P, expect-ip=1.2.3.4, udp=maybe",
         "a = domains=x.com, policy=P, expect-ip=1.2.3.4, color=red",
         "recheck = 1",
-    ] { assert!(GuardConfig::default().set(bad).is_err(), "{bad}"); }
+    ] {
+        assert!(GuardConfig::default().set(bad).is_err(), "{bad}");
+    }
     let mut twice = GuardConfig::default();
     twice.set("a = domains=x.com, policy=P, expect-ip=1.2.3.4").unwrap();
     assert!(twice.set("a = domains=y.com, policy=P, expect-ip=1.2.3.4").is_err());
@@ -283,10 +331,16 @@ fn visiting_the_service_reconnects_earlier_unguarded_companion_connections() {
     let other = "/Applications/VisitOther.app/Contents/MacOS/VisitOther";
     g.dismiss_suspect(chrome);
     g.record_exit_ips_for_test(0, "node-allowed", &["203.0.113.5"]);
-    let open = |target: &str, outbound: &str, guard: Option<&str>, path: &str| crate::live::register(crate::live::ConnMeta {
-        network: "tcp", target: target.into(), outbound: outbound.into(), guard: guard.map(Into::into),
-        client: crate::conns::Client { path: Some(path.into()), ..Default::default() }, ..Default::default()
-    });
+    let open = |target: &str, outbound: &str, guard: Option<&str>, path: &str| {
+        crate::live::register(crate::live::ConnMeta {
+            network: "tcp",
+            target: target.into(),
+            outbound: outbound.into(),
+            guard: guard.map(Into::into),
+            client: crate::conns::Client { path: Some(path.into()), ..Default::default() },
+            ..Default::default()
+        })
+    };
     let direct = open("accounts.google.com:443", "DIRECT", None, chrome);
     let elsewhere = open("ssl.gstatic.com:443", "node-hk", None, chrome);
     let allowed = open("www.gstatic.com:443", "node-allowed", None, chrome);
@@ -295,8 +349,10 @@ fn visiting_the_service_reconnects_earlier_unguarded_companion_connections() {
     let other_program = open("accounts.google.com:443", "DIRECT", None, other);
     let t0 = Instant::now();
     assert_eq!(g.matches_at(&Target::new("gemini.google.com", 443), Some(chrome), t0), Some(0));
-    assert!(direct.is_closed() && elsewhere.is_closed() && allowed.is_closed(),
-            "every earlier companion connection outside the guard reconnects through it, whatever its exit");
+    assert!(
+        direct.is_closed() && elsewhere.is_closed() && allowed.is_closed(),
+        "every earlier companion connection outside the guard reconnects through it, whatever its exit"
+    );
     assert!(!guarded.is_closed() && !unrelated.is_closed() && !other_program.is_closed());
     // Within the window new companion connections are guarded when made: a repeat visit closes nothing.
     let later = open("fonts.gstatic.com:443", "DIRECT", None, chrome);
@@ -309,7 +365,9 @@ fn visiting_the_service_reconnects_earlier_unguarded_companion_connections() {
     assert_eq!(g.missed_companion(&other_program.meta, t0 + Duration::from_secs(6)), None);
     assert_eq!(g.missed_companion(&unrelated.meta, t0 + Duration::from_secs(6)), None);
     assert_eq!(g.missed_companion(&later.meta, t0 + Duration::from_secs(5) + COMPANION_WINDOW), None);
-    for conn in [direct, elsewhere, allowed, guarded, unrelated, other_program, later] { crate::live::unregister(conn.id); }
+    for conn in [direct, elsewhere, allowed, guarded, unrelated, other_program, later] {
+        crate::live::unregister(conn.id);
+    }
 }
 
 #[test]
@@ -328,13 +386,14 @@ fn companion_hosts_follow_the_program_that_used_the_service() {
     assert_eq!(g.matches_at(&intake, other, t0 + Duration::from_secs(5)), None, "another program using the host is untouched");
     assert_eq!(g.matches_at(&intake, None, t0 + Duration::from_secs(5)), None, "an unknown program is not assumed");
     assert_eq!(g.matches_at(&intake, browser, t0 + COMPANION_WINDOW + Duration::from_secs(1)), None, "the window lapses");
-    assert!(GuardConfig::default().set(r#"x = apps=com.a.b, companions=a.example, policy=P, expect-ip=203.0.113.1"#).is_err(),
-            "companions follow domains");
+    assert!(GuardConfig::default().set(r#"x = apps=com.a.b, companions=a.example, policy=P, expect-ip=203.0.113.1"#).is_err(), "companions follow domains");
 }
 
 /// Reaches `name` as a program that keeps using the service would: three times over 30 s.
 fn keep_using(g: &Guard, name: &str, path: Option<&str>, t0: Instant) -> Instant {
-    for s in [0, 15, 30] { g.matches_at(&Target::new(name, 443), path, t0 + Duration::from_secs(s)); }
+    for s in [0, 15, 30] {
+        g.matches_at(&Target::new(name, 443), path, t0 + Duration::from_secs(s));
+    }
     t0 + SUSPECT_SPREAD
 }
 
@@ -347,7 +406,10 @@ fn counted_sockets_are_judged_again_only_when_the_suspects_change() {
     let g = Guard::new(c);
     let tool = "/Users/x/.local/bin/sweeptool";
     let looked = std::cell::Cell::new(0);
-    let paths = |_: i32| { looked.set(looked.get() + 1); Some(tool.to_string()) };
+    let paths = |_: i32| {
+        looked.set(looked.get() + 1);
+        Some(tool.to_string())
+    };
     let flows = [crate::process::Flow { udp: false, local: "192.168.1.5:50200".parse().unwrap(), remote: "93.184.216.34:443".parse().unwrap(), pid: 20 }];
     let carried = std::collections::HashSet::new();
     let t0 = Instant::now();
@@ -355,7 +417,9 @@ fn counted_sockets_are_judged_again_only_when_the_suspects_change() {
     assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE).is_empty(), "no guard's leak");
     assert!(g.status_json(&|_| Vec::new()).contains(r#""remote":"93.184.216.34:443""#), "listed as an unrelated bypass");
     let after_first = looked.get();
-    for i in 2..6 { assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE * i).is_empty()); }
+    for i in 2..6 {
+        assert!(g.sweep(&flows, &carried, 99, true, &paths, t0 + BYPASS_GRACE * i).is_empty());
+    }
     assert_eq!(looked.get(), after_first, "nothing changed: the program is not looked up again");
     let t1 = keep_using(&g, "claude.ai", Some(tool), t0);
     assert_eq!(g.suspects().len(), 1);
@@ -379,8 +443,14 @@ fn one_fetch_of_a_page_is_a_visit_and_coming_back_makes_a_suspect() {
     assert!(g.suspects().is_empty());
     g.matches_at(&Target::new("openai.com", 443), fetcher, t0 + SUSPECT_SPREAD);
     assert_eq!(g.suspects().len(), 1, "coming back over half a minute makes it a suspect");
-    let later = Guard::new({ let mut c = GuardConfig::default(); c.set(r#"chatgpt = domains=openai.com, policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c });
-    for m in [0, 11, 22] { later.matches_at(&Target::new("openai.com", 443), fetcher, t0 + Duration::from_secs(m * 60)); }
+    let later = Guard::new({
+        let mut c = GuardConfig::default();
+        c.set(r#"chatgpt = domains=openai.com, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        c
+    });
+    for m in [0, 11, 22] {
+        later.matches_at(&Target::new("openai.com", 443), fetcher, t0 + Duration::from_secs(m * 60));
+    }
     assert!(later.suspects().is_empty(), "visits far apart (beyond ten minutes) start over");
 }
 
@@ -425,10 +495,15 @@ fn a_new_suspect_loses_its_direct_connections_only() {
     c.set(r#"claude = domains=claude.ai, policy=P, expect-ip=203.0.113.0/28"#).unwrap();
     let g = Guard::new(c);
     let path = "/Users/x/.local/bin/cut-test-tool";
-    let open = |outbound: &str, path: &str| crate::live::register(crate::live::ConnMeta {
-        network: "tcp", target: "telemetry.example.net:443".into(), outbound: outbound.into(),
-        client: crate::conns::Client { path: Some(path.into()), ..Default::default() }, ..Default::default()
-    });
+    let open = |outbound: &str, path: &str| {
+        crate::live::register(crate::live::ConnMeta {
+            network: "tcp",
+            target: "telemetry.example.net:443".into(),
+            outbound: outbound.into(),
+            client: crate::conns::Client { path: Some(path.into()), ..Default::default() },
+            ..Default::default()
+        })
+    };
     let (direct, proxied, other) = (open("DIRECT", path), open("node-a", path), open("DIRECT", "/Users/x/.local/bin/unrelated"));
     let t0 = Instant::now();
     g.matches_at(&Target::new("claude.ai", 443), Some(path), t0);
@@ -440,7 +515,9 @@ fn a_new_suspect_loses_its_direct_connections_only() {
     let again = open("DIRECT", path);
     g.matches_at(&Target::new("claude.ai", 443), Some(path), t0 + Duration::from_secs(5));
     assert!(!again.is_closed(), "only when it starts being guarded");
-    for c in [&direct, &proxied, &other, &again] { crate::live::unregister(c.id); }
+    for c in [&direct, &proxied, &other, &again] {
+        crate::live::unregister(c.id);
+    }
 }
 
 #[test]
@@ -458,7 +535,11 @@ fn a_reload_keeps_suspects_dismissals_and_visits() {
     old.dismiss_suspect(other);
     let new = Guard::new(config(r#"second = domains=second.example, policy=P, expect-ip=203.0.113.0/28"#));
     new.inherit(&old, &|_| true);
-    assert_eq!(new.suspects().first().map(|(_, s)| new.config.defs[s.index].name.clone()), Some("claude".into()), "the suspect stays, under its guard's new index");
+    assert_eq!(
+        new.suspects().first().map(|(_, s)| new.config.defs[s.index].name.clone()),
+        Some("claude".into()),
+        "the suspect stays, under its guard's new index"
+    );
     assert_eq!(new.matches_at(&Target::new("x.datadoghq.com", 443), Some(tool), t0), Some(1), "so do recent visits");
     keep_using(&new, "claude.ai.anthropic.com", Some(other), t0);
     assert_eq!(new.suspects().len(), 1, "and dismissals");
@@ -481,7 +562,8 @@ fn the_audit_and_the_routing_decision_agree() {
     c.set(r#"claude = apps="exe:claude-tool,com.anthropic.claudefordesktop", domains="anthropic.com,claude.ai", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
     c.set(r#"mail = apps="exe:mail-tool", ports="993", domains="mail.example", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
     let presets: serde_json::Value = serde_json::from_str(include_str!("../../website/guard/presets.json")).unwrap();
-    let list = |key: &str| presets["presets"]["muse"][key].as_array().map(|v| v.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>().join(",")).unwrap_or_default();
+    let list =
+        |key: &str| presets["presets"]["muse"][key].as_array().map(|v| v.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>().join(",")).unwrap_or_default();
     c.set(&format!("muse = domains=\"{}\", companions=\"{}\", policy=P, expect-ip=203.0.113.0/28", list("domains"), list("companions"))).unwrap();
     let g = Guard::new(c);
     let t0 = Instant::now();
@@ -496,8 +578,12 @@ fn the_audit_and_the_routing_decision_agree() {
             .or_else(|| g.matches_at(&t, path, t0))
     };
     let audit = |target: &str, name: Option<&str>, path: Option<&str>| {
-        let meta = crate::live::ConnMeta { target: target.into(), name: name.map(Into::into),
-            client: crate::conns::Client { path: path.map(Into::into), ..Default::default() }, ..Default::default() };
+        let meta = crate::live::ConnMeta {
+            target: target.into(),
+            name: name.map(Into::into),
+            client: crate::conns::Client { path: path.map(Into::into), ..Default::default() },
+            ..Default::default()
+        };
         g.expected_guard(&meta, t0).map(|(i, _)| i)
     };
     route("claude.ai:443", None, Some(browser)); // the browser has used Claude just now
@@ -506,26 +592,42 @@ fn the_audit_and_the_routing_decision_agree() {
     assert_eq!(route("static.xx.fbcdn.net:443", None, Some(browser)), Some(2));
     assert_eq!(route("static.xx.fbcdn.net:443", None, Some(other)), Some(2), "another browser must not disclose its IP to Meta either");
     let cases: &[(&str, Option<&str>, Option<&str>)] = &[
-        ("claude.ai:443", None, None), ("api.anthropic.com:443", None, Some(other)), ("ANTHROPIC.COM.:443", None, None),
-        ("notanthropic.com:443", None, None), ("160.79.104.9:443", None, None), ("160.79.106.1:443", None, None),
-        ("104.18.32.47:443", Some("claude.ai"), None), ("cdn.example.org:443", Some("api.anthropic.com"), None),
-        ("cdn.example.org:443", Some("cdn.example.org"), None), ("telemetry.example.net:443", None, Some(tool)),
-        ("imap.example.net:993", None, Some(mail)), ("imap.example.net:443", None, Some(mail)),
-        ("x.datadoghq.com:443", None, Some(browser)), ("x.datadoghq.com:443", None, Some(other)),
-        ("example.org:443", None, Some(other)), ("[2001:db8::1]:443", None, None),
+        ("claude.ai:443", None, None),
+        ("api.anthropic.com:443", None, Some(other)),
+        ("ANTHROPIC.COM.:443", None, None),
+        ("notanthropic.com:443", None, None),
+        ("160.79.104.9:443", None, None),
+        ("160.79.106.1:443", None, None),
+        ("104.18.32.47:443", Some("claude.ai"), None),
+        ("cdn.example.org:443", Some("api.anthropic.com"), None),
+        ("cdn.example.org:443", Some("cdn.example.org"), None),
+        ("telemetry.example.net:443", None, Some(tool)),
+        ("imap.example.net:993", None, Some(mail)),
+        ("imap.example.net:443", None, Some(mail)),
+        ("x.datadoghq.com:443", None, Some(browser)),
+        ("x.datadoghq.com:443", None, Some(other)),
+        ("example.org:443", None, Some(other)),
+        ("[2001:db8::1]:443", None, None),
         // What `Router::destination` hands on (every entry point, the proxy listeners too):
         // a fake address's name with the same name in its hello, an address replaced by the
         // guarded name its hello carried, and a companion reached through a fake address.
-        ("api.anthropic.com:443", Some("api.anthropic.com"), Some(other)), ("claude.ai:443", Some("claude.ai"), None),
-        ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(browser)), ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(other)),
+        ("api.anthropic.com:443", Some("api.anthropic.com"), Some(other)),
+        ("claude.ai:443", Some("claude.ai"), None),
+        ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(browser)),
+        ("x.datadoghq.com:443", Some("x.datadoghq.com"), Some(other)),
         // A domain whose hello names another guarded service: the carried name decides,
         // for the audit too (found by the property test below).
-        ("claude.ai:443", Some("mail.example"), None), ("mail.example:993", Some("api.anthropic.com"), Some(mail)),
-        ("accountscenter.meta.com:443", None, Some(browser)), ("auth.meta.com:443", None, None),
-        ("www.instagram.com:443", None, None), ("auth.oculus.com:443", None, None),
-        ("static.xx.fbcdn.net:443", None, Some(browser)), ("static.xx.fbcdn.net:443", None, Some(other)),
+        ("claude.ai:443", Some("mail.example"), None),
+        ("mail.example:993", Some("api.anthropic.com"), Some(mail)),
+        ("accountscenter.meta.com:443", None, Some(browser)),
+        ("auth.meta.com:443", None, None),
+        ("www.instagram.com:443", None, None),
+        ("auth.oculus.com:443", None, None),
+        ("static.xx.fbcdn.net:443", None, Some(browser)),
+        ("static.xx.fbcdn.net:443", None, Some(other)),
         ("edge.example:443", Some("accountscenter.meta.com"), Some(browser)),
-        ("connect.facebook.net:443", None, Some(browser)), ("meta.com.attacker.example:443", None, None),
+        ("connect.facebook.net:443", None, Some(browser)),
+        ("meta.com.attacker.example:443", None, None),
     ];
     for (target, name, path) in cases {
         assert_eq!(route(target, *name, *path), audit(target, *name, *path), "{target} name={name:?} path={path:?}");
@@ -575,10 +677,19 @@ fn a_node_turning_bad_closes_watch_mode_connections_too() {
     g.record_exit_for_test(0, "node-w", State::Verified);
     // Watch mode: the rule that chose the path stays; only `guard` says the guard carried it.
     let conn = crate::live::register(crate::live::ConnMeta {
-        network: "tcp", target: "api.anthropic.com:443".into(), rule: "DOMAIN-SUFFIX,anthropic.com,P".into(),
-        outbound: "node-w".into(), guard: Some("claude".into()), ..Default::default()
+        network: "tcp",
+        target: "api.anthropic.com:443".into(),
+        rule: "DOMAIN-SUFFIX,anthropic.com,P".into(),
+        outbound: "node-w".into(),
+        guard: Some("claude".into()),
+        ..Default::default()
     });
-    g.record(0, "node-w", Exit { state: State::Mismatch, ips: Vec::new(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 0 }, 0);
+    g.record(
+        0,
+        "node-w",
+        Exit { state: State::Mismatch, ips: Vec::new(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: 0 },
+        0,
+    );
     assert!(conn.is_closed(), "a connection on a node whose exit turned wrong is closed");
     crate::live::unregister(conn.id);
 }
@@ -586,15 +697,25 @@ fn a_node_turning_bad_closes_watch_mode_connections_too() {
 #[test]
 fn the_audit_closes_connections_that_do_not_follow_the_guard() {
     let mut c = GuardConfig::default();
-    c.set(r#"claude = apps="exe:audit-claude", domains="anthropic.com", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+    c.set(
+        r#"claude = apps="exe:audit-claude", domains="anthropic.com", companions="datadoghq.com", ips="160.79.104.0/23", policy=P, expect-ip=203.0.113.0/28"#,
+    )
+    .unwrap();
     let g = Guard::new(c);
     let tool = "/Users/x/bin/audit-claude";
     let browser = "/Users/x/bin/audit-browser";
     g.dismiss_suspect(browser);
-    let open = |target: &str, outbound: &str, guard: Option<&str>, path: Option<&str>, name: Option<&str>| crate::live::register(crate::live::ConnMeta {
-        network: "tcp", target: target.into(), outbound: outbound.into(), guard: guard.map(Into::into), name: name.map(Into::into),
-        client: crate::conns::Client { path: path.map(Into::into), ..Default::default() }, ..Default::default()
-    });
+    let open = |target: &str, outbound: &str, guard: Option<&str>, path: Option<&str>, name: Option<&str>| {
+        crate::live::register(crate::live::ConnMeta {
+            network: "tcp",
+            target: target.into(),
+            outbound: outbound.into(),
+            guard: guard.map(Into::into),
+            name: name.map(Into::into),
+            client: crate::conns::Client { path: path.map(Into::into), ..Default::default() },
+            ..Default::default()
+        })
+    };
     let good = open("api.anthropic.com:443", "node-ok", Some("claude"), Some(tool), None);
     let unguarded_domain = open("api.anthropic.com:443", "node-ok", None, Some(browser), None);
     let unguarded_name = open("160.79.104.10:443", "node-ok", None, None, Some("claude.anthropic.com"));
@@ -610,11 +731,16 @@ fn the_audit_closes_connections_that_do_not_follow_the_guard() {
     let t0 = Instant::now();
     let found = g.audit(&live, &direct, t0);
     let kinds: Vec<_> = found.iter().map(|v| (v.target.as_str(), v.kind, v.why)).collect();
-    assert_eq!(kinds, vec![
-        ("api.anthropic.com:443", "unguarded", "domain"), ("160.79.104.10:443", "unguarded", "domain"),
-        ("telemetry.example.net:443", "unguarded", "app"), ("api.anthropic.com:443", "direct", "domain"),
-        ("api.anthropic.com:443", "exit", "domain"),
-    ]);
+    assert_eq!(
+        kinds,
+        vec![
+            ("api.anthropic.com:443", "unguarded", "domain"),
+            ("160.79.104.10:443", "unguarded", "domain"),
+            ("telemetry.example.net:443", "unguarded", "app"),
+            ("api.anthropic.com:443", "direct", "domain"),
+            ("api.anthropic.com:443", "exit", "domain"),
+        ]
+    );
     assert!(!good.is_closed() && !unrelated.is_closed(), "what follows the guard, and what no guard is about, keeps going");
     assert!(unguarded_domain.is_closed() && bad_exit.is_closed());
     assert!(!companion_before_visit.is_closed(), "a shared host is not the service's by itself");
@@ -624,7 +750,9 @@ fn the_audit_closes_connections_that_do_not_follow_the_guard() {
     assert!(companion_before_visit.is_closed());
     assert!(g.audit(&live, &direct, t0 + Duration::from_secs(1)).is_empty());
     assert!(g.status_json(&|_| Vec::new()).contains(r#""violation_total":5"#));
-    for c in all { crate::live::unregister(c.id); }
+    for c in all {
+        crate::live::unregister(c.id);
+    }
     assert_eq!(split_target("[2001:db8::1]:443"), ("2001:db8::1".into(), 443));
     assert_eq!(split_target("a.example:80"), ("a.example".into(), 80));
 }
@@ -632,7 +760,11 @@ fn the_audit_closes_connections_that_do_not_follow_the_guard() {
 /// VM round 14: after a reload the monitor read “无法查看其他程序” until the next sweep.
 #[test]
 fn what_the_sweep_could_see_survives_a_reload() {
-    let config = || { let mut c = GuardConfig::default(); c.set(r#"telegram = ips="91.108.4.0/22", policy=P, expect-ip=203.0.113.0/28"#).unwrap(); c };
+    let config = || {
+        let mut c = GuardConfig::default();
+        c.set(r#"telegram = ips="91.108.4.0/22", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
+        c
+    };
     let old = Guard::new(config());
     let body = r#"{"flows":[{"udp":false,"local":"192.168.1.5:51000","remote":"91.108.4.10:443","pid":77,"path":"/Applications/T.app/Contents/MacOS/T"},{"udp":false,"local":"192.168.1.5:51001","remote":"1.1.1.1:443","pid":78,"path":"/usr/bin/x"}]}"#;
     let t0 = Instant::now();
@@ -642,7 +774,9 @@ fn what_the_sweep_could_see_survives_a_reload() {
     let new = Guard::new(config());
     new.inherit(&old, &|_| true);
     let after: serde_json::Value = serde_json::from_str(&new.monitor_json()).unwrap();
-    for key in ["processes", "sees_all", "own_processes", "fed"] { assert_eq!(after[key], before[key], "{key}"); }
+    for key in ["processes", "sees_all", "own_processes", "fed"] {
+        assert_eq!(after[key], before[key], "{key}");
+    }
     assert!(after["processes"].as_u64().unwrap_or(0) > 1 || after["own_processes"].as_u64() == Some(30));
 }
 
@@ -675,18 +809,27 @@ fn sockets_leaving_without_sluice_are_found_and_leaks_named() {
     let mut g = Guard::new(c);
     g.fake_range = Some("198.18.0.0/15".parse().unwrap());
     let flow = |pid: i32, local: &str, remote: &str| crate::process::Flow { udp: false, local: local.parse().unwrap(), remote: remote.parse().unwrap(), pid };
-    let paths = |pid: i32| Some(match pid { 10 => "/opt/tg/telegram-cli", 11 => "/Applications/Other.app/Contents/MacOS/Other", _ => "/usr/bin/x" }.to_string());
+    let paths = |pid: i32| {
+        Some(
+            match pid {
+                10 => "/opt/tg/telegram-cli",
+                11 => "/Applications/Other.app/Contents/MacOS/Other",
+                _ => "/usr/bin/x",
+            }
+            .to_string(),
+        )
+    };
     let flows = [
-        flow(10, "192.168.1.5:50000", "149.154.167.51:443"),  // the guarded program, straight out
-        flow(11, "192.168.1.5:50001", "91.108.4.10:443"),     // any program, to Telegram's addresses
-        flow(11, "192.168.1.5:50002", "93.184.216.34:443"),   // unrelated program, unrelated address
-        flow(11, "192.168.1.5:50003", "198.18.0.7:443"),      // a fake address: Sluice's
-        flow(11, "192.168.1.5:50004", "192.168.1.1:80"),      // the local network
-        flow(11, "127.0.0.1:50005", "127.0.0.1:6152"),        // to Sluice's proxy
-        flow(10, "198.18.0.1:50006", "149.154.167.51:443"),   // carried through the tunnel
-        flow(10, "198.18.0.1:50008", "149.154.167.51:443"),   // through the tunnel of a core before a restart
+        flow(10, "192.168.1.5:50000", "149.154.167.51:443"),                 // the guarded program, straight out
+        flow(11, "192.168.1.5:50001", "91.108.4.10:443"),                    // any program, to Telegram's addresses
+        flow(11, "192.168.1.5:50002", "93.184.216.34:443"),                  // unrelated program, unrelated address
+        flow(11, "192.168.1.5:50003", "198.18.0.7:443"),                     // a fake address: Sluice's
+        flow(11, "192.168.1.5:50004", "192.168.1.1:80"),                     // the local network
+        flow(11, "127.0.0.1:50005", "127.0.0.1:6152"),                       // to Sluice's proxy
+        flow(10, "198.18.0.1:50006", "149.154.167.51:443"),                  // carried through the tunnel
+        flow(10, "198.18.0.1:50008", "149.154.167.51:443"),                  // through the tunnel of a core before a restart
         flow(10, "[fdfe:dcba:9876::1]:50009", "[2001:67c:4e8:f004::9]:443"), // IPv6 into the tunnel, not carried
-        flow(99, "192.168.1.5:50007", "149.154.167.51:443"),  // Sluice itself
+        flow(99, "192.168.1.5:50007", "149.154.167.51:443"),                 // Sluice itself
     ];
     let carried: std::collections::HashSet<(bool, u16)> = [(false, 50006)].into();
     let t0 = Instant::now();
@@ -719,7 +862,12 @@ fn a_tunnel_address_another_interface_holds_is_not_proof_of_sluice() {
     c.set(r#"telegram = apps="exe:telegram-cli", ips="91.108.4.0/22", policy=P, expect-ip=203.0.113.0/28"#).unwrap();
     let mut g = Guard::new(c);
     g.fake_range = Some("198.18.0.0/15".parse().unwrap());
-    let flow = |port: u16| crate::process::Flow { udp: false, local: format!("198.18.0.1:{port}").parse().unwrap(), remote: "149.154.167.51:443".parse().unwrap(), pid: 10 };
+    let flow = |port: u16| crate::process::Flow {
+        udp: false,
+        local: format!("198.18.0.1:{port}").parse().unwrap(),
+        remote: "149.154.167.51:443".parse().unwrap(),
+        pid: 10,
+    };
     let paths = |_: i32| Some("/opt/tg/telegram-cli".to_string());
     let carried: std::collections::HashSet<(bool, u16)> = [(false, 50006)].into();
     let t0 = Instant::now();
@@ -737,7 +885,9 @@ fn a_tunnel_address_another_interface_holds_is_not_proof_of_sluice() {
 #[test]
 fn apps_signed_by_the_vendor_are_the_service() {
     let app = "/Applications/Claude.app/Contents/MacOS/Claude";
-    if !std::path::Path::new(app).exists() { return; }
+    if !std::path::Path::new(app).exists() {
+        return;
+    }
     assert_eq!(team_identifier("/Applications/Claude.app").as_deref(), Some("Q6L2SF6YDW"));
     assert_eq!(team_identifier("/bin/ls"), None, "Apple's own code carries no Team ID");
     let mut c = GuardConfig::default();
@@ -756,9 +906,14 @@ fn apps_signed_by_the_vendor_are_the_service() {
 #[test]
 fn scripts_run_by_an_interpreter_are_named_by_their_package() {
     let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(script_from_arguments(&args(&["node", "--no-warnings", "/opt/homebrew/lib/node_modules/@google/gemini-cli/bundle/gemini.js"])),
-               Some("npm:@google/gemini-cli".into()));
-    assert_eq!(script_from_arguments(&args(&["node", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"])), Some("npm:@anthropic-ai/claude-code".into()));
+    assert_eq!(
+        script_from_arguments(&args(&["node", "--no-warnings", "/opt/homebrew/lib/node_modules/@google/gemini-cli/bundle/gemini.js"])),
+        Some("npm:@google/gemini-cli".into())
+    );
+    assert_eq!(
+        script_from_arguments(&args(&["node", "/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js"])),
+        Some("npm:@anthropic-ai/claude-code".into())
+    );
     assert_eq!(script_from_arguments(&args(&["python3", "-u", "/Users/x/tools/fetch.py"])), Some("script:fetch".into()));
     assert_eq!(script_from_arguments(&args(&["node"])), None, "a REPL runs no script");
     assert_eq!(script_identity("/usr/bin/curl", 1), None, "only interpreters");
@@ -772,7 +927,10 @@ fn scripts_run_by_an_interpreter_are_named_by_their_package() {
 #[test]
 fn reads_this_process_arguments() {
     let own = process_arguments(std::process::id() as i32).expect("own argv");
-    assert_eq!(own.first().map(|a| a.rsplit('/').next().unwrap_or(a).to_string()), std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())));
+    assert_eq!(
+        own.first().map(|a| a.rsplit('/').next().unwrap_or(a).to_string()),
+        std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+    );
 }
 
 #[test]
@@ -798,8 +956,11 @@ fn judges_every_way_an_exit_can_be_wrong() {
     let real: IpAddr = "192.0.2.50".parse().unwrap();
     assert_eq!(judge(&d, &[Ok(ok), Ok(ok), Ok(ok)], &[real]).0, State::Verified);
     assert_eq!(judge(&d, &[Ok(other), Ok(other), Ok(other)], &[real]).0, State::Mismatch);
-    assert_eq!(judge(&d, &[Ok(ok), Ok("203.0.113.8".parse().unwrap()), Ok(ok)], &[real]).0, State::Unstable,
-               "two allowed addresses still mean the exit rotates");
+    assert_eq!(
+        judge(&d, &[Ok(ok), Ok("203.0.113.8".parse().unwrap()), Ok(ok)], &[real]).0,
+        State::Unstable,
+        "two allowed addresses still mean the exit rotates"
+    );
     assert_eq!(judge(&d, &[Ok(real), Ok(real), Ok(real)], &[real]).0, State::Leak);
     assert_eq!(judge(&d, &[Ok(ok), Ok(real), Ok(ok)], &[real]).0, State::Leak, "one leaking sample is a leak");
     assert_eq!(judge(&d, &[Err("x".into()), Err("y".into())], &[]).0, State::Failed);
@@ -818,8 +979,15 @@ fn reads_trace_json_and_plain_answers() {
 
 #[test]
 fn recognises_apps_own_encrypted_dns() {
-    for (host, port) in [("dns.google", 443), ("chrome.cloudflare-dns.com", 443), ("abc123.dns.nextdns.io", 443), ("1.1.1.1", 443),
-                         ("2606:4700:4700::1111", 443), ("dns.example", 853), ("203.0.113.9", 853)] {
+    for (host, port) in [
+        ("dns.google", 443),
+        ("chrome.cloudflare-dns.com", 443),
+        ("abc123.dns.nextdns.io", 443),
+        ("1.1.1.1", 443),
+        ("2606:4700:4700::1111", 443),
+        ("dns.example", 853),
+        ("203.0.113.9", 853),
+    ] {
         let target = Target::parse_authority(&format!("{}:{port}", if host.contains(':') { format!("[{host}]") } else { host.into() }), port).unwrap();
         assert!(encrypted_dns(&target).is_some(), "{host}:{port}");
     }
@@ -858,7 +1026,10 @@ fn finds_the_outer_bundle_identifier() {
     let mut dict = plist::Dictionary::new();
     dict.insert("CFBundleIdentifier".into(), "com.apple.WebKit.Networking".into());
     plist::Value::Dictionary(dict).to_file_xml(root.join("WebKit.framework/XPCServices/Net.xpc/Contents/Info.plist")).unwrap();
-    assert_eq!(bundle_identifier(xpc.join("Net").to_str().unwrap()).as_deref(), Some("com.apple.webkit.networking"),
-               "an XPC service outside any app: the WebKit network process for Safari and Mail");
+    assert_eq!(
+        bundle_identifier(xpc.join("Net").to_str().unwrap()).as_deref(),
+        Some("com.apple.webkit.networking"),
+        "an XPC service outside any app: the WebKit network process for Safari and Mail"
+    );
     std::fs::remove_dir_all(root).ok();
 }

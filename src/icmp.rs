@@ -17,10 +17,7 @@ use tokio::io::unix::AsyncFd;
 static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
 
 pub fn checksum(bytes: &[u8]) -> u16 {
-    let mut sum: u32 = bytes
-        .chunks(2)
-        .map(|p| u16::from_be_bytes([p[0], *p.get(1).unwrap_or(&0)]) as u32)
-        .sum();
+    let mut sum: u32 = bytes.chunks(2).map(|p| u16::from_be_bytes([p[0], *p.get(1).unwrap_or(&0)]) as u32).sum();
     while sum > 65535 {
         sum = (sum & 65535) + (sum >> 16);
     }
@@ -41,7 +38,9 @@ pub(crate) fn repair_checksum(packet: &mut [u8], src: IpAddr, dst: IpAddr) {
 }
 
 fn reply_type(payload: &[u8], ipv4: bool) -> Option<u8> {
-    if payload.len() < 8 || payload[1] != 0 { return None; }
+    if payload.len() < 8 || payload[1] != 0 {
+        return None;
+    }
     match (ipv4, payload[0]) {
         (true, 8) => Some(0),
         (true, 13) if payload.len() >= 20 => Some(14),
@@ -60,9 +59,13 @@ pub(crate) fn is_error(payload: &[u8], ipv4: bool) -> bool {
 /// identifier/sequence before returning an error to this client flow.
 pub(crate) fn matches_response(request: &[u8], reply: &[u8], destination: IpAddr) -> bool {
     let ipv4 = destination.is_ipv4();
-    let Some(expected) = reply_type(request, ipv4) else { return false; };
+    let Some(expected) = reply_type(request, ipv4) else {
+        return false;
+    };
     if reply.len() >= 8 && reply[0] == expected && reply[1] == 0 {
-        if request[4..8] != reply[4..8] { return false; }
+        if request[4..8] != reply[4..8] {
+            return false;
+        }
         return match request[0] {
             8 | 128 => reply[8..] == request[8..],
             13 => reply.len() >= 20 && reply[8..12] == request[8..12],
@@ -70,14 +73,18 @@ pub(crate) fn matches_response(request: &[u8], reply: &[u8], destination: IpAddr
             _ => true,
         };
     }
-    if !is_error(reply, ipv4) { return false; }
+    if !is_error(reply, ipv4) {
+        return false;
+    }
     let quote = &reply[8..];
     let offset = match destination {
         IpAddr::V4(destination) if quote.len() >= 28 && quote[0] >> 4 == 4 && quote[9] == 1 && quote[16..20] == destination.octets() => {
             let offset = usize::from(quote[0] & 15) * 4;
-            if offset < 20 { return false; }
+            if offset < 20 {
+                return false;
+            }
             offset
-        },
+        }
         IpAddr::V6(destination) if quote.len() >= 48 && quote[0] >> 4 == 6 && quote[6] == 58 && quote[24..40] == destination.octets() => 40,
         _ => return false,
     };
@@ -87,18 +94,22 @@ pub(crate) fn matches_response(request: &[u8], reply: &[u8], destination: IpAddr
 /// Translate the inner packet of an actual ICMP error back to the original TUN
 /// tuple, so clients can associate PMTU/unreachable/time-exceeded with their flow.
 pub(crate) fn translate_error(reply: &mut [u8], source: IpAddr, destination: IpAddr) {
-    if !is_error(reply, destination.is_ipv4()) { return; }
+    if !is_error(reply, destination.is_ipv4()) {
+        return;
+    }
     let quote = &mut reply[8..];
     match (source, destination) {
         (IpAddr::V4(source), IpAddr::V4(destination)) if quote.len() >= 20 && quote[0] >> 4 == 4 => {
             let header = usize::from(quote[0] & 15) * 4;
-            if header < 20 || quote.len() < header { return; }
+            if header < 20 || quote.len() < header {
+                return;
+            }
             quote[12..16].copy_from_slice(&source.octets());
             quote[16..20].copy_from_slice(&destination.octets());
             quote[10..12].fill(0);
             let check = checksum(&quote[..header]);
             quote[10..12].copy_from_slice(&check.to_be_bytes());
-        },
+        }
         (IpAddr::V6(source), IpAddr::V6(destination)) if quote.len() >= 48 && quote[0] >> 4 == 6 => {
             // RFC 1624 incremental update: even a truncated quote contains the
             // ICMP checksum, but not necessarily the complete original message.
@@ -109,18 +120,17 @@ pub(crate) fn translate_error(reply: &mut [u8], source: IpAddr, destination: IpA
                 sum += u32::from(!u16::from_be_bytes(*before));
                 sum += u32::from(u16::from_be_bytes(*after));
             }
-            while sum > 65535 { sum = (sum & 65535) + (sum >> 16); }
+            while sum > 65535 {
+                sum = (sum & 65535) + (sum >> 16);
+            }
             quote[42..44].copy_from_slice(&(!(sum as u16)).to_be_bytes());
             quote[8..40].copy_from_slice(&new);
-        },
-        _ => {},
+        }
+        _ => {}
     }
 }
 
-pub async fn forward(
-    packet: IpStackUnknownTransport,
-    router: Arc<Router>,
-) -> Result<()> {
+pub async fn forward(packet: IpStackUnknownTransport, router: Arc<Router>) -> Result<()> {
     let protocol = packet.ip_protocol().0;
     let payload = packet.payload();
     if !matches!(protocol, 1 | 58) || reply_type(payload, protocol == 1).is_none() {
@@ -132,28 +142,18 @@ pub async fn forward(
     // A fake address goes by its name (`Router::destination`); one the table lost is
     // dropped: a ping carries no name to recover it from.
     let target = router.destination(&Target::new(&packet.dst_addr().to_string(), 0), None)?;
-    let decision = router
-        .decide_with(
-            &target,
-            &ConnInfo::new(
-                Proto::Icmp,
-                Some(SocketAddr::new(packet.src_addr(), 0)),
-                None,
-                0,
-            ),
-        )
-        .await?;
+    let decision = router.decide_with(&target, &ConnInfo::new(Proto::Icmp, Some(SocketAddr::new(packet.src_addr(), 0)), None, 0)).await?;
     // Rejected (an egress guard, or a rule): answer nothing, and resolve nothing locally.
-    if decision.outbound == "REJECT" { return Ok(()); }
+    if decision.outbound == "REJECT" {
+        return Ok(());
+    }
     let address = crate::util::resolve(&target.host_str(), 0)
         .await?
         .into_iter()
         .find(|a| a.is_ipv4() == packet.dst_addr().is_ipv4())
         .ok_or_else(|| anyhow::anyhow!("no ICMP destination of the requested family"))?;
     if decision.outbound != "DIRECT" {
-        let mut reply = router
-            .echo(&decision.outbound, address.ip(), payload)
-            .await?;
+        let mut reply = router.echo(&decision.outbound, address.ip(), payload).await?;
         translate_error(&mut reply, packet.src_addr(), packet.dst_addr());
         repair_checksum(&mut reply, packet.dst_addr(), packet.src_addr());
         packet.send(reply)?;
@@ -168,22 +168,16 @@ pub async fn forward(
     let socket = match from_netops {
         Some(fd) => Socket::from(fd),
         None => Socket::new(
-            if address.is_ipv4() {
-                Domain::IPV4
-            } else {
-                Domain::IPV6
-            },
+            if address.is_ipv4() { Domain::IPV4 } else { Domain::IPV6 },
             if raw { Type::RAW } else { Type::DGRAM },
-            Some(if address.is_ipv4() {
-                Protocol::ICMPV4
-            } else {
-                Protocol::ICMPV6
-            }),
+            Some(if address.is_ipv4() { Protocol::ICMPV4 } else { Protocol::ICMPV6 }),
         )?,
     };
     crate::util::bind_egress(SockRef::from(&socket), &address)?;
     socket.set_nonblocking(true)?;
-    if !raw { socket.connect(&address.into())?; }
+    if !raw {
+        socket.connect(&address.into())?;
+    }
     // SAFETY: the owned socket remains registered until AsyncFd is dropped.
     let socket = unsafe { AsyncFd::register(socket) }?;
     let mut request = payload.to_vec();
@@ -208,17 +202,19 @@ pub async fn forward(
             // SAFETY: recv initialized exactly count bytes.
             let bytes = unsafe { std::slice::from_raw_parts(reply.as_ptr().cast::<u8>(), count) };
             let bytes = if address.is_ipv4() && bytes.first().is_some_and(|b| b >> 4 == 4) {
-                bytes
-                    .get(usize::from(bytes[0] & 15) * 4..)
-                    .unwrap_or_default()
+                bytes.get(usize::from(bytes[0] & 15) * 4..).unwrap_or_default()
             } else {
                 bytes
             };
             let mut checked = bytes.to_vec();
-            if !is_error(&checked, address.is_ipv4()) && remote.as_socket().is_some_and(|peer| peer.ip() != address.ip()) { continue; }
+            if !is_error(&checked, address.is_ipv4()) && remote.as_socket().is_some_and(|peer| peer.ip() != address.ip()) {
+                continue;
+            }
             // Ping sockets rewrite the identifier, but still demultiplex replies
             // by it in the kernel. Raw sockets preserve and validate the full id.
-            if !raw && checked.len() >= 8 && !is_error(&checked, address.is_ipv4()) { checked[4..6].copy_from_slice(&identifier); }
+            if !raw && checked.len() >= 8 && !is_error(&checked, address.is_ipv4()) {
+                checked[4..6].copy_from_slice(&identifier);
+            }
             if !matches_response(payload, &checked, address.ip()) {
                 continue;
             }
@@ -261,7 +257,8 @@ mod tests {
         let request = [8, 0, 0, 0, 0x12, 0x34, 0, 1, 9, 8, 7];
         let mut error = vec![3, 4, 0, 0, 0, 0, 5, 0];
         let mut quote = vec![0; 20];
-        quote[0] = 0x45; quote[9] = 1;
+        quote[0] = 0x45;
+        quote[9] = 1;
         quote[12..16].copy_from_slice(&[172, 20, 10, 3]);
         quote[16..20].copy_from_slice(&[192, 0, 2, 1]);
         error.extend_from_slice(&quote);
@@ -285,7 +282,8 @@ mod tests {
         repair_checksum(&mut request, source, destination);
         let mut error = vec![2, 0, 0, 0, 0, 0, 5, 0];
         let mut quote = vec![0; 40];
-        quote[0] = 0x60; quote[6] = 58;
+        quote[0] = 0x60;
+        quote[6] = 58;
         if let (IpAddr::V6(source), IpAddr::V6(destination)) = (source, destination) {
             quote[8..24].copy_from_slice(&source.octets());
             quote[24..40].copy_from_slice(&destination.octets());

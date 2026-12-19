@@ -4,20 +4,20 @@
 //! the server's ports are reported to quinn as coming from the virtual address, so the QUIC
 //! connection never notices the hop.
 
+use parking_lot::Mutex;
 use std::fmt;
 use std::io::{self, IoSliceMut};
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
+use log::{debug, warn};
 use quinn::udp::{RecvMeta, Transmit};
 use quinn::{AsyncUdpSocket, UdpPoller};
 use rand::Rng;
-use log::{debug, warn};
 
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(30);
 const MIN_INTERVAL: Duration = Duration::from_secs(1);
@@ -30,7 +30,9 @@ pub fn parse_ports(spec: &str) -> Result<Vec<u16>> {
     // must not expand into hundreds of millions of entries before deduplication.
     let mut seen = vec![false; 65536];
     let parts: Vec<&str> = spec.split([',', ';']).map(str::trim).filter(|p| !p.is_empty()).collect();
-    if parts.len() > 256 { bail!("port list has more than 256 entries"); }
+    if parts.len() > 256 {
+        bail!("port list has more than 256 entries");
+    }
     for part in parts {
         let port = |s: &str| s.trim().parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| anyhow!("bad port {s:?}"));
         match part.split_once('-') {
@@ -39,7 +41,9 @@ pub fn parse_ports(spec: &str) -> Result<Vec<u16>> {
                 if a > b {
                     bail!("bad port range {part:?}");
                 }
-                for p in a..=b { seen[usize::from(p)] = true; }
+                for p in a..=b {
+                    seen[usize::from(p)] = true;
+                }
             }
             None => seen[usize::from(port(part)?)] = true,
         }

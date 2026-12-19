@@ -47,15 +47,25 @@ async fn admin_review_export_matches_filters_and_lifetime_without_term_is_valid(
     assert_eq!(r.json["lifetime_seats"], 2);
     assert!(r.json["term"].is_null());
     for (seats, expires) in [(1, 0), (0, -1)] {
-        assert_eq!(call(&s, "POST", path, Some(json!({"kind":"paid", "seats":seats, "expires":expires})), Some(&token), "en").await.status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            call(&s, "POST", path, Some(json!({"kind":"paid", "seats":seats, "expires":expires})), Some(&token), "en").await.status,
+            StatusCode::BAD_REQUEST
+        );
     }
 }
 
-struct Reply { status: StatusCode, json: Value, cookie: Option<String>, retry_after: Option<String> }
+struct Reply {
+    status: StatusCode,
+    json: Value,
+    cookie: Option<String>,
+    retry_after: Option<String>,
+}
 
 async fn call(s: &Arc<Service>, method: &str, path: &str, body: Option<Value>, token: Option<&str>, lang: &str) -> Reply {
     let mut req = Request::builder().method(method).uri(path).header(header::ACCEPT_LANGUAGE, lang);
-    if let Some(t) = token { req = req.header(header::AUTHORIZATION, format!("Bearer {t}")); }
+    if let Some(t) = token {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
     let req = match body {
         Some(b) => req.header(header::CONTENT_TYPE, "application/json").body(Body::from(b.to_string())).unwrap(),
         None => req.body(Body::empty()).unwrap(),
@@ -69,7 +79,9 @@ async fn call(s: &Arc<Service>, method: &str, path: &str, body: Option<Value>, t
     Reply { status, json, cookie, retry_after }
 }
 
-async fn post(s: &Arc<Service>, path: &str, body: Value) -> Reply { call(s, "POST", path, Some(body), None, "en").await }
+async fn post(s: &Arc<Service>, path: &str, body: Value) -> Reply {
+    call(s, "POST", path, Some(body), None, "en").await
+}
 
 /// Signs up `email` and returns its key.
 async fn sign_up(s: &Arc<Service>, email: &str) -> String {
@@ -223,9 +235,13 @@ async fn sign_in_does_not_reveal_registered_addresses() {
 async fn sign_in_attempts_are_limited_and_reset_on_success() {
     let s = service();
     let key = sign_up(&s, "b@example.com").await;
-    for _ in 0..9 { sign_in(&s, "b@example.com", "SLC-0000-0000-0000-0000").await; }
+    for _ in 0..9 {
+        sign_in(&s, "b@example.com", "SLC-0000-0000-0000-0000").await;
+    }
     assert_eq!(sign_in(&s, "b@example.com", &key).await.status, StatusCode::OK);
-    for _ in 0..10 { sign_in(&s, "b@example.com", "SLC-0000-0000-0000-0000").await; }
+    for _ in 0..10 {
+        sign_in(&s, "b@example.com", "SLC-0000-0000-0000-0000").await;
+    }
     assert_eq!(sign_in(&s, "b@example.com", &key).await.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
@@ -269,11 +285,15 @@ struct TestPath(std::path::PathBuf);
 
 impl std::ops::Deref for TestPath {
     type Target = std::path::PathBuf;
-    fn deref(&self) -> &std::path::PathBuf { &self.0 }
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
 }
 
 impl AsRef<std::path::Path> for TestPath {
-    fn as_ref(&self) -> &std::path::Path { &self.0 }
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
 }
 
 impl Drop for TestPath {
@@ -282,7 +302,9 @@ impl Drop for TestPath {
         let _ = std::fs::remove_file(&self.0);
         let (Some(parent), Some(name)) = (self.0.parent(), self.0.file_name().and_then(|n| n.to_str())) else { return };
         for e in std::fs::read_dir(parent).into_iter().flatten().flatten() {
-            if e.file_name().to_str().is_some_and(|n| n.starts_with(name) && n != name) { let _ = std::fs::remove_file(e.path()); }
+            if e.file_name().to_str().is_some_and(|n| n.starts_with(name) && n != name) {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
     }
 }
@@ -298,7 +320,9 @@ fn site_dir() -> TestPath {
     dir
 }
 
-fn rand_suffix() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64 }
+fn rand_suffix() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64
+}
 
 #[tokio::test]
 async fn gateway_serves_the_site_and_proxies_the_api() {
@@ -333,8 +357,17 @@ async fn gateway_serves_the_site_and_proxies_the_api() {
     let start = client.post(format!("http://{gw}/api/v1/auth/signup/start")).json(&json!({ "email": "gw@example.com" })).send().await.unwrap();
     assert_eq!(start.status(), 200);
     let code = s.mailer.last_code("gw@example.com").unwrap();
-    let verify: Value = client.post(format!("http://{gw}/api/v1/auth/signup/verify")).json(&json!({ "email": "gw@example.com", "code": code })).send().await.unwrap().json().await.unwrap();
-    let signin = client.post(format!("http://{gw}/api/v1/auth/session")).json(&json!({ "email": "gw@example.com", "key": verify["key"] })).send().await.unwrap();
+    let verify: Value = client
+        .post(format!("http://{gw}/api/v1/auth/signup/verify"))
+        .json(&json!({ "email": "gw@example.com", "code": code }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let signin =
+        client.post(format!("http://{gw}/api/v1/auth/session")).json(&json!({ "email": "gw@example.com", "key": verify["key"] })).send().await.unwrap();
     let cookie = signin.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
     let me: Value = client.get(format!("http://{gw}/api/v1/account")).header("cookie", cookie).send().await.unwrap().json().await.unwrap();
     assert_eq!(me["email"], "gw@example.com");
@@ -347,8 +380,14 @@ async fn gateway_serves_the_site_and_proxies_the_api() {
     assert_eq!(form.status(), 415);
 
     // Report uploads are the exception: large binary bodies, with the app version passed on.
-    let upload = client.post(format!("http://{gw}/api/v1/reports?kind=diagnostics&file_name=diag.zip"))
-        .header("content-type", "application/zip").header("x-sluice-version", "0.1.8").body(vec![7u8; 100_000]).send().await.unwrap();
+    let upload = client
+        .post(format!("http://{gw}/api/v1/reports?kind=diagnostics&file_name=diag.zip"))
+        .header("content-type", "application/zip")
+        .header("x-sluice-version", "0.1.8")
+        .body(vec![7u8; 100_000])
+        .send()
+        .await
+        .unwrap();
     assert_eq!(upload.status(), 201);
     let other = client.post(format!("http://{gw}/api/v1/orders")).header("content-type", "application/zip").body(vec![7u8; 100_000]).send().await.unwrap();
     assert_eq!(other.status(), 413);
@@ -454,7 +493,9 @@ async fn device_sign_in(s: &Arc<Service>, email: &str, key: &str, id: &str) -> R
     post(s, "/v1/auth/session", json!({ "email": email, "key": key, "device": { "id": id, "name": format!("Mac {id}") } })).await
 }
 
-async fn get(s: &Arc<Service>, path: &str, token: &str) -> Reply { call(s, "GET", path, None, Some(token), "en").await }
+async fn get(s: &Arc<Service>, path: &str, token: &str) -> Reply {
+    call(s, "GET", path, None, Some(token), "en").await
+}
 
 #[tokio::test]
 async fn trial_seats_deactivation_and_signed_tokens() {
@@ -507,7 +548,10 @@ async fn orders_paid_by_an_admin_extend_the_license_and_refunds_take_it_back() {
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
 
     let plans = call(&s, "GET", "/v1/plans", None, None, "en").await.json;
-    assert_eq!(plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(), vec![3600, 6000, 7200, 10800, 18000, 21600]);
+    assert_eq!(
+        plans["plans"].as_array().unwrap().iter().map(|p| p["amount"].as_i64().unwrap()).collect::<Vec<_>>(),
+        vec![3600, 6000, 7200, 10800, 18000, 21600]
+    );
     assert_eq!(plans["trial_days"], 14);
 
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4 })), Some(&user), "en").await.json["error"], "seats_invalid");
@@ -565,7 +609,8 @@ async fn admins_set_licenses_and_disable_accounts() {
     let user = sign_in(&s, "mo@example.com", &key).await.json["token"].as_str().unwrap().to_string();
 
     let until = sluice_server::now() + 30 * 86400;
-    let set = call(&s, "POST", "/v1/admin/accounts/mo@example.com/license", Some(json!({ "kind": "paid", "seats": 3, "expires": until })), Some(&admin), "en").await;
+    let set =
+        call(&s, "POST", "/v1/admin/accounts/mo@example.com/license", Some(json!({ "kind": "paid", "seats": 3, "expires": until })), Some(&admin), "en").await;
     assert_eq!((set.json["seats"].as_i64(), set.json["status"].as_str()), (Some(3), Some("active")));
 
     let off = call(&s, "POST", "/v1/admin/accounts/mo@example.com/disabled", Some(json!({ "disabled": true })), Some(&admin), "en").await;
@@ -584,7 +629,10 @@ async fn admins_set_licenses_and_disable_accounts() {
     assert_eq!(ids(get(&s, "/v1/admin/accounts?status=trial", &admin).await), vec!["admin@example.com"]);
     assert!(ids(get(&s, "/v1/admin/accounts?status=disabled", &admin).await).is_empty());
     // Notes and the expiring filter (mo's license ends in 30 days, so not "expiring").
-    assert_eq!(call(&s, "POST", "/v1/admin/accounts/mo@example.com/note", Some(json!({ "note": "  VIP, pays by bank  " })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(&s, "POST", "/v1/admin/accounts/mo@example.com/note", Some(json!({ "note": "  VIP, pays by bank  " })), Some(&admin), "en").await.status,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(get(&s, "/v1/admin/accounts/mo@example.com", &admin).await.json["note"], "VIP, pays by bank");
     assert!(ids(get(&s, "/v1/admin/accounts?status=expiring", &admin).await).is_empty());
     let stats = get(&s, "/v1/admin/stats", &admin).await.json;
@@ -629,17 +677,21 @@ async fn code_requests_are_limited_per_client_ip() {
 }
 
 async fn call_ip(s: &Arc<Service>, path: &str, body: Value, ip: &str) -> StatusCode {
-    let req = Request::builder().method("POST").uri(path).header(header::CONTENT_TYPE, "application/json").header("x-forwarded-for", ip)
-        .body(Body::from(body.to_string())).unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", ip)
+        .body(Body::from(body.to_string()))
+        .unwrap();
     account::router(s.clone()).oneshot(req).await.unwrap().status()
 }
 
 #[tokio::test]
 async fn turnstile_guards_code_requests_when_configured() {
     use axum::routing::post as route_post;
-    let verifier = axum::Router::new().route("/verify", route_post(|body: String| async move {
-        axum::Json(json!({ "success": body.contains("response=good") }))
-    }));
+    let verifier =
+        axum::Router::new().route("/verify", route_post(|body: String| async move { axum::Json(json!({ "success": body.contains("response=good") })) }));
     let addr = spawn(verifier).await;
     let mut config = Config::test();
     config.turnstile = Some(account::Turnstile { site_key: "site".into(), secret: "shh".into(), verify_url: format!("http://{addr}/verify") });
@@ -703,7 +755,15 @@ async fn one_trial_per_mac_and_admin_tools() {
     let csv = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
     assert!(csv.contains(&id) && csv.contains("\"72.00\""));
 
-    let recorded = call(&s, "POST", "/v1/admin/accounts/first@example.com/orders", Some(json!({ "seats": 2, "method": "bank", "note": "transfer 42" })), Some(&admin), "en").await;
+    let recorded = call(
+        &s,
+        "POST",
+        "/v1/admin/accounts/first@example.com/orders",
+        Some(json!({ "seats": 2, "method": "bank", "note": "transfer 42" })),
+        Some(&admin),
+        "en",
+    )
+    .await;
     assert_eq!(recorded.status, StatusCode::CREATED, "{}", recorded.json);
     assert_eq!((recorded.json["license"]["kind"].as_str(), recorded.json["license"]["seats"].as_i64()), (Some("paid"), Some(2)));
     let theirs = get(&s, "/v1/admin/accounts/first@example.com", &admin).await.json;
@@ -743,7 +803,10 @@ async fn lifetime_plans_never_expire_and_refunds_restore_the_previous_license() 
     let (more_lifetime, l) = buy("lifetime", 1).await;
     assert_eq!((l["lifetime_seats"].as_i64(), l["seats"].as_i64(), l["lifetime"].as_bool()), (Some(3), Some(3), Some(true)));
     let (first_year, l) = buy("year", 1).await;
-    assert_eq!((l["lifetime_seats"].as_i64(), l["seats"].as_i64(), l["term"]["seats"].as_i64(), l["term"]["days_left"].as_i64()), (Some(3), Some(4), Some(1), Some(365)));
+    assert_eq!(
+        (l["lifetime_seats"].as_i64(), l["seats"].as_i64(), l["term"]["seats"].as_i64(), l["term"]["days_left"].as_i64()),
+        (Some(3), Some(4), Some(1), Some(365))
+    );
     let (renew, l) = buy("year", 1).await;
     assert_eq!((l["seats"].as_i64(), l["term"]["days_left"].as_i64()), (Some(4), Some(730)));
     assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "seats": 4, "plan": "lifetime" })), Some(&user), "en").await.json["error"], "seats_invalid");
@@ -769,7 +832,12 @@ async fn admins_see_each_macs_model_and_macos_version() {
     let key = sign_up(&s, "mac@example.com").await;
     let admin_key = sign_up(&s, "admin@example.com").await;
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
-    let r = post(&s, "/v1/auth/session", json!({ "email": "mac@example.com", "key": key, "device": { "id": "mac-m", "name": "Studio", "model": "Mac15,3", "os": "macOS 26.1" } })).await;
+    let r = post(
+        &s,
+        "/v1/auth/session",
+        json!({ "email": "mac@example.com", "key": key, "device": { "id": "mac-m", "name": "Studio", "model": "Mac15,3", "os": "macOS 26.1" } }),
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK);
     let detail = get(&s, "/v1/admin/accounts/mac@example.com", &admin).await.json;
     let mac = &detail["devices"].as_array().unwrap()[0];
@@ -841,10 +909,21 @@ async fn orders_are_bounded_owned_and_tokens_cannot_be_forged() {
 }
 
 /// A raw (non-JSON) request, as the app uploads report files.
-async fn call_raw(s: &Arc<Service>, method: &str, path: &str, body: Vec<u8>, token: Option<&str>, headers: &[(&str, &str)]) -> (StatusCode, Vec<u8>, Option<String>) {
+async fn call_raw(
+    s: &Arc<Service>,
+    method: &str,
+    path: &str,
+    body: Vec<u8>,
+    token: Option<&str>,
+    headers: &[(&str, &str)],
+) -> (StatusCode, Vec<u8>, Option<String>) {
     let mut req = Request::builder().method(method).uri(path).header(header::ACCEPT_LANGUAGE, "en").header("x-forwarded-for", "203.0.113.7");
-    if let Some(t) = token { req = req.header(header::AUTHORIZATION, format!("Bearer {t}")); }
-    for (k, v) in headers { req = req.header(*k, *v); }
+    if let Some(t) = token {
+        req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
+    }
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
     let res = account::router(s.clone()).oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
     let status = res.status();
     let disposition = res.headers().get(header::CONTENT_DISPOSITION).map(|v| v.to_str().unwrap().to_string());
@@ -861,11 +940,27 @@ async fn reports_activity_and_the_admin_overview() {
 
     // Anonymous crash report (before sign-in) and a linked diagnostics bundle.
     let crash = b"Sluice crash report\npanic: index out of bounds\n".to_vec();
-    let (st, body, _) = call_raw(&s, "POST", "/v1/reports?kind=crash&app_version=0.1.8&os=macOS%2015.1&model=Mac15%2C3&summary=panic%3A%20index%20out%20of%20bounds&file_name=crash.txt", crash.clone(), None, &[]).await;
+    let (st, body, _) = call_raw(
+        &s,
+        "POST",
+        "/v1/reports?kind=crash&app_version=0.1.8&os=macOS%2015.1&model=Mac15%2C3&summary=panic%3A%20index%20out%20of%20bounds&file_name=crash.txt",
+        crash.clone(),
+        None,
+        &[],
+    )
+    .await;
     assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
     let anon_id = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
     let zip = [b"PK\x03\x04".as_slice(), &[0u8; 100]].concat();
-    let (st, body, _) = call_raw(&s, "POST", "/v1/reports?kind=diagnostics&app_version=0.1.8&summary=no%20internet&description=Can%27t%20open%20sites%20after%20wake&file_name=diag.zip", zip.clone(), Some(&device), &[]).await;
+    let (st, body, _) = call_raw(
+        &s,
+        "POST",
+        "/v1/reports?kind=diagnostics&app_version=0.1.8&summary=no%20internet&description=Can%27t%20open%20sites%20after%20wake&file_name=diag.zip",
+        zip.clone(),
+        Some(&device),
+        &[],
+    )
+    .await;
     assert_eq!(st, StatusCode::CREATED);
     let diag_id = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
     assert_eq!(call_raw(&s, "POST", "/v1/reports?kind=spyware", vec![], None, &[]).await.0, StatusCode::BAD_REQUEST);
@@ -898,8 +993,16 @@ async fn reports_activity_and_the_admin_overview() {
     assert!(disposition.unwrap().contains("diag.zip"));
 
     // Triage is audited; deletion removes the file.
-    assert_eq!(call(&s, "POST", &format!("/v1/admin/reports/{anon_id}"), Some(json!({ "status": "resolved", "note": "fixed in 0.1.9" })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
-    assert_eq!(call(&s, "POST", &format!("/v1/admin/reports/{anon_id}"), Some(json!({ "status": "weird" })), Some(&admin), "en").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        call(&s, "POST", &format!("/v1/admin/reports/{anon_id}"), Some(json!({ "status": "resolved", "note": "fixed in 0.1.9" })), Some(&admin), "en")
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        call(&s, "POST", &format!("/v1/admin/reports/{anon_id}"), Some(json!({ "status": "weird" })), Some(&admin), "en").await.status,
+        StatusCode::BAD_REQUEST
+    );
     assert_eq!(get(&s, "/v1/admin/reports?status=open", &admin).await.json["reports"].as_array().unwrap().len(), 1);
     assert_eq!(get(&s, "/v1/admin/audit", &admin).await.json["entries"][0]["action"], "report.update");
 
@@ -938,7 +1041,8 @@ fn old_reports_are_pruned() {
     let store = Store::open(":memory:").unwrap();
     let mut r = sluice_server::reports::Report { id: "R1".into(), created: 1_000, kind: "crash".into(), ..Default::default() };
     store.insert_report(&r, b"old").unwrap();
-    r.id = "R2".into(); r.created = 200 * 86400;
+    r.id = "R2".into();
+    r.created = 200 * 86400;
     store.insert_report(&r, b"new").unwrap();
     store.sweep(200 * 86400).unwrap();
     assert!(store.report("R1").unwrap().is_none() && store.report_file("R1").unwrap().is_none());
@@ -958,15 +1062,22 @@ async fn upgrades_pay_the_difference_and_stacking_is_the_users_choice() {
             let order = call(&s, "POST", "/v1/orders", Some(body), Some(&user), "en").await;
             assert_eq!(order.status, StatusCode::CREATED, "{}", order.json);
             let id = order.json["order"]["id"].as_str().unwrap().to_string();
-            (order.json["order"]["amount"].as_i64().unwrap(), call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&admin), "en").await.json)
+            (
+                order.json["order"]["amount"].as_i64().unwrap(),
+                call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({})), Some(&admin), "en").await.json,
+            )
         }
     };
-    let option = |opts: &Value, plan: &str, seats: i64| opts["options"].as_array().unwrap().iter().find(|o| o["plan"] == plan && o["seats"] == seats).unwrap().clone();
+    let option =
+        |opts: &Value, plan: &str, seats: i64| opts["options"].as_array().unwrap().iter().find(|o| o["plan"] == plan && o["seats"] == seats).unwrap().clone();
 
     // On a trial there's nothing to upgrade.
     let opts = get(&s, "/v1/orders/options", &user).await.json;
     assert!(option(&opts, "lifetime", 1)["upgrade"].is_null());
-    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "plan": "lifetime", "seats": 1, "mode": "upgrade" })), Some(&user), "en").await.json["error"], "upgrade_nothing");
+    assert_eq!(
+        call(&s, "POST", "/v1/orders", Some(json!({ "plan": "lifetime", "seats": 1, "mode": "upgrade" })), Some(&user), "en").await.json["error"],
+        "upgrade_nothing"
+    );
 
     // A year for 1 Mac, then the matching lifetime for the difference.
     let (amount, _) = pay(json!({ "plan": "year", "seats": 1 })).await;
@@ -984,8 +1095,14 @@ async fn upgrades_pay_the_difference_and_stacking_is_the_users_choice() {
     assert_eq!((two["upgrade"]["amount"].as_i64(), two["upgrade"]["seats_after"].as_i64()), (Some(18000 - 10800), Some(2)));
     assert_eq!((two["add"]["amount"].as_i64(), two["add"]["seats_after"].as_i64()), (Some(18000), Some(3)));
     assert!(option(&opts, "lifetime", 1)["upgrade"].is_null(), "an upgrade can't keep or lower the seats");
-    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "plan": "lifetime", "seats": 1, "mode": "upgrade" })), Some(&user), "en").await.json["error"], "upgrade_seats");
-    assert_eq!(call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": 2, "mode": "upgrade" })), Some(&user), "en").await.json["error"], "bad_request");
+    assert_eq!(
+        call(&s, "POST", "/v1/orders", Some(json!({ "plan": "lifetime", "seats": 1, "mode": "upgrade" })), Some(&user), "en").await.json["error"],
+        "upgrade_seats"
+    );
+    assert_eq!(
+        call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": 2, "mode": "upgrade" })), Some(&user), "en").await.json["error"],
+        "bad_request"
+    );
     let (amount, l) = pay(json!({ "plan": "lifetime", "seats": 2, "mode": "upgrade" })).await;
     assert_eq!((amount, l["lifetime_seats"].as_i64()), (7200, Some(2)));
     let (amount, l) = pay(json!({ "plan": "lifetime", "seats": 2 })).await;
@@ -1003,9 +1120,10 @@ async fn back_office_orders_periods_and_replies() {
     let user = sign_in(&s, "bo@example.com", &key).await.json["token"].as_str().unwrap().to_string();
     let admin_key = sign_up(&s, "admin@example.com").await;
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
-    let order = |body: Value| { let (s, user) = (s.clone(), user.clone()); async move {
-        call(&s, "POST", "/v1/orders", Some(body), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string()
-    } };
+    let order = |body: Value| {
+        let (s, user) = (s.clone(), user.clone());
+        async move { call(&s, "POST", "/v1/orders", Some(body), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string() }
+    };
     let paid = order(json!({ "plan": "year", "seats": 2 })).await;
     call(&s, "POST", &format!("/v1/admin/orders/{paid}/paid"), Some(json!({ "method": "alipay" })), Some(&admin), "en").await;
     let pending = order(json!({ "plan": "lifetime", "seats": 1 })).await;
@@ -1013,7 +1131,10 @@ async fn back_office_orders_periods_and_replies() {
     // Orders in a period, by plan, with totals over the whole match.
     let today = sluice_server::account::iso(sluice_server::now() + sluice_server::manage::TZ)[..10].to_string();
     let found = get(&s, &format!("/v1/admin/orders/find?from={today}&to={today}"), &admin).await.json;
-    assert_eq!((found["totals"]["count"].as_i64(), found["totals"]["paid_amount"].as_i64(), found["totals"]["pending_amount"].as_i64()), (Some(2), Some(6000), Some(10800)));
+    assert_eq!(
+        (found["totals"]["count"].as_i64(), found["totals"]["paid_amount"].as_i64(), found["totals"]["pending_amount"].as_i64()),
+        (Some(2), Some(6000), Some(10800))
+    );
     assert_eq!(get(&s, &format!("/v1/admin/orders/find?plan=lifetime&from={today}&to={today}"), &admin).await.json["orders"].as_array().unwrap().len(), 1);
     assert_eq!(get(&s, "/v1/admin/orders/find?from=2020-01-01&to=2020-12-31", &admin).await.json["totals"]["count"], 0);
 
@@ -1032,17 +1153,26 @@ async fn back_office_orders_periods_and_replies() {
     // Detail shows what the payment replaced; notes can be corrected; pending orders cancel.
     let detail = get(&s, &format!("/v1/admin/orders/{paid}/detail"), &admin).await.json;
     assert_eq!((detail["order"]["status"].as_str(), detail["replaced"]["kind"].as_str()), (Some("paid"), Some("trial")));
-    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{paid}/note"), Some(json!({ "method": "bank", "note": "invoice 7" })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(&s, "POST", &format!("/v1/admin/orders/{paid}/note"), Some(json!({ "method": "bank", "note": "invoice 7" })), Some(&admin), "en").await.status,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(get(&s, &format!("/v1/admin/orders/{paid}/detail"), &admin).await.json["order"]["note"], "invoice 7");
     assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{paid}/cancel"), None, Some(&admin), "en").await.status, StatusCode::CONFLICT);
-    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{pending}/cancel"), Some(json!({ "note": "duplicate" })), Some(&admin), "en").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        call(&s, "POST", &format!("/v1/admin/orders/{pending}/cancel"), Some(json!({ "note": "duplicate" })), Some(&admin), "en").await.status,
+        StatusCode::NO_CONTENT
+    );
     assert_eq!(get(&s, &format!("/v1/admin/orders/{pending}/detail"), &admin).await.json["order"]["status"], "canceled");
 
     // This month and this year.
     let month = get(&s, "/v1/admin/summary?by=month&count=3", &admin).await.json;
     assert_eq!(month["periods"].as_array().unwrap().len(), 3);
     let now = &month["periods"][0];
-    assert_eq!((now["signups"].as_i64(), now["orders"].as_i64(), now["revenue"].as_i64(), now["revenue_year"].as_i64(), now["new_paying"].as_i64()), (Some(2), Some(1), Some(6000), Some(6000), Some(1)));
+    assert_eq!(
+        (now["signups"].as_i64(), now["orders"].as_i64(), now["revenue"].as_i64(), now["revenue_year"].as_i64(), now["new_paying"].as_i64()),
+        (Some(2), Some(1), Some(6000), Some(6000), Some(1))
+    );
     assert_eq!(month["periods"][1]["revenue"], 0);
     let year = get(&s, "/v1/admin/summary?by=year&count=2", &admin).await.json;
     assert_eq!((year["periods"][0]["period"].as_str().unwrap().len(), year["periods"][0]["revenue"].as_i64()), (4, Some(6000)));
@@ -1053,18 +1183,41 @@ async fn back_office_orders_periods_and_replies() {
     let (_, body, _) = call_raw(&s, "POST", "/v1/reports?kind=crash&summary=boom&contact=not-an-email", vec![], None, &[]).await;
     let without = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
     assert_eq!(get(&s, &format!("/v1/admin/reports/{with}"), &admin).await.json["contact"], "anon@example.com");
-    let r = call(&s, "POST", &format!("/v1/admin/reports/{with}/reply"), Some(json!({ "message": "Try turning off IPv6.", "status": "resolved" })), Some(&admin), "en").await;
+    let r = call(
+        &s,
+        "POST",
+        &format!("/v1/admin/reports/{with}/reply"),
+        Some(json!({ "message": "Try turning off IPv6.", "status": "resolved" })),
+        Some(&admin),
+        "en",
+    )
+    .await;
     assert_eq!((r.status, r.json["sent_to"].as_str()), (StatusCode::OK, Some("anon@example.com")));
-    assert!(s.mailer.sent().iter().any(|(to, n)| to == "anon@example.com" && matches!(n, Notice::ReportReply { message, .. } if message == "Try turning off IPv6.")));
+    assert!(s
+        .mailer
+        .sent()
+        .iter()
+        .any(|(to, n)| to == "anon@example.com" && matches!(n, Notice::ReportReply { message, .. } if message == "Try turning off IPv6.")));
     let detail = get(&s, &format!("/v1/admin/reports/{with}"), &admin).await.json;
     assert_eq!((detail["status"].as_str(), detail["replies"][0]["admin"].as_str()), (Some("resolved"), Some("admin@example.com")));
-    assert_eq!(call(&s, "POST", &format!("/v1/admin/reports/{without}/reply"), Some(json!({ "message": "hi" })), Some(&admin), "en").await.json["error"], "no_contact");
+    assert_eq!(
+        call(&s, "POST", &format!("/v1/admin/reports/{without}/reply"), Some(json!({ "message": "hi" })), Some(&admin), "en").await.json["error"],
+        "no_contact"
+    );
     // A signed-in report defaults to the account's address.
     let device = device_sign_in(&s, "bo@example.com", &key, "mac-bo").await.json["token"].as_str().unwrap().to_string();
     let (_, body, _) = call_raw(&s, "POST", "/v1/reports?kind=diagnostics&summary=x", vec![], Some(&device), &[]).await;
     let mine = serde_json::from_slice::<Value>(&body).unwrap()["id"].as_str().unwrap().to_string();
     assert_eq!(get(&s, &format!("/v1/admin/reports/{mine}"), &admin).await.json["contact"], "bo@example.com");
-    assert_eq!(get(&s, "/v1/admin/audit", &admin).await.json["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "report.reply" || e["action"] == "order.cancel" || e["action"] == "order.note").count(), 3);
+    assert_eq!(
+        get(&s, "/v1/admin/audit", &admin).await.json["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["action"] == "report.reply" || e["action"] == "order.cancel" || e["action"] == "order.note")
+            .count(),
+        3
+    );
 }
 
 #[tokio::test]
@@ -1075,12 +1228,21 @@ async fn batch_actions_check_each_row() {
     let other_key = sign_up(&s, "other@example.com").await;
     let admin_key = sign_up(&s, "admin@example.com").await;
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
-    let order = |seats: i64| { let (s, user) = (s.clone(), user.clone()); async move {
-        call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": seats })), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string()
-    } };
+    let order = |seats: i64| {
+        let (s, user) = (s.clone(), user.clone());
+        async move {
+            call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": seats })), Some(&user), "en").await.json["order"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
     let (a, b, paid) = (order(1).await, order(2).await, order(3).await);
     call(&s, "POST", &format!("/v1/admin/orders/{paid}/paid"), Some(json!({ "method": "bank" })), Some(&admin), "en").await;
-    let batch = |body: Value| { let (s, admin) = (s.clone(), admin.clone()); async move { call(&s, "POST", "/v1/admin/batch", Some(body), Some(&admin), "en").await } };
+    let batch = |body: Value| {
+        let (s, admin) = (s.clone(), admin.clone());
+        async move { call(&s, "POST", "/v1/admin/batch", Some(body), Some(&admin), "en").await }
+    };
 
     // Cancel goes through for pending orders only; the paid one is skipped with a reason.
     let r = batch(json!({ "kind": "orders", "action": "cancel", "ids": [a, paid], "note": "bulk" })).await.json;
@@ -1125,9 +1287,15 @@ async fn users_remove_orders_from_their_own_list() {
     let other = sign_in(&s, "nosy@example.com", &other_key).await.json["token"].as_str().unwrap().to_string();
     let admin_key = sign_up(&s, "admin@example.com").await;
     let admin = sign_in(&s, "admin@example.com", &admin_key).await.json["token"].as_str().unwrap().to_string();
-    let order = |seats: i64| { let (s, user) = (s.clone(), user.clone()); async move {
-        call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": seats })), Some(&user), "en").await.json["order"]["id"].as_str().unwrap().to_string()
-    } };
+    let order = |seats: i64| {
+        let (s, user) = (s.clone(), user.clone());
+        async move {
+            call(&s, "POST", "/v1/orders", Some(json!({ "plan": "year", "seats": seats })), Some(&user), "en").await.json["order"]["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
     let (pending, paid) = (order(1).await, order(2).await);
     call(&s, "POST", &format!("/v1/admin/orders/{paid}/paid"), Some(json!({ "method": "bank" })), Some(&admin), "en").await;
 
@@ -1159,16 +1327,43 @@ async fn system_page_and_bulk_extension() {
 
     // A trial gets 30 more days; a bad day count is refused.
     let before = get(&s, "/v1/license", &user).await.json["days_left"].as_i64().unwrap();
-    let r = call(&s, "POST", "/v1/admin/batch", Some(json!({ "kind": "accounts", "action": "extend", "ids": ["long@example.com"], "days": 30 })), Some(&admin), "en").await.json;
+    let r = call(
+        &s,
+        "POST",
+        "/v1/admin/batch",
+        Some(json!({ "kind": "accounts", "action": "extend", "ids": ["long@example.com"], "days": 30 })),
+        Some(&admin),
+        "en",
+    )
+    .await
+    .json;
     assert_eq!(r["done"], 1);
     assert_eq!(get(&s, "/v1/license", &user).await.json["days_left"].as_i64().unwrap(), before + 30);
-    assert_eq!(call(&s, "POST", "/v1/admin/batch", Some(json!({ "kind": "accounts", "action": "extend", "ids": ["long@example.com"], "days": 0 })), Some(&admin), "en").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        call(
+            &s,
+            "POST",
+            "/v1/admin/batch",
+            Some(json!({ "kind": "accounts", "action": "extend", "ids": ["long@example.com"], "days": 0 })),
+            Some(&admin),
+            "en"
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
 }
 
 #[tokio::test]
 async fn guard_presets_are_shared_reported_and_retired() {
     let s = service();
-    sluice_server::guard::import(&s.store, &json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com"], "app-prefixes": ["com.openai."]}}}), "seed", 1).unwrap();
+    sluice_server::guard::import(
+        &s.store,
+        &json!({"version": 1, "presets": {"chatgpt": {"domains": ["chatgpt.com"], "app-prefixes": ["com.openai."]}}}),
+        "seed",
+        1,
+    )
+    .unwrap();
     // The list, then 304 while nothing changed.
     let res = account::router(s.clone()).oneshot(Request::get("/v1/guard/presets").body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
@@ -1176,7 +1371,9 @@ async fn guard_presets_are_shared_reported_and_retired() {
     let again = Request::get("/v1/guard/presets").header(header::IF_NONE_MATCH, &etag).body(Body::empty()).unwrap();
     assert_eq!(account::router(s.clone()).oneshot(again).await.unwrap().status(), StatusCode::NOT_MODIFIED);
     // A found vendor app is published to everyone at once, and the revision moves.
-    let r = post(&s, "/v1/guard/reports", json!({"device": "install-1234", "items": [{"preset": "chatgpt", "kind": "app", "value": "com.openai.sky.CUAService"}]})).await;
+    let r =
+        post(&s, "/v1/guard/reports", json!({"device": "install-1234", "items": [{"preset": "chatgpt", "kind": "app", "value": "com.openai.sky.CUAService"}]}))
+            .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     assert_eq!(r.json["published"][0]["value"], "com.openai.sky.cuaservice");
     let stale = Request::get("/v1/guard/presets").header(header::IF_NONE_MATCH, &etag).body(Body::empty()).unwrap();
@@ -1186,7 +1383,15 @@ async fn guard_presets_are_shared_reported_and_retired() {
     // An admin retires an entry; everyone is told to drop it.
     let key = sign_up(&s, "admin@example.com").await;
     let admin = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
-    let r = call(&s, "POST", "/v1/admin/guard", Some(json!({"preset": "chatgpt", "kind": "app", "value": "com.openai.sky.cuaservice", "status": "retired"})), Some(&admin), "en").await;
+    let r = call(
+        &s,
+        "POST",
+        "/v1/admin/guard",
+        Some(json!({"preset": "chatgpt", "kind": "app", "value": "com.openai.sky.cuaservice", "status": "retired"})),
+        Some(&admin),
+        "en",
+    )
+    .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     assert_eq!(r.json["changed"], true);
     let feed = call(&s, "GET", "/v1/guard/presets", None, None, "en").await.json;
@@ -1205,9 +1410,20 @@ async fn import_compatibility_counters_are_summed_per_key_across_devices() {
     let first = device_sign_in(&s, "compat@example.com", &key, "mac-a").await.json["token"].as_str().unwrap().to_string();
     let other = sign_up(&s, "compat-b@example.com").await;
     let second = device_sign_in(&s, "compat-b@example.com", &other, "mac-b").await.json["token"].as_str().unwrap().to_string();
-    for (device, body) in [(&first, r#"{"format:clash":1,"node-option:smux":3}"#), (&first, r#"{"format:clash":1,"node-option:smux":1}"#),
-                           (&second, r#"{"format:surge":1,"node-option:smux":2,"rule-type:SUB-RULE":1}"#)] {
-        let (st, _, _) = call_raw(&s, "POST", "/v1/reports?kind=import-compat&app_version=1.0.11&summary=Profile%20import%20compatibility", body.as_bytes().to_vec(), Some(device), &[]).await;
+    for (device, body) in [
+        (&first, r#"{"format:clash":1,"node-option:smux":3}"#),
+        (&first, r#"{"format:clash":1,"node-option:smux":1}"#),
+        (&second, r#"{"format:surge":1,"node-option:smux":2,"rule-type:SUB-RULE":1}"#),
+    ] {
+        let (st, _, _) = call_raw(
+            &s,
+            "POST",
+            "/v1/reports?kind=import-compat&app_version=1.0.11&summary=Profile%20import%20compatibility",
+            body.as_bytes().to_vec(),
+            Some(device),
+            &[],
+        )
+        .await;
         assert_eq!(st, StatusCode::CREATED);
     }
     let user = sign_in(&s, "compat@example.com", &key).await.json["token"].as_str().unwrap().to_string();
@@ -1238,19 +1454,28 @@ async fn report_download_encodes_untrusted_filenames_instead_of_panicking() {
 #[tokio::test]
 async fn forged_installations_cannot_publish_hosts_without_admin_review() {
     let s = service();
-    sluice_server::guard::import(&s.store, &json!({"presets": {"chatgpt": {"domains": ["chatgpt.com"], "companions": ["already.example"]}}}), "auto", 1).unwrap();
+    sluice_server::guard::import(&s.store, &json!({"presets": {"chatgpt": {"domains": ["chatgpt.com"], "companions": ["already.example"]}}}), "auto", 1)
+        .unwrap();
     let revision = sluice_server::guard::revision(&s.store).unwrap();
     for device in ["forged-0001", "forged-0002", "forged-0003"] {
-        let r = post(&s, "/v1/guard/reports", json!({"device": device, "items": [
-            {"preset": "chatgpt", "kind": "host", "value": "new.example"},
-            {"preset": "chatgpt", "kind": "host", "value": "reject.example"}
-        ]})).await;
+        let r = post(
+            &s,
+            "/v1/guard/reports",
+            json!({"device": device, "items": [
+                {"preset": "chatgpt", "kind": "host", "value": "new.example"},
+                {"preset": "chatgpt", "kind": "host", "value": "reject.example"}
+            ]}),
+        )
+        .await;
         assert_eq!(r.status, StatusCode::OK);
         assert_eq!(r.json["published"], json!([]));
     }
     assert_eq!(sluice_server::guard::revision(&s.store).unwrap(), revision);
     assert_eq!(sluice_server::guard::feed(&s.store).unwrap()["presets"]["chatgpt"]["companions"], json!(["already.example"]));
-    assert_eq!(post(&s, "/v1/admin/guard", json!({"preset":"chatgpt", "kind":"companion", "value":"new.example", "status":"active"})).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        post(&s, "/v1/admin/guard", json!({"preset":"chatgpt", "kind":"companion", "value":"new.example", "status":"active"})).await.status,
+        StatusCode::UNAUTHORIZED
+    );
     let key = sign_up(&s, "admin@example.com").await;
     let token = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
     let pending = get(&s, "/v1/admin/guard", &token).await.json;
@@ -1258,7 +1483,8 @@ async fn forged_installations_cannot_publish_hosts_without_admin_review() {
     assert_eq!(pending["reported_hosts"][0]["devices"], 3);
     assert_eq!(pending["quorum"], 3);
     for (host, status) in [("new.example", "active"), ("reject.example", "retired")] {
-        let r = call(&s, "POST", "/v1/admin/guard", Some(json!({"preset":"chatgpt", "kind":"companion", "value":host, "status":status})), Some(&token), "en").await;
+        let r =
+            call(&s, "POST", "/v1/admin/guard", Some(json!({"preset":"chatgpt", "kind":"companion", "value":host, "status":status})), Some(&token), "en").await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.json);
     }
     assert_eq!(get(&s, "/v1/admin/guard", &token).await.json["reported_hosts"], json!([]));
@@ -1290,13 +1516,18 @@ async fn stale_upgrade_settlement_is_a_conflict_and_preserves_purchased_seats() 
     let key = sign_up(&s, "admin@example.com").await;
     let token = sign_in(&s, "admin@example.com", &key).await.json["token"].as_str().unwrap().to_string();
     let account = s.store.account("admin@example.com").unwrap().unwrap();
-    s.store.set_license(account.id, &sluice_server::store::License { kind: "paid".into(), seats: 0, expires: 0, lifetime_seats: 1 }, sluice_server::now()).unwrap();
+    s.store
+        .set_license(account.id, &sluice_server::store::License { kind: "paid".into(), seats: 0, expires: 0, lifetime_seats: 1 }, sluice_server::now())
+        .unwrap();
     let upgrade = call(&s, "POST", "/v1/orders", Some(json!({"plan":"lifetime", "mode":"upgrade", "seats":2})), Some(&token), "en").await;
     assert_eq!(upgrade.status, StatusCode::CREATED);
     let id = upgrade.json["order"]["id"].as_str().unwrap();
     let purchase = call(&s, "POST", "/v1/orders", Some(json!({"plan":"lifetime", "mode":"add", "seats":3})), Some(&token), "en").await;
     let purchase_id = purchase.json["order"]["id"].as_str().unwrap();
-    assert_eq!(call(&s, "POST", &format!("/v1/admin/orders/{purchase_id}/paid"), Some(json!({"method":"bank"})), Some(&token), "en").await.status, StatusCode::OK);
+    assert_eq!(
+        call(&s, "POST", &format!("/v1/admin/orders/{purchase_id}/paid"), Some(json!({"method":"bank"})), Some(&token), "en").await.status,
+        StatusCode::OK
+    );
     let r = call(&s, "POST", &format!("/v1/admin/orders/{id}/paid"), Some(json!({"method":"bank"})), Some(&token), "en").await;
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.json);
     assert_eq!(s.store.license(account.id).unwrap().unwrap().lifetime_seats, 4);

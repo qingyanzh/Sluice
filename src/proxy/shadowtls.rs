@@ -36,15 +36,21 @@ impl ShadowTlsOpts {
             None | Some("3") => {}
             Some(v) => bail!("shadow-tls-version {v} is not supported; only version 3 is"),
         }
-        if password.is_empty() { bail!("shadow-tls-password is empty"); }
-        if sni.trim().is_empty() { bail!("shadow-tls-sni is empty"); }
+        if password.is_empty() {
+            bail!("shadow-tls-password is empty");
+        }
+        if sni.trim().is_empty() {
+            bail!("shadow-tls-sni is empty");
+        }
         Ok(ShadowTlsOpts { password: password.into(), sni: sni.trim().into() })
     }
 }
 
 fn mac(password: &[u8], init: &[&[u8]]) -> HmacSha1 {
     let mut h = HmacSha1::new_from_slice(password).expect("HMAC takes any key length");
-    for part in init { h.update(part); }
+    for part in init {
+        h.update(part);
+    }
     h
 }
 
@@ -86,7 +92,9 @@ impl HandshakeAuth {
     /// Checks the server's tag on an encrypted handshake record and unmasks it.
     pub(crate) fn unwrap_handshake_record(&mut self, body: &[u8]) -> Result<Vec<u8>> {
         let h = self.hmac_sr.as_mut().ok_or_else(|| anyhow!("ShadowTLS: encrypted record before ServerHello"))?;
-        if body.len() < 4 { bail!("ShadowTLS: short handshake record"); }
+        if body.len() < 4 {
+            bail!("ShadowTLS: short handshake record");
+        }
         let mut next = h.clone();
         next.update(&body[4..]);
         if tag(&next) != body[..4] {
@@ -100,7 +108,9 @@ impl HandshakeAuth {
 }
 
 fn xor(data: &mut [u8], key: &[u8; 32]) {
-    for (i, b) in data.iter_mut().enumerate() { *b ^= key[i % 32]; }
+    for (i, b) in data.iter_mut().enumerate() {
+        *b ^= key[i % 32];
+    }
 }
 
 /// Connects through a ShadowTLS v3 server; the returned stream carries the inner protocol.
@@ -126,7 +136,9 @@ fn relay(stream: BoxStream, mut up: HmacSha1, mut down: HmacSha1, mut leftover: 
                 Ok(0) | Err(_) => break,
                 Ok(n) => n,
             };
-            if wr.write_all(&seal(&mut up, &buf[..n])).await.is_err() { return; }
+            if wr.write_all(&seal(&mut up, &buf[..n])).await.is_err() {
+                return;
+            }
         }
         let _ = wr.shutdown().await;
     });
@@ -141,12 +153,22 @@ fn relay(stream: BoxStream, mut up: HmacSha1, mut down: HmacSha1, mut leftover: 
             if let Some(h) = leftover.as_mut() {
                 let mut next = h.clone();
                 next.update(&body[4..]);
-                if tag(&next) == body[..4] { *h = next; continue; }
+                if tag(&next) == body[..4] {
+                    *h = next;
+                    continue;
+                }
                 leftover = None;
             }
             match open(&mut down, &body) {
-                Some(data) => if iwr.write_all(data).await.is_err() { break },
-                None => { log::debug!("ShadowTLS: record failed verification; closing"); break }
+                Some(data) => {
+                    if iwr.write_all(data).await.is_err() {
+                        break;
+                    }
+                }
+                None => {
+                    log::debug!("ShadowTLS: record failed verification; closing");
+                    break;
+                }
             }
         }
         let _ = iwr.shutdown().await;
@@ -170,7 +192,9 @@ fn seal(h: &mut HmacSha1, data: &[u8]) -> Vec<u8> {
 fn open<'a>(h: &mut HmacSha1, body: &'a [u8]) -> Option<&'a [u8]> {
     h.update(&body[4..]);
     let t = tag(h);
-    if t != body[..4] { return None; }
+    if t != body[..4] {
+        return None;
+    }
     h.update(&t);
     Some(&body[4..])
 }
@@ -268,7 +292,10 @@ mod config_tests {
 
     #[test]
     fn surge_line_link_and_yaml_forms() {
-        let (name, def) = parse_proxy("HK = ss, hk.example, 443, encrypt-method=aes-128-gcm, password=pw, shadow-tls-password=stls, shadow-tls-sni=www.apple.com, shadow-tls-version=3").unwrap();
+        let (name, def) = parse_proxy(
+            "HK = ss, hk.example, 443, encrypt-method=aes-128-gcm, password=pw, shadow-tls-password=stls, shadow-tls-sni=www.apple.com, shadow-tls-version=3",
+        )
+        .unwrap();
         assert_eq!((stls(&def).password.as_str(), stls(&def).sni.as_str()), ("stls", "www.apple.com"));
         // The line written back parses to the same node.
         let (_, again) = parse_proxy(&def.to_line(&name)).unwrap();
@@ -283,7 +310,8 @@ mod config_tests {
             assert!(err.contains(reason), "{line}: {err}");
         }
 
-        let (nodes, errors) = crate::subscription::parse("ss://YWVzLTEyOC1nY206cHc@hk.example:443?plugin=shadow-tls%3Bhost%3Dwww.apple.com%3Bpassword%3Dstls%3Bversion%3D3#HK\n");
+        let (nodes, errors) =
+            crate::subscription::parse("ss://YWVzLTEyOC1nY206cHc@hk.example:443?plugin=shadow-tls%3Bhost%3Dwww.apple.com%3Bpassword%3Dstls%3Bversion%3D3#HK\n");
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(stls(&nodes[0].1).sni, "www.apple.com");
 

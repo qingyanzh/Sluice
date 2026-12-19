@@ -89,7 +89,9 @@ async fn serve(wire: tokio::io::DuplexStream) -> Vec<(u16, Target)> {
                 tokio::spawn(async move {
                     while let Some(Ok(data)) = body.data().await {
                         let _ = body.flow_control().release_capacity(data.len());
-                        if bridge_wr.write_all(&data).await.is_err() { break; }
+                        if bridge_wr.write_all(&data).await.is_err() {
+                            break;
+                        }
                     }
                     let _ = bridge_wr.shutdown().await;
                 });
@@ -97,10 +99,15 @@ async fn serve(wire: tokio::io::DuplexStream) -> Vec<(u16, Target)> {
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 16384];
                     while let Ok(n) = bridge_rd.read(&mut buf).await {
-                        if n == 0 { let _ = send.send_data(Bytes::new(), true); break; }
+                        if n == 0 {
+                            let _ = send.send_data(Bytes::new(), true);
+                            break;
+                        }
                         send.reserve_capacity(n);
                         let _ = std::future::poll_fn(|cx| send.poll_capacity(cx)).await;
-                        if send.send_data(Bytes::copy_from_slice(&buf[..n]), false).is_err() { break; }
+                        if send.send_data(Bytes::copy_from_slice(&buf[..n]), false).is_err() {
+                            break;
+                        }
                     }
                 });
                 tokio::spawn(serve_stream(Box::new(app), seen.clone()));
@@ -118,7 +125,9 @@ async fn serve_smux(wire: BoxStream, seen: Arc<StdMutex<Vec<(u16, Target)>>>) {
     let mut streams: HashMap<u32, tokio::io::WriteHalf<tokio::io::DuplexStream>> = HashMap::new();
     loop {
         let mut head = [0u8; 8];
-        if rd.read_exact(&mut head).await.is_err() { break; }
+        if rd.read_exact(&mut head).await.is_err() {
+            break;
+        }
         assert_eq!(head[0], 1);
         let len = u16::from_le_bytes([head[2], head[3]]) as usize;
         let sid = u32::from_le_bytes(head[4..8].try_into().unwrap());
@@ -136,13 +145,21 @@ async fn serve_smux(wire: BoxStream, seen: Arc<StdMutex<Vec<(u16, Target)>>>) {
                     loop {
                         let n = bridge_rd.read(&mut buf).await.unwrap_or(0);
                         let frame = if n == 0 { smux_frame(CMD_FIN, sid, &[]) } else { smux_frame(CMD_PSH, sid, &buf[..n]) };
-                        if out.lock().await.write_all(&frame).await.is_err() || n == 0 { break; }
+                        if out.lock().await.write_all(&frame).await.is_err() || n == 0 {
+                            break;
+                        }
                     }
                 });
                 tokio::spawn(serve_stream(Box::new(app), seen.clone()));
             }
-            CMD_PSH => { let _ = streams.get_mut(&sid).unwrap().write_all(&payload).await; }
-            CMD_FIN => { if let Some(mut s) = streams.remove(&sid) { let _ = s.shutdown().await; } }
+            CMD_PSH => {
+                let _ = streams.get_mut(&sid).unwrap().write_all(&payload).await;
+            }
+            CMD_FIN => {
+                if let Some(mut s) = streams.remove(&sid) {
+                    let _ = s.shutdown().await;
+                }
+            }
             _ => {}
         }
     }
@@ -202,11 +219,7 @@ async fn streams_share_one_session_over_smux_and_h2mux_with_and_without_padding(
             let (session, server) = session_over_test_server(MuxOptions { protocol, padding, only_tcp: false }).await;
             let big: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
             let targets = [Target::new("a.example", 443), Target::new("192.0.2.1", 80), Target::new("2001:db8::1", 8443)];
-            let (a, b, c) = tokio::join!(
-                echo(&session, &targets[0], b"hello"),
-                echo(&session, &targets[1], &big),
-                echo(&session, &targets[2], b"three"),
-            );
+            let (a, b, c) = tokio::join!(echo(&session, &targets[0], b"hello"), echo(&session, &targets[1], &big), echo(&session, &targets[2], b"three"),);
             assert_eq!(a.unwrap(), b"hello", "{protocol:?} padding={padding}");
             assert_eq!(b.unwrap(), big, "{protocol:?} padding={padding}");
             assert_eq!(c.unwrap(), b"three");
@@ -243,7 +256,8 @@ async fn udp_rides_a_stream_in_packet_addr_mode() {
 
 #[test]
 fn options_round_trip_through_node_line_parameters() {
-    let mut params: HashMap<String, String> = [("smux", "true"), ("smux-protocol", "smux"), ("smux-padding", "true")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let mut params: HashMap<String, String> =
+        [("smux", "true"), ("smux-protocol", "smux"), ("smux-padding", "true")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let options = MuxOptions::take(&mut params).unwrap().unwrap();
     assert!(params.is_empty());
     assert_eq!(options.parts(), ["smux=true", "smux-protocol=smux", "smux-padding=true"]);

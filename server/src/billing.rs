@@ -60,7 +60,13 @@ pub fn routes() -> Router<AppState> {
 }
 
 fn status(license: &License, now: i64) -> &'static str {
-    if license.seats_now(now) == 0 { "expired" } else if license.kind_now() == "trial" { "trial" } else { "active" }
+    if license.seats_now(now) == 0 {
+        "expired"
+    } else if license.kind_now() == "trial" {
+        "trial"
+    } else {
+        "active"
+    }
 }
 
 /// The license as the account page and the app show it.
@@ -94,9 +100,15 @@ pub fn sign_token(s: &Service, payload: &Value) -> String {
 }
 
 async fn plans(State(s): State<AppState>) -> Json<Value> {
-    let plans: Vec<Value> = ["year", "lifetime"].iter().flat_map(|plan| (1..=3).map(move |n| json!({
+    let plans: Vec<Value> =
+        ["year", "lifetime"]
+            .iter()
+            .flat_map(|plan| {
+                (1..=3).map(move |n| json!({
         "plan": plan, "seats": n, "amount": price(plan, n), "currency": CURRENCY, "days": if *plan == "year" { json!(365) } else { Value::Null },
-    }))).collect();
+    }))
+            })
+            .collect();
     Json(json!({ "plans": plans, "trial_days": s.config.trial_seconds / 86400, "payment_note": s.config.payment_note }))
 }
 
@@ -114,19 +126,24 @@ async fn license(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
         // The app checks in about hourly: that's the daily-activity signal, with its version.
         let version = headers.get("x-sluice-version").and_then(|v| v.to_str().ok()).unwrap_or("");
         let version: String = version.chars().filter(|c| c.is_ascii_graphic()).take(40).collect();
-        if let Err(e) = s.store.record_activity(account.id, device, &version, now) { tracing::warn!("activity: {e}"); }
+        if let Err(e) = s.store.record_activity(account.id, device, &version, now) {
+            tracing::warn!("activity: {e}");
+        }
         let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
-        let token = sign_token(&s, &json!({
-            "v": 1,
-            "email": account.email,
-            "device": device,
-            "kind": license.kind_now(),
-            "seats": license.seats_now(now),
-            "expires": license.expires_now(),
-            "issued": now,
-            // Yearly seats on top of lifetime ones end with their year: re-sign by then.
-            "valid_until": (if license.lifetime_seats > 0 && license.term_active(now) { license.expires } else { license.expires_now() }).min(now + TOKEN_TTL),
-        }));
+        let token = sign_token(
+            &s,
+            &json!({
+                "v": 1,
+                "email": account.email,
+                "device": device,
+                "kind": license.kind_now(),
+                "seats": license.seats_now(now),
+                "expires": license.expires_now(),
+                "issued": now,
+                // Yearly seats on top of lifetime ones end with their year: re-sign by then.
+                "valid_until": (if license.lifetime_seats > 0 && license.term_active(now) { license.expires } else { license.expires_now() }).min(now + TOKEN_TTL),
+            }),
+        );
         body["token"] = json!(token);
         body["device_id"] = json!(device);
     }
@@ -145,11 +162,15 @@ async fn deactivate(State(s): State<AppState>, headers: HeaderMap) -> ApiResult 
 #[derive(Deserialize)]
 struct OrderBody {
     seats: i64,
-    #[serde(default = "default_plan")] plan: String,
-    #[serde(default = "default_mode")] mode: String,
+    #[serde(default = "default_plan")]
+    plan: String,
+    #[serde(default = "default_mode")]
+    mode: String,
 }
 
-pub(crate) fn default_mode() -> String { "add".into() }
+pub(crate) fn default_mode() -> String {
+    "add".into()
+}
 
 /// What an order costs given the license the account has now.
 /// - `add`: the plan's price; lifetime seats stack, a year adds or extends yearly seats.
@@ -162,8 +183,12 @@ pub fn quote(license: &License, plan: &str, seats: i64, mode: &str, now: i64) ->
         "add" => Ok(full),
         "upgrade" if plan == "lifetime" => {
             let year_seats = if license.kind == "paid" && license.term_active(now) { license.seats } else { 0 };
-            if license.lifetime_seats == 0 && year_seats == 0 { return Err("upgrade_nothing"); }
-            if seats <= license.lifetime_seats || seats < license.lifetime_seats + year_seats { return Err("upgrade_seats"); }
+            if license.lifetime_seats == 0 && year_seats == 0 {
+                return Err("upgrade_nothing");
+            }
+            if seats <= license.lifetime_seats || seats < license.lifetime_seats + year_seats {
+                return Err("upgrade_seats");
+            }
             let lifetime_credit = if license.lifetime_seats > 0 { price("lifetime", license.lifetime_seats).ok_or("upgrade_seats")? } else { 0 };
             let year_credit = if year_seats > 0 { price("year", year_seats).unwrap_or(0) } else { 0 };
             Ok((full - lifetime_credit - year_credit).max(0))
@@ -172,7 +197,9 @@ pub fn quote(license: &License, plan: &str, seats: i64, mode: &str, now: i64) ->
     }
 }
 
-pub(crate) fn default_plan() -> String { "year".into() }
+pub(crate) fn default_plan() -> String {
+    "year".into()
+}
 
 fn order_json(o: &crate::store::Order) -> Value {
     json!({
@@ -189,8 +216,7 @@ async fn orders(State(s): State<AppState>, headers: HeaderMap) -> ApiResult {
     let lang = lang(&headers);
     let (_, account) = s.signed_in(&headers, lang)?;
     let hidden = s.store.hidden_orders(account.id).map_err(|e| ApiError::internal(lang, e))?;
-    let orders: Vec<_> = s.store.orders_for(account.id).map_err(|e| ApiError::internal(lang, e))?
-        .into_iter().filter(|o| !hidden.contains(&o.id)).collect();
+    let orders: Vec<_> = s.store.orders_for(account.id).map_err(|e| ApiError::internal(lang, e))?.into_iter().filter(|o| !hidden.contains(&o.id)).collect();
     Ok(Json(json!({ "orders": orders_json(&orders), "payment_note": s.config.payment_note })).into_response())
 }
 
@@ -201,7 +227,11 @@ async fn order_options(State(s): State<AppState>, headers: HeaderMap) -> ApiResu
     let (_, account) = s.signed_in(&headers, lang)?;
     let now = crate::now();
     let license = s.store.ensure_license(account.id, now, s.config.trial_seconds).map_err(|e| ApiError::internal(lang, e))?;
-    let options: Vec<Value> = ["year", "lifetime"].iter().flat_map(|plan| (1..=3).map(|seats| {
+    let options: Vec<Value> =
+        ["year", "lifetime"]
+            .iter()
+            .flat_map(|plan| {
+                (1..=3).map(|seats| {
         let after = |mode: &str| {
             let mut l = license.clone();
             apply_to(&mut l, plan, mode, seats, now);
@@ -212,7 +242,9 @@ async fn order_options(State(s): State<AppState>, headers: HeaderMap) -> ApiResu
             "add": { "amount": quote(&license, plan, seats, "add", now).ok(), "seats_after": after("add") },
             "upgrade": quote(&license, plan, seats, "upgrade", now).ok().map(|amount| json!({ "amount": amount, "seats_after": after("upgrade") })),
         })
-    }).collect::<Vec<_>>()).collect();
+    }).collect::<Vec<_>>()
+            })
+            .collect();
     Ok(Json(json!({ "options": options, "license": license_json(&s, account.id, lang)? })).into_response())
 }
 
@@ -234,7 +266,10 @@ async fn create_order(State(s): State<AppState>, headers: HeaderMap, body: Bytes
 async fn cancel_order(State(s): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> ApiResult {
     let lang = lang(&headers);
     let (_, account) = s.signed_in(&headers, lang)?;
-    let (order, _) = s.store.order(&id).map_err(|e| ApiError::internal(lang, e))?
+    let (order, _) = s
+        .store
+        .order(&id)
+        .map_err(|e| ApiError::internal(lang, e))?
         .filter(|(_, owner)| *owner == account.id)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", lang))?;
     if order.status != "pending" {
@@ -252,9 +287,8 @@ async fn remove_order(State(s): State<AppState>, headers: HeaderMap, Path(id): P
     let lang = lang(&headers);
     let (_, account) = s.signed_in(&headers, lang)?;
     let e = |err| ApiError::internal(lang, err);
-    let (order, _) = s.store.order(&id).map_err(e)?
-        .filter(|(_, owner)| *owner == account.id)
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", lang))?;
+    let (order, _) =
+        s.store.order(&id).map_err(e)?.filter(|(_, owner)| *owner == account.id).ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", lang))?;
     if order.status == "pending" {
         s.store.update_order(&id, "pending", "canceled", None, &order.method, &order.note).map_err(e)?;
     }
@@ -276,7 +310,9 @@ pub fn apply_to(license: &mut License, plan: &str, mode: &str, seats: i64, now: 
             return;
         }
         license.lifetime_seats = license.lifetime_seats.saturating_add(seats);
-        if license.kind == "trial" { *license = License { kind: "paid".into(), seats: 0, expires: 0, ..license.clone() }; }
+        if license.kind == "trial" {
+            *license = License { kind: "paid".into(), seats: 0, expires: 0, ..license.clone() };
+        }
     } else {
         let live_year = license.kind == "paid" && license.expires > now && license.seats > 0;
         let base = if live_year { license.expires } else { now };

@@ -29,7 +29,14 @@ pub fn normalize_key(input: &str) -> Option<String> {
     if s.len() == 19 && s.starts_with("SLC") {
         s.drain(..3);
     }
-    let s: String = s.chars().map(|c| match c { 'O' => '0', 'I' | 'L' => '1', c => c }).collect();
+    let s: String = s
+        .chars()
+        .map(|c| match c {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        })
+        .collect();
     (s.len() == 16 && s.bytes().all(|b| ALPHABET.contains(&b))).then_some(s)
 }
 

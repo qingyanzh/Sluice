@@ -4,16 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[tokio::test]
 async fn frames_are_big_endian_and_survive_fragmentation() {
-    assert_eq!(
-        frame(PSH, 0x12345678, b"abc"),
-        [2, 0x12, 0x34, 0x56, 0x78, 0, 3, b'a', b'b', b'c']
-    );
-    let wire = [
-        frame(SYN, 1, &[]),
-        frame(PSH, 1, &vec![42; 65535]),
-        frame(FIN, 1, &[]),
-    ]
-    .concat();
+    assert_eq!(frame(PSH, 0x12345678, b"abc"), [2, 0x12, 0x34, 0x56, 0x78, 0, 3, b'a', b'b', b'c']);
+    let wire = [frame(SYN, 1, &[]), frame(PSH, 1, &vec![42; 65535]), frame(FIN, 1, &[])].concat();
     let (mut tx, mut rx) = tokio::io::duplex(31);
     let sender = tokio::spawn(async move {
         for chunk in wire.chunks(3) {
@@ -21,10 +13,7 @@ async fn frames_are_big_endian_and_survive_fragmentation() {
         }
     });
     assert_eq!(read_frame(&mut rx).await.unwrap(), (SYN, 1, vec![]));
-    assert_eq!(
-        read_frame(&mut rx).await.unwrap(),
-        (PSH, 1, vec![42; 65535])
-    );
+    assert_eq!(read_frame(&mut rx).await.unwrap(), (PSH, 1, vec![42; 65535]));
     assert_eq!(read_frame(&mut rx).await.unwrap(), (FIN, 1, vec![]));
     sender.await.unwrap();
     assert!(read_frame(&mut &b"\x02\0"[..]).await.is_err());
@@ -40,103 +29,50 @@ fn scheme_md5_and_validation() {
     assert_eq!(&auth[..32], &hash);
     assert_eq!(&auth[32..34], &[0, 30]);
     assert_eq!(&auth[34..], &[0; 30]);
-    assert_eq!(
-        hex::encode(Md5::digest(b"")),
-        "d41d8cd98f00b204e9800998ecf8427e"
-    );
-    assert_eq!(
-        hex::encode(Md5::digest(b"abc")),
-        "900150983cd24fb0d6963f7d28e17f72"
-    );
-    for raw in [
-        "",
-        "1=20-20",
-        "stop=x",
-        "stop=2\n1=0-1",
-        "stop=2\n1=1-65536",
-        "stop=2\n1=wat",
-        "stop=2\n1=1",
-    ] {
+    assert_eq!(hex::encode(Md5::digest(b"")), "d41d8cd98f00b204e9800998ecf8427e");
+    assert_eq!(hex::encode(Md5::digest(b"abc")), "900150983cd24fb0d6963f7d28e17f72");
+    for raw in ["", "1=20-20", "stop=x", "stop=2\n1=0-1", "stop=2\n1=1-65536", "stop=2\n1=wat", "stop=2\n1=1"] {
         assert!(PaddingScheme::parse(raw.as_bytes()).is_err(), "{raw}");
     }
     let reverse = PaddingScheme::parse(b"stop=2\n1=30-20").unwrap();
     for _ in 0..100 {
         assert!(matches!(reverse.sizes(1)[0], Some(20..=29)));
     }
-    assert_ne!(
-        scheme.md5,
-        PaddingScheme::parse(format!("{DEFAULT_PADDING}\n").as_bytes())
-            .unwrap()
-            .md5
-    );
+    assert_ne!(scheme.md5, PaddingScheme::parse(format!("{DEFAULT_PADDING}\n").as_bytes()).unwrap().md5);
 }
 
 #[tokio::test]
 async fn first_packet_groups_settings_syn_and_address_and_updates_only_future_sessions() {
     let (wire, mut remote) = tokio::io::duplex(4096);
     let original = PaddingScheme::parse(b"stop=2\n0=30-30\n1=300-300").unwrap();
-    let client = Arc::new(Client {
-        scheme: RwLock::new(original.clone()),
-        sessions: Mutex::new(Vec::new()),
-        opening: tokio::sync::Mutex::new(()),
-    });
+    let client = Arc::new(Client { scheme: RwLock::new(original.clone()), sessions: Mutex::new(Vec::new()), opening: tokio::sync::Mutex::new(()) });
     let session = Session::start(Box::new(wire), original.clone(), Arc::downgrade(&client));
     let address = [1, 127, 0, 0, 1, 0, 80];
     let (_stream, written) = session.open(&address).unwrap();
     written.await.unwrap().unwrap();
-    let expected = [
-        session.settings.clone(),
-        frame(SYN, 1, &[]),
-        frame(PSH, 1, &address),
-    ]
-    .concat();
+    let expected = [session.settings.clone(), frame(SYN, 1, &[]), frame(PSH, 1, &address)].concat();
     let mut packet1 = vec![0; 300];
     remote.read_exact(&mut packet1).await.unwrap();
     assert_eq!(packet1, original.apply(1, &expected).concat());
     let mut frames = &packet1[..];
     let (_, _, settings) = read_frame(&mut frames).await.unwrap();
-    assert_eq!(
-        String::from_utf8(settings).unwrap(),
-        format!(
-            "v=2\nclient=sluice/{}\npadding-md5={}",
-            env!("SLUICE_VERSION"),
-            original.md5
-        )
-    );
+    assert_eq!(String::from_utf8(settings).unwrap(), format!("v=2\nclient=sluice/{}\npadding-md5={}", env!("SLUICE_VERSION"), original.md5));
     assert_eq!(read_frame(&mut frames).await.unwrap(), (SYN, 1, vec![]));
-    assert_eq!(
-        read_frame(&mut frames).await.unwrap(),
-        (PSH, 1, address.to_vec())
-    );
+    assert_eq!(read_frame(&mut frames).await.unwrap(), (PSH, 1, address.to_vec()));
     assert_eq!(read_frame(&mut frames).await.unwrap().0, WASTE);
-    session
-        .receive(SYNACK, 1, b"ignored for v1".to_vec())
-        .await
-        .unwrap();
+    session.receive(SYNACK, 1, b"ignored for v1".to_vec()).await.unwrap();
     assert!(session.state.lock().streams.contains_key(&1));
-    session
-        .receive(SERVER_SETTINGS, 0, b"v=2\nextra=ignored".to_vec())
-        .await
-        .unwrap();
+    session.receive(SERVER_SETTINGS, 0, b"v=2\nextra=ignored".to_vec()).await.unwrap();
     session.receive(SYNACK, 1, vec![]).await.unwrap();
     assert!(session.state.lock().streams[&1].acknowledged);
     let update = b"stop=2\n0=12-12\n1=100-100";
-    session
-        .receive(UPDATE_PADDING, 0, update.to_vec())
-        .await
-        .unwrap();
+    session.receive(UPDATE_PADDING, 0, update.to_vec()).await.unwrap();
     let md5 = client.scheme.read().md5.clone();
-    session
-        .receive(UPDATE_PADDING, 0, update.to_vec())
-        .await
-        .unwrap();
+    session.receive(UPDATE_PADDING, 0, update.to_vec()).await.unwrap();
     assert_eq!(client.scheme.read().md5, md5);
     // This existing writer is on packet 2 of the old scheme: no padding.
     session.receive(HEART_REQUEST, 99, vec![]).await.unwrap();
-    assert_eq!(
-        read_frame(&mut remote).await.unwrap(),
-        (HEART_RESPONSE, 99, vec![])
-    );
+    assert_eq!(read_frame(&mut remote).await.unwrap(), (HEART_RESPONSE, 99, vec![]));
     assert_eq!(client.scheme.read().padding0(), 12);
     session.close("test finished");
 }
@@ -144,11 +80,7 @@ async fn first_packet_groups_settings_syn_and_address_and_updates_only_future_se
 #[tokio::test]
 async fn session_read_errors_reach_streams() {
     let (wire, remote) = tokio::io::duplex(4096);
-    let session = Session::start(
-        Box::new(wire),
-        PaddingScheme::parse(b"stop=0").unwrap(),
-        Weak::new(),
-    );
+    let session = Session::start(Box::new(wire), PaddingScheme::parse(b"stop=0").unwrap(), Weak::new());
     let (mut stream, written) = session.open(&[1, 127, 0, 0, 1, 0, 80]).unwrap();
     written.await.unwrap().unwrap();
     drop(remote);
@@ -158,17 +90,12 @@ async fn session_read_errors_reach_streams() {
 
 #[tokio::test]
 async fn padding_matches_reference_boundaries() {
-    let scheme =
-        PaddingScheme::parse(b"stop=8\n1=20-20,c,30-30\n2=9-9,20-20\n3=20-20\n4=2-2,2-2")
-            .unwrap();
+    let scheme = PaddingScheme::parse(b"stop=8\n1=20-20,c,30-30\n2=9-9,20-20\n3=20-20\n4=2-2,2-2").unwrap();
     let payload = frame(PSH, 1, b"q"); // 8 bytes
     let padded = scheme.apply(1, &payload);
     assert_eq!(padded.iter().map(Vec::len).collect::<Vec<_>>(), [20]);
     let mut wire = &padded[0][..];
-    assert_eq!(
-        read_frame(&mut wire).await.unwrap(),
-        (PSH, 1, b"q".to_vec())
-    );
+    assert_eq!(read_frame(&mut wire).await.unwrap(), (PSH, 1, b"q".to_vec()));
     assert_eq!(read_frame(&mut wire).await.unwrap(), (WASTE, 0, vec![0; 5]));
     let padded = scheme.apply(2, &payload);
     // First record has no room for a Waste header; next record is all Waste.
@@ -177,22 +104,8 @@ async fn padding_matches_reference_boundaries() {
     assert_eq!(scheme.apply(4, &payload).concat(), payload); // split header + remainder
     assert_eq!(scheme.apply(5, &payload), std::slice::from_ref(&payload)); // missing packet rule
     assert_eq!(scheme.apply(8, &payload), std::slice::from_ref(&payload)); // stop is exclusive
-    assert_eq!(
-        scheme
-            .apply(1, &[1; 40])
-            .iter()
-            .map(Vec::len)
-            .collect::<Vec<_>>(),
-        [20, 30]
-    );
-    assert_eq!(
-        scheme
-            .apply(1, &[1; 70])
-            .iter()
-            .map(Vec::len)
-            .collect::<Vec<_>>(),
-        [20, 30, 20]
-    );
+    assert_eq!(scheme.apply(1, &[1; 40]).iter().map(Vec::len).collect::<Vec<_>>(), [20, 30]);
+    assert_eq!(scheme.apply(1, &[1; 70]).iter().map(Vec::len).collect::<Vec<_>>(), [20, 30, 20]);
 }
 
 #[test]
@@ -208,8 +121,7 @@ fn padding_plans_cannot_amplify_one_write_without_bound() {
 #[tokio::test]
 async fn closing_udp_cancels_a_silent_initial_tls_handshake() {
     let (wires, mut incoming) = mpsc::unbounded_channel::<BoxStream>();
-    let transport = Transport::anytls("127.0.0.1".into(), 443, Some("localhost".into()), true, &[], false, None)
-        .unwrap().with_test_wire(wires);
+    let transport = Transport::anytls("127.0.0.1".into(), 443, Some("localhost".into()), true, &[], false, None).unwrap().with_test_wire(wires);
     let server = AnyTlsServer::new(transport, "secret", true);
     let pipe = server.open_udp().await.unwrap();
     pipe.tx.send(Packet { addr: Target::new("fixture.invalid", 53), data: vec![1] }).await.unwrap();
@@ -217,9 +129,9 @@ async fn closing_udp_cancels_a_silent_initial_tls_handshake() {
     let mut bytes = [0; 4096];
     assert!(remote.read(&mut bytes).await.unwrap() > 0, "TLS handshake began");
     drop(pipe);
-    tokio::time::timeout(Duration::from_millis(500), async {
-        while remote.read(&mut bytes).await.unwrap() != 0 {}
-    }).await.expect("closing the association must close its pending TLS socket");
+    tokio::time::timeout(Duration::from_millis(500), async { while remote.read(&mut bytes).await.unwrap() != 0 {} })
+        .await
+        .expect("closing the association must close its pending TLS socket");
     assert!(server.client.sessions.lock().is_empty());
 }
 
@@ -247,31 +159,19 @@ impl Drop for Peer {
 // A TLS peer over duplex I/O validates authentication and the proxy/UoT wire formats.
 async fn peer() -> Peer {
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![cert.cert.der().clone()],
-        rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into(),
-    )
-    .unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into())
+        .unwrap();
     let mut config = config;
     config.alpn_protocols = vec![b"anytls-test".to_vec()];
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
     let (memory_tx, mut memory_rx) = mpsc::unbounded_channel::<BoxStream>();
-    let transport = Transport::anytls(
-        "127.0.0.1".into(),
-        443,
-        Some("localhost".into()),
-        true,
-        &["anytls-test".into()],
-        false,
-        Some("chrome"),
-    )
-    .unwrap().with_test_wire(memory_tx.clone());
+    let transport = Transport::anytls("127.0.0.1".into(), 443, Some("localhost".into()), true, &["anytls-test".into()], false, Some("chrome"))
+        .unwrap()
+        .with_test_wire(memory_tx.clone());
     let accepted = Arc::new(AtomicUsize::new(0));
     let hearts = Arc::new(AtomicUsize::new(0));
     let tasks = Arc::new(Mutex::new(Vec::new()));
@@ -296,14 +196,7 @@ async fn peer() -> Peer {
             t.lock().push(task);
         }
     });
-    Peer {
-        server: AnyTlsServer::new(transport, "secret", true),
-        memory_tx,
-        accepted,
-        hearts,
-        listener,
-        tasks,
-    }
+    Peer { server: AnyTlsServer::new(transport, "secret", true), memory_tx, accepted, hearts, listener, tasks }
 }
 
 enum PeerStream {
@@ -317,21 +210,13 @@ async fn run_peer<S: AsyncRead + AsyncWrite + Unpin>(wire: &mut S, hearts: Arc<A
     assert_eq!((cmd, sid), (SETTINGS, 0));
     let settings = String::from_utf8(settings).unwrap();
     assert!(settings.starts_with("v=2\nclient=sluice/"));
-    let default_md5 = PaddingScheme::parse(DEFAULT_PADDING.as_bytes())
-        .unwrap()
-        .md5;
+    let default_md5 = PaddingScheme::parse(DEFAULT_PADDING.as_bytes()).unwrap().md5;
     let update = b"stop=3\n0=12-12\n1=80-80\n2=40-40,c,80-80";
     let update_md5 = PaddingScheme::parse(update).unwrap().md5;
     assert!(settings.ends_with(&default_md5) || settings.ends_with(&update_md5));
-    wire.write_all(&frame(SERVER_SETTINGS, 0, b"v=2"))
-        .await
-        .unwrap();
-    wire.write_all(&frame(UPDATE_PADDING, 0, update))
-        .await
-        .unwrap();
-    wire.write_all(&frame(HEART_REQUEST, 42, &[]))
-        .await
-        .unwrap();
+    wire.write_all(&frame(SERVER_SETTINGS, 0, b"v=2")).await.unwrap();
+    wire.write_all(&frame(UPDATE_PADDING, 0, update)).await.unwrap();
+    wire.write_all(&frame(HEART_REQUEST, 42, &[])).await.unwrap();
     wire.flush().await.unwrap();
     let mut streams: HashMap<u32, Option<PeerStream>> = HashMap::new();
     let mut last_id = 0;
@@ -356,15 +241,11 @@ async fn run_peer<S: AsyncRead + AsyncWrite + Unpin>(wire: &mut S, hearts: Arc<A
                     let (target, n) = crate::udp::parse_socks_addr(&data).unwrap();
                     assert_eq!(n, data.len());
                     if target.host_str() == "error.test" {
-                        wire.write_all(&frame(SYNACK, sid, b"connection refused"))
-                            .await
-                            .unwrap();
+                        wire.write_all(&frame(SYNACK, sid, b"connection refused")).await.unwrap();
                         continue;
                     }
                     if target.host_str() == "alert.test" {
-                        wire.write_all(&frame(ALERT, 0, b"test alert"))
-                            .await
-                            .unwrap();
+                        wire.write_all(&frame(ALERT, 0, b"test alert")).await.unwrap();
                         wire.flush().await.unwrap();
                         return;
                     }
@@ -382,10 +263,7 @@ async fn run_peer<S: AsyncRead + AsyncWrite + Unpin>(wire: &mut S, hearts: Arc<A
                             assert_eq!(data[0], 0);
                             let (target, n) = crate::udp::parse_socks_addr(&data[1..]).unwrap();
                             assert_eq!(n + 1, data.len());
-                            assert!(matches!(
-                                target.host_str().as_str(),
-                                "127.0.0.1" | "::1" | "udp.test"
-                            ));
+                            assert!(matches!(target.host_str().as_str(), "127.0.0.1" | "::1" | "udp.test"));
                             *stream = Some(PeerStream::Uot(Vec::new()));
                         }
                         PeerStream::Uot(pending) => {
@@ -403,10 +281,7 @@ async fn run_peer<S: AsyncRead + AsyncWrite + Unpin>(wire: &mut S, hearts: Arc<A
                                 if pending.len() < addr_len + 2 {
                                     break;
                                 }
-                                let n = u16::from_be_bytes([
-                                    pending[addr_len],
-                                    pending[addr_len + 1],
-                                ]) as usize;
+                                let n = u16::from_be_bytes([pending[addr_len], pending[addr_len + 1]]) as usize;
                                 let end = addr_len + 2 + n;
                                 if pending.len() < end {
                                     break;
@@ -417,11 +292,7 @@ async fn run_peer<S: AsyncRead + AsyncWrite + Unpin>(wire: &mut S, hearts: Arc<A
                                 if &pending[addr_len + 2..end] == b"full-cone" {
                                     // B replies to A's packet before this pipe ever sends to B.
                                     // UoT IPv4 source 127.0.0.2:5353, then length + payload.
-                                    let reply = [
-                                        &[0, 127, 0, 0, 2, 0x14, 0xe9, 0, 17][..],
-                                        b"B-for-A:full-cone",
-                                    ]
-                                    .concat();
+                                    let reply = [&[0, 127, 0, 0, 2, 0x14, 0xe9, 0, 17][..], b"B-for-A:full-cone"].concat();
                                     // Split inside the source address and length as well.
                                     for chunk in reply.chunks(2) {
                                         wire.write_all(&frame(PSH, sid, chunk)).await.unwrap();
@@ -431,9 +302,7 @@ async fn run_peer<S: AsyncRead + AsyncWrite + Unpin>(wire: &mut S, hearts: Arc<A
                             }
                         }
                         PeerStream::Tcp if data == b"server-fin" => {
-                            wire.write_all(&frame(PSH, sid, b"before-fin"))
-                                .await
-                                .unwrap();
+                            wire.write_all(&frame(PSH, sid, b"before-fin")).await.unwrap();
                             wire.write_all(&frame(FIN, sid, &[])).await.unwrap();
                             streams.remove(&sid);
                         }
@@ -452,10 +321,7 @@ async fn run_peer<S: AsyncRead + AsyncWrite + Unpin>(wire: &mut S, hearts: Arc<A
 }
 
 async fn echo(server: &AnyTlsServer, data: &[u8]) -> BoxStream {
-    let mut stream = server
-        .connect(&Target::new("echo.test", 443))
-        .await
-        .unwrap();
+    let mut stream = server.connect(&Target::new("echo.test", 443)).await.unwrap();
     let mut reply = vec![0; data.len()];
     {
         let (mut rd, mut wr) = tokio::io::split(&mut stream);
@@ -503,13 +369,7 @@ async fn uot_v2_full_cone_reply_from_uncontacted_source() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let peer = peer().await;
         let mut pipe = peer.server.open_udp().await.unwrap();
-        pipe.tx
-            .send(Packet {
-                addr: Target::new("127.0.0.1", 53),
-                data: b"full-cone".to_vec(),
-            })
-            .await
-            .unwrap();
+        pipe.tx.send(Packet { addr: Target::new("127.0.0.1", 53), data: b"full-cone".to_vec() }).await.unwrap();
         let reply = pipe.rx.recv().await.unwrap();
         assert_eq!(reply.addr.to_string(), "127.0.0.1:53");
         assert_eq!(reply.data, b"full-cone");
@@ -518,14 +378,7 @@ async fn uot_v2_full_cone_reply_from_uncontacted_source() {
         assert_eq!(reply.data, b"B-for-A:full-cone");
         drop(pipe);
         loop {
-            if peer
-                .server
-                .client
-                .sessions
-                .lock()
-                .iter()
-                .all(|s| s.is_idle())
-            {
+            if peer.server.client.sessions.lock().iter().all(|s| s.is_idle()) {
                 break;
             }
             tokio::task::yield_now().await;
@@ -543,50 +396,38 @@ async fn uot_over_supplied_relay_stream_uses_existing_tls_peer() {
         peer.memory_tx.send(Box::new(remote)).unwrap();
         let wire: BoxStream = Box::new(wire);
         // This client must consume the supplied path, not the fixture's automatic dial hook.
-        let client = AnyTlsServer::new(Transport::anytls("127.0.0.1".into(), 443,
-            Some("localhost".into()), true, &["anytls-test".into()], false, Some("chrome")).unwrap(), "secret", true);
+        let client = AnyTlsServer::new(
+            Transport::anytls("127.0.0.1".into(), 443, Some("localhost".into()), true, &["anytls-test".into()], false, Some("chrome")).unwrap(),
+            "secret",
+            true,
+        );
         let mut pipe = client.open_udp_over(wire).await.unwrap();
         pipe.tx.send(Packet { addr: Target::new("127.0.0.1", 53), data: b"relay-uot".to_vec() }).await.unwrap();
         let reply = pipe.rx.recv().await.unwrap();
         assert_eq!(reply.addr.to_string(), "127.0.0.1:53");
         assert_eq!(reply.data, b"relay-uot");
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
 async fn synack_error_alert_and_remote_fin() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let peer = peer().await;
-        let mut stream = peer
-            .server
-            .connect(&Target::new("error.test", 1))
-            .await
-            .unwrap();
+        let mut stream = peer.server.connect(&Target::new("error.test", 1)).await.unwrap();
         let error = stream.read_u8().await.unwrap_err();
         assert!(error.to_string().contains("connection refused"));
         assert!(stream.write_all(b"x").await.is_err());
         drop(stream);
-        let mut stream = peer
-            .server
-            .connect(&Target::new("echo.test", 1))
-            .await
-            .unwrap();
+        let mut stream = peer.server.connect(&Target::new("echo.test", 1)).await.unwrap();
         stream.write_all(b"server-fin").await.unwrap();
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).await.unwrap();
         assert_eq!(reply, b"before-fin");
         drop(stream);
-        let mut stream = peer
-            .server
-            .connect(&Target::new("alert.test", 1))
-            .await
-            .unwrap();
-        assert!(stream
-            .read_u8()
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("test alert"));
+        let mut stream = peer.server.connect(&Target::new("alert.test", 1)).await.unwrap();
+        assert!(stream.read_u8().await.unwrap_err().to_string().contains("test alert"));
         drop(stream);
         drop(echo(&peer.server, b"recover after alert").await);
         assert_eq!(peer.accepted.load(Ordering::SeqCst), 2);
@@ -600,23 +441,11 @@ async fn uot_v2_multiple_destinations_and_disabled_udp() {
     tokio::time::timeout(Duration::from_secs(10), async {
         let peer = peer().await;
         let mut pipe = peer.server.open_udp().await.unwrap();
-        pipe.tx
-            .send(Packet {
-                addr: Target::new("127.0.0.1", 53),
-                data: vec![0; 65536],
-            })
-            .await
-            .unwrap();
+        pipe.tx.send(Packet { addr: Target::new("127.0.0.1", 53), data: vec![0; 65536] }).await.unwrap();
         for host in ["127.0.0.1", "::1", "udp.test", "127.0.0.1"] {
             let target = Target::new(host, 53);
             for data in [vec![], b"dns query".to_vec(), vec![5; 65535]] {
-                pipe.tx
-                    .send(Packet {
-                        addr: target.clone(),
-                        data: data.clone(),
-                    })
-                    .await
-                    .unwrap();
+                pipe.tx.send(Packet { addr: target.clone(), data: data.clone() }).await.unwrap();
                 let reply = pipe.rx.recv().await.unwrap();
                 assert_eq!(reply.addr.to_string(), target.to_string());
                 assert_eq!(reply.data, data);
@@ -632,13 +461,7 @@ async fn uot_v2_multiple_destinations_and_disabled_udp() {
         }
         let mut disabled = peer.server.clone();
         disabled.udp = false;
-        assert!(disabled
-            .open_udp()
-            .await
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("disabled"));
+        assert!(disabled.open_udp().await.err().unwrap().to_string().contains("disabled"));
     })
     .await
     .unwrap();
@@ -648,18 +471,12 @@ async fn uot_v2_multiple_destinations_and_disabled_udp() {
 async fn pending_writes_do_not_accept_cancelled_buffers() {
     tokio::time::timeout(Duration::from_secs(5), async {
         let (wire, mut remote) = tokio::io::duplex(4096);
-        let session = Session::start(
-            Box::new(wire),
-            PaddingScheme::parse(b"stop=0").unwrap(),
-            Weak::new(),
-        );
+        let session = Session::start(Box::new(wire), PaddingScheme::parse(b"stop=0").unwrap(), Weak::new());
         let (mut stream, _) = session.open(&[1, 127, 0, 0, 1, 0, 80]).unwrap();
         // No task yield: the first frame is accepted, but its write acknowledgement is pending.
         stream.write_all(b"accepted").await.unwrap();
         std::future::poll_fn(|cx| {
-            assert!(Pin::new(&mut stream)
-                .poll_write(cx, b"cancelled")
-                .is_pending());
+            assert!(Pin::new(&mut stream).poll_write(cx, b"cancelled").is_pending());
             Poll::Ready(())
         })
         .await;
@@ -686,11 +503,7 @@ async fn multiplex_and_pool_limits_and_failure_cleanup() {
         sessions: Mutex::new(Vec::new()),
         opening: tokio::sync::Mutex::new(()),
     });
-    let session = Session::start(
-        Box::new(wire),
-        client.scheme.read().clone(),
-        Arc::downgrade(&client),
-    );
+    let session = Session::start(Box::new(wire), client.scheme.read().clone(), Arc::downgrade(&client));
     let (mut a, _) = session.open(&[1, 127, 0, 0, 1, 0, 80]).unwrap();
     let (mut b, _) = session.open(&[1, 127, 0, 0, 1, 0, 81]).unwrap();
     session.receive(PSH, 2, b"two".to_vec()).await.unwrap();
@@ -721,38 +534,23 @@ async fn multiplex_and_pool_limits_and_failure_cleanup() {
     assert!(!session.state.lock().streams.contains_key(&1));
     assert!(session.state.lock().streams.contains_key(&2));
     session.close("test disconnect");
-    assert!(b
-        .read_u8()
-        .await
-        .unwrap_err()
-        .to_string()
-        .contains("test disconnect"));
+    assert!(b.read_u8().await.unwrap_err().to_string().contains("test disconnect"));
     assert!(session.state.lock().streams.is_empty());
     // Invalid updates leave the previous scheme intact.
-    session
-        .receive(UPDATE_PADDING, 0, b"invalid".to_vec())
-        .await
-        .unwrap();
+    session.receive(UPDATE_PADDING, 0, b"invalid".to_vec()).await.unwrap();
     session.receive(UPDATE_PADDING, 0, format!("stop=2\n1={}", ["65535-65535"; 5].join(",")).into_bytes()).await.unwrap();
     assert_eq!(client.scheme.read().stop, 0);
     let mut peers = Vec::new();
     for _ in 0..MAX_IDLE + 2 {
         let (wire, remote) = tokio::io::duplex(1024);
         peers.push(remote);
-        let s = Session::start(
-            Box::new(wire),
-            client.scheme.read().clone(),
-            Arc::downgrade(&client),
-        );
+        let s = Session::start(Box::new(wire), client.scheme.read().clone(), Arc::downgrade(&client));
         client.sessions.lock().push(s);
     }
     let newest = client.sessions.lock().last().unwrap().clone();
     trim_idle(&client);
     assert_eq!(client.sessions.lock().len(), MAX_IDLE);
-    assert!(Arc::ptr_eq(
-        client.sessions.lock().last().unwrap(),
-        &newest
-    ));
+    assert!(Arc::ptr_eq(client.sessions.lock().last().unwrap(), &newest));
     for s in client.sessions.lock().iter() {
         s.close("test finished");
     }

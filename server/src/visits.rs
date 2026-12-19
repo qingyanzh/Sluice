@@ -49,17 +49,24 @@ pub fn page(path: &str) -> String {
     let path = path.strip_suffix(".html").unwrap_or(&path);
     let path = path.strip_suffix("index").unwrap_or(path);
     let path = if path.len() > 1 { path.trim_end_matches('/') } else { path };
-    let ok = path.starts_with('/') && path.len() <= 64
-        && path.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"/-_.".contains(&b));
-    if !ok { return "other".into(); }
-    if path.is_empty() { "/".into() } else { path.to_string() }
+    let ok = path.starts_with('/') && path.len() <= 64 && path.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"/-_.".contains(&b));
+    if !ok {
+        return "other".into();
+    }
+    if path.is_empty() {
+        "/".into()
+    } else {
+        path.to_string()
+    }
 }
 
 /// Where a visitor came from: the referring site's host, "direct" without one, and nothing
 /// for a move within the site itself.
 pub fn source(referrer: &str, own_host: &str) -> Option<String> {
     let referrer = referrer.trim();
-    if referrer.is_empty() { return Some("direct".into()); }
+    if referrer.is_empty() {
+        return Some("direct".into());
+    }
     let rest = referrer.strip_prefix("https://").or_else(|| referrer.strip_prefix("http://"))?;
     let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
@@ -73,8 +80,10 @@ pub fn source(referrer: &str, own_host: &str) -> Option<String> {
 /// Crawlers, link previews and command-line clients.
 pub fn automated(user_agent: &str) -> bool {
     let ua = user_agent.to_ascii_lowercase();
-    ua.is_empty() || ["bot", "crawl", "spider", "slurp", "preview", "headless", "curl", "wget", "python", "go-http", "java/", "okhttp", "lighthouse"]
-        .iter().any(|w| ua.contains(w))
+    ua.is_empty()
+        || ["bot", "crawl", "spider", "slurp", "preview", "headless", "curl", "wget", "python", "go-http", "java/", "okhttp", "lighthouse"]
+            .iter()
+            .any(|w| ua.contains(w))
 }
 
 /// Both ingestion and the existing service sweeper use the same retention rule.
@@ -122,13 +131,18 @@ impl Store {
             let new_today = first("")?;
             let new_on_page = first(path)?;
             tx.execute("UPDATE site_days SET views = views + 1, visitors = visitors + ?2 WHERE day = ?1", params![day, i64::from(new_today)])?;
-            tx.execute("INSERT INTO site_pages (day, path, views, visitors) VALUES (?1, ?2, 1, ?3)
+            tx.execute(
+                "INSERT INTO site_pages (day, path, views, visitors) VALUES (?1, ?2, 1, ?3)
                         ON CONFLICT (day, path) DO UPDATE SET views = views + 1, visitors = visitors + ?3",
-                       params![day, path, i64::from(new_on_page)])?;
+                params![day, path, i64::from(new_on_page)],
+            )?;
             // Each visitor's first source of the day.
             if let (true, Some(source)) = (new_today, source) {
-                tx.execute("INSERT INTO site_sources (day, source, visits) VALUES (?1, ?2, 1)
-                            ON CONFLICT (day, source) DO UPDATE SET visits = visits + 1", params![day, source])?;
+                tx.execute(
+                    "INSERT INTO site_sources (day, source, visits) VALUES (?1, ?2, 1)
+                            ON CONFLICT (day, source) DO UPDATE SET visits = visits + 1",
+                    params![day, source],
+                )?;
             }
         }
         tx.commit()?;
@@ -146,10 +160,12 @@ impl Store {
     /// The most viewed pages and the sites visitors came from, from `first` on.
     pub fn site_breakdown(&self, first: i64) -> anyhow::Result<Value> {
         let db = self.db();
-        let pages: Vec<Value> = db.prepare("SELECT path, SUM(views), SUM(visitors) FROM site_pages WHERE day >= ?1 GROUP BY path ORDER BY SUM(views) DESC LIMIT 12")?
+        let pages: Vec<Value> = db
+            .prepare("SELECT path, SUM(views), SUM(visitors) FROM site_pages WHERE day >= ?1 GROUP BY path ORDER BY SUM(views) DESC LIMIT 12")?
             .query_map([first], |r| Ok(json!({ "path": r.get::<_, String>(0)?, "views": r.get::<_, i64>(1)?, "visitors": r.get::<_, i64>(2)? })))?
             .collect::<Result<_, _>>()?;
-        let sources: Vec<Value> = db.prepare("SELECT source, SUM(visits) FROM site_sources WHERE day >= ?1 GROUP BY source ORDER BY SUM(visits) DESC LIMIT 12")?
+        let sources: Vec<Value> = db
+            .prepare("SELECT source, SUM(visits) FROM site_sources WHERE day >= ?1 GROUP BY source ORDER BY SUM(visits) DESC LIMIT 12")?
             .query_map([first], |r| Ok(json!({ "source": r.get::<_, String>(0)?, "visits": r.get::<_, i64>(1)? })))?
             .collect::<Result<_, _>>()?;
         Ok(json!({ "pages": pages, "sources": sources }))
@@ -160,18 +176,20 @@ async fn visit(State(s): State<AppState>, headers: HeaderMap, Json(body): Json<B
     let lang = lang(&headers);
     let user_agent = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("");
     // The gateway's X-Forwarded-For (its last entry): rate limit and the day's visitor digest.
-    let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-        .and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string()).unwrap_or_default();
+    let ip = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.rsplit(',').next()).map(|v| v.trim().to_string()).unwrap_or_default();
     if body.path.len() > 512 || body.referrer.len() > 2048 || !matches!(body.event.as_str(), "" | "view" | "download") {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad_request", lang));
     }
-    if automated(user_agent) { return Ok(StatusCode::NO_CONTENT.into_response()); }
+    if automated(user_agent) {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
     if let Err(wait) = s.limits.check(&format!("visit:{ip}"), PER_IP_HOUR, std::time::Duration::from_secs(3600)) {
         return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited", lang).retry(wait));
     }
     let own = crate::env("SITE_HOST", "sluice.top");
     let source = source(&body.referrer, &own);
-    s.store.record_visit(crate::now(), &format!("{ip}\n{user_agent}"), &page(&body.path), source.as_deref(), body.event == "download")
+    s.store
+        .record_visit(crate::now(), &format!("{ip}\n{user_agent}"), &page(&body.path), source.as_deref(), body.event == "download")
         .map_err(|e| ApiError::internal(lang, e))?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -200,8 +218,16 @@ mod tests {
 
     #[test]
     fn pages_and_sources_are_normalised() {
-        for (raw, want) in [("/", "/"), ("/index.html", "/"), ("/index", "/"), ("/pricing.html?x=1#y", "/pricing"), ("/Guide.html", "/guide"),
-                            ("/guard/", "/guard"), ("/a b", "other"), ("pricing", "other")] {
+        for (raw, want) in [
+            ("/", "/"),
+            ("/index.html", "/"),
+            ("/index", "/"),
+            ("/pricing.html?x=1#y", "/pricing"),
+            ("/Guide.html", "/guide"),
+            ("/guard/", "/guard"),
+            ("/a b", "other"),
+            ("pricing", "other"),
+        ] {
             assert_eq!(page(raw), want, "{raw}");
         }
         assert_eq!(source("", "sluice.top").as_deref(), Some("direct"));
@@ -228,7 +254,10 @@ mod tests {
         // The next day the same person is a new visitor, and yesterday's key and digests are gone.
         s.record_visit(day + 86400 + 5, "1.2.3.4\nSafari", "/", None, false).unwrap();
         assert_eq!(s.site_days(20_001).unwrap()[&20_001], (1, 1, 0));
-        let left: i64 = s.db().query_row("SELECT (SELECT COUNT(*) FROM site_salt WHERE day < 20001) + (SELECT COUNT(*) FROM site_seen WHERE day < 20001)", [], |r| r.get(0)).unwrap();
+        let left: i64 = s
+            .db()
+            .query_row("SELECT (SELECT COUNT(*) FROM site_salt WHERE day < 20001) + (SELECT COUNT(*) FROM site_seen WHERE day < 20001)", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(left, 0);
     }
 }

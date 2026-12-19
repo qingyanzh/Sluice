@@ -12,7 +12,9 @@ async fn isolated_background_work_does_not_wait_for_the_hosts_display() {
 }
 
 /// Stands in for the monitor loop: never reads this Mac's network or probes.
-async fn idle() { std::future::pending::<()>().await }
+async fn idle() {
+    std::future::pending::<()>().await
+}
 
 /// Like the system extension's: a multi-thread runtime of its own, in this process.
 fn runtime() -> tokio::runtime::Runtime {
@@ -43,11 +45,17 @@ fn each_runtime_gets_its_own_monitor() {
 fn a_new_runtime_takes_over_from_one_still_running() {
     let slot = Mutex::new(None);
     let (old, new) = (runtime(), runtime());
-    old.block_on(async { assert!(ensure_running(&slot, idle)); });
-    new.block_on(async { assert!(ensure_running(&slot, idle)); });
+    old.block_on(async {
+        assert!(ensure_running(&slot, idle));
+    });
+    new.block_on(async {
+        assert!(ensure_running(&slot, idle));
+    });
     assert_eq!(new.metrics().num_alive_tasks(), 1);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while old.metrics().num_alive_tasks() > 0 && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(10)); }
+    while old.metrics().num_alive_tasks() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(old.metrics().num_alive_tasks(), 0, "never two monitors feeding the one state");
 }
 
@@ -75,7 +83,11 @@ fn no_process_flag_guards_a_runtime_task() {
     fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
-            if path.is_dir() { files(&path, out); } else if path.extension().is_some_and(|e| e == "rs") { out.push(path); }
+            if path.is_dir() {
+                files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
         }
     }
     let mut all = Vec::new();
@@ -86,7 +98,9 @@ fn no_process_flag_guards_a_runtime_task() {
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         for (i, line) in lines.iter().enumerate() {
-            if !flag.is_match(line) { continue; }
+            if !flag.is_match(line) {
+                continue;
+            }
             let window = lines[i..lines.len().min(i + 12)].join("\n");
             // A flag reset when its task is dropped (`live::policies_changed`) follows the runtime.
             if (window.contains("tokio::spawn(") || window.contains(".spawn(async")) && !window.contains("impl Drop") {
@@ -97,19 +111,27 @@ fn no_process_flag_guards_a_runtime_task() {
     assert!(found.is_empty(), "keep the task's own handle (netstate::ensure_running): {found:?}");
 }
 
-fn at(start: Instant, secs: u64) -> Instant { start + Duration::from_secs(secs) }
+fn at(start: Instant, secs: u64) -> Instant {
+    start + Duration::from_secs(secs)
+}
 const NET: Option<Option<String>> = None;
-fn net(sig: &str) -> Option<Option<String>> { Some(Some(sig.to_string())) }
+fn net(sig: &str) -> Option<Option<String>> {
+    Some(Some(sig.to_string()))
+}
 
 #[test]
 fn physical_dns_changes_advance_the_same_network_identity() {
-    let mut network = crate::policy::PhysicalNetwork { interface: "en0".into(), router: Some("192.0.2.1".parse().unwrap()),
-        dns: vec!["192.0.2.2".parse().unwrap(), "192.0.2.3".parse().unwrap()], ..Default::default() };
+    let mut network = crate::policy::PhysicalNetwork {
+        interface: "en0".into(),
+        router: Some("192.0.2.1".parse().unwrap()),
+        dns: vec!["192.0.2.2".parse().unwrap(), "192.0.2.3".parse().unwrap()],
+        ..Default::default()
+    };
     let before = signature(&network);
     network.dns.reverse();
-    assert_eq!(signature(&network),before,"resolver enumeration order is not a network change");
+    assert_eq!(signature(&network), before, "resolver enumeration order is not a network change");
     network.dns = vec!["192.0.2.4".parse().unwrap()];
-    assert_ne!(signature(&network),before);
+    assert_ne!(signature(&network), before);
 }
 
 #[test]
@@ -200,7 +222,9 @@ fn probes_back_off_and_only_one_runs_at_a_time() {
     m.probe_failed(t);
     assert!(!m.wants_probe(at(t, 1)));
     assert!(m.wants_probe(at(t, 2)));
-    for _ in 0..10 { m.probe_failed(t); }
+    for _ in 0..10 {
+        m.probe_failed(t);
+    }
     assert!(!m.wants_probe(at(t, 14)));
     assert!(m.wants_probe(at(t, 15)), "the wait stops growing at 15 s");
 }
@@ -210,7 +234,9 @@ fn only_public_addresses_prove_the_network() {
     for private in ["127.0.0.1", "192.168.1.1", "10.0.0.1", "172.16.0.1", "169.254.1.1", "100.64.0.1", "198.18.0.1", "::1", "fe80::1", "fd00::1"] {
         assert!(!is_public(private.parse().unwrap()), "{private}");
     }
-    for public in ["1.1.1.1", "223.5.5.5", "2606:4700::1111"] { assert!(is_public(public.parse().unwrap()), "{public}"); }
+    for public in ["1.1.1.1", "223.5.5.5", "2606:4700::1111"] {
+        assert!(is_public(public.parse().unwrap()), "{public}");
+    }
 }
 
 #[test]
@@ -238,19 +264,27 @@ fn time_asleep_never_goes_back() {
 // network path. Clocks, readings and probe results are all given; nothing here reads
 // this Mac's network or sends a probe.
 
-use path::{CaptiveAnswer, Verdict};
 use crate::connection_failure::Code as K4;
+use path::{CaptiveAnswer, Verdict};
 
 const OK: LayerState = LayerState::Ok;
 const FAILED: LayerState = LayerState::Failed;
 const UNKNOWN: LayerState = LayerState::Unknown;
 
-fn states(m: &Machine, now: Instant) -> [LayerState; 4] { m.reports(now).map(|r| r.state) }
-fn verdict(m: &Machine, now: Instant) -> Verdict { path::verdict(&m.reports(now)) }
-fn concluded(layer: Layer, state: LayerState) -> Verdict { Verdict { layer: Some(layer), state } }
+fn states(m: &Machine, now: Instant) -> [LayerState; 4] {
+    m.reports(now).map(|r| r.state)
+}
+fn verdict(m: &Machine, now: Instant) -> Verdict {
+    path::verdict(&m.reports(now))
+}
+fn concluded(layer: Layer, state: LayerState) -> Verdict {
+    Verdict { layer: Some(layer), state }
+}
 const FINE: Verdict = Verdict { layer: None, state: LayerState::Ok };
 
-fn exit(node: &str, outcome: ExitOutcome) -> ExitReading { ExitReading { node: Some(node.into()), fingerprint: Some(format!("{node}-v1")), outcome, checked: false } }
+fn exit(node: &str, outcome: ExitOutcome) -> ExitReading {
+    ExitReading { node: Some(node.into()), fingerprint: Some(format!("{node}-v1")), outcome, checked: false }
+}
 
 /// A watched network whose router just appeared.
 fn connected(t: Instant) -> Machine {
@@ -269,7 +303,10 @@ fn online(t: Instant) -> Machine {
     m
 }
 
-fn give_exit(m: &mut Machine, reading: ExitReading) { let since = m.exit_since; m.observe_exit(reading, since); }
+fn give_exit(m: &mut Machine, reading: ExitReading) {
+    let since = m.exit_since;
+    m.observe_exit(reading, since);
+}
 
 #[test]
 fn the_core_starting_reports_nothing_before_its_first_reading() {
@@ -339,7 +376,9 @@ fn a_flapping_link_starts_a_generation_each_time_and_checks_each_at_most_once() 
         m.observe_network(reading, at(t, i + 1));
         assert!(m.generation > before || i == 0);
         for _ in 0..3 {
-            if m.due(at(t, i + 1), false).captive.is_some() { checks += 1; }
+            if m.due(at(t, i + 1), false).captive.is_some() {
+                checks += 1;
+            }
         }
         // The check started for this generation answers after the next flip: dropped.
         let g = m.generation;
@@ -499,7 +538,9 @@ fn a_refusal_proves_the_network_and_blames_the_node() {
     // The node server's port is closed: the network carried the packet.
     assert_eq!(first_hop(&std::io::Error::from(std::io::ErrorKind::ConnectionRefused)), Some(Hop::Reached));
     assert_eq!(first_hop(&std::io::Error::from(std::io::ErrorKind::ConnectionReset)), Some(Hop::Reached));
-    for lost in [std::io::ErrorKind::NetworkUnreachable, std::io::ErrorKind::HostUnreachable, std::io::ErrorKind::NetworkDown, std::io::ErrorKind::AddrNotAvailable] {
+    for lost in
+        [std::io::ErrorKind::NetworkUnreachable, std::io::ErrorKind::HostUnreachable, std::io::ErrorKind::NetworkDown, std::io::ErrorKind::AddrNotAvailable]
+    {
         assert_eq!(first_hop(&std::io::Error::from(lost)), Some(Hop::Lost), "{lost:?}");
     }
     assert_eq!(first_hop(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)), None);
@@ -519,7 +560,10 @@ fn blocked_probe_addresses_with_working_nodes_are_proven_by_the_nodes() {
     let mut m = connected(t);
     let g = m.generation;
     m.captive_answered(g, CaptiveAnswer::Clear, t);
-    for i in 0..5 { m.due(at(t, i * 20), false); m.probed(g, false, at(t, i * 20)); }
+    for i in 0..5 {
+        m.due(at(t, i * 20), false);
+        m.probed(g, false, at(t, i * 20));
+    }
     assert_eq!(m.state, State::Connected);
     m.observe_success(at(t, 100), Source::OwnConnection);
     give_exit(&mut m, exit("HK", ExitOutcome::Forwarding));
@@ -533,7 +577,10 @@ fn blocked_probe_addresses_while_idle_stay_unproven_and_never_fail() {
     let mut m = connected(t);
     let g = m.generation;
     m.captive_answered(g, CaptiveAnswer::Clear, t);
-    for i in 0..10 { m.due(at(t, i * 20), false); m.probed(g, false, at(t, i * 20)); }
+    for i in 0..10 {
+        m.due(at(t, i * 20), false);
+        m.probed(g, false, at(t, i * 20));
+    }
     assert_eq!(states(&m, at(t, 200)), [OK, OK, UNKNOWN, UNKNOWN]);
     assert_eq!(verdict(&m, at(t, 200)), concluded(Layer::Internet, UNKNOWN), "connected, unproven; never 'internet down'");
     assert!(m.settled(at(t, SETTLE.as_secs())), "background work runs after SETTLE");
@@ -575,7 +622,9 @@ fn single_sites_failing_say_nothing_about_the_path() {
     let t = Instant::now();
     let mut m = online(t);
     give_exit(&mut m, exit("HK", ExitOutcome::Forwarding));
-    for i in 0..20 { m.observe_lost("blocked.site.example", false, at(t, i)); }
+    for i in 0..20 {
+        m.observe_lost("blocked.site.example", false, at(t, i));
+    }
     assert!(!m.suspected(at(t, 20)));
     assert_eq!(verdict(&m, at(t, 20)), FINE);
 }
@@ -732,7 +781,8 @@ fn recheck_is_spaced_and_only_reprobes_what_is_unproven() {
 #[test]
 fn the_verdict_is_the_lowest_failure_and_unknown_below_wins() {
     let layer = |layer, state| LayerReport::new(layer, state, Source::Quality);
-    let path = |s: [LayerState; 4]| path::verdict(&[layer(Layer::Link, s[0]), layer(Layer::Captive, s[1]), layer(Layer::Internet, s[2]), layer(Layer::Exit, s[3])]);
+    let path =
+        |s: [LayerState; 4]| path::verdict(&[layer(Layer::Link, s[0]), layer(Layer::Captive, s[1]), layer(Layer::Internet, s[2]), layer(Layer::Exit, s[3])]);
     assert_eq!(path([OK, OK, OK, OK]), FINE);
     assert_eq!(path([OK, OK, OK, UNKNOWN]), FINE, "an idle exit is no problem");
     assert_eq!(path([OK, FAILED, FAILED, FAILED]), concluded(Layer::Captive, FAILED));
@@ -807,7 +857,10 @@ fn the_path_tables_match_the_contract() {
     let mut sections: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     let mut current = String::new();
     for line in listed.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) { current = name.to_string(); continue; }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            current = name.to_string();
+            continue;
+        }
         sections.entry(current.clone()).or_default().push(line.to_string());
     }
     let names = |v: Vec<&'static str>| v.into_iter().map(String::from).collect::<Vec<_>>();
@@ -833,7 +886,9 @@ fn the_path_tables_match_the_contract() {
         assert!(sections["layer"].contains(&layer["layer"].as_str().unwrap().to_string()), "{layer}");
         assert!(sections["state"].contains(&layer["state"].as_str().unwrap().to_string()), "{layer}");
         assert!(sections["source"].contains(&layer["source"].as_str().unwrap().to_string()), "{layer}");
-        if let Some(code) = layer.get("code") { assert!(sections["code"].contains(&code.as_str().unwrap().to_string()), "{layer}"); }
+        if let Some(code) = layer.get("code") {
+            assert!(sections["code"].contains(&code.as_str().unwrap().to_string()), "{layer}");
+        }
         assert!(layer["since_ms"].is_u64());
     }
     let fine = path::json(1, &[]);
@@ -847,30 +902,43 @@ fn sources() -> Vec<(String, Vec<String>)> {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
-            if path.is_dir() { walk(&path, out); } else if path.extension().is_some_and(|e| e == "rs") { out.push(path); }
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
         }
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     walk(&root.join("src"), &mut files);
     files.sort();
-    files.into_iter().map(|path| {
-        let text = std::fs::read_to_string(&path).unwrap();
-        let lines = text.lines().map(|l| l.split("//").next().unwrap_or("").to_string()).collect();
-        (path.strip_prefix(root).unwrap().display().to_string(), lines)
-    }).collect()
+    files
+        .into_iter()
+        .map(|path| {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let lines = text.lines().map(|l| l.split("//").next().unwrap_or("").to_string()).collect();
+            (path.strip_prefix(root).unwrap().display().to_string(), lines)
+        })
+        .collect()
 }
 
-fn netstate_file(path: &str) -> bool { path == "src/netstate.rs" || path.starts_with("src/netstate/") }
+fn netstate_file(path: &str) -> bool {
+    path == "src/netstate.rs" || path.starts_with("src/netstate/")
+}
 
 /// Lines outside `allowed` files that match `pattern`, except `except` lines.
 fn found(pattern: &str, allowed: impl Fn(&str) -> bool, except: impl Fn(&str) -> bool) -> Vec<String> {
     let pattern = regex::Regex::new(pattern).unwrap();
     let mut found = Vec::new();
     for (path, lines) in sources() {
-        if allowed(&path) { continue; }
+        if allowed(&path) {
+            continue;
+        }
         for (i, line) in lines.iter().enumerate() {
-            if pattern.is_match(line) && !except(line) { found.push(format!("{path}:{}: {}", i + 1, line.trim())); }
+            if pattern.is_match(line) && !except(line) {
+                found.push(format!("{path}:{}: {}", i + 1, line.trim()));
+            }
         }
     }
     found
@@ -878,8 +946,11 @@ fn found(pattern: &str, allowed: impl Fn(&str) -> bool, except: impl Fn(&str) ->
 
 #[test]
 fn direct_and_web_login_probes_live_only_in_netstate() {
-    let found = found(r"\b(connect_physical|lookup_physical|classify_captive|captive_exchange|captive_probe|probe_once)\s*\(|\bCAPTIVE_(HOST|PATH)\b",
-                      netstate_file, |line| line.contains("fn connect_physical") || line.contains("fn lookup_physical"));
+    let found = found(
+        r"\b(connect_physical|lookup_physical|classify_captive|captive_exchange|captive_probe|probe_once)\s*\(|\bCAPTIVE_(HOST|PATH)\b",
+        netstate_file,
+        |line| line.contains("fn connect_physical") || line.contains("fn lookup_physical"),
+    );
     assert!(found.is_empty(), "the network's own probes belong to netstate, which alone judges the network: {found:#?}");
 }
 
@@ -897,12 +968,19 @@ fn only_netstates_attempt_marks_a_failure_as_the_networks() {
 
 #[test]
 fn netstates_probes_never_go_through_the_router() {
-    let pattern = regex::Regex::new(r"\bRouter\b|crate::router|crate::services|crate::reload|dispatch_with|connect_decided|util::connect_tcp|connect_proxy_tcp|dns::resolver\s*\(").unwrap();
+    let pattern = regex::Regex::new(
+        r"\bRouter\b|crate::router|crate::services|crate::reload|dispatch_with|connect_decided|util::connect_tcp|connect_proxy_tcp|dns::resolver\s*\(",
+    )
+    .unwrap();
     let mut found = Vec::new();
     for (path, lines) in sources() {
-        if !netstate_file(&path) || path.ends_with("tests.rs") { continue; }
+        if !netstate_file(&path) || path.ends_with("tests.rs") {
+            continue;
+        }
         for (i, line) in lines.iter().enumerate() {
-            if pattern.is_match(line) { found.push(format!("{path}:{}: {}", i + 1, line.trim())); }
+            if pattern.is_match(line) {
+                found.push(format!("{path}:{}: {}", i + 1, line.trim()));
+            }
         }
     }
     assert!(found.is_empty(), "netstate's probes leave by the physical interface only; the exit layer comes through `ExitSource`: {found:#?}");
@@ -1013,7 +1091,9 @@ fn udp_first_hops_register_their_first_reply() {
     let opens = regex::Regex::new(r"udp_socket(_std)?\s*\(|\.connect_with\s*\(").unwrap();
     let mut missing = Vec::new();
     for (path, lines) in sources() {
-        if path == "src/util.rs" || path.ends_with("tests.rs") || netstate_file(&path) { continue; }
+        if path == "src/util.rs" || path.ends_with("tests.rs") || netstate_file(&path) {
+            continue;
+        }
         if lines.iter().any(|l| opens.is_match(l)) && !lines.iter().any(|l| l.contains("note_udp_reply(")) {
             missing.push(path);
         }

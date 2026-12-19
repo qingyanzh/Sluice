@@ -12,7 +12,9 @@ fn passwords_header_rewrites_and_path_tokens_are_masked() {
     let out = redact("A = trojan, a.example, 443, password=[whole-secret], sni=x\nB = trojan, b.example, 443, password=a&exposed-secret\nC = ss, c.example, 1, password=two words\n");
     assert!(!out.contains("whole-secret") && !out.contains("exposed-secret") && !out.contains("two words"), "{out}");
     assert!(out.contains("sni=x"), "the next option is kept: {out}");
-    let out = redact("http-request ^https://api.example.com/ header-add Authorization \"Bearer rewrite-secret\"\nhttp-request ^https://x/ header-replace Cookie sid=abc\n");
+    let out = redact(
+        "http-request ^https://api.example.com/ header-add Authorization \"Bearer rewrite-secret\"\nhttp-request ^https://x/ header-replace Cookie sid=abc\n",
+    );
     assert!(!out.contains("rewrite-secret") && !out.contains("sid=abc"), "{out}");
     let out = redact("A = policy-path=https://sub.example.com/link/AbCdEfGhIjKlMnOp\n");
     assert!(!out.contains("AbCdEfGhIjKlMnOp"), "{out}");
@@ -50,7 +52,24 @@ fn proxy_lines_every_type() {
              HY = hysteria2, h.example.com, 443, password=hy-pass-4, obfs=salamander, obfs-password=obfs-secret-5, port-hopping=443;20000-50000\n"
     );
     let out = redact(&cfg);
-    assert_clean(&out, &["ss-pass-1", "tj-pass-2", UUID, "tok-3", "PubKeyXyz123", "0123abcd", "hy-pass-4", "obfs-secret-5", "1.2.3.4", "t.example.com", "v.example.com", "l.example.com", "h.example.com"]);
+    assert_clean(
+        &out,
+        &[
+            "ss-pass-1",
+            "tj-pass-2",
+            UUID,
+            "tok-3",
+            "PubKeyXyz123",
+            "0123abcd",
+            "hy-pass-4",
+            "obfs-secret-5",
+            "1.2.3.4",
+            "t.example.com",
+            "v.example.com",
+            "l.example.com",
+            "h.example.com",
+        ],
+    );
     // Non-secret structure survives for debugging.
     for keep in ["encrypt-method=aes-256-gcm", "skip-cert-verify=true", "ws-path=/ray", "flow=xtls-rprx-vision", "port-hopping=443;20000-50000"] {
         assert!(out.contains(keep), "{keep:?} lost in:\n{out}");
@@ -80,13 +99,34 @@ fn one_host_masks_to_one_placeholder() {
     let url = redact("download https://Sub.Example.com/link failed");
     let masked = private_host("sub.example.com");
     assert!(url.contains(&masked), "{url}");
-    for spelling in ["SUB.EXAMPLE.COM", "sub.example.com.", "[sub.example.com]"] { assert_eq!(private_host(spelling), masked, "{spelling}"); }
+    for spelling in ["SUB.EXAMPLE.COM", "sub.example.com.", "[sub.example.com]"] {
+        assert_eq!(private_host(spelling), masked, "{spelling}");
+    }
     assert_eq!(private_host("例子.cn"), private_host("xn--fsqu00a.cn"), "Unicode and IDNA forms");
 }
 
 #[test]
 fn all_proxy_protocol_hosts_and_escaped_secrets_are_redacted() {
-    for kind in ["ssr", "shadowsocksr", "hysteria", "tuic", "tuic-v5", "juicity", "mieru", "wireguard", "snell", "ssh", "masque", "trust-tunnel", "trusttunnel", "socks5", "socks5-tls", "http", "https", "http2"] {
+    for kind in [
+        "ssr",
+        "shadowsocksr",
+        "hysteria",
+        "tuic",
+        "tuic-v5",
+        "juicity",
+        "mieru",
+        "wireguard",
+        "snell",
+        "ssh",
+        "masque",
+        "trust-tunnel",
+        "trusttunnel",
+        "socks5",
+        "socks5-tls",
+        "http",
+        "https",
+        "http2",
+    ] {
         let out = redact(&format!("A = {kind}, edge.private.example, 443, password=secret"));
         assert_clean(&out, &["edge.private.example", "secret"]);
     }
@@ -101,7 +141,11 @@ fn global_node_library_and_independent_subscriptions_contribute_private_hosts() 
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("profile.conf");
     fs::write(&path, "[Subscription]\nProfile = policy-path=profile-nodes.txt\n[Rule]\nFINAL,DIRECT\n").unwrap();
-    fs::write(dir.join(crate::subscription::NODE_LIBRARY_FILE), "[Subscription]\nLibrary = policy-path=library-nodes.txt\n[Proxy]\nManual = snell, manual.private.example, 443, psk=secret, version=4\n").unwrap();
+    fs::write(
+        dir.join(crate::subscription::NODE_LIBRARY_FILE),
+        "[Subscription]\nLibrary = policy-path=library-nodes.txt\n[Proxy]\nManual = snell, manual.private.example, 443, psk=secret, version=4\n",
+    )
+    .unwrap();
     fs::write(dir.join("profile-nodes.txt"), "trojan://secret@profile.private.example:443#Node").unwrap();
     fs::write(dir.join("library-nodes.txt"), "trojan://secret@library.private.example:443#Node").unwrap();
     let servers = bundle_servers(path.to_str());
@@ -331,7 +375,9 @@ fn one_oversized_log_write_still_respects_every_file_limit() {
     let mut log = RotatingLog::open(&dir, 100, 2).unwrap();
     log.write_file(&vec![b'x'; 999]).unwrap();
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
-    for entry in fs::read_dir(&dir).unwrap() { assert!(entry.unwrap().metadata().unwrap().len() <= 100); }
+    for entry in fs::read_dir(&dir).unwrap() {
+        assert!(entry.unwrap().metadata().unwrap().len() <= 100);
+    }
     assert_eq!(fs::read(dir.join(LOG_NAME)).unwrap().len(), 99);
 }
 
@@ -341,7 +387,7 @@ fn a_deleted_log_and_folder_come_back() {
     let _ = fs::remove_dir_all(&dir);
     let mut log = RotatingLog::open(&dir, 1 << 20, 2).unwrap();
     log.write_file(b"before\n").unwrap();
-    fs::remove_dir_all(&dir).unwrap();   // a cleanup tool
+    fs::remove_dir_all(&dir).unwrap(); // a cleanup tool
     log.checked -= std::time::Duration::from_secs(10);
     log.write_file(b"after\n").unwrap();
     assert_eq!(fs::read_to_string(dir.join("sluice.log")).unwrap(), "after\n");

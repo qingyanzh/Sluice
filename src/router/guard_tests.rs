@@ -2,7 +2,8 @@ use super::*;
 use crate::rule::Proto;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const CONFIG: &str = "[Proxy]\nGood = trojan, 203.0.113.1, 443, password=x\nOther = trojan, 203.0.113.2, 443, password=x\nBad = trojan, 203.0.113.3, 443, password=x\n\
+const CONFIG: &str =
+    "[Proxy]\nGood = trojan, 203.0.113.1, 443, password=x\nOther = trojan, 203.0.113.2, 443, password=x\nBad = trojan, 203.0.113.3, 443, password=x\n\
     [Proxy Group]\nAI = select, Good, Other, Bad\n\
     [Egress Guard]\nchatgpt = domains=\"chatgpt.com,openai.com\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n\
     [Rule]\nDOMAIN-SUFFIX,chatgpt.com,DIRECT\nFINAL,DIRECT\n";
@@ -13,7 +14,9 @@ fn guarded(exits: impl Fn(&str) -> Result<IpAddr> + Send + Sync + 'static) -> (R
     let probes = Arc::new(AtomicUsize::new(0));
     let (count, exits) = (probes.clone(), Arc::new(exits));
     router.set_guard_probe(Arc::new(move |node, _url| {
-        if node != "DIRECT" { count.fetch_add(1, Ordering::SeqCst); }
+        if node != "DIRECT" {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
         let answer = exits(&node);
         Box::pin(async move { answer })
     }));
@@ -21,10 +24,19 @@ fn guarded(exits: impl Fn(&str) -> Result<IpAddr> + Send + Sync + 'static) -> (R
 }
 
 fn standard(node: &str) -> Result<IpAddr> {
-    Ok(match node { "Good" => "198.51.100.1", "Other" => "198.51.100.2", "Bad" => "203.0.113.200", _ => "192.0.2.50" }.parse().unwrap())
+    Ok(match node {
+        "Good" => "198.51.100.1",
+        "Other" => "198.51.100.2",
+        "Bad" => "203.0.113.200",
+        _ => "192.0.2.50",
+    }
+    .parse()
+    .unwrap())
 }
 
-fn chatgpt() -> Target { Target::new("api.chatgpt.com", 443) }
+fn chatgpt() -> Target {
+    Target::new("api.chatgpt.com", 443)
+}
 
 #[tokio::test]
 async fn retirement_cancels_guard_checks_waiting_for_a_probe() {
@@ -33,7 +45,9 @@ async fn retirement_cancels_guard_checks_waiting_for_a_probe() {
     let dropped = Arc::new(AtomicUsize::new(0));
     struct PendingProbe(Arc<AtomicUsize>);
     impl Drop for PendingProbe {
-        fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
     let mut router = Router::new(&Config::parse(&CONFIG.replace("chatgpt", "retirement-probe")).unwrap()).unwrap();
     router.set_guard_probe(Arc::new({
@@ -58,7 +72,9 @@ async fn retirement_cancels_guard_checks_waiting_for_a_probe() {
         while dropped.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert!(router.guard.exit(0, "Good").is_none(), "a retired check must not record or publish its result");
 }
 
@@ -113,8 +129,12 @@ async fn leaking_rotating_and_unanswered_exits_are_rejected() {
     assert_eq!(router.guard().exit(0, "Good").unwrap().state, crate::guard::State::Leak);
 
     let turn = AtomicUsize::new(0);
-    let (router, _) = guarded(move |node| if node == "DIRECT" { standard(node) } else {
-        Ok(if turn.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) { "198.51.100.1" } else { "198.51.100.3" }.parse().unwrap())
+    let (router, _) = guarded(move |node| {
+        if node == "DIRECT" {
+            standard(node)
+        } else {
+            Ok(if turn.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) { "198.51.100.1" } else { "198.51.100.3" }.parse().unwrap())
+        }
     });
     assert_eq!(router.decide(&chatgpt()).await.unwrap().outbound, "REJECT", "both inside the range, but rotating");
     assert_eq!(router.guard().exit(0, "Good").unwrap().state, crate::guard::State::Unstable);
@@ -158,7 +178,10 @@ async fn every_connection_of_a_guarded_app_is_guarded_whatever_its_domain() {
     plist::Value::Dictionary(info).to_file_xml(root.join("Chat.app/Contents/Info.plist")).unwrap();
     let text = CONFIG.replace("chatgpt = domains=\"chatgpt.com,openai.com\"", "chatgpt = apps=com.example.chat");
     let mut router = Router::new(&Config::parse(&text).unwrap()).unwrap();
-    router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
+    router.set_guard_probe(Arc::new(|node, _| {
+        let a = standard(&node);
+        Box::pin(async move { a })
+    }));
     let helper = crate::process::Owner { pid: 7, name: "Chat Helper".into(), path: Some(bin.join("Chat Helper").to_string_lossy().into()) };
     let ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50000".parse().unwrap()), Some(6152), 6152).with_owner(helper);
     let d = router.decide_with(&Target::new("telemetry.example", 443), &ctx).await.unwrap();
@@ -177,7 +200,9 @@ async fn process_bundle_rules_route_every_process_of_an_app() {
     let mut info = plist::Dictionary::new();
     info.insert("CFBundleIdentifier".into(), "com.example.Meet".into());
     plist::Value::Dictionary(info).to_file_xml(root.join("Meet.app/Contents/Info.plist")).unwrap();
-    let router = Router::new(&Config::parse("[Proxy]\nHK = trojan, 203.0.113.9, 8443, password=x\n[Rule]\nPROCESS-BUNDLE,com.example.meet,DIRECT\nFINAL,HK\n").unwrap()).unwrap();
+    let router =
+        Router::new(&Config::parse("[Proxy]\nHK = trojan, 203.0.113.9, 8443, password=x\n[Rule]\nPROCESS-BUNDLE,com.example.meet,DIRECT\nFINAL,HK\n").unwrap())
+            .unwrap();
     let helper = crate::process::Owner { pid: 9, name: "Meet Helper".into(), path: Some(bin.join("Meet Helper").to_string_lossy().into()) };
     let ctx = ConnInfo::new(Proto::Tcp, Some("127.0.0.1:50002".parse().unwrap()), Some(6152), 6152).with_owner(helper);
     assert_eq!(router.decide_with(&Target::new("media.example", 443), &ctx).await.unwrap().outbound, "DIRECT", "a helper of the app matches");
@@ -207,7 +232,10 @@ const WATCH: &str = "[Proxy]\nGood = trojan, 203.0.113.1, 443, password=x\nBad =
 
 fn watching() -> Router {
     let mut router = Router::new(&Config::parse(WATCH).unwrap()).unwrap();
-    router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
+    router.set_guard_probe(Arc::new(|node, _| {
+        let a = standard(&node);
+        Box::pin(async move { a })
+    }));
     router
 }
 
@@ -237,8 +265,11 @@ async fn watch_mode_keeps_the_rules_path_and_only_lets_a_verified_exit_through()
     assert_eq!(d.rule, "GUARD,chatgpt");
     let status: serde_json::Value = serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p))).unwrap();
     let block = &status["guards"][0]["recent"][0];
-    assert_eq!((block["target"].as_str(), block["node"].as_str(), block["ips"][0].as_str()), (Some("api.chatgpt.com:443"), Some("Bad"), Some("203.0.113.200")),
-               "the card shows what was refused, through which node and its exit");
+    assert_eq!(
+        (block["target"].as_str(), block["node"].as_str(), block["ips"][0].as_str()),
+        (Some("api.chatgpt.com:443"), Some("Bad"), Some("203.0.113.200")),
+        "the card shows what was refused, through which node and its exit"
+    );
     let logged = router.decide_logged(&chatgpt(), &ConnInfo::default()).await.unwrap();
     let status: serde_json::Value = serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p))).unwrap();
     assert_eq!(status["guards"][0]["recent"][0]["request_id"].as_u64(), Some(logged.record), "a block links to its request record");
@@ -262,7 +293,10 @@ async fn route_mode_uses_its_own_exit_nodes_in_order_groups_and_single_nodes_ali
     // Bad first (rejected after its check), then the group whose current choice is Good.
     let text = CONFIG.replace("mode=route, policy=AI", "mode=route, nodes=\"Bad,AI\"");
     let mut router = Router::new(&Config::parse(&text).unwrap()).unwrap();
-    router.set_guard_probe(Arc::new(|node, _| { let a = standard(&node); Box::pin(async move { a }) }));
+    router.set_guard_probe(Arc::new(|node, _| {
+        let a = standard(&node);
+        Box::pin(async move { a })
+    }));
     assert_eq!(router.guard().config.defs[0].nodes, ["Bad", "AI"]);
     assert_eq!(router.guard_route_nodes(0, &chatgpt()).iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["Bad", "Good", "Other"]);
     let mut checked = router.guard_def_nodes(0);
@@ -281,10 +315,23 @@ async fn route_mode_uses_its_own_exit_nodes_in_order_groups_and_single_nodes_ali
 #[tokio::test]
 async fn switching_nodes_or_modes_closes_guarded_connections_so_they_are_checked_again() {
     let (router, _) = guarded(standard);
-    let open = |target: &str| crate::live::register(crate::live::ConnMeta {
-        network: "TCP", target: target.into(), src: None, rule: "GUARD,chatgpt".into(), policy: "AI".into(),
-        chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(), guard: target.contains("chatgpt").then(|| "chatgpt".into()), name: None, lookup: None
-    });
+    let open = |target: &str| {
+        crate::live::register(crate::live::ConnMeta {
+            network: "TCP",
+            target: target.into(),
+            src: None,
+            rule: "GUARD,chatgpt".into(),
+            policy: "AI".into(),
+            chain: vec![],
+            outbound: "Good".into(),
+            process: None,
+            client: Default::default(),
+            traffic: Default::default(),
+            guard: target.contains("chatgpt").then(|| "chatgpt".into()),
+            name: None,
+            lookup: None,
+        })
+    };
     let guarded_conn = open("reroute.chatgpt.com:443");
     let other = open("reroute-other.example:443");
     router.select("AI", "Other").unwrap();
@@ -293,14 +340,24 @@ async fn switching_nodes_or_modes_closes_guarded_connections_so_they_are_checked
     let again = open("reroute2.chatgpt.com:443");
     router.set_mode(Mode::Global);
     assert!(again.is_closed());
-    crate::live::unregister(other.id); crate::live::unregister(guarded_conn.id); crate::live::unregister(again.id);
+    crate::live::unregister(other.id);
+    crate::live::unregister(guarded_conn.id);
+    crate::live::unregister(again.id);
 }
 
 #[tokio::test]
 async fn a_dual_stack_node_is_told_apart_and_an_exit_family_checks_it_over_that_family() {
     // The node's server has both: it picks IPv6 when handed a name, IPv4 when told to.
     let dual: crate::guard::ProbeFn = Arc::new(|node, url| {
-        let ip: IpAddr = if node == "DIRECT" { "192.0.2.50" } else if url.ends_with("#ipv4") { "198.51.100.1" } else { "2001:db8::9" }.parse().unwrap();
+        let ip: IpAddr = if node == "DIRECT" {
+            "192.0.2.50"
+        } else if url.ends_with("#ipv4") {
+            "198.51.100.1"
+        } else {
+            "2001:db8::9"
+        }
+        .parse()
+        .unwrap();
         Box::pin(async move { Ok(ip) })
     });
     let mut any = Router::new(&Config::parse(CONFIG).unwrap()).unwrap();
@@ -329,10 +386,23 @@ async fn a_dual_stack_node_is_told_apart_and_an_exit_family_checks_it_over_that_
 fn removing_a_guard_keeps_its_open_connections_while_a_new_guard_reroutes() {
     let two = CONFIG.replace("[Rule]", "claude = domains=\"claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n[Rule]");
     let base = Router::new(&Config::parse(&two).unwrap()).unwrap();
-    let open = |target: &str, guard: Option<&str>| crate::live::register(crate::live::ConnMeta {
-        network: "TCP", target: target.into(), src: None, rule: "FINAL".into(), policy: "AI".into(),
-        chain: vec![], outbound: "Good".into(), process: None, client: Default::default(), traffic: Default::default(), guard: guard.map(Into::into), name: None, lookup: None
-    });
+    let open = |target: &str, guard: Option<&str>| {
+        crate::live::register(crate::live::ConnMeta {
+            network: "TCP",
+            target: target.into(),
+            src: None,
+            rule: "FINAL".into(),
+            policy: "AI".into(),
+            chain: vec![],
+            outbound: "Good".into(),
+            process: None,
+            client: Default::default(),
+            traffic: Default::default(),
+            guard: guard.map(Into::into),
+            name: None,
+            lookup: None,
+        })
+    };
     let chat = open("removed.chatgpt.com:443", Some("chatgpt"));
     let claude = open("kept.claude.ai:443", Some("claude"));
     let without_chatgpt = two.replace("chatgpt = domains=\"chatgpt.com,openai.com\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n", "");
@@ -341,14 +411,27 @@ fn removing_a_guard_keeps_its_open_connections_while_a_new_guard_reroutes() {
     assert!(!chat.is_closed(), "a conversation whose guard was removed keeps running");
     assert!(!claude.is_closed(), "an unchanged guard's connections are left alone");
     let plain = open("newly.example.org:443", None);
-    let added = Router::new(&Config::parse(&without_chatgpt.replace("[Rule]", "example = domains=\"example.org\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n[Rule]")).unwrap()).unwrap();
+    let added = Router::new(
+        &Config::parse(&without_chatgpt.replace("[Rule]", "example = domains=\"example.org\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28\"\n[Rule]"))
+            .unwrap(),
+    )
+    .unwrap();
     added.reroute_after_reload(&removed);
     assert!(plain.is_closed(), "a connection a new guard covers reconnects to be guarded");
     assert!(!claude.is_closed());
-    let changed = Router::new(&Config::parse(&without_chatgpt.replace("claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28", "claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/29")).unwrap()).unwrap();
+    let changed = Router::new(
+        &Config::parse(
+            &without_chatgpt
+                .replace("claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/28", "claude.ai\", mode=route, policy=AI, expect-ip=\"198.51.100.0/29"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     changed.reroute_after_reload(&removed);
     assert!(claude.is_closed(), "a guard whose allowed exits changed checks its connections again");
-    for c in [chat, claude, plain] { crate::live::unregister(c.id); }
+    for c in [chat, claude, plain] {
+        crate::live::unregister(c.id);
+    }
 }
 
 #[test]
@@ -371,9 +454,15 @@ fn changing_webrtc_protection_recreates_cached_direct_flows_both_ways_without_na
         let make = |on: bool| Router::new(&Config::parse(&format!("[Egress Guard]\nblock-webrtc-leak = {on}\n[Rule]\nFINAL,DIRECT\n")).unwrap()).unwrap();
         let old = make(before);
         let new = make(!before);
-        let live = |network, target: &str, outbound: &str| crate::live::register(crate::live::ConnMeta {
-            network, target: target.into(), src: Some("127.0.0.1:30000".into()), outbound: outbound.into(), ..Default::default()
-        });
+        let live = |network, target: &str, outbound: &str| {
+            crate::live::register(crate::live::ConnMeta {
+                network,
+                target: target.into(),
+                src: Some("127.0.0.1:30000".into()),
+                outbound: outbound.into(),
+                ..Default::default()
+            })
+        };
         let udp = live("UDP", "discovery.example:10000", "DIRECT");
         let tcp = live("TCP", "discovery.example:3478", "DIRECT");
         let ordinary = live("TCP", "web.example:443", "DIRECT");
@@ -381,7 +470,9 @@ fn changing_webrtc_protection_recreates_cached_direct_flows_both_ways_without_na
         new.reroute_privacy_changes(&old);
         assert!(udp.is_closed() && tcp.is_closed());
         assert!(!ordinary.is_closed() && !proxied.is_closed());
-        for c in [udp, tcp, ordinary, proxied] { crate::live::unregister(c.id); }
+        for c in [udp, tcp, ordinary, proxied] {
+            crate::live::unregister(c.id);
+        }
     }
 }
 
@@ -391,10 +482,19 @@ fn changing_only_a_rule_policy_reroutes_guarded_connections() {
     let after = Router::new(&Config::parse(&CONFIG.replace("FINAL,DIRECT", "FINAL,AI")).unwrap()).unwrap();
     assert!(!after.routes_like(&before));
     let connection = crate::live::register(crate::live::ConnMeta {
-        network: "TCP", target: "policy-reload.chatgpt.com:443".into(), src: None,
-        rule: "FINAL".into(), policy: "AI".into(), chain: vec![], outbound: "Good".into(),
-        process: None, client: Default::default(), traffic: Default::default(),
-        guard: Some("chatgpt".into()), name: None, lookup: None,
+        network: "TCP",
+        target: "policy-reload.chatgpt.com:443".into(),
+        src: None,
+        rule: "FINAL".into(),
+        policy: "AI".into(),
+        chain: vec![],
+        outbound: "Good".into(),
+        process: None,
+        client: Default::default(),
+        traffic: Default::default(),
+        guard: Some("chatgpt".into()),
+        name: None,
+        lookup: None,
     });
     after.reroute_after_reload(&before);
     assert!(connection.is_closed());
@@ -443,125 +543,143 @@ async fn guarded_udp_checks_its_own_exit_and_rechecks_after_network_changes() {
     router.set_guard_datagram_probe(Arc::new({
         let samples = samples.clone();
         move |node, family| {
-            assert_eq!(node,"Good"); assert_eq!(family,crate::guard::ExitFamily::V4);
-            samples.fetch_add(1,Ordering::SeqCst);
-            Ok(vec!["198.51.100.1".parse().unwrap();3])
+            assert_eq!(node, "Good");
+            assert_eq!(family, crate::guard::ExitFamily::V4);
+            samples.fetch_add(1, Ordering::SeqCst);
+            Ok(vec!["198.51.100.1".parse().unwrap(); 3])
         }
     }));
-    let decision = router.decide_with(&chatgpt(), &ConnInfo::new(Proto::Quic,None,None,0)).await.unwrap();
-    assert_eq!(decision.outbound,"Good");
-    for _ in 0..2 { assert_eq!(router.guard.ensure_datagram(&router,0,"Good").await.unwrap(),crate::guard::ExitFamily::V4); }
-    assert_eq!(samples.load(Ordering::SeqCst),1);
-    let (mut same,_) = guarded(standard); same.guard.config.defs[0].udp=true;
-    same.guard.inherit(&router.guard,&|_|true);
-    assert!(same.guard.datagram_allows(0,"Good","api.chatgpt.com:443"),"harmless reload keeps the independent UDP measurement");
-    let (mut changed,_) = guarded(standard); changed.guard.config.defs[0].udp=true;
-    changed.guard.inherit(&router.guard,&|_|false);
-    assert!(!changed.guard.datagram_allows(0,"Good","api.chatgpt.com:443"),"node identity changes discard UDP measurements");
-    router.guard.recheck_datagram(&router,0,"Good").await.unwrap();
-    assert_eq!(samples.load(Ordering::SeqCst),2,"manual checks bypass the UDP cache");
-    assert!(router.guard.datagram_allows(0,"Good","api.chatgpt.com:443"));
+    let decision = router.decide_with(&chatgpt(), &ConnInfo::new(Proto::Quic, None, None, 0)).await.unwrap();
+    assert_eq!(decision.outbound, "Good");
+    for _ in 0..2 {
+        assert_eq!(router.guard.ensure_datagram(&router, 0, "Good").await.unwrap(), crate::guard::ExitFamily::V4);
+    }
+    assert_eq!(samples.load(Ordering::SeqCst), 1);
+    let (mut same, _) = guarded(standard);
+    same.guard.config.defs[0].udp = true;
+    same.guard.inherit(&router.guard, &|_| true);
+    assert!(same.guard.datagram_allows(0, "Good", "api.chatgpt.com:443"), "harmless reload keeps the independent UDP measurement");
+    let (mut changed, _) = guarded(standard);
+    changed.guard.config.defs[0].udp = true;
+    changed.guard.inherit(&router.guard, &|_| false);
+    assert!(!changed.guard.datagram_allows(0, "Good", "api.chatgpt.com:443"), "node identity changes discard UDP measurements");
+    router.guard.recheck_datagram(&router, 0, "Good").await.unwrap();
+    assert_eq!(samples.load(Ordering::SeqCst), 2, "manual checks bypass the UDP cache");
+    assert!(router.guard.datagram_allows(0, "Good", "api.chatgpt.com:443"));
     router.guard.invalidate_all();
-    assert!(!router.guard.datagram_allows(0,"Good","api.chatgpt.com:443"));
-    router.guard.ensure_datagram(&router,0,"Good").await.unwrap();
-    assert_eq!(samples.load(Ordering::SeqCst),3);
-    let status:serde_json::Value=serde_json::from_str(&router.guard_status_json()).unwrap();
-    assert_eq!(status["guards"][0]["nodes"][0]["udp_exit"]["state"],"verified");
+    assert!(!router.guard.datagram_allows(0, "Good", "api.chatgpt.com:443"));
+    router.guard.ensure_datagram(&router, 0, "Good").await.unwrap();
+    assert_eq!(samples.load(Ordering::SeqCst), 3);
+    let status: serde_json::Value = serde_json::from_str(&router.guard_status_json()).unwrap();
+    assert_eq!(status["guards"][0]["nodes"][0]["udp_exit"]["state"], "verified");
 
-    let (mut mismatch,_) = guarded(standard);
-    mismatch.guard.config.defs[0].udp=true;
-    mismatch.set_guard_datagram_probe(Arc::new(|_,_| Ok(vec!["198.51.100.2".parse().unwrap();3])));
-    assert!(mismatch.guard.ensure_datagram(&mismatch,0,"Good").await.is_err(),"a different UDP IP inside the allowed range still differs from TCP");
-    assert_eq!(mismatch.guard.datagram_status(0,"Good")["state"],"mismatch");
-    assert!(!mismatch.guard.datagram_allows(0,"Good","api.chatgpt.com:443"));
+    let (mut mismatch, _) = guarded(standard);
+    mismatch.guard.config.defs[0].udp = true;
+    mismatch.set_guard_datagram_probe(Arc::new(|_, _| Ok(vec!["198.51.100.2".parse().unwrap(); 3])));
+    assert!(mismatch.guard.ensure_datagram(&mismatch, 0, "Good").await.is_err(), "a different UDP IP inside the allowed range still differs from TCP");
+    assert_eq!(mismatch.guard.datagram_status(0, "Good")["state"], "mismatch");
+    assert!(!mismatch.guard.datagram_allows(0, "Good", "api.chatgpt.com:443"));
 }
 
 #[tokio::test]
 async fn guarded_quic_checks_every_datagram_of_the_real_udp_transport() {
-    use tokio::io::{AsyncReadExt,AsyncWriteExt};
-    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let relay=tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let proxy_port=listener.local_addr().unwrap().port(); let relay_port=relay.local_addr().unwrap().port();
-    let (seen_tx,mut seen_rx)=tokio::sync::mpsc::channel(4);
-    let server=tokio::spawn(async move {
-        let (mut wire,_)=listener.accept().await.unwrap();
-        let mut hello=[0;3];wire.read_exact(&mut hello).await.unwrap(); assert_eq!(hello,[5,1,0]);
-        wire.write_all(&[5,0]).await.unwrap();
-        let mut command=[0;10];wire.read_exact(&mut command).await.unwrap();assert_eq!(&command[..4],&[5,3,0,1]);
-        let mut response=vec![5,0,0,1,127,0,0,1];response.extend_from_slice(&relay_port.to_be_bytes());wire.write_all(&response).await.unwrap();
-        let mut buf=[0;2048];
-        loop { tokio::select! {
-            packet=relay.recv_from(&mut buf)=>{let (len,_)=packet.unwrap();if seen_tx.send(buf[..len].to_vec()).await.is_err(){break;}},
-            ended=wire.read_u8()=>{let _=ended;break;}
-        }}
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let proxy_port = listener.local_addr().unwrap().port();
+    let relay_port = relay.local_addr().unwrap().port();
+    let (seen_tx, mut seen_rx) = tokio::sync::mpsc::channel(4);
+    let server = tokio::spawn(async move {
+        let (mut wire, _) = listener.accept().await.unwrap();
+        let mut hello = [0; 3];
+        wire.read_exact(&mut hello).await.unwrap();
+        assert_eq!(hello, [5, 1, 0]);
+        wire.write_all(&[5, 0]).await.unwrap();
+        let mut command = [0; 10];
+        wire.read_exact(&mut command).await.unwrap();
+        assert_eq!(&command[..4], &[5, 3, 0, 1]);
+        let mut response = vec![5, 0, 0, 1, 127, 0, 0, 1];
+        response.extend_from_slice(&relay_port.to_be_bytes());
+        wire.write_all(&response).await.unwrap();
+        let mut buf = [0; 2048];
+        loop {
+            tokio::select! {
+                packet=relay.recv_from(&mut buf)=>{let (len,_)=packet.unwrap();if seen_tx.send(buf[..len].to_vec()).await.is_err(){break;}},
+                ended=wire.read_u8()=>{let _=ended;break;}
+            }
+        }
     });
     let config=Config::parse(&format!("[Proxy]\nS=socks5,127.0.0.1,{proxy_port}\n[Egress Guard]\nservice=ips=203.0.113.0/24,mode=route,policy=S,expect-ip=198.51.100.9,udp=quic\n[Rule]\nFINAL,DIRECT\n")).unwrap();
-    let mut router=Router::new(&config).unwrap();
-    router.set_guard_probe(Arc::new(|node,_| Box::pin(async move {Ok(if node=="DIRECT"{"192.0.2.5"}else{"198.51.100.9"}.parse().unwrap())})));
-    router.set_guard_datagram_probe(Arc::new(|_,_|Ok(vec!["198.51.100.9".parse().unwrap();3])));
-    let router=Arc::new(router);let target=Target::new("203.0.113.2",443);
-    let ctx=ConnInfo::new(Proto::Quic,None,None,0);
-    let decision=router.route_udp_decision_with(&target,&ctx).await.unwrap().unwrap();
-    let pipe=router.open_udp_decided(&decision,&target).await.unwrap();
-    let initial=vec![0xc0,0,0,0,1,0,0];
-    pipe.tx.send(crate::udp::Packet{addr:target.clone(),data:initial.clone()}).await.unwrap();
-    let packet=tokio::time::timeout(Duration::from_secs(2),seen_rx.recv()).await.unwrap().unwrap();
+    let mut router = Router::new(&config).unwrap();
+    router.set_guard_probe(Arc::new(|node, _| Box::pin(async move { Ok(if node == "DIRECT" { "192.0.2.5" } else { "198.51.100.9" }.parse().unwrap()) })));
+    router.set_guard_datagram_probe(Arc::new(|_, _| Ok(vec!["198.51.100.9".parse().unwrap(); 3])));
+    let router = Arc::new(router);
+    let target = Target::new("203.0.113.2", 443);
+    let ctx = ConnInfo::new(Proto::Quic, None, None, 0);
+    let decision = router.route_udp_decision_with(&target, &ctx).await.unwrap().unwrap();
+    let pipe = router.open_udp_decided(&decision, &target).await.unwrap();
+    let initial = vec![0xc0, 0, 0, 0, 1, 0, 0];
+    pipe.tx.send(crate::udp::Packet { addr: target.clone(), data: initial.clone() }).await.unwrap();
+    let packet = tokio::time::timeout(Duration::from_secs(2), seen_rx.recv()).await.unwrap().unwrap();
     assert!(packet.ends_with(&initial));
-    let (_,stun)=crate::guard::udp::request();
-    pipe.tx.send(crate::udp::Packet{addr:target,data:stun}).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2),pipe.tx.closed()).await.unwrap();
-    assert!(seen_rx.recv().await.is_none(),"only the first QUIC packet reached the UDP relay");
+    let (_, stun) = crate::guard::udp::request();
+    pipe.tx.send(crate::udp::Packet { addr: target, data: stun }).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), pipe.tx.closed()).await.unwrap();
+    assert!(seen_rx.recv().await.is_none(), "only the first QUIC packet reached the UDP relay");
     server.await.unwrap();
 }
 
 #[test]
 fn local_udp_inbounds_cannot_bypass_the_shared_guarded_transport() {
-    for (file,source) in [("tun",include_str!("../tun.rs")),("socks",include_str!("../inbound.rs"))] {
-        assert!(!source.contains("router.open_udp("),"{file} must use open_udp_decided, including NE's shared TUN path");
+    for (file, source) in [("tun", include_str!("../tun.rs")), ("socks", include_str!("../inbound.rs"))] {
+        assert!(!source.contains("router.open_udp("), "{file} must use open_udp_decided, including NE's shared TUN path");
         assert!(source.contains("router.open_udp_decided("));
     }
 }
 
 #[tokio::test]
 async fn a_late_udp_probe_cannot_authorize_a_new_network() {
-    let (mut router,_) = guarded(standard);
-    router.guard.config.defs[0].udp=true;
-    let weak=Arc::new(parking_lot::Mutex::new(std::sync::Weak::<Router>::new()));
-    router.set_guard_datagram_probe(Arc::new({let weak=weak.clone();move |_,_| {
-        weak.lock().upgrade().unwrap().guard.invalidate_all();
-        Ok(vec!["198.51.100.1".parse().unwrap();3])
-    }}));
-    let router=Arc::new(router); *weak.lock()=Arc::downgrade(&router);
-    assert!(router.guard.ensure_datagram(&router,0,"Good").await.is_err());
-    assert_eq!(router.guard.datagram_status(0,"Good")["state"],"unchecked");
+    let (mut router, _) = guarded(standard);
+    router.guard.config.defs[0].udp = true;
+    let weak = Arc::new(parking_lot::Mutex::new(std::sync::Weak::<Router>::new()));
+    router.set_guard_datagram_probe(Arc::new({
+        let weak = weak.clone();
+        move |_, _| {
+            weak.lock().upgrade().unwrap().guard.invalidate_all();
+            Ok(vec!["198.51.100.1".parse().unwrap(); 3])
+        }
+    }));
+    let router = Arc::new(router);
+    *weak.lock() = Arc::downgrade(&router);
+    assert!(router.guard.ensure_datagram(&router, 0, "Good").await.is_err());
+    assert_eq!(router.guard.datagram_status(0, "Good")["state"], "unchecked");
 }
 
 #[tokio::test]
 async fn ech_outer_names_cannot_switch_a_guarded_origin_to_another_service() {
-    let text=CONFIG.replace("[Egress Guard]","[Egress Guard]\nech=true\nouter=domains=public.ech.example,mode=route,policy=Good,expect-ip=198.51.100.0/28");
-    let router=Router::new(&Config::parse(&text).unwrap()).unwrap();
-    let mut ctx=ConnInfo::default();ctx.sniffed_domain=Some("public.ech.example".into());
-    let d=router.decide_with(&chatgpt(),&ctx).await.unwrap();
-    assert_eq!(d.outbound,"REJECT");
-    assert!(d.notes.iter().any(|note|note.detail.as_deref().is_some_and(|s|s.contains("conflicting"))));
+    let text = CONFIG.replace("[Egress Guard]", "[Egress Guard]\nech=true\nouter=domains=public.ech.example,mode=route,policy=Good,expect-ip=198.51.100.0/28");
+    let router = Router::new(&Config::parse(&text).unwrap()).unwrap();
+    let mut ctx = ConnInfo::default();
+    ctx.sniffed_domain = Some("public.ech.example".into());
+    let d = router.decide_with(&chatgpt(), &ctx).await.unwrap();
+    assert_eq!(d.outbound, "REJECT");
+    assert!(d.notes.iter().any(|note| note.detail.as_deref().is_some_and(|s| s.contains("conflicting"))));
 }
 
 #[tokio::test]
 async fn changing_a_relay_hop_invalidates_its_tcp_udp_and_dns_identity() {
-    let text=CONFIG.replace("AI = select, Good, Other, Bad", "AI = select, Good, Other, Bad\nHop=select,Other,Bad\nRelay=relay,Hop,Good");
-    let mut router=Router::new(&Config::parse(&text).unwrap()).unwrap();
-    router.guard.config.defs[0].udp=true;
-    router.set_guard_probe(Arc::new(|node,_|Box::pin(async move {
-        Ok(if node=="DIRECT" {"192.0.2.8"} else {"198.51.100.1"}.parse().unwrap())
-    })));
-    router.set_guard_datagram_probe(Arc::new(|_,_|Ok(vec!["198.51.100.1".parse().unwrap();3])));
-    router.guard.verify(&router,0,"Good").await;
-    router.guard.ensure_datagram(&router,0,"Relay").await.unwrap();
-    assert!(router.guard.allows(0,"Relay"));
-    router.select("Hop","Bad").unwrap();
-    assert!(!router.guard.allows(0,"Relay"),"a relay name cannot reuse its old hop's TCP result");
-    assert!(!router.guard.datagram_allows(0,"Relay","api.chatgpt.com:443"));
-    assert!(router.guard.allows(0,"Good"),"concrete endpoint measurements remain valid");
+    let text = CONFIG.replace("AI = select, Good, Other, Bad", "AI = select, Good, Other, Bad\nHop=select,Other,Bad\nRelay=relay,Hop,Good");
+    let mut router = Router::new(&Config::parse(&text).unwrap()).unwrap();
+    router.guard.config.defs[0].udp = true;
+    router.set_guard_probe(Arc::new(|node, _| Box::pin(async move { Ok(if node == "DIRECT" { "192.0.2.8" } else { "198.51.100.1" }.parse().unwrap()) })));
+    router.set_guard_datagram_probe(Arc::new(|_, _| Ok(vec!["198.51.100.1".parse().unwrap(); 3])));
+    router.guard.verify(&router, 0, "Good").await;
+    router.guard.ensure_datagram(&router, 0, "Relay").await.unwrap();
+    assert!(router.guard.allows(0, "Relay"));
+    router.select("Hop", "Bad").unwrap();
+    assert!(!router.guard.allows(0, "Relay"), "a relay name cannot reuse its old hop's TCP result");
+    assert!(!router.guard.datagram_allows(0, "Relay", "api.chatgpt.com:443"));
+    assert!(router.guard.allows(0, "Good"), "concrete endpoint measurements remain valid");
 }
 
 /// VM round 21: a service check of a guarded service is Sluice's own probe. Its refusal by the

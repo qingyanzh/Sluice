@@ -66,18 +66,25 @@ impl Mieru {
             Some(range) => {
                 let (a, b) = range.split_once('-').ok_or_else(|| anyhow!("mieru port-range must be begin-end"))?;
                 let (a, b): (u16, u16) = (a.trim().parse()?, b.trim().parse()?);
-                if a == 0 || a > b { bail!("mieru port-range {range:?} is out of order"); }
+                if a == 0 || a > b {
+                    bail!("mieru port-range {range:?} is out of order");
+                }
                 Some((a, b))
             }
             None => None,
         };
-        if server.is_empty() || (port == 0 && ports.is_none()) { bail!("mieru needs a server and a port"); }
+        if server.is_empty() || (port == 0 && ports.is_none()) {
+            bail!("mieru needs a server and a port");
+        }
         Ok(Mieru { server, port: if port == 0 { ports.map_or(0, |p| p.0) } else { port }, ports, username, password })
     }
 
     pub fn parts(&self) -> Vec<String> {
-        let mut parts = vec!["mieru".into(), self.server.clone(), self.port.to_string(), format!("username={}", self.username), format!("password={}", self.password)];
-        if let Some((a, b)) = self.ports { parts.push(format!("port-range={a}-{b}")); }
+        let mut parts =
+            vec!["mieru".into(), self.server.clone(), self.port.to_string(), format!("username={}", self.username), format!("password={}", self.password)];
+        if let Some((a, b)) = self.ports {
+            parts.push(format!("port-range={a}-{b}"));
+        }
         parts
     }
 
@@ -86,7 +93,10 @@ impl Mieru {
     }
 
     async fn session(&self, request: Vec<u8>) -> Result<Session> {
-        let port = match self.ports { Some((a, b)) => rand::thread_rng().gen_range(a..=b), None => self.port };
+        let port = match self.ports {
+            Some((a, b)) => rand::thread_rng().gen_range(a..=b),
+            None => self.port,
+        };
         let transport = crate::transport::Transport::new(self.server.clone(), port, false, None, false, None)?;
         let wire = transport.connect().await?;
         Session::open(wire, self.key(SystemTime::now()), &self.username, request).await
@@ -110,24 +120,36 @@ impl Mieru {
             let upload = async {
                 while let Some(p) = rx.recv().await {
                     let mut datagram = vec![0, 0, 0];
-                    if p.addr.write_socks_addr(&mut datagram).is_err() { continue; }
+                    if p.addr.write_socks_addr(&mut datagram).is_err() {
+                        continue;
+                    }
                     datagram.extend_from_slice(&p.data);
-                    if datagram.len() > u16::MAX as usize { continue; }
+                    if datagram.len() > u16::MAX as usize {
+                        continue;
+                    }
                     let mut frame = vec![0];
                     frame.extend_from_slice(&(datagram.len() as u16).to_be_bytes());
                     frame.extend_from_slice(&datagram);
                     frame.push(0xff);
-                    if wr.write_all(&frame).await.is_err() { break; }
+                    if wr.write_all(&frame).await.is_err() {
+                        break;
+                    }
                 }
             };
             let download = async {
                 while let Ok(0) = rd.read_u8().await {
                     let Ok(len) = rd.read_u16().await else { break };
                     let mut datagram = vec![0u8; len as usize];
-                    if rd.read_exact(&mut datagram).await.is_err() { break; }
-                    if rd.read_u8().await.ok() != Some(0xff) { break; }
+                    if rd.read_exact(&mut datagram).await.is_err() {
+                        break;
+                    }
+                    if rd.read_u8().await.ok() != Some(0xff) {
+                        break;
+                    }
                     let Some((addr, used)) = datagram.get(3..).and_then(crate::udp::parse_socks_addr) else { continue };
-                    if tx.send(Packet { addr, data: datagram[3 + used..].to_vec() }).await.is_err() { break; }
+                    if tx.send(Packet { addr, data: datagram[3 + used..].to_vec() }).await.is_err() {
+                        break;
+                    }
                 }
             };
             tokio::select! { _ = upload => {}, _ = download => {} }
@@ -167,7 +189,9 @@ impl Sealer {
         if self.started {
             for byte in self.nonce.iter_mut().rev() {
                 *byte = byte.wrapping_add(1);
-                if *byte != 0 { break; }
+                if *byte != 0 {
+                    break;
+                }
             }
         }
         self.started = true;
@@ -180,7 +204,9 @@ impl Sealer {
 
     fn open(&mut self, sealed: &[u8]) -> Result<Vec<u8>> {
         self.advance();
-        self.cipher.decrypt(XNonce::from_slice(&self.nonce), sealed).map_err(|_| anyhow!("mieru: segment does not authenticate (wrong user, password or clock?)"))
+        self.cipher
+            .decrypt(XNonce::from_slice(&self.nonce), sealed)
+            .map_err(|_| anyhow!("mieru: segment does not authenticate (wrong user, password or clock?)"))
     }
 }
 
@@ -206,7 +232,9 @@ struct Session {
 
 impl Session {
     async fn open(wire: BoxStream, key: [u8; 32], username: &str, request: Vec<u8>) -> Result<Self> {
-        if request.len() > MAX_SESSION_PAYLOAD { bail!("mieru request too long"); }
+        if request.len() > MAX_SESSION_PAYLOAD {
+            bail!("mieru request too long");
+        }
         let mut nonce = [0u8; NONCE];
         rand::thread_rng().fill_bytes(&mut nonce);
         // The user hint lets the server find whose key this is.
@@ -214,7 +242,8 @@ impl Session {
         hint.update(username.as_bytes());
         hint.update(&nonce[..16]);
         nonce[20..].copy_from_slice(&hint.finalize()[..4]);
-        let mut session = Session { wire, send: Sealer::new(&key, nonce), first_nonce: Some(nonce), key, id: rand::thread_rng().gen_range(1..u32::MAX), seq: 0 };
+        let mut session =
+            Session { wire, send: Sealer::new(&key, nonce), first_nonce: Some(nonce), key, id: rand::thread_rng().gen_range(1..u32::MAX), seq: 0 };
         let segment = session.session_segment(OPEN_SESSION_REQUEST, &request);
         session.wire.write_all(&segment).await?;
         session.wire.flush().await?;
@@ -237,7 +266,9 @@ impl Session {
         self.seq = self.seq.wrapping_add(1);
         let mut out = self.prefix();
         out.extend_from_slice(&self.send.seal(&meta));
-        if !payload.is_empty() { out.extend_from_slice(&self.send.seal(payload)); }
+        if !payload.is_empty() {
+            out.extend_from_slice(&self.send.seal(payload));
+        }
         out.extend_from_slice(&padding(suffix));
         out
     }
@@ -274,16 +305,23 @@ impl Session {
             let upload = async move {
                 let mut buf = vec![0u8; MAX_DATA_PAYLOAD];
                 loop {
-                    let n = match app_rd.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => n };
+                    let n = match app_rd.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
                     let segment = sender.data_segment(&buf[..n]);
-                    if wire_wr.write_all(&segment).await.is_err() { return; }
+                    if wire_wr.write_all(&segment).await.is_err() {
+                        return;
+                    }
                 }
                 let segment = sender.session_segment(CLOSE_SESSION_REQUEST, &[]);
                 let _ = wire_wr.write_all(&segment).await;
                 let _ = wire_wr.flush().await;
             };
             let download = async move {
-                if let Err(e) = download(&mut wire_rd, &mut app_wr, &key, id).await { debug!("mieru session {id}: {e:#}"); }
+                if let Err(e) = download(&mut wire_rd, &mut app_wr, &key, id).await {
+                    debug!("mieru session {id}: {e:#}");
+                }
                 let _ = app_wr.shutdown().await;
             };
             tokio::join!(upload, download);
@@ -311,11 +349,15 @@ async fn download<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(rd: &mut R, out: 
         let session = u32::from_be_bytes(meta[6..10].try_into().unwrap());
         let (prefix, len, suffix) = match protocol {
             OPEN_SESSION_RESPONSE | CLOSE_SESSION_REQUEST | CLOSE_SESSION_RESPONSE => {
-                if meta[14] != 0 { bail!("mieru: the server refused the session (status {})", meta[14]); }
+                if meta[14] != 0 {
+                    bail!("mieru: the server refused the session (status {})", meta[14]);
+                }
                 (0, u16::from_be_bytes([meta[15], meta[16]]) as usize, meta[17] as usize)
             }
             DATA_SERVER_TO_CLIENT | ACK_SERVER_TO_CLIENT | DATA_SERVER_TO_CLIENT_LOW_ENTROPY => {
-                if protocol == DATA_SERVER_TO_CLIENT_LOW_ENTROPY || meta[1] != 0 { bail!("mieru: low-entropy segments are not supported"); }
+                if protocol == DATA_SERVER_TO_CLIENT_LOW_ENTROPY || meta[1] != 0 {
+                    bail!("mieru: low-entropy segments are not supported");
+                }
                 (meta[21] as usize, u16::from_be_bytes([meta[22], meta[23]]) as usize, meta[24] as usize)
             }
             other => bail!("mieru: unexpected segment type {other}"),
@@ -325,9 +367,13 @@ async fn download<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(rd: &mut R, out: 
             let mut sealed = vec![0u8; len + TAG];
             rd.read_exact(&mut sealed).await?;
             open.open(&sealed)?
-        } else { Vec::new() };
+        } else {
+            Vec::new()
+        };
         skip(rd, suffix).await?;
-        if session != id { continue; }
+        if session != id {
+            continue;
+        }
         match protocol {
             CLOSE_SESSION_REQUEST | CLOSE_SESSION_RESPONSE => return Ok(true),
             DATA_SERVER_TO_CLIENT if !payload.is_empty() => {
@@ -335,14 +381,18 @@ async fn download<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(rd: &mut R, out: 
                     Some(head) => {
                         head.extend_from_slice(&payload);
                         let Some(used) = socks_reply_len(head) else { continue };
-                        if head[1] != 0 { bail!("mieru: the server could not reach the destination (SOCKS reply {})", head[1]); }
+                        if head[1] != 0 {
+                            bail!("mieru: the server could not reach the destination (SOCKS reply {})", head[1]);
+                        }
                         let rest = head.split_off(used);
                         reply = None;
                         rest
                     }
                     None => payload,
                 };
-                if !data.is_empty() { out.write_all(&data).await?; }
+                if !data.is_empty() {
+                    out.write_all(&data).await?;
+                }
             }
             _ => {}
         }
@@ -351,7 +401,9 @@ async fn download<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(rd: &mut R, out: 
 
 /// Bytes in a complete `05 rep 00 address`, once it has all arrived.
 fn socks_reply_len(head: &[u8]) -> Option<usize> {
-    if head.len() < 4 { return None; }
+    if head.len() < 4 {
+        return None;
+    }
     let addr = match head[3] {
         1 => 4,
         4 => 16,
@@ -387,8 +439,7 @@ mod tests {
         let stream = session.into_stream();
         tokio::task::yield_now().await;
         drop(stream);
-        tokio::time::timeout(std::time::Duration::from_secs(1), released).await
-            .expect("dropping a mieru stream must release a silent peer").unwrap_err();
+        tokio::time::timeout(std::time::Duration::from_secs(1), released).await.expect("dropping a mieru stream must release a silent peer").unwrap_err();
     }
 
     /// A mieru server for tests, written from the protocol document.
@@ -440,7 +491,9 @@ mod tests {
         let mut received = Vec::new();
         loop {
             let mut sealed = [0u8; METADATA + TAG];
-            if wire.read_exact(&mut sealed).await.is_err() { break; }
+            if wire.read_exact(&mut sealed).await.is_err() {
+                break;
+            }
             let meta = open.open(&sealed).unwrap();
             if meta[0] == CLOSE_SESSION_REQUEST {
                 skip(&mut wire, meta[17] as usize).await.unwrap();

@@ -125,7 +125,9 @@ struct UdpMessage {
     data: Vec<u8>,
 }
 
-fn header_size(host: &str) -> usize { 4 + 2 + host.len() + 2 + 2 + 1 + 1 + 2 }
+fn header_size(host: &str) -> usize {
+    4 + 2 + host.len() + 2 + 2 + 1 + 1 + 2
+}
 
 fn encode_message(session: u32, host: &str, port: u16, msg_id: u16, frag_id: u8, frag_count: u8, data: &[u8]) -> Bytes {
     let mut out = Vec::with_capacity(header_size(host) + data.len());
@@ -157,12 +159,16 @@ fn parse_message(b: &[u8]) -> Option<UdpMessage> {
 fn build_messages(session: u32, target: &Target, payload: &[u8], max: usize, msg_id: u16) -> Vec<Bytes> {
     let host = host_text(target);
     let head = header_size(&host);
-    if payload.len() > crate::udp::MAX_PACKET || head > max { return Vec::new(); }
+    if payload.len() > crate::udp::MAX_PACKET || head > max {
+        return Vec::new();
+    }
     if head + payload.len() <= max {
         return vec![encode_message(session, &host, target.port, 0, 0, 1, payload)];
     }
     let Some(room) = max.checked_sub(head).filter(|room| *room > 0) else { return Vec::new() };
-    if payload.len() > crate::udp::MAX_PACKET || payload.len().div_ceil(room) > 255 { return Vec::new(); }
+    if payload.len() > crate::udp::MAX_PACKET || payload.len().div_ceil(room) > 255 {
+        return Vec::new();
+    }
     let chunks: Vec<&[u8]> = payload.chunks(room).collect();
     let count = chunks.len() as u8;
     let id = msg_id.max(1);
@@ -181,8 +187,7 @@ async fn demux_loop(conn: quinn::Connection, demux: Arc<UdpDemux>) {
         let Some(m) = parse_message(&raw) else { continue };
         let tx = demux.sessions.lock().get(&m.session).cloned();
         let Some(tx) = tx.filter(|tx| !tx.is_closed()) else { continue };
-        if let Some(packet) = partial.feed((m.session, m.msg_id), m.frag_id, m.frag_count,
-            Target::new(&m.host, m.port), &m.data, std::time::Instant::now()) {
+        if let Some(packet) = partial.feed((m.session, m.msg_id), m.frag_id, m.frag_count, Target::new(&m.host, m.port), &m.data, std::time::Instant::now()) {
             let _ = tx.try_send(packet);
         }
     }
@@ -238,21 +243,39 @@ impl HysteriaServer {
         let client_config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
         let sni = s.sni.unwrap_or_else(|| s.server.clone());
         Ok(HysteriaServer {
-            server: s.server, port: s.port, auth: s.auth.into_bytes(), sni, obfs: s.obfs,
-            up_bps: rate_bps(s.up_mbps)?, down_bps: rate_bps(s.down_mbps)?, hop, client_config,
-            live: Mutex::new(None), msg_id: AtomicU16::new(rand::random()),
+            server: s.server,
+            port: s.port,
+            auth: s.auth.into_bytes(),
+            sni,
+            obfs: s.obfs,
+            up_bps: rate_bps(s.up_mbps)?,
+            down_bps: rate_bps(s.down_mbps)?,
+            hop,
+            client_config,
+            live: Mutex::new(None),
+            msg_id: AtomicU16::new(rand::random()),
         })
     }
 
     pub fn isolated(&self) -> Arc<Self> {
         Arc::new(Self {
-            server: self.server.clone(), port: self.port, auth: self.auth.clone(), sni: self.sni.clone(), obfs: self.obfs.clone(),
-            up_bps: self.up_bps, down_bps: self.down_bps, hop: self.hop.clone(), client_config: self.client_config.clone(),
-            live: Mutex::new(None), msg_id: AtomicU16::new(rand::random()),
+            server: self.server.clone(),
+            port: self.port,
+            auth: self.auth.clone(),
+            sni: self.sni.clone(),
+            obfs: self.obfs.clone(),
+            up_bps: self.up_bps,
+            down_bps: self.down_bps,
+            hop: self.hop.clone(),
+            client_config: self.client_config.clone(),
+            live: Mutex::new(None),
+            msg_id: AtomicU16::new(rand::random()),
         })
     }
 
-    pub fn hopping(&self) -> bool { self.hop.is_some() }
+    pub fn hopping(&self) -> bool {
+        self.hop.is_some()
+    }
 
     fn wrap(&self, socket: Arc<dyn quinn::AsyncUdpSocket>) -> Arc<dyn quinn::AsyncUdpSocket> {
         match &self.obfs {
@@ -293,28 +316,37 @@ impl HysteriaServer {
             .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("QUIC handshake with {addr} timed out")))?
             .context("QUIC handshake")?;
         let handshake = async {
-        crate::util::note_udp_reply(&conn.remote_address());
+            crate::util::note_udp_reply(&conn.remote_address());
             let (mut send, mut recv) = conn.open_bi().await?;
             send.write_all(&client_hello(self.up_bps, self.down_bps, &self.auth)).await?;
             let (ok, server_recv, message) = read_server_hello(&mut recv).await?;
-            if server_recv > 0 { brutal.rate.store(server_recv, std::sync::atomic::Ordering::Relaxed); }
+            if server_recv > 0 {
+                brutal.rate.store(server_recv, std::sync::atomic::Ordering::Relaxed);
+            }
             Ok::<_, anyhow::Error>((ok, message, send, recv))
         };
-        let answered = tokio::time::timeout(TIMEOUT, handshake).await
+        let answered = tokio::time::timeout(TIMEOUT, handshake)
+            .await
             .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("hysteria handshake with {addr} timed out")))?;
         // The server sends its hello and closes with code 2 right away when auth fails,
         // so the close can arrive before the hello is read.
         let (ok, message, send, recv) = match answered {
             Ok(answer) => answer,
             Err(error) => match conn.close_reason() {
-                Some(quinn::ConnectionError::ApplicationClosed(close)) if close.error_code == quinn::VarInt::from_u32(2) =>
-                    return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node).error(format!("hysteria auth rejected: {}", String::from_utf8_lossy(&close.reason)))),
+                Some(quinn::ConnectionError::ApplicationClosed(close)) if close.error_code == quinn::VarInt::from_u32(2) => {
+                    return Err(crate::connection_failure::Failure::new(
+                        crate::connection_failure::Code::Authentication,
+                        crate::connection_failure::Stage::Node,
+                    )
+                    .error(format!("hysteria auth rejected: {}", String::from_utf8_lossy(&close.reason))))
+                }
                 _ => return Err(error),
             },
         };
         if !ok {
             conn.close(2u32.into(), b"auth error");
-            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node).error(format!("hysteria auth rejected: {}", if message.is_empty() { "wrong auth?" } else { &message })));
+            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Authentication, crate::connection_failure::Stage::Node)
+                .error(format!("hysteria auth rejected: {}", if message.is_empty() { "wrong auth?" } else { &message })));
         }
         info!("hysteria connected to {}:{}", self.server, self.port);
         let udp = Arc::new(UdpDemux::default());
@@ -328,7 +360,9 @@ impl HysteriaServer {
         if let Some(l) = live.as_ref().filter(|l| l.conn.close_reason().is_none()) {
             return Ok((l.conn.clone(), l.udp.clone()));
         }
-        if live.is_some() { debug!("hysteria connection to {} is gone; reconnecting", self.server); }
+        if live.is_some() {
+            debug!("hysteria connection to {} is gone; reconnecting", self.server);
+        }
         let l = self.dial().await?;
         let pair = (l.conn.clone(), l.udp.clone());
         *live = Some(l);
@@ -351,10 +385,12 @@ impl HysteriaServer {
     pub async fn connect(&self, target: &Target) -> Result<BoxStream> {
         let (_, _, mut send, mut recv) = self.open_bi().await?;
         send.write_all(&client_request(false, Some(target))).await?;
-        let (ok, _, message) = tokio::time::timeout(TIMEOUT, read_server_response(&mut recv)).await
+        let (ok, _, message) = tokio::time::timeout(TIMEOUT, read_server_response(&mut recv))
+            .await
             .map_err(|elapsed| anyhow::Error::new(elapsed).context(format!("hysteria server did not answer for {target}")))??;
         if !ok {
-            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Failed, crate::connection_failure::Stage::Target).error(format!("hysteria server refused {target}: {message}")));
+            return Err(crate::connection_failure::Failure::new(crate::connection_failure::Code::Failed, crate::connection_failure::Stage::Target)
+                .error(format!("hysteria server refused {target}: {message}")));
         }
         Ok(Box::new(tokio::io::join(recv, send)))
     }
@@ -366,7 +402,8 @@ impl HysteriaServer {
             bail!("hysteria server does not support UDP (QUIC datagrams disabled)");
         }
         send.write_all(&client_request(true, None)).await?;
-        let (ok, session, message) = tokio::time::timeout(TIMEOUT, read_server_response(&mut recv)).await
+        let (ok, session, message) = tokio::time::timeout(TIMEOUT, read_server_response(&mut recv))
+            .await
             .map_err(|elapsed| anyhow::Error::new(elapsed).context("hysteria server did not answer the UDP request"))??;
         if !ok {
             bail!("hysteria server refused UDP: {message}");
@@ -412,7 +449,9 @@ impl HysteriaServer {
 /// bits (`b`) or bytes (`B`) per second.
 pub fn parse_rate_mbps(value: &str) -> Result<u64> {
     let text = value.trim();
-    if let Ok(n) = text.parse::<u64>() { return Ok(n); }
+    if let Ok(n) = text.parse::<u64>() {
+        return Ok(n);
+    }
     let lower = text.replace(' ', "");
     let (digits, unit) = lower.split_at(lower.find(|c: char| !c.is_ascii_digit()).unwrap_or(lower.len()));
     let n: u64 = digits.parse().map_err(|_| anyhow!("bad hysteria rate {value:?}"))?;
@@ -515,13 +554,23 @@ mod tests {
 mod parse_tests {
     use crate::config::{parse_proxy, ProxyDef};
 
-    fn line(def: &ProxyDef) -> String { def.to_line("HY") }
+    fn line(def: &ProxyDef) -> String {
+        def.to_line("HY")
+    }
 
     fn expected() -> ProxyDef {
         ProxyDef::Hysteria {
-            server: "hy.example".into(), port: 443, auth: "secret auth".into(), sni: Some("cdn.example".into()),
-            skip_cert_verify: true, obfs: Some("mask".into()), alpn: Some("h3".into()), up_mbps: 20, down_mbps: 100,
-            ports: None, hop_interval: None,
+            server: "hy.example".into(),
+            port: 443,
+            auth: "secret auth".into(),
+            sni: Some("cdn.example".into()),
+            skip_cert_verify: true,
+            obfs: Some("mask".into()),
+            alpn: Some("h3".into()),
+            up_mbps: 20,
+            down_mbps: 100,
+            ports: None,
+            hop_interval: None,
         }
     }
 
@@ -530,13 +579,20 @@ mod parse_tests {
         let yaml = "proxies:\n  - {name: HY, type: hysteria, server: hy.example, port: 443, auth-str: secret auth, obfs: mask, alpn: [h3], protocol: udp, up: 20, down: 100, sni: cdn.example, skip-cert-verify: true, recv-window-conn: 12582912, fast-open: true}\n";
         let (nodes, skipped) = crate::yaml_nodes::parse(yaml).unwrap();
         // Tuning options Sluice does not use are reported; the node is the same.
-        assert_eq!(skipped.iter().map(|n| (n.kept, n.key.as_str())).collect::<Vec<_>>(),
-            [(true, "node-ignored:recv-window-conn"), (true, "node-ignored:fast-open")]);
+        assert_eq!(
+            skipped.iter().map(|n| (n.kept, n.key.as_str())).collect::<Vec<_>>(),
+            [(true, "node-ignored:recv-window-conn"), (true, "node-ignored:fast-open")]
+        );
         assert_eq!(line(&nodes[0].1), line(&expected()));
         // `auth` is base64 in mihomo; up/down as rate text.
-        let base64 = yaml.replace("auth-str: secret auth", "auth: c2VjcmV0IGF1dGg=").replace("up: 20", "up: '20'").replace("down: 100", "down: 100 Mbps").replace("100 Mbps", "100");
+        let base64 = yaml
+            .replace("auth-str: secret auth", "auth: c2VjcmV0IGF1dGg=")
+            .replace("up: 20", "up: '20'")
+            .replace("down: 100", "down: 100 Mbps")
+            .replace("100 Mbps", "100");
         assert_eq!(line(&crate::yaml_nodes::parse(&base64).unwrap().0[0].1), line(&expected()));
-        let link = "hysteria://hy.example:443?protocol=udp&auth=secret%20auth&peer=cdn.example&insecure=1&upmbps=20&downmbps=100&alpn=h3&obfs=xplus&obfsParam=mask#HY";
+        let link =
+            "hysteria://hy.example:443?protocol=udp&auth=secret%20auth&peer=cdn.example&insecure=1&upmbps=20&downmbps=100&alpn=h3&obfs=xplus&obfsParam=mask#HY";
         let (nodes, skipped) = crate::subscription::parse(link);
         assert!(skipped.is_empty(), "{skipped:?}");
         assert_eq!((nodes[0].0.as_str(), line(&nodes[0].1)), ("HY", line(&expected())));
@@ -555,9 +611,14 @@ mod parse_tests {
     fn port_hopping_and_what_is_refused() {
         let (nodes, _) = crate::subscription::parse("hysteria://hy.example:20000-20010?auth=a&upmbps=10&downmbps=50#H");
         assert!(matches!(&nodes[0].1, ProxyDef::Hysteria { port: 20000, ports: Some(p), .. } if p == "20000-20010"));
-        let (_, skipped) = crate::subscription::parse("hysteria://hy.example:443?auth=a&upmbps=10&downmbps=50&protocol=wechat-video#W\nhysteria://hy.example:443?auth=a#NoRate");
+        let (_, skipped) = crate::subscription::parse(
+            "hysteria://hy.example:443?auth=a&upmbps=10&downmbps=50&protocol=wechat-video#W\nhysteria://hy.example:443?auth=a#NoRate",
+        );
         assert_eq!(skipped.iter().map(|n| n.key.as_str()).collect::<Vec<_>>(), ["node-option:protocol", "node:invalid"]);
-        let (_, skipped) = crate::yaml_nodes::parse("proxies:\n  - {name: F, type: hysteria, server: hy.example, port: 443, auth-str: a, up: 1, down: 1, protocol: faketcp}\n").unwrap();
+        let (_, skipped) = crate::yaml_nodes::parse(
+            "proxies:\n  - {name: F, type: hysteria, server: hy.example, port: 443, auth-str: a, up: 1, down: 1, protocol: faketcp}\n",
+        )
+        .unwrap();
         assert_eq!(skipped[0].key, "node-option:protocol");
         assert!(parse_proxy("H = hysteria, h, 1, auth=a, up=1").is_err(), "down is required");
     }
@@ -574,9 +635,11 @@ mod peer_tests {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
         let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap()
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], key).unwrap();
+            .with_single_cert(vec![cert.cert.der().clone()], key)
+            .unwrap();
         tls.alpn_protocols = vec![b"hysteria".to_vec()];
         quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()))
     }
@@ -587,8 +650,11 @@ mod peer_tests {
         let (client, server) = pipe_pair();
         let peer: std::net::SocketAddr = "127.0.0.1:4444".parse().unwrap();
         let mut socket: Arc<dyn quinn::AsyncUdpSocket> = crate::quic_pipe::DatagramSocket::new(server, peer, Target::from(peer));
-        if let Some(password) = obfs { socket = Arc::new(Salamander::with_scheme(socket, password, Scheme::XPlus)); }
-        let endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), Some(server_config()), socket, Arc::new(quinn::TokioRuntime)).unwrap();
+        if let Some(password) = obfs {
+            socket = Arc::new(Salamander::with_scheme(socket, password, Scheme::XPlus));
+        }
+        let endpoint =
+            quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), Some(server_config()), socket, Arc::new(quinn::TokioRuntime)).unwrap();
         (client, endpoint)
     }
 
@@ -659,11 +725,17 @@ mod peer_tests {
                     let dl = u16::from_be_bytes(b[at + 6..at + 8].try_into().unwrap()) as usize;
                     let data = b[at + 8..at + 8 + dl].to_vec();
                     assert_eq!(at + 8 + dl, b.len(), "data_len covers the rest");
-                    let whole = if frag_count == 1 { data } else {
+                    let whole = if frag_count == 1 {
+                        data
+                    } else {
                         assert_ne!(msg_id, 0, "fragments carry a message id");
-                        if partial.len() != frag_count { partial = vec![None; frag_count]; }
+                        if partial.len() != frag_count {
+                            partial = vec![None; frag_count];
+                        }
                         partial[frag_id] = Some(data);
-                        if partial.iter().any(Option::is_none) { continue; }
+                        if partial.iter().any(Option::is_none) {
+                            continue;
+                        }
                         std::mem::take(&mut partial).into_iter().flatten().flatten().collect()
                     };
                     let max = conn.max_datagram_size().unwrap();
@@ -689,8 +761,12 @@ mod peer_tests {
 
     fn node(auth: &str, obfs: Option<&str>) -> HysteriaServer {
         let obfs = obfs.map_or(String::new(), |o| format!(", obfs={o}"));
-        let (_, def) = crate::config::parse_proxy(&format!("H = hysteria, 127.0.0.1, 4444, auth={auth}, up=20, down=100, sni=localhost, skip-cert-verify=true{obfs}")).unwrap();
-        let crate::config::ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } = def else { panic!() };
+        let (_, def) =
+            crate::config::parse_proxy(&format!("H = hysteria, 127.0.0.1, 4444, auth={auth}, up=20, down=100, sni=localhost, skip-cert-verify=true{obfs}"))
+                .unwrap();
+        let crate::config::ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } = def else {
+            panic!()
+        };
         HysteriaServer::new(Settings { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval }).unwrap()
     }
 
@@ -728,8 +804,12 @@ mod peer_tests {
         let UdpPipe { tx, rx } = pipe;
         drop(rx);
         tokio::time::timeout(Duration::from_secs(2), async {
-            while !demux.sessions.lock().is_empty() { tokio::task::yield_now().await; }
-        }).await.unwrap();
+            while !demux.sessions.lock().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
         drop(tx);
         peer.abort();
     }
@@ -743,8 +823,11 @@ mod peer_tests {
         peer.abort();
         let (path, endpoint) = server(Some("right"));
         let peer = tokio::spawn(serve(endpoint, "hy1-auth"));
-        let result = tokio::time::timeout(Duration::from_secs(12),
-            crate::quic_pipe::through(path, node("hy1-auth", Some("other")).connect(&Target::new("example.com", 443)))).await;
+        let result = tokio::time::timeout(
+            Duration::from_secs(12),
+            crate::quic_pipe::through(path, node("hy1-auth", Some("other")).connect(&Target::new("example.com", 443))),
+        )
+        .await;
         assert!(matches!(result, Ok(Err(_)) | Err(_)), "a mismatched xplus key never completes QUIC");
         peer.abort();
     }

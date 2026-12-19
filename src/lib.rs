@@ -1,66 +1,67 @@
-pub mod external;
-pub mod fdguard;
-pub mod module;
-pub mod map_local;
+// The control API's nested futures sit at the default depth of 128; whether they fit depended on
+// the order of the modules below.
+#![recursion_limit = "256"]
+
 pub mod api;
-pub mod yaml_nodes;
-pub mod singbox_nodes;
 pub mod config;
 pub mod conns;
 pub mod diag;
+pub mod direct;
 pub mod dns;
+pub mod external;
+pub mod fdguard;
+pub mod geosite;
+pub mod guard;
 pub mod inbound;
 pub mod ip_info;
-pub mod upstream;
-pub mod live;
-pub mod netstate;
 pub mod ipv6net;
+pub mod live;
+pub mod map_local;
 pub mod mitm;
+pub mod module;
+pub mod netstate;
 pub mod process;
 pub mod profile_import;
+pub mod proxy;
 pub mod reload;
-pub mod direct;
+pub mod resource_cache;
 pub mod rewrite;
 pub mod router;
 pub mod rule;
 mod rule_index;
 pub mod ruleset;
-pub mod resource_cache;
-pub mod geosite;
-pub mod guard;
+pub mod share_link;
+pub mod singbox_nodes;
 pub mod stats;
 pub mod subscription;
-pub mod share_link;
 pub mod sysnet;
 pub mod transport;
 pub mod tun;
 pub mod udp;
+pub mod upstream;
 pub mod util;
-pub mod proxy;
+pub mod yaml_nodes;
 
-pub mod packet_bridge;
-pub mod tunnel_ffi;
 pub mod icmp;
+pub mod packet_bridge;
 pub mod quic_pipe;
+pub mod tunnel_ffi;
 
-
-
-
+mod balance;
 pub mod policy;
 pub mod sysconfig;
-mod balance;
 
 pub(crate) mod tunnel_udp;
 
-mod srs;
 mod mrs;
+mod srs;
 
-pub mod script;
 pub mod capability;
-pub mod problem;
 pub mod connection_failure;
-pub mod privileged;
 pub mod fakeip;
+pub mod privileged;
+pub mod problem;
+pub mod script;
 
 /// Entry points for the fuzz targets in `fuzz/` (built with `--cfg fuzzing`) into parsers
 /// that are not public.

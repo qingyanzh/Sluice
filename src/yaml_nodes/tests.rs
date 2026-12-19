@@ -1,7 +1,10 @@
 #[test]
 fn h2_options_are_typed_and_unknown_keys_are_reported() {
     for bad in ["garbage", "[]", "{path: 123}", "{host: 123}", "{host: [ok, 42]}"] {
-        let value = super::load(&format!("name: H2\ntype: vmess\nserver: h.example\nport: 443\nuuid: 00000000-0000-0000-0000-000000000001\nnetwork: h2\nh2-opts: {bad}\n")).unwrap();
+        let value = super::load(&format!(
+            "name: H2\ntype: vmess\nserver: h.example\nport: 443\nuuid: 00000000-0000-0000-0000-000000000001\nnetwork: h2\nh2-opts: {bad}\n"
+        ))
+        .unwrap();
         assert!(super::proxy(&value).is_err(), "{bad}");
     }
     let value = super::load("name: H2\ntype: vmess\nserver: h.example\nport: 443\nuuid: 00000000-0000-0000-0000-000000000001\nnetwork: h2\nh2-opts: {path: /rpc, host: [a.example, b.example], unknown: value}\n").unwrap();
@@ -60,8 +63,11 @@ fn smux_rides_on_ss_vmess_vless_and_trojan_and_survives_the_node_line() {
         let yaml = format!("proxies: [{{name: M, server: proxy.test, port: 443, {node}, smux: {{enabled: true, protocol: smux, padding: true, max-connections: 4, min-streams: 4, statistic: false}}}}]");
         let (nodes, skipped) = parse(&yaml).unwrap();
         // Connection counts and statistics only tune sharing: read, left out, reported.
-        assert_eq!(skipped.iter().map(|n| (n.kept, n.key.as_str())).collect::<Vec<_>>(),
-            [(true, "node-ignored:smux.max-connections"), (true, "node-ignored:smux.min-streams")], "{node}");
+        assert_eq!(
+            skipped.iter().map(|n| (n.kept, n.key.as_str())).collect::<Vec<_>>(),
+            [(true, "node-ignored:smux.max-connections"), (true, "node-ignored:smux.min-streams")],
+            "{node}"
+        );
         let mux = nodes[0].1.mux_options().cloned().unwrap();
         assert_eq!((mux.protocol, mux.padding, mux.only_tcp), (crate::proxy::singmux::Protocol::Smux, true, false));
         let line = nodes[0].1.to_line("M");
@@ -89,7 +95,10 @@ fn vmess_http_camouflage_keeps_its_path_host_and_headers_through_the_node_line()
     let (nodes, skipped) = parse(yaml).unwrap();
     assert!(skipped.is_empty(), "{skipped:?}");
     let line = nodes[0].1.to_line("H");
-    assert!(line.contains("http-header=true") && line.contains("ws-path=/video") && line.contains("ws-headers=Host:cdn.test|Referer:https://cdn.test/"), "{line}");
+    assert!(
+        line.contains("http-header=true") && line.contains("ws-path=/video") && line.contains("ws-headers=Host:cdn.test|Referer:https://cdn.test/"),
+        "{line}"
+    );
     let (_, back) = crate::config::parse_proxy(&line).unwrap();
     assert!(matches!(back.underlying(), ProxyDef::Vmess { layer: Some(Layer::HttpHeader(o)), .. }
         if o.path == "/video" && o.host.as_deref() == Some("cdn.test") && o.headers == vec![("Referer".to_string(), "https://cdn.test/".to_string())]));
@@ -121,10 +130,10 @@ fn stream_tls_options_and_udp_policy_survive_every_supported_layer() {
                 assert_eq!(nodes.len(), 1);
                 let proxy = &nodes[0].1;
                 assert_eq!(proxy.udp_enabled(), udp, "{kind} {transport}");
-                assert_eq!(proxy.tls_options(), crate::transport::TlsOptions {
-                    alpn: Some(vec!["h2".into(), "http/1.1".into()]),
-                    client_fingerprint: Some("chrome".into()),
-                });
+                assert_eq!(
+                    proxy.tls_options(),
+                    crate::transport::TlsOptions { alpn: Some(vec!["h2".into(), "http/1.1".into()]), client_fingerprint: Some("chrome".into()) }
+                );
                 let layer = match proxy.underlying() {
                     ProxyDef::Trojan { layer, .. } | ProxyDef::Vmess { layer, .. } | ProxyDef::Vless { layer, .. } => layer,
                     other => panic!("unexpected underlying protocol: {other:?}"),
@@ -223,7 +232,10 @@ async fn udp_disabled_survives_roundtrip_and_cannot_bypass_a_relay() {
         let line = nodes[0].1.to_line("Test");
         let (_, def) = crate::config::parse_proxy(&line).unwrap();
         assert!(!def.udp_enabled());
-        let cfg = crate::config::Config::parse(&format!("[Proxy]\n{line}\nOther = direct\n[Proxy Group]\nChain = relay, Test, Other\nLast = relay, Other, Test\n[Rule]\nFINAL,Test\n")).unwrap();
+        let cfg = crate::config::Config::parse(&format!(
+            "[Proxy]\n{line}\nOther = direct\n[Proxy Group]\nChain = relay, Test, Other\nLast = relay, Other, Test\n[Rule]\nFINAL,Test\n"
+        ))
+        .unwrap();
         let router = crate::router::Router::new(&cfg).unwrap();
         let target = crate::util::Target::new("127.0.0.1", 53);
         for outbound in ["Test", "Chain", "Last"] {
@@ -236,10 +248,14 @@ async fn udp_disabled_survives_roundtrip_and_cannot_bypass_a_relay() {
 fn imports_standard_proxy_credentials_and_tls_without_dropping_nodes() {
     let yaml = "proxies:\n- {name: Socks, type: socks5, server: proxy.example, port: 1080, username: user, password: pass}\n- {name: Http, type: http, server: proxy.example, port: 8080}\n- {name: Https, type: http, server: proxy.example, port: 443, tls: true, sni: proxy.example}\n";
     let (nodes, warnings) = parse(yaml).unwrap();
-    assert_eq!(nodes.len(), 3); assert!(warnings.is_empty());
+    assert_eq!(nodes.len(), 3);
+    assert!(warnings.is_empty());
     assert!(matches!(&nodes[0].1, ProxyDef::Socks5 { username: Some(user), .. } if user == "user"));
     assert!(matches!(&nodes[2].1, ProxyDef::HttpConnect { tls: true, sni: Some(name), .. } if name == "proxy.example"));
-    for (name, proxy) in nodes { let (_, again) = crate::config::parse_proxy(&proxy.to_line(&name)).unwrap(); assert_eq!(again.to_line(&name), proxy.to_line(&name)); }
+    for (name, proxy) in nodes {
+        let (_, again) = crate::config::parse_proxy(&proxy.to_line(&name)).unwrap();
+        assert_eq!(again.to_line(&name), proxy.to_line(&name));
+    }
 }
 
 #[test]
@@ -252,12 +268,21 @@ fn anytls_yaml_roundtrip() {
             padding_scheme: None,
         });
     }
-    assert_parses_and_roundtrips("proxies:\n- {name: Test, type: anytls, server: h, port: 443, password: secret}", ProxyDef::AnyTls {
-        server: "h".into(), port: 443, password: "secret".into(), sni: None,
-        skip_cert_verify: false, tfo: false, udp: true, alpn: vec![],
-        client_fingerprint: None,
-        padding_scheme: None,
-    });
+    assert_parses_and_roundtrips(
+        "proxies:\n- {name: Test, type: anytls, server: h, port: 443, password: secret}",
+        ProxyDef::AnyTls {
+            server: "h".into(),
+            port: 443,
+            password: "secret".into(),
+            sni: None,
+            skip_cert_verify: false,
+            tfo: false,
+            udp: true,
+            alpn: vec![],
+            client_fingerprint: None,
+            padding_scheme: None,
+        },
+    );
 }
 
 #[test]
@@ -270,7 +295,8 @@ fn provider_anytls_padding_is_validated_and_survives_export() {
     let (_, back) = crate::config::parse_proxy(&nodes[0].1.to_line("Test")).unwrap();
     assert!(matches!(back, ProxyDef::AnyTls { padding_scheme: Some(scheme), .. } if scheme.contains("2=300-400,c,500-600") && scheme.lines().count() == 4));
     let (nodes, skipped) = parse(&yaml.replace("0=18-18", "0=0-0")).unwrap();
-    assert!(nodes.is_empty()); assert_eq!(skipped.len(), 1);
+    assert!(nodes.is_empty());
+    assert_eq!(skipped.len(), 1);
 }
 
 /// One rule for every node, with mihomo (`resources/mihomo-node-options.json`) as the
@@ -281,43 +307,69 @@ fn provider_anytls_padding_is_validated_and_survives_export() {
 fn keys_are_ignored_reported_or_refused_by_what_mihomo_reads() {
     let uuid = "11111111-1111-1111-1111-111111111111";
     for (extra, reported) in [
-        ("alterId: 0, cipher: auto", &["alterId", "cipher"][..]), ("multiplex: true", &["multiplex"]),
+        ("alterId: 0, cipher: auto", &["alterId", "cipher"][..]),
+        ("multiplex: true", &["multiplex"]),
         ("password: x, plugin: obfs", &["password", "plugin"]),
-        ("tfo: true", &["tfo"]), ("mptcp: true", &["mptcp"]), ("ip-version: ipv4-prefer", &["ip-version"]),
+        ("tfo: true", &["tfo"]),
+        ("mptcp: true", &["mptcp"]),
+        ("ip-version: ipv4-prefer", &["ip-version"]),
         ("network: ws, ws-opts: {path: /a, max-early-data: 2048, future-key: 1}", &["ws-opts.max-early-data", "ws-opts.future-key"]),
-        ("encryption: none", &[]), ("tfo: false", &[]), ("smux: {enabled: false, protocol: yamux}", &[]),
+        ("encryption: none", &[]),
+        ("tfo: false", &[]),
+        ("smux: {enabled: false, protocol: yamux}", &[]),
         ("tls: true, network: xhttp, xhttp-opts: {path: /x, max-receive-buffer-per-stream: 4194304}", &["xhttp-opts.max-receive-buffer-per-stream"]),
     ] {
         let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: {uuid}, {extra}}}")).unwrap();
         assert_eq!(nodes.len(), 1, "{extra}: {skipped:?}");
-        let mut keys: Vec<&str> = skipped.iter().map(|n| { assert!(n.kept, "{extra}"); n.key.strip_prefix("node-ignored:").unwrap() }).collect();
+        let mut keys: Vec<&str> = skipped
+            .iter()
+            .map(|n| {
+                assert!(n.kept, "{extra}");
+                n.key.strip_prefix("node-ignored:").unwrap()
+            })
+            .collect();
         keys.sort();
-        let mut expected = reported.to_vec(); expected.sort();
+        let mut expected = reported.to_vec();
+        expected.sort();
         assert_eq!(keys, expected, "{extra}");
     }
     for (extra, key) in [
-        ("encryption: custom", "encryption"), ("packet-addr: true", "packet-addr"),
-        ("ip-version: ipv6", "ip-version"), ("ech-opts: {enable: true}", "ech-opts"), ("smux: {enabled: true, protocol: yamux}", "smux.protocol"),
-        ("smux: {enabled: true, brutal-opts: {enabled: true}}", "smux.brutal-opts"), ("network: grpc, grpc-opts: {grpc-service-name: s, ping-interval: 5}", "grpc-opts.ping-interval"),
-        ("network: kcp", "network"), ("tls: null", "tls"), ("skip_cert_verify: maybe", "skip-cert-verify"),
+        ("encryption: custom", "encryption"),
+        ("packet-addr: true", "packet-addr"),
+        ("ip-version: ipv6", "ip-version"),
+        ("ech-opts: {enable: true}", "ech-opts"),
+        ("smux: {enabled: true, protocol: yamux}", "smux.protocol"),
+        ("smux: {enabled: true, brutal-opts: {enabled: true}}", "smux.brutal-opts"),
+        ("network: grpc, grpc-opts: {grpc-service-name: s, ping-interval: 5}", "grpc-opts.ping-interval"),
+        ("network: kcp", "network"),
+        ("tls: null", "tls"),
+        ("skip_cert_verify: maybe", "skip-cert-verify"),
     ] {
         let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, type: vless, server: h, port: 443, uuid: {uuid}, {extra}}}")).unwrap();
         assert!(nodes.is_empty(), "{extra}");
         assert_eq!((skipped.len(), skipped[0].kept, skipped[0].key.clone()), (1, false, format!("node-option:{key}")), "{extra}: {skipped:?}");
     }
-    for (node, key) in [("type: hysteria, auth-str: a, up: 1, down: 1, protocol: faketcp", "node-option:protocol"),
+    for (node, key) in [
+        ("type: hysteria, auth-str: a, up: 1, down: 1, protocol: faketcp", "node-option:protocol"),
         ("type: ss, cipher: aes-128-gcm, password: p, plugin: jls, client-fingerprint: chrome, plugin-opts: {host: h}", "node-option:plugin"),
-        ("type: ss, cipher: aes-128-gcm, password: p, plugin: shadow-tls, client-fingerprint: chrome, plugin-opts: {host: h, password: x, version: 2}", "node-option:plugin"),
+        (
+            "type: ss, cipher: aes-128-gcm, password: p, plugin: shadow-tls, client-fingerprint: chrome, plugin-opts: {host: h, password: x, version: 2}",
+            "node-option:plugin",
+        ),
         ("type: anytls, password: p, shadow-tls-opts: {password: x}", "node-option:shadow-tls-opts"),
         ("type: snell, psk: p, version: 4, userkey: k", "node-option:userkey"),
-        ("type: shadowquic, password: p", "node-type:shadowquic")] {
+        ("type: shadowquic, password: p", "node-type:shadowquic"),
+    ] {
         let (nodes, skipped) = parse(&format!("proxies:\n- {{name: Test, server: h, port: 443, {node}}}")).unwrap();
         assert!(nodes.is_empty() && skipped[0].key == key, "{node}: {skipped:?}");
     }
     let (nodes, skipped) = parse("proxies:\n- {name: S, type: snell, server: h, port: 443, psk: p, version: 4, userkey: ''}").unwrap();
     assert!(nodes.len() == 1 && skipped.is_empty(), "{skipped:?}");
     // Written with `_`, as mihomo also reads them: used exactly like the `-` spelling.
-    let (nodes, skipped) = parse("proxies:\n- {name: U, type: trojan, server: h, port: 443, password: p, skip_cert_verify: true, network: ws, ws_opts: {path: /a, max_early_data: 0}}").unwrap();
+    let (nodes, skipped) = parse(
+        "proxies:\n- {name: U, type: trojan, server: h, port: 443, password: p, skip_cert_verify: true, network: ws, ws_opts: {path: /a, max_early_data: 0}}",
+    )
+    .unwrap();
     assert!(skipped.is_empty(), "{skipped:?}");
     let line = nodes[0].1.to_line("U");
     assert!(line.contains("skip-cert-verify=true") && line.contains("ws-path=/a"), "{line}");
@@ -328,7 +380,8 @@ fn keys_are_ignored_reported_or_refused_by_what_mihomo_reads() {
 #[test]
 fn websocket_authentication_headers_survive_native_export() {
     let yaml = "proxies:\n- {name: Test, type: trojan, server: h, port: 443, password: p, network: ws, ws-opts: {path: /ws, headers: {Host: cdn.example, Authorization: 'Bearer p,a=1'}}}";
-    let (nodes, skipped) = parse(yaml).unwrap(); assert!(skipped.is_empty(), "{skipped:?}");
+    let (nodes, skipped) = parse(yaml).unwrap();
+    assert!(skipped.is_empty(), "{skipped:?}");
     let (_, back) = crate::config::parse_proxy(&nodes[0].1.to_line("Test")).unwrap();
     assert!(matches!(back, ProxyDef::Trojan { layer: Some(Layer::Ws(w)), .. } if w.headers == [("Authorization".into(), "Bearer p,a=1".into())]));
 }
@@ -361,18 +414,48 @@ fn every_stream_proxy_and_transport() {
         for tls in [false, true] {
             let common = format!("name: Test, server: proxy.example, port: '443', tls: {tls}, servername: tls.example, skip-cert-verify: '1'");
             for (kind, credentials, expected) in [
-                ("vmess", "uuid: test-uuid, alterId: '0', cipher: chacha20-poly1305", ProxyDef::Vmess {
-                    server: "proxy.example".into(), port: 443, uuid: "test-uuid".into(), method: "chacha20-poly1305".into(),
-                    tls, sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(), alter_id: 0,
-                }),
-                ("vless", "uuid: test-uuid", ProxyDef::Vless {
-                    server: "proxy.example".into(), port: 443, uuid: "test-uuid".into(), tls,
-                    sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(), reality: None, flow: None,
-                }),
-                ("trojan", "password: secret", ProxyDef::Trojan {
-                    server: "proxy.example".into(), port: 443, password: "secret".into(),
-                    sni: Some("tls.example".into()), skip_cert_verify: true, layer: layer.clone(),
-                }),
+                (
+                    "vmess",
+                    "uuid: test-uuid, alterId: '0', cipher: chacha20-poly1305",
+                    ProxyDef::Vmess {
+                        server: "proxy.example".into(),
+                        port: 443,
+                        uuid: "test-uuid".into(),
+                        method: "chacha20-poly1305".into(),
+                        tls,
+                        sni: Some("tls.example".into()),
+                        skip_cert_verify: true,
+                        layer: layer.clone(),
+                        alter_id: 0,
+                    },
+                ),
+                (
+                    "vless",
+                    "uuid: test-uuid",
+                    ProxyDef::Vless {
+                        server: "proxy.example".into(),
+                        port: 443,
+                        uuid: "test-uuid".into(),
+                        tls,
+                        sni: Some("tls.example".into()),
+                        skip_cert_verify: true,
+                        layer: layer.clone(),
+                        reality: None,
+                        flow: None,
+                    },
+                ),
+                (
+                    "trojan",
+                    "password: secret",
+                    ProxyDef::Trojan {
+                        server: "proxy.example".into(),
+                        port: 443,
+                        password: "secret".into(),
+                        sni: Some("tls.example".into()),
+                        skip_cert_verify: true,
+                        layer: layer.clone(),
+                    },
+                ),
             ] {
                 let suffix = if transport.is_empty() { String::new() } else { format!(", {transport}") };
                 let common = if kind == "trojan" { common.replace("tls: false", "tls: true") } else { common.clone() };
@@ -409,8 +492,15 @@ fn vmess_defaults_and_cipher_aliases() {
         assert_parses_and_roundtrips(
             &format!("proxies:\n  - {{name: Test, type: vmess, server: h, port: 80, uuid: u{cipher}}}"),
             ProxyDef::Vmess {
-                server: "h".into(), port: 80, uuid: "u".into(), method: method.into(),
-                tls: false, sni: None, skip_cert_verify: false, layer: None, alter_id: 0,
+                server: "h".into(),
+                port: 80,
+                uuid: "u".into(),
+                method: method.into(),
+                tls: false,
+                sni: None,
+                skip_cert_verify: false,
+                layer: None,
+                alter_id: 0,
             },
         );
     }
@@ -455,7 +545,9 @@ fn bad_nodes_are_skipped_without_losing_good_nodes() {
         ("type: hysteria2, password: p, ports: 5-3", "bad port range"),
         ("type: hysteria2, password: p, hop-interval: bad", "bad hop-interval"),
     ] {
-        let yaml = format!("proxies:\n  - {{name: Bad, server: h, port: 443, {bad}}}\n  - {{name: Good, type: ss, server: h, port: 443, cipher: aes-128-gcm, password: p}}");
+        let yaml = format!(
+            "proxies:\n  - {{name: Bad, server: h, port: 443, {bad}}}\n  - {{name: Good, type: ss, server: h, port: 443, cipher: aes-128-gcm, password: p}}"
+        );
         let (nodes, skipped) = parse(&yaml).unwrap();
         assert_eq!(nodes.len(), 1, "{bad}: {nodes:?}");
         assert_eq!(nodes[0].0, "Good");
@@ -489,7 +581,9 @@ fn detects_top_level_proxy_lists() {
         assert!(looks_like(yaml), "{yaml:?}");
     }
     // A profile whose nodes all come from providers has groups or providers instead.
-    for yaml in ["proxy-groups: []\n", "proxy-providers:\n  air: {type: http}\n"] { assert!(looks_like(yaml), "{yaml:?}"); }
+    for yaml in ["proxy-groups: []\n", "proxy-providers:\n  air: {type: http}\n"] {
+        assert!(looks_like(yaml), "{yaml:?}");
+    }
     for yaml in ["", "# proxies:\n", "nested:\n  proxies:\n", "proxies-other: []\n", "proxy-groups-x: []\n"] {
         assert!(!looks_like(yaml), "{yaml:?}");
     }
@@ -499,10 +593,20 @@ fn detects_top_level_proxy_lists() {
 fn flags_accept_yaml_booleans_numbers_and_strings() {
     for (value, expected) in [("true", true), ("1", true), ("'true'", true), ("'1'", true), ("false", false), ("0", false), ("'false'", false)] {
         let yaml = format!("proxies:\n  - {{name: Test, type: vmess, server: h, port: 443, uuid: u, tls: {value}, skip-cert-verify: {value}}}");
-        assert_parses_and_roundtrips(&yaml, ProxyDef::Vmess {
-            server: "h".into(), port: 443, uuid: "u".into(), method: "auto".into(), tls: expected,
-            sni: None, skip_cert_verify: expected, layer: None, alter_id: 0,
-        });
+        assert_parses_and_roundtrips(
+            &yaml,
+            ProxyDef::Vmess {
+                server: "h".into(),
+                port: 443,
+                uuid: "u".into(),
+                method: "auto".into(),
+                tls: expected,
+                sni: None,
+                skip_cert_verify: expected,
+                layer: None,
+                alter_id: 0,
+            },
+        );
     }
 }
 
@@ -518,8 +622,15 @@ fn sni_alias_precedence_and_empty_optional_fields() {
         assert_parses_and_roundtrips(
             &format!("proxies:\n  - {{name: Test, type: vless, server: h, port: 443, uuid: u{fields}}}"),
             ProxyDef::Vless {
-                server: "h".into(), port: 443, uuid: "u".into(), tls: false, sni: sni.map(String::from),
-                skip_cert_verify: false, layer: None, reality: None, flow: None,
+                server: "h".into(),
+                port: 443,
+                uuid: "u".into(),
+                tls: false,
+                sni: sni.map(String::from),
+                skip_cert_verify: false,
+                layer: None,
+                reality: None,
+                flow: None,
             },
         );
     }
@@ -535,16 +646,26 @@ fn websocket_host_header_precedence_and_xhttp_scalar_padding() {
         assert_parses_and_roundtrips(
             &format!("proxies:\n  - {{name: Test, type: trojan, server: h, port: 443, password: p, network: ws, ws-opts: {{{opts}}}}}"),
             ProxyDef::Trojan {
-                server: "h".into(), port: 443, password: "p".into(), sni: None, skip_cert_verify: false,
+                server: "h".into(),
+                port: 443,
+                password: "p".into(),
+                sni: None,
+                skip_cert_verify: false,
                 layer: Some(Layer::Ws(WsOpts { path: "/".into(), host: host.map(String::from), headers: vec![] })),
             },
         );
     }
     for padding in ["16", "'16'", "'16-16'"] {
         assert_parses_and_roundtrips(
-            &format!("proxies:\n  - {{name: Test, type: trojan, server: h, port: 443, password: p, network: xhttp, xhttp-opts: {{x-padding-bytes: {padding}}}}}"),
+            &format!(
+                "proxies:\n  - {{name: Test, type: trojan, server: h, port: 443, password: p, network: xhttp, xhttp-opts: {{x-padding-bytes: {padding}}}}}"
+            ),
             ProxyDef::Trojan {
-                server: "h".into(), port: 443, password: "p".into(), sni: None, skip_cert_verify: false,
+                server: "h".into(),
+                port: 443,
+                password: "p".into(),
+                sni: None,
+                skip_cert_verify: false,
                 layer: Some(Layer::Xhttp(XhttpOpts { padding: (16, 16), ..Default::default() })),
             },
         );

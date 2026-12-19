@@ -9,11 +9,11 @@
 //! kernel answers it with a [`LocalBridge`]. A crash, a runaway or a compromised engine stays
 //! in the child; the kernel kills and replaces it. Without the host (the system extension,
 //! tests) or when a child cannot start, scripts run in the kernel as before.
+use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock, Weak};
-use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
@@ -53,13 +53,20 @@ pub(super) struct WorkerJob {
 impl WorkerJob {
     pub fn new(script: &ScriptConfig, globals: Value) -> Self {
         WorkerJob {
-            name: script.name.clone(), kind: script.kind.clone(), path: script.path.clone(),
-            source: script.source.as_deref().map(str::to_string), source_error: script.error.clone(),
-            argument: script.argument.clone(), debug: script.debug,
-            limit_ms: script.limit().as_millis().min(u64::MAX as u128) as u64, globals,
+            name: script.name.clone(),
+            kind: script.kind.clone(),
+            path: script.path.clone(),
+            source: script.source.as_deref().map(str::to_string),
+            source_error: script.error.clone(),
+            argument: script.argument.clone(),
+            debug: script.debug,
+            limit_ms: script.limit().as_millis().min(u64::MAX as u128) as u64,
+            globals,
         }
     }
-    pub fn limit(&self) -> Duration { Duration::from_millis(self.limit_ms) }
+    pub fn limit(&self) -> Duration {
+        Duration::from_millis(self.limit_ms)
+    }
 }
 
 // ------------------------------------------------------------------ in the kernel
@@ -80,19 +87,33 @@ pub(super) struct LocalBridge {
 }
 
 impl LocalBridge {
-    pub fn new(script: ScriptConfig, router: Weak<Router>, handle: tokio::runtime::Handle, store: Arc<super::store::Store>,
-               canceled: Arc<AtomicBool>) -> Self {
+    pub fn new(script: ScriptConfig, router: Weak<Router>, handle: tokio::runtime::Handle, store: Arc<super::store::Store>, canceled: Arc<AtomicBool>) -> Self {
         let (sender, replies) = mpsc::channel();
-        LocalBridge { script, router, handle, store, canceled, replies: Mutex::new(replies), sender,
-            tasks: Mutex::new(Vec::new()), in_flight: Arc::new(AtomicUsize::new(0)), cookies: Default::default(), posts: AtomicUsize::new(0) }
+        LocalBridge {
+            script,
+            router,
+            handle,
+            store,
+            canceled,
+            replies: Mutex::new(replies),
+            sender,
+            tasks: Mutex::new(Vec::new()),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            cookies: Default::default(),
+            posts: AtomicUsize::new(0),
+        }
     }
 }
 
 impl LocalBridge {
     /// Ends the run: its HTTP requests stop and its store writes are saved.
     pub fn finish(&self) {
-        for task in self.tasks.lock().drain(..) { task.abort(); }
-        if let Err(e) = self.store.flush() { log::warn!("script store: {e:#}"); }
+        for task in self.tasks.lock().drain(..) {
+            task.abort();
+        }
+        if let Err(e) = self.store.flush() {
+            log::warn!("script store: {e:#}");
+        }
     }
 }
 
@@ -103,7 +124,9 @@ impl Bridge for LocalBridge {
 
     fn store(&self, op: &str, key: &str, value: &str) -> String {
         let scope = &self.script.path;
-        if op == "read" { return json!(self.store.read(scope, key)).to_string(); }
+        if op == "read" {
+            return json!(self.store.read(scope, key)).to_string();
+        }
         match serde_json::from_str::<Value>(value).ok() {
             Some(Value::String(v)) => json!(self.store.write(scope, key, Some(v)).is_ok()).to_string(),
             Some(Value::Null) => json!(self.store.write(scope, key, None).is_ok()).to_string(),
@@ -112,7 +135,9 @@ impl Bridge for LocalBridge {
     }
 
     fn notify(&self, payload: &str) -> String {
-        if self.posts.fetch_add(1, Ordering::Relaxed) >= 50 { return "notification limit exceeded".into(); }
+        if self.posts.fetch_add(1, Ordering::Relaxed) >= 50 {
+            return "notification limit exceeded".into();
+        }
         events::post(&self.script, self.router.clone(), payload).err().map(|e| e.to_string()).unwrap_or_default()
     }
 
@@ -131,9 +156,20 @@ impl Bridge for LocalBridge {
                 "ipaso" => json!(text(0).parse().ok().and_then(|ip| router.asn_organization(ip))),
                 "network" => router.script_network(),
                 "select" => json!(router.select(text(0), text(1)).is_ok()),
-                "groups" => json!(router.groups().into_iter().map(|g| json!({"name":g.name,"selected":g.selected,"policies":g.options.into_iter().map(|o| o.name).collect::<Vec<_>>()})).collect::<Vec<_>>()),
+                "groups" => json!(router
+                    .groups()
+                    .into_iter()
+                    .map(|g| json!({"name":g.name,"selected":g.selected,"policies":g.options.into_iter().map(|o| o.name).collect::<Vec<_>>()}))
+                    .collect::<Vec<_>>()),
                 "mode" => json!(router.mode().name()),
-                "set-mode" => if let Some(mode) = crate::router::Mode::parse(text(0)) { router.set_mode(mode); json!(true) } else { json!(false) },
+                "set-mode" => {
+                    if let Some(mode) = crate::router::Mode::parse(text(0)) {
+                        router.set_mode(mode);
+                        json!(true)
+                    } else {
+                        json!(false)
+                    }
+                }
                 "guard" => serde_json::from_str(&router.guard().status_json(&|p| router.guard_policy_nodes(p)))?,
                 "retest" => {
                     json!(router.request_script_retest(text(0), &self.handle))
@@ -164,10 +200,14 @@ impl Bridge for LocalBridge {
         tasks.push(task);
     }
 
-    fn poll(&self) -> Option<(u32, Value)> { self.replies.lock().try_recv().ok() }
+    fn poll(&self) -> Option<(u32, Value)> {
+        self.replies.lock().try_recv().ok()
+    }
 
     /// Set when the caller stops waiting (`ScriptHost::execute` is dropped) or the run is cancelled.
-    fn stopped(&self) -> bool { self.canceled.load(Ordering::Acquire) }
+    fn stopped(&self) -> bool {
+        self.canceled.load(Ordering::Acquire)
+    }
 }
 
 // ------------------------------------------------------------------ the pipe protocol
@@ -228,7 +268,9 @@ struct RemoteBridge {
 
 impl RemoteBridge {
     fn send(&self, message: &FromWorker) {
-        if write_frame(&mut **self.out.lock(), message).is_err() { self.broken.store(true, Ordering::Release); }
+        if write_frame(&mut **self.out.lock(), message).is_err() {
+            self.broken.store(true, Ordering::Release);
+        }
     }
 
     /// Takes what has arrived for this run: HTTP results are queued, the matching reply returned.
@@ -239,12 +281,20 @@ impl RemoteBridge {
                 Some(_) => match inbox.recv_timeout(Duration::from_millis(50)) {
                     Ok(message) => message,
                     Err(mpsc::RecvTimeoutError::Timeout) if !self.stopped() => continue,
-                    Err(_) => { if !self.stopped() { self.broken.store(true, Ordering::Release); } return None; }
+                    Err(_) => {
+                        if !self.stopped() {
+                            self.broken.store(true, Ordering::Release);
+                        }
+                        return None;
+                    }
                 },
                 None => match inbox.try_recv() {
                     Ok(message) => message,
                     Err(mpsc::TryRecvError::Empty) => return None,
-                    Err(_) => { self.broken.store(true, Ordering::Release); return None; }
+                    Err(_) => {
+                        self.broken.store(true, Ordering::Release);
+                        return None;
+                    }
                 },
             };
             match message {
@@ -263,17 +313,31 @@ impl RemoteBridge {
 }
 
 impl Bridge for RemoteBridge {
-    fn log(&self, level: &str, message: &str) { self.send(&FromWorker::Log { level: level.into(), message: message.into() }); }
-    fn store(&self, op: &str, key: &str, value: &str) -> String { self.call("store", op, key, value) }
-    fn notify(&self, payload: &str) -> String { self.call("notify", payload, "", "") }
-    fn cap(&self, operation: &str, args: &str) -> String { self.call("cap", operation, args, "") }
-    fn http(&self, id: u32, method: String, options: String) { self.send(&FromWorker::Http { id, method, options }); }
+    fn log(&self, level: &str, message: &str) {
+        self.send(&FromWorker::Log { level: level.into(), message: message.into() });
+    }
+    fn store(&self, op: &str, key: &str, value: &str) -> String {
+        self.call("store", op, key, value)
+    }
+    fn notify(&self, payload: &str) -> String {
+        self.call("notify", payload, "", "")
+    }
+    fn cap(&self, operation: &str, args: &str) -> String {
+        self.call("cap", operation, args, "")
+    }
+    fn http(&self, id: u32, method: String, options: String) {
+        self.send(&FromWorker::Http { id, method, options });
+    }
     fn poll(&self) -> Option<(u32, Value)> {
-        if let Some(reply) = self.pending.lock().pop_front() { return Some(reply); }
+        if let Some(reply) = self.pending.lock().pop_front() {
+            return Some(reply);
+        }
         self.receive(None);
         self.pending.lock().pop_front()
     }
-    fn stopped(&self) -> bool { self.canceled.load(Ordering::Acquire) == self.run || self.broken.load(Ordering::Acquire) }
+    fn stopped(&self) -> bool {
+        self.canceled.load(Ordering::Acquire) == self.run || self.broken.load(Ordering::Acquire)
+    }
 }
 
 /// The worker's loop over `input` and `output`: one run at a time until the kernel closes the pipe.
@@ -284,16 +348,26 @@ pub(super) fn serve(mut input: impl Read + Send + 'static, output: impl Write + 
     let reader_canceled = canceled.clone();
     std::thread::spawn(move || {
         while let Ok(message) = read_frame::<ToWorker>(&mut input) {
-            if let ToWorker::Cancel { run } = message { reader_canceled.store(run, Ordering::Release); continue; }
-            if tx.send(message).is_err() { break; }
+            if let ToWorker::Cancel { run } = message {
+                reader_canceled.store(run, Ordering::Release);
+                continue;
+            }
+            if tx.send(message).is_err() {
+                break;
+            }
         }
     });
-    if write_frame(&mut **out.lock(), &FromWorker::Ready).is_err() { return; }
+    if write_frame(&mut **out.lock(), &FromWorker::Ready).is_err() {
+        return;
+    }
     let inbox = Arc::new(Mutex::new(inbox));
     let mut runtime: Option<rquickjs::Runtime> = None;
     let mut cache = std::collections::HashMap::new();
     loop {
-        let message = match inbox.lock().recv() { Ok(message) => message, Err(_) => return };
+        let message = match inbox.lock().recv() {
+            Ok(message) => message,
+            Err(_) => return,
+        };
         let ToWorker::Start { run, job } = message else { continue };
         let rt = runtime.get_or_insert_with(|| {
             let rt = rquickjs::Runtime::new().expect("QuickJS runtime");
@@ -301,13 +375,26 @@ pub(super) fn serve(mut input: impl Read + Send + 'static, output: impl Write + 
             rt.set_max_stack_size(512 * 1024);
             rt
         });
-        let bridge = Arc::new(RemoteBridge { out: out.clone(), inbox: inbox.clone(), run, canceled: canceled.clone(),
-            pending: Mutex::new(VecDeque::new()), next: AtomicU64::new(1), broken: AtomicBool::new(false) });
+        let bridge = Arc::new(RemoteBridge {
+            out: out.clone(),
+            inbox: inbox.clone(),
+            run,
+            canceled: canceled.clone(),
+            pending: Mutex::new(VecDeque::new()),
+            next: AtomicU64::new(1),
+            broken: AtomicBool::new(false),
+        });
         let output = super::run(rt, &mut cache, &job, bridge.clone());
         let failed = output.run.error.is_some() || rt.is_job_pending();
-        if bridge.broken.load(Ordering::Acquire) { return; }
-        if write_frame(&mut **out.lock(), &FromWorker::Done { value: output.value, run: output.run }).is_err() { return; }
-        if failed { runtime = None; }
+        if bridge.broken.load(Ordering::Acquire) {
+            return;
+        }
+        if write_frame(&mut **out.lock(), &FromWorker::Done { value: output.value, run: output.run }).is_err() {
+            return;
+        }
+        if failed {
+            runtime = None;
+        }
     }
 }
 
@@ -331,7 +418,14 @@ fn confine() -> Result<()> {
     unsafe {
         if libc::geteuid() == 0 {
             let uid = std::env::var("SLUICE_SCRIPT_UID").ok().and_then(|v| v.parse::<u32>().ok()).filter(|uid| *uid != 0).unwrap_or(u32::MAX - 1);
-            let gid = { let pw = libc::getpwuid(uid); if pw.is_null() { u32::MAX - 1 } else { (*pw).pw_gid } };
+            let gid = {
+                let pw = libc::getpwuid(uid);
+                if pw.is_null() {
+                    u32::MAX - 1
+                } else {
+                    (*pw).pw_gid
+                }
+            };
             if libc::setgroups(0, std::ptr::null()) != 0 || libc::setgid(gid) != 0 || libc::setuid(uid) != 0 {
                 bail!("cannot drop root: {}", std::io::Error::last_os_error());
             }
@@ -361,7 +455,11 @@ fn confine() -> Result<()> {
 /// first thing in `main`); the pipes to the kernel are 0 and 1, and 2 is the kernel's stderr.
 fn close_inherited() {
     let limit = unsafe { libc::getdtablesize() }.clamp(3, 1 << 16);
-    for fd in 3..limit { unsafe { libc::close(fd); } }
+    for fd in 3..limit {
+        unsafe {
+            libc::close(fd);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ the kernel's side
@@ -370,10 +468,14 @@ static PROCESS_HOST: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 /// Run scripts in `sluice script-worker` children of this executable (the CLI kernel).
 pub fn enable_process_host() {
-    if let Ok(exe) = std::env::current_exe() { let _ = PROCESS_HOST.set(exe); }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = PROCESS_HOST.set(exe);
+    }
 }
 
-pub(super) fn process_host() -> Option<&'static std::path::Path> { PROCESS_HOST.get().map(|p| p.as_path()) }
+pub(super) fn process_host() -> Option<&'static std::path::Path> {
+    PROCESS_HOST.get().map(|p| p.as_path())
+}
 
 /// One worker process, used by one script thread.
 pub(super) struct ProcessWorker {
@@ -385,15 +487,23 @@ pub(super) struct ProcessWorker {
 
 impl Drop for ProcessWorker {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.child { let _ = child.kill(); let _ = child.wait(); }
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
 impl ProcessWorker {
     pub fn spawn(exe: &std::path::Path, uid: u32, memory_mb: usize) -> Result<Self> {
-        let mut child = std::process::Command::new(exe).arg("script-worker")
-            .env_clear().env("SLUICE_SCRIPT_UID", uid.to_string()).env("SLUICE_SCRIPT_MEMORY_MB", memory_mb.to_string())
-            .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::inherit())
+        let mut child = std::process::Command::new(exe)
+            .arg("script-worker")
+            .env_clear()
+            .env("SLUICE_SCRIPT_UID", uid.to_string())
+            .env("SLUICE_SCRIPT_MEMORY_MB", memory_mb.to_string())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
             .spawn()?;
         let input = Box::new(child.stdin.take().expect("piped stdin"));
         let output = child.stdout.take().expect("piped stdout");
@@ -404,7 +514,11 @@ impl ProcessWorker {
     pub fn over(child: Option<std::process::Child>, input: Box<dyn Write + Send>, mut output: impl Read + Send + 'static) -> Result<Self> {
         let (tx, inbox) = mpsc::channel();
         std::thread::spawn(move || {
-            while let Ok(message) = read_frame::<FromWorker>(&mut output) { if tx.send(message).is_err() { break; } }
+            while let Ok(message) = read_frame::<FromWorker>(&mut output) {
+                if tx.send(message).is_err() {
+                    break;
+                }
+            }
         });
         let mut worker = ProcessWorker { child, input, inbox, runs: 0 };
         match worker.inbox.recv_timeout(Duration::from_secs(5)) {
@@ -443,9 +557,16 @@ impl ProcessWorker {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => bail!("script worker exited"),
             }
-            while let Some((id, value)) = bridge.poll() { write_frame(&mut self.input, &ToWorker::Http { run, id, value })?; }
-            if !cancel_sent && bridge.stopped() { write_frame(&mut self.input, &ToWorker::Cancel { run })?; cancel_sent = true; }
-            if Instant::now() > give_up { bail!("script worker stopped responding"); }
+            while let Some((id, value)) = bridge.poll() {
+                write_frame(&mut self.input, &ToWorker::Http { run, id, value })?;
+            }
+            if !cancel_sent && bridge.stopped() {
+                write_frame(&mut self.input, &ToWorker::Cancel { run })?;
+                cancel_sent = true;
+            }
+            if Instant::now() > give_up {
+                bail!("script worker stopped responding");
+            }
         }
     }
 }
@@ -471,8 +592,13 @@ mod tests {
         assert_eq!(unsafe { libc::pipe(pipe.as_mut_ptr()) }, 0);
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "script::worker::tests::a_worker_closes_the_descriptors_it_inherited", "--nocapture", "--test-threads=1"])
-            .env("SLUICE_TEST_INHERITED_FD", pipe[0].to_string()).output().unwrap();
-        unsafe { libc::close(pipe[0]); libc::close(pipe[1]); }
+            .env("SLUICE_TEST_INHERITED_FD", pipe[0].to_string())
+            .output()
+            .unwrap();
+        unsafe {
+            libc::close(pipe[0]);
+            libc::close(pipe[1]);
+        }
         let text = String::from_utf8_lossy(&output.stdout);
         assert!(text.contains("inherited fd open before=true after=false"), "{text}");
     }
@@ -487,7 +613,8 @@ mod tests {
     }
 
     fn job(source: &str, limit_ms: u64) -> (ScriptConfig, WorkerJob) {
-        let mut script = ScriptConfig::parse(&format!("fixture=type=event,event-name=engine-started,script-path=fixture.js,timeout={}", limit_ms as f64 / 1000.0)).unwrap();
+        let mut script =
+            ScriptConfig::parse(&format!("fixture=type=event,event-name=engine-started,script-path=fixture.js,timeout={}", limit_ms as f64 / 1000.0)).unwrap();
         script.source = Some(source.into());
         let job = WorkerJob::new(&script, json!({}));
         (script, job)
@@ -503,8 +630,11 @@ mod tests {
         let store = super::super::store::Store::open(None, unsafe { libc::geteuid() });
         tokio::task::spawn_blocking(move || {
             let (mut worker, _thread) = worker();
-            let (script, work) = job("$persistentStore.write('from the worker','k'); $notification.post('worker-title','','body'); \
-                $done({read: $persistentStore.read('k'), uncompressed: typeof $utils});", 2000);
+            let (script, work) = job(
+                "$persistentStore.write('from the worker','k'); $notification.post('worker-title','','body'); \
+                $done({read: $persistentStore.read('k'), uncompressed: typeof $utils});",
+                2000,
+            );
             let (bridge, _) = local(&script, &store);
             let output = worker.execute(work, &bridge).unwrap();
             bridge.finish();
@@ -525,12 +655,17 @@ mod tests {
             // A caller that stops waiting cancels the run in the worker.
             let (script, work) = job("while(true){}", 10_000);
             let (bridge, canceled) = local(&script, &store);
-            let stop = std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(50)); canceled.store(true, Ordering::Release); });
+            let stop = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                canceled.store(true, Ordering::Release);
+            });
             let started = Instant::now();
             let output = worker.execute(work, &bridge).unwrap();
             stop.join().unwrap();
             assert!(output.run.error.is_some() && started.elapsed() < Duration::from_secs(2), "{:?}", output.run);
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -540,14 +675,19 @@ mod tests {
             let (to_worker_read, to_worker_write) = std::io::pipe().unwrap();
             let (from_worker_read, mut from_worker_write) = std::io::pipe().unwrap();
             // Says it is ready, then exits as a crashed engine would.
-            let thread = std::thread::spawn(move || { write_frame(&mut from_worker_write, &FromWorker::Ready).unwrap(); drop(to_worker_read); });
+            let thread = std::thread::spawn(move || {
+                write_frame(&mut from_worker_write, &FromWorker::Ready).unwrap();
+                drop(to_worker_read);
+            });
             let mut worker = ProcessWorker::over(None, Box::new(to_worker_write), from_worker_read).unwrap();
             thread.join().unwrap();
             let (script, work) = job("$done({});", 1000);
             let (bridge, _) = local(&script, &store);
             let error = worker.execute(work, &bridge).err().unwrap().to_string();
             assert!(error.contains("exited") || error.contains("pipe"), "{error}");
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
     }
 
     #[test]

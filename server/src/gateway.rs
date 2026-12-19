@@ -78,10 +78,7 @@ impl Gateway {
         let stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
         let mut release = self.release.lock().unwrap_or_else(|e| e.into_inner());
         if release.stamp != stamp {
-            release.build = stamp
-                .and_then(|_| std::fs::read_to_string(&path).ok())
-                .and_then(|feed| newest_build(&feed))
-                .map(HeaderValue::from);
+            release.build = stamp.and_then(|_| std::fs::read_to_string(&path).ok()).and_then(|feed| newest_build(&feed)).map(HeaderValue::from);
             release.stamp = stamp;
         }
         release.build.clone()
@@ -90,10 +87,7 @@ impl Gateway {
 
 /// The highest `<sparkle:version>` of an update feed.
 fn newest_build(feed: &str) -> Option<u64> {
-    feed.split("<sparkle:version>")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("</sparkle:version>")?.0.trim().parse().ok())
-        .max()
+    feed.split("<sparkle:version>").skip(1).filter_map(|rest| rest.split_once("</sparkle:version>")?.0.trim().parse().ok()).max()
 }
 
 async fn announce_release(State(g): State<Arc<Gateway>>, mut response: Response) -> Response {
@@ -104,17 +98,11 @@ async fn announce_release(State(g): State<Arc<Gateway>>, mut response: Response)
 }
 
 pub fn router(config: Config) -> Router {
-    let site = ServeDir::new(&config.site_dir)
-        .append_index_html_on_directories(true)
-        .not_found_service(ServeFile::new(config.site_dir.join("index.html")));
+    let site = ServeDir::new(&config.site_dir).append_index_html_on_directories(true).not_found_service(ServeFile::new(config.site_dir.join("index.html")));
     let downloads = ServeDir::new(&config.downloads_dir);
     let https = config.https;
     let gateway = Arc::new(Gateway {
-        client: reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .expect("http client"),
+        client: reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().expect("http client"),
         limits: Limiter::default(),
         release: Mutex::default(),
         config,
@@ -131,7 +119,10 @@ pub fn router(config: Config) -> Router {
 
 /// Request IDs, security headers and caching for every response.
 async fn headers(req: Request, next: Next, https: bool) -> Response {
-    let id = req.headers().get(&REQUEST_ID).and_then(|v| v.to_str().ok())
+    let id = req
+        .headers()
+        .get(&REQUEST_ID)
+        .and_then(|v| v.to_str().ok())
         .filter(|v| v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         .map(str::to_string)
         .unwrap_or_else(|| crate::crypto::new_token()[..16].to_string());
@@ -155,8 +146,10 @@ async fn headers(req: Request, next: Next, https: bool) -> Response {
     if !h.contains_key(header::CACHE_CONTROL) {
         let cache = if path.starts_with("/api/") {
             "no-store"
-        } else if matches!(path.as_str(), "/downloads/appcast.xml" | "/downloads/appcast-arm64.xml" | "/downloads/appcast-x86_64.xml") || path.ends_with("/SHA256SUMS")
-            || path.starts_with("/downloads/templates/") {
+        } else if matches!(path.as_str(), "/downloads/appcast.xml" | "/downloads/appcast-arm64.xml" | "/downloads/appcast-x86_64.xml")
+            || path.ends_with("/SHA256SUMS")
+            || path.starts_with("/downloads/templates/")
+        {
             // The update feed, checksums and signed templates change in place; a template
             // and its signature must be read as a pair.
             "no-cache"
@@ -179,8 +172,13 @@ fn gateway_error(status: StatusCode, code: &str, message: &str) -> Response {
 /// one that proxy appended. Earlier entries come from the client and can be forged.
 pub fn client_ip(headers: &HeaderMap, peer: SocketAddr, trust_forwarded: bool) -> IpAddr {
     if trust_forwarded {
-        let last = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(',')).filter_map(|v| v.trim().parse::<IpAddr>().ok()).next_back();
+        let last = headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .filter_map(|v| v.trim().parse::<IpAddr>().ok())
+            .next_back();
         if let Some(ip) = last {
             return ip;
         }
@@ -220,7 +218,9 @@ async fn proxy(
         Ok(Err(_)) => return gateway_error(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Request body too large"),
         Err(_) => return gateway_error(StatusCode::REQUEST_TIMEOUT, "request_timeout", "Request body timed out"),
     };
-    if method == Method::POST && !body.is_empty() && !report_upload
+    if method == Method::POST
+        && !body.is_empty()
+        && !report_upload
         && !headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json"))
     {
         return gateway_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "bad_request", "Send JSON");
@@ -271,9 +271,13 @@ mod body_deadline_tests {
     async fn pending_upload(endpoint: &str, trickle: bool) {
         let path = std::env::temp_dir().join(format!("sluice-gateway-deadline-{}", crate::crypto::new_token()));
         let gateway = router(Config {
-            site_dir: path.clone(), downloads_dir: path,
-            upstream: "http://127.0.0.1:9".into(), trust_forwarded: false,
-            https: false, auth_per_minute: 20, api_per_minute: 120,
+            site_dir: path.clone(),
+            downloads_dir: path,
+            upstream: "http://127.0.0.1:9".into(),
+            trust_forwarded: false,
+            https: false,
+            auth_per_minute: 20,
+            api_per_minute: 120,
         });
         let (mut sender, body) = http_body_util::Channel::<Bytes, std::convert::Infallible>::new(1);
         let writer = tokio::spawn(async move {
@@ -281,15 +285,18 @@ mod body_deadline_tests {
                 // The quiet body stays pending past the intended 30-second
                 // deadline; the trickle sends progress without ever completing.
                 tokio::time::sleep(Duration::from_secs(if trickle { 2 } else { 35 })).await;
-                if sender.send_data(Bytes::from_static(b" ")).await.is_err() { return; }
+                if sender.send_data(Bytes::from_static(b" ")).await.is_err() {
+                    return;
+                }
             }
         });
-        let mut request = Request::builder().method(Method::POST).uri(endpoint)
-            .header(header::CONTENT_TYPE, "application/json").body(Body::new(body)).unwrap();
-        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127,0,0,1], 12345))));
+        let mut request = Request::builder().method(Method::POST).uri(endpoint).header(header::CONTENT_TYPE, "application/json").body(Body::new(body)).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 12345))));
         let started = tokio::time::Instant::now();
-        let reply = tokio::time::timeout(Duration::from_secs(60), gateway.oneshot(request)).await
-            .expect("a pending client body must not hold a gateway task indefinitely").unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(60), gateway.oneshot(request))
+            .await
+            .expect("a pending client body must not hold a gateway task indefinitely")
+            .unwrap();
         assert_eq!(reply.status(), StatusCode::REQUEST_TIMEOUT);
         assert_eq!(started.elapsed(), Duration::from_secs(30));
         let bytes = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
@@ -298,11 +305,17 @@ mod body_deadline_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_body_that_never_finishes_has_a_deadline() { pending_upload("/api/v1/auth/session", false).await; }
+    async fn a_body_that_never_finishes_has_a_deadline() {
+        pending_upload("/api/v1/auth/session", false).await;
+    }
 
     #[tokio::test(start_paused = true)]
-    async fn trickling_data_does_not_extend_the_body_deadline() { pending_upload("/api/v1/auth/session", true).await; }
+    async fn trickling_data_does_not_extend_the_body_deadline() {
+        pending_upload("/api/v1/auth/session", true).await;
+    }
 
     #[tokio::test(start_paused = true)]
-    async fn report_uploads_have_the_same_total_body_deadline() { pending_upload("/api/v1/reports", false).await; }
+    async fn report_uploads_have_the_same_total_body_deadline() {
+        pending_upload("/api/v1/reports", false).await;
+    }
 }

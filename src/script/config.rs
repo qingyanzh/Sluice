@@ -1,6 +1,6 @@
-use std::time::Duration;
 use anyhow::{anyhow, bail, ensure, Result};
 use serde::Serialize;
+use std::time::Duration;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ScriptConfig {
@@ -32,11 +32,34 @@ impl ScriptConfig {
     pub fn parse(line: &str) -> Result<Self> {
         let (name, params) = line.split_once('=').ok_or_else(|| anyhow!("script needs name = options"))?;
         ensure!(!name.trim().is_empty(), "script needs a name");
-        let mut s = Self { name: name.trim().into(), kind: String::new(), path: String::new(), enabled: true,
-            pattern: None, cronexp: None, event_name: None, requires_body: false, max_size: 1024*1024,
-            binary_body_mode: false, full_header_mode: false, timeout: 5.0, argument: String::new(),
-            debug: false, update_interval: 86400, source: None, hash: None, error: None, regex: None };
-        let boolean = |v: &str| -> Result<bool> { match v { "true" => Ok(true), "false" => Ok(false), _ => bail!("script boolean must be true or false") } };
+        let mut s = Self {
+            name: name.trim().into(),
+            kind: String::new(),
+            path: String::new(),
+            enabled: true,
+            pattern: None,
+            cronexp: None,
+            event_name: None,
+            requires_body: false,
+            max_size: 1024 * 1024,
+            binary_body_mode: false,
+            full_header_mode: false,
+            timeout: 5.0,
+            argument: String::new(),
+            debug: false,
+            update_interval: 86400,
+            source: None,
+            hash: None,
+            error: None,
+            regex: None,
+        };
+        let boolean = |v: &str| -> Result<bool> {
+            match v {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => bail!("script boolean must be true or false"),
+            }
+        };
         let mut seen = std::collections::HashSet::new();
         for part in crate::module::split_params(params) {
             let (key, value) = part.split_once('=').ok_or_else(|| anyhow!("script option needs key=value"))?;
@@ -61,20 +84,31 @@ impl ScriptConfig {
                 "debug" => s.debug = boolean(value)?,
                 "script-update-interval" => s.update_interval = value.parse()?,
                 "engine" => ensure!(matches!(value, "auto" | "jsc"), "unsupported script engine {value}"),
-                "wake-system" => { boolean(value)?; },
+                "wake-system" => {
+                    boolean(value)?;
+                }
                 _ => bail!("unknown script option {key:?}"),
             }
         }
         ensure!(matches!(s.kind.as_str(), "http-request" | "http-response" | "rule" | "dns" | "event" | "cron"), "unsupported script type {:?}", s.kind);
         ensure!(!s.path.is_empty(), "script-path is required");
         ensure!(s.timeout.is_finite() && s.timeout > 0.0 && s.timeout <= 300.0, "script timeout must be in (0, 300]");
-        ensure!((1..=16*1024*1024).contains(&s.max_size), "script max-size must be 1..16777216");
+        ensure!((1..=16 * 1024 * 1024).contains(&s.max_size), "script max-size must be 1..16777216");
         if s.kind.starts_with("http-") {
             s.regex = Some(regex::Regex::new(s.pattern.as_deref().ok_or_else(|| anyhow!("HTTP script needs pattern"))?)?);
         }
-        if s.kind == "cron" { super::parse_cron(s.cronexp.as_deref().ok_or_else(|| anyhow!("cron script needs cronexp"))?)?; }
-        if s.kind == "event" { ensure!(matches!(s.event_name.as_deref(), Some("network-changed" | "engine-started" | "profile-reloaded" | "notification")), "unsupported or missing event-name"); }
+        if s.kind == "cron" {
+            super::parse_cron(s.cronexp.as_deref().ok_or_else(|| anyhow!("cron script needs cronexp"))?)?;
+        }
+        if s.kind == "event" {
+            ensure!(
+                matches!(s.event_name.as_deref(), Some("network-changed" | "engine-started" | "profile-reloaded" | "notification")),
+                "unsupported or missing event-name"
+            );
+        }
         Ok(s)
     }
-    pub fn limit(&self) -> Duration { Duration::from_secs_f64(self.timeout) }
+    pub fn limit(&self) -> Duration {
+        Duration::from_secs_f64(self.timeout)
+    }
 }

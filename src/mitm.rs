@@ -17,13 +17,13 @@
 //! h2 = true
 //! ```
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::task::{Context as TaskCx, Poll};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -176,13 +176,20 @@ impl Ca {
             return Self::from_p12(&der, cfg.ca_passphrase.as_deref().unwrap_or("")).context("ca-p12");
         }
         let dir = default_dir()?;
-        let cert = match cfg.ca_cert.as_deref() { Some(p) => expand(p)?, None => dir.join("ca.crt") };
-        let key = match cfg.ca_key.as_deref() { Some(p) => expand(p)?, None => dir.join("ca.key") };
-        let read = |p: &Path| {
-            std::fs::read_to_string(p)
-                .with_context(|| format!("read MITM CA {} (create one with `sluice mitm gen-ca`, or set ca-p12)", p.display()))
+        let cert = match cfg.ca_cert.as_deref() {
+            Some(p) => expand(p)?,
+            None => dir.join("ca.crt"),
         };
-        if let Some(problem) = key_exposure(&key) { log::warn!("MITM CA: {problem}"); }
+        let key = match cfg.ca_key.as_deref() {
+            Some(p) => expand(p)?,
+            None => dir.join("ca.key"),
+        };
+        let read = |p: &Path| {
+            std::fs::read_to_string(p).with_context(|| format!("read MITM CA {} (create one with `sluice mitm gen-ca`, or set ca-p12)", p.display()))
+        };
+        if let Some(problem) = key_exposure(&key) {
+            log::warn!("MITM CA: {problem}");
+        }
         Self::from_pem(&read(&cert)?, &read(&key)?)
     }
 
@@ -243,7 +250,12 @@ fn write_ca(dir: &Path, cert_pem: &str, key_pem: &str) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let stage = |name: &str, body: &str, mode: u32| -> Result<std::path::PathBuf> {
         let path = dir.join(format!(".{name}.{}.{:08x}", std::process::id(), rand::random::<u32>()));
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).custom_flags(libc::O_NOFOLLOW).open(&path)
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
             .with_context(|| format!("create {}", path.display()))?;
         f.write_all(body.as_bytes())?;
         f.sync_all()?;
@@ -252,7 +264,10 @@ fn write_ca(dir: &Path, cert_pem: &str, key_pem: &str) -> Result<()> {
     let key = stage("ca.key", key_pem, 0o600)?;
     let cert = match stage("ca.crt", cert_pem, 0o644) {
         Ok(cert) => cert,
-        Err(e) => { let _ = std::fs::remove_file(&key); return Err(e); }
+        Err(e) => {
+            let _ = std::fs::remove_file(&key);
+            return Err(e);
+        }
     };
     if let Err(e) = std::fs::rename(&key, dir.join("ca.key")) {
         let _ = std::fs::remove_file(&key);
@@ -333,10 +348,14 @@ impl Mitm {
         let mitm = Ca::load(cfg).and_then(|ca| Self::with_ca(cfg, ca));
         match &mitm {
             Ok(_) => {
-                let exposed = cfg.ca_p12.is_none().then(|| {
-                    let key = cfg.ca_key.as_deref().map(expand).unwrap_or_else(|| default_dir().map(|d| d.join("ca.key")));
-                    key.ok().and_then(|k| key_exposure(&k))
-                }).flatten();
+                let exposed = cfg
+                    .ca_p12
+                    .is_none()
+                    .then(|| {
+                        let key = cfg.ca_key.as_deref().map(expand).unwrap_or_else(|| default_dir().map(|d| d.join("ca.key")));
+                        key.ok().and_then(|k| key_exposure(&k))
+                    })
+                    .flatten();
                 match exposed {
                     Some(problem) => crate::capability::set("mitm", "error", format!("CA key exposed: {problem}")),
                     None => crate::capability::set("mitm", "ready", format!("{} host patterns", cfg.hostnames.len())),
@@ -412,11 +431,7 @@ pub async fn sniff_tls<S: AsyncRead + Unpin>(stream: &mut S) -> (Vec<u8>, Option
     sniff_tcp_name(stream, true, false).await
 }
 
-pub(crate) async fn sniff_tcp_name<S: AsyncRead + Unpin>(
-    stream: &mut S,
-    tls: bool,
-    http: bool,
-) -> (Vec<u8>, Option<String>) {
+pub(crate) async fn sniff_tcp_name<S: AsyncRead + Unpin>(stream: &mut S, tls: bool, http: bool) -> (Vec<u8>, Option<String>) {
     use tokio::io::AsyncReadExt;
     let mut bytes = Vec::new();
     let sniff = async {
@@ -425,19 +440,27 @@ pub(crate) async fn sniff_tcp_name<S: AsyncRead + Unpin>(
         while bytes.len() < 65536 {
             let available = buffer.len().min(65536 - bytes.len());
             let count = stream.read(&mut buffer[..available]).await.ok()?;
-            if count == 0 { return None; }
+            if count == 0 {
+                return None;
+            }
             bytes.extend_from_slice(&buffer[..count]);
             if bytes[0] != 22 && bytes[0] & 0xC0 == 0 && bytes.len() < 20 {
                 // A fragmented STUN header must be classified before opening its upstream.
                 // Once there are 8 bytes the magic cookie decides whether to keep reading.
-                if bytes.len() < 8 || bytes[4..8] == [0x21, 0x12, 0xA4, 0x42] { continue; }
+                if bytes.len() < 8 || bytes[4..8] == [0x21, 0x12, 0xA4, 0x42] {
+                    continue;
+                }
             }
             if bytes[0] != 22 {
-                if !http || !bytes[0].is_ascii_uppercase() { return None; }
+                if !http || !bytes[0].is_ascii_uppercase() {
+                    return None;
+                }
                 if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
                     let headers = std::str::from_utf8(&bytes[..end]).ok()?;
                     let mut lines = headers.split("\r\n");
-                    if !lines.next()?.contains(" HTTP/1.") { return None; }
+                    if !lines.next()?.contains(" HTTP/1.") {
+                        return None;
+                    }
                     let host = lines.find_map(|line| {
                         let (key, value) = line.split_once(':')?;
                         key.eq_ignore_ascii_case("host").then(|| value.trim())
@@ -448,15 +471,19 @@ pub(crate) async fn sniff_tcp_name<S: AsyncRead + Unpin>(
                         _ => None,
                     };
                 }
-                if bytes.len() > 16 * 1024 { return None; }
+                if bytes.len() > 16 * 1024 {
+                    return None;
+                }
                 continue;
             }
-            if !tls { return None; }
+            if !tls {
+                return None;
+            }
             let mut input = std::io::Cursor::new(&buffer[..count]);
             acceptor.read_tls(&mut input).ok()?;
             match acceptor.accept() {
                 Ok(Some(hello)) => return hello.client_hello().server_name().map(String::from),
-                Ok(None) => {},
+                Ok(None) => {}
                 Err(_) => return None,
             }
         }
@@ -473,7 +500,9 @@ pub enum Intercept {
 }
 
 pub fn intercept_for(router: &Router, target: &Target) -> Option<Intercept> {
-    if crate::script::internal() { return None; }
+    if crate::script::internal() {
+        return None;
+    }
     if router.mitm().is_some_and(|m| m.matches(&target.host_str(), target.port)) {
         return Some(Intercept::Tls);
     }
@@ -529,11 +558,16 @@ struct Session {
 /// Copies the start of `body` into `capture` as its frames are forwarded. Nothing is
 /// buffered or delayed: the inspector sees what has passed so far.
 fn observed<B>(body: B, capture: crate::conns::BodyCapture) -> Body
-where B: hyper::body::Body<Data = Bytes, Error = hyper::Error> + Send + Sync + 'static {
+where
+    B: hyper::body::Body<Data = Bytes, Error = hyper::Error> + Send + Sync + 'static,
+{
     body.map_frame(move |frame| {
-        if let Some(data) = frame.data_ref() { capture.push(data); }
+        if let Some(data) = frame.data_ref() {
+            capture.push(data);
+        }
         frame
-    }).boxed()
+    })
+    .boxed()
 }
 
 /// Signal when Hyper has consumed the upload. A slow streaming upload must not
@@ -545,7 +579,9 @@ struct UploadBody {
 
 impl UploadBody {
     fn finish(&mut self) {
-        if let Some(complete) = self.complete.take() { let _ = complete.send(Instant::now()); }
+        if let Some(complete) = self.complete.take() {
+            let _ = complete.send(Instant::now());
+        }
     }
 }
 
@@ -561,18 +597,26 @@ impl hyper::body::Body for UploadBody {
         frame
     }
 
-    fn is_end_stream(&self) -> bool { self.inner.is_end_stream() }
-    fn size_hint(&self) -> hyper::body::SizeHint { self.inner.size_hint() }
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
 }
 
 impl Drop for UploadBody {
-    fn drop(&mut self) { self.finish(); }
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 fn upload_body(body: Body) -> (Body, oneshot::Receiver<Instant>) {
     let (complete, receiver) = oneshot::channel();
     let mut upload = UploadBody { inner: body, complete: Some(complete) };
-    if upload.inner.is_end_stream() { upload.finish(); }
+    if upload.inner.is_end_stream() {
+        upload.finish();
+    }
     (upload.boxed(), receiver)
 }
 
@@ -672,7 +716,9 @@ impl Session {
                 let (status, kind, body) = rejection.response();
                 let mut response = Response::new(full(if req.method() == http::Method::HEAD { Vec::new() } else { body.to_vec() }));
                 *response.status_mut() = StatusCode::from_u16(status)?;
-                if let Some(kind) = kind { response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind)); }
+                if let Some(kind) = kind {
+                    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+                }
                 response.headers_mut().insert(header::CONTENT_LENGTH, body.len().into());
                 return Ok(response);
             }
@@ -687,24 +733,37 @@ impl Session {
             rw.rewrite_headers(true, &url, response.headers_mut());
             response.headers_mut().remove(header::TRANSFER_ENCODING);
             response.headers_mut().remove(header::CONTENT_LENGTH);
-            if !empty { response.headers_mut().insert(header::CONTENT_LENGTH, map.body.len().into()); }
+            if !empty {
+                response.headers_mut().insert(header::CONTENT_LENGTH, map.body.len().into());
+            }
             return Ok(response);
         }
-        let method=req.method().to_string();
-        let original_headers=crate::conns::header_pairs(req.headers());
-        let (script_req, mock_response, script_runs) = match scripts::request(&self.router, req, &mut url, self.base.internal || crate::script::internal()).await {
-            Ok(result)=>result,
-            Err(error)=>{
-                if let Some(abort)=error.downcast_ref::<scripts::ScriptAbort>() {
-                    let ctx=self.base.child(Proto::Http).with_url(url.clone());
-                    if let Ok(decision)=self.router.decide_logged(&self.default,&ctx).await {
-                        decision.traffic.end();
-                        crate::conns::attach_http(decision.record,crate::conns::HttpExchange {method,url,request_headers:original_headers,scripts:vec![abort.run.clone()],error:Some(error.to_string()),..Default::default()});
+        let method = req.method().to_string();
+        let original_headers = crate::conns::header_pairs(req.headers());
+        let (script_req, mock_response, script_runs) =
+            match scripts::request(&self.router, req, &mut url, self.base.internal || crate::script::internal()).await {
+                Ok(result) => result,
+                Err(error) => {
+                    if let Some(abort) = error.downcast_ref::<scripts::ScriptAbort>() {
+                        let ctx = self.base.child(Proto::Http).with_url(url.clone());
+                        if let Ok(decision) = self.router.decide_logged(&self.default, &ctx).await {
+                            decision.traffic.end();
+                            crate::conns::attach_http(
+                                decision.record,
+                                crate::conns::HttpExchange {
+                                    method,
+                                    url,
+                                    request_headers: original_headers,
+                                    scripts: vec![abort.run.clone()],
+                                    error: Some(error.to_string()),
+                                    ..Default::default()
+                                },
+                            );
+                        }
                     }
+                    return Err(error);
                 }
-                return Err(error);
-            }
-        };
+            };
         req = script_req;
         let uri: Uri = url.parse().with_context(|| format!("bad URL {url:?}"))?;
         let https = uri.scheme_str() == Some("https");
@@ -734,27 +793,35 @@ impl Session {
         // What was asked, kept for the request inspector; the response is added below.
         let mut exchange = crate::conns::HttpExchange {
             scripts: script_runs,
-            method: parts.method.as_str().to_string(), url: url.clone(),
-            request_headers: crate::conns::header_pairs(&parts.headers), ..Default::default()
+            method: parts.method.as_str().to_string(),
+            url: url.clone(),
+            request_headers: crate::conns::header_pairs(&parts.headers),
+            ..Default::default()
         };
         let script_request = serde_json::json!({"url":url,"method":parts.method.as_str(),"headers":crate::script::http::headers_value(&parts.headers,false)});
         if let Some(response) = mock_response {
             // Recorded like an upstream response: a response script that aborts still leaves
             // the request's HTTP details and its error.
-            let (mut response,run)=match scripts::response(&self.router,response,&url,script_request.clone(),self.base.internal || crate::script::internal()).await {
-                Ok(result) => result,
-                Err(error) => {
-                    if let Some(abort)=error.downcast_ref::<scripts::ScriptAbort>() {exchange.scripts.push(abort.run.clone());}
-                    exchange.error = Some(crate::connection_failure::chain_text(&error));
-                    crate::conns::attach_http(d.record, exchange);
-                    return Err(error);
-                }
-            };
-            if let Some(run)=run {exchange.scripts.push(run);}
-            if rw.has_body(true,&url) {
-                let (mut parts,body)=response.into_parts();let raw=collect(body).await?;
+            let (mut response, run) =
+                match scripts::response(&self.router, response, &url, script_request.clone(), self.base.internal || crate::script::internal()).await {
+                    Ok(result) => result,
+                    Err(error) => {
+                        if let Some(abort) = error.downcast_ref::<scripts::ScriptAbort>() {
+                            exchange.scripts.push(abort.run.clone());
+                        }
+                        exchange.error = Some(crate::connection_failure::chain_text(&error));
+                        crate::conns::attach_http(d.record, exchange);
+                        return Err(error);
+                    }
+                };
+            if let Some(run) = run {
+                exchange.scripts.push(run);
+            }
+            if rw.has_body(true, &url) {
+                let (mut parts, body) = response.into_parts();
+                let raw = collect(body).await?;
                 parts.headers.remove(header::CONTENT_LENGTH);
-                response=Response::from_parts(parts,full(rw.rewrite_body(true,&url,&raw)));
+                response = Response::from_parts(parts, full(rw.rewrite_body(true, &url, &raw)));
             }
             rw.rewrite_headers(true, &url, response.headers_mut());
             exchange.status = Some(response.status().as_u16());
@@ -805,12 +872,17 @@ impl Session {
                 Request::from_parts(parts, body)
             }
         };
-        let sent = response_headers(async {
-            match &mut sender {
-                Sender::H1(s) => s.send_request(up).await,
-                Sender::H2(s) => s.send_request(up).await,
-            }
-        }, uploaded, RESPONSE_HEADER_TIMEOUT).await;
+        let sent = response_headers(
+            async {
+                match &mut sender {
+                    Sender::H1(s) => s.send_request(up).await,
+                    Sender::H2(s) => s.send_request(up).await,
+                }
+            },
+            uploaded,
+            RESPONSE_HEADER_TIMEOUT,
+        )
+        .await;
         let mut resp = match sent {
             Ok(resp) => resp,
             Err(error) => {
@@ -843,14 +915,28 @@ impl Session {
         }
 
         let (resp_parts, resp_body) = resp.into_parts();
-        let (resp, script_run) = match scripts::response(&self.router, Response::from_parts(resp_parts, resp_body.boxed()), &url, script_request, self.base.internal || crate::script::internal()).await {
-            Ok(result)=>result,
-            Err(error)=>{
-                if let Some(abort)=error.downcast_ref::<scripts::ScriptAbort>() {exchange.scripts.push(abort.run.clone());}
-                exchange.error=Some(error.to_string());crate::conns::attach_http(d.record,exchange);return Err(error);
+        let (resp, script_run) = match scripts::response(
+            &self.router,
+            Response::from_parts(resp_parts, resp_body.boxed()),
+            &url,
+            script_request,
+            self.base.internal || crate::script::internal(),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => {
+                if let Some(abort) = error.downcast_ref::<scripts::ScriptAbort>() {
+                    exchange.scripts.push(abort.run.clone());
+                }
+                exchange.error = Some(error.to_string());
+                crate::conns::attach_http(d.record, exchange);
+                return Err(error);
             }
         };
-        if let Some(run) = script_run { exchange.scripts.push(run); }
+        if let Some(run) = script_run {
+            exchange.scripts.push(run);
+        }
         let (mut parts, body) = resp.into_parts();
         rw.rewrite_headers(true, &url, &mut parts.headers);
         exchange.status = Some(parts.status.as_u16());
@@ -885,29 +971,47 @@ impl Session {
 
     async fn connect(&self, d: &crate::router::Decision, target: &Target, ctx: &crate::rule::ConnInfo, https: bool, upgrade: bool) -> Result<Option<Sender>> {
         let result = self.setup_upstream(self.router.connect_decided(d, target, ctx), target, https, upgrade, crate::router::OPEN_TIMEOUT).await;
-        if let Err(error) = &result { d.traffic.fail(error, crate::connection_failure::Code::Handshake); }
+        if let Err(error) = &result {
+            d.traffic.fail(error, crate::connection_failure::Code::Handshake);
+        }
         result
     }
 
-    async fn setup_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool, timeout: Duration) -> Result<Option<Sender>> {
+    async fn setup_upstream(
+        &self,
+        opening: impl std::future::Future<Output = Result<Option<BoxStream>>>,
+        target: &Target,
+        https: bool,
+        upgrade: bool,
+        timeout: Duration,
+    ) -> Result<Option<Sender>> {
         // One absolute budget covers the proxy's own handshake, destination TLS,
         // and the HTTP handshake; no stage gets to restart the clock.
         let stage = std::sync::atomic::AtomicBool::new(false);
         let opening = async {
             let result = opening.await;
-            if matches!(result, Ok(Some(_))) { stage.store(true, std::sync::atomic::Ordering::Relaxed); }
+            if matches!(result, Ok(Some(_))) {
+                stage.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             result
         };
-        tokio::time::timeout(timeout, self.connect_upstream(opening, target, https, upgrade))
-            .await.map_err(|elapsed| {
-                let error = anyhow::Error::new(elapsed).context("MITM upstream setup timed out");
-                if stage.load(std::sync::atomic::Ordering::Relaxed) {
-                    crate::connection_failure::Failure::new(crate::connection_failure::Code::Timeout, crate::connection_failure::Stage::Target).wrap(error)
-                } else { error }
-            })?
+        tokio::time::timeout(timeout, self.connect_upstream(opening, target, https, upgrade)).await.map_err(|elapsed| {
+            let error = anyhow::Error::new(elapsed).context("MITM upstream setup timed out");
+            if stage.load(std::sync::atomic::Ordering::Relaxed) {
+                crate::connection_failure::Failure::new(crate::connection_failure::Code::Timeout, crate::connection_failure::Stage::Target).wrap(error)
+            } else {
+                error
+            }
+        })?
     }
 
-    async fn connect_upstream(&self, opening: impl std::future::Future<Output = Result<Option<BoxStream>>>, target: &Target, https: bool, upgrade: bool) -> Result<Option<Sender>> {
+    async fn connect_upstream(
+        &self,
+        opening: impl std::future::Future<Output = Result<Option<BoxStream>>>,
+        target: &Target,
+        https: bool,
+        upgrade: bool,
+    ) -> Result<Option<Sender>> {
         let Some(stream) = opening.await? else { return Ok(None) };
         let (stream, h2): (BoxStream, bool) = if https {
             let skip = self.router.mitm().is_some_and(|m| m.skip_verify);

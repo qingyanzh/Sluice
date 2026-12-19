@@ -9,9 +9,9 @@
 //! not recommended for new servers. UDP uses the protocol authentication framing
 //! over the stream cipher, without the TCP obfuscation layer.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aes::cipher::{BlockEncrypt, KeyInit, KeyIvInit, StreamCipher};
@@ -39,10 +39,8 @@ pub struct Config {
     pub obfs_param: String,
 }
 
-pub const METHODS: &[&str] = &[
-    "none", "aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr",
-    "chacha20", "chacha20-ietf", "rc4-md5",
-];
+pub const METHODS: &[&str] =
+    &["none", "aes-128-cfb", "aes-192-cfb", "aes-256-cfb", "aes-128-ctr", "aes-192-ctr", "aes-256-ctr", "chacha20", "chacha20-ietf", "rc4-md5"];
 pub const PROTOCOLS: &[&str] = &["origin", "auth_aes128_md5", "auth_aes128_sha1", "auth_chain_a", "auth_chain_b"];
 pub const OBFS: &[&str] = &["plain", "http_simple", "http_post", "tls1.2_ticket_auth"];
 
@@ -53,13 +51,30 @@ impl Config {
     /// not plaintext: it is refused, never sent as `none`.
     pub fn new(server: String, port: u16, method: &str, password: &str, protocol: &str, protocol_param: &str, obfs: &str, obfs_param: &str) -> Result<Self> {
         let norm = |s: &str| s.trim().to_ascii_lowercase().trim_end_matches("_compatible").to_string();
-        let method = match norm(method).as_str() { "dummy" | "" => "none".to_string(), m => m.to_string() };
-        let protocol = match norm(protocol).as_str() { "" => "origin".to_string(), p => p.to_string() };
-        let obfs = match norm(obfs).as_str() { "" => "plain".to_string(), o => o.to_string() };
-        if !METHODS.contains(&method.as_str()) { bail!("SSR cipher {method:?} not supported (supported: {})", METHODS.join(", ")); }
-        if !PROTOCOLS.contains(&protocol.as_str()) { bail!("SSR protocol {protocol:?} not supported (supported: {})", PROTOCOLS.join(", ")); }
-        if !OBFS.contains(&obfs.as_str()) { bail!("SSR obfs {obfs:?} not supported (supported: {})", OBFS.join(", ")); }
-        if password.is_empty() { bail!("SSR needs a password"); }
+        let method = match norm(method).as_str() {
+            "dummy" | "" => "none".to_string(),
+            m => m.to_string(),
+        };
+        let protocol = match norm(protocol).as_str() {
+            "" => "origin".to_string(),
+            p => p.to_string(),
+        };
+        let obfs = match norm(obfs).as_str() {
+            "" => "plain".to_string(),
+            o => o.to_string(),
+        };
+        if !METHODS.contains(&method.as_str()) {
+            bail!("SSR cipher {method:?} not supported (supported: {})", METHODS.join(", "));
+        }
+        if !PROTOCOLS.contains(&protocol.as_str()) {
+            bail!("SSR protocol {protocol:?} not supported (supported: {})", PROTOCOLS.join(", "));
+        }
+        if !OBFS.contains(&obfs.as_str()) {
+            bail!("SSR obfs {obfs:?} not supported (supported: {})", OBFS.join(", "));
+        }
+        if password.is_empty() {
+            bail!("SSR needs a password");
+        }
         // Several obfs hosts are comma-separated in links; `|` keeps them in one proxy-line value.
         let obfs_param = obfs_param.trim().replace(',', "|");
         Ok(Config { server, port, method, password: password.into(), protocol, protocol_param: protocol_param.trim().into(), obfs, obfs_param })
@@ -79,9 +94,13 @@ impl Config {
         parts.push(format!("encrypt-method={}", self.method));
         parts.push(format!("password={}", self.password));
         parts.push(format!("protocol={}", self.protocol));
-        if !self.protocol_param.is_empty() { parts.push(format!("protocol-param={}", self.protocol_param)); }
+        if !self.protocol_param.is_empty() {
+            parts.push(format!("protocol-param={}", self.protocol_param));
+        }
         parts.push(format!("obfs={}", self.obfs));
-        if !self.obfs_param.is_empty() { parts.push(format!("obfs-param={}", self.obfs_param)); }
+        if !self.obfs_param.is_empty() {
+            parts.push(format!("obfs-param={}", self.obfs_param));
+        }
     }
 }
 
@@ -92,7 +111,9 @@ pub fn parse_link(link: &str) -> Result<(Option<String>, Config)> {
     let (main, query) = text.split_once("/?").or_else(|| text.split_once('?')).unwrap_or((&text, ""));
     let main = main.trim_end_matches('/');
     let fields: Vec<&str> = main.rsplitn(6, ':').collect();
-    if fields.len() != 6 { bail!("ssr:// link needs server:port:protocol:method:obfs:password"); }
+    if fields.len() != 6 {
+        bail!("ssr:// link needs server:port:protocol:method:obfs:password");
+    }
     let (password, obfs, method, protocol, port, server) = (fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
     let password = String::from_utf8(b64(password)?).context("ssr:// password is not UTF-8")?;
     let port: u16 = port.parse().with_context(|| format!("bad ssr:// port {port:?}"))?;
@@ -112,9 +133,12 @@ pub fn parse_link(link: &str) -> Result<(Option<String>, Config)> {
 pub fn unread_link_options(link: &str) -> Vec<String> {
     let Some(text) = link.strip_prefix("ssr://").and_then(|body| b64(body.trim()).ok()).and_then(|b| String::from_utf8(b).ok()) else { return Vec::new() };
     let query = text.split_once("/?").or_else(|| text.split_once('?')).map_or("", |(_, q)| q);
-    let mut keys: Vec<String> = query.split('&').filter_map(|kv| kv.split_once('='))
+    let mut keys: Vec<String> = query
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
         .filter(|(k, v)| !v.is_empty() && !matches!(*k, "protoparam" | "obfsparam" | "remarks" | "group"))
-        .map(|(k, _)| k.to_string()).collect();
+        .map(|(k, _)| k.to_string())
+        .collect();
     keys.sort();
     keys
 }
@@ -149,7 +173,9 @@ pub(crate) fn iv_len(method: &str) -> usize {
 
 fn md5(parts: &[&[u8]]) -> [u8; 16] {
     let mut h = Md5::new();
-    for p in parts { h.update(p); }
+    for p in parts {
+        h.update(p);
+    }
     h.finalize().into()
 }
 
@@ -194,19 +220,27 @@ pub(crate) fn stream_cipher(method: &str, key: &[u8], iv: &[u8], encrypt: bool) 
 // ---------------------------------------------------------------- shared helpers
 
 fn hmac_md5(key: &[u8], data: &[&[u8]]) -> [u8; 16] {
-    let mut h = <Hmac::<Md5> as Mac>::new_from_slice(key).expect("any key length");
-    for d in data { h.update(d); }
+    let mut h = <Hmac<Md5> as Mac>::new_from_slice(key).expect("any key length");
+    for d in data {
+        h.update(d);
+    }
     h.finalize().into_bytes().into()
 }
 
 fn hmac_sha1(key: &[u8], data: &[&[u8]]) -> [u8; 20] {
-    let mut h = <Hmac::<sha1::Sha1> as Mac>::new_from_slice(key).expect("any key length");
-    for d in data { h.update(d); }
+    let mut h = <Hmac<sha1::Sha1> as Mac>::new_from_slice(key).expect("any key length");
+    for d in data {
+        h.update(d);
+    }
     h.finalize().into_bytes().into()
 }
 
 fn rand_below(n: usize) -> usize {
-    if n == 0 { 0 } else { rand::thread_rng().gen_range(0..n) }
+    if n == 0 {
+        0
+    } else {
+        rand::thread_rng().gen_range(0..n)
+    }
 }
 
 fn random_bytes(n: usize) -> Vec<u8> {
@@ -234,7 +268,10 @@ fn aes_block(key_text: &str, block: [u8; 16]) -> [u8; 16] {
 /// The client and connection IDs a server uses to spot replays; shared by every
 /// connection to one node, as the reference clients do.
 #[derive(Default)]
-struct AuthIds { client_id: [u8; 4], connection_id: u32 }
+struct AuthIds {
+    client_id: [u8; 4],
+    connection_id: u32,
+}
 
 impl AuthIds {
     fn next(&mut self) -> ([u8; 4], u32) {
@@ -283,7 +320,9 @@ trait Protocol: Send {
 struct Origin;
 
 impl Protocol for Origin {
-    fn encode(&mut self, data: &[u8], out: &mut Vec<u8>) { out.extend_from_slice(data); }
+    fn encode(&mut self, data: &[u8], out: &mut Vec<u8>) {
+        out.extend_from_slice(data);
+    }
     fn decode(&mut self, buf: &mut Vec<u8>, out: &mut Vec<u8>) -> Result<()> {
         out.append(buf);
         Ok(())
@@ -312,21 +351,37 @@ impl AuthAes128 {
     fn new(sha1: bool, key: &[u8], iv: &[u8], param: &str, ids: ([u8; 4], u32), obfs_overhead: usize) -> Self {
         let (user_id, user_key) = user(param, key, |k| if sha1 { hmac_free_sha1(k) } else { md5(&[k]).to_vec() });
         AuthAes128 {
-            sha1, salt: if sha1 { "auth_aes128_sha1" } else { "auth_aes128_md5" },
-            key: key.to_vec(), iv: iv.to_vec(), user_id, user_key,
-            client_id: ids.0, connection_id: ids.1, overhead: obfs_overhead + 9,
-            sent_header: false, pack_id: 1, recv_id: 1,
+            sha1,
+            salt: if sha1 { "auth_aes128_sha1" } else { "auth_aes128_md5" },
+            key: key.to_vec(),
+            iv: iv.to_vec(),
+            user_id,
+            user_key,
+            client_id: ids.0,
+            connection_id: ids.1,
+            overhead: obfs_overhead + 9,
+            sent_header: false,
+            pack_id: 1,
+            recv_id: 1,
         }
     }
 
     fn mac(&self, key: &[u8], data: &[&[u8]]) -> Vec<u8> {
-        if self.sha1 { hmac_sha1(key, data).to_vec() } else { hmac_md5(key, data).to_vec() }
+        if self.sha1 {
+            hmac_sha1(key, data).to_vec()
+        } else {
+            hmac_md5(key, data).to_vec()
+        }
     }
 
     fn rand_len(&self, len: usize, full: usize) -> usize {
-        if full >= 32 * 1024 - self.overhead { return 0; }
+        if full >= 32 * 1024 - self.overhead {
+            return 0;
+        }
         let rev = TCP_MSS as isize - len as isize - self.overhead as isize;
-        if rev == 0 { return 0; }
+        if rev == 0 {
+            return 0;
+        }
         if rev < 0 {
             return if rev > -(TCP_MSS as isize) { rand_below((rev + TCP_MSS as isize) as usize) } else { rand_below(32) };
         }
@@ -360,7 +415,9 @@ impl AuthAes128 {
     fn pack_data(&mut self, data: &[u8], full: usize, out: &mut Vec<u8>) {
         let r = self.rand_len(data.len(), full);
         let mut total = 2 + 2 + 3 + r + data.len() + 4;
-        if r < 128 { total -= 2; }
+        if r < 128 {
+            total -= 2;
+        }
         let mac_key = [self.user_key.as_slice(), &self.pack_id.to_le_bytes()].concat();
         self.pack_id = self.pack_id.wrapping_add(1);
         let start = out.len();
@@ -395,20 +452,32 @@ impl Protocol for AuthAes128 {
             data = &data[n..];
             self.sent_header = true;
         }
-        for chunk in data.chunks(8100) { self.pack_data(chunk, full, out); }
+        for chunk in data.chunks(8100) {
+            self.pack_data(chunk, full, out);
+        }
     }
 
     fn decode(&mut self, buf: &mut Vec<u8>, out: &mut Vec<u8>) -> Result<()> {
         while buf.len() >= 4 {
             let mac_key = [self.user_key.as_slice(), &self.recv_id.to_le_bytes()].concat();
-            if self.mac(&mac_key, &[&buf[..2]])[..2] != buf[2..4] { bail!("SSR {}: server frame MAC mismatch (wrong password or protocol?)", self.salt); }
+            if self.mac(&mac_key, &[&buf[..2]])[..2] != buf[2..4] {
+                bail!("SSR {}: server frame MAC mismatch (wrong password or protocol?)", self.salt);
+            }
             let len = u16::from_le_bytes([buf[0], buf[1]]) as usize;
-            if !(7..8192).contains(&len) { bail!("SSR {}: bad server frame length {len}", self.salt); }
-            if len > buf.len() { break; }
-            if self.mac(&mac_key, &[&buf[..len - 4]])[..4] != buf[len - 4..len] { bail!("SSR {}: server frame MAC mismatch", self.salt); }
+            if !(7..8192).contains(&len) {
+                bail!("SSR {}: bad server frame length {len}", self.salt);
+            }
+            if len > buf.len() {
+                break;
+            }
+            if self.mac(&mac_key, &[&buf[..len - 4]])[..4] != buf[len - 4..len] {
+                bail!("SSR {}: server frame MAC mismatch", self.salt);
+            }
             self.recv_id = self.recv_id.wrapping_add(1);
             let pos = if buf[4] < 255 { buf[4] as usize + 4 } else { u16::from_le_bytes([buf[5], buf[6]]) as usize + 4 };
-            if pos > len - 4 { bail!("SSR {}: bad server padding", self.salt); }
+            if pos > len - 4 {
+                bail!("SSR {}: bad server padding", self.salt);
+            }
             out.extend_from_slice(&buf[pos..len - 4]);
             buf.drain(..len);
         }
@@ -418,7 +487,9 @@ impl Protocol for AuthAes128 {
 
 /// The xorshift128+ generator auth_chain uses to pick padding lengths.
 #[derive(Default)]
-struct XorShift { s: [u64; 2] }
+struct XorShift {
+    s: [u64; 2],
+}
 
 impl XorShift {
     fn next(&mut self) -> u64 {
@@ -434,7 +505,9 @@ impl XorShift {
         let mut seed = *hash;
         seed[..2].copy_from_slice(&(len as u16).to_le_bytes());
         self.s = [u64::from_le_bytes(seed[..8].try_into().unwrap()), u64::from_le_bytes(seed[8..].try_into().unwrap())];
-        for _ in 0..4 { self.next(); }
+        for _ in 0..4 {
+            self.next();
+        }
     }
 }
 
@@ -446,7 +519,10 @@ impl XorShift {
 
 /// auth_chain_b's padding targets: two sorted lists of record sizes, fixed by the cipher key.
 #[derive(Clone)]
-struct SizeLists { first: Vec<usize>, second: Vec<usize> }
+struct SizeLists {
+    first: Vec<usize>,
+    second: Vec<usize>,
+}
 
 impl SizeLists {
     fn new(key: &[u8]) -> Self {
@@ -465,28 +541,56 @@ impl SizeLists {
     }
 
     fn rand_len(&self, len: usize, hash: &[u8; 16], rng: &mut XorShift, overhead: usize) -> usize {
-        if len >= 1440 { return 0; }
+        if len >= 1440 {
+            return 0;
+        }
         rng.init_with_length(hash, len);
         for list in [&self.first, &self.second] {
             let pos = list.partition_point(|&x| x < len + overhead);
             let fin = pos + (rng.next() % list.len() as u64) as usize;
-            if fin < list.len() { return list[fin] - len - overhead; }
-            if std::ptr::eq(list, &self.second) && fin < pos + list.len() - 1 { return 0; }
+            if fin < list.len() {
+                return list[fin] - len - overhead;
+            }
+            if std::ptr::eq(list, &self.second) && fin < pos + list.len() - 1 {
+                return 0;
+            }
         }
-        let m = if len > 1300 { 31 } else if len > 900 { 127 } else if len > 400 { 521 } else { 1021 };
+        let m = if len > 1300 {
+            31
+        } else if len > 900 {
+            127
+        } else if len > 400 {
+            521
+        } else {
+            1021
+        };
         (rng.next() % m) as usize
     }
 }
 
 fn chain_rand_len(len: usize, hash: &[u8; 16], rng: &mut XorShift) -> usize {
-    if len > 1440 { return 0; }
+    if len > 1440 {
+        return 0;
+    }
     rng.init_with_length(hash, len);
-    let m = if len > 1300 { 31 } else if len > 900 { 127 } else if len > 400 { 521 } else { 1021 };
+    let m = if len > 1300 {
+        31
+    } else if len > 900 {
+        127
+    } else if len > 400 {
+        521
+    } else {
+        1021
+    };
     (rng.next() % m) as usize
 }
 
 fn chain_start_pos(r: usize, rng: &mut XorShift) -> usize {
-    if r == 0 { 0 } else { ((rng.next() % 8_589_934_609) % r as u64) as usize }
+    if r == 0 {
+        0
+    } else {
+        ((rng.next() % 8_589_934_609) % r as u64) as usize
+    }
 }
 
 struct AuthChainA {
@@ -515,10 +619,22 @@ impl AuthChainA {
         let (user_id, user_key) = user(param, key, |k| k.to_vec());
         AuthChainA {
             sizes: None,
-            key: key.to_vec(), iv: iv.to_vec(), user_id, user_key, client_id: ids.0, connection_id: ids.1,
-            overhead: obfs_overhead + 4, sent_header: false, pack_id: 1, recv_id: 1,
-            last_client_hash: [0; 16], last_server_hash: [0; 16],
-            rng_client: XorShift::default(), rng_server: XorShift::default(), enc: None, dec: None,
+            key: key.to_vec(),
+            iv: iv.to_vec(),
+            user_id,
+            user_key,
+            client_id: ids.0,
+            connection_id: ids.1,
+            overhead: obfs_overhead + 4,
+            sent_header: false,
+            pack_id: 1,
+            recv_id: 1,
+            last_client_hash: [0; 16],
+            last_server_hash: [0; 16],
+            rng_client: XorShift::default(),
+            rng_server: XorShift::default(),
+            enc: None,
+            dec: None,
         }
     }
 
@@ -592,7 +708,9 @@ impl Protocol for AuthChainA {
             data = &data[n..];
             self.sent_header = true;
         }
-        for chunk in data.chunks(2800) { self.pack_data(chunk, out); }
+        for chunk in data.chunks(2800) {
+            self.pack_data(chunk, out);
+        }
     }
 
     fn decode(&mut self, buf: &mut Vec<u8>, out: &mut Vec<u8>) -> Result<()> {
@@ -600,11 +718,17 @@ impl Protocol for AuthChainA {
             let len = (u16::from_le_bytes([buf[0], buf[1]]) ^ u16::from_le_bytes([self.last_server_hash[14], self.last_server_hash[15]])) as usize;
             let r = self.rand_len(len, false);
             let total = len + r;
-            if total >= 4096 { bail!("SSR auth_chain_a: bad server frame (wrong password or protocol?)"); }
-            if total + 4 > buf.len() { break; }
+            if total >= 4096 {
+                bail!("SSR auth_chain_a: bad server frame (wrong password or protocol?)");
+            }
+            if total + 4 > buf.len() {
+                break;
+            }
             let mac_key = [self.user_key.as_slice(), &self.recv_id.to_le_bytes()].concat();
             let hash = hmac_md5(&mac_key, &[&buf[..total + 2]]);
-            if hash[..2] != buf[total + 2..total + 4] { bail!("SSR auth_chain_a: server frame MAC mismatch"); }
+            if hash[..2] != buf[total + 2..total + 4] {
+                bail!("SSR auth_chain_a: server frame MAC mismatch");
+            }
             let pos = if len > 0 && r > 0 { 2 + chain_start_pos(r, &mut self.rng_server) } else { 2 };
             let mut data = buf[pos..pos + len].to_vec();
             (self.dec.as_mut().ok_or_else(|| anyhow!("SSR auth_chain_a: server spoke first"))?)(&mut data);
@@ -624,9 +748,18 @@ impl Protocol for AuthChainA {
 enum UdpProtocol {
     Origin,
     /// `addr | payload | uid | HMAC(user key)[..4]`; replies end in HMAC(cipher key)[..4].
-    Aes128 { sha1: bool, key: Vec<u8>, user_key: Vec<u8>, user_id: [u8; 4] },
+    Aes128 {
+        sha1: bool,
+        key: Vec<u8>,
+        user_key: Vec<u8>,
+        user_id: [u8; 4],
+    },
     /// auth_chain_a and _b: RC4 per packet, random padding, a 1-byte MAC.
-    Chain { key: Vec<u8>, user_key: Vec<u8>, user_id: [u8; 4] },
+    Chain {
+        key: Vec<u8>,
+        user_key: Vec<u8>,
+        user_id: [u8; 4],
+    },
 }
 
 fn udp_rand_len(hash: &[u8; 16]) -> usize {
@@ -680,17 +813,25 @@ impl UdpProtocol {
         match self {
             UdpProtocol::Origin => Ok(packet),
             UdpProtocol::Aes128 { sha1, key, .. } => {
-                if packet.len() < 5 { bail!("short packet"); }
+                if packet.len() < 5 {
+                    bail!("short packet");
+                }
                 let n = packet.len() - 4;
                 let tag = if *sha1 { hmac_sha1(key, &[&packet[..n]]).to_vec() } else { hmac_md5(key, &[&packet[..n]]).to_vec() };
-                if tag[..4] != packet[n..] { bail!("MAC mismatch (wrong password or protocol?)"); }
+                if tag[..4] != packet[n..] {
+                    bail!("MAC mismatch (wrong password or protocol?)");
+                }
                 packet.truncate(n);
                 Ok(packet)
             }
             UdpProtocol::Chain { key, user_key, .. } => {
                 let len = packet.len();
-                if len < 9 { bail!("short packet"); }
-                if hmac_md5(user_key, &[&packet[..len - 1]])[0] != packet[len - 1] { bail!("MAC mismatch (wrong password or protocol?)"); }
+                if len < 9 {
+                    bail!("short packet");
+                }
+                if hmac_md5(user_key, &[&packet[..len - 1]])[0] != packet[len - 1] {
+                    bail!("MAC mismatch (wrong password or protocol?)");
+                }
                 let hash = hmac_md5(key, &[&packet[len - 8..len - 1]]);
                 let r = udp_rand_len(&hash);
                 let end = len.checked_sub(8 + r).ok_or_else(|| anyhow!("bad padding"))?;
@@ -718,19 +859,35 @@ fn pick(list: &str) -> String {
 
 enum Obfs {
     Plain,
-    Http { post: bool, host: String, port: u16, param: String, iv_len: usize, sent: bool, response_done: bool },
+    Http {
+        post: bool,
+        host: String,
+        port: u16,
+        param: String,
+        iv_len: usize,
+        sent: bool,
+        response_done: bool,
+    },
     /// After the handshake in `tls_handshake`: application data as TLS 1.2 records.
     Tls,
 }
 
 impl Obfs {
-    fn overhead(name: &str) -> usize { if name == "tls1.2_ticket_auth" { 5 } else { 0 } }
+    fn overhead(name: &str) -> usize {
+        if name == "tls1.2_ticket_auth" {
+            5
+        } else {
+            0
+        }
+    }
 
     fn encode(&mut self, data: &[u8]) -> Vec<u8> {
         match self {
             Obfs::Plain => data.to_vec(),
             Obfs::Http { post, host, port, param, iv_len, sent, .. } => {
-                if *sent { return data.to_vec(); }
+                if *sent {
+                    return data.to_vec();
+                }
                 *sent = true;
                 let head_len = *iv_len + 30;
                 let n = if data.len().saturating_sub(head_len) > 64 { head_len + rand_below(65) } else { data.len() };
@@ -740,15 +897,24 @@ impl Obfs {
                     None => (param.clone(), None),
                 };
                 let mut name = pick(&hosts);
-                if name.is_empty() { name = host.clone(); }
+                if name.is_empty() {
+                    name = host.clone();
+                }
                 let mut req = format!("{} /", if *post { "POST" } else { "GET" });
-                for b in head { req.push_str(&format!("%{b:02x}")); }
+                for b in head {
+                    req.push_str(&format!("%{b:02x}"));
+                }
                 req.push_str(" HTTP/1.1\r\nHost: ");
                 req.push_str(&name);
-                if *port != 80 { req.push_str(&format!(":{port}")); }
+                if *port != 80 {
+                    req.push_str(&format!(":{port}"));
+                }
                 req.push_str("\r\n");
                 match body {
-                    Some(b) => { req.push_str(&b); req.push_str("\r\n\r\n"); }
+                    Some(b) => {
+                        req.push_str(&b);
+                        req.push_str("\r\n\r\n");
+                    }
                     None => {
                         req.push_str(&format!("User-Agent: {}\r\n", USER_AGENTS[rand_below(USER_AGENTS.len())]));
                         req.push_str("Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\nAccept-Language: en-US,en;q=0.8\r\nAccept-Encoding: gzip, deflate\r\n");
@@ -771,7 +937,9 @@ impl Obfs {
                     tls_record(&mut out, &rest[..n]);
                     rest = &rest[n..];
                 }
-                if !rest.is_empty() { tls_record(&mut out, rest); }
+                if !rest.is_empty() {
+                    tls_record(&mut out, rest);
+                }
                 out
             }
         }
@@ -782,9 +950,16 @@ impl Obfs {
         match self {
             Obfs::Plain => Ok(std::mem::take(buf)),
             Obfs::Http { response_done, .. } => {
-                if *response_done { return Ok(std::mem::take(buf)); }
+                if *response_done {
+                    return Ok(std::mem::take(buf));
+                }
                 match buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    Some(i) => { *response_done = true; let body = buf.split_off(i + 4); buf.clear(); Ok(body) }
+                    Some(i) => {
+                        *response_done = true;
+                        let body = buf.split_off(i + 4);
+                        buf.clear();
+                        Ok(body)
+                    }
                     None if buf.len() > 16 * 1024 => bail!("SSR http obfs: no end of the server's HTTP header"),
                     None => Ok(Vec::new()),
                 }
@@ -792,9 +967,13 @@ impl Obfs {
             Obfs::Tls => {
                 let mut out = Vec::new();
                 while buf.len() >= 5 {
-                    if buf[..3] != [0x17, 0x03, 0x03] { bail!("SSR tls1.2_ticket_auth: unexpected record from server"); }
+                    if buf[..3] != [0x17, 0x03, 0x03] {
+                        bail!("SSR tls1.2_ticket_auth: unexpected record from server");
+                    }
                     let n = u16::from_be_bytes([buf[3], buf[4]]) as usize;
-                    if buf.len() < 5 + n { break; }
+                    if buf.len() < 5 + n {
+                        break;
+                    }
                     out.extend_from_slice(&buf[5..5 + n]);
                     buf.drain(..5 + n);
                 }
@@ -814,7 +993,9 @@ fn tls_record(out: &mut Vec<u8>, data: &[u8]) {
 /// param ends in a digit, as the reference does for bare IPs).
 fn tls_host(param: &str, server: &str) -> String {
     let host = if param.is_empty() { server } else { param };
-    if host.ends_with(|c: char| c.is_ascii_digit()) { return String::new(); }
+    if host.ends_with(|c: char| c.is_ascii_digit()) {
+        return String::new();
+    }
     pick(host)
 }
 
@@ -875,7 +1056,9 @@ async fn tls_handshake(stream: &mut BoxStream, key: &[u8], client_id: &[u8; 32],
             0x16 => {}
             _ => bail!("SSR tls1.2_ticket_auth: unexpected record type {} from server", header[0]),
         }
-        if flight.len() > 16 * 1024 { bail!("SSR tls1.2_ticket_auth: server handshake too long"); }
+        if flight.len() > 16 * 1024 {
+            bail!("SSR tls1.2_ticket_auth: server handshake too long");
+        }
     }
     if flight.len() < 76 || flight[33..43] != mac(&flight[11..33])[..] || flight[flight.len() - 10..] != mac(&flight[..flight.len() - 10])[..] {
         bail!("SSR tls1.2_ticket_auth: server handshake doesn't verify (wrong password, cipher or obfs?)");
@@ -973,8 +1156,13 @@ impl SsrServer {
         };
         let mut obfs = match c.obfs.as_str() {
             "http_simple" | "http_post" => Obfs::Http {
-                post: c.obfs == "http_post", host: c.server.clone(), port: c.port, param: c.obfs_param.clone(),
-                iv_len, sent: false, response_done: false,
+                post: c.obfs == "http_post",
+                host: c.server.clone(),
+                port: c.port,
+                param: c.obfs_param.clone(),
+                iv_len,
+                sent: false,
+                response_done: false,
             },
             "tls1.2_ticket_auth" => {
                 let finish = tls_handshake(&mut tcp, &self.key, &self.tls_client_id, &tls_host(&c.obfs_param, &c.server)).await?;
@@ -1007,12 +1195,17 @@ impl SsrServer {
             tasks.spawn(async move {
                 let mut buf = vec![0u8; 16 * 1024];
                 loop {
-                    let n = match ird.read(&mut buf).await { Ok(0) | Err(_) => break, Ok(n) => n };
+                    let n = match ird.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    };
                     let mut out = Vec::with_capacity(n + 64);
                     protocol.lock().encode(&buf[..n], &mut out);
                     encrypt(&mut out);
                     let wire = obfs.lock().encode(&out);
-                    if wr.write_all(&wire).await.is_err() { return; }
+                    if wr.write_all(&wire).await.is_err() {
+                        return;
+                    }
                 }
                 let _ = wr.shutdown().await;
             });
@@ -1029,8 +1222,13 @@ impl SsrServer {
 }
 
 async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
-    rd: &mut R, out: &mut W, method: &str, key: &[u8], iv_len: usize,
-    protocol: Arc<Mutex<Box<dyn Protocol>>>, obfs: Arc<Mutex<Obfs>>,
+    rd: &mut R,
+    out: &mut W,
+    method: &str,
+    key: &[u8],
+    iv_len: usize,
+    protocol: Arc<Mutex<Box<dyn Protocol>>>,
+    obfs: Arc<Mutex<Obfs>>,
 ) -> Result<()> {
     let mut raw = Vec::new();
     let mut server_iv = Vec::new();
@@ -1039,21 +1237,27 @@ async fn downstream<R: AsyncRead + Unpin, W: tokio::io::AsyncWrite + Unpin>(
     let mut buf = vec![0u8; 16 * 1024];
     loop {
         let n = rd.read(&mut buf).await?;
-        if n == 0 { return Ok(()); }
+        if n == 0 {
+            return Ok(());
+        }
         raw.extend_from_slice(&buf[..n]);
         let mut payload = obfs.lock().decode(&mut raw)?;
         if decrypt.is_none() {
             let need = iv_len - server_iv.len();
             let take = need.min(payload.len());
             server_iv.extend(payload.drain(..take));
-            if server_iv.len() < iv_len { continue; }
+            if server_iv.len() < iv_len {
+                continue;
+            }
             decrypt = Some(stream_cipher(method, key, &server_iv, false));
         }
         (decrypt.as_mut().unwrap())(&mut payload);
         framed.extend(payload);
         let mut plain = Vec::new();
         protocol.lock().decode(&mut framed, &mut plain)?;
-        if !plain.is_empty() { out.write_all(&plain).await?; }
+        if !plain.is_empty() {
+            out.write_all(&plain).await?;
+        }
     }
 }
 
@@ -1104,9 +1308,13 @@ mod chain_b_and_udp_tests {
         let mut rng = XorShift::default();
         for len in [0usize, 10, 300, 900, 1400, 1439, 1440, 5000] {
             let r = a.rand_len(len, &[3u8; 16], &mut rng, 4);
-            if len >= 1440 { assert_eq!(r, 0); }
+            if len >= 1440 {
+                assert_eq!(r, 0);
+            }
             // When a list entry was chosen, the padded frame lands exactly on it.
-            if a.first.contains(&(len + r + 4)) || a.second.contains(&(len + r + 4)) || r < 1021 { continue; }
+            if a.first.contains(&(len + r + 4)) || a.second.contains(&(len + r + 4)) || r < 1021 {
+                continue;
+            }
             panic!("padding {r} for {len}");
         }
     }
@@ -1134,7 +1342,9 @@ mod chain_b_and_udp_tests {
             let mut data = out[pos + start..pos + start + len].to_vec();
             dec(&mut data);
             got.extend(data);
-            last = hash; id += 1; pos += 4 + len + r;
+            last = hash;
+            id += 1;
+            pos += 4 + len + r;
         }
         assert_eq!(got, [&[1u8, 1, 2, 3, 4, 0, 80][..], &[7u8; 3000]].concat());
         // The AES header block uses the auth_chain_b salt.
@@ -1153,7 +1363,10 @@ mod chain_b_and_udp_tests {
             let p = UdpProtocol::new(name, "7:userkey", &key);
             let pkt = p.encode(&data);
             let reply = match &p {
-                UdpProtocol::Origin => { assert_eq!(pkt, data); data.clone() }
+                UdpProtocol::Origin => {
+                    assert_eq!(pkt, data);
+                    data.clone()
+                }
                 UdpProtocol::Aes128 { sha1, key, user_key, .. } => {
                     let n = pkt.len() - 4;
                     let mac = |k: &[u8], d: &[u8]| if *sha1 { hmac_sha1(k, &[d]).to_vec() } else { hmac_md5(k, &[d]).to_vec() };

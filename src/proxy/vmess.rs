@@ -19,10 +19,10 @@ use sha3::digest::{ExtendableOutput, Update, XofReader};
 use sha3::Shake128;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::proxy::vless::parse_user_id;
 use crate::transport::Transport;
 use crate::udp::{write_port_addr, UdpPipe};
 use crate::util::{BoxStream, Target};
-use crate::proxy::vless::parse_user_id;
 
 const TAG: usize = 16;
 const MAX_PAYLOAD: usize = 8192;
@@ -273,7 +273,9 @@ impl BodyState {
     }
 
     fn open_chunk(&mut self, data: &[u8]) -> Result<Vec<u8>> {
-        if matches!(self.cipher, BodyCipher::None) { return Ok(data.to_vec()); }
+        if matches!(self.cipher, BodyCipher::None) {
+            return Ok(data.to_vec());
+        }
         let n = self.nonce();
         let n = GenericArray::from_slice(&n);
         match &self.cipher {
@@ -302,7 +304,13 @@ impl Session {
         rng.fill_bytes(&mut key);
         rng.fill_bytes(&mut iv);
         // Legacy derives the response key/IV with MD5, AEAD with SHA-256.
-        let derive = |x: &[u8; 16]| -> [u8; 16] { if legacy { Md5::digest(x).into() } else { sha256(&[x])[..16].try_into().unwrap() } };
+        let derive = |x: &[u8; 16]| -> [u8; 16] {
+            if legacy {
+                Md5::digest(x).into()
+            } else {
+                sha256(&[x])[..16].try_into().unwrap()
+            }
+        };
         Session { sec, key, iv, resp_key: derive(&key), resp_iv: derive(&iv), resp_v: (rng.next_u32() & 0xff) as u8, legacy }
     }
 }

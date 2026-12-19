@@ -1,4 +1,3 @@
-
 #[test]
 fn wildcard_matching_handles_pathological_patterns_without_recursion() {
     assert!(!glob(b"*a*a*a*a*a*a*a*ab", &[b'a'; 20]));
@@ -25,9 +24,16 @@ fn iterative_wildcards_preserve_existing_match_semantics() {
         let mut all = vec![Vec::new()];
         let mut level = vec![Vec::new()];
         for _ in 0..depth {
-            level = level.iter().flat_map(|prefix| alphabet.iter().map(move |c| {
-                let mut next = prefix.clone(); next.push(*c); next
-            })).collect();
+            level = level
+                .iter()
+                .flat_map(|prefix| {
+                    alphabet.iter().map(move |c| {
+                        let mut next = prefix.clone();
+                        next.push(*c);
+                        next
+                    })
+                })
+                .collect();
             all.extend(level.clone());
         }
         all
@@ -59,10 +65,14 @@ async fn dot_reuses_an_idle_connection_and_drops_a_dead_one() {
         loop {
             let Ok(len) = server.read_u16().await else { return };
             let mut msg = vec![0; len as usize];
-            if server.read_exact(&mut msg).await.is_err() { return; }
+            if server.read_exact(&mut msg).await.is_err() {
+                return;
+            }
             let mut out = len.to_be_bytes().to_vec();
             out.extend(msg);
-            if server.write_all(&out).await.is_err() { return; }
+            if server.write_all(&out).await.is_err() {
+                return;
+            }
         }
     });
     up.keep_dot(Box::new(client), privacy::Route::local("fixture"));
@@ -102,10 +112,12 @@ fn truncated_responses_are_rejected_instead_of_indexing_past_the_end() {
 
 #[test]
 fn always_real_patterns_normalize_names_and_keep_other_domains_fake() {
-    let config=Config::parse("[General]\nalways-real-ip=*.LAN, Exact.Example.\n[Rule]\nFINAL,DIRECT").unwrap();
-    let resolver=Resolver::new(&config).unwrap();
-    assert!(resolver.always_real_pattern("Router.Lan.").is_some());assert!(resolver.always_real_pattern("exact.example").is_some());
-    assert!(resolver.always_real_pattern("other.example").is_none());assert!(resolver.always_real_pattern("notlan").is_none());
+    let config = Config::parse("[General]\nalways-real-ip=*.LAN, Exact.Example.\n[Rule]\nFINAL,DIRECT").unwrap();
+    let resolver = Resolver::new(&config).unwrap();
+    assert!(resolver.always_real_pattern("Router.Lan.").is_some());
+    assert!(resolver.always_real_pattern("exact.example").is_some());
+    assert!(resolver.always_real_pattern("other.example").is_none());
+    assert!(resolver.always_real_pattern("notlan").is_none());
 }
 
 fn query(name: &str, qtype: u16) -> Vec<u8> {
@@ -169,14 +181,8 @@ fn servers() {
     assert_eq!(Server::parse("8.8.8.8").unwrap(), Server::Udp("8.8.8.8:53".parse().unwrap()));
     assert_eq!(Server::parse("1.1.1.1:5353").unwrap(), Server::Udp("1.1.1.1:5353".parse().unwrap()));
     assert_eq!(Server::parse("[2001:db8::1]").unwrap(), Server::Udp("[2001:db8::1]:53".parse().unwrap()));
-    assert_eq!(
-        Server::parse("https://1.1.1.1/dns-query").unwrap(),
-        Server::Https { host: "1.1.1.1".into(), port: 443, path: "/dns-query".into() }
-    );
-    assert_eq!(
-        Server::parse("https://dns.example:8443").unwrap(),
-        Server::Https { host: "dns.example".into(), port: 8443, path: "/dns-query".into() }
-    );
+    assert_eq!(Server::parse("https://1.1.1.1/dns-query").unwrap(), Server::Https { host: "1.1.1.1".into(), port: 443, path: "/dns-query".into() });
+    assert_eq!(Server::parse("https://dns.example:8443").unwrap(), Server::Https { host: "dns.example".into(), port: 8443, path: "/dns-query".into() });
     assert_eq!(Server::parse("tls://8.8.8.8").unwrap(), Server::Tls { host: "8.8.8.8".into(), port: 853 });
     assert_eq!(Server::parse("quic://dns.adguard.com:784").unwrap(), Server::Quic { host: "dns.adguard.com".into(), port: 784 });
     assert_eq!(Server::parse("h3://dns.google/dns-query").unwrap(), Server::Https3 { host: "dns.google".into(), port: 443, path: "/dns-query".into() });
@@ -193,8 +199,11 @@ async fn doh3_posts_the_query_and_reads_the_answer() {
     use bytes::Buf;
     let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
-        .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into())).unwrap();
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into()))
+        .unwrap();
     tls.alpn_protocols = vec![b"h3".to_vec()];
     let config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
     let endpoint = quinn::Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
@@ -207,7 +216,9 @@ async fn doh3_posts_the_query_and_reads_the_answer() {
         assert_eq!((request.method().as_str(), request.uri().path()), ("POST", "/q"));
         assert_eq!(request.headers()["content-type"], "application/dns-message");
         let mut body = Vec::new();
-        while let Some(mut chunk) = stream.recv_data().await.unwrap() { body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining())); }
+        while let Some(mut chunk) = stream.recv_data().await.unwrap() {
+            body.extend_from_slice(&chunk.copy_to_bytes(chunk.remaining()));
+        }
         let mut answer = body.clone();
         answer.extend_from_slice(b"-answer");
         stream.send_response(http::Response::builder().status(200).body(()).unwrap()).await.unwrap();
@@ -215,8 +226,8 @@ async fn doh3_posts_the_query_and_reads_the_answer() {
         stream.finish().await.unwrap();
         let _ = http.accept().await;
     });
-    let reply = tokio::time::timeout(Duration::from_secs(5),
-        DOH3_TEST_INSECURE.scope((), doh3_exchange("127.0.0.1", port, "/q", b"query"))).await.unwrap().unwrap();
+    let reply =
+        tokio::time::timeout(Duration::from_secs(5), DOH3_TEST_INSECURE.scope((), doh3_exchange("127.0.0.1", port, "/q", b"query"))).await.unwrap().unwrap();
     assert_eq!(reply, b"query-answer");
     server.abort();
 }
@@ -255,7 +266,10 @@ fn host_matching() {
     assert_eq!(&cut[6..12], &[0; 6], "no records");
     assert_eq!(question_end(&cut), Some(cut.len()), "header and question only");
     let first = Hosts::parse(&[("Dup.Example.".into(), "192.0.2.1".into()), ("dup.example".into(), "192.0.2.2".into())]).unwrap();
-    assert!(matches!(first.lookup("dup.example"), Some(HostValue::Static(ips)) if ips == &["192.0.2.1".parse::<IpAddr>().unwrap()]), "the first definition wins");
+    assert!(
+        matches!(first.lookup("dup.example"), Some(HostValue::Static(ips)) if ips == &["192.0.2.1".parse::<IpAddr>().unwrap()]),
+        "the first definition wins"
+    );
 }
 
 #[test]
@@ -373,10 +387,7 @@ fn network_dns_follows_the_current_network() {
 
 #[test]
 fn dns_rule_negation_requires_external_set_data() {
-    let config = Config::parse(concat!(
-        "[DNS Rule]\n",
-        r#"{"match":"NOT,((SRS-SET,fixture.srs))","servers":["1.1.1.1"]}"#,
-    )).unwrap();
+    let config = Config::parse(concat!("[DNS Rule]\n", r#"{"match":"NOT,((SRS-SET,fixture.srs))","servers":["1.1.1.1"]}"#,)).unwrap();
     let resolver = Resolver::new(&config).unwrap();
     let condition = &resolver.rules[0].matcher;
     assert_eq!(domain_rule_matches(condition, "example.test"), None);
@@ -391,10 +402,13 @@ fn dns_rule_negation_requires_external_set_data() {
 
 fn fallback_test_config() -> Config {
     let mut config = Config::parse("[DNS Rule]\n{\"match\":\"DOMAIN,policy.fallback.test\",\"servers\":[\"1.1.1.1\"]}\n{\"match\":\"FINAL\",\"servers\":[\"1.1.1.1\"]}\n[Host]\nhost.fallback.test=server:1.1.1.1\n").unwrap();
-    config.dns_fallback = Some(serde_json::from_value(serde_json::json!({
-        "servers": ["8.8.8.8"], "geoip": false, "ipcidr": ["240.0.0.0/4"],
-        "domains": ["+.forced.fallback.test"]
-    })).unwrap());
+    config.dns_fallback = Some(
+        serde_json::from_value(serde_json::json!({
+            "servers": ["8.8.8.8"], "geoip": false, "ipcidr": ["240.0.0.0/4"],
+            "domains": ["+.forced.fallback.test"]
+        }))
+        .unwrap(),
+    );
     config
 }
 
@@ -409,43 +423,64 @@ async fn fallback_query_filters_final_answers_and_preserves_policy_host_and_cach
     use std::sync::atomic::{AtomicUsize, Ordering};
     let primary_count = Arc::new(AtomicUsize::new(0));
     let backup_count = Arc::new(AtomicUsize::new(0));
-    let primary = { let count = primary_count.clone(); test_upstream(move |wire| {
-        count.fetch_add(1, Ordering::SeqCst);
-        let question = parse_question(wire).unwrap();
-        if question.name.starts_with("error.") { bail!("fixture upstream failure"); }
-        let ips = if question.name.starts_with("empty.") { vec![] }
-            else if question.name.starts_with("clean.") { vec![v("1.2.3.4")] }
-            else { vec![v("240.0.0.7")] };
-        Ok(build_response(wire, &question, &ips, 60))
-    }) };
-    let backup = { let count = backup_count.clone(); test_upstream(move |wire| {
-        count.fetch_add(1, Ordering::SeqCst);
-        let question = parse_question(wire).unwrap();
-        Ok(build_response(wire, &question, &[v("8.8.4.4")], 60))
-    }) };
+    let primary = {
+        let count = primary_count.clone();
+        test_upstream(move |wire| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let question = parse_question(wire).unwrap();
+            if question.name.starts_with("error.") {
+                bail!("fixture upstream failure");
+            }
+            let ips = if question.name.starts_with("empty.") {
+                vec![]
+            } else if question.name.starts_with("clean.") {
+                vec![v("1.2.3.4")]
+            } else {
+                vec![v("240.0.0.7")]
+            };
+            Ok(build_response(wire, &question, &ips, 60))
+        })
+    };
+    let backup = {
+        let count = backup_count.clone();
+        test_upstream(move |wire| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let question = parse_question(wire).unwrap();
+            Ok(build_response(wire, &question, &[v("8.8.4.4")], 60))
+        })
+    };
     let mut resolver = Resolver::new(&fallback_test_config()).unwrap();
-    for rule in &mut resolver.rules { rule.servers = vec![primary.clone()]; }
-    for server in resolver.per_domain.values_mut() { *server = primary.clone(); }
+    for rule in &mut resolver.rules {
+        rule.servers = vec![primary.clone()];
+    }
+    for server in resolver.per_domain.values_mut() {
+        *server = primary.clone();
+    }
     resolver.fallback.as_mut().unwrap().servers = vec![backup];
     // Use the endpoint-local cache to keep these tests independent of the installed resolver.
-    PROXY_ENDPOINT.scope((), async {
-        for (name, expected) in [
-            ("clean.fallback.test", "1.2.3.4"), ("polluted.fallback.test", "8.8.4.4"),
-            ("empty.fallback.test", "8.8.4.4"), ("error.fallback.test", "8.8.4.4"),
-            ("policy.fallback.test", "240.0.0.7"), ("host.fallback.test", "240.0.0.7"),
-        ] {
-            let reply = resolver.query(&query(name, TYPE_A)).await.unwrap();
-            assert_eq!(answer_ips(&reply), [v(expected)], "{name}");
-            assert_eq!(be16(&reply, 0), Some(0x1234));
-        }
-        let before = primary_count.load(Ordering::SeqCst);
-        let reply = resolver.query(&query("nested.forced.fallback.test", TYPE_A)).await.unwrap();
-        assert_eq!(answer_ips(&reply), [v("8.8.4.4")]);
-        assert_eq!(primary_count.load(Ordering::SeqCst), before, "forced fallback must not contact primary");
-        let backups = backup_count.load(Ordering::SeqCst);
-        resolver.query(&query("polluted.fallback.test", TYPE_A)).await.unwrap();
-        assert_eq!(backup_count.load(Ordering::SeqCst), backups, "chosen backup response is cached");
-    }).await;
+    PROXY_ENDPOINT
+        .scope((), async {
+            for (name, expected) in [
+                ("clean.fallback.test", "1.2.3.4"),
+                ("polluted.fallback.test", "8.8.4.4"),
+                ("empty.fallback.test", "8.8.4.4"),
+                ("error.fallback.test", "8.8.4.4"),
+                ("policy.fallback.test", "240.0.0.7"),
+                ("host.fallback.test", "240.0.0.7"),
+            ] {
+                let reply = resolver.query(&query(name, TYPE_A)).await.unwrap();
+                assert_eq!(answer_ips(&reply), [v(expected)], "{name}");
+                assert_eq!(be16(&reply, 0), Some(0x1234));
+            }
+            let before = primary_count.load(Ordering::SeqCst);
+            let reply = resolver.query(&query("nested.forced.fallback.test", TYPE_A)).await.unwrap();
+            assert_eq!(answer_ips(&reply), [v("8.8.4.4")]);
+            assert_eq!(primary_count.load(Ordering::SeqCst), before, "forced fallback must not contact primary");
+            let backups = backup_count.load(Ordering::SeqCst);
+            resolver.query(&query("polluted.fallback.test", TYPE_A)).await.unwrap();
+            assert_eq!(backup_count.load(Ordering::SeqCst), backups, "chosen backup response is cached");
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -455,10 +490,17 @@ async fn fallback_fast_backup_never_outpaces_a_clean_primary() {
     let q = parse_question(&wire).unwrap();
     let primary = build_response(&wire, &q, &[v("1.2.3.4")], 60);
     let backup = build_response(&wire, &q, &[v("8.8.4.4")], 60);
-    let response = select_fallback(&filter, false, async {
-        tokio::task::yield_now().await;
-        Ok(primary)
-    }, async { Ok(backup) }).await.unwrap();
+    let response = select_fallback(
+        &filter,
+        false,
+        async {
+            tokio::task::yield_now().await;
+            Ok(primary)
+        },
+        async { Ok(backup) },
+    )
+    .await
+    .unwrap();
     assert_eq!(answer_ips(&response), [v("1.2.3.4")]);
 }
 
@@ -482,12 +524,16 @@ fn fallback_geoip_domains_and_structure_are_checked_offline() {
         assert!(rule.matcher.match_domain(matches));
         assert!(!rule.matcher.match_domain(misses));
     }
-    for invalid in ["a*b.test", "a..test", "+", "a.test."] { assert!(clash_domain_rule(invalid).is_err()); }
+    for invalid in ["a*b.test", "a..test", "+", "a.test."] {
+        assert!(clash_domain_rule(invalid).is_err());
+    }
     fallback.geosite = vec!["fixture".into()];
     let filter = Fallback::new(fallback, &Config::default()).unwrap();
     assert!(filter.only_fallback("unloaded.test").is_err());
     let mut sets = Vec::new();
-    for rule in &filter.domains { rule.collect_rule_sets(&mut sets); }
+    for rule in &filter.domains {
+        rule.collect_rule_sets(&mut sets);
+    }
     assert_eq!(sets.len(), 1);
     let mut data = sets[0].data.write();
     data.geosite_loaded = true;

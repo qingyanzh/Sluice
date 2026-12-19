@@ -8,9 +8,29 @@ async fn the_rule_index_picks_the_same_rule_as_checking_in_order() {
         DOMAIN,EXACT.example,A\nDOMAIN-SUFFIX,.,B\nAND,((DOMAIN-SUFFIX,and.test),(DST-PORT,80)),A\nDOMAIN-SUFFIX,and.test,B\n\
         IP-CIDR,192.168.0.0/16,C,no-resolve\nSRC-IP,192.168.1.9,A\nDOMAIN-SUFFIX,late.test,C\nFINAL,DIRECT\n";
     let router = Router::new(&Config::parse(text).unwrap()).unwrap();
-    let targets = ["exact.example", "EXACT.example", "a.exact.example", "x.deep.example", "deep.example", "example", "notexample",
-        "shadow.example", "and.test", "x.and.test", "late.test", "a.b.late.test", "other.test", "trailing.dot.", "10.1.2.3", "10.2.3.4",
-        "192.168.5.5", "::ffff:10.1.0.1", "2001:db8::1", "2001:db9::1", "8.8.8.8"];
+    let targets = [
+        "exact.example",
+        "EXACT.example",
+        "a.exact.example",
+        "x.deep.example",
+        "deep.example",
+        "example",
+        "notexample",
+        "shadow.example",
+        "and.test",
+        "x.and.test",
+        "late.test",
+        "a.b.late.test",
+        "other.test",
+        "trailing.dot.",
+        "10.1.2.3",
+        "10.2.3.4",
+        "192.168.5.5",
+        "::ffff:10.1.0.1",
+        "2001:db8::1",
+        "2001:db9::1",
+        "8.8.8.8",
+    ];
     for host in targets {
         for port in [80, 443, 8443] {
             for (sniffed, src) in [(None, None), (Some("x.deep.example"), None), (None, Some("192.168.1.9:5000"))] {
@@ -20,8 +40,11 @@ async fn the_rule_index_picks_the_same_rule_as_checking_in_order() {
                 ctx.src = src.map(|s: &str| s.parse().unwrap());
                 let indexed = router.match_rule(&target, &ctx).await;
                 let ordered = router.match_rule_in_order(&target, &ctx).await;
-                assert_eq!((indexed.matcher.to_string(), &indexed.policy), (ordered.matcher.to_string(), &ordered.policy),
-                    "{host}:{port} sniffed {sniffed:?} src {src:?}");
+                assert_eq!(
+                    (indexed.matcher.to_string(), &indexed.policy),
+                    (ordered.matcher.to_string(), &ordered.policy),
+                    "{host}:{port} sniffed {sniffed:?} src {src:?}"
+                );
             }
         }
     }
@@ -92,7 +115,10 @@ async fn node_interface_and_block_quic() {
     let (_, plain) = crate::config::parse_proxy("Plain = ss, p.example, 1, encrypt-method=aes-128-gcm, password=pw").unwrap();
     assert!(plain.egress().is_none());
 
-    let cfg = Config::parse(&format!("[Proxy]\n{line}\nQuic = ss, proxy.example, 8388, encrypt-method=aes-128-gcm, password=pw, block-quic=true\n[Rule]\nFINAL,Pinned\n")).unwrap();
+    let cfg = Config::parse(&format!(
+        "[Proxy]\n{line}\nQuic = ss, proxy.example, 8388, encrypt-method=aes-128-gcm, password=pw, block-quic=true\n[Rule]\nFINAL,Pinned\n"
+    ))
+    .unwrap();
     let router = Router::new(&cfg).unwrap();
     let web = Target::new("example.com", 443);
     let error = router.open("Pinned", &web).await.err().unwrap();
@@ -129,7 +155,8 @@ use super::*;
 #[tokio::test]
 async fn script_retest_is_deduplicated_and_retires_without_publishing_late_health() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let config = Config::parse(&format!("[Proxy Group]\nG = select, DIRECT, url=http://{}/check\n[Rule]\nFINAL,DIRECT\n", listener.local_addr().unwrap())).unwrap();
+    let config =
+        Config::parse(&format!("[Proxy Group]\nG = select, DIRECT, url=http://{}/check\n[Rule]\nFINAL,DIRECT\n", listener.local_addr().unwrap())).unwrap();
     let router = Arc::new(Router::new(&config).unwrap());
     router.network_initialized.store(true, std::sync::atomic::Ordering::Release);
     let runtime = tokio::runtime::Handle::current();
@@ -143,8 +170,12 @@ async fn script_retest_is_deduplicated_and_retires_without_publishing_late_healt
     router.retire();
     assert!(!router.request_script_retest("G", &runtime));
     tokio::time::timeout(Duration::from_secs(2), async {
-        while !router.script_retests.lock().is_empty() { tokio::task::yield_now().await; }
-    }).await.unwrap();
+        while !router.script_retests.lock().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     let closed = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut head)).await.unwrap();
     assert!(matches!(closed, Ok(0) | Err(_)), "retirement closes the old probe");
     assert!(router.latency.read().is_empty(), "a retired check must not publish a failure or result");
@@ -232,7 +263,10 @@ async fn udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline() {
     });
     let r = Arc::new(router(&format!("[Proxy]\nSilent = trojan, 127.0.0.1, {port}, password=fixture, sni=silent.test\n[Rule]\nFINAL,Silent\n")));
     let started = tokio::time::Instant::now();
-    let setup = tokio::spawn({ let r = r.clone(); async move { r.open_udp("Silent", &Target::new("dns.test", 53)).await.map(|_| ()) } });
+    let setup = tokio::spawn({
+        let r = r.clone();
+        async move { r.open_udp("Silent", &Target::new("dns.test", 53)).await.map(|_| ()) }
+    });
     // Real time until the TLS handshake is waiting on the peer; only then skip ahead, so a
     // busy machine cannot make the paused clock fire the TCP connect timeout first.
     heard.await.unwrap();
@@ -286,7 +320,9 @@ async fn a_rule_list_cidr_with_its_own_no_resolve_still_matches_addresses() {
     std::fs::write(dir.join("ten.list"), "IP-CIDR,10.0.0.0/8,no-resolve\n").unwrap();
     let path = dir.join("ten.list");
     let r = router(&format!("[Rule]\nRULE-SET,{},REJECT\nFINAL,DIRECT\n", path.display()));
-    for set in r.rule_sets() { crate::ruleset::load(&set, &dir, Duration::ZERO).await.unwrap(); }
+    for set in r.rule_sets() {
+        crate::ruleset::load(&set, &dir, Duration::ZERO).await.unwrap();
+    }
     assert_eq!(r.decide(&Target::new("10.2.3.4", 443)).await.unwrap().outbound, "REJECT");
     assert_eq!(r.decide(&Target::new("11.0.0.1", 443)).await.unwrap().outbound, "DIRECT");
 }
@@ -321,7 +357,9 @@ fn shared_automatic_groups_are_validated_and_walked_once_per_group() {
     assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
     // The depth limit still counts groups along a path that reaches a memoized subgraph.
     let mut deep = String::new();
-    for i in 0..17 { deep += &format!("D{i} = load-balance,{}\n", if i == 16 { "DIRECT".into() } else { format!("D{}", i + 1) }); }
+    for i in 0..17 {
+        deep += &format!("D{i} = load-balance,{}\n", if i == 16 { "DIRECT".into() } else { format!("D{}", i + 1) });
+    }
     let config = Config::parse(&format!("[Proxy Group]\nNetwork = subnet,default=D0,SSID:Home=D8\n{deep}[Rule]\nFINAL,Network\n")).unwrap();
     assert!(Router::new(&config).is_err(), "a path through 17 groups exceeds the limit");
 }
@@ -333,7 +371,8 @@ async fn subnet_changes_route_in_order_without_reloading_and_exposes_parameters(
     let guarded = router("[Proxy Group]\nN = subnet,default=DIRECT,SSID:Home=Choice\nChoice = select,DIRECT,N\n[Rule]\nFINAL,N\n");
     assert!(guarded.select("Choice", "N").unwrap_err().to_string().contains("loop"));
     assert_eq!(guarded.resolve("Choice").unwrap(), "DIRECT");
-    let r = router("[Proxy Group]\nNetwork = subnet, default=REJECT, SSID:Office-*=DIRECT, TYPE:WIFI=REJECT, IP-CIDR:10.0.0.0/8=DIRECT\n[Rule]\nFINAL,Network\n");
+    let r =
+        router("[Proxy Group]\nNetwork = subnet, default=REJECT, SSID:Office-*=DIRECT, TYPE:WIFI=REJECT, IP-CIDR:10.0.0.0/8=DIRECT\n[Rule]\nFINAL,Network\n");
     let target = Target::new("example.test", 443);
     r.set_network_environment(crate::policy::NetworkEnvironment { kind: "WIFI".into(), ssid: Some("Office-East".into()), ..Default::default() });
     assert_eq!(r.decide(&target).await.unwrap().outbound, "DIRECT");
@@ -352,14 +391,18 @@ fn smart_reload_preserves_only_unchanged_proxy_identity() {
     let old = router("[Proxy]\nA = trojan,a.example,443,password=old\nB = trojan,b.example,443,password=keep\nRemoved = trojan,removed.example,443,password=gone\n[Proxy Group]\nSmart = smart,B,A,Removed\n[Rule]\nFINAL,Smart\n");
     {
         let mut quality = old.quality.lock();
-        for _ in 0..12 { quality.record("A", Some("site.test"), Some(20000)); }
+        for _ in 0..12 {
+            quality.record("A", Some("site.test"), Some(20000));
+        }
         quality.record("B", Some("site.test"), None);
         quality.record("Removed", Some("site.test"), None);
     }
     // Changing either the endpoint or a credential must reset A, while B's
     // failure must survive. Clearing everything would incorrectly prefer B.
     for definition in ["a.example,443,password=new", "new.example,443,password=old"] {
-        let current = router(&format!("[Proxy]\nA = trojan,{definition}\nB = trojan,b.example,443,password=keep\n[Proxy Group]\nSmart = smart,B,A\n[Rule]\nFINAL,Smart\n"));
+        let current = router(&format!(
+            "[Proxy]\nA = trojan,{definition}\nB = trojan,b.example,443,password=keep\n[Proxy Group]\nSmart = smart,B,A\n[Rule]\nFINAL,Smart\n"
+        ));
         current.inherit_state(&old);
         assert_eq!(current.resolve("Smart").unwrap(), "A");
     }
@@ -370,14 +413,19 @@ async fn smart_retries_a_failed_handshake_through_select_and_subnet_and_observes
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let unavailable = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let failed_port = unavailable.local_addr().unwrap().port(); drop(unavailable);
+    let failed_port = unavailable.local_addr().unwrap().port();
+    drop(unavailable);
     let server = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut header = Vec::new();
-        while !header.ends_with(b"\r\n\r\n") { header.push(stream.read_u8().await.unwrap()); }
+        while !header.ends_with(b"\r\n\r\n") {
+            header.push(stream.read_u8().await.unwrap());
+        }
         assert!(String::from_utf8_lossy(&header).starts_with("CONNECT target.test:443 HTTP/1.1"));
         stream.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await.unwrap();
-        let mut data = [0; 5]; stream.read_exact(&mut data).await.unwrap(); assert_eq!(&data, b"hello");
+        let mut data = [0; 5];
+        stream.read_exact(&mut data).await.unwrap();
+        assert_eq!(&data, b"hello");
         stream.write_all(b"reply").await.unwrap();
     });
     let r = router(&format!("[Proxy]\nBad = http,127.0.0.1,{failed_port}\nGood = http,127.0.0.1,{port}\n[Proxy Group]\nAdaptive = smart,Bad,Good\nPool = load-balance,Adaptive\nNetwork = subnet,default=REJECT,SSID:Home=Pool\nMain = select,Network\n[Rule]\nFINAL,Main\n"));
@@ -393,7 +441,9 @@ async fn smart_retries_a_failed_handshake_through_select_and_subnet_and_observes
     assert_eq!(quality["Bad"]["node_failures"], 1);
     assert_eq!(quality["Good"]["success"], 1, "a successful retry belongs to Good");
     stream.write_all(b"hello").await.unwrap();
-    let mut data = [0; 5]; stream.read_exact(&mut data).await.unwrap(); assert_eq!(&data, b"reply");
+    let mut data = [0; 5];
+    stream.read_exact(&mut data).await.unwrap();
+    assert_eq!(&data, b"reply");
     server.await.unwrap();
     assert_eq!(r.decide(&target).await.unwrap().outbound, "Good");
     assert_eq!(r.groups()[0].selected, "Good");
@@ -430,7 +480,9 @@ async fn balance_preview_and_guard_paths_do_not_consume_extra_connections() {
 async fn guarded_sticky_sessions_use_the_client_source_address() {
     let r = router("[Proxy]\nA=trojan,a.example,443,password=p\nB=trojan,b.example,443,password=p\n[Proxy Group]\nPool=load-balance,A,B,strategy=sticky-sessions\n[Egress Guard]\nchatgpt=domains=chatgpt.com,mode=route,nodes=Pool,expect-ip=198.51.100.0/28\n[Rule]\nFINAL,Pool\n");
     r.set_network_environment(Default::default());
-    for node in ["A", "B"] { r.guard.record_exit_for_test(0, node, crate::guard::State::Verified); }
+    for node in ["A", "B"] {
+        r.guard.record_exit_for_test(0, node, crate::guard::State::Verified);
+    }
     let target = Target::new("api.chatgpt.com", 443);
     let mut expected = crate::balance::State::default();
     let options = vec!["A".into(), "B".into()];
@@ -448,19 +500,22 @@ async fn guarded_sticky_sessions_use_the_client_source_address() {
 
 #[test]
 fn persistent_balance_is_stable_across_order_and_avoids_failed_nodes() {
-    let nodes="[Proxy]\nA=http,127.0.0.1,1\nB=http,127.0.0.1,2\nC=http,127.0.0.1,3\n[Proxy Group]\n";
-    let first=router(&format!("{nodes}Pool=load-balance,A,B,C,persistent=true\n[Rule]\nFINAL,Pool"));
-    let reordered=router(&format!("{nodes}Pool=load-balance,C,A,B,persistent=true\n[Rule]\nFINAL,Pool"));
-    let mut selected=std::collections::HashSet::new();
+    let nodes = "[Proxy]\nA=http,127.0.0.1,1\nB=http,127.0.0.1,2\nC=http,127.0.0.1,3\n[Proxy Group]\n";
+    let first = router(&format!("{nodes}Pool=load-balance,A,B,C,persistent=true\n[Rule]\nFINAL,Pool"));
+    let reordered = router(&format!("{nodes}Pool=load-balance,C,A,B,persistent=true\n[Rule]\nFINAL,Pool"));
+    let mut selected = std::collections::HashSet::new();
     for i in 0..100 {
-        let target=Target::new(&format!("site-{i}.example"),443);
-        let name=first.resolve_for("Pool",Some(&target)).unwrap();selected.insert(name.clone());
-        assert_eq!(first.resolve_for("Pool",Some(&target)).unwrap(),name);
-        assert_eq!(reordered.resolve_for("Pool",Some(&target)).unwrap(),name);
+        let target = Target::new(&format!("site-{i}.example"), 443);
+        let name = first.resolve_for("Pool", Some(&target)).unwrap();
+        selected.insert(name.clone());
+        assert_eq!(first.resolve_for("Pool", Some(&target)).unwrap(), name);
+        assert_eq!(reordered.resolve_for("Pool", Some(&target)).unwrap(), name);
     }
-    assert_eq!(selected.len(),3);
-    first.latency.write().insert("B".into(),HealthCheck::from_result(Err(anyhow!("offline"))));
-    for i in 0..100 {assert_ne!(first.resolve_for("Pool",Some(&Target::new(&format!("site-{i}.example"),443))).unwrap(),"B");}
+    assert_eq!(selected.len(), 3);
+    first.latency.write().insert("B".into(), HealthCheck::from_result(Err(anyhow!("offline"))));
+    for i in 0..100 {
+        assert_ne!(first.resolve_for("Pool", Some(&Target::new(&format!("site-{i}.example"), 443))).unwrap(), "B");
+    }
 }
 
 // Real AEAD framing on each hop: the exit target deliberately cannot resolve,
@@ -472,8 +527,12 @@ async fn accept_ss(listener: tokio::net::TcpListener) -> tokio::io::DuplexStream
     let (pr, pw) = tokio::io::split(peer);
     let key = crate::proxy::ss::evp_bytes_to_key(b"secret", 16);
     let decrypt_key = key.clone();
-    tokio::spawn(async move { let _ = crate::proxy::ss::decrypt_loop(crate::proxy::ss::Method::Aes128Gcm, &decrypt_key, rd, pw).await; });
-    tokio::spawn(async move { let _ = crate::proxy::ss::encrypt_loop(crate::proxy::ss::Method::Aes128Gcm, &key, Vec::new(), pr, wr).await; });
+    tokio::spawn(async move {
+        let _ = crate::proxy::ss::decrypt_loop(crate::proxy::ss::Method::Aes128Gcm, &decrypt_key, rd, pw).await;
+    });
+    tokio::spawn(async move {
+        let _ = crate::proxy::ss::encrypt_loop(crate::proxy::ss::Method::Aes128Gcm, &key, Vec::new(), pr, wr).await;
+    });
     plain
 }
 
@@ -610,7 +669,9 @@ fn background_probes_follow_routing_mode_rules_and_manual_selections() {
 async fn newly_referenced_automatic_group_is_probed_without_waiting_its_long_interval() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let r = Arc::new(router(&format!("[Proxy Group]\nRoot = select, DIRECT, Auto\nAuto = url-test, DIRECT, interval=600, url=http://{address}/\n[Rule]\nFINAL,Root\n")));
+    let r = Arc::new(router(&format!(
+        "[Proxy Group]\nRoot = select, DIRECT, Auto\nAuto = url-test, DIRECT, interval=600, url=http://{address}/\n[Rule]\nFINAL,Root\n"
+    )));
     r.spawn_health_checks();
     assert!(tokio::time::timeout(Duration::from_millis(150), listener.accept()).await.is_err());
     r.select("Root", "Auto").unwrap();
@@ -648,7 +709,12 @@ async fn group_and_node_probes_use_the_same_target_and_report_the_timeout_phase(
     let results = router.check_group("G", crate::stats::node_tests::Source::Api).await.unwrap();
     assert!(results[0].1.passed());
     assert!(results[0].1.error.is_none());
-    let error = router.test_node("DIRECT", router.test_url("DIRECT"), Duration::from_millis(100), crate::stats::node_tests::Source::Api).await.err().unwrap().to_string();
+    let error = router
+        .test_node("DIRECT", router.test_url("DIRECT"), Duration::from_millis(100), crate::stats::node_tests::Source::Api)
+        .await
+        .err()
+        .unwrap()
+        .to_string();
     assert!(error.contains("waiting for HTTP response"), "{error}");
     server.abort();
 }
@@ -687,26 +753,44 @@ async fn manual_probe_pool_caps_at_sixteen_and_reports_before_slow_options_finis
     let server = tokio::spawn(async move {
         for index in 0..17 {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let active = active.clone(); let peak = server_peak.clone(); let mut released = released.clone();
+            let active = active.clone();
+            let peak = server_peak.clone();
+            let mut released = released.clone();
             tokio::spawn(async move {
                 let mut request = [0; 1024];
                 assert!(socket.read(&mut request).await.unwrap() > 0);
                 let count = active.fetch_add(1, Ordering::SeqCst) + 1;
                 peak.fetch_max(count, Ordering::SeqCst);
-                if index != 15 { while !*released.borrow_and_update() { released.changed().await.unwrap(); } }
-                else { while peak.load(Ordering::SeqCst) < 16 { tokio::task::yield_now().await; } }
+                if index != 15 {
+                    while !*released.borrow_and_update() {
+                        released.changed().await.unwrap();
+                    }
+                } else {
+                    while peak.load(Ordering::SeqCst) < 16 {
+                        tokio::task::yield_now().await;
+                    }
+                }
                 active.fetch_sub(1, Ordering::SeqCst);
                 socket.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await.unwrap();
             });
         }
     });
     let names = (0..17).map(|i| format!("N{i}")).collect::<Vec<_>>();
-    let config = format!("[Proxy Group]\nG = fallback, {}, url=http://{address}/check\n{}\n[Rule]\nFINAL,G\n",
-        names.join(", "), names.iter().map(|n| format!("{n} = select, DIRECT")).collect::<Vec<_>>().join("\n"));
+    let config = format!(
+        "[Proxy Group]\nG = fallback, {}, url=http://{address}/check\n{}\n[Rule]\nFINAL,G\n",
+        names.join(", "),
+        names.iter().map(|n| format!("{n} = select, DIRECT")).collect::<Vec<_>>().join("\n")
+    );
     let owner = Arc::new(router(&config));
     let (send, mut received) = tokio::sync::mpsc::unbounded_channel();
     let r = owner.clone();
-    let check = tokio::spawn(async move { r.check_group_progress("G", usize::MAX, crate::stats::node_tests::Source::Api, |name, value, progress| { send.send((name.to_string(), value.clone(), progress)).unwrap(); }).await.unwrap() });
+    let check = tokio::spawn(async move {
+        r.check_group_progress("G", usize::MAX, crate::stats::node_tests::Source::Api, |name, value, progress| {
+            send.send((name.to_string(), value.clone(), progress)).unwrap();
+        })
+        .await
+        .unwrap()
+    });
     let first = tokio::time::timeout(Duration::from_secs(2), received.recv()).await.unwrap().unwrap();
     assert!(first.1.passed());
     assert_eq!(first.2, crate::router::GroupProgress { done: 1, total: 17 }, "The first finished option is 1 of the group's 17");
@@ -715,7 +799,10 @@ async fn manual_probe_pool_caps_at_sixteen_and_reports_before_slow_options_finis
     release.send(true).unwrap();
     let results = tokio::time::timeout(Duration::from_secs(2), check).await.unwrap().unwrap();
     let mut counts = vec![first.2.done];
-    while let Ok((_, _, progress)) = received.try_recv() { assert_eq!(progress.total, 17); counts.push(progress.done); }
+    while let Ok((_, _, progress)) = received.try_recv() {
+        assert_eq!(progress.total, 17);
+        counts.push(progress.done);
+    }
     assert_eq!(counts, (1..=17).collect::<Vec<_>>(), "Done counts every finished option once, in completion order");
     assert_eq!(results.iter().map(|(name, _)| name).collect::<Vec<_>>(), names.iter().collect::<Vec<_>>());
     assert!(results.iter().all(|(_, result)| result.passed()));
@@ -808,9 +895,9 @@ async fn routing_changes_send_a_policies_event() {
     let mut events = crate::live::subscribe();
     r.select("Proxy", "DIRECT").unwrap();
     r.set_mode(Mode::Global);
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while events.recv().await.unwrap().kind != "policies" {}
-    }).await.expect("a policies event");
+    tokio::time::timeout(std::time::Duration::from_secs(2), async { while events.recv().await.unwrap().kind != "policies" {} })
+        .await
+        .expect("a policies event");
 }
 
 #[tokio::test]
@@ -860,8 +947,19 @@ fn inheriting_global_mode_does_not_close_guarded_connections() {
     let old = router(CONF);
     old.set_mode(Mode::Global);
     let conn = crate::live::register(crate::live::ConnMeta {
-        network: "TCP", target: "inherit-mode.chatgpt.com:443".into(), src: None, rule: "GUARD,chatgpt".into(), policy: "Proxy".into(),
-        chain: vec![], outbound: "A".into(), process: None, client: Default::default(), traffic: Default::default(), guard: Some("chatgpt".into()), name: None, lookup: None
+        network: "TCP",
+        target: "inherit-mode.chatgpt.com:443".into(),
+        src: None,
+        rule: "GUARD,chatgpt".into(),
+        policy: "Proxy".into(),
+        chain: vec![],
+        outbound: "A".into(),
+        process: None,
+        client: Default::default(),
+        traffic: Default::default(),
+        guard: Some("chatgpt".into()),
+        name: None,
+        lookup: None,
     });
     let new = router(CONF);
     new.inherit_state(&old);
@@ -943,9 +1041,14 @@ async fn webrtc_address_discovery_never_goes_direct_unless_turned_off() {
     assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("WEBRTC", "REJECT"), "STUN sent DIRECT would reveal the real address");
     assert_eq!(router.decide_logged(&Target::new("turn.other", 3478), &udp(50011)).await.unwrap().outbound, "HK", "through the proxy it is the node's");
     assert_eq!(router.decide_logged(&Target::new("stun.example", 443), &udp(50012)).await.unwrap().outbound, "DIRECT", "other UDP follows the rules");
-    let meeting = crate::process::Owner { pid: 11, name: "TencentMeeting".into(), path: Some("/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting".into()) };
+    let meeting =
+        crate::process::Owner { pid: 11, name: "TencentMeeting".into(), path: Some("/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting".into()) };
     let native = ConnInfo::new(Proto::Udp, Some("198.18.0.1:50015".parse().unwrap()), None, 3478).with_owner(meeting);
-    assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &native).await.unwrap().outbound, "REJECT", "native address discovery can expose the real IP too");
+    assert_eq!(
+        router.decide_logged(&Target::new("stun.example", 3478), &native).await.unwrap().outbound,
+        "REJECT",
+        "native address discovery can expose the real IP too"
+    );
     // A STUN request is recognised on any port, UDP to 443 (TURN, labelled QUIC) included, from
     // any Chromium- or Firefox-family browser; QUIC itself and native apps keep their rules.
     let stun = |proto: Proto, port: u16, client: u16, owner: &crate::process::Owner| {
@@ -953,17 +1056,29 @@ async fn webrtc_address_discovery_never_goes_direct_unless_turned_off() {
         ctx.stun = true;
         ctx
     };
-    let beta = crate::process::Owner { pid: 12, name: "Dia Helper".into(),
-        path: Some("/Applications/Dia.app/Contents/Frameworks/Dia Framework.framework/Versions/1/Helpers/Dia Helper.app/Contents/MacOS/Dia Helper".into()) };
+    let beta = crate::process::Owner {
+        pid: 12,
+        name: "Dia Helper".into(),
+        path: Some("/Applications/Dia.app/Contents/Frameworks/Dia Framework.framework/Versions/1/Helpers/Dia Helper.app/Contents/MacOS/Dia Helper".into()),
+    };
     let d = router.decide_logged(&Target::new("stun.example", 10000), &stun(Proto::Udp, 10000, 50016, &beta)).await.unwrap();
     assert_eq!((d.rule.as_str(), d.outbound.as_str()), ("WEBRTC", "REJECT"), "STUN on a port of the site's own");
     let d = router.decide_logged(&Target::new("stun.example", 443), &stun(Proto::Quic, 443, 50017, &owner)).await.unwrap();
     assert_eq!(d.outbound, "REJECT", "TURN on UDP 443");
     let quic = ConnInfo::new(Proto::Quic, Some("198.18.0.1:50018".parse().unwrap()), None, 443).with_owner(owner.clone());
     assert_eq!(router.decide_logged(&Target::new("stun.example", 443), &quic).await.unwrap().outbound, "DIRECT", "QUIC is not address discovery");
-    let electron = crate::process::Owner { pid: 13, name: "Slack Helper".into(),
-        path: Some("/Applications/Slack.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/Slack Helper.app/Contents/MacOS/Slack Helper".into()) };
-    assert_eq!(router.decide_logged(&Target::new("stun.example", 10000), &stun(Proto::Udp, 10000, 50019, &electron)).await.unwrap().outbound, "REJECT", "Electron address discovery is protected too");
+    let electron = crate::process::Owner {
+        pid: 13,
+        name: "Slack Helper".into(),
+        path: Some(
+            "/Applications/Slack.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/Slack Helper.app/Contents/MacOS/Slack Helper".into(),
+        ),
+    };
+    assert_eq!(
+        router.decide_logged(&Target::new("stun.example", 10000), &stun(Proto::Udp, 10000, 50019, &electron)).await.unwrap().outbound,
+        "REJECT",
+        "Electron address discovery is protected too"
+    );
 
     let tcp = ConnInfo::new(Proto::Tcp, Some("198.18.0.1:50013".parse().unwrap()), None, 3478).with_owner(owner.clone());
     assert_eq!(router.decide_logged(&Target::new("stun.example", 3478), &tcp).await.unwrap().outbound, "REJECT", "TURN can discover the real address over TCP");
@@ -999,7 +1114,9 @@ async fn tcp_address_discovery_is_rejected_before_an_upstream_socket_is_opened()
 
 #[tokio::test]
 async fn native_geosite_routes_domains_and_combinations() {
-    let r = router("[General]\ngeosite-db = local.dat\n[Rule]\nAND,((GEOSITE,category-ads-all),(DST-PORT,443)),REJECT\nGEOSITE,category-ads-all,REJECT\nFINAL,DIRECT\n");
+    let r = router(
+        "[General]\ngeosite-db = local.dat\n[Rule]\nAND,((GEOSITE,category-ads-all),(DST-PORT,443)),REJECT\nGEOSITE,category-ads-all,REJECT\nFINAL,DIRECT\n",
+    );
     let sets = r.rule_sets();
     assert_eq!(sets.len(), 1, "repeated categories share a loaded database view");
     assert_eq!(sets[0].source, "local.dat");
@@ -1031,42 +1148,44 @@ fn validation() {
 
 #[test]
 fn global_nodes_follow_explicit_scope_and_empty_is_not_all() {
-    let text="[Proxy]\nA=http,127.0.0.1,1\nB=http,127.0.0.1,2\n[Rule]\nFINAL,DIRECT\n";
-    let all=router(text);assert!(all.global_options().contains(&"B".to_string()));
-    let limited=router(&format!("{text}\n[Node Scope]\nnode=A\n"));
-    assert_eq!(limited.global_options(),vec!["A","DIRECT"]);
+    let text = "[Proxy]\nA=http,127.0.0.1,1\nB=http,127.0.0.1,2\n[Rule]\nFINAL,DIRECT\n";
+    let all = router(text);
+    assert!(all.global_options().contains(&"B".to_string()));
+    let limited = router(&format!("{text}\n[Node Scope]\nnode=A\n"));
+    assert_eq!(limited.global_options(), vec!["A", "DIRECT"]);
     assert!(limited.select_global("B").is_err());
-    let empty=router(&format!("{text}\n[Node Scope]\n"));
-    assert_eq!(empty.global_options(),vec!["DIRECT"]);
-    all.select_global("B").unwrap();empty.inherit_state(&all);
-    assert_eq!(empty.global_policy(),"DIRECT");
-    let final_node=router(&format!("{}\n[Node Scope]\n",text.replace("FINAL,DIRECT","FINAL,B")));
-    assert_eq!(final_node.global_options(),vec!["DIRECT","REJECT"]);
-    assert_eq!(final_node.global_policy(),"REJECT","removing a proxy from scope must not silently turn its default into DIRECT");
+    let empty = router(&format!("{text}\n[Node Scope]\n"));
+    assert_eq!(empty.global_options(), vec!["DIRECT"]);
+    all.select_global("B").unwrap();
+    empty.inherit_state(&all);
+    assert_eq!(empty.global_policy(), "DIRECT");
+    let final_node = router(&format!("{}\n[Node Scope]\n", text.replace("FINAL,DIRECT", "FINAL,B")));
+    assert_eq!(final_node.global_options(), vec!["DIRECT", "REJECT"]);
+    assert_eq!(final_node.global_policy(), "REJECT", "removing a proxy from scope must not silently turn its default into DIRECT");
 }
 
-    #[tokio::test]
-    async fn retiring_a_router_cancels_inflight_rule_refresh_even_when_the_old_set_is_owned() {
-        use tokio::io::AsyncWriteExt;
-        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let text=format!("[Rule]\nRULE-SET,http://{}/rules,DIRECT\nFINAL,DIRECT\n",listener.local_addr().unwrap());
-        let cfg=Config::parse(&text).unwrap();
-        let router=Arc::new(Router::new(&cfg).unwrap());
-        let set=router.rule_sets()[0].clone();
-        let root=crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-rule-retirement-{}",rand::random::<u64>())));
-        std::fs::create_dir_all(&root).unwrap();
-        let path=root.join("profile.conf");std::fs::write(&path,&text).unwrap();
-        router.maintenance.spawn(crate::ruleset::refresh_loop(router.rule_sets(),Duration::from_millis(10),
-            path.to_string_lossy().into_owned(),|| async {}));
-        let (mut stream,_)=tokio::time::timeout(Duration::from_secs(2),listener.accept()).await.unwrap().unwrap();
-        router.retire();
-        let body="DOMAIN,retired.invalid\n";
-        let _=stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await;
-        drop(stream);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(set.status.lock().entries,0,"a reply after retirement must not publish into the retained old resource");
-        assert!(tokio::time::timeout(Duration::from_millis(80),listener.accept()).await.is_err(),"retired jobs must not start another download");
-    }
+#[tokio::test]
+async fn retiring_a_router_cancels_inflight_rule_refresh_even_when_the_old_set_is_owned() {
+    use tokio::io::AsyncWriteExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let text = format!("[Rule]\nRULE-SET,http://{}/rules,DIRECT\nFINAL,DIRECT\n", listener.local_addr().unwrap());
+    let cfg = Config::parse(&text).unwrap();
+    let router = Arc::new(Router::new(&cfg).unwrap());
+    let set = router.rule_sets()[0].clone();
+    let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-rule-retirement-{}", rand::random::<u64>())));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("profile.conf");
+    std::fs::write(&path, &text).unwrap();
+    router.maintenance.spawn(crate::ruleset::refresh_loop(router.rule_sets(), Duration::from_millis(10), path.to_string_lossy().into_owned(), || async {}));
+    let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept()).await.unwrap().unwrap();
+    router.retire();
+    let body = "DOMAIN,retired.invalid\n";
+    let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+    drop(stream);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(set.status.lock().entries, 0, "a reply after retirement must not publish into the retained old resource");
+    assert!(tokio::time::timeout(Duration::from_millis(80), listener.accept()).await.is_err(), "retired jobs must not start another download");
+}
 
 /// A group or a rule naming a policy the profile lacks is the core's own code, with what names it
 /// and the missing name, so the app can say which (not the generic `failed`; todo 35).

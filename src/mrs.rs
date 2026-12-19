@@ -23,9 +23,13 @@ impl Reader {
         Ok(data)
     }
 
-    fn byte(&mut self) -> Result<u8> { Ok(self.take(1)?[0]) }
+    fn byte(&mut self) -> Result<u8> {
+        Ok(self.take(1)?[0])
+    }
 
-    fn u64(&mut self) -> Result<u64> { Ok(u64::from_be_bytes(self.take(8)?.try_into()?)) }
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_be_bytes(self.take(8)?.try_into()?))
+    }
 
     /// A non-negative int64 length, bounded by what is left.
     fn length(&mut self, unit: usize) -> Result<usize> {
@@ -39,8 +43,10 @@ impl Reader {
 
 pub fn parse(bytes: &[u8]) -> Result<SetData> {
     let mut decoded = Vec::new();
-    ruzstd::decoding::StreamingDecoder::new_with_max_window_size(bytes, LIMIT).map_err(|e| anyhow!("MRS is not zstd data: {e}"))?
-        .take(LIMIT + 1).read_to_end(&mut decoded)?;
+    ruzstd::decoding::StreamingDecoder::new_with_max_window_size(bytes, LIMIT)
+        .map_err(|e| anyhow!("MRS is not zstd data: {e}"))?
+        .take(LIMIT + 1)
+        .read_to_end(&mut decoded)?;
     ensure!((decoded.len() as u64) <= LIMIT, "MRS rule set exceeds size limit");
     let mut r = Reader(decoded, 0);
     ensure!(r.take(4)? == b"MRS\x01", "not an MRSv1 rule set");
@@ -95,7 +101,9 @@ fn domains(r: &mut Reader, data: &mut SetData) -> Result<()> {
     let mut parents = vec![0usize];
     let (mut node, mut label) = (0usize, 0usize);
     for index in 0..bitmap.len() * 64 {
-        if node >= parents.len() { break; }
+        if node >= parents.len() {
+            break;
+        }
         if bit(&bitmap, index) {
             node += 1;
             continue;
@@ -108,7 +116,9 @@ fn domains(r: &mut Reader, data: &mut SetData) -> Result<()> {
     ensure!(leaves.len() * 64 >= parents.len(), "truncated MRS leaves");
     let mut expanded = 0u64;
     for node in 1..parents.len() {
-        if !bit(&leaves, node) { continue; }
+        if !bit(&leaves, node) {
+            continue;
+        }
         let mut key = Vec::new();
         let mut current = node;
         while current != 0 {
@@ -127,7 +137,8 @@ fn domains(r: &mut Reader, data: &mut SetData) -> Result<()> {
 }
 
 fn add(data: &mut SetData, domain: &str) -> Result<()> {
-    let pattern = |domain: &str| domain.split('.').map(|label| if label == "*" { "[^.]+".into() } else { regex::escape(label) }).collect::<Vec<String>>().join("\\.");
+    let pattern =
+        |domain: &str| domain.split('.').map(|label| if label == "*" { "[^.]+".into() } else { regex::escape(label) }).collect::<Vec<String>>().join("\\.");
     if let Some(rest) = domain.strip_prefix("+.") {
         // `+.example.com` alone matches only names below it; mihomo stores the
         // apex as its own key when the rule included it, so that arrives separately.
@@ -155,31 +166,47 @@ mod tests {
         for domain in domains {
             let reversed = |s: &str| s.chars().rev().collect::<String>().into_bytes();
             // `!+.x` is the bare `+.x` key, as mihomo writes it for a `.x` (subdomains only) rule.
-            if let Some(bare) = domain.strip_prefix('!') { keys.push(reversed(bare)); continue; }
-            if let Some(rest) = domain.strip_prefix("+.") { keys.push(reversed(rest)); }
+            if let Some(bare) = domain.strip_prefix('!') {
+                keys.push(reversed(bare));
+                continue;
+            }
+            if let Some(rest) = domain.strip_prefix("+.") {
+                keys.push(reversed(rest));
+            }
             keys.push(reversed(domain));
         }
         keys.sort();
         keys.dedup();
         let (mut leaves, mut bitmap, mut labels) = (Vec::<u64>::new(), Vec::<u64>::new(), Vec::new());
         let set = |words: &mut Vec<u64>, index: usize| {
-            while words.len() <= index / 64 { words.push(0); }
+            while words.len() <= index / 64 {
+                words.push(0);
+            }
             words[index / 64] |= 1 << (index % 64);
         };
         let (mut node, mut l) = (0, 0);
         let mut queue = vec![(0usize, keys.len())];
         for col in 0.. {
-            if queue.is_empty() { break; }
+            if queue.is_empty() {
+                break;
+            }
             let mut next = Vec::new();
             for (mut start, end) in queue {
-                if col == keys[start].len() { set(&mut leaves, node); start += 1; }
+                if col == keys[start].len() {
+                    set(&mut leaves, node);
+                    start += 1;
+                }
                 let mut j = start;
                 while j < end {
                     let from = j;
-                    while j < end && keys[j][col] == keys[from][col] { j += 1; }
+                    while j < end && keys[j][col] == keys[from][col] {
+                        j += 1;
+                    }
                     next.push((from, j));
                     labels.push(keys[from][col]);
-                    while bitmap.len() <= l / 64 { bitmap.push(0); }
+                    while bitmap.len() <= l / 64 {
+                        bitmap.push(0);
+                    }
                     l += 1;
                 }
                 set(&mut bitmap, l);
@@ -188,14 +215,18 @@ mod tests {
             }
             queue = next;
         }
-        while leaves.len() < bitmap.len() { leaves.push(0); }
+        while leaves.len() < bitmap.len() {
+            leaves.push(0);
+        }
         let mut out = b"MRS\x01\x00".to_vec();
         out.extend((domains.len() as u64).to_be_bytes());
         out.extend(0u64.to_be_bytes());
         out.push(1);
         for words in [&leaves, &bitmap] {
             out.extend((words.len() as u64).to_be_bytes());
-            for word in words { out.extend(word.to_be_bytes()); }
+            for word in words {
+                out.extend(word.to_be_bytes());
+            }
         }
         out.extend((labels.len() as u64).to_be_bytes());
         out.extend(labels);
@@ -252,7 +283,10 @@ mod tests {
         for (from, to) in [("10.0.0.0", "10.255.255.255"), ("2001:db8::", "2001:db8::ffff")] {
             for ip in [from, to] {
                 let ip: IpAddr = ip.parse().unwrap();
-                body.extend(match ip { IpAddr::V4(v4) => v4.to_ipv6_mapped().octets(), IpAddr::V6(v6) => v6.octets() });
+                body.extend(match ip {
+                    IpAddr::V4(v4) => v4.to_ipv6_mapped().octets(),
+                    IpAddr::V6(v6) => v6.octets(),
+                });
             }
         }
         let data = parse(&ruzstd::encoding::compress_to_vec(body.as_slice(), ruzstd::encoding::CompressionLevel::Fastest)).unwrap();

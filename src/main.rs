@@ -33,9 +33,7 @@ usage:
 
 /// Resolves a name through the egress path (bound interface + upstream DNS).
 async fn egress_self_test(upstream: &[SocketAddr]) -> Result<()> {
-    let ips = tokio::time::timeout(std::time::Duration::from_secs(5), dns::resolve_a("apple.com", upstream))
-        .await
-        .map_err(|_| anyhow!("timed out"))??;
+    let ips = tokio::time::timeout(std::time::Duration::from_secs(5), dns::resolve_a("apple.com", upstream)).await.map_err(|_| anyhow!("timed out"))??;
     util::connect_tcp(&ips[0].to_string(), 443).await?;
     Ok(())
 }
@@ -85,7 +83,9 @@ async fn start_tun(
     let if_index = sysnet::if_index(&iface).ok_or_else(|| anyhow!("no index for interface {iface}"))?;
     log::info!("egress via {iface}, upstream DNS {upstream:?}");
     util::set_egress(util::Egress { if_index: Some(if_index), dns: upstream.clone() });
-    if from_system { sysnet::follow_dhcp_dns(&iface, &upstream, net, prefix); }
+    if from_system {
+        sysnet::follow_dhcp_dns(&iface, &upstream, net, prefix);
+    }
     match egress_self_test(&upstream).await {
         Ok(()) => log::info!("egress self-test via {iface} before routes: ok"),
         Err(e) => log::warn!("egress self-test via {iface} before routes FAILED: {e:#}"),
@@ -105,10 +105,14 @@ async fn start_tun(
     let fake = Arc::new(dns::FakeDns::with_pool(pool, upstream.clone()));
     let (tun_ip, dns_ip) = (fake.addr(1), fake.addr(2));
     if let Some(other) = sysnet::interface_with_address(&tun_ip.to_string()) {
-        bail!(sluice::problem::Cause::new(sluice::problem::Code::TunConflict, format!(
-            "{tun_ip} is already used by {other}, probably another proxy app's TUN. \
+        bail!(sluice::problem::Cause::new(
+            sluice::problem::Code::TunConflict,
+            format!(
+                "{tun_ip} is already used by {other}, probably another proxy app's TUN. \
              Quit it first, or pick another fake-ip-range"
-        )).other(other));
+            )
+        )
+        .other(other));
     }
     let mtu = g.tun_mtu.unwrap_or(1500);
     let mut routes = sysnet::RoutePlan::new(range, &g.tun_included_routes, &g.tun_excluded_routes)?;
@@ -131,7 +135,10 @@ async fn start_tun(
         guard.forwarding = Some(sysnet::ForwardingGuard::enable()?);
         let addr: std::net::SocketAddr = "0.0.0.0:53".parse().unwrap();
         let socket = match privileged::bind_dns(addr).context("gateway mode: listen for DNS on port 53")? {
-            Some(socket) => { socket.set_nonblocking(true)?; tokio::net::UdpSocket::from_std(socket)? }
+            Some(socket) => {
+                socket.set_nonblocking(true)?;
+                tokio::net::UdpSocket::from_std(socket)?
+            }
             None => tokio::net::UdpSocket::bind(addr).await.context("gateway mode: listen for DNS on port 53")?,
         };
         log::info!("gateway mode: answering DNS for this network on port 53");
@@ -201,7 +208,10 @@ fn main() {
     if let Err(e) = result {
         // A closed stderr (the app already gone) must not turn an error exit into a panic.
         // The last line is the classified problem the app shows (`problem::fatal_line`).
-        { use std::io::Write as _; let _ = writeln!(std::io::stderr(), "error: {e:#}\n{}", sluice::problem::fatal_line(&e)); }
+        {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "error: {e:#}\n{}", sluice::problem::fatal_line(&e));
+        }
         std::process::exit(1);
     }
 }
@@ -237,12 +247,7 @@ async fn run() -> Result<()> {
         ["check", path] | ["check", "--cached", path] => {
             let load = build(read_config(path)?, path, true);
             let (cfg, _) = if args.len() == 3 { sluice::ruleset::with_cached_validation(load).await? } else { load.await? };
-            outln!(
-                "config OK: {} proxies, {} groups, {} rules",
-                cfg.proxies.len(),
-                cfg.groups.len(),
-                cfg.rules.len()
-            );
+            outln!("config OK: {} proxies, {} groups, {} rules", cfg.proxies.len(), cfg.groups.len(), cfg.rules.len());
         }
         ["route", path, target, context @ ..] => {
             let mut ctx = rule::ConnInfo::default();
@@ -261,7 +266,8 @@ async fn run() -> Result<()> {
                 bail!("route option needs a value");
             }
             let (_, router) = build(read_config(path)?, path, true).await?;
-            let router=std::sync::Arc::new(router);router.scripts.bind(&router);
+            let router = std::sync::Arc::new(router);
+            router.scripts.bind(&router);
             let t = Target::parse_authority(target, 443)?;
             let d = if context.is_empty() { router.decide(&t).await? } else { router.decide_with(&t, &ctx).await? };
             outln!("{t}\n  rule:     {}\n  policy:   {}\n  outbound: {}", d.rule, d.policy, d.outbound);
@@ -289,14 +295,16 @@ async fn run() -> Result<()> {
             let mut cfg = read_config(path)?;
             let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
             subscription::merge_node_library(&mut cfg, base)?;
-            sluice::resource_cache::with_profile(path,
-                sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
+            sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(subscription::expand(&mut cfg, base, true))).await?;
             outln!("{}", serde_json::to_string(&cfg.subscription_nodes)?);
         }
         ["smart-profile", base, variant, subscriptions @ ..] => {
             let base_text = std::fs::read_to_string(base)?;
-            let subscriptions: Vec<(String, String)> = subscriptions.iter().map(|s| s.split_once('=')
-                .map(|(n, u)| (n.trim().to_string(), u.trim().to_string())).ok_or_else(|| anyhow!("expected name=address, got {s:?}")))
+            let subscriptions: Vec<(String, String)> = subscriptions
+                .iter()
+                .map(|s| {
+                    s.split_once('=').map(|(n, u)| (n.trim().to_string(), u.trim().to_string())).ok_or_else(|| anyhow!("expected name=address, got {s:?}"))
+                })
                 .collect::<Result<_>>()?;
             print!("{}", profile_import::smart_profile(&base_text, variant, &subscriptions)?);
         }
@@ -307,16 +315,30 @@ async fn run() -> Result<()> {
             // The last download is what the profile shows now; fetch only when there is none.
             let mut sources = std::collections::HashMap::new();
             for provider in cfg.providers.iter().filter(|p| p.template) {
-                let fetched = sluice::resource_cache::with_profile(path, ruleset::fetch_validated(&provider.path, base,
-                    std::time::Duration::from_secs(10 * 365 * 86400), provider.user_agent.as_deref(), |_| Ok(()))).await
-                    .with_context(|| format!("subscription {:?}", provider.name))?;
+                let fetched = sluice::resource_cache::with_profile(
+                    path,
+                    ruleset::fetch_validated(
+                        &provider.path,
+                        base,
+                        std::time::Duration::from_secs(10 * 365 * 86400),
+                        provider.user_agent.as_deref(),
+                        |_| Ok(()),
+                    ),
+                )
+                .await
+                .with_context(|| format!("subscription {:?}", provider.name))?;
                 sources.insert(provider.name.clone(), fetched.text);
             }
             // The node library's names are taken too: a detached group must not take one.
             let mut library = config::Config::parse("")?;
             sluice::subscription::merge_node_library(&mut library, base)?;
-            let reserved: std::collections::HashSet<String> = library.proxies.iter().map(|(n, _)| n.clone())
-                .chain(library.groups.iter().map(|g| g.name.clone())).chain(library.providers.iter().map(|p| p.name.clone())).collect();
+            let reserved: std::collections::HashSet<String> = library
+                .proxies
+                .iter()
+                .map(|(n, _)| n.clone())
+                .chain(library.groups.iter().map(|g| g.name.clone()))
+                .chain(library.providers.iter().map(|p| p.name.clone()))
+                .collect();
             outln!("{}", serde_json::to_string(&profile_import::detach_reserving(&text, &sources, &reserved)?)?);
         }
         // One node's share link, from its proxy line (`name = type, …`), for the app's 拷贝: the
@@ -327,29 +349,41 @@ async fn run() -> Result<()> {
             outln!("{}", sluice::share_link::share_link(name, def)?);
         }
         ["catalog", path, rest @ ..] if rest.is_empty() || rest == ["--refresh"] => {
-            let (cfg, router) = sluice::resource_cache::with_profile(path, sluice::resource_cache::transaction(async {
-                let cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
-                let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
-                let mut cfg = sluice::module::apply(cfg, base, false).await?;
-                reload::load_node_regions(&mut cfg, path);
-                subscription::merge_node_library(&mut cfg, base)?;
-                subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
-                let router = router::Router::new(&cfg)?;
-                Ok((cfg, router))
-            })).await?;
+            let (cfg, router) = sluice::resource_cache::with_profile(
+                path,
+                sluice::resource_cache::transaction(async {
+                    let cfg = config::Config::parse(&std::fs::read_to_string(path)?)?;
+                    let base = std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."));
+                    let mut cfg = sluice::module::apply(cfg, base, false).await?;
+                    reload::load_node_regions(&mut cfg, path);
+                    subscription::merge_node_library(&mut cfg, base)?;
+                    subscription::with_refresh(rest == ["--refresh"], subscription::expand(&mut cfg, base, false)).await?;
+                    let router = router::Router::new(&cfg)?;
+                    Ok((cfg, router))
+                }),
+            )
+            .await?;
             reload::restore_selections(&router, path);
             router.refresh_network_environment().await;
             let groups: Vec<_> = router.groups().into_iter().map(|g| serde_json::json!({
                 "group":g.name, "type":g.kind, "selected":g.selected,"url":g.url,"interval":g.interval,"tolerance":g.tolerance,"latency_metric":g.latency_metric.map(|m| m.name()),"parameters":g.parameters,"note":g.note,
                 "options":g.options.into_iter().map(|o| serde_json::json!({"name":o.name,"latency_ms":null})).collect::<Vec<_>>()
             })).collect();
-            let warnings: Vec<_> = cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref()
-                .map(|error| diag::redact(&format!("{}: {error}", s.group)))).collect();
-            let rules: Vec<_> = cfg.rules.iter().enumerate().map(|(i, r)| {
-                let origin = cfg.rule_origins.get(i).cloned().flatten().map(|o| serde_json::json!({"source": o.source, "id": o.id, "kind": o.kind}));
-                serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
-            }).collect();
-            outln!("{}", serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"problems":sluice::problem::of_config(&cfg),"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status,"scripts":cfg.scripts,"scripting":cfg.general.scripting.unwrap_or(true)}));
+            let warnings: Vec<_> =
+                cfg.subscriptions.iter().filter_map(|s| s.last_error.as_ref().map(|error| diag::redact(&format!("{}: {error}", s.group)))).collect();
+            let rules: Vec<_> = cfg
+                .rules
+                .iter()
+                .enumerate()
+                .map(|(i, r)| {
+                    let origin = cfg.rule_origins.get(i).cloned().flatten().map(|o| serde_json::json!({"source": o.source, "id": o.id, "kind": o.kind}));
+                    serde_json::json!({"rule": r.matcher.to_string(), "policy": r.policy, "origin": origin})
+                })
+                .collect();
+            outln!(
+                "{}",
+                serde_json::json!({"nodes":cfg.subscription_nodes, "groups":groups,"rules":rules,"warnings":warnings,"subscriptions":cfg.subscriptions,"problems":sluice::problem::of_config(&cfg),"node_scope_missing":cfg.node_scope_missing,"modules":cfg.module_status,"scripts":cfg.scripts,"scripting":cfg.general.scripting.unwrap_or(true)})
+            );
         }
         ["ip-info", "--direct"] => {
             ip_info::prepare_direct_lookup();
@@ -369,10 +403,13 @@ async fn run() -> Result<()> {
             reload::restore_selections(&router, path);
             let router = Arc::new(router);
             let url = router.test_url(group).to_string();
-            let results = router.check_group_progress(group, 16, sluice::stats::node_tests::Source::Cli, |name, result, progress| {
-                outln!("{}", api::group_progress_json(name, result, progress, &url));
-                let _ = std::io::stdout().flush();
-            }).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
+            let results = router
+                .check_group_progress(group, 16, sluice::stats::node_tests::Source::Cli, |name, result, progress| {
+                    outln!("{}", api::group_progress_json(name, result, progress, &url));
+                    let _ = std::io::stdout().flush();
+                })
+                .await
+                .ok_or_else(|| anyhow!("no such group {group:?}"))?;
             outln!("{}", api::group_complete_json(&router, group, &results));
             // The records go to the history's writer thread; written before the process exits.
             let history = router.test_history();
@@ -384,7 +421,8 @@ async fn run() -> Result<()> {
             let router = Arc::new(router);
             let results = router.check_group(group, sluice::stats::node_tests::Source::Cli).await.ok_or_else(|| anyhow!("no such group {group:?}"))?;
             let selected = router.groups().into_iter().find(|g| g.name == *group).unwrap().selected;
-            let results: Vec<serde_json::Value> = results.iter().map(|(name, result)| serde_json::from_str(&api::health_result_json(name, result))).collect::<Result<_, _>>()?;
+            let results: Vec<serde_json::Value> =
+                results.iter().map(|(name, result)| serde_json::from_str(&api::health_result_json(name, result))).collect::<Result<_, _>>()?;
             outln!("{}", serde_json::json!({"tested":group,"selected":selected,"test_url":router.test_url(group),"results":results}));
             // The records go to the history's writer thread; written before the process exits.
             let history = router.test_history();
@@ -434,17 +472,20 @@ async fn run() -> Result<()> {
             }
             capability::set("enhanced-mode", if g.enhanced_mode { "tun" } else { "off" }, "");
             // Held until shutdown; dropping it restores routes and DNS.
-            let _system = if g.enhanced_mode {
-                Some(start_tun(&g, path, handle.clone(), &mut tasks).await?)
-            } else {
-                None
-            };
+            let _system = if g.enhanced_mode { Some(start_tun(&g, path, handle.clone(), &mut tasks).await?) } else { None };
             reloader.mark_ready();
-            if refresh { reloader.spawn_startup_refresh(); }
-            if tasks.is_empty() {
-                bail!(sluice::problem::Cause::new(sluice::problem::Code::ConfigListenMissing, "nothing to listen on: set http-listen, socks5-listen or enhanced-mode in [General]"));
+            if refresh {
+                reloader.spawn_startup_refresh();
             }
-            if let Some(res) = tasks.join_next().await { res??; }
+            if tasks.is_empty() {
+                bail!(sluice::problem::Cause::new(
+                    sluice::problem::Code::ConfigListenMissing,
+                    "nothing to listen on: set http-listen, socks5-listen or enhanced-mode in [General]"
+                ));
+            }
+            if let Some(res) = tasks.join_next().await {
+                res??;
+            }
         }
         _ => {
             outln!("{USAGE}");

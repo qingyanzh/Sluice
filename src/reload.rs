@@ -2,9 +2,9 @@
 //! a reload builds a new one off to the side and swaps it in, so new connections use the
 //! new config while existing ones finish on the old router.
 
+use parking_lot::{Mutex, RwLock};
 use std::path::Path;
 use std::sync::Arc;
-use parking_lot::{Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -45,9 +45,13 @@ fn rule_set_interval(cfg: &Config) -> Duration {
 
 /// Shortest `update-interval` among subscriptions, modules and scripts, if there are any.
 fn subscription_interval(cfg: &Config) -> Option<Duration> {
-    cfg.providers.iter().map(|p| if p.template { p.update_interval_secs.min(crate::subscription::TEMPLATE_CHECK_SECS) } else { p.update_interval_secs })
+    cfg.providers
+        .iter()
+        .map(|p| if p.template { p.update_interval_secs.min(crate::subscription::TEMPLATE_CHECK_SECS) } else { p.update_interval_secs })
         .chain(cfg.modules.iter().filter(|m| m.enabled && m.location.starts_with("http")).map(|m| m.update_interval))
-        .chain(cfg.scripts.iter().filter(|s| s.enabled && s.path.starts_with("http")).map(|s| s.update_interval.max(60))).min().map(Duration::from_secs)
+        .chain(cfg.scripts.iter().filter(|s| s.enabled && s.path.starts_with("http")).map(|s| s.update_interval.max(60)))
+        .min()
+        .map(Duration::from_secs)
 }
 
 /// Expands subscriptions, builds the router and fills rule sets. With `strict` off,
@@ -62,7 +66,9 @@ async fn build_with_dns(cfg: Config, path: &str, strict: bool, install_dns: bool
 
 async fn build_inner(cfg: Config, path: &str, strict: bool, install_dns: bool) -> Result<(Config, Router)> {
     let mut cfg = crate::module::apply(cfg, config_dir(path), strict).await?;
-    for map in &mut cfg.rewrites.local { map.load(config_dir(path)).await?; }
+    for map in &mut cfg.rewrites.local {
+        map.load(config_dir(path)).await?;
+    }
     load_node_regions(&mut cfg, path);
     subscription::merge_node_library(&mut cfg, config_dir(path))?;
     subscription::expand(&mut cfg, config_dir(path), strict).await?;
@@ -70,12 +76,14 @@ async fn build_inner(cfg: Config, path: &str, strict: bool, install_dns: bool) -
         match proxy.underlying_mut() {
             crate::config::ProxyDef::Ssh(config) => config.resolve_paths(config_dir(path)),
             crate::config::ProxyDef::Masque(config) => config.resolve_paths(config_dir(path)),
-            _ => {},
+            _ => {}
         }
     }
     crate::script::load(&mut cfg, config_dir(path), strict).await?;
     let router = Router::new(&cfg)?;
-    if install_dns { crate::dns::install(router.dns()); }
+    if install_dns {
+        crate::dns::install(router.dns());
+    }
     for set in router.rule_sets() {
         if let Err(e) = crate::dns::bootstrap_with(router.dns(), ruleset::load_on(&set, config_dir(path), rule_set_interval(&cfg), Some(&router))).await {
             if strict {
@@ -102,10 +110,15 @@ pub fn load_node_regions(cfg: &mut Config, config: &str) {
     name.push(".node-regions.json");
     if let Ok(data) = std::fs::read(std::path::PathBuf::from(name)) {
         match serde_json::from_slice::<std::collections::HashMap<String, String>>(&data) {
-            Ok(regions) => cfg.node_regions = regions.into_iter().filter_map(|(k, v)| {
-                let region = v.trim().to_ascii_uppercase();
-                (region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic())).then_some((k, region))
-            }).collect(),
+            Ok(regions) => {
+                cfg.node_regions = regions
+                    .into_iter()
+                    .filter_map(|(k, v)| {
+                        let region = v.trim().to_ascii_uppercase();
+                        (region.len() == 2 && region.bytes().all(|b| b.is_ascii_alphabetic())).then_some((k, region))
+                    })
+                    .collect()
+            }
             Err(e) => warn!("invalid node regions for {config}: {e}"),
         }
     }
@@ -134,15 +147,13 @@ fn identity_path(path: &str) -> std::path::PathBuf {
 pub fn restore_selections(router: &Router, config: &str) {
     router.attach_test_history(config);
     let path = selection_path(config);
-    let identities: std::collections::BTreeMap<String, String> = std::fs::read(identity_path(config)).ok()
-        .and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+    let identities: std::collections::BTreeMap<String, String> =
+        std::fs::read(identity_path(config)).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
     match std::fs::read(&path) {
-        Ok(data) => {
-            match serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&data) {
-                Ok(saved) => router.restore_selections_by_identity(&saved, &identities),
-                Err(e) => warn!("invalid selections {}: {e}", path.display()),
-            }
-        }
+        Ok(data) => match serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&data) {
+            Ok(saved) => router.restore_selections_by_identity(&saved, &identities),
+            Err(e) => warn!("invalid selections {}: {e}", path.display()),
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => warn!("read selections {}: {e}", path.display()),
     }
@@ -150,11 +161,13 @@ pub fn restore_selections(router: &Router, config: &str) {
 
 fn save_selections(router: &Router, config: &str) -> Result<()> {
     let selections = selections(router);
-    let identities: std::collections::BTreeMap<String, String> = selections.values()
-        .filter_map(|option| router.node_identity(option).map(|identity| (option.clone(), identity))).collect();
+    let identities: std::collections::BTreeMap<String, String> =
+        selections.values().filter_map(|option| router.node_identity(option).map(|identity| (option.clone(), identity))).collect();
     write_shared(config, &selection_path(config), &serde_json::to_vec(&selections)?)?;
     // Only an aid for renamed nodes; selections work without it.
-    if let Err(e) = write_shared(config, &identity_path(config), &serde_json::to_vec(&identities)?) { warn!("{e:#}"); }
+    if let Err(e) = write_shared(config, &identity_path(config), &serde_json::to_vec(&identities)?) {
+        warn!("{e:#}");
+    }
     Ok(())
 }
 
@@ -205,8 +218,12 @@ impl Fixed {
         Fixed {
             listen: [g.http_listen.clone(), g.socks5_listen.clone(), g.api_listen.clone()],
             backend: g.enhanced_backend.clone(),
-            enhanced: g.enhanced_mode, mtu: g.tun_mtu, fake_range: g.fake_ip_range.clone(),
-            dns: g.dns_server.clone(), included: g.tun_included_routes.clone(), excluded: g.tun_excluded_routes.clone(),
+            enhanced: g.enhanced_mode,
+            mtu: g.tun_mtu,
+            fake_range: g.fake_ip_range.clone(),
+            dns: g.dns_server.clone(),
+            included: g.tun_included_routes.clone(),
+            excluded: g.tun_excluded_routes.clone(),
             gateway: g.gateway_mode,
         }
     }
@@ -244,7 +261,9 @@ impl crate::netstate::ExitSource for ExitOf {
             let router = reloader.handle.current();
             match router.fallback_node() {
                 Some(node) if router.checks_exit(&node) => reloader.services.exit(&router, &node).await,
-                node => ExitReading { fingerprint: node.as_deref().and_then(|n| router.node_fingerprint(n)), node, outcome: ExitOutcome::Unknown, checked: true },
+                node => {
+                    ExitReading { fingerprint: node.as_deref().and_then(|n| router.node_fingerprint(n)), node, outcome: ExitOutcome::Unknown, checked: true }
+                }
             }
         })
     }
@@ -280,10 +299,8 @@ struct RefreshStamp {
     text: Option<String>,
 }
 
-const STARTUP_RETRY_DELAYS: [Duration; 5] = [
-    Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30),
-    Duration::from_secs(60), Duration::from_secs(120),
-];
+const STARTUP_RETRY_DELAYS: [Duration; 5] =
+    [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120)];
 
 /// Starts the router's background work (health checks, rule-set refresh).
 fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
@@ -291,8 +308,8 @@ fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
     crate::problem::replace("rule_sets", crate::problem::of_rule_sets(&router.rule_sets()));
     // The rules that refused an encrypted DNS server may have changed; a refusal reports again.
     crate::problem::clear_prefix("dns-refused:");
-    crate::capability::record_check("guard-routing",0,0,0,0);
-    crate::capability::record_check("guard-sockets",0,0,0,0);
+    crate::capability::record_check("guard-routing", 0, 0, 0, 0);
+    crate::capability::record_check("guard-sockets", 0, 0, 0, 0);
     router.spawn_health_checks();
     router.spawn_rule_set_refresh(rule_set_interval(cfg), path);
 }
@@ -302,7 +319,9 @@ fn activate(router: &Arc<Router>, cfg: &Config, path: &str) {
 /// probes, background work never waits.
 pub fn watch_network() {
     #[cfg(target_os = "macos")]
-    if std::env::var_os("SLUICE_NETSTATE").is_none_or(|v| v != "off") { crate::netstate::spawn_monitor(); }
+    if std::env::var_os("SLUICE_NETSTATE").is_none_or(|v| v != "off") {
+        crate::netstate::spawn_monitor();
+    }
 }
 
 impl Reloader {
@@ -379,7 +398,12 @@ impl Reloader {
         let mut failed = Vec::new();
         for set in router.rule_sets().into_iter().filter(|s| s.is_remote() && only.is_none_or(|o| s.source == o)) {
             let max_age = if set.geosite_tag.is_some() { Duration::from_secs(60) } else { Duration::ZERO };
-            match crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(ruleset::as_requested(ruleset::refresh_on(&set, config_dir(&path), max_age, Some(&router))))).await {
+            match crate::resource_cache::with_profile(
+                &path,
+                crate::resource_cache::transaction(ruleset::as_requested(ruleset::refresh_on(&set, config_dir(&path), max_age, Some(&router)))),
+            )
+            .await
+            {
                 Ok(_) => updated += 1,
                 Err(e) => failed.push(crate::connection_failure::chain_text(&e)),
             }
@@ -396,14 +420,21 @@ impl Reloader {
         if !(module.location.starts_with("http://") || module.location.starts_with("https://")) {
             bail!("module {name:?} is a local file, read again on every reload");
         }
-        crate::resource_cache::with_profile(&path, crate::resource_cache::transaction(
-            crate::ruleset::fetch_validated(&module.location, config_dir(&path), Duration::ZERO, None, |text| crate::module::preview(text).map(|_| ()))
-        )).await.with_context(|| format!("module {name:?}"))?;
+        crate::resource_cache::with_profile(
+            &path,
+            crate::resource_cache::transaction(crate::ruleset::fetch_validated(&module.location, config_dir(&path), Duration::ZERO, None, |text| {
+                crate::module::preview(text).map(|_| ())
+            })),
+        )
+        .await
+        .with_context(|| format!("module {name:?}"))?;
         self.reload(&format!("module {name} updated")).await
     }
 
     pub fn mark_ready(&self) {
-        if !self.ready.swap(true, std::sync::atomic::Ordering::AcqRel) { self.handle.current().scripts.fire_event("engine-started",serde_json::json!({})); }
+        if !self.ready.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            self.handle.current().scripts.fire_event("engine-started", serde_json::json!({}));
+        }
     }
 
     /// The CLI and Packet Tunnel call this after listeners/TUN are ready, so
@@ -419,7 +450,9 @@ impl Reloader {
         tokio::spawn(async move {
             loop {
                 let Some(me) = weak.upgrade() else { return };
-                if me.ready() { break; }
+                if me.ready() {
+                    break;
+                }
                 drop(me);
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
@@ -442,7 +475,9 @@ impl Reloader {
                 let Some(next) = pending else { return };
                 expected = next;
                 // A new network (or a wake) deserves the full set of retries again.
-                if crate::netstate::generation() != generation { retry = 0; }
+                if crate::netstate::generation() != generation {
+                    retry = 0;
+                }
                 let Some(delay) = delays.get(retry).copied() else {
                     warn!("startup cache refresh retries exhausted; normal scheduled updates remain active");
                     return;
@@ -454,7 +489,9 @@ impl Reloader {
         });
     }
 
-    pub fn ready(&self) -> bool { self.ready.load(std::sync::atomic::Ordering::Acquire) }
+    pub fn ready(&self) -> bool {
+        self.ready.load(std::sync::atomic::Ordering::Acquire)
+    }
 
     fn refresh_stamp(&self) -> RefreshStamp {
         let path = self.path();
@@ -468,7 +505,9 @@ impl Reloader {
     async fn refresh_startup_cache_inner(&self, expected: Option<&RefreshStamp>) -> Result<Option<RefreshStamp>> {
         let (path, cfg, text, generation) = {
             let _one_at_a_time = self.lock.lock().await;
-            if expected.is_some_and(|stamp| *stamp != self.refresh_stamp()) { return Ok(None); }
+            if expected.is_some_and(|stamp| *stamp != self.refresh_stamp()) {
+                return Ok(None);
+            }
             let path = self.path();
             let (cfg, text) = read_config_snapshot(&path)?;
             if Fixed::of(&cfg.general) != self.fixed {
@@ -506,7 +545,9 @@ impl Reloader {
         let one_build = self.builds.lock().await;
         let path = std::fs::canonicalize(path).with_context(|| format!("profile {path}"))?.to_string_lossy().into_owned();
         let cfg = read_config(&path)?;
-        if Fixed::of(&cfg.general) != self.fixed { bail!("listen or enhanced-mode settings changed; restart required"); }
+        if Fixed::of(&cfg.general) != self.fixed {
+            bail!("listen or enhanced-mode settings changed; restart required");
+        }
         let (summary, refresh) = crate::resource_cache::transaction(async {
             let (result, refresh) = ruleset::with_startup_cache(build_with_dns(cfg, &path, false, false)).await;
             let (cfg, router) = result?;
@@ -514,9 +555,13 @@ impl Reloader {
             let summary = self.install(cfg, router, &path, "profile switch", true)?;
             *self.path.lock() = path.clone();
             Ok((summary, refresh))
-        }).await.with_context(|| format!("profile {path}"))?;
+        })
+        .await
+        .with_context(|| format!("profile {path}"))?;
         drop(one_build);
-        if refresh { self.spawn_startup_refresh(); }
+        if refresh {
+            self.spawn_startup_refresh();
+        }
         Ok(summary)
     }
 
@@ -541,24 +586,25 @@ impl Reloader {
         // subscription. Never replace the live nodes/router with that result, but only
         // when the live config has nodes from it to lose: a source that has never yielded
         // any (a dead link) must not hold back every other source's update and status.
-        let live: std::collections::HashMap<String, usize> =
-            self.subscriptions.read().iter().map(|s| (s.group.clone(), s.node_count)).collect();
-        if let Some(source) = cfg.subscriptions.iter()
-            .find(|s| s.node_count == 0 && s.last_error.is_some() && live.get(&s.group).copied().unwrap_or(0) > 0) {
+        let live: std::collections::HashMap<String, usize> = self.subscriptions.read().iter().map(|s| (s.group.clone(), s.node_count)).collect();
+        if let Some(source) = cfg.subscriptions.iter().find(|s| s.node_count == 0 && s.last_error.is_some() && live.get(&s.group).copied().unwrap_or(0) > 0) {
             // The live config stays, but the person learns why the update did not land.
             crate::problem::replace("config", crate::problem::of_config(&cfg));
-            bail!("subscription {:?}: {}; keeping the current config", source.group,
-                  source.last_error.as_ref().map_or("download failed", |e| e.raw.as_str()));
+            bail!("subscription {:?}: {}; keeping the current config", source.group, source.last_error.as_ref().map_or("download failed", |e| e.raw.as_str()));
         }
         let previous_sets = self.handle.current().rule_sets();
-        for set in router.rule_sets() { set.keep_previous_on_failure(&previous_sets); }
+        for set in router.rule_sets() {
+            set.keep_previous_on_failure(&previous_sets);
+        }
         ruleset::RuleSet::carry_hits(&router.rule_sets(), &previous_sets);
         router.carry_rule_hits(&self.handle.current());
         let resolver = install_dns.then(|| router.dns());
         let router = Arc::new(router);
         self.carry_choices(&router, path);
         save_selections(&router, path)?;
-        if let Some(resolver) = resolver { crate::dns::install(resolver); }
+        if let Some(resolver) = resolver {
+            crate::dns::install(resolver);
+        }
         let old = self.handle.current();
         // A probe can read the handle through DNS; do not hold its write lock while
         // waiting for an old maintenance poll to finish.
@@ -569,12 +615,21 @@ impl Reloader {
         // `sysnet::reconcile_ipv6` applies it, without restarting enhanced mode.
         crate::sysnet::set_ipv6_policy(router.guard_config().block_ipv6_bypass, cfg.general.ipv6 == Some(false));
         // Only once the new profile is live: programs of external nodes it no longer has end.
-        crate::external::retain(&cfg.proxies.iter().filter_map(|(_, p)| match p.underlying() {
-            crate::config::ProxyDef::External(program) => Some(program), _ => None }).collect());
+        crate::external::retain(
+            &cfg.proxies
+                .iter()
+                .filter_map(|(_, p)| match p.underlying() {
+                    crate::config::ProxyDef::External(program) => Some(program),
+                    _ => None,
+                })
+                .collect(),
+        );
         // Datagram flows retain their router: privacy toggles must recreate relevant direct
         // flows even without named guards. Other switches and removed guards keep connections.
         router.reroute_privacy_changes(&old);
-        if !router.routes_like(&old) { router.reroute_after_reload(&old); }
+        if !router.routes_like(&old) {
+            router.reroute_after_reload(&old);
+        }
         let mut subscriptions = cfg.subscriptions.clone();
         subscription::mark_changes(&self.subscriptions.read(), &mut subscriptions);
         *self.subscriptions.write() = subscriptions;
@@ -583,12 +638,17 @@ impl Reloader {
         *self.subscription_every.lock() = subscription_interval(&cfg);
         let summary = format!("{} proxies, {} groups, {} rules", cfg.proxies.len(), cfg.groups.len(), cfg.rules.len());
         for script in &router.scripts.scripts {
-            if old.scripts.scripts.iter().any(|s| s.name==script.name && s.path==script.path && s.hash.is_some() && script.hash.is_some() && s.hash!=script.hash) {
-                crate::live::publish("script_updated",&serde_json::json!({"name":script.name,"hash":script.hash}).to_string());
-                info!("script {} source hash changed",script.name);
+            if old
+                .scripts
+                .scripts
+                .iter()
+                .any(|s| s.name == script.name && s.path == script.path && s.hash.is_some() && script.hash.is_some() && s.hash != script.hash)
+            {
+                crate::live::publish("script_updated", &serde_json::json!({"name":script.name,"hash":script.hash}).to_string());
+                info!("script {} source hash changed", script.name);
             }
         }
-        router.scripts.fire_event("profile-reloaded",serde_json::json!({"reason":reason}));
+        router.scripts.fire_event("profile-reloaded", serde_json::json!({"reason":reason}));
         info!("config reloaded ({reason}): {summary}");
         Ok(summary)
     }
@@ -617,13 +677,19 @@ impl Reloader {
         // What was open died with the network: close it now, so apps reconnect at once
         // instead of waiting on it.
         let closed = crate::live::close_all();
-        if closed > 0 { info!("closed {closed} connections opened before sleep"); }
+        if closed > 0 {
+            info!("closed {closed} connections opened before sleep");
+        }
         // The network comes back a moment after the core does; building before it has a
         // router would only time out. Waits at most a minute (the build itself needs no
         // download), then renews anyway. Background downloads wait for `netstate` on their own.
         for _ in 0..120 {
-            let up = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().is_none_or(|n| n.router.is_some() || crate::ipv6net::usable(&n))).await.unwrap_or(true);
-            if up { break; }
+            let up = tokio::task::spawn_blocking(|| crate::policy::read_physical_network().is_none_or(|n| n.router.is_some() || crate::ipv6net::usable(&n)))
+                .await
+                .unwrap_or(true);
+            if up {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         if self.enhanced_mode() {
@@ -643,7 +709,9 @@ impl Reloader {
         }
         // Connections opened while waiting went through the pools from before sleep.
         let closed = crate::live::close_all();
-        if closed > 0 { info!("closed {closed} connections opened while the network came back"); }
+        if closed > 0 {
+            info!("closed {closed} connections opened while the network came back");
+        }
         crate::live::publish("network", "{\"woke\":true}");
     }
 
@@ -653,15 +721,20 @@ impl Reloader {
         let one_build = self.builds.lock().await;
         let path = self.path();
         let cfg = read_config(&path)?;
-        if Fixed::of(&cfg.general) != self.fixed { bail!("listen or enhanced-mode settings changed; restart required"); }
+        if Fixed::of(&cfg.general) != self.fixed {
+            bail!("listen or enhanced-mode settings changed; restart required");
+        }
         let (summary, refresh) = crate::resource_cache::transaction(async {
             let (result, refresh) = ruleset::with_startup_cache(build_with_dns(cfg, &path, false, false)).await;
             let (cfg, router) = result?;
             let _one_at_a_time = self.lock.lock().await;
             Ok((self.install(cfg, router, &path, reason, true)?, refresh))
-        }).await?;
+        })
+        .await?;
         drop(one_build);
-        if refresh { self.spawn_startup_refresh(); }
+        if refresh {
+            self.spawn_startup_refresh();
+        }
         Ok(summary)
     }
 

@@ -45,41 +45,23 @@ pub(crate) struct Summary {
 
 impl Window {
     fn expire(&mut self, now: Instant) {
-        while self
-            .samples
-            .front()
-            .is_some_and(|s| now.saturating_duration_since(s.at) >= WINDOW)
-        {
+        while self.samples.front().is_some_and(|s| now.saturating_duration_since(s.at) >= WINDOW) {
             self.samples.pop_front();
         }
     }
 
-    pub fn record(
-        &mut self,
-        now: Instant,
-        connect_ms: Option<u64>,
-        traffic: Arc<crate::conns::Traffic>,
-    ) {
+    pub fn record(&mut self, now: Instant, connect_ms: Option<u64>, traffic: Arc<crate::conns::Traffic>) {
         self.expire(now);
-        self.samples.push_back(Attempt {
-            at: now,
-            connect_ms,
-            traffic,
-        });
+        self.samples.push_back(Attempt { at: now, connect_ms, traffic });
     }
 
     pub fn snapshot(&mut self, now: Instant) -> Summary {
         self.expire(now);
-        let mut result = Summary {
-            total: self.samples.len() as u64,
-            ..Default::default()
-        };
+        let mut result = Summary { total: self.samples.len() as u64, ..Default::default() };
         let mut times = Vec::new();
         for sample in &self.samples {
             match *sample.traffic.failure.lock() {
-                Some(f) if f.stage == crate::connection_failure::Stage::Node => {
-                    result.node_failures += 1
-                }
+                Some(f) if f.stage == crate::connection_failure::Stage::Node => result.node_failures += 1,
                 Some(_) => {} // A failed target says nothing about node reliability.
                 None => {
                     result.success += 1;
@@ -92,26 +74,16 @@ impl Window {
         times.sort_unstable();
         if !times.is_empty() {
             let middle = times.len() / 2;
-            result.connect_ms = Some(if times.len() % 2 == 0 {
-                times[middle - 1] as f64 / 2.0 + times[middle] as f64 / 2.0
-            } else {
-                times[middle] as f64
-            });
+            result.connect_ms = Some(if times.len() % 2 == 0 { times[middle - 1] as f64 / 2.0 + times[middle] as f64 / 2.0 } else { times[middle] as f64 });
         }
         let count = result.success + result.node_failures;
         result.success_rate = (count > 0).then(|| result.success as f64 / count as f64);
         if count >= MIN_SAMPLES {
             let percent = u128::from(result.success) * 100;
             let count = u128::from(count);
-            result.verdict = if percent < count * 90
-                || result.connect_ms.is_some_and(|ms| ms >= SLOW_MAX_MS as f64)
-            {
+            result.verdict = if percent < count * 90 || result.connect_ms.is_some_and(|ms| ms >= SLOW_MAX_MS as f64) {
                 Some("problem")
-            } else if percent < count * 98
-                || result
-                    .connect_ms
-                    .is_some_and(|ms| ms >= NORMAL_MAX_MS as f64)
-            {
+            } else if percent < count * 98 || result.connect_ms.is_some_and(|ms| ms >= NORMAL_MAX_MS as f64) {
                 Some("attention")
             } else if result.connect_ms.is_some() {
                 Some("ok")
@@ -151,7 +123,9 @@ pub struct ExitReading {
 }
 
 impl ExitReading {
-    pub fn unknown() -> Self { ExitReading { node: None, fingerprint: None, outcome: ExitOutcome::Unknown, checked: false } }
+    pub fn unknown() -> Self {
+        ExitReading { node: None, fingerprint: None, outcome: ExitOutcome::Unknown, checked: false }
+    }
 }
 
 impl Window {
@@ -168,7 +142,9 @@ impl Window {
                 Some(f) if f.stage == crate::connection_failure::Stage::Node => {
                     newest.get_or_insert(f.code);
                     failures += 1;
-                    if failures >= EXIT_FAILURES { return ExitOutcome::Failing(newest.unwrap()); }
+                    if failures >= EXIT_FAILURES {
+                        return ExitOutcome::Failing(newest.unwrap());
+                    }
                 }
                 Some(_) => return ExitOutcome::Forwarding,
                 None if sample.traffic.down.load(std::sync::atomic::Ordering::Relaxed) > 0 => return ExitOutcome::Forwarding,

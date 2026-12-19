@@ -49,7 +49,9 @@ impl Cidr {
         v6 == self.v6 && bits & mask(self.prefix, max) == self.net
     }
     /// `(network, prefix, is_v6)`, for indexing by prefix length.
-    pub(crate) fn parts(&self) -> (u128, u8, bool) { (self.net, self.prefix, self.v6) }
+    pub(crate) fn parts(&self) -> (u128, u8, bool) {
+        (self.net, self.prefix, self.v6)
+    }
 
     /// The network `ip` falls in at `prefix` bits, as [`Cidr::parts`] would name it.
     pub(crate) fn network_of(ip: IpAddr, prefix: u8, v6: bool) -> Option<u128> {
@@ -132,9 +134,7 @@ impl Proto {
 
     /// Whether a connection of kind `actual` satisfies a `PROTOCOL,<self>` rule.
     pub fn covers(self, actual: Proto) -> bool {
-        self == actual
-            || (self == Proto::Tcp && matches!(actual, Proto::Http | Proto::Https))
-            || (self == Proto::Udp && actual == Proto::Quic)
+        self == actual || (self == Proto::Tcp && matches!(actual, Proto::Http | Proto::Https)) || (self == Proto::Udp && actual == Proto::Quic)
     }
 }
 
@@ -221,7 +221,9 @@ impl ConnInfo {
                     return None;
                 }
                 let (udp, remote) = (matches!(self.proto, Proto::Udp | Proto::Quic), self.app_remote_port);
-                if let Some(owner) = crate::process::early_owner(udp, src, remote) { return Some(owner); }
+                if let Some(owner) = crate::process::early_owner(udp, src, remote) {
+                    return Some(owner);
+                }
                 let asked = std::time::Instant::now();
                 let found = tokio::task::spawn_blocking(move || crate::process::lookup_owner_asked(udp, src, remote, asked)).await.ok().flatten();
                 // Gone already: the lookup started when it was accepted may have caught it.
@@ -250,23 +252,57 @@ impl ConnInfo {
 
 #[derive(Debug, Clone)]
 pub enum Matcher {
-    Script { name: String, requires_resolve: bool },
+    Script {
+        name: String,
+        requires_resolve: bool,
+    },
     Domain(String),
     DomainSuffix(String),
     DomainKeyword(String),
     DomainRegex(regex::Regex),
     /// Clash `DOMAIN-WILDCARD`: `*` is any run of characters (dots included), `?` one character.
-    DomainWildcard { pattern: String, regex: regex::Regex },
-    IpCidr { cidr: Cidr, raw: String, no_resolve: bool },
-    GeoIp { country: String, no_resolve: bool },
-    GeoSite { tag: String, set: Arc<RuleSet> },
-    IpAsn { asn: u32, no_resolve: bool },
+    DomainWildcard {
+        pattern: String,
+        regex: regex::Regex,
+    },
+    IpCidr {
+        cidr: Cidr,
+        raw: String,
+        no_resolve: bool,
+    },
+    GeoIp {
+        country: String,
+        no_resolve: bool,
+    },
+    GeoSite {
+        tag: String,
+        set: Arc<RuleSet>,
+    },
+    IpAsn {
+        asn: u32,
+        no_resolve: bool,
+    },
     /// Contents are filled in by `ruleset::load` after parsing.
-    RuleSet { set: Arc<RuleSet>, no_resolve: bool },
-    DstPort { range: PortRange, raw: String },
-    InPort { range: PortRange, raw: String },
-    SrcPort { range: PortRange, raw: String },
-    SrcIp { cidr: Cidr, raw: String },
+    RuleSet {
+        set: Arc<RuleSet>,
+        no_resolve: bool,
+    },
+    DstPort {
+        range: PortRange,
+        raw: String,
+    },
+    InPort {
+        range: PortRange,
+        raw: String,
+    },
+    SrcPort {
+        range: PortRange,
+        raw: String,
+    },
+    SrcIp {
+        cidr: Cidr,
+        raw: String,
+    },
     Protocol(Proto),
     OutboundMode(crate::router::Mode),
     /// Executable name, compared case-insensitively.
@@ -326,7 +362,9 @@ impl Matcher {
     }
 
     fn parse_at_depth(kind: &str, value: &str, opts: &[&str], nested: bool, depth: usize) -> Result<Self> {
-        if depth >= 64 { bail!("logical rule nesting exceeds 64 levels"); }
+        if depth >= 64 {
+            bail!("logical rule nesting exceeds 64 levels");
+        }
         let kind = kind.to_ascii_uppercase();
         if value.is_empty() {
             bail!("{kind} needs a value");
@@ -334,7 +372,9 @@ impl Matcher {
         let no_resolve = opts.iter().any(|p| p.eq_ignore_ascii_case("no-resolve"));
         Ok(match kind.as_str() {
             "SCRIPT" => {
-                if opts.iter().any(|o| *o != "requires-resolve") { bail!("SCRIPT only accepts requires-resolve"); }
+                if opts.iter().any(|o| *o != "requires-resolve") {
+                    bail!("SCRIPT only accepts requires-resolve");
+                }
                 Matcher::Script { name: value.to_string(), requires_resolve: opts.contains(&"requires-resolve") }
             }
             "DOMAIN" => Matcher::Domain(value.to_ascii_lowercase()),
@@ -343,9 +383,14 @@ impl Matcher {
             "DOMAIN-REGEX" => Matcher::DomainRegex(regex::Regex::new(value)?),
             "DOMAIN-WILDCARD" => {
                 let pattern = value.to_ascii_lowercase();
-                let body: String = pattern.chars().map(|c| match c {
-                    '*' => ".*".to_string(), '?' => ".".to_string(), c => regex::escape(&c.to_string()),
-                }).collect();
+                let body: String = pattern
+                    .chars()
+                    .map(|c| match c {
+                        '*' => ".*".to_string(),
+                        '?' => ".".to_string(),
+                        c => regex::escape(&c.to_string()),
+                    })
+                    .collect();
                 Matcher::DomainWildcard { regex: regex::Regex::new(&format!("^{body}$"))?, pattern }
             }
             "IP-CIDR" | "IP-CIDR6" => Matcher::IpCidr { cidr: Cidr::parse(value)?, raw: value.to_string(), no_resolve },
@@ -413,10 +458,7 @@ impl Matcher {
         match self {
             Matcher::Domain(d) => domain == d,
             Matcher::DomainSuffix(s) => {
-                domain == s
-                    || (domain.len() > s.len()
-                        && domain.ends_with(s.as_str())
-                        && domain.as_bytes()[domain.len() - s.len() - 1] == b'.')
+                domain == s || (domain.len() > s.len() && domain.ends_with(s.as_str()) && domain.as_bytes()[domain.len() - s.len() - 1] == b'.')
             }
             Matcher::DomainKeyword(k) => domain.contains(k.as_str()),
             Matcher::DomainRegex(regex) => regex.is_match(domain),
@@ -428,10 +470,14 @@ impl Matcher {
     pub(crate) fn collect_rule_sets(&self, sets: &mut Vec<Arc<RuleSet>>) {
         match self {
             Matcher::RuleSet { set, .. } | Matcher::GeoSite { set, .. } => {
-                if !sets.iter().any(|other| Arc::ptr_eq(other, set)) { sets.push(set.clone()); }
+                if !sets.iter().any(|other| Arc::ptr_eq(other, set)) {
+                    sets.push(set.clone());
+                }
             }
             Matcher::And(rules) | Matcher::Or(rules) => {
-                for rule in rules { rule.collect_rule_sets(sets); }
+                for rule in rules {
+                    rule.collect_rule_sets(sets);
+                }
             }
             Matcher::Not(rule) => rule.collect_rule_sets(sets),
             _ => {}
@@ -444,7 +490,9 @@ impl Matcher {
         match self {
             Matcher::RuleSet { set, .. } | Matcher::GeoSite { set, .. } => set.hit(),
             Matcher::And(rules) | Matcher::Or(rules) => {
-                for rule in rules { rule.credit_rule_sets(); }
+                for rule in rules {
+                    rule.credit_rule_sets();
+                }
             }
             _ => {}
         }
@@ -462,7 +510,9 @@ impl Matcher {
     /// Display omits matching flags; reload comparisons must include them, even
     /// inside logical rules, without comparing mutable rule-set counters/data.
     fn same_definition(&self, other: &Self) -> bool {
-        if self.to_string() != other.to_string() { return false; }
+        if self.to_string() != other.to_string() {
+            return false;
+        }
         match (self, other) {
             (Self::Script { requires_resolve: a, .. }, Self::Script { requires_resolve: b, .. }) => a == b,
             (Self::IpCidr { no_resolve: a, .. }, Self::IpCidr { no_resolve: b, .. })
@@ -474,7 +524,6 @@ impl Matcher {
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
-
 }
 
 #[derive(Debug, Clone)]
@@ -506,7 +555,11 @@ impl Rule {
 /// rule cannot answer an encrypted request with an image or keep it hanging usefully.
 /// (To answer with an empty response, use a URL rewrite `reject-200|img|dict|array`.)
 fn policy_name(policy: &str) -> String {
-    if ["REJECT-DROP", "REJECT-TINYGIF", "REJECT-NO-DROP"].iter().any(|v| policy.eq_ignore_ascii_case(v)) { "REJECT".into() } else { policy.to_string() }
+    if ["REJECT-DROP", "REJECT-TINYGIF", "REJECT-NO-DROP"].iter().any(|v| policy.eq_ignore_ascii_case(v)) {
+        "REJECT".into()
+    } else {
+        policy.to_string()
+    }
 }
 
 impl fmt::Display for Matcher {
@@ -537,7 +590,9 @@ impl fmt::Display for Matcher {
                     SetKind::GeoIpDat => "GEOIP-DAT",
                 };
                 write!(f, "{kind},{}", set.source)?;
-                if let Some(value) = set.download_via.as_ref().or(set.geoip_tag.as_ref()) { write!(f, "|{value}")?; }
+                if let Some(value) = set.download_via.as_ref().or(set.geoip_tag.as_ref()) {
+                    write!(f, "|{value}")?;
+                }
                 Ok(())
             }
             Matcher::DstPort { raw, .. } => write!(f, "DST-PORT,{raw}"),
@@ -573,9 +628,13 @@ mod tests {
     #[test]
     fn deeply_nested_rules_are_rejected_without_exhausting_the_stack() {
         let mut body = "DOMAIN,a.test".to_string();
-        for _ in 0..63 { body = format!("NOT,(({body}))"); }
+        for _ in 0..63 {
+            body = format!("NOT,(({body}))");
+        }
         assert!(Rule::parse(&format!("{body},DIRECT")).is_ok());
-        for _ in 0..1000 { body = format!("NOT,(({body}))"); }
+        for _ in 0..1000 {
+            body = format!("NOT,(({body}))");
+        }
         let error = Rule::parse(&format!("{body},DIRECT")).unwrap_err();
         assert!(error.to_string().contains("nesting exceeds"));
     }
@@ -657,7 +716,13 @@ mod tests {
             assert_eq!(wildcard.match_domain(domain), hit, "{domain}");
         }
         assert!(Rule::parse("DOMAIN-WILDCARD,api?.example.com,REJECT").unwrap().matcher.match_domain("api2.example.com"));
-        for line in ["SRC-PORT,1000-2000", "PROCESS-PATH,/usr/bin/curl", "PROCESS-PATH-REGEX,^/Applications/", "PROCESS-NAME-REGEX,^curl$", "DOMAIN-WILDCARD,*.example.com"] {
+        for line in [
+            "SRC-PORT,1000-2000",
+            "PROCESS-PATH,/usr/bin/curl",
+            "PROCESS-PATH-REGEX,^/Applications/",
+            "PROCESS-NAME-REGEX,^curl$",
+            "DOMAIN-WILDCARD,*.example.com",
+        ] {
             assert_eq!(Rule::parse(&format!("{line},REJECT")).unwrap().matcher.to_string(), line);
         }
         let bundle = Rule::parse("PROCESS-BUNDLE,com.Tencent.Meeting,DIRECT").unwrap();

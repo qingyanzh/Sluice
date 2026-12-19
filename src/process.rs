@@ -7,11 +7,10 @@
 //! Other users' processes are only visible as root: a core that runs as a user reads them
 //! through netops (`Query`).
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use parking_lot::Mutex;
 use std::time::{Duration, Instant};
-
 
 struct SocketOwner {
     local_ip: IpAddr,
@@ -27,11 +26,17 @@ type Sockets = HashMap<(bool, u16), Vec<SocketOwner>>;
 pub(crate) fn canonical(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() { return IpAddr::V4(v4); }
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return IpAddr::V4(v4);
+            }
             let o = v6.octets();
             let v4 = std::net::Ipv4Addr::new(o[12], o[13], o[14], o[15]);
             // `::` and `::1` are IPv6's own; anything else with 96 zero bits is IPv4.
-            if o[..12].iter().all(|b| *b == 0) && !v6.is_unspecified() && !v6.is_loopback() { IpAddr::V4(v4) } else { IpAddr::V6(v6) }
+            if o[..12].iter().all(|b| *b == 0) && !v6.is_unspecified() && !v6.is_loopback() {
+                IpAddr::V4(v4)
+            } else {
+                IpAddr::V6(v6)
+            }
         }
         ip => ip,
     }
@@ -61,10 +66,7 @@ fn find(sockets: &Sockets, udp: bool, local: SocketAddr, rport: u16) -> Option<&
     // Rank by local address, then connected peer. For equally specific sockets
     // (e.g. a descriptor shared across processes), prefer our own process.
     v.iter()
-        .filter(|s| {
-            (s.local_ip == ip || (udp && s.local_ip.is_unspecified()))
-                && (s.remote_port == rport || (udp && s.remote_port == 0))
-        })
+        .filter(|s| (s.local_ip == ip || (udp && s.local_ip.is_unspecified())) && (s.remote_port == rport || (udp && s.remote_port == 0)))
         .max_by_key(|s| (s.local_ip == ip, s.remote_port == rport, s.pid == own_pid))
 }
 
@@ -91,7 +93,9 @@ pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Insta
     // a more specific socket of another program wins.
     let exact = canonical(local.ip());
     for pid in likely_pids() {
-        if find(&sys::scan_pid(pid), udp, local, rport).is_some_and(|s| s.local_ip == exact && s.remote_port == rport) { return owner_of(pid, None); }
+        if find(&sys::scan_pid(pid), udp, local, rport).is_some_and(|s| s.local_ip == exact && s.remote_port == rport) {
+            return owner_of(pid, None);
+        }
     }
     let mut guard = SNAPSHOT.lock();
     // Only a scan taken after the socket existed can tell: an older one may hold another
@@ -114,10 +118,14 @@ pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Insta
 static LIKELY: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 const LIKELY_KEEP: usize = 24;
 
-fn likely_pids() -> Vec<i32> { LIKELY.lock().clone() }
+fn likely_pids() -> Vec<i32> {
+    LIKELY.lock().clone()
+}
 
 fn note_likely(pid: i32) {
-    if pid == std::process::id() as i32 { return; }
+    if pid == std::process::id() as i32 {
+        return;
+    }
     let mut likely = LIKELY.lock();
     likely.retain(|p| *p != pid);
     likely.insert(0, pid);
@@ -128,15 +136,16 @@ fn note_likely(pid: i32) {
 fn owner_of(pid: i32, snapshot: Option<&mut Snapshot>) -> Option<Owner> {
     let read = || {
         let path = sys::path(pid);
-        let name = path.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).filter(|s| !s.is_empty())
-            .or_else(|| sys::name(pid))?;
+        let name = path.as_deref().and_then(|p| p.rsplit('/').next()).map(str::to_string).filter(|s| !s.is_empty()).or_else(|| sys::name(pid))?;
         Some(Owner { pid, name, path })
     };
     let owner = match snapshot {
         Some(snap) => snap.names.entry(pid).or_insert_with(read).clone(),
         None => read(),
     };
-    if owner.is_some() { note_likely(pid); }
+    if owner.is_some() {
+        note_likely(pid);
+    }
     owner
 }
 
@@ -152,7 +161,9 @@ const EARLY_KEEP: Duration = Duration::from_secs(30);
 /// Looks up the owner of a just-accepted local connection now, in the background.
 pub fn prefetch_owner(udp: bool, client: SocketAddr, listen_port: u16) {
     let ip = canonical(client.ip());
-    if !ip.is_loopback() { return; }
+    if !ip.is_loopback() {
+        return;
+    }
     prefetch(udp, client, listen_port);
 }
 
@@ -170,14 +181,18 @@ fn prefetch(udp: bool, client: SocketAddr, port: u16) {
     let Ok(permit) = PREFETCH_SLOTS.try_acquire() else { return };
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        if let Some(owner) = lookup_owner_asked(udp, client, port, asked) { remember_owner(key, owner, asked); }
+        if let Some(owner) = lookup_owner_asked(udp, client, port, asked) {
+            remember_owner(key, owner, asked);
+        }
     });
 }
 
 fn begin_prefetch(key: EarlyKey, asked: Instant) {
     let mut early = EARLY.lock();
     early.retain(|(old, at, _)| *old != key && asked.saturating_duration_since(*at) < EARLY_KEEP);
-    if early.len() == EARLY_LIMIT { early.remove(0); }
+    if early.len() == EARLY_LIMIT {
+        early.remove(0);
+    }
     // A new socket invalidates the old result immediately, before its lookup runs.
     early.push((key, asked, None));
 }
@@ -185,25 +200,41 @@ fn begin_prefetch(key: EarlyKey, asked: Instant) {
 fn remember_owner(key: EarlyKey, owner: Owner, asked: Instant) {
     let mut early = EARLY.lock();
     // A slow lookup for an older socket must not replace its successor's result.
-    if let Some((_, _, entry)) = early.iter_mut().find(|(old, at, _)| *old == key && *at == asked) { *entry = Some(owner); }
+    if let Some((_, _, entry)) = early.iter_mut().find(|(old, at, _)| *old == key && *at == asked) {
+        *entry = Some(owner);
+    }
 }
 
 /// The owner found early for this transport/client/peer-port tuple, if any.
 pub fn early_owner(udp: bool, client: SocketAddr, remote_port: u16) -> Option<Owner> {
     let now = Instant::now();
-    EARLY.lock().iter().rev().find(|(key, at, _)| *key == (udp, client, remote_port) && now.saturating_duration_since(*at) < EARLY_KEEP).and_then(|(_, _, o)| o.clone())
+    EARLY
+        .lock()
+        .iter()
+        .rev()
+        .find(|(key, at, _)| *key == (udp, client, remote_port) && now.saturating_duration_since(*at) < EARLY_KEEP)
+        .and_then(|(_, _, o)| o.clone())
 }
 
 /// Whether this core can see every process's sockets. Running as a normal user (system
 /// proxy mode), another user's process — a system service such as `apsd`, running as root —
 /// is invisible to libproc, and macOS gives an app that is not Apple-signed (and anything it
 /// starts, such as `netstat`) an empty socket list; only the root core of enhanced mode sees all.
-pub fn sees_all_processes() -> bool { crate::privileged::remote() || unsafe { libc::geteuid() == 0 } }
+pub fn sees_all_processes() -> bool {
+    crate::privileged::remote() || unsafe { libc::geteuid() == 0 }
+}
 
 /// What a core that runs as a user asks netops about other processes. The answers carry
 /// socket addresses, pids, names and paths only.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Query { Scan, ScanPid { pid: i32 }, Flows, UtunHolders, Path { pid: i32 }, Name { pid: i32 } }
+pub enum Query {
+    Scan,
+    ScanPid { pid: i32 },
+    Flows,
+    UtunHolders,
+    Path { pid: i32 },
+    Name { pid: i32 },
+}
 
 /// Sockets as (udp, local port, local address, remote port, pid).
 type WireSockets = Vec<(bool, u16, IpAddr, u16, i32)>;
@@ -239,16 +270,30 @@ mod sys {
     use super::{from_wire, local, Flow, Query, Sockets};
 
     fn remote<T: serde::de::DeserializeOwned>(query: Query) -> Option<T> {
-        if !crate::privileged::remote() { return None; }
+        if !crate::privileged::remote() {
+            return None;
+        }
         crate::privileged::processes(query).ok().and_then(|text| serde_json::from_str(&text).ok())
     }
 
-    pub fn scan() -> Sockets { remote(Query::Scan).map(from_wire).unwrap_or_else(local::scan) }
-    pub fn scan_pid(pid: i32) -> Sockets { remote(Query::ScanPid { pid }).map(from_wire).unwrap_or_else(|| local::scan_pid(pid)) }
-    pub fn flows() -> Vec<Flow> { remote(Query::Flows).unwrap_or_else(local::flows) }
-    pub fn utun_holders() -> Vec<(i32, u32)> { remote(Query::UtunHolders).unwrap_or_else(local::utun_holders) }
-    pub fn path(pid: i32) -> Option<String> { remote(Query::Path { pid }).unwrap_or_else(|| local::path(pid)) }
-    pub fn name(pid: i32) -> Option<String> { remote(Query::Name { pid }).unwrap_or_else(|| local::name(pid)) }
+    pub fn scan() -> Sockets {
+        remote(Query::Scan).map(from_wire).unwrap_or_else(local::scan)
+    }
+    pub fn scan_pid(pid: i32) -> Sockets {
+        remote(Query::ScanPid { pid }).map(from_wire).unwrap_or_else(|| local::scan_pid(pid))
+    }
+    pub fn flows() -> Vec<Flow> {
+        remote(Query::Flows).unwrap_or_else(local::flows)
+    }
+    pub fn utun_holders() -> Vec<(i32, u32)> {
+        remote(Query::UtunHolders).unwrap_or_else(local::utun_holders)
+    }
+    pub fn path(pid: i32) -> Option<String> {
+        remote(Query::Path { pid }).unwrap_or_else(|| local::path(pid))
+    }
+    pub fn name(pid: i32) -> Option<String> {
+        remote(Query::Name { pid }).unwrap_or_else(|| local::name(pid))
+    }
 }
 
 /// A connected socket of some process on this Mac: TCP with a peer, or UDP connected to one.
@@ -261,7 +306,9 @@ pub struct Flow {
 }
 
 /// Every connected socket of every process this core can see (all of them as root).
-pub fn flows() -> Vec<Flow> { sys::flows() }
+pub fn flows() -> Vec<Flow> {
+    sys::flows()
+}
 
 /// A TCP state (`netinet/tcp_fsm.h`) that proves the peer answered: ESTABLISHED. Only such a
 /// socket shows that traffic left this Mac and the far end saw its address. A socket still
@@ -270,10 +317,14 @@ pub fn flows() -> Vec<Flow> { sys::flows() }
 /// sweep runs before enhanced mode is up). One that connects is counted once it is
 /// established. A closing socket (CLOSE_WAIT, FIN_WAIT, LAST_ACK) still names its peer for a
 /// while after Sluice ended the connection, and is not new traffic either.
-pub fn tcp_reached_peer(state: i32) -> bool { state == 4 }
+pub fn tcp_reached_peer(state: i32) -> bool {
+    state == 4
+}
 
 /// The executable path of a process, when it is visible.
-pub fn path_of(pid: i32) -> Option<String> { sys::path(pid) }
+pub fn path_of(pid: i32) -> Option<String> {
+    sys::path(pid)
+}
 
 /// The process holding `utun<n>`, from its own utun control socket (root sees every
 /// process): who took enhanced mode's routes, named instead of guessed.
@@ -361,7 +412,9 @@ mod local {
 
     pub fn scan() -> Sockets {
         let mut out = Sockets::new();
-        for pid in pids() { scan_into(&mut out, pid); }
+        for pid in pids() {
+            scan_into(&mut out, pid);
+        }
         out
     }
 
@@ -376,9 +429,7 @@ mod local {
         let mut buf = [0u64; FDINFO_SIZE / 8];
         {
             for fd in socket_fds(pid) {
-                let n = unsafe {
-                    libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32)
-                };
+                let n = unsafe { libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32) };
                 if n != FDINFO_SIZE as i32 {
                     continue;
                 }
@@ -396,13 +447,15 @@ mod local {
         let mut buf = [0u64; FDINFO_SIZE / 8];
         for pid in pids() {
             for fd in socket_fds(pid) {
-                let n = unsafe {
-                    libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32)
-                };
-                if n != FDINFO_SIZE as i32 { continue; }
+                let n = unsafe { libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32) };
+                if n != FDINFO_SIZE as i32 {
+                    continue;
+                }
                 let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, FDINFO_SIZE) };
                 let unit = u32::from_ne_bytes(b[KCSI_UNIT..KCSI_UNIT + 4].try_into().unwrap());
-                if let Some(unit) = super::utun_unit(i32_at(b, SOI_KIND), &b[KCSI_NAME..KCSI_NAME + 96], unit) { out.push((pid, unit)); }
+                if let Some(unit) = super::utun_unit(i32_at(b, SOI_KIND), &b[KCSI_NAME..KCSI_NAME + 96], unit) {
+                    out.push((pid, unit));
+                }
             }
         }
         out
@@ -414,22 +467,22 @@ mod local {
         let mut buf = [0u64; FDINFO_SIZE / 8];
         for pid in pids() {
             for fd in socket_fds(pid) {
-                let n = unsafe {
-                    libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32)
-                };
-                if n != FDINFO_SIZE as i32 { continue; }
+                let n = unsafe { libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32) };
+                if n != FDINFO_SIZE as i32 {
+                    continue;
+                }
                 let b = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, FDINFO_SIZE) };
                 let Some((udp, lport, owner)) = socket_owner(b, pid) else { continue };
                 // A TCP socket counts only once its peer answered (`tcp_reached_peer`).
-                if !udp && !super::tcp_reached_peer(i32_at(b, TCPSI_STATE)) { continue; }
+                if !udp && !super::tcp_reached_peer(i32_at(b, TCPSI_STATE)) {
+                    continue;
+                }
                 let rport = owner.remote_port;
                 let remote = canonical(address_at(b, INSI_FADDR));
-                if rport == 0 || remote.is_unspecified() { continue; }
-                out.push(super::Flow {
-                    udp, pid,
-                    local: std::net::SocketAddr::new(owner.local_ip, lport),
-                    remote: std::net::SocketAddr::new(remote, rport),
-                });
+                if rport == 0 || remote.is_unspecified() {
+                    continue;
+                }
+                out.push(super::Flow { udp, pid, local: std::net::SocketAddr::new(owner.local_ip, lport), remote: std::net::SocketAddr::new(remote, rport) });
             }
         }
         out
@@ -519,14 +572,17 @@ mod local {
             assert!(socket_owner(&b, 42).is_none());
         }
     }
-
 }
 
 #[cfg(not(target_os = "macos"))]
 mod local {
-    pub fn flows() -> Vec<super::Flow> { Vec::new() }
+    pub fn flows() -> Vec<super::Flow> {
+        Vec::new()
+    }
 
-    pub fn utun_holders() -> Vec<(i32, u32)> { Vec::new() }
+    pub fn utun_holders() -> Vec<(i32, u32)> {
+        Vec::new()
+    }
 
     pub fn scan() -> super::Sockets {
         Default::default()
@@ -570,12 +626,14 @@ mod tests {
     #[test]
     fn utun_sockets_are_recognised_by_control_name_and_unit() {
         let mut name = [0u8; 96];
-        let n = b"com.apple.net.utun_control"; name[..n.len()].copy_from_slice(n);
+        let n = b"com.apple.net.utun_control";
+        name[..n.len()].copy_from_slice(n);
         assert_eq!(utun_unit(6, &name, 7), Some(7));
         assert_eq!(utun_unit(6, &name, 0), None);
         assert_eq!(utun_unit(1, &name, 7), None, "not a kernel-control socket");
         let mut other = [0u8; 96];
-        let n = b"com.apple.network.statistics"; other[..n.len()].copy_from_slice(n);
+        let n = b"com.apple.network.statistics";
+        other[..n.len()].copy_from_slice(n);
         assert_eq!(utun_unit(6, &other, 3), None);
         assert_eq!(utun_owner("en0"), None);
         assert_eq!(utun_owner("utunx"), None);
@@ -592,11 +650,13 @@ mod tests {
     #[test]
     fn a_burst_of_new_sockets_shares_one_scan() {
         // Twenty sockets opened together, as an app's burst of connections.
-        let sockets: Vec<std::net::UdpSocket> = (0..20).map(|_| {
-            let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-            s.connect("127.0.0.1:9").unwrap();
-            s
-        }).collect();
+        let sockets: Vec<std::net::UdpSocket> = (0..20)
+            .map(|_| {
+                let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+                s.connect("127.0.0.1:9").unwrap();
+                s
+            })
+            .collect();
         let asked = Instant::now();
         let first = lookup_owner_asked(true, sockets[0].local_addr().unwrap(), 9, asked);
         assert_eq!(first.map(|o| o.pid), Some(std::process::id() as i32));
@@ -638,7 +698,9 @@ mod tests {
         assert!(early_owner(false, client, 443).is_none(), "old completion cannot reappear");
         remember_owner(key, owner.clone(), next);
         assert_eq!(early_owner(false, client, 443), Some(owner));
-        for port in 1..=EARLY_LIMIT + 1 { begin_prefetch((true, client, port as u16), Instant::now()); }
+        for port in 1..=EARLY_LIMIT + 1 {
+            begin_prefetch((true, client, port as u16), Instant::now());
+        }
         assert!(EARLY.lock().len() <= EARLY_LIMIT);
     }
 
@@ -686,8 +748,11 @@ mod tests {
                 let ctx = crate::rule::ConnInfo::new(crate::rule::Proto::Tcp, Some(local), Some(server_port), server_port);
                 let decision = router.decide_logged(&target, &ctx).await.unwrap();
                 assert_eq!(decision.process, Some(me()));
-                assert!(crate::conns::recent().iter().any(|c| c.target == target.to_string() && c.process == Some(me())
-                    && c.client.pid == Some(std::process::id() as i32) && c.client.path.is_some() && !c.client.internal));
+                assert!(crate::conns::recent().iter().any(|c| c.target == target.to_string()
+                    && c.process == Some(me())
+                    && c.client.pid == Some(std::process::id() as i32)
+                    && c.client.path.is_some()
+                    && !c.client.internal));
             }
         });
         // Wrong remote port: not this socket.
@@ -779,10 +844,13 @@ mod address_tests {
     #[test]
     fn matches_addresses_mapped_ipv4_and_udp_wildcards() {
         let mut sockets = Sockets::new();
-        sockets.insert((false, 12345), vec![
-            SocketOwner { local_ip: "127.0.0.2".parse().unwrap(), remote_port: 6252, pid: 1 },
-            SocketOwner { local_ip: "127.0.0.1".parse().unwrap(), remote_port: 6252, pid: 2 },
-        ]);
+        sockets.insert(
+            (false, 12345),
+            vec![
+                SocketOwner { local_ip: "127.0.0.2".parse().unwrap(), remote_port: 6252, pid: 1 },
+                SocketOwner { local_ip: "127.0.0.1".parse().unwrap(), remote_port: 6252, pid: 2 },
+            ],
+        );
         assert_eq!(find(&sockets, false, "[::ffff:127.0.0.1]:12345".parse().unwrap(), 6252).map(|s| s.pid), Some(2));
         assert!(find(&sockets, false, "127.0.0.1:12345".parse().unwrap(), 6253).is_none());
         sockets.insert((true, 12345), vec![SocketOwner { local_ip: "::".parse().unwrap(), remote_port: 0, pid: 3 }]);

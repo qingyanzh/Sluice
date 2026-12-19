@@ -4,19 +4,15 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{Map, Value};
 
 pub fn looks_like(text: &str) -> bool {
-    text.trim_start().starts_with('{')
-        && (text.contains("\"outbounds\"") || text.contains("\"endpoints\""))
+    text.trim_start().starts_with('{') && (text.contains("\"outbounds\"") || text.contains("\"endpoints\""))
 }
 
 fn object<'a>(value: &'a Value, what: &str) -> Result<&'a Map<String, Value>> {
-    value
-        .as_object()
-        .ok_or_else(|| anyhow!("sing-box {what} must be an object"))
+    value.as_object().ok_or_else(|| anyhow!("sing-box {what} must be an object"))
 }
 
 fn keys(map: &Map<String, Value>, allowed: &[&str], what: &str) -> Result<()> {
-    let unsupported = map.keys().filter(|key| !allowed.contains(&key.as_str()))
-        .map(|key| format!("{key:?}")).collect::<Vec<_>>();
+    let unsupported = map.keys().filter(|key| !allowed.contains(&key.as_str())).map(|key| format!("{key:?}")).collect::<Vec<_>>();
     if !unsupported.is_empty() {
         bail!("unsupported sing-box {what} option(s) {}", unsupported.join(", "));
     }
@@ -29,8 +25,7 @@ fn inactive_dial_option(key: &str, value: &Value) -> bool {
         "bind_interface" | "inet4_bind_address" | "inet6_bind_address" | "detour" => value == "",
         "routing_mark" => value.as_u64() == Some(0),
         "domain_strategy" => matches!(value.as_str(), Some("" | "as_is")),
-        "multiplex" => value.as_object().is_some()
-            && value.get("enabled").is_none_or(|enabled| enabled == false),
+        "multiplex" => value.as_object().is_some() && value.get("enabled").is_none_or(|enabled| enabled == false),
         _ => false,
     }
 }
@@ -38,13 +33,23 @@ fn inactive_dial_option(key: &str, value: &Value) -> bool {
 /// A Go-style duration of whole seconds or more ("15s", "2m", "1h30m"), or bare seconds.
 fn duration_seconds(text: &str) -> Option<u64> {
     let text = text.trim();
-    if let Ok(seconds) = text.parse::<u64>() { return Some(seconds); }
+    if let Ok(seconds) = text.parse::<u64>() {
+        return Some(seconds);
+    }
     let (mut total, mut number) = (0u64, String::new());
     for c in text.chars() {
-        if c.is_ascii_digit() { number.push(c); continue; }
+        if c.is_ascii_digit() {
+            number.push(c);
+            continue;
+        }
         let value: u64 = number.parse().ok()?;
         number.clear();
-        total = total.checked_add(value.checked_mul(match c { 's' => 1, 'm' => 60, 'h' => 3600, _ => return None })?)?;
+        total = total.checked_add(value.checked_mul(match c {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            _ => return None,
+        })?)?;
     }
     number.is_empty().then_some(total)
 }
@@ -61,71 +66,23 @@ fn wireguard(map: &Map<String, Value>) -> Result<serde_norway::Value> {
     let endpoint = map.contains_key("peers");
     let mut out = Map::new();
     out.insert("type".into(), "wireguard".into());
-    copy(
-        map,
-        &mut out,
-        &[
-            ("tag", "name"),
-            ("private_key", "private-key"),
-            ("mtu", "mtu"),
-        ],
-    );
+    copy(map, &mut out, &[("tag", "name"), ("private_key", "private-key"), ("mtu", "mtu")]);
     let addresses = if endpoint { "address" } else { "local_address" };
-    let addresses = map
-        .get(addresses)
-        .ok_or_else(|| anyhow!("WireGuard requires local addresses"))?;
-    let addresses = addresses
-        .as_array()
-        .map_or_else(|| std::slice::from_ref(addresses), Vec::as_slice);
-    let addresses = addresses
-        .iter()
-        .map(|v| {
-            v.as_str()
-                .ok_or_else(|| anyhow!("WireGuard address must be text"))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let addresses = map.get(addresses).ok_or_else(|| anyhow!("WireGuard requires local addresses"))?;
+    let addresses = addresses.as_array().map_or_else(|| std::slice::from_ref(addresses), Vec::as_slice);
+    let addresses = addresses.iter().map(|v| v.as_str().ok_or_else(|| anyhow!("WireGuard address must be text"))).collect::<Result<Vec<_>>>()?;
     out.insert("local-address".into(), addresses.join("|").into());
     if endpoint {
-        keys(
-            map,
-            &[
-                "type",
-                "tag",
-                "address",
-                "private_key",
-                "mtu",
-                "peers",
-                "system",
-                "listen_port",
-            ],
-            "WireGuard endpoint",
-        )?;
-        if map.get("system").is_some_and(|v| v != false)
-            || map.get("listen_port").is_some_and(|v| v != 0)
-        {
+        keys(map, &["type", "tag", "address", "private_key", "mtu", "peers", "system", "listen_port"], "WireGuard endpoint")?;
+        if map.get("system").is_some_and(|v| v != false) || map.get("listen_port").is_some_and(|v| v != 0) {
             bail!("WireGuard endpoint requires userspace and an ephemeral port");
         }
-        let peers = map
-            .get("peers")
-            .and_then(Value::as_array)
-            .ok_or_else(|| anyhow!("WireGuard endpoint requires peers"))?;
+        let peers = map.get("peers").and_then(Value::as_array).ok_or_else(|| anyhow!("WireGuard endpoint requires peers"))?;
         if peers.len() != 1 {
             bail!("Sluice WireGuard supports one peer per node");
         }
         let peer = object(&peers[0], "WireGuard peer")?;
-        keys(
-            peer,
-            &[
-                "address",
-                "port",
-                "public_key",
-                "pre_shared_key",
-                "allowed_ips",
-                "reserved",
-                "persistent_keepalive_interval",
-            ],
-            "WireGuard peer",
-        )?;
+        keys(peer, &["address", "port", "public_key", "pre_shared_key", "allowed_ips", "reserved", "persistent_keepalive_interval"], "WireGuard peer")?;
         copy(
             peer,
             &mut out,
@@ -142,30 +99,13 @@ fn wireguard(map: &Map<String, Value>) -> Result<serde_norway::Value> {
     } else {
         keys(
             map,
-            &[
-                "type",
-                "tag",
-                "server",
-                "server_port",
-                "private_key",
-                "peer_public_key",
-                "pre_shared_key",
-                "local_address",
-                "mtu",
-                "reserved",
-            ],
+            &["type", "tag", "server", "server_port", "private_key", "peer_public_key", "pre_shared_key", "local_address", "mtu", "reserved"],
             "WireGuard outbound",
         )?;
         copy(
             map,
             &mut out,
-            &[
-                ("server", "server"),
-                ("server_port", "port"),
-                ("peer_public_key", "public-key"),
-                ("pre_shared_key", "pre-shared-key"),
-                ("reserved", "reserved"),
-            ],
+            &[("server", "server"), ("server_port", "port"), ("peer_public_key", "public-key"), ("pre_shared_key", "pre-shared-key"), ("reserved", "reserved")],
         );
     }
     Ok(serde_norway::to_value(out)?)
@@ -173,56 +113,48 @@ fn wireguard(map: &Map<String, Value>) -> Result<serde_norway::Value> {
 
 fn node(value: &Value) -> Result<serde_norway::Value> {
     let map = object(value, "outbound")?;
-    let kind = map
-        .get("type")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("sing-box outbound requires type"))?;
+    let kind = map.get("type").and_then(Value::as_str).ok_or_else(|| anyhow!("sing-box outbound requires type"))?;
     if kind == "wireguard" {
-        let options = map.iter().filter(|(key, value)| !inactive_dial_option(key, value)
-            && !(key.as_str() == "tcp_fast_open" && *value == false))
-            .map(|(key, value)| (key.clone(), value.clone())).collect();
+        let options = map
+            .iter()
+            .filter(|(key, value)| !inactive_dial_option(key, value) && !(key.as_str() == "tcp_fast_open" && *value == false))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         return wireguard(&options);
     }
     let specific: &[&str] = match kind {
-        "anytls" => &[
-            "password",
-            "padding_scheme",
-            "idle_session_check_interval",
-            "idle_session_timeout",
-            "min_idle_session",
-        ],
+        "anytls" => &["password", "padding_scheme", "idle_session_check_interval", "idle_session_timeout", "min_idle_session"],
         "vless" => &["uuid", "flow", "packet_encoding"],
         "vmess" => &["uuid", "security", "alter_id", "packet_encoding"],
         "trojan" => &["password"],
         "shadowsocks" => &["method", "password", "plugin", "plugin_opts"],
-        "shadowsocksr" => &[
-            "method",
-            "password",
-            "protocol",
-            "protocol_param",
-            "obfs",
-            "obfs_param",
-        ],
+        "shadowsocksr" => &["method", "password", "protocol", "protocol_param", "obfs", "obfs_param"],
         "socks" | "http" => &["username", "password", "version"],
         "hysteria2" => &["password", "obfs", "server_ports", "hop_interval", "up_mbps", "down_mbps"],
-        "hysteria" => &["auth", "auth_str", "obfs", "up", "up_mbps", "down", "down_mbps", "recv_window_conn", "recv_window", "disable_mtu_discovery", "server_ports", "hop_interval"],
+        "hysteria" => &[
+            "auth",
+            "auth_str",
+            "obfs",
+            "up",
+            "up_mbps",
+            "down",
+            "down_mbps",
+            "recv_window_conn",
+            "recv_window",
+            "disable_mtu_discovery",
+            "server_ports",
+            "hop_interval",
+        ],
         "tuic" => &["uuid", "password", "congestion_control", "udp_relay_mode"],
         "ssh" => &["user", "password", "private_key_path", "host_key"],
         _ => bail!("sing-box outbound type {kind:?} is not supported"),
     };
-    let common = [
-        "type",
-        "tag",
-        "server",
-        "server_port",
-        "tls",
-        "transport",
-        "tcp_fast_open",
-        "network",
-    ];
-    let unsupported = map.iter().filter(|(key, value)| !common.contains(&key.as_str())
-        && !specific.contains(&key.as_str()) && !inactive_dial_option(key, value))
-        .map(|(key, _)| format!("{key:?}")).collect::<Vec<_>>();
+    let common = ["type", "tag", "server", "server_port", "tls", "transport", "tcp_fast_open", "network"];
+    let unsupported = map
+        .iter()
+        .filter(|(key, value)| !common.contains(&key.as_str()) && !specific.contains(&key.as_str()) && !inactive_dial_option(key, value))
+        .map(|(key, _)| format!("{key:?}"))
+        .collect::<Vec<_>>();
     if !unsupported.is_empty() {
         bail!("unsupported sing-box {kind} option(s) {}", unsupported.join(", "));
     }
@@ -238,7 +170,9 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
     );
     if let Some(network) = map.get("network") {
         match network.as_str() {
-            Some("tcp") => { out.insert("udp".into(), false.into()); }
+            Some("tcp") => {
+                out.insert("udp".into(), false.into());
+            }
             Some("udp") => bail!("sing-box UDP-only {kind} nodes require a TCP policy that cannot be represented"),
             _ => bail!("sing-box network must be tcp or udp"),
         }
@@ -317,25 +251,15 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
         }
     }
     if let Some(padding) = map.get("padding_scheme") {
-        let lines = padding
-            .as_array()
-            .ok_or_else(|| anyhow!("padding_scheme must be a string list"))?;
-        let lines = lines
-            .iter()
-            .map(|v| {
-                v.as_str()
-                    .ok_or_else(|| anyhow!("padding_scheme entries must be text"))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let lines = padding.as_array().ok_or_else(|| anyhow!("padding_scheme must be a string list"))?;
+        let lines = lines.iter().map(|v| v.as_str().ok_or_else(|| anyhow!("padding_scheme entries must be text"))).collect::<Result<Vec<_>>>()?;
         out.insert("padding-scheme".into(), Value::from(lines.join("\n")));
     }
     // These parameters control client resource usage, not the server protocol.
     // Refuse non-default values until the pool can honor them.
-    for (key, default) in [
-        ("idle_session_check_interval", Value::from("30s")),
-        ("idle_session_timeout", Value::from("30s")),
-        ("min_idle_session", Value::from(0)),
-    ] {
+    for (key, default) in
+        [("idle_session_check_interval", Value::from("30s")), ("idle_session_timeout", Value::from("30s")), ("min_idle_session", Value::from(0))]
+    {
         if map.get(key).is_some_and(|v| *v != default) {
             bail!("non-default sing-box {key} is not supported");
         }
@@ -355,19 +279,13 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
         if kind == "hysteria2" {
             let obfs = object(obfs, "obfs")?;
             keys(obfs, &["type", "password"], "obfs")?;
-            copy(
-                obfs,
-                &mut out,
-                &[("type", "obfs"), ("password", "obfs-password")],
-            );
+            copy(obfs, &mut out, &[("type", "obfs"), ("password", "obfs-password")]);
         } else {
             out.insert("obfs".into(), obfs.clone());
         }
     }
     if let Some(opts) = map.get("plugin_opts") {
-        let raw = opts
-            .as_str()
-            .ok_or_else(|| anyhow!("plugin_opts must be text"))?;
+        let raw = opts.as_str().ok_or_else(|| anyhow!("plugin_opts must be text"))?;
         let values: Map<String, Value> = raw
             .split(';')
             .filter(|p| !p.is_empty())
@@ -380,44 +298,24 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
     }
     if let Some(tls) = map.get("tls") {
         let tls = object(tls, "tls")?;
-        keys(
-            tls,
-            &[
-                "enabled",
-                "server_name",
-                "insecure",
-                "alpn",
-                "utls",
-                "reality",
-            ],
-            "TLS",
-        )?;
+        keys(tls, &["enabled", "server_name", "insecure", "alpn", "utls", "reality"], "TLS")?;
         for key in ["enabled", "insecure"] {
             if tls.get(key).is_some_and(|value| !value.is_boolean()) {
                 bail!("sing-box TLS {key} must be boolean");
             }
         }
-        if matches!(kind, "anytls" | "trojan" | "hysteria" | "hysteria2" | "tuic")
-            && tls.get("enabled") == Some(&Value::Bool(false))
-        {
+        if matches!(kind, "anytls" | "trojan" | "hysteria" | "hysteria2" | "tuic") && tls.get("enabled") == Some(&Value::Bool(false)) {
             bail!("{kind} requires TLS");
         }
         // Disabled TLS suboptions have no effect in the source configuration.
         if tls.get("enabled") == Some(&Value::Bool(false)) {
             out.insert("tls".into(), false.into());
         } else {
-            copy(
-                tls,
-                &mut out,
-                &[
-                    ("enabled", "tls"),
-                    ("server_name", "sni"),
-                    ("insecure", "skip-cert-verify"),
-                    ("alpn", "alpn"),
-                ],
-            );
+            copy(tls, &mut out, &[("enabled", "tls"), ("server_name", "sni"), ("insecure", "skip-cert-verify"), ("alpn", "alpn")]);
             // QUIC protocols always use TLS; their Clash form has no `tls` switch.
-            if matches!(kind, "hysteria" | "hysteria2" | "tuic") { out.remove("tls"); }
+            if matches!(kind, "hysteria" | "hysteria2" | "tuic") {
+                out.remove("tls");
+            }
             if let Some(reality) = tls.get("reality") {
                 let reality = object(reality, "reality")?;
                 keys(reality, &["enabled", "public_key", "short_id"], "REALITY")?;
@@ -429,11 +327,7 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
                         bail!("REALITY is supported only for VLESS");
                     }
                     let mut opts = Map::new();
-                    copy(
-                        reality,
-                        &mut opts,
-                        &[("public_key", "public-key"), ("short_id", "short-id")],
-                    );
+                    copy(reality, &mut opts, &[("public_key", "public-key"), ("short_id", "short-id")]);
                     out.insert("reality-opts".into(), Value::Object(opts));
                 }
             }
@@ -444,10 +338,7 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
                     bail!("sing-box uTLS enabled must be boolean");
                 }
                 if utls.get("enabled") == Some(&Value::Bool(true)) {
-                    let fingerprint = utls
-                        .get("fingerprint")
-                        .and_then(Value::as_str)
-                        .unwrap_or("chrome");
+                    let fingerprint = utls.get("fingerprint").and_then(Value::as_str).unwrap_or("chrome");
                     if fingerprint != "chrome" {
                         bail!("only the Chrome-like TLS profile is supported");
                     }
@@ -462,10 +353,7 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
     }
     if let Some(transport) = map.get("transport") {
         let transport = object(transport, "transport")?;
-        let kind = transport
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("transport needs type"))?;
+        let kind = transport.get("type").and_then(Value::as_str).ok_or_else(|| anyhow!("transport needs type"))?;
         let allowed: &[&str] = match kind {
             "ws" => &["type", "path", "headers", "max_early_data", "early_data_header_name"],
             "httpupgrade" => &["type", "path", "headers", "host"],
@@ -483,11 +371,7 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
         let mut opts = Map::new();
         match kind {
             "ws" | "httpupgrade" => {
-                copy(
-                    transport,
-                    &mut opts,
-                    &[("path", "path"), ("headers", "headers")],
-                );
+                copy(transport, &mut opts, &[("path", "path"), ("headers", "headers")]);
                 if let Some(host) = transport.get("host") {
                     let host = host.as_str().ok_or_else(|| anyhow!("HTTPUpgrade host must be text"))?;
                     let headers = opts.entry("headers").or_insert_with(|| Value::Object(Map::new()));
@@ -502,11 +386,7 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
                 out.insert("ws-opts".into(), Value::Object(opts));
             }
             "grpc" => {
-                copy(
-                    transport,
-                    &mut opts,
-                    &[("service_name", "grpc-service-name")],
-                );
+                copy(transport, &mut opts, &[("service_name", "grpc-service-name")]);
                 out.insert("grpc-opts".into(), Value::Object(opts));
             }
             _ => bail!("unsupported sing-box transport {kind:?}"),
@@ -515,37 +395,20 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
     Ok(serde_norway::to_value(out)?)
 }
 
-pub fn parse_with_metadata(
-    text: &str,
-    local_source: bool,
-) -> Result<(crate::yaml_nodes::Nodes, Vec<crate::subscription::SkippedNode>, Vec<String>)> {
+pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(crate::yaml_nodes::Nodes, Vec<crate::subscription::SkippedNode>, Vec<String>)> {
     let doc: Value = serde_json::from_str(text)?;
-    let items = |key: &str| {
-        doc.get(key).map_or(Ok(&[][..]), |item| {
-            item.as_array()
-                .map(Vec::as_slice)
-                .ok_or_else(|| anyhow!("sing-box {key} must be a list"))
-        })
-    };
+    let items = |key: &str| doc.get(key).map_or(Ok(&[][..]), |item| item.as_array().map(Vec::as_slice).ok_or_else(|| anyhow!("sing-box {key} must be a list")));
     let outbounds = items("outbounds")?;
     let endpoints = items("endpoints")?;
     let (mut nodes, mut skipped, mut notices) = (Vec::new(), Vec::new(), Vec::new());
     for item in outbounds.iter().chain(endpoints) {
-        if matches!(
-            item.get("type").and_then(Value::as_str),
-            Some("selector" | "urltest" | "direct" | "block" | "dns")
-        ) {
+        if matches!(item.get("type").and_then(Value::as_str), Some("selector" | "urltest" | "direct" | "block" | "dns")) {
             continue;
         }
         match node(item).and_then(|yaml| crate::yaml_nodes::proxy(&yaml)) {
             Ok((name, proxy)) => {
                 let endpoint = proxy.endpoint();
-                if crate::subscription::is_metadata(
-                    &name,
-                    &endpoint.host_str(),
-                    endpoint.port,
-                    local_source,
-                ) {
+                if crate::subscription::is_metadata(&name, &endpoint.host_str(), endpoint.port, local_source) {
                     notices.push(name);
                 } else {
                     nodes.push((name, proxy));
@@ -582,7 +445,10 @@ mod tests {
 
     #[test]
     fn hysteria_port_hopping_and_ssh_host_keys_are_translated() {
-        use russh::keys::ssh_key::{public::{Ed25519PublicKey, KeyData}, HashAlg, PublicKey};
+        use russh::keys::ssh_key::{
+            public::{Ed25519PublicKey, KeyData},
+            HashAlg, PublicKey,
+        };
         let key = PublicKey::new(KeyData::Ed25519(Ed25519PublicKey([7; 32])), "");
         let doc = serde_json::json!({"outbounds": [
             {"type":"hysteria2","tag":"Hop","server":"h.example","server_port":443,"password":"p",
@@ -600,17 +466,10 @@ mod tests {
 
     #[test]
     fn unsupported_tls_and_node_options_are_reported_without_credentials() {
-        for extra in [
-            serde_json::json!({"multiplex":{"enabled":true}}),
-            serde_json::json!({"tls":{"enabled":true,"ech":{"enabled":true}}}),
-        ] {
+        for extra in [serde_json::json!({"multiplex":{"enabled":true}}), serde_json::json!({"tls":{"enabled":true,"ech":{"enabled":true}}})] {
             let mut node = serde_json::json!({"type":"anytls","tag":"Test","server":"test.example","server_port":443,"password":"do-not-print"});
-            node.as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
-            let (nodes, skipped, _) =
-                parse_with_metadata(&serde_json::json!({"outbounds":[node]}).to_string(), false)
-                    .unwrap();
+            node.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            let (nodes, skipped, _) = parse_with_metadata(&serde_json::json!({"outbounds":[node]}).to_string(), false).unwrap();
             assert!(nodes.is_empty());
             assert_eq!(skipped.len(), 1);
             assert!(!skipped[0].contains("do-not-print"));
@@ -642,13 +501,21 @@ mod tests {
                 "multiplex": {"enabled": false, "protocol": "h2mux"}});
             let fields = outbound.as_object_mut().unwrap();
             match protocol {
-                "shadowsocks" => { fields.insert("method".into(), "aes-256-gcm".into()); fields.insert("password".into(), "fixture".into()); }
+                "shadowsocks" => {
+                    fields.insert("method".into(), "aes-256-gcm".into());
+                    fields.insert("password".into(), "fixture".into());
+                }
                 "vmess" | "vless" | "tuic" => {
                     fields.insert("uuid".into(), "11111111-1111-1111-1111-111111111111".into());
-                    if protocol == "tuic" { fields.insert("password".into(), "fixture".into()); }
-                    else { fields.insert("packet_encoding".into(), "xudp".into()); }
+                    if protocol == "tuic" {
+                        fields.insert("password".into(), "fixture".into());
+                    } else {
+                        fields.insert("packet_encoding".into(), "xudp".into());
+                    }
                 }
-                _ => { fields.insert("password".into(), "fixture".into()); }
+                _ => {
+                    fields.insert("password".into(), "fixture".into());
+                }
             }
             if matches!(protocol, "shadowsocks" | "trojan" | "vmess" | "vless" | "anytls") {
                 fields.insert("network".into(), "tcp".into());

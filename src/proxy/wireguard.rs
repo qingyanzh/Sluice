@@ -49,20 +49,12 @@ impl Config {
         }
         let private_key = key(params.remove("private-key"), "private-key")?;
         let public_key = key(params.remove("public-key"), "public-key")?;
-        let preshared_key = params
-            .remove("preshared-key")
-            .map(|value| key(Some(value), "preshared-key"))
-            .transpose()?;
+        let preshared_key = params.remove("preshared-key").map(|value| key(Some(value), "preshared-key")).transpose()?;
         let addresses = params
             .remove("local-address")
             .ok_or_else(|| anyhow!("WireGuard needs local-address CIDRs separated by |"))?
             .split('|')
-            .map(|value| {
-                value
-                    .trim()
-                    .parse::<IpCidr>()
-                    .map_err(|_| anyhow!("invalid WireGuard local-address"))
-            })
+            .map(|value| value.trim().parse::<IpCidr>().map_err(|_| anyhow!("invalid WireGuard local-address")))
             .collect::<Result<Vec<_>>>()?;
         if addresses.is_empty() || addresses.len() > 2 {
             bail!("WireGuard needs one address per configured IP family");
@@ -75,46 +67,25 @@ impl Config {
                 std::net::IpAddr::V4(v4) => !(v4.is_multicast() || v4.is_broadcast() || v4.is_unspecified()),
                 std::net::IpAddr::V6(v6) => !(v6.is_multicast() || v6.is_unspecified()),
             };
-            if !unicast { bail!("WireGuard local-address {ip} is not a unicast address"); }
+            if !unicast {
+                bail!("WireGuard local-address {ip} is not a unicast address");
+            }
         }
-        if addresses.len() == 2
-            && addresses[0].address().version() == addresses[1].address().version()
-        {
+        if addresses.len() == 2 && addresses[0].address().version() == addresses[1].address().version() {
             bail!("WireGuard has duplicate local address family");
         }
-        let mtu = params
-            .remove("mtu")
-            .map_or(Ok(1420), |value| value.parse::<usize>())?;
+        let mtu = params.remove("mtu").map_or(Ok(1420), |value| value.parse::<usize>())?;
         if !(1280..=9000).contains(&mtu) {
             bail!("WireGuard mtu must be 1280 through 9000");
         }
-        let keepalive = params
-            .remove("keepalive")
-            .map_or(Ok(25), |value| value.parse::<u16>())?;
+        let keepalive = params.remove("keepalive").map_or(Ok(25), |value| value.parse::<u16>())?;
         let reserved = params
             .remove("reserved")
-            .map(|value| {
-                value
-                    .split('|')
-                    .map(str::parse::<u8>)
-                    .collect::<std::result::Result<Vec<_>, _>>()
-            })
+            .map(|value| value.split('|').map(str::parse::<u8>).collect::<std::result::Result<Vec<_>, _>>())
             .transpose()?
             .unwrap_or_else(|| vec![0; 3]);
-        let reserved = reserved
-            .try_into()
-            .map_err(|_| anyhow!("WireGuard reserved needs three bytes separated by |"))?;
-        Ok(Self {
-            server,
-            port,
-            private_key,
-            public_key,
-            preshared_key,
-            addresses,
-            mtu,
-            keepalive,
-            reserved,
-        })
+        let reserved = reserved.try_into().map_err(|_| anyhow!("WireGuard reserved needs three bytes separated by |"))?;
+        Ok(Self { server, port, private_key, public_key, preshared_key, addresses, mtu, keepalive, reserved })
     }
     pub fn parts(&self) -> Vec<String> {
         let b64 = &base64::engine::general_purpose::STANDARD;
@@ -124,14 +95,7 @@ impl Config {
             self.port.to_string(),
             format!("private-key={}", b64.encode(self.private_key)),
             format!("public-key={}", b64.encode(self.public_key)),
-            format!(
-                "local-address={}",
-                self.addresses
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("|")
-            ),
+            format!("local-address={}", self.addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join("|")),
             format!("mtu={}", self.mtu),
             format!("keepalive={}", self.keepalive),
         ];
@@ -139,10 +103,7 @@ impl Config {
             parts.push(format!("preshared-key={}", b64.encode(key)));
         }
         if self.reserved != [0; 3] {
-            parts.push(format!(
-                "reserved={}|{}|{}",
-                self.reserved[0], self.reserved[1], self.reserved[2]
-            ));
+            parts.push(format!("reserved={}|{}|{}", self.reserved[0], self.reserved[1], self.reserved[2]));
         }
         parts
     }
@@ -164,24 +125,27 @@ impl Drop for Live {
 }
 impl WireGuard {
     pub fn new(config: Config) -> Self {
-        Self {
-            config,
-            live: Mutex::new(None),
-        }
+        Self { config, live: Mutex::new(None) }
     }
     async fn current(&self) -> Result<Arc<Live>> {
         let mut cache = self.live.lock().await;
         let route = if crate::quic_pipe::supplied() { crate::quic_pipe::route() } else { Some(Vec::new()) };
         if route.is_some() {
-            if let Some(live) = cache.as_ref().filter(|live| live.route == route && !live.task.is_finished()) { return Ok(live.clone()); }
+            if let Some(live) = cache.as_ref().filter(|live| live.route == route && !live.task.is_finished()) {
+                return Ok(live.clone());
+            }
         }
         // One WireGuard peer has one endpoint. Stop the previous path before a
         // new prefix can make its keepalives roam the server back and forth.
-        if let Some(previous) = cache.take() { previous.task.abort(); }
+        if let Some(previous) = cache.take() {
+            previous.task.abort();
+        }
         let mut live = self.dial().await?;
         live.route = route.clone();
         let live = Arc::new(live);
-        if route.is_some() { *cache = Some(live.clone()); }
+        if route.is_some() {
+            *cache = Some(live.clone());
+        }
         Ok(live)
     }
     async fn dial(&self) -> Result<Live> {
@@ -196,12 +160,7 @@ impl WireGuard {
             let mut caps = DeviceCapabilities::default();
             caps.medium = Medium::Ip;
             caps.max_transmission_unit = config.mtu;
-            let device = Device {
-                rx,
-                tx: PollSender::new(tx.clone()),
-                caps,
-                fragments: Default::default(),
-            };
+            let device = Device { rx, tx: PollSender::new(tx.clone()), caps, fragments: Default::default() };
             let mut interface = iface::Config::new(HardwareAddress::Ip);
             interface.random_seed = rand::random();
             let mut net_config = NetConfig::new(interface, *address, vec![address.address()]);
@@ -222,17 +181,7 @@ impl WireGuard {
             None,
         );
         let reserved = config.reserved;
-        let families: Vec<u8> = config
-            .addresses
-            .iter()
-            .map(|address| {
-                if IpAddr::from(address.address()).is_ipv4() {
-                    4
-                } else {
-                    6
-                }
-            })
-            .collect();
+        let families: Vec<u8> = config.addresses.iter().map(|address| if IpAddr::from(address.address()).is_ipv4() { 4 } else { 6 }).collect();
         let task = tokio::spawn(async move {
             let mut buffer = vec![0u8; 65535 + 256];
             let mut timer = tokio::time::interval(Duration::from_millis(250));
@@ -256,20 +205,11 @@ impl WireGuard {
                             if data.len() >= 4 {
                                 data[1..4].copy_from_slice(&reserved);
                             }
-                            if pipe
-                                .tx
-                                .send(Packet {
-                                    addr: endpoint.clone(),
-                                    data,
-                                })
-                                .await
-                                .is_err()
-                            {
+                            if pipe.tx.send(Packet { addr: endpoint.clone(), data }).await.is_err() {
                                 return;
                             }
                         }
-                        TunnResult::WriteToTunnelV4(bytes, _)
-                        | TunnResult::WriteToTunnelV6(bytes, _) => {
+                        TunnResult::WriteToTunnelV4(bytes, _) | TunnResult::WriteToTunnelV6(bytes, _) => {
                             let version = bytes.first().map(|byte| byte >> 4).unwrap_or(0);
                             let index = families.iter().position(|family| *family == version);
                             if let Some(index) = index {
@@ -294,16 +234,13 @@ impl WireGuard {
         let live = self.current().await?;
         let mut error = anyhow!("no WireGuard address for destination");
         for address in crate::util::resolve(&target.host_str(), target.port).await? {
-            if let Some(net) =
-                live.networks
-                    .iter()
-                    .zip(&self.config.addresses)
-                    .find_map(|(net, ip)| {
-                        (IpAddr::from(ip.address()).is_ipv4() == address.is_ipv4()).then_some(net)
-                    })
+            if let Some(net) = live
+                .networks
+                .iter()
+                .zip(&self.config.addresses)
+                .find_map(|(net, ip)| (IpAddr::from(ip.address()).is_ipv4() == address.is_ipv4()).then_some(net))
             {
-                match tokio::time::timeout(Duration::from_secs(15), net.tcp_connect(address)).await
-                {
+                match tokio::time::timeout(Duration::from_secs(15), net.tcp_connect(address)).await {
                     Ok(Ok(stream)) => return Ok(crate::util::keep_stream(Box::new(stream), live)),
                     Ok(Err(e)) => error = e.into(),
                     Err(elapsed) => error = elapsed.into(),
@@ -316,10 +253,7 @@ impl WireGuard {
         let live = self.current().await?;
         let mut sockets = Vec::new();
         for (net, address) in live.networks.iter().zip(&self.config.addresses) {
-            sockets.push(Arc::new(
-                net.udp_bind(SocketAddr::new(address.address().into(), 0))
-                    .await?,
-            ));
+            sockets.push(Arc::new(net.udp_bind(SocketAddr::new(address.address().into(), 0)).await?));
         }
         let (app, mut side) = pipe_pair();
         let mut incoming = tokio::task::JoinSet::new();
@@ -329,14 +263,7 @@ impl WireGuard {
             incoming.spawn(async move {
                 let mut data = vec![0; 65535];
                 while let Ok((count, address)) = socket.recv_from(&mut data).await {
-                    if tx
-                        .send(Packet {
-                            addr: address.into(),
-                            data: data[..count].to_vec(),
-                        })
-                        .await
-                        .is_err()
-                    {
+                    if tx.send(Packet { addr: address.into(), data: data[..count].to_vec() }).await.is_err() {
                         break;
                     }
                 }
@@ -377,16 +304,8 @@ impl WireGuard {
         let source = IpAddr::from(address.address());
         let socket = net
             .raw_socket(
-                if destination.is_ipv4() {
-                    IpVersion::Ipv4
-                } else {
-                    IpVersion::Ipv6
-                },
-                if destination.is_ipv4() {
-                    IpProtocol::Icmp
-                } else {
-                    IpProtocol::Icmpv6
-                },
+                if destination.is_ipv4() { IpVersion::Ipv4 } else { IpVersion::Ipv6 },
+                if destination.is_ipv4() { IpProtocol::Icmp } else { IpProtocol::Icmpv6 },
             )
             .await?;
         let mut echo = payload.to_vec();
@@ -424,11 +343,7 @@ impl WireGuard {
             loop {
                 let count = socket.recv(&mut bytes).await?;
                 let bytes = &bytes[..count];
-                let offset = if destination.is_ipv4() {
-                    usize::from(bytes.first().copied().unwrap_or(0) & 15) * 4
-                } else {
-                    40
-                };
+                let offset = if destination.is_ipv4() { usize::from(bytes.first().copied().unwrap_or(0) & 15) * 4 } else { 40 };
                 let Some(reply) = bytes.get(offset..) else {
                     continue;
                 };
@@ -463,7 +378,11 @@ impl Stream for Device {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         loop {
             match self.rx.poll_recv(cx) {
-                Poll::Ready(Some(Ok(packet))) => if let Some(packet) = self.fragments.feed(packet) { return Poll::Ready(Some(Ok(packet))); },
+                Poll::Ready(Some(Ok(packet))) => {
+                    if let Some(packet) = self.fragments.feed(packet) {
+                        return Poll::Ready(Some(Ok(packet)));
+                    }
+                }
                 other => return other,
             }
         }
@@ -498,10 +417,15 @@ mod tests {
     #[tokio::test]
     async fn dropping_udp_cancels_a_blocked_fragment_send() {
         let config = Config {
-            server: "memory.invalid".into(), port: 1234,
-            private_key: [7; 32], public_key: [9; 32], preshared_key: None,
-            addresses: vec!["fd00::1/64".parse().unwrap()], mtu: 1280,
-            keepalive: 0, reserved: [0; 3],
+            server: "memory.invalid".into(),
+            port: 1234,
+            private_key: [7; 32],
+            public_key: [9; 32],
+            preshared_key: None,
+            addresses: vec!["fd00::1/64".parse().unwrap()],
+            mtu: 1280,
+            keepalive: 0,
+            reserved: [0; 3],
         };
         let (outgoing, _blocked) = mpsc::channel(1);
         outgoing.send(vec![0]).await.unwrap();
@@ -511,8 +435,7 @@ mod tests {
         caps.max_transmission_unit = 1280;
         let device = Device { rx, tx: PollSender::new(outgoing.clone()), caps, fragments: Default::default() };
         let net = Net::new(device, NetConfig::new(iface::Config::new(HardwareAddress::Ip), config.addresses[0], vec![config.addresses[0].address()]));
-        let live = Arc::new(Live { route: Some(Vec::new()), networks: vec![net], outgoing,
-            task: tokio::spawn(std::future::pending()) });
+        let live = Arc::new(Live { route: Some(Vec::new()), networks: vec![net], outgoing, task: tokio::spawn(std::future::pending()) });
         let node = WireGuard::new(config);
         *node.live.lock().await = Some(live.clone());
         let owners = Arc::strong_count(&live);
@@ -523,18 +446,19 @@ mod tests {
         assert_eq!(live.outgoing.capacity(), 0);
         drop(pipe);
         tokio::time::timeout(Duration::from_secs(1), async {
-            while Arc::strong_count(&live) != owners { tokio::task::yield_now().await; }
-        }).await.expect("a blocked UDP send retained its tunnel");
+            while Arc::strong_count(&live) != owners {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a blocked UDP send retained its tunnel");
     }
 
     #[tokio::test]
     async fn authenticated_peers_forward_tcp_udp_and_icmp_over_supplied_paths() {
         let first = [7u8; 32];
         let second = [9u8; 32];
-        let public = |secret| {
-            boringtun::x25519::PublicKey::from(&boringtun::x25519::StaticSecret::from(secret))
-                .to_bytes()
-        };
+        let public = |secret| boringtun::x25519::PublicKey::from(&boringtun::x25519::StaticSecret::from(secret)).to_bytes();
         let config = |private_key, public_key, ip: &str| Config {
             server: "127.0.0.1".into(),
             port: 1234,
@@ -549,22 +473,15 @@ mod tests {
         let client = WireGuard::new(config(first, public(second), "10.77.0.1/24"));
         let server = WireGuard::new(config(second, public(first), "10.77.0.2/24"));
         let (a, b) = pipe_pair();
-        let mut left = crate::quic_pipe::through(a, client.current())
-            .await
-            .unwrap();
-        let mut right = crate::quic_pipe::through(b, server.current())
-            .await
-            .unwrap();
+        let mut left = crate::quic_pipe::through(a, client.current()).await.unwrap();
+        let mut right = crate::quic_pipe::through(b, server.current()).await.unwrap();
         // This fixture installs its in-memory transport as the direct path.
         // Production never reuses an anonymous supplied path as a direct one.
         Arc::get_mut(&mut left).unwrap().route = Some(Vec::new());
         Arc::get_mut(&mut right).unwrap().route = Some(Vec::new());
         *client.live.lock().await = Some(left);
         *server.live.lock().await = Some(right.clone());
-        let mut listener = right.networks[0]
-            .tcp_bind("10.77.0.2:8080".parse().unwrap())
-            .await
-            .unwrap();
+        let mut listener = right.networks[0].tcp_bind("10.77.0.2:8080".parse().unwrap()).await.unwrap();
         let echo = tokio::spawn(async move {
             let (mut wire, _) = listener.accept().await.unwrap();
             let mut bytes = [0; 4];
@@ -574,25 +491,13 @@ mod tests {
             wire.flush().await.unwrap();
             tokio::time::sleep(Duration::from_millis(100)).await;
         });
-        let mut wire = tokio::time::timeout(
-            Duration::from_secs(5),
-            client.connect(&Target::new("10.77.0.2", 8080)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let mut wire = tokio::time::timeout(Duration::from_secs(5), client.connect(&Target::new("10.77.0.2", 8080))).await.unwrap().unwrap();
         wire.write_all(b"ping").await.unwrap();
         let mut bytes = [0; 4];
-        tokio::time::timeout(Duration::from_secs(5), wire.read_exact(&mut bytes))
-            .await
-            .unwrap()
-            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), wire.read_exact(&mut bytes)).await.unwrap().unwrap();
         assert_eq!(&bytes, b"pong");
         echo.await.unwrap();
-        let socket = right.networks[0]
-            .udp_bind("10.77.0.2:5353".parse().unwrap())
-            .await
-            .unwrap();
+        let socket = right.networks[0].udp_bind("10.77.0.2:5353".parse().unwrap()).await.unwrap();
         let echo = tokio::spawn(async move {
             let mut bytes = vec![0; 65535];
             for size in [9000, 8] {
@@ -614,46 +519,36 @@ mod tests {
         }
         drop(pipe);
         tokio::time::timeout(Duration::from_secs(1), async {
-            while Arc::strong_count(&live) != owners { tokio::task::yield_now().await; }
-        }).await.expect("UDP worker must release its tunnel owner");
+            while Arc::strong_count(&live) != owners {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("UDP worker must release its tunnel owner");
         echo.await.unwrap();
-        let raw = right.networks[0]
-            .raw_socket(
-                tokio_smoltcp::smoltcp::wire::IpVersion::Ipv4,
-                tokio_smoltcp::smoltcp::wire::IpProtocol::Icmp,
-            )
-            .await
-            .unwrap();
+        let raw = right.networks[0].raw_socket(tokio_smoltcp::smoltcp::wire::IpVersion::Ipv4, tokio_smoltcp::smoltcp::wire::IpProtocol::Icmp).await.unwrap();
         let echo = tokio::spawn(async move {
             let mut bytes = vec![0; 1500];
             for kind in [8, 13] {
-            let count = raw.recv(&mut bytes).await.unwrap();
-            let mut bytes = bytes[..count].to_vec();
-            assert_eq!(bytes[20], kind);
-            bytes[20] = if kind == 8 { 0 } else { 14 };
-            if kind == 13 { bytes[32..40].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2]); }
-            for offset in 0..4 {
-                bytes.swap(12 + offset, 16 + offset);
-            }
-            crate::icmp::repair_checksum(
-                &mut bytes[20..],
-                "10.77.0.2".parse().unwrap(),
-                "10.77.0.1".parse().unwrap(),
-            );
-            bytes[10..12].fill(0);
-            let sum = crate::icmp::checksum(&bytes[..20]);
-            bytes[10..12].copy_from_slice(&sum.to_be_bytes());
-            raw.send(&bytes).await.unwrap();
+                let count = raw.recv(&mut bytes).await.unwrap();
+                let mut bytes = bytes[..count].to_vec();
+                assert_eq!(bytes[20], kind);
+                bytes[20] = if kind == 8 { 0 } else { 14 };
+                if kind == 13 {
+                    bytes[32..40].copy_from_slice(&[0, 0, 0, 1, 0, 0, 0, 2]);
+                }
+                for offset in 0..4 {
+                    bytes.swap(12 + offset, 16 + offset);
+                }
+                crate::icmp::repair_checksum(&mut bytes[20..], "10.77.0.2".parse().unwrap(), "10.77.0.1".parse().unwrap());
+                bytes[10..12].fill(0);
+                let sum = crate::icmp::checksum(&bytes[..20]);
+                bytes[10..12].copy_from_slice(&sum.to_be_bytes());
+                raw.send(&bytes).await.unwrap();
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         });
-        let reply = client
-            .echo(
-                "10.77.0.2".parse().unwrap(),
-                &[8, 0, 0, 0, 0x12, 0x34, 0, 1, 7, 8, 9],
-            )
-            .await
-            .unwrap();
+        let reply = client.echo("10.77.0.2".parse().unwrap(), &[8, 0, 0, 0, 0x12, 0x34, 0, 1, 7, 8, 9]).await.unwrap();
         assert_eq!(reply[0], 0);
         assert_eq!(&reply[4..], &[0x12, 0x34, 0, 1, 7, 8, 9]);
         let reply = client.echo("10.77.0.2".parse().unwrap(), &[13, 0, 0, 0, 0x12, 0x34, 0, 2, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0]).await.unwrap();

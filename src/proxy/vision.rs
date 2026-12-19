@@ -11,9 +11,9 @@
 //! That needs the outer TLS session at record granularity, which [`RecordLayer`] provides
 //! for both our REALITY client and rustls.
 
+use parking_lot::Mutex;
 use std::io::{self, Read, Write};
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::time::Duration;
 
 use anyhow::{bail, Context as _, Result};
@@ -254,8 +254,15 @@ enum UnpadState {
     Start,
     /// Header bytes still to read: (remaining, collected so far).
     Header(usize, [u8; 5]),
-    Content { left: usize, padding: usize, command: u8 },
-    Padding { left: usize, command: u8 },
+    Content {
+        left: usize,
+        padding: usize,
+        command: u8,
+    },
+    Padding {
+        left: usize,
+        command: u8,
+    },
     /// Padding is over; everything passes through.
     Done,
 }
@@ -485,9 +492,15 @@ mod tests {
     async fn dropping_vision_releases_a_silent_peer() {
         struct Plain;
         impl RecordLayer for Plain {
-            fn seal(&mut self, data: &[u8]) -> io::Result<Vec<u8>> { Ok(data.to_vec()) }
-            fn open(&mut self, record: &[u8]) -> io::Result<Option<Vec<u8>>> { Ok(Some(record.to_vec())) }
-            fn close(&mut self) -> Vec<u8> { Vec::new() }
+            fn seal(&mut self, data: &[u8]) -> io::Result<Vec<u8>> {
+                Ok(data.to_vec())
+            }
+            fn open(&mut self, record: &[u8]) -> io::Result<Option<Vec<u8>>> {
+                Ok(Some(record.to_vec()))
+            }
+            fn close(&mut self) -> Vec<u8> {
+                Vec::new()
+            }
         }
         let (raw, _peer) = tokio::io::duplex(1);
         let (owner, released) = tokio::sync::oneshot::channel::<()>();

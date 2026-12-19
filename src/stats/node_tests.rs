@@ -48,7 +48,9 @@ const LOCK_NAME: &str = "node-tests.lock";
 /// Wall-clock time in Unix ms; injected so tests never read the machine's clock.
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
-pub fn system_clock() -> Clock { Arc::new(crate::live::now_ms) }
+pub fn system_clock() -> Clock {
+    Arc::new(crate::live::now_ms)
+}
 
 /// Who asked for a test. All of them measure the same way (`Router::test_node`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,8 +117,13 @@ pub struct Hour {
 impl Hour {
     fn add(&mut self, record: &Record) {
         self.tests += 1;
-        if !record.ok { self.failures += 1; }
-        if let Some(ms) = record.rtt_ms { self.rtt_count += 1; self.rtt_total_ms += ms; }
+        if !record.ok {
+            self.failures += 1;
+        }
+        if let Some(ms) = record.rtt_ms {
+            self.rtt_count += 1;
+            self.rtt_total_ms += ms;
+        }
     }
 
     fn merge(&mut self, other: &Hour) {
@@ -145,8 +152,13 @@ struct Store {
 
 impl Store {
     fn insert(&mut self, record: Record, now: u64) {
-        if record.time_ms + RETENTION_MS < now { return; }
-        if record.time_ms + DETAIL_MS < now { self.fold(&record); return; }
+        if record.time_ms + RETENTION_MS < now {
+            return;
+        }
+        if record.time_ms + DETAIL_MS < now {
+            self.fold(&record);
+            return;
+        }
         let list = self.nodes.entry(record.node.clone()).or_default();
         list.push_back(record);
         self.total += 1;
@@ -160,17 +172,24 @@ impl Store {
 
     fn fold(&mut self, record: &Record) {
         let hour_ms = record.time_ms - record.time_ms % HOUR_MS;
-        self.hours.entry(record.node.clone()).or_default()
-            .entry(hour_ms).or_insert_with(|| Hour { hour_ms, node: record.node.clone(), ..Hour::default() })
+        self.hours
+            .entry(record.node.clone())
+            .or_default()
+            .entry(hour_ms)
+            .or_insert_with(|| Hour { hour_ms, node: record.node.clone(), ..Hour::default() })
             .add(record);
     }
 
     fn add_hour(&mut self, hour: Hour, now: u64) {
-        if hour.hour_ms + HOUR_MS + RETENTION_MS < now { return; }
+        if hour.hour_ms + HOUR_MS + RETENTION_MS < now {
+            return;
+        }
         let hours = self.hours.entry(hour.node.clone()).or_default();
         match hours.get_mut(&hour.hour_ms) {
             Some(existing) => existing.merge(&hour),
-            None => { hours.insert(hour.hour_ms, hour); }
+            None => {
+                hours.insert(hour.hour_ms, hour);
+            }
         }
     }
 
@@ -178,7 +197,9 @@ impl Store {
         let Some(node) = self.nodes.iter().filter_map(|(n, l)| l.front().map(|r| (r.time_ms, n))).min().map(|(_, n)| n.clone()) else { return false };
         let list = self.nodes.get_mut(&node).expect("listed");
         let oldest = list.pop_front().expect("listed");
-        if list.is_empty() { self.nodes.remove(&node); }
+        if list.is_empty() {
+            self.nodes.remove(&node);
+        }
         self.total -= 1;
         self.fold(&oldest);
         true
@@ -189,13 +210,19 @@ impl Store {
         let detail = now.saturating_sub(DETAIL_MS);
         let mut aged = Vec::new();
         for list in self.nodes.values_mut() {
-            while list.front().is_some_and(|r| r.time_ms < detail) { aged.push(list.pop_front().expect("checked")); }
+            while list.front().is_some_and(|r| r.time_ms < detail) {
+                aged.push(list.pop_front().expect("checked"));
+            }
         }
         self.nodes.retain(|_, list| !list.is_empty());
         self.total = self.nodes.values().map(VecDeque::len).sum();
-        for record in &aged { self.fold(record); }
+        for record in &aged {
+            self.fold(record);
+        }
         let kept = now.saturating_sub(RETENTION_MS);
-        for hours in self.hours.values_mut() { hours.retain(|start, _| start + HOUR_MS > kept); }
+        for hours in self.hours.values_mut() {
+            hours.retain(|start, _| start + HOUR_MS > kept);
+        }
         self.hours.retain(|_, hours| !hours.is_empty());
     }
 
@@ -211,7 +238,9 @@ impl Store {
                 Err(_) => skipped += 1,
             }
         }
-        if skipped > 0 { warn!("node test history: skipped {skipped} unreadable line(s)"); }
+        if skipped > 0 {
+            warn!("node test history: skipped {skipped} unreadable line(s)");
+        }
         end + 1
     }
 }
@@ -253,13 +282,17 @@ pub struct Span {
 }
 
 impl Default for History {
-    fn default() -> Self { Self::new(system_clock()) }
+    fn default() -> Self {
+        Self::new(system_clock())
+    }
 }
 
 /// The history file for a profile: beside it, shared by every profile in that directory.
 pub fn path_for(config: &str) -> Option<PathBuf> {
     let config = Path::new(config);
-    if !config.is_file() { return None; }
+    if !config.is_file() {
+        return None;
+    }
     Some(config.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).join(FILE_NAME))
 }
 
@@ -268,13 +301,17 @@ impl History {
         Self { clock, writer: Mutex::default(), reader: Mutex::default(), store: Mutex::default() }
     }
 
-    pub fn now_ms(&self) -> u64 { (self.clock)() }
+    pub fn now_ms(&self) -> u64 {
+        (self.clock)()
+    }
 
     /// Keeps records in `file` from now on. Reads nothing: the file is read when someone asks.
     /// The same file again changes nothing; another file replaces what is in memory.
     pub fn attach(&self, path: PathBuf) {
         let mut writer = self.writer.lock();
-        if writer.as_ref().is_some_and(|w| w.path == path) { return; }
+        if writer.as_ref().is_some_and(|w| w.path == path) {
+            return;
+        }
         let (jobs, receiver) = std::sync::mpsc::channel();
         let (thread_path, clock) = (path.clone(), self.clock.clone());
         if let Err(error) = std::thread::Builder::new().name("node-test-history".into()).spawn(move || write_loop(&thread_path, &clock, receiver)) {
@@ -286,13 +323,17 @@ impl History {
         *self.store.lock() = Store::default();
     }
 
-    fn jobs(&self) -> Option<std::sync::mpsc::Sender<Job>> { self.writer.lock().as_ref().map(|w| w.jobs.clone()) }
+    fn jobs(&self) -> Option<std::sync::mpsc::Sender<Job>> {
+        self.writer.lock().as_ref().map(|w| w.jobs.clone())
+    }
 
     /// Never waits for the file or for a reader: the line goes to the writer thread.
     pub fn record(&self, record: Record) {
         match self.jobs() {
             Some(jobs) => match serde_json::to_string(&record) {
-                Ok(line) => { let _ = jobs.send(Job::Append(line)); }
+                Ok(line) => {
+                    let _ = jobs.send(Job::Append(line));
+                }
                 Err(error) => warn!("node test history: {error}"),
             },
             None => self.store.lock().insert(record, self.now_ms()),
@@ -304,7 +345,9 @@ impl History {
     pub fn flush(&self) {
         let Some(jobs) = self.jobs() else { return };
         let (done, wait) = std::sync::mpsc::sync_channel(1);
-        if jobs.send(Job::Flush(done)).is_ok() { let _ = wait.recv(); }
+        if jobs.send(Job::Flush(done)).is_ok() {
+            let _ = wait.recv();
+        }
     }
 
     /// Records since `since_ms` (inclusive), of `nodes` or of every node, oldest first, and the
@@ -315,17 +358,21 @@ impl History {
             let mut reader = self.reader.lock();
             if reader.path.is_some() {
                 self.flush();
-                if let Err(error) = reader.catch_up(&self.store, now) { warn!("node test history: {error:#}"); }
+                if let Err(error) = reader.catch_up(&self.store, now) {
+                    warn!("node test history: {error:#}");
+                }
             }
         }
         let mut store = self.store.lock();
         store.expire(now);
         let wanted = |node: &String| nodes.is_empty() || nodes.contains(node);
-        let mut records: Vec<Record> = store.nodes.iter().filter(|(node, _)| wanted(node))
-            .flat_map(|(_, list)| list.iter().filter(|r| r.time_ms >= since_ms).cloned())
-            .collect();
+        let mut records: Vec<Record> =
+            store.nodes.iter().filter(|(node, _)| wanted(node)).flat_map(|(_, list)| list.iter().filter(|r| r.time_ms >= since_ms).cloned()).collect();
         records.sort_by(|a, b| a.time_ms.cmp(&b.time_ms).then_with(|| a.node.cmp(&b.node)));
-        let mut hours: Vec<Hour> = store.hours.iter().filter(|(node, _)| wanted(node))
+        let mut hours: Vec<Hour> = store
+            .hours
+            .iter()
+            .filter(|(node, _)| wanted(node))
             .flat_map(|(_, hours)| hours.values().filter(|h| h.hour_ms + HOUR_MS > since_ms).cloned())
             .collect();
         hours.sort_by(|a, b| a.hour_ms.cmp(&b.hour_ms).then_with(|| a.node.cmp(&b.node)));
@@ -345,8 +392,12 @@ impl Reader {
         };
         let meta = data.metadata()?;
         let fresh = meta.ino() != self.inode || meta.len() < self.seen;
-        if fresh { (self.inode, self.seen) = (meta.ino(), 0); }
-        if meta.len() == self.seen && !fresh { return Ok(()); }
+        if fresh {
+            (self.inode, self.seen) = (meta.ino(), 0);
+        }
+        if meta.len() == self.seen && !fresh {
+            return Ok(());
+        }
         data.seek(SeekFrom::Start(self.seen))?;
         let mut bytes = Vec::new();
         data.read_to_end(&mut bytes)?;
@@ -354,9 +405,19 @@ impl Reader {
         let mut loaded = Store::default();
         self.seen += loaded.load(&bytes, now) as u64;
         let mut store = store.lock();
-        if fresh { *store = loaded; } else {
-            for (_, list) in loaded.nodes { for record in list { store.insert(record, now); } }
-            for (_, hours) in loaded.hours { for (_, hour) in hours { store.add_hour(hour, now); } }
+        if fresh {
+            *store = loaded;
+        } else {
+            for (_, list) in loaded.nodes {
+                for record in list {
+                    store.insert(record, now);
+                }
+            }
+            for (_, hours) in loaded.hours {
+                for (_, hour) in hours {
+                    store.add_hour(hour, now);
+                }
+            }
         }
         Ok(())
     }
@@ -369,9 +430,13 @@ fn write_loop(path: &Path, clock: &Clock, jobs: std::sync::mpsc::Receiver<Job>) 
     let mut base: Option<u64> = None;
     for job in jobs {
         match job {
-            Job::Flush(done) => { let _ = done.send(()); }
+            Job::Flush(done) => {
+                let _ = done.send(());
+            }
             Job::Append(line) => {
-                if let Err(error) = append(path, &line, clock, &mut base) { warn!("node test history: {error:#}"); }
+                if let Err(error) = append(path, &line, clock, &mut base) {
+                    warn!("node test history: {error:#}");
+                }
             }
         }
     }
@@ -387,7 +452,9 @@ fn append(path: &Path, line: &str, clock: &Clock, base: &mut Option<u64>) -> any
         let mut last = [0u8];
         file.seek(SeekFrom::Start(len - 1))?;
         file.read_exact(&mut last)?;
-        if last[0] != b'\n' { bytes.push(b'\n'); }
+        if last[0] != b'\n' {
+            bytes.push(b'\n');
+        }
     }
     bytes.extend_from_slice(line.as_bytes());
     bytes.push(b'\n');
@@ -439,7 +506,9 @@ fn rewrite(path: &Path, file: &mut std::fs::File, now: u64) -> anyhow::Result<u6
 /// The lock file beside the history, never renamed, so every process locks the same inode.
 fn lock(path: &Path, mode: libc::c_int) -> std::io::Result<std::fs::File> {
     let lock = open_shared(&path.with_file_name(LOCK_NAME), false)?;
-    if unsafe { libc::flock(lock.as_raw_fd(), mode) } != 0 { return Err(std::io::Error::last_os_error()); }
+    if unsafe { libc::flock(lock.as_raw_fd(), mode) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
     // Released when the returned file closes.
     Ok(lock)
 }
@@ -448,7 +517,11 @@ fn lock(path: &Path, mode: libc::c_int) -> std::io::Result<std::fs::File> {
 fn open_shared(path: &Path, append: bool) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true).create(true).mode(0o644);
-    if append { options.append(true); } else { options.write(true); }
+    if append {
+        options.append(true);
+    } else {
+        options.write(true);
+    }
     let file = options.open(path)?;
     if crate::sysnet::is_root() {
         if let Some(owner) = path.parent().and_then(|dir| std::fs::metadata(dir).ok()) {

@@ -11,8 +11,8 @@ use sha2::{Digest, Sha224};
 use tokio::io::AsyncWriteExt;
 use tokio_rustls::TlsConnector;
 
-use crate::udp::{over_stream, pipe_pair, Framing, UdpPipe};
 use crate::transport::Transport;
+use crate::udp::{over_stream, pipe_pair, Framing, UdpPipe};
 use crate::util::{BoxStream, Target};
 
 /// Accepts any certificate; only used with `skip-cert-verify=true`.
@@ -31,21 +31,11 @@ impl ServerCertVerifier for NoVerify {
         Ok(ServerCertVerified::assertion())
     }
 
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
     }
 
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
     }
 
@@ -79,22 +69,12 @@ pub fn tls_client(server: &str, sni: Option<String>, skip_cert_verify: bool) -> 
 }
 
 /// Like [`tls_client`], offering the given ALPN protocols (e.g. `h2` for gRPC).
-pub fn tls_client_alpn(
-    server: &str,
-    sni: Option<String>,
-    skip_cert_verify: bool,
-    alpn: &[&[u8]],
-) -> Result<(TlsConnector, ServerName<'static>)> {
+pub fn tls_client_alpn(server: &str, sni: Option<String>, skip_cert_verify: bool, alpn: &[&[u8]]) -> Result<(TlsConnector, ServerName<'static>)> {
     let (config, sni) = tls_client_config(server, sni, skip_cert_verify, alpn)?;
     Ok((TlsConnector::from(config), sni))
 }
 
-pub fn tls_client_config(
-    server: &str,
-    sni: Option<String>,
-    skip_cert_verify: bool,
-    alpn: &[&[u8]],
-) -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
+pub fn tls_client_config(server: &str, sni: Option<String>, skip_cert_verify: bool, alpn: &[&[u8]]) -> Result<(Arc<ClientConfig>, ServerName<'static>)> {
     let provider = Arc::new(ring::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions()?;
     let mut config = if skip_cert_verify {
@@ -158,9 +138,11 @@ mod tests {
     async fn udp_uses_supplied_relay_stream_through_tls() {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap()
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into()).unwrap();
+            .with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()).into())
+            .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();

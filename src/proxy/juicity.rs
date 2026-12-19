@@ -86,7 +86,8 @@ pub fn chain_hash(chain: &[&[u8]]) -> [u8; 32] {
 fn decode_pin(value: &str) -> Result<[u8; 32]> {
     let value = value.trim();
     let bytes = [&base64::engine::general_purpose::URL_SAFE, &base64::engine::general_purpose::STANDARD]
-        .iter().find_map(|engine| engine.decode(value).ok())
+        .iter()
+        .find_map(|engine| engine.decode(value).ok())
         .or_else(|| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(value.trim_end_matches('=')).ok())
         .or_else(|| hex::decode(value).ok())
         .ok_or_else(|| anyhow!("juicity pinned-certchain-sha256 must be base64"))?;
@@ -95,7 +96,9 @@ fn decode_pin(value: &str) -> Result<[u8; 32]> {
 
 impl Juicity {
     pub fn parse(server: String, port: u16, options: &mut HashMap<String, String>) -> Result<Self> {
-        if server.is_empty() || port == 0 { bail!("juicity needs a server and a nonzero port"); }
+        if server.is_empty() || port == 0 {
+            bail!("juicity needs a server and a nonzero port");
+        }
         let uuid = crate::proxy::vless::parse_uuid(&options.remove("uuid").ok_or_else(|| anyhow!("juicity needs uuid"))?)?;
         let password = options.remove("password").ok_or_else(|| anyhow!("juicity needs password"))?;
         let skip = match options.remove("skip-cert-verify").as_deref() {
@@ -124,9 +127,15 @@ impl Juicity {
             format!("password={}", self.password),
             format!("congestion-controller={}", self.congestion.name()),
         ];
-        if let Some(sni) = &self.sni { parts.push(format!("sni={sni}")); }
-        if self.skip { parts.push("skip-cert-verify=true".into()); }
-        if let Some(pin) = &self.pinned { parts.push(format!("pinned-certchain-sha256={}", base64::engine::general_purpose::URL_SAFE.encode(pin))); }
+        if let Some(sni) = &self.sni {
+            parts.push(format!("sni={sni}"));
+        }
+        if self.skip {
+            parts.push("skip-cert-verify=true".into());
+        }
+        if let Some(pin) = &self.pinned {
+            parts.push(format!("pinned-certchain-sha256={}", base64::engine::general_purpose::URL_SAFE.encode(pin)));
+        }
         parts
     }
 
@@ -136,7 +145,8 @@ impl Juicity {
                 let provider = Arc::new(rustls::crypto::ring::default_provider());
                 rustls::ClientConfig::builder_with_provider(provider.clone())
                     .with_protocol_versions(&[&rustls::version::TLS13])?
-                    .dangerous().with_custom_certificate_verifier(Arc::new(PinnedChain { pin, provider }))
+                    .dangerous()
+                    .with_custom_certificate_verifier(Arc::new(PinnedChain { pin, provider }))
                     .with_no_client_auth()
             }
             None => crate::proxy::trojan::quic_tls_config(self.skip, b"h3")?,
@@ -146,11 +156,11 @@ impl Juicity {
     }
 
     async fn dial(&self) -> Result<Session> {
-        let peer = crate::util::resolve_proxy(&self.server, self.port).await?
-            .into_iter().next().ok_or_else(|| anyhow!("no juicity server address"))?;
+        let peer = crate::util::resolve_proxy(&self.server, self.port).await?.into_iter().next().ok_or_else(|| anyhow!("no juicity server address"))?;
         let endpoint = match crate::quic_pipe::take()? {
             Some(pipe) => quinn::Endpoint::new_with_abstract_socket(
-                quinn::EndpointConfig::default(), None,
+                quinn::EndpointConfig::default(),
+                None,
                 crate::quic_pipe::DatagramSocket::new(pipe, peer, Target::new(&self.server, self.port)),
                 Arc::new(quinn::TokioRuntime),
             )?,
@@ -165,8 +175,7 @@ impl Juicity {
         let connection = tokio::time::timeout(TIMEOUT, endpoint.connect_with(client, peer, self.sni.as_deref().unwrap_or(&self.server))?).await??;
         crate::util::note_udp_reply(&connection.remote_address());
         let mut token = [0u8; 32];
-        connection.export_keying_material(&mut token, &self.uuid, self.password.as_bytes())
-            .map_err(|_| anyhow!("juicity TLS exporter failed"))?;
+        connection.export_keying_material(&mut token, &self.uuid, self.password.as_bytes()).map_err(|_| anyhow!("juicity TLS exporter failed"))?;
         let mut command = vec![0u8, 0];
         command.extend_from_slice(&self.uuid);
         command.extend_from_slice(&token);
@@ -181,7 +190,8 @@ impl Juicity {
             let (mut send, recv) = session.connection.open_bi().await?;
             send.write_all(&header).await?;
             Ok::<_, anyhow::Error>((send, recv))
-        }).await??;
+        })
+        .await??;
         Ok((Box::new(tokio::io::join(recv, send)), session))
     }
 
@@ -213,7 +223,8 @@ impl Session {
                 stream.write_all(&command).await?;
                 stream.finish()?;
                 Ok::<_, anyhow::Error>(())
-            }).await;
+            })
+            .await;
             if !matches!(result, Ok(Ok(()))) {
                 log::debug!("juicity: authentication failed or timed out");
                 auth.close(0u32.into(), b"authentication failed");
@@ -242,7 +253,14 @@ struct PinnedChain {
 }
 
 impl ServerCertVerifier for PinnedChain {
-    fn verify_server_cert(&self, end: &CertificateDer<'_>, intermediates: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
+    fn verify_server_cert(
+        &self,
+        end: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
         let mut chain: Vec<&[u8]> = vec![end.as_ref()];
         chain.extend(intermediates.iter().map(|c| c.as_ref()));
         if chain_hash(&chain) == self.pin {
@@ -281,8 +299,11 @@ mod tests {
                 tokio::time::timeout(Duration::from_secs(2), connection.closed()).await.expect("detached authentication retained the session");
             });
             let (_, crate::config::ProxyDef::Juicity(node)) = crate::config::parse_proxy(
-                "J=juicity,127.0.0.1,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,sni=localhost,skip-cert-verify=true"
-            ).unwrap() else { panic!() };
+                "J=juicity,127.0.0.1,443,uuid=01010101-0101-0101-0101-010101010101,password=secret,sni=localhost,skip-cert-verify=true",
+            )
+            .unwrap() else {
+                panic!()
+            };
             if udp {
                 let pipe = crate::quic_pipe::through(path, node.open_udp(&Target::new("1.1.1.1", 53))).await.unwrap();
                 waiting.await.unwrap();
@@ -302,8 +323,11 @@ mod tests {
     fn server(cert: &rcgen::CertifiedKey) -> quinn::ServerConfig {
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der()));
         let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
-            .with_single_cert(vec![cert.cert.der().clone()], key).unwrap();
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.cert.der().clone()], key)
+            .unwrap();
         tls.alpn_protocols = vec![b"h3".to_vec()];
         quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()))
     }
@@ -316,9 +340,7 @@ mod tests {
             let (path, endpoint) = crate::quic_pipe::test_server(server(&cert)).unwrap();
             let peer = tokio::spawn(async move {
                 let connection = endpoint.accept().await.unwrap().await.unwrap();
-                let (request, auth) = tokio::join!(connection.accept_bi(), async {
-                    connection.accept_uni().await.unwrap().read_to_end(64).await.unwrap()
-                });
+                let (request, auth) = tokio::join!(connection.accept_bi(), async { connection.accept_uni().await.unwrap().read_to_end(64).await.unwrap() });
                 assert_eq!(&auth[..2], &[0, 0]);
                 assert_eq!(&auth[2..18], &[1; 16]);
                 let mut expected = [0u8; 32];
@@ -355,7 +377,10 @@ mod tests {
             });
             let (_, crate::config::ProxyDef::Juicity(node)) = crate::config::parse_proxy(&format!(
                 "J = juicity, 127.0.0.1, 443, uuid=01010101-0101-0101-0101-010101010101, password=secret, sni=localhost, pinned-certchain-sha256={pin}"
-            )).unwrap() else { panic!() };
+            ))
+            .unwrap() else {
+                panic!()
+            };
             let exchange = async {
                 if udp {
                     let mut pipe = crate::quic_pipe::through(path, node.open_udp(&Target::new("example.com", 53))).await.unwrap();
@@ -382,12 +407,18 @@ mod tests {
     async fn a_different_certificate_chain_fails_the_pin() {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let (path, endpoint) = crate::quic_pipe::test_server(server(&cert)).unwrap();
-        tokio::spawn(async move { let _ = endpoint.accept().await.unwrap().await; });
+        tokio::spawn(async move {
+            let _ = endpoint.accept().await.unwrap().await;
+        });
         let wrong = base64::engine::general_purpose::URL_SAFE.encode([7u8; 32]);
         let (_, crate::config::ProxyDef::Juicity(node)) = crate::config::parse_proxy(&format!(
             "J = juicity, 127.0.0.1, 443, uuid=01010101-0101-0101-0101-010101010101, password=secret, sni=localhost, pinned-certchain-sha256={wrong}"
-        )).unwrap() else { panic!() };
-        let result = tokio::time::timeout(Duration::from_secs(5), crate::quic_pipe::through(path, node.connect(&Target::new("example.com", 443)))).await.unwrap();
+        ))
+        .unwrap() else {
+            panic!()
+        };
+        let result =
+            tokio::time::timeout(Duration::from_secs(5), crate::quic_pipe::through(path, node.connect(&Target::new("example.com", 443)))).await.unwrap();
         assert!(result.is_err());
     }
 

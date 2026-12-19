@@ -25,7 +25,9 @@ pub fn create(address: Ipv4Addr, peer: Ipv4Addr, mtu: u16) -> Result<(tun::Async
         let mut c = tun::Configuration::default();
         c.raw_fd(fd.into_raw_fd()).mtu(mtu);
         #[cfg(target_os = "macos")]
-        c.platform_config(|p| { p.packet_information(true); });
+        c.platform_config(|p| {
+            p.packet_information(true);
+        });
         let dev = tun::create_as_async(&c).map_err(|e| anyhow!("use the TUN device from netops: {e}"))?;
         close_on_exec(&dev);
         return Ok((dev, name));
@@ -64,7 +66,9 @@ fn close_on_exec(dev: &tun::AsyncDevice) {
 async fn serve_tcp_dns(mut tcp: IpStackTcpStream, fake: Arc<FakeDns>) -> Result<()> {
     loop {
         let mut len = [0u8; 2];
-        if tcp.read_exact(&mut len).await.is_err() { return Ok(()); }
+        if tcp.read_exact(&mut len).await.is_err() {
+            return Ok(());
+        }
         let mut query = vec![0u8; usize::from(u16::from_be_bytes(len))];
         tcp.read_exact(&mut query).await?;
         let Some(resp) = fake.handle(&query).await else { return Ok(()) };
@@ -104,13 +108,18 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
     let address = known.as_ref().is_none_or(|t| matches!(t.host, Host::Ip(_)));
     // With a guard, a domain is read too: the name inside may be another service's.
     if stale || (address && (tls || http || intercept)) || guard_sniff {
-        let (read, name) = crate::mitm::sniff_tcp_name(&mut tcp, stale || tls || (guard_sniff && port == 443) || intercept, stale || http || (guard_sniff && port == 80)).await;
+        let (read, name) =
+            crate::mitm::sniff_tcp_name(&mut tcp, stale || tls || (guard_sniff && port == 443) || intercept, stale || http || (guard_sniff && port == 80))
+                .await;
         sniffed_domain = name;
         prefix = read;
     }
     let target = match router.destination(&raw, sniffed_domain.as_deref()) {
         Ok(target) => target,
-        Err(error) => { debug!("TUN {src} -> {raw}: {error:#}"); return; }
+        Err(error) => {
+            debug!("TUN {src} -> {raw}: {error:#}");
+            return;
+        }
     };
     if let Some(kind) = crate::mitm::intercept_for(&router, &target) {
         let tcp = crate::mitm::Prefixed::new(prefix, tcp);
@@ -195,7 +204,9 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     let mut http3 = false;
     if stale || mitm.is_some() || guard_sniff || sniff || webrtc {
         let count = udp.read(&mut buf).await?;
-        if count == 0 { return Ok(()); }
+        if count == 0 {
+            return Ok(());
+        }
         initial.push(buf[..count].to_vec());
         if crate::mitm::quic_sni::is_initial(&initial[0]) {
             let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
@@ -205,17 +216,26 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
                     http3 = hello.http3;
                     break;
                 }
-                if initial.len() >= 8 || initial.iter().map(Vec::len).sum::<usize>() >= 65536 { break; }
-                let Ok(read) = tokio::time::timeout_at(deadline, udp.read(&mut buf)).await else { break; };
+                if initial.len() >= 8 || initial.iter().map(Vec::len).sum::<usize>() >= 65536 {
+                    break;
+                }
+                let Ok(read) = tokio::time::timeout_at(deadline, udp.read(&mut buf)).await else {
+                    break;
+                };
                 let count = read?;
-                if count == 0 { break; }
+                if count == 0 {
+                    break;
+                }
                 initial.push(buf[..count].to_vec());
             }
         }
     }
     let target = match router.destination(&raw, sniffed_domain.as_deref()) {
         Ok(target) => target,
-        Err(error) => { debug!("TUN UDP {} -> {raw}: {error:#}", udp.local_addr()); return Ok(()); }
+        Err(error) => {
+            debug!("TUN UDP {} -> {raw}: {error:#}", udp.local_addr());
+            return Ok(());
+        }
     };
     let decrypt_quic = http3 && mitm.is_some_and(|m| m.matches(&target.host_str(), dst.port()));
     if decrypt_quic {
@@ -224,7 +244,9 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
         let (pipe, mut bridge) = crate::udp::pipe_pair();
         let service = crate::mitm::serve_quic(pipe, peer, router, target.clone(), ctx);
         let io = async {
-            for data in initial { bridge.tx.send(Packet { addr: peer.into(), data }).await.map_err(|_| anyhow!("MITM QUIC service closed"))?; }
+            for data in initial {
+                bridge.tx.send(Packet { addr: peer.into(), data }).await.map_err(|_| anyhow!("MITM QUIC service closed"))?;
+            }
             loop {
                 tokio::select! {
                     read = udp.read(&mut buf) => {
@@ -253,7 +275,10 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     };
     let mut pipe = match router.open_udp_decided(&decision, &target).await {
         Ok(pipe) => pipe,
-        Err(error) => { let _ = udp.refuse(); return Err(error); }
+        Err(error) => {
+            let _ = udp.refuse();
+            return Err(error);
+        }
     };
     let live = crate::live::UdpLive::new(router.udp_meta(&target, &ctx, &decision));
     debug!("TUN UDP {} -> {target}: flow open", udp.local_addr());
@@ -278,7 +303,9 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
         // flow whose app went quiet would otherwise never expire.
         let mut last_activity = tokio::time::Instant::now();
         loop {
-            if live.is_closed() { break Ok(()); }
+            if live.is_closed() {
+                break Ok(());
+            }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_millis(250)) => {
                     if last_activity.elapsed() >= UDP_IDLE { break Ok(()); }
@@ -328,16 +355,25 @@ pub async fn serve_lan_dns(socket: tokio::net::UdpSocket, fake: Arc<FakeDns>, ha
     let mut buf = vec![0u8; 4096];
     loop {
         let (n, peer) = socket.recv_from(&mut buf).await?;
-        if !handle.current().lan().admits(peer.ip()) { continue; }
+        if !handle.current().lan().admits(peer.ip()) {
+            continue;
+        }
         let query = buf[..n].to_vec();
         let (socket, fake) = (socket.clone(), fake.clone());
         tokio::spawn(async move {
-            if let Some(answer) = fake.handle(&query).await { let _ = socket.send_to(&answer, peer).await; }
+            if let Some(answer) = fake.handle(&query).await {
+                let _ = socket.send_to(&answer, peer).await;
+            }
         });
     }
 }
 
-pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(dev: D, mtu: u16, handle: Arc<RouterHandle>, fake: Arc<FakeDns>) -> Result<()> {
+pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(
+    dev: D,
+    mtu: u16,
+    handle: Arc<RouterHandle>,
+    fake: Arc<FakeDns>,
+) -> Result<()> {
     let mut cfg = IpStackConfig::default();
     cfg.mtu(mtu).map_err(|e| anyhow!("ipstack mtu: {e:?}"))?;
     cfg.udp_timeout(UDP_IDLE);
@@ -359,7 +395,9 @@ pub async fn serve<D: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
             IpStackStream::UnknownTransport(packet) => {
                 let router = handle.current();
                 tokio::spawn(async move {
-                    if let Err(error) = crate::icmp::forward(packet, router).await { debug!("ICMP: {error:#}"); }
+                    if let Err(error) = crate::icmp::forward(packet, router).await {
+                        debug!("ICMP: {error:#}");
+                    }
                 });
             }
             _ => {}
@@ -522,8 +560,10 @@ mod tests {
         let fake = Arc::new(FakeDns::new(Ipv4Addr::new(198, 18, 0, 0), 15, vec![]));
         let _installed = crate::fakeip::install(fake.pool().clone());
         let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nDOMAIN,localhost,DIRECT\nFINAL,REJECT").unwrap()).unwrap());
-        for (dst, reaches) in [(SocketAddr::new(fake.alloc("localhost").into(), echo.local_addr().unwrap().port()), true),
-                               (SocketAddr::new(Ipv4Addr::new(198, 18, 0, 250).into(), echo.local_addr().unwrap().port()), false)] {
+        for (dst, reaches) in [
+            (SocketAddr::new(fake.alloc("localhost").into(), echo.local_addr().unwrap().port()), true),
+            (SocketAddr::new(Ipv4Addr::new(198, 18, 0, 250).into(), echo.local_addr().unwrap().port()), false),
+        ] {
             let (device, mut wire) = tokio::io::duplex(4096);
             let mut stack = IpStack::new(IpStackConfig::default(), device);
             wire.write_all(&query("10.0.0.5:43212".parse().unwrap(), dst)).await.unwrap();

@@ -7,10 +7,10 @@
 //! interface. `allow-other-interface` falls back to the physical egress when the interface
 //! is missing; otherwise connections fail.
 
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
@@ -47,8 +47,12 @@ impl Config {
         parts.push("direct".into());
         if !self.interface.is_empty() {
             parts.push(format!("interface={}", self.interface));
-            if self.allow_other_interface { parts.push("allow-other-interface=true".into()); }
-            if self.dns_follow_interface { parts.push("dns-follow-interface=true".into()); }
+            if self.allow_other_interface {
+                parts.push("allow-other-interface=true".into());
+            }
+            if self.dns_follow_interface {
+                parts.push("dns-follow-interface=true".into());
+            }
         }
     }
 }
@@ -69,7 +73,9 @@ impl BoundDirect {
     /// The binding for new connections; `None` falls back to the normal egress.
     pub(crate) async fn binding(&self) -> Result<Option<Binding>> {
         if let Some((at, b)) = self.cache.lock().as_ref() {
-            if at.elapsed() < REFRESH { return Ok(b.clone()); }
+            if at.elapsed() < REFRESH {
+                return Ok(b.clone());
+            }
         }
         let config = self.config.clone();
         let binding = tokio::task::spawn_blocking(move || lookup(&config)).await??;
@@ -90,16 +96,19 @@ impl BoundDirect {
 fn lookup(config: &Config) -> Result<Option<Binding>> {
     let iface = &config.interface;
     let Some(if_index) = crate::sysnet::if_index(iface) else {
-        if config.allow_other_interface { return Ok(None); }
+        if config.allow_other_interface {
+            return Ok(None);
+        }
         bail!("interface {iface} is not available (allow-other-interface=true falls back to the normal egress)");
     };
     // In enhanced mode our own /1 routes would capture sockets bound to another interface.
     if crate::util::egress_index().is_some_and(|egress| egress != if_index) {
         crate::sysnet::ensure_bound_scoped_default(iface)?;
     }
-    let dns = config.dns_follow_interface.then(|| {
-        crate::policy::interface_dns(iface).into_iter().map(|ip| SocketAddr::new(ip, 53)).collect::<Vec<_>>()
-    }).filter(|servers| !servers.is_empty());
+    let dns = config
+        .dns_follow_interface
+        .then(|| crate::policy::interface_dns(iface).into_iter().map(|ip| SocketAddr::new(ip, 53)).collect::<Vec<_>>())
+        .filter(|servers| !servers.is_empty());
     if config.dns_follow_interface && dns.is_none() {
         log::debug!("DIRECT via {iface}: the interface has no DNS servers; using the normal resolver");
     }
@@ -138,7 +147,9 @@ mod tests {
     async fn bound_connections_use_the_interface() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move { let _ = listener.accept().await; });
+        tokio::spawn(async move {
+            let _ = listener.accept().await;
+        });
         let loopback = if cfg!(target_os = "linux") { "lo" } else { "lo0" };
         let bound = BoundDirect::new(Config { interface: loopback.into(), ..Default::default() });
         let b = bound.binding().await.unwrap().unwrap();

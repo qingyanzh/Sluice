@@ -24,15 +24,29 @@ pub enum Value {
 pub type Dict = HashMap<String, Value>;
 
 impl Value {
-    pub fn text(&self) -> Option<&str> { match self { Value::Text(t) if !t.is_empty() => Some(t), _ => None } }
-    pub fn list(&self) -> &[String] { match self { Value::List(items) => items, _ => &[] } }
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Value::Text(t) if !t.is_empty() => Some(t),
+            _ => None,
+        }
+    }
+    pub fn list(&self) -> &[String] {
+        match self {
+            Value::List(items) => items,
+            _ => &[],
+        }
+    }
 }
 
 /// Text of `field` in `dict`, when present and not empty.
-pub fn text(dict: Option<&Dict>, field: &str) -> Option<String> { dict?.get(field)?.text().map(str::to_string) }
+pub fn text(dict: Option<&Dict>, field: &str) -> Option<String> {
+    dict?.get(field)?.text().map(str::to_string)
+}
 
 /// The text items of the array `field`.
-pub fn list(dict: Option<&Dict>, field: &str) -> Vec<String> { dict.and_then(|d| d.get(field)).map(|v| v.list().to_vec()).unwrap_or_default() }
+pub fn list(dict: Option<&Dict>, field: &str) -> Vec<String> {
+    dict.and_then(|d| d.get(field)).map(|v| v.list().to_vec()).unwrap_or_default()
+}
 
 /// Where keys are read from: the live store, or a fixed table in tests.
 pub trait Source {
@@ -43,7 +57,9 @@ pub trait Source {
 }
 
 impl Source for HashMap<String, Dict> {
-    fn get(&self, key: &str) -> Option<Dict> { HashMap::get(self, key).cloned() }
+    fn get(&self, key: &str) -> Option<Dict> {
+        HashMap::get(self, key).cloned()
+    }
     fn keys(&self, pattern: &str) -> Vec<String> {
         let Ok(re) = regex::Regex::new(&format!("^(?:{pattern})$")) else { return Vec::new() };
         let mut keys: Vec<String> = HashMap::keys(self).filter(|k| re.is_match(k)).cloned().collect();
@@ -57,7 +73,10 @@ pub use imp::{Publisher, Store};
 
 /// A dictionary to publish: field name → text or list of texts.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Field { Text(String), List(Vec<String>) }
+pub enum Field {
+    Text(String),
+    List(Vec<String>),
+}
 
 #[cfg(target_os = "macos")]
 mod imp {
@@ -101,8 +120,14 @@ mod imp {
         static kCFTypeDictionaryKeyCallBacks: c_void;
         static kCFTypeDictionaryValueCallBacks: c_void;
         fn CFArrayCreate(alloc: CFRef, values: *const CFRef, count: isize, callbacks: *const c_void) -> CFRef;
-        fn CFDictionaryCreate(alloc: CFRef, keys: *const CFRef, values: *const CFRef, count: isize,
-                              key_callbacks: *const c_void, value_callbacks: *const c_void) -> CFRef;
+        fn CFDictionaryCreate(
+            alloc: CFRef,
+            keys: *const CFRef,
+            values: *const CFRef,
+            count: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> CFRef;
     }
 
     /// A session that publishes temporary keys: configd removes them when the session ends,
@@ -113,7 +138,13 @@ mod imp {
     unsafe impl Send for Publisher {}
 
     impl Publisher {
-        pub fn open() -> Option<Self> { Store::open().map(|store| { let session = Publisher(store.0); std::mem::forget(store); session }) }
+        pub fn open() -> Option<Self> {
+            Store::open().map(|store| {
+                let session = Publisher(store.0);
+                std::mem::forget(store);
+                session
+            })
+        }
 
         /// Replaces `key` with `fields` as a temporary value of this session.
         pub fn publish(&self, key: &str, fields: &[(&str, super::Field)]) -> bool {
@@ -136,18 +167,30 @@ mod imp {
                             array
                         }
                     };
-                    if value.is_null() { continue; }
+                    if value.is_null() {
+                        continue;
+                    }
                     owned.push(value);
                     keys.push(name);
                     values.push(value);
                 }
-                let dict = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), values.as_ptr(), keys.len() as isize,
-                                              &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                let dict = CFDictionaryCreate(
+                    std::ptr::null(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    keys.len() as isize,
+                    &kCFTypeDictionaryKeyCallBacks,
+                    &kCFTypeDictionaryValueCallBacks,
+                );
                 SCDynamicStoreRemoveValue(self.0, cf_key);
                 let ok = !dict.is_null() && SCDynamicStoreAddTemporaryValue(self.0, cf_key, dict) != 0;
-                if !dict.is_null() { CFRelease(dict); }
+                if !dict.is_null() {
+                    CFRelease(dict);
+                }
                 CFRelease(cf_key);
-                for cf in owned { CFRelease(cf); }
+                for cf in owned {
+                    CFRelease(cf);
+                }
                 ok
             }
         }
@@ -167,7 +210,9 @@ mod imp {
     impl Drop for Publisher {
         // SAFETY: the session was created by SCDynamicStoreCreate and is released once; its
         // temporary keys go with it.
-        fn drop(&mut self) { unsafe { CFRelease(self.0) } }
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) }
+        }
     }
 
     /// An open connection to the dynamic store (configd), for one reading.
@@ -191,7 +236,9 @@ mod imp {
 
     impl Drop for Store {
         // SAFETY: the store was created by SCDynamicStoreCreate and is released once.
-        fn drop(&mut self) { unsafe { CFRelease(self.0) } }
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) }
+        }
     }
 
     impl Source for Store {
@@ -203,7 +250,9 @@ mod imp {
             unsafe {
                 let value = SCDynamicStoreCopyValue(self.0, key);
                 CFRelease(key);
-                if value.is_null() { return None; }
+                if value.is_null() {
+                    return None;
+                }
                 let dict = (CFGetTypeID(value) == CFDictionaryGetTypeID()).then(|| dictionary(value));
                 CFRelease(value);
                 dict
@@ -217,7 +266,9 @@ mod imp {
             unsafe {
                 let list = SCDynamicStoreCopyKeyList(self.0, pattern);
                 CFRelease(pattern);
-                if list.is_null() { return Vec::new(); }
+                if list.is_null() {
+                    return Vec::new();
+                }
                 let keys = value(list).list().to_vec();
                 CFRelease(list);
                 keys
@@ -244,9 +295,13 @@ mod imp {
     /// # Safety
     /// `cf` must be null or a live Core Foundation object.
     unsafe fn value(cf: CFRef) -> Value {
-        if cf.is_null() { return Value::Other; }
+        if cf.is_null() {
+            return Value::Other;
+        }
         let kind = CFGetTypeID(cf);
-        if kind == CFStringGetTypeID() { return string(cf).map_or(Value::Other, Value::Text); }
+        if kind == CFStringGetTypeID() {
+            return string(cf).map_or(Value::Other, Value::Text);
+        }
         if kind == CFDataGetTypeID() {
             let length = CFDataGetLength(cf).max(0) as usize;
             let bytes = CFDataGetBytePtr(cf);
@@ -262,10 +317,14 @@ mod imp {
     /// # Safety
     /// `cf` must be null or a live Core Foundation object.
     unsafe fn string(cf: CFRef) -> Option<String> {
-        if cf.is_null() || CFGetTypeID(cf) != CFStringGetTypeID() { return None; }
+        if cf.is_null() || CFGetTypeID(cf) != CFStringGetTypeID() {
+            return None;
+        }
         let size = CFStringGetMaximumSizeForEncoding(CFStringGetLength(cf), UTF8) + 1;
         let mut buffer = vec![0 as c_char; size.max(1) as usize];
-        if CFStringGetCString(cf, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) == 0 { return None; }
+        if CFStringGetCString(cf, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) == 0 {
+            return None;
+        }
         Some(std::ffi::CStr::from_ptr(buffer.as_ptr()).to_string_lossy().into_owned())
     }
 
@@ -277,7 +336,9 @@ mod imp {
         /// a key that is not there succeeds. Root's path is checked in the test VM.
         #[test]
         fn publishing_is_refused_to_a_user_and_removing_nothing_succeeds() {
-            if unsafe { libc::geteuid() } == 0 { return; }
+            if unsafe { libc::geteuid() } == 0 {
+                return;
+            }
             let publisher = Publisher::open().expect("configd");
             let key = "State:/Network/Service/dev.sluice.Sluice.unit-test/DNS";
             assert!(!publisher.publish(key, &[("ServerAddresses", super::super::Field::List(vec!["192.0.2.1".into()]))]));
@@ -306,12 +367,16 @@ pub fn interface_addresses(interface: &str) -> Option<Vec<std::net::IpAddr>> {
     // addresses are copied out before freeing.
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 { return None; }
+        if libc::getifaddrs(&mut list) != 0 {
+            return None;
+        }
         let mut cursor = list;
         while !cursor.is_null() {
             let entry = &*cursor;
             cursor = entry.ifa_next;
-            if entry.ifa_name.is_null() || std::ffi::CStr::from_ptr(entry.ifa_name).to_bytes() != interface.as_bytes() || entry.ifa_addr.is_null() { continue; }
+            if entry.ifa_name.is_null() || std::ffi::CStr::from_ptr(entry.ifa_name).to_bytes() != interface.as_bytes() || entry.ifa_addr.is_null() {
+                continue;
+            }
             match i32::from((*entry.ifa_addr).sa_family) {
                 libc::AF_INET => {
                     let sin = &*(entry.ifa_addr as *const libc::sockaddr_in);

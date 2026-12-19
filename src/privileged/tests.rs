@@ -7,14 +7,21 @@ fn the_web_login_pass_is_only_its_template() {
     let ip = |a: &str| a.parse::<IpAddr>().unwrap();
     let pass = CaptivePass { interface: "en0".into(), portal: vec![ip("203.0.113.9"), ip("2001:db8::9")], dns: vec![ip("192.168.1.1")] };
     let rules = captive_rules(&pass, Some(258), Some(65)).unwrap();
-    assert_eq!(rules.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>(), [
-        "pass out quick on en0 proto tcp to any port { 80, 443 } user 258 flags any no state",
-        "pass out quick on en0 proto tcp to { 203.0.113.9, 2001:db8::9 } port { 80, 443 } flags any no state",
-        "pass out quick on en0 proto { tcp, udp } to { 192.168.1.1 } port 53 user 65 flags any no state",
-    ]);
+    assert_eq!(
+        rules.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>(),
+        [
+            "pass out quick on en0 proto tcp to any port { 80, 443 } user 258 flags any no state",
+            "pass out quick on en0 proto tcp to { 203.0.113.9, 2001:db8::9 } port { 80, 443 } flags any no state",
+            "pass out quick on en0 proto { tcp, udp } to { 192.168.1.1 } port 53 user 65 flags any no state",
+        ]
+    );
     let without = captive_rules(&pass, None, None).unwrap();
     assert!(!without.contains("user"), "a missing account adds no rule, never one for everyone: {without}");
-    let refused = |change: &dyn Fn(&mut CaptivePass)| { let mut p = pass.clone(); change(&mut p); captive_rules(&p, Some(258), Some(65)).is_err() };
+    let refused = |change: &dyn Fn(&mut CaptivePass)| {
+        let mut p = pass.clone();
+        change(&mut p);
+        captive_rules(&p, Some(258), Some(65)).is_err()
+    };
     assert!(refused(&|p| p.interface = "utun4".into()), "never Sluice's tunnel");
     assert!(refused(&|p| p.interface = "en0 all".into()), "an interface is one name");
     assert!(refused(&|p| p.interface = "lo0".into()));
@@ -33,14 +40,24 @@ fn netops_clears_a_pass_its_core_left() {
     let (core, ops) = UnixStream::pair().unwrap();
     let calls = std::sync::Arc::new(Mutex::new(Vec::<Option<String>>::new()));
     let log = calls.clone();
-    let server = std::thread::spawn(move || serve(ops, Host {
-        exec: Box::new(|_, _| bail!("unused")),
-        open_utun: Box::new(|_, _, _| bail!("unused")),
-        bind_udp: Box::new(|_| bail!("unused")),
-        journal: crate::sysnet::DnsJournal::at(std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy()),
-        tunnel_dns: Box::new(|_| Ok(())),
-        captive_pf: Box::new(move |rules| { log.lock().push(rules.map(str::to_string)); Ok(()) }),
-    }));
+    let server = std::thread::spawn(move || {
+        serve(
+            ops,
+            Host {
+                exec: Box::new(|_, _| bail!("unused")),
+                open_utun: Box::new(|_, _, _| bail!("unused")),
+                bind_udp: Box::new(|_| bail!("unused")),
+                journal: crate::sysnet::DnsJournal::at(
+                    std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy(),
+                ),
+                tunnel_dns: Box::new(|_| Ok(())),
+                captive_pf: Box::new(move |rules| {
+                    log.lock().push(rules.map(str::to_string));
+                    Ok(())
+                }),
+            },
+        )
+    });
     let remote = Remote::new(core, false);
     let call = |op: Op| -> Result<String> {
         let stream = remote.stream.lock();
@@ -60,7 +77,9 @@ fn netops_clears_a_pass_its_core_left() {
     assert_eq!(calls[1], None, "the core is gone: its pass goes with it");
 }
 
-fn s(args: &[&str]) -> Vec<String> { args.iter().map(|a| a.to_string()).collect() }
+fn s(args: &[&str]) -> Vec<String> {
+    args.iter().map(|a| a.to_string()).collect()
+}
 
 #[test]
 fn changing_commands_are_told_apart_from_reads() {
@@ -112,7 +131,7 @@ fn the_whitelist_allows_what_the_core_does_and_nothing_else() {
     // IPv6 held back on a network without it: exactly the two halves, on this core's own
     // tunnel, as a blackhole; and their removal.
     for half in crate::sysnet::HELD_IPV6.into_iter().chain(crate::sysnet::IPV6_BARRIER) {
-        for action in ["add","change"] {
+        for action in ["add", "change"] {
             check("route", &s(&["-n", action, "-inet6", "-net", half, "-interface", "utun5", "-blackhole"]), own).unwrap();
         }
         check("route", &s(&["-n", "delete", "-inet6", "-net", half, "-interface", "utun5"]), own).unwrap();
@@ -154,14 +173,27 @@ fn netops_checks_runs_and_hands_over_descriptors() {
     let dns_log = dns_calls.clone();
     let (tunnel_end, test_end) = UnixStream::pair().unwrap();
     let tunnel = Mutex::new(Some(OwnedFd::from(tunnel_end)));
-    let server = std::thread::spawn(move || serve(ops, Host {
-        exec: Box::new(move |program, args| { log.lock().push(format!("{program} {}", args.join(" "))); Ok("done".into()) }),
-        open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
-        bind_udp: Box::new(|addr| Ok(OwnedFd::from(std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), 0))?))),
-        journal: crate::sysnet::DnsJournal::at(std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy()),
-        tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
-        captive_pf: Box::new(|_| Ok(())),
-    }));
+    let server = std::thread::spawn(move || {
+        serve(
+            ops,
+            Host {
+                exec: Box::new(move |program, args| {
+                    log.lock().push(format!("{program} {}", args.join(" ")));
+                    Ok("done".into())
+                }),
+                open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
+                bind_udp: Box::new(|addr| Ok(OwnedFd::from(std::net::UdpSocket::bind(SocketAddr::new(addr.ip(), 0))?))),
+                journal: crate::sysnet::DnsJournal::at(
+                    std::env::temp_dir().join(format!("sluice-netops-unused-{:032x}", rand::random::<u128>())).to_string_lossy(),
+                ),
+                tunnel_dns: Box::new(move |dns| {
+                    dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}")));
+                    Ok(())
+                }),
+                captive_pf: Box::new(|_| Ok(())),
+            },
+        )
+    });
     let remote = Remote::new(core, false);
     let call = |op: Op| -> Result<(String, Option<OwnedFd>)> {
         let stream = remote.stream.lock();
@@ -250,10 +282,21 @@ fn a_reply_nobody_read_does_not_fail_the_calls_after_it() {
 /// than reading on into the middle of frames.
 #[test]
 fn a_channel_that_lost_its_framing_is_not_read_again() {
-    for garbage in [&[0u8, 0][..], &serde_json::to_vec(&Reply { id: 7, result: Ok(String::new()), fd: false }).map(|body| { let mut f = (body.len() as u32).to_be_bytes().to_vec(); f.extend(body); f }).unwrap()] {
+    for garbage in [
+        &[0u8, 0][..],
+        &serde_json::to_vec(&Reply { id: 7, result: Ok(String::new()), fd: false })
+            .map(|body| {
+                let mut f = (body.len() as u32).to_be_bytes().to_vec();
+                f.extend(body);
+                f
+            })
+            .unwrap(),
+    ] {
         let (ours, mut theirs) = UnixStream::pair().unwrap();
         theirs.write_all(garbage).unwrap();
-        if garbage.len() == 2 { theirs.shutdown(std::net::Shutdown::Write).unwrap(); }
+        if garbage.len() == 2 {
+            theirs.shutdown(std::net::Shutdown::Write).unwrap();
+        }
         let remote = Remote::new(ours, false);
         let first = exchange(&remote, |id| SocketRequest { id, v6: false, udp: false }).unwrap_err();
         assert!(format!("{first:#}").contains("lost its framing"), "{first:#}");
@@ -276,17 +319,25 @@ fn netops_puts_back_what_a_vanished_core_left() {
     let (tunnel_end, _test_end) = UnixStream::pair().unwrap();
     let tunnel = Mutex::new(Some(OwnedFd::from(tunnel_end)));
     let at = journal.clone();
-    let server = std::thread::spawn(move || serve(ops, Host {
-        exec: Box::new(move |program, args| {
-            log.lock().push(format!("{program} {}", args.join(" ")));
-            Ok(if args.first().map(String::as_str) == Some("-n") && program.ends_with("sysctl") { "0\n".into() } else { String::new() })
-        }),
-        open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
-        bind_udp: Box::new(|_| bail!("unused")),
-        journal: crate::sysnet::DnsJournal::at(at),
-        tunnel_dns: Box::new(move |dns| { dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}"))); Ok(()) }),
-        captive_pf: Box::new(|_| Ok(())),
-    }));
+    let server = std::thread::spawn(move || {
+        serve(
+            ops,
+            Host {
+                exec: Box::new(move |program, args| {
+                    log.lock().push(format!("{program} {}", args.join(" ")));
+                    Ok(if args.first().map(String::as_str) == Some("-n") && program.ends_with("sysctl") { "0\n".into() } else { String::new() })
+                }),
+                open_utun: Box::new(move |_, _, _| Ok((tunnel.lock().take().unwrap(), "utun7".into()))),
+                bind_udp: Box::new(|_| bail!("unused")),
+                journal: crate::sysnet::DnsJournal::at(at),
+                tunnel_dns: Box::new(move |dns| {
+                    dns_log.lock().push(dns.map(|(i, s)| format!("{i} {s:?}")));
+                    Ok(())
+                }),
+                captive_pf: Box::new(|_| Ok(())),
+            },
+        )
+    });
     let remote = Remote::new(core, false);
     let call = |op: Op| -> Result<String> {
         let stream = remote.stream.lock();
@@ -318,13 +369,16 @@ fn netops_puts_back_what_a_vanished_core_left() {
     dns_calls.lock().clear();
     drop(remote);
     server.join().unwrap().unwrap();
-    assert_eq!(*ran.lock(), [
-        "networksetup -setdnsservers Wi-Fi 192.0.2.53",
-        "networksetup -setdnsservers USB LAN Empty",
-        "/usr/sbin/sysctl -w net.inet.ip.forwarding=0",
-        "route -n delete -ifscope en0 -net default",
-        "route -n delete -net 0.0.0.0/1",
-    ]);
+    assert_eq!(
+        *ran.lock(),
+        [
+            "networksetup -setdnsservers Wi-Fi 192.0.2.53",
+            "networksetup -setdnsservers USB LAN Empty",
+            "/usr/sbin/sysctl -w net.inet.ip.forwarding=0",
+            "route -n delete -ifscope en0 -net default",
+            "route -n delete -net 0.0.0.0/1",
+        ]
+    );
     assert!(!std::path::Path::new(&journal).exists(), "a restored journal is removed");
     assert_eq!(*dns_calls.lock(), [None], "the tunnel's DNS a vanished core left is removed");
 }

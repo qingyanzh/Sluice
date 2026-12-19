@@ -46,15 +46,9 @@ impl Config {
         let addresses = raw_addresses
             .split('|')
             .filter(|v| !v.is_empty() && *v != "auto")
-            .map(|v| {
-                v.parse()
-                    .map_err(|_| anyhow!("invalid MASQUE local-address"))
-            })
+            .map(|v| v.parse().map_err(|_| anyhow!("invalid MASQUE local-address")))
             .collect::<Result<Vec<IpCidr>>>()?;
-        if addresses.len() > 2
-            || addresses.len() == 2
-                && addresses[0].address().version() == addresses[1].address().version()
-        {
+        if addresses.len() > 2 || addresses.len() == 2 && addresses[0].address().version() == addresses[1].address().version() {
             bail!("MASQUE needs one local-address per IP family");
         }
         let path = params.remove("path").unwrap_or_else(|| "/".into());
@@ -63,14 +57,10 @@ impl Config {
         }
         let username = params.remove("username");
         let password = params.remove("password");
-        if username.is_some() != password.is_some()
-            || username.as_ref().is_some_and(|v| v.contains(':'))
-        {
+        if username.is_some() != password.is_some() || username.as_ref().is_some_and(|v| v.contains(':')) {
             bail!("invalid MASQUE Basic credentials");
         }
-        let mtu = params
-            .remove("mtu")
-            .map_or(Ok(1280), |v| v.parse::<usize>())?;
+        let mtu = params.remove("mtu").map_or(Ok(1280), |v| v.parse::<usize>())?;
         if !(1280..=9000).contains(&mtu) {
             bail!("MASQUE mtu must be 1280 through 9000");
         }
@@ -91,10 +81,7 @@ impl Config {
             http3,
             identity,
             sni: params.remove("sni"),
-            skip: matches!(
-                params.remove("skip-cert-verify").as_deref(),
-                Some("true" | "1")
-            ),
+            skip: matches!(params.remove("skip-cert-verify").as_deref(), Some("true" | "1")),
         })
     }
     pub fn parts(&self) -> Vec<String> {
@@ -105,23 +92,11 @@ impl Config {
             format!("path={}", self.path),
             format!(
                 "local-address={}",
-                if self.addresses.is_empty() {
-                    "auto".to_string()
-                } else {
-                    self.addresses
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect::<Vec<_>>()
-                        .join("|")
-                }
+                if self.addresses.is_empty() { "auto".to_string() } else { self.addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join("|") }
             ),
             format!("mtu={}", self.mtu),
         ];
-        for (key, value) in [
-            ("sni", &self.sni),
-            ("username", &self.username),
-            ("password", &self.password),
-        ] {
+        for (key, value) in [("sni", &self.sni), ("username", &self.username), ("password", &self.password)] {
             if let Some(value) = value {
                 parts.push(format!("{key}={value}"));
             }
@@ -164,70 +139,33 @@ impl Masque {
         self.config.http3
     }
     pub fn new(config: Config) -> Result<Self> {
-        let transport = Transport::http2_identity(
-            config.server.clone(),
-            config.port,
-            config.sni.clone(),
-            config.skip,
-            &config.identity,
-        )?;
-        Ok(Self {
-            config,
-            transport,
-            live: Mutex::new(None),
-        })
+        let transport = Transport::http2_identity(config.server.clone(), config.port, config.sni.clone(), config.skip, &config.identity)?;
+        Ok(Self { config, transport, live: Mutex::new(None) })
     }
     async fn current(&self) -> Result<Arc<Live>> {
         let mut cache = self.live.lock().await;
         let supplied = crate::transport::supplied() || crate::quic_pipe::supplied();
         let route = if supplied { crate::quic_pipe::route() } else { Some(Vec::new()) };
         if route.is_some() {
-            if let Some(live) = cache
-                .as_ref()
-                .filter(|v| v.route == route && v.tasks.iter().all(|task| !task.is_finished()))
-            {
+            if let Some(live) = cache.as_ref().filter(|v| v.route == route && v.tasks.iter().all(|task| !task.is_finished())) {
                 return Ok(live.clone());
             }
         }
         let config = &self.config;
-        let host = if config.server.contains(':') {
-            format!("[{}]", config.server)
-        } else {
-            config.server.clone()
-        };
-        let mut request = http::Request::builder()
-            .method("CONNECT")
-            .uri(format!("https://{host}:{}{}", config.port, config.path))
-            .header("capsule-protocol", "?1");
+        let host = if config.server.contains(':') { format!("[{}]", config.server) } else { config.server.clone() };
+        let mut request =
+            http::Request::builder().method("CONNECT").uri(format!("https://{host}:{}{}", config.port, config.path)).header("capsule-protocol", "?1");
         if let Some((user, pass)) = config.username.as_ref().zip(config.password.as_ref()) {
-            request = request.header(
-                "proxy-authorization",
-                format!(
-                    "Basic {}",
-                    base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
-                ),
-            );
+            request = request.header("proxy-authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))));
         }
         let mut request = request.body(())?;
         let (wire, datagrams) = if config.http3 {
-            request
-                .extensions_mut()
-                .insert(h3::ext::Protocol::CONNECT_IP);
+            request.extensions_mut().insert(h3::ext::Protocol::CONNECT_IP);
             let mut tls = crate::proxy::trojan::quic_tls_config(config.skip, b"h3")?;
             config.identity.apply(&mut tls)?;
-            crate::proxy::h3_tunnel::open(
-                &config.server,
-                config.port,
-                config.sni.as_deref(),
-                tls,
-                request,
-                true,
-            )
-            .await?
+            crate::proxy::h3_tunnel::open(&config.server, config.port, config.sni.as_deref(), tls, request, true).await?
         } else {
-            request
-                .extensions_mut()
-                .insert(h2::ext::Protocol::from_static("connect-ip"));
+            request.extensions_mut().insert(h2::ext::Protocol::from_static("connect-ip"));
             let wire = tokio::time::timeout(Duration::from_secs(15), async {
                 crate::proxy::h2_connect::request_tunnel(self.transport.connect().await?, request).await
             })
@@ -236,15 +174,8 @@ impl Masque {
         };
         let (mut read, mut write) = tokio::io::split(wire);
         let mut requested = Vec::new();
-        let dynamic = vec![
-            "0.0.0.0/0".parse::<IpCidr>().expect("static CIDR"),
-            "::/0".parse::<IpCidr>().expect("static CIDR"),
-        ];
-        let requested_addresses = if config.addresses.is_empty() {
-            &dynamic
-        } else {
-            &config.addresses
-        };
+        let dynamic = vec!["0.0.0.0/0".parse::<IpCidr>().expect("static CIDR"), "::/0".parse::<IpCidr>().expect("static CIDR")];
+        let requested_addresses = if config.addresses.is_empty() { &dynamic } else { &config.addresses };
         for (index, address) in requested_addresses.iter().enumerate() {
             varint((index + 1) as u64, &mut requested);
             match IpAddr::from(address.address()) {
@@ -293,20 +224,19 @@ impl Masque {
             caps.medium = Medium::Ip;
             caps.max_transmission_unit = if IpAddr::from(address.address()).is_ipv4() {
                 datagrams.as_ref().and_then(|d| d.max_payload_size()).map_or(config.mtu, |size| config.mtu.min(size.saturating_sub(1)))
-            } else { config.mtu };
-            log::debug!("MASQUE IP MTU {} (configured {}, HTTP datagram capacity {:?})", caps.max_transmission_unit, config.mtu, datagrams.as_ref().and_then(|d| d.max_payload_size()));
-            let device = crate::proxy::wireguard::Device {
-                rx,
-                tx: tokio_util::sync::PollSender::new(outgoing.clone()),
-                caps,
-                fragments: Default::default(),
+            } else {
+                config.mtu
             };
+            log::debug!(
+                "MASQUE IP MTU {} (configured {}, HTTP datagram capacity {:?})",
+                caps.max_transmission_unit,
+                config.mtu,
+                datagrams.as_ref().and_then(|d| d.max_payload_size())
+            );
+            let device = crate::proxy::wireguard::Device { rx, tx: tokio_util::sync::PollSender::new(outgoing.clone()), caps, fragments: Default::default() };
             let mut interface = iface::Config::new(HardwareAddress::Ip);
             interface.random_seed = rand::random();
-            nets.push(Net::new(
-                device,
-                NetConfig::new(interface, *address, vec![address.address()]),
-            ));
+            nets.push(Net::new(device, NetConfig::new(interface, *address, vec![address.address()])));
         }
         let raw_outgoing = outgoing.clone();
         let mtu = datagrams.as_ref().and_then(|d| d.max_payload_size()).map_or(config.mtu, |size| config.mtu.min(size.saturating_sub(1)));
@@ -322,7 +252,11 @@ impl Masque {
                             continue;
                         }
                     }
-                    log::debug!("MASQUE reliable fallback: {} bytes, HTTP datagram capacity {:?}", payload.len(), outgoing_datagrams.as_ref().and_then(|d| d.max_payload_size()));
+                    log::debug!(
+                        "MASQUE reliable fallback: {} bytes, HTTP datagram capacity {:?}",
+                        payload.len(),
+                        outgoing_datagrams.as_ref().and_then(|d| d.max_payload_size())
+                    );
                     write.write_all(&capsule(0, &payload)).await?;
                     write.flush().await?;
                 }
@@ -377,14 +311,7 @@ impl Masque {
                 log::debug!("MASQUE download: {error:#}");
             }
         });
-        let live = Arc::new(Live {
-            route: route.clone(),
-            nets,
-            outgoing: raw_outgoing,
-            mtu,
-            addresses,
-            tasks: vec![upload, download],
-        });
+        let live = Arc::new(Live { route: route.clone(), nets, outgoing: raw_outgoing, mtu, addresses, tasks: vec![upload, download] });
         if route.is_some() {
             *cache = Some(live.clone());
         }
@@ -396,12 +323,7 @@ impl Masque {
         // only when none of them answers.
         let mut last = None;
         for address in crate::util::resolve(&target.host_str(), target.port).await? {
-            if let Some((net, _)) = live
-                .nets
-                .iter()
-                .zip(&live.addresses)
-                .find(|(_, local)| IpAddr::from(local.address()).is_ipv4() == address.is_ipv4())
-            {
+            if let Some((net, _)) = live.nets.iter().zip(&live.addresses).find(|(_, local)| IpAddr::from(local.address()).is_ipv4() == address.is_ipv4()) {
                 match tokio::time::timeout(Duration::from_secs(15), net.tcp_connect(address)).await {
                     Ok(Ok(wire)) => return Ok(crate::util::keep_stream(Box::new(wire), live)),
                     Ok(Err(e)) => last = Some(anyhow::Error::from(e).context(format!("connect {address}"))),
@@ -409,7 +331,11 @@ impl Masque {
                 }
             }
         }
-        Err(crate::connection_failure::tag(last.unwrap_or_else(|| anyhow!("MASQUE has no address for destination family")), crate::connection_failure::Stage::Target, crate::connection_failure::Code::Connect))
+        Err(crate::connection_failure::tag(
+            last.unwrap_or_else(|| anyhow!("MASQUE has no address for destination family")),
+            crate::connection_failure::Stage::Target,
+            crate::connection_failure::Code::Connect,
+        ))
     }
     pub async fn open_udp(&self) -> Result<UdpPipe> {
         let live = self.current().await?;
@@ -417,23 +343,13 @@ impl Masque {
         let mut incoming = tokio::task::JoinSet::new();
         let (app, mut side) = pipe_pair();
         for (net, local) in live.nets.iter().zip(&live.addresses) {
-            let socket = Arc::new(
-                net.udp_bind(SocketAddr::new(local.address().into(), 0))
-                    .await?,
-            );
+            let socket = Arc::new(net.udp_bind(SocketAddr::new(local.address().into(), 0)).await?);
             sockets.push(socket.clone());
             let tx = side.tx.clone();
             incoming.spawn(async move {
                 let mut data = vec![0; 65535];
                 while let Ok((count, source)) = socket.recv_from(&mut data).await {
-                    if tx
-                        .send(Packet {
-                            addr: source.into(),
-                            data: data[..count].to_vec(),
-                        })
-                        .await
-                        .is_err()
-                    {
+                    if tx.send(Packet { addr: source.into(), data: data[..count].to_vec() }).await.is_err() {
                         break;
                     }
                 }
@@ -471,16 +387,8 @@ impl Masque {
         let source = IpAddr::from(address.address());
         let socket = net
             .raw_socket(
-                if destination.is_ipv4() {
-                    IpVersion::Ipv4
-                } else {
-                    IpVersion::Ipv6
-                },
-                if destination.is_ipv4() {
-                    IpProtocol::Icmp
-                } else {
-                    IpProtocol::Icmpv6
-                },
+                if destination.is_ipv4() { IpVersion::Ipv4 } else { IpVersion::Ipv6 },
+                if destination.is_ipv4() { IpProtocol::Icmp } else { IpProtocol::Icmpv6 },
             )
             .await?;
         let mut message = payload.to_vec();
@@ -493,8 +401,7 @@ impl Masque {
         match (source, destination) {
             (IpAddr::V4(source), IpAddr::V4(destination)) => {
                 packet[0] = 0x45;
-                packet[2..4]
-                    .copy_from_slice(&((header_length + message.len()) as u16).to_be_bytes());
+                packet[2..4].copy_from_slice(&((header_length + message.len()) as u16).to_be_bytes());
                 packet[8] = 64;
                 packet[9] = 1;
                 packet[12..16].copy_from_slice(&source.octets());
@@ -519,11 +426,7 @@ impl Masque {
             loop {
                 let length = socket.recv(&mut bytes).await?;
                 let packet = &bytes[..length];
-                let offset = if destination.is_ipv4() {
-                    usize::from(packet.first().copied().unwrap_or(0) & 15) * 4
-                } else {
-                    40
-                };
+                let offset = if destination.is_ipv4() { usize::from(packet.first().copied().unwrap_or(0) & 15) * 4 } else { 40 };
                 let Some(reply) = packet.get(offset..) else {
                     continue;
                 };
@@ -536,10 +439,7 @@ impl Masque {
     }
 }
 
-async fn deliver_packet(
-    mut data: &[u8],
-    receivers: &[(bool, mpsc::Sender<std::io::Result<Vec<u8>>>)],
-) -> Result<()> {
+async fn deliver_packet(mut data: &[u8], receivers: &[(bool, mpsc::Sender<std::io::Result<Vec<u8>>>)]) -> Result<()> {
     let Ok(context) = read_varint(&mut data).await else {
         return Ok(());
     };
@@ -553,10 +453,7 @@ async fn deliver_packet(
         return Ok(());
     }
     if let Some((_, receiver)) = receivers.iter().find(|(v4, _)| *v4 == (first >> 4 == 4)) {
-        receiver
-            .send(Ok(data.to_vec()))
-            .await
-            .map_err(|_| anyhow!("MASQUE network stack closed"))?;
+        receiver.send(Ok(data.to_vec())).await.map_err(|_| anyhow!("MASQUE network stack closed"))?;
     }
     Ok(())
 }
@@ -614,11 +511,7 @@ async fn parse_assignment(mut data: &[u8], addresses: &[IpCidr]) -> Result<Vec<I
         }
         assigned.push(IpCidr::new(ip.into(), prefix));
     }
-    if addresses.iter().any(|address| {
-        !assigned
-            .iter()
-            .any(|assigned| assigned.address() == address.address())
-    }) {
+    if addresses.iter().any(|address| !assigned.iter().any(|assigned| assigned.address() == address.address())) {
         bail!("MASQUE server did not assign the configured local-address; update profile to the server's allowed addresses");
     }
     let mut families = std::collections::HashSet::new();

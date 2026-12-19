@@ -58,7 +58,11 @@ impl Tracker {
             return Reach::Absent;
         }
         let since = *self.since.get_or_insert(if first { now.checked_sub(SETTLE).unwrap_or(now) } else { now });
-        if now.duration_since(since) >= SETTLE || first { Reach::Usable } else { Reach::Settling }
+        if now.duration_since(since) >= SETTLE || first {
+            Reach::Usable
+        } else {
+            Reach::Settling
+        }
     }
 }
 
@@ -69,7 +73,9 @@ pub fn usable(network: &PhysicalNetwork) -> bool {
 
 /// `usable` with the interface's addresses supplied (`None`: no such interface).
 pub fn usable_with(network: &PhysicalNetwork, addresses_of: impl FnOnce(&str) -> Option<Vec<Ipv6Addr>>) -> bool {
-    if network.interface.is_empty() || network.router6.is_none() { return false; }
+    if network.interface.is_empty() || network.router6.is_none() {
+        return false;
+    }
     addresses_of(&network.interface).is_some_and(|list| list.iter().any(needs_routable_source))
 }
 
@@ -96,7 +102,9 @@ pub(crate) fn interface_has_address(index: NonZeroU32) -> bool {
     let mut seen = SEEN.lock();
     let cache = seen.get_or_insert_with(HashMap::new);
     if let Some((at, routable)) = cache.get(&index.get()) {
-        if at.elapsed() < Duration::from_secs(2) { return *routable; }
+        if at.elapsed() < Duration::from_secs(2) {
+            return *routable;
+        }
     }
     let routable = addresses(index).iter().any(needs_routable_source);
     cache.insert(index.get(), (Instant::now(), routable));
@@ -110,20 +118,28 @@ fn addresses(index: NonZeroU32) -> Vec<Ipv6Addr> {
     let mut found = false;
     unsafe {
         let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-        if libc::getifaddrs(&mut list) != 0 { return vec![Ipv6Addr::from(1u128 << 125)]; }
+        if libc::getifaddrs(&mut list) != 0 {
+            return vec![Ipv6Addr::from(1u128 << 125)];
+        }
         let mut cursor = list;
         while !cursor.is_null() {
             let entry = &*cursor;
             cursor = entry.ifa_next;
-            if libc::if_nametoindex(entry.ifa_name) != index.get() { continue; }
+            if libc::if_nametoindex(entry.ifa_name) != index.get() {
+                continue;
+            }
             found = true;
-            if entry.ifa_addr.is_null() || i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET6 { continue; }
+            if entry.ifa_addr.is_null() || i32::from((*entry.ifa_addr).sa_family) != libc::AF_INET6 {
+                continue;
+            }
             let sin6 = &*(entry.ifa_addr as *const libc::sockaddr_in6);
             out.push(Ipv6Addr::from(sin6.sin6_addr.s6_addr));
         }
         libc::freeifaddrs(list);
     }
-    if !found { out.push(Ipv6Addr::from(1u128 << 125)); }
+    if !found {
+        out.push(Ipv6Addr::from(1u128 << 125));
+    }
     out
 }
 
@@ -134,12 +150,15 @@ mod tests {
     fn network(router6: Option<&str>) -> PhysicalNetwork {
         PhysicalNetwork { interface: "en0".into(), router: Some("10.152.0.1".parse().unwrap()), router6: router6.map(String::from), dns: Vec::new() }
     }
-    fn ips(list: &[&str]) -> Option<Vec<Ipv6Addr>> { Some(list.iter().map(|ip| ip.parse().unwrap()).collect()) }
+    fn ips(list: &[&str]) -> Option<Vec<Ipv6Addr>> {
+        Some(list.iter().map(|ip| ip.parse().unwrap()).collect())
+    }
 
     #[test]
     fn only_global_and_unique_local_ipv6_need_a_routable_source() {
-        for (ip, needs) in [("2409:8c20:6ed1:121:3e::1c", true), ("fd00::1", true), ("fe80::1", false), ("::1", false),
-                            ("::ffff:1.2.3.4", false), ("ff02::1", false)] {
+        for (ip, needs) in
+            [("2409:8c20:6ed1:121:3e::1c", true), ("fd00::1", true), ("fe80::1", false), ("::1", false), ("::ffff:1.2.3.4", false), ("ff02::1", false)]
+        {
             assert_eq!(needs_routable_source(&ip.parse().unwrap()), needs, "{ip}");
         }
     }
@@ -151,8 +170,7 @@ mod tests {
     fn usable_ipv6_needs_a_router_and_an_address_beyond_link_local() {
         let global = &["fe80::8f9:2cd5:ff73:8068", "2409:8a00:1:2::5"];
         assert!(usable_with(&network(Some("fe80::434:cfff:fe2f:2964%en0")), |_| ips(global)), "router and a global address");
-        assert!(!usable_with(&network(Some("fe80::434:cfff:fe2f:2964%en0")), |_| ips(&["fe80::8f9:2cd5:ff73:8068"])),
-                "router advertisement without a prefix");
+        assert!(!usable_with(&network(Some("fe80::434:cfff:fe2f:2964%en0")), |_| ips(&["fe80::8f9:2cd5:ff73:8068"])), "router advertisement without a prefix");
         assert!(!usable_with(&network(None), |_| ips(global)), "an address but no router");
         assert!(!usable_with(&network(None), |_| ips(&[])), "no IPv6 at all");
         assert!(usable_with(&network(Some("fe80::1%en0")), |_| ips(&["fd12:3456::9"])), "unique-local counts, as it does for apps");
@@ -191,15 +209,29 @@ mod tests {
         while let Some(dir) = stack.pop() {
             for entry in std::fs::read_dir(&dir).unwrap().flatten() {
                 let path = entry.path();
-                if path.is_dir() { stack.push(path); continue; }
-                if path.extension().is_none_or(|e| e != "rs") || path.ends_with("ipv6net.rs") { continue; }
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") || path.ends_with("ipv6net.rs") {
+                    continue;
+                }
                 let text = std::fs::read_to_string(&path).unwrap();
                 for (number, line) in text.lines().enumerate() {
                     let code = line.split("//").next().unwrap_or("");
-                    let judged = ["router6.is_some()", "router6.is_none()", "default_gateway6().is_some()", "fn has_routable_ipv6",
-                                  "fn interface_ipv6", "fn needs_routable_source"]
-                        .iter().any(|p| code.contains(p));
-                    if judged { offenders.push(format!("{}:{}: {}", path.strip_prefix(&root).unwrap().display(), number + 1, line.trim())); }
+                    let judged = [
+                        "router6.is_some()",
+                        "router6.is_none()",
+                        "default_gateway6().is_some()",
+                        "fn has_routable_ipv6",
+                        "fn interface_ipv6",
+                        "fn needs_routable_source",
+                    ]
+                    .iter()
+                    .any(|p| code.contains(p));
+                    if judged {
+                        offenders.push(format!("{}:{}: {}", path.strip_prefix(&root).unwrap().display(), number + 1, line.trim()));
+                    }
                 }
             }
         }

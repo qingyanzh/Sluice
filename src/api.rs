@@ -170,15 +170,15 @@
 //! `/v1/route` also takes `process=`, `src=<ip:port>` and `proto=` to test the
 //! PROCESS-NAME, SRC-IP and PROTOCOL rules.
 
-use std::sync::Arc;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use log::{debug, info, warn};
+use rand::RngCore;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use rand::RngCore;
 
 use crate::reload::Reloader;
 
@@ -193,10 +193,14 @@ use crate::util::Target;
 use crate::live::json_str;
 
 /// Form decoding (`application/x-www-form-urlencoded`): `%XX` and `+` as a space.
-pub fn percent_decode(s: &str) -> String { decode_percent(s, true) }
+pub fn percent_decode(s: &str) -> String {
+    decode_percent(s, true)
+}
 
 /// URI component decoding: `%XX` only. A literal `+` in userinfo (a password) stays `+`.
-pub fn uri_decode(s: &str) -> String { decode_percent(s, false) }
+pub fn uri_decode(s: &str) -> String {
+    decode_percent(s, false)
+}
 
 fn decode_percent(s: &str, plus_is_space: bool) -> String {
     let b = s.as_bytes();
@@ -239,10 +243,7 @@ fn query_param(query: &str, key: &str) -> Option<String> {
 }
 
 fn totals_json(kind: crate::stats::Kind) -> String {
-    let items: Vec<String> = crate::stats::totals(kind)
-        .iter()
-        .map(|(n, u, d)| format!("{{\"name\":{},\"up\":{u},\"down\":{d}}}", json_str(n)))
-        .collect();
+    let items: Vec<String> = crate::stats::totals(kind).iter().map(|(n, u, d)| format!("{{\"name\":{},\"up\":{u},\"down\":{d}}}", json_str(n))).collect();
     format!("[{}]", items.join(","))
 }
 
@@ -263,10 +264,15 @@ fn app_totals_json() -> String {
 /// name of `first_response_ms`, kept for clients written before the three readings.
 fn readings_fields(readings: Option<&crate::router::Readings>) -> String {
     let ms = |v: Option<u64>| v.map_or("null".to_string(), |ms| ms.to_string());
-    format!("\"ok\":{},\"connect_ms\":{},\"first_response_ms\":{},\"rtt_ms\":{},\"rtt_unavailable\":{},\"latency_ms\":{}",
-        readings.is_some(), ms(readings.map(|r| r.connect_ms)), ms(readings.map(|r| r.first_response_ms)),
-        ms(readings.and_then(|r| r.rtt_ms)), json_opt(readings.and_then(|r| r.rtt_unavailable.as_deref())),
-        ms(readings.map(|r| r.first_response_ms)))
+    format!(
+        "\"ok\":{},\"connect_ms\":{},\"first_response_ms\":{},\"rtt_ms\":{},\"rtt_unavailable\":{},\"latency_ms\":{}",
+        readings.is_some(),
+        ms(readings.map(|r| r.connect_ms)),
+        ms(readings.map(|r| r.first_response_ms)),
+        ms(readings.and_then(|r| r.rtt_ms)),
+        json_opt(readings.and_then(|r| r.rtt_unavailable.as_deref())),
+        ms(readings.map(|r| r.first_response_ms))
+    )
 }
 
 pub fn health_result_json(name: &str, result: &crate::router::HealthCheck) -> String {
@@ -276,10 +282,22 @@ pub fn health_result_json(name: &str, result: &crate::router::HealthCheck) -> St
 /// One node test as `/v1/nodes/<name>/test` and `sluice probe` give it.
 pub fn node_test_json(router: &crate::router::Router, node: &str, url: &str, result: &Result<crate::router::NodeTest>) -> String {
     match result {
-        Ok(t) => format!("{{\"node\":{},\"outbound\":{},\"test_url\":{},{},\"status\":{},\"error\":null}}",
-            json_str(node), json_str(&t.outbound), json_str(url), readings_fields(Some(&t.readings)), t.status),
-        Err(e) => format!("{{\"node\":{},\"outbound\":{},\"test_url\":{},{},\"status\":null,\"error\":{}}}",
-            json_str(node), json_opt(router.resolve(node).ok().as_deref()), json_str(url), readings_fields(None), json_str(&format!("{e:#}"))),
+        Ok(t) => format!(
+            "{{\"node\":{},\"outbound\":{},\"test_url\":{},{},\"status\":{},\"error\":null}}",
+            json_str(node),
+            json_str(&t.outbound),
+            json_str(url),
+            readings_fields(Some(&t.readings)),
+            t.status
+        ),
+        Err(e) => format!(
+            "{{\"node\":{},\"outbound\":{},\"test_url\":{},{},\"status\":null,\"error\":{}}}",
+            json_str(node),
+            json_opt(router.resolve(node).ok().as_deref()),
+            json_str(url),
+            readings_fields(None),
+            json_str(&format!("{e:#}"))
+        ),
     }
 }
 
@@ -297,30 +315,49 @@ async fn node_history_json(router: &crate::router::Router, query: &str) -> Resul
     let history = router.test_history();
     let span = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;
     Ok(serde_json::json!({"retention_ms": RETENTION_MS, "detail_ms": DETAIL_MS, "per_node_limit": PER_NODE_LIMIT, "total_limit": TOTAL_LIMIT,
-        "records": span.records, "hours": span.hours}).to_string())
+        "records": span.records, "hours": span.hours})
+    .to_string())
 }
 
 /// One `kind=result` frame: the option's result and how many of the group's options are done.
 pub fn group_progress_json(name: &str, result: &crate::router::HealthCheck, progress: crate::router::GroupProgress, url: &str) -> String {
-    format!("{{\"kind\":\"result\",\"done\":{},\"total\":{},\"test_url\":{},{}", progress.done, progress.total, json_str(url), &health_result_json(name, result)[1..])
+    format!(
+        "{{\"kind\":\"result\",\"done\":{},\"total\":{},\"test_url\":{},{}",
+        progress.done,
+        progress.total,
+        json_str(url),
+        &health_result_json(name, result)[1..]
+    )
 }
 
 pub fn group_complete_json(router: &crate::router::Router, group: &str, results: &[(String, crate::router::HealthCheck)]) -> String {
     let selected = router.groups().into_iter().find(|g| g.name == group).map(|g| g.selected).unwrap_or_default();
     let results = results.iter().map(|(name, result)| health_result_json(name, result)).collect::<Vec<_>>().join(",");
-    format!("{{\"kind\":\"complete\",\"tested\":{},\"selected\":{},\"test_url\":{},\"results\":[{}]}}",
-            json_str(group), json_str(&selected), json_str(router.test_url(group)), results)
+    format!(
+        "{{\"kind\":\"complete\",\"tested\":{},\"selected\":{},\"test_url\":{},\"results\":[{}]}}",
+        json_str(group),
+        json_str(&selected),
+        json_str(router.test_url(group)),
+        results
+    )
 }
 
 /// NDJSON is flushed as options finish; disconnecting drops the probe worker pool.
-async fn group_test_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, router: Arc<crate::router::Router>, group: &str, source: crate::stats::node_tests::Source) -> Result<()> {
+async fn group_test_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut sock: S,
+    router: Arc<crate::router::Router>,
+    group: &str,
+    source: crate::stats::node_tests::Source,
+) -> Result<()> {
     if !router.groups().iter().any(|g| g.name == group) {
         sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
     }
     sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").await?;
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let check = router.check_group_progress(group, 16, source, move |name, result, progress| { let _ = tx.send((name.to_string(), result.clone(), progress)); });
+    let check = router.check_group_progress(group, 16, source, move |name, result, progress| {
+        let _ = tx.send((name.to_string(), result.clone(), progress));
+    });
     tokio::pin!(check);
     let results = loop {
         tokio::select! {
@@ -365,8 +402,7 @@ fn token_path(reloader: &Reloader, port: u16) -> Result<(PathBuf, u32)> {
     let dir = if let Some(dir) = std::env::var_os("SLUICE_API_TOKEN_DIR") {
         PathBuf::from(dir)
     } else {
-        crate::resource_cache::home(uid).map_err(|_| anyhow::anyhow!("config owner has no home directory"))?
-            .join("Library/Application Support/Sluice")
+        crate::resource_cache::home(uid).map_err(|_| anyhow::anyhow!("config owner has no home directory"))?.join("Library/Application Support/Sluice")
     };
     Ok((dir.join(format!("api-token-{port}")), uid))
 }
@@ -393,15 +429,21 @@ fn prune_stale_tokens(dir: &std::path::Path, own_port: u16) {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some(port) = name.strip_prefix("api-token-").and_then(|p| p.parse::<u16>().ok()) {
-            if port == own_port { continue; }
+            if port == own_port {
+                continue;
+            }
             let live = ["127.0.0.1", "[::1]"].iter().any(|host| {
                 format!("{host}:{port}").parse().is_ok_and(|addr| std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200)).is_ok())
             });
-            if !live { let _ = std::fs::remove_file(entry.path()); }
+            if !live {
+                let _ = std::fs::remove_file(entry.path());
+            }
         } else if name.starts_with(".api-token-") {
-            let old = entry.metadata().and_then(|m| m.modified()).ok()
-                .and_then(|t| t.elapsed().ok()).is_some_and(|age| age > std::time::Duration::from_secs(60));
-            if old { let _ = std::fs::remove_file(entry.path()); }
+            let old =
+                entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > std::time::Duration::from_secs(60));
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
         }
     }
 }
@@ -416,7 +458,9 @@ fn create_token(reloader: &Reloader, port: u16) -> Result<TokenFile> {
         // the new directory must not hand some other directory to the user.
         use std::os::unix::io::AsRawFd;
         let handle = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(dir)?;
-        if unsafe { libc::fchown(handle.as_raw_fd(), uid, !0) } != 0 { return Err(std::io::Error::last_os_error().into()); }
+        if unsafe { libc::fchown(handle.as_raw_fd(), uid, !0) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
     }
     let mut bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut bytes);
@@ -438,7 +482,9 @@ fn create_token(reloader: &Reloader, port: u16) -> Result<TokenFile> {
         Ok(())
     };
     let result = write();
-    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
     result?;
     prune_stale_tokens(dir, port);
     Ok(TokenFile { path, token })
@@ -447,7 +493,9 @@ fn create_token(reloader: &Reloader, port: u16) -> Result<TokenFile> {
 fn authorized(req: &str, token: &str) -> bool {
     let expected = format!("Bearer {token}");
     req.lines().filter_map(|line| line.split_once(':')).any(|(key, value)| {
-        if !key.eq_ignore_ascii_case("authorization") { return false; }
+        if !key.eq_ignore_ascii_case("authorization") {
+            return false;
+        }
         let value = value.trim().as_bytes();
         let expected = expected.as_bytes();
         value.len() == expected.len() && value.iter().zip(expected).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
@@ -455,18 +503,30 @@ fn authorized(req: &str, token: &str) -> bool {
 }
 
 async fn handle(sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>) -> Result<()> {
-    let port=sock.local_addr()?.port();handle_stream(sock,reloader,token,port).await
+    let port = sock.local_addr()?.port();
+    handle_stream(sock, reloader, token, port).await
 }
-async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, reloader: Arc<Reloader>, token: Arc<String>, port: u16) -> Result<()> {
+async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut sock: S,
+    reloader: Arc<Reloader>,
+    token: Arc<String>,
+    port: u16,
+) -> Result<()> {
     let mut buf = vec![0u8; 8192];
     let mut n = 0;
     while n < buf.len() {
         let read = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut buf[n..])).await??;
-        if read == 0 { return Ok(()); }
+        if read == 0 {
+            return Ok(());
+        }
         n += read;
-        if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { break; }
+        if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
     }
-    if !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { return Ok(()); }
+    if !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+        return Ok(());
+    }
     // The router current once the request has arrived: a connection opened before a reload
     // or profile switch must not act on the router that was replaced meanwhile.
     let router = reloader.handle.current();
@@ -474,12 +534,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     let mut parts = req.lines().next().unwrap_or_default().split_whitespace();
     let (method, uri) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
     let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
-    let host_ok = req.lines().filter_map(|line| line.split_once(':'))
-        .filter(|(key, _)| key.eq_ignore_ascii_case("host"))
-        .all(|(_, value)| {
-            let host = value.trim();
-            ["localhost", "127.0.0.1", "[::1]"].iter().any(|name| host == *name || host == format!("{name}:{port}"))
-        });
+    let host_ok = req.lines().filter_map(|line| line.split_once(':')).filter(|(key, _)| key.eq_ignore_ascii_case("host")).all(|(_, value)| {
+        let host = value.trim();
+        ["localhost", "127.0.0.1", "[::1]"].iter().any(|name| host == *name || host == format!("{name}:{port}"))
+    });
     if !host_ok || req.lines().any(|line| line.to_ascii_lowercase().starts_with("origin:")) {
         sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
         return Ok(());
@@ -491,17 +549,26 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     let caller_authorized = authorized(&req, &token);
     let public = matches!(method, "GET" | "HEAD") && path == "/v1/status";
     if !public && !caller_authorized {
-        sock.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}").await?;
+        sock.write_all(
+            b"HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 24\r\nConnection: close\r\n\r\n{\"error\":\"unauthorized\"}",
+        )
+        .await?;
         return Ok(());
     }
     if (method, path) == ("POST", "/v1/services/check") {
         let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         let headers = &req[..head_end];
-        let lengths: Vec<_> = headers.lines().filter_map(|l| l.split_once(':'))
-            .filter(|(k,_)| k.eq_ignore_ascii_case("content-length")).map(|(_,v)| v.trim().parse::<usize>()).collect();
-        let length = if headers.lines().filter_map(|l| l.split_once(':')).any(|(k,_)| k.eq_ignore_ascii_case("transfer-encoding")) || lengths.len() != 1 {
+        let lengths: Vec<_> = headers
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .map(|(_, v)| v.trim().parse::<usize>())
+            .collect();
+        let length = if headers.lines().filter_map(|l| l.split_once(':')).any(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding")) || lengths.len() != 1 {
             None
-        } else { lengths.into_iter().next().and_then(Result::ok) };
+        } else {
+            lengths.into_iter().next().and_then(Result::ok)
+        };
         let (status, body) = match length {
             None => ("400 Bad Request", serde_json::json!({"error":"one Content-Length is required; Transfer-Encoding is unsupported"}).to_string()),
             Some(length) if length > 65536 => ("413 Payload Too Large", serde_json::json!({"error":"body exceeds 64 KiB"}).to_string()),
@@ -510,13 +577,16 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 // One deadline for the entire body, not one timeout per byte.
                 let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
                     while data.len() < length {
-                        let mut more = vec![0; (length-data.len()).min(8192)];
+                        let mut more = vec![0; (length - data.len()).min(8192)];
                         let read = sock.read(&mut more).await?;
-                        if read == 0 { break; }
+                        if read == 0 {
+                            break;
+                        }
                         data.extend_from_slice(&more[..read]);
                     }
-                    Ok::<_,std::io::Error>(())
-                }).await;
+                    Ok::<_, std::io::Error>(())
+                })
+                .await;
                 if !matches!(received, Ok(Ok(()))) || data.len() != length {
                     ("400 Bad Request", serde_json::json!({"error":"incomplete body"}).to_string())
                 } else {
@@ -527,14 +597,18 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 }
             }
         };
-        let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+        let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         sock.write_all(reply.as_bytes()).await?;
         return Ok(());
     }
     if (method, path) == ("POST", "/v1/guard/flows") {
         let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
-        let length: usize = req.lines().filter_map(|l| l.split_once(':'))
-            .find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.trim().parse().ok()).unwrap_or(0);
+        let length: usize = req
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, v)| v.trim().parse().ok())
+            .unwrap_or(0);
         let (status, body) = if length > 4 << 20 {
             ("413 Payload Too Large", "{\"error\":\"too many flows\"}".to_string())
         } else {
@@ -542,12 +616,16 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             while data.len() < length {
                 let mut more = vec![0u8; (length - data.len()).min(65536)];
                 let read = tokio::time::timeout(std::time::Duration::from_secs(5), sock.read(&mut more)).await??;
-                if read == 0 { break; }
+                if read == 0 {
+                    break;
+                }
                 data.extend_from_slice(&more[..read]);
             }
             match router.guard().sweep_fed(&String::from_utf8_lossy(&data), std::time::Instant::now()) {
                 Ok(leaks) => {
-                    if !leaks.is_empty() { crate::live::publish("guard", "{\"bypass\":true}"); }
+                    if !leaks.is_empty() {
+                        crate::live::publish("guard", "{\"bypass\":true}");
+                    }
                     ("200 OK", format!("{{\"leaks\":{}}}", leaks.len()))
                 }
                 Err(e) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&e.to_string()))),
@@ -560,8 +638,12 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     if (method, path) == ("GET", "/v1/events") {
         return events(sock, query).await;
     }
-    if method == "POST" && path.starts_with("/v1/policies/") && path.ends_with("/test")
-        && path.len() >= "/v1/policies//test".len() && query_param(query, "stream").as_deref() == Some("1") {
+    if method == "POST"
+        && path.starts_with("/v1/policies/")
+        && path.ends_with("/test")
+        && path.len() >= "/v1/policies//test".len()
+        && query_param(query, "stream").as_deref() == Some("1")
+    {
         let group = percent_decode(&path["/v1/policies/".len()..path.len() - "/test".len()]);
         return group_test_stream(sock, router, &group, test_source(query)).await;
     }
@@ -587,15 +669,19 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         ("GET", "/v1/guard") => ("200 OK", router.guard_status_json()),
         ("POST", "/v1/guard/suspects/dismiss") => match query_param(query, "key") {
             None => ("400 Bad Request", "{\"error\":\"key is required\"}".to_string()),
-            Some(key) => { router.guard().dismiss_suspect(&key); ("200 OK", "{}".to_string()) }
+            Some(key) => {
+                router.guard().dismiss_suspect(&key);
+                ("200 OK", "{}".to_string())
+            }
         },
         ("POST", "/v1/guard/exits") => match query_param(query, "policy") {
             None => ("400 Bad Request", "{\"error\":\"policy is required\"}".to_string()),
             Some(policy) => {
-                let nodes: Vec<String> = router.guard_policy_nodes(&policy).into_iter()
-                    .filter(|n| !matches!(n.as_str(), "DIRECT" | "REJECT") && router.is_proxy(n)).collect();
+                let nodes: Vec<String> =
+                    router.guard_policy_nodes(&policy).into_iter().filter(|n| !matches!(n.as_str(), "DIRECT" | "REJECT") && router.is_proxy(n)).collect();
                 // What the guard's own check would see (its probe), and each family alone.
-                let probe = query_param(query, "guard").and_then(|g| router.guard().config.defs.iter().find(|d| d.name == g).map(|d| d.probe.clone()))
+                let probe = query_param(query, "guard")
+                    .and_then(|g| router.guard().config.defs.iter().find(|d| d.name == g).map(|d| d.probe.clone()))
                     .unwrap_or_else(|| crate::guard::DUAL_STACK_PROBE.to_string());
                 let mut items = Vec::new();
                 for batch in nodes.chunks(4) {
@@ -606,7 +692,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                             Err(e) => ("null".to_string(), json_str(e)),
                         };
                         let ((ip, error), (v4, v4_error), (v6, v6_error)) = (pair(&m.actual), pair(&m.v4), pair(&m.v6));
-                        items.push(format!("{{\"node\":{},\"ip\":{ip},\"error\":{error},\"v4\":{v4},\"v4_error\":{v4_error},\"v6\":{v6},\"v6_error\":{v6_error}}}", json_str(node)));
+                        items.push(format!(
+                            "{{\"node\":{},\"ip\":{ip},\"error\":{error},\"v4\":{v4},\"v4_error\":{v4_error},\"v6\":{v6},\"v6_error\":{v6_error}}}",
+                            json_str(node)
+                        ));
                     }
                 }
                 ("200 OK", format!("{{\"exits\":[{}]}}", items.join(",")))
@@ -621,7 +710,9 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 let mut checks = Vec::new();
                 // Fixed exits, explicit policies, or current rule-selected watch nodes.
                 for (index, _) in defs.iter().enumerate().filter(|(_, d)| name.as_ref().is_none_or(|n| &d.name == n)) {
-                    for node in router.guard_check_nodes(index).await { checks.push((index, node)); }
+                    for node in router.guard_check_nodes(index).await {
+                        checks.push((index, node));
+                    }
                 }
                 // Each node is checked over its own connections; a handful at a time.
                 let guard = router.guard();
@@ -629,13 +720,16 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 let mut pending = checks.iter();
                 loop {
                     let batch: Vec<_> = pending.by_ref().take(4).collect();
-                    if batch.is_empty() { break; }
+                    if batch.is_empty() {
+                        break;
+                    }
                     futures_util::future::join_all(batch.iter().map(|(index, node)| async {
                         guard.recheck_now(&router, *index, node).await;
-                        if guard.config.defs[*index].udp && router.udp_capability(node,443) == "supported" && guard.allows(*index,node) {
-                            let _ = guard.recheck_datagram(&router,*index,node).await;
+                        if guard.config.defs[*index].udp && router.udp_capability(node, 443) == "supported" && guard.allows(*index, node) {
+                            let _ = guard.recheck_datagram(&router, *index, node).await;
                         }
-                    })).await;
+                    }))
+                    .await;
                 }
                 ("200 OK", router.guard_status_json())
             }
@@ -645,7 +739,9 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             tokio::spawn(async {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 if !crate::tunnel_ffi::request_stop() {
-                    unsafe { libc::kill(libc::getpid(), libc::SIGTERM); }
+                    unsafe {
+                        libc::kill(libc::getpid(), libc::SIGTERM);
+                    }
                 }
             });
             ("200 OK", "{\"stopping\":true}".into())
@@ -662,8 +758,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let verdict = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await.ok().flatten();
             router.refresh_network_environment().await;
             let name = match verdict {
-                None => "not-enhanced", Some(crate::sysnet::NetworkVerdict::Unchanged) => "unchanged",
-                Some(crate::sysnet::NetworkVerdict::Repaired) => "repaired", Some(crate::sysnet::NetworkVerdict::Restart) => "restart",
+                None => "not-enhanced",
+                Some(crate::sysnet::NetworkVerdict::Unchanged) => "unchanged",
+                Some(crate::sysnet::NetworkVerdict::Repaired) => "repaired",
+                Some(crate::sysnet::NetworkVerdict::Restart) => "restart",
             };
             ("200 OK", format!("{{\"result\":\"{name}\"}}"))
         }
@@ -695,8 +793,11 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         },
         ("GET", "/v1/problems") => ("200 OK", serde_json::to_string(&crate::problem::list())?),
         ("GET", "/v1/rules") => {
-            let items: Vec<serde_json::Value> = router.rule_hits().into_iter()
-                .map(|(index, rule, policy, hits)| serde_json::json!({"index": index, "rule": rule, "policy": policy, "hits": hits})).collect();
+            let items: Vec<serde_json::Value> = router
+                .rule_hits()
+                .into_iter()
+                .map(|(index, rule, policy, hits)| serde_json::json!({"index": index, "rule": rule, "policy": policy, "hits": hits}))
+                .collect();
             ("200 OK", serde_json::to_string(&items)?)
         }
         ("GET", "/v1/rulesets") => {
@@ -720,28 +821,30 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             ("200 OK", serde_json::json!({ "updated": updated, "failed": failed.iter().map(|e| crate::diag::redact(e)).collect::<Vec<_>>() }).to_string())
         }
         ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/enabled") && path.len() > "/v1/scripts//enabled".len() => {
-            let encoded=&path["/v1/scripts/".len()..path.len()-"/enabled".len()];
-            let name=query_param(&format!("name={encoded}"),"name").unwrap_or_default();
-            match query_param(query,"enabled").as_deref() {
-                Some(v @ ("true"|"false")) if router.scripts.set_enabled(&name,v=="true") => ("200 OK","{}".into()),
-                Some("true"|"false") => ("404 Not Found","{\"error\":\"script not found\"}".into()),
-                _ => ("400 Bad Request","{\"error\":\"enabled must be true or false\"}".into()),
+            let encoded = &path["/v1/scripts/".len()..path.len() - "/enabled".len()];
+            let name = query_param(&format!("name={encoded}"), "name").unwrap_or_default();
+            match query_param(query, "enabled").as_deref() {
+                Some(v @ ("true" | "false")) if router.scripts.set_enabled(&name, v == "true") => ("200 OK", "{}".into()),
+                Some("true" | "false") => ("404 Not Found", "{\"error\":\"script not found\"}".into()),
+                _ => ("400 Bad Request", "{\"error\":\"enabled must be true or false\"}".into()),
             }
         }
         ("GET", "/v1/scripts/notifications") => ("200 OK", crate::script::notifications().to_string()),
         ("POST", path) if path.starts_with("/v1/scripts/") && path.ends_with("/run") && path.len() > "/v1/scripts//run".len() => {
-            let encoded=&path["/v1/scripts/".len()..path.len()-"/run".len()];
-            let name=query_param(&format!("name={encoded}"),"name").unwrap_or_default();
-            match router.scripts.scripts.iter().find(|s| s.name==name && s.kind=="cron") {
-                Some(script) if router.scripts.enabled && router.scripts.is_enabled(script) => {use crate::script::ScriptExecutor; let output=router.scripts.execute(script,serde_json::json!({})).await;("200 OK",serde_json::to_string(&output.run)?)},
-                Some(_) => ("409 Conflict","{\"error\":\"script disabled\"}".into()),
-                None => ("404 Not Found","{\"error\":\"cron script not found\"}".into()),
+            let encoded = &path["/v1/scripts/".len()..path.len() - "/run".len()];
+            let name = query_param(&format!("name={encoded}"), "name").unwrap_or_default();
+            match router.scripts.scripts.iter().find(|s| s.name == name && s.kind == "cron") {
+                Some(script) if router.scripts.enabled && router.scripts.is_enabled(script) => {
+                    use crate::script::ScriptExecutor;
+                    let output = router.scripts.execute(script, serde_json::json!({})).await;
+                    ("200 OK", serde_json::to_string(&output.run)?)
+                }
+                Some(_) => ("409 Conflict", "{\"error\":\"script disabled\"}".into()),
+                None => ("404 Not Found", "{\"error\":\"cron script not found\"}".into()),
             }
         }
         ("GET", "/v1/scripts") => ("200 OK", router.scripts.status().to_string()),
-        ("GET", "/v1/modules") => {
-            ("200 OK", serde_json::to_string(&*reloader.modules.read())?)
-        }
+        ("GET", "/v1/modules") => ("200 OK", serde_json::to_string(&*reloader.modules.read())?),
         ("GET", "/v1/subscriptions") => {
             let list = reloader.subscriptions.read().clone();
             ("200 OK", serde_json::to_string(&list)?)
@@ -785,10 +888,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let group = percent_decode(&p["/v1/policies/".len()..p.len() - "/test".len()]);
             match router.check_group(&group, test_source(query)).await {
                 Some(results) => {
-                    let items: Vec<String> = results
-                        .iter()
-                        .map(|(n, r)| health_result_json(n, r))
-                        .collect();
+                    let items: Vec<String> = results.iter().map(|(n, r)| health_result_json(n, r)).collect();
                     let selected = router.groups().into_iter().find(|g| g.name == group).map(|g| g.selected).unwrap_or_default();
                     (
                         "200 OK",
@@ -810,9 +910,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             let url = query_param(query, "url").unwrap_or_else(|| router.test_url(&node).to_string());
             let ms = query_param(query, "timeout").and_then(|t| t.parse().ok()).unwrap_or(crate::router::PROBE_TIMEOUT.as_millis() as u64).clamp(100, 60_000);
             match router.test_node(&node, &url, std::time::Duration::from_millis(ms), test_source(query)).await {
-                Err(e) if e.to_string().starts_with("no such node") => {
-                    ("404 Not Found", format!("{{\"error\":{}}}", json_str(&e.to_string())))
-                }
+                Err(e) if e.to_string().starts_with("no such node") => ("404 Not Found", format!("{{\"error\":{}}}", json_str(&e.to_string()))),
                 result => ("200 OK", node_test_json(&router, &node, &url, &result)),
             }
         }
@@ -826,8 +924,14 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 None => ("400 Bad Request", "{\"error\":\"missing ?select=\"}".to_string()),
             }
         }
-        ("GET", "/v1/global") => ("200 OK", format!("{{\"selected\":{},\"options\":[{}]}}",
-            json_str(&router.global_policy()), router.global_options().iter().map(|name| json_str(name)).collect::<Vec<_>>().join(","))),
+        ("GET", "/v1/global") => (
+            "200 OK",
+            format!(
+                "{{\"selected\":{},\"options\":[{}]}}",
+                json_str(&router.global_policy()),
+                router.global_options().iter().map(|name| json_str(name)).collect::<Vec<_>>().join(",")
+            ),
+        ),
         ("POST" | "PUT", "/v1/global") => match query_param(query, "select") {
             Some(name) => match router.select_global(&name) {
                 Ok(()) => ("200 OK", format!("{{\"selected\":{}}}", json_str(&name))),
@@ -854,13 +958,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                 .iter()
                 .map(|e| {
                     let ips: Vec<String> = e.ips.iter().map(|ip| json_str(&ip.to_string())).collect();
-                    format!(
-                        "{{\"name\":{},\"type\":{},\"ttl\":{},\"answers\":[{}]}}",
-                        json_str(&e.name),
-                        json_str(&e.qtype),
-                        e.ttl_left,
-                        ips.join(",")
-                    )
+                    format!("{{\"name\":{},\"type\":{},\"ttl\":{},\"answers\":[{}]}}", json_str(&e.name), json_str(&e.qtype), e.ttl_left, ips.join(","))
                 })
                 .collect();
             ("200 OK", format!("{{\"entries\":[{}]}}", items.join(",")))
@@ -877,9 +975,7 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             Ok(summary) => ("200 OK", format!("{{\"reloaded\":true,\"summary\":{}}}", json_str(&summary))),
             Err(e) => ("400 Bad Request", error_json(&e).to_string()),
         },
-        ("GET", "/v1/connections") => {
-            ("200 OK", recent_connections_json())
-        }
+        ("GET", "/v1/connections") => ("200 OK", recent_connections_json()),
         ("GET", "/v1/connections/active") => {
             let items: Vec<String> = crate::live::active().iter().map(|c| crate::live::conn_json(c)).collect();
             ("200 OK", format!("[{}]", items.join(",")))
@@ -918,14 +1014,12 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         }
         ("POST" | "PUT", "/v1/profile") => match query_param(query, "path") {
             Some(p) => match reloader.switch_profile(&p).await {
-                Ok(summary) => (
-                    "200 OK",
-                    format!("{{\"path\":{},\"reloaded\":true,\"summary\":{}}}", json_str(&reloader.path()), json_str(&summary)),
-                ),
-                Err(e) => (
-                    "400 Bad Request",
-                    { let mut body = error_json(&e); body["path"] = reloader.path().into(); body.to_string() },
-                ),
+                Ok(summary) => ("200 OK", format!("{{\"path\":{},\"reloaded\":true,\"summary\":{}}}", json_str(&reloader.path()), json_str(&summary))),
+                Err(e) => ("400 Bad Request", {
+                    let mut body = error_json(&e);
+                    body["path"] = reloader.path().into();
+                    body.to_string()
+                }),
             },
             None => ("400 Bad Request", "{\"error\":\"missing ?path=\"}".to_string()),
         },
@@ -969,26 +1063,25 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         },
         _ => ("404 Not Found", "{\"error\":\"not found\"}".to_string()),
     };
-    let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
+    let resp = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     sock.write_all(resp.as_bytes()).await?;
     Ok(())
 }
 
 pub async fn serve(addr: String, reloader: Arc<Reloader>) -> Result<()> {
     let socket_addr: std::net::SocketAddr = addr.parse().context("API listen address must be an IP address and port")?;
-    if !socket_addr.ip().is_loopback() { bail!("control API must listen on loopback"); }
-    let listener = crate::util::listen_tcp(&addr, std::time::Duration::from_secs(2))
-        .await
-        .map_err(|e| crate::util::listen_error("api", &addr, e))?;
+    if !socket_addr.ip().is_loopback() {
+        bail!("control API must listen on loopback");
+    }
+    let listener = crate::util::listen_tcp(&addr, std::time::Duration::from_secs(2)).await.map_err(|e| crate::util::listen_error("api", &addr, e))?;
     serve_listener(listener, reloader).await
 }
 
 pub async fn serve_listener(listener: tokio::net::TcpListener, reloader: Arc<Reloader>) -> Result<()> {
     let socket_addr = listener.local_addr()?;
-    if !socket_addr.ip().is_loopback() { bail!("control API must listen on loopback"); }
+    if !socket_addr.ip().is_loopback() {
+        bail!("control API must listen on loopback");
+    }
     let addr = socket_addr.to_string();
     // Held for as long as the API serves; dropping it removes the token file.
     let token_file = create_token(&reloader, socket_addr.port())?;
@@ -1002,7 +1095,10 @@ pub async fn serve_listener(listener: tokio::net::TcpListener, reloader: Arc<Rel
     let mut backoff = std::time::Duration::from_millis(10);
     loop {
         let sock = match listener.accept().await {
-            Ok((sock, _)) => { backoff = std::time::Duration::from_millis(10); sock }
+            Ok((sock, _)) => {
+                backoff = std::time::Duration::from_millis(10);
+                sock
+            }
             Err(e) => {
                 warn!("control API: accept failed ({e}); retrying in {}ms", backoff.as_millis());
                 tokio::time::sleep(backoff).await;
@@ -1029,8 +1125,8 @@ pub async fn serve_listener(listener: tokio::net::TcpListener, reloader: Arc<Rel
 const MAX_API_CONNECTIONS: usize = 256;
 
 fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
-    let pairs = |headers: &[(String, String)]| headers.iter()
-        .map(|(name, value)| format!("[{},{}]", json_str(name), json_str(value))).collect::<Vec<_>>().join(",");
+    let pairs =
+        |headers: &[(String, String)]| headers.iter().map(|(name, value)| format!("[{},{}]", json_str(name), json_str(value))).collect::<Vec<_>>().join(",");
     format!(
         "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{},\"scripts\":{}}}",
         json_str(&e.method), json_str(&e.url), pairs(&e.request_headers),
@@ -1052,8 +1148,11 @@ const MAX_DECODED_PREVIEW: usize = 256 * 1024;
 fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, String)]) -> String {
     use base64::Engine;
     use std::io::Read;
-    let encoding = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
-        .map(|(_, value)| value.trim().to_ascii_lowercase()).filter(|value| !value.is_empty() && value != "identity");
+    let encoding = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+        .map(|(_, value)| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty() && value != "identity");
     let inflate = |reader: &mut dyn Read| {
         let mut out = Vec::new();
         // A cut-off stream ends in an error; what was decoded before it is still shown. One
@@ -1069,15 +1168,27 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
     // A compressed preview that yields nothing is more useful shown as it was sent.
     let (mut bytes, decoded) = if decoded && bytes.is_empty() && !preview.bytes.is_empty() { (preview.bytes.clone(), false) } else { (bytes, decoded) };
     let cut = decoded && bytes.len() > MAX_DECODED_PREVIEW;
-    if cut { bytes.truncate(MAX_DECODED_PREVIEW); }
-    format!("{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"base64\":\"{}\"}}",
-            preview.total, preview.truncated() || cut, json_opt(encoding.as_deref()), decoded,
-            base64::engine::general_purpose::STANDARD.encode(bytes))
+    if cut {
+        bytes.truncate(MAX_DECODED_PREVIEW);
+    }
+    format!(
+        "{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"base64\":\"{}\"}}",
+        preview.total,
+        preview.truncated() || cut,
+        json_opt(encoding.as_deref()),
+        decoded,
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    )
 }
 
 fn note_json(n: &crate::conns::Note) -> String {
-    format!("{{\"kind\":\"{}\",\"node\":{},\"ms\":{},\"detail\":{}}}", n.kind, json_opt(n.node.as_deref()),
-            n.ms.map_or("null".to_string(), |v| v.to_string()), json_opt(n.detail.as_deref()))
+    format!(
+        "{{\"kind\":\"{}\",\"node\":{},\"ms\":{},\"detail\":{}}}",
+        n.kind,
+        json_opt(n.node.as_deref()),
+        n.ms.map_or("null".to_string(), |v| v.to_string()),
+        json_opt(n.detail.as_deref())
+    )
 }
 
 fn recent_connections_json() -> String {
@@ -1139,8 +1250,12 @@ mod token_file_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let live = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let live_port = live.local_addr().unwrap().port();
-        let dead_port = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().port() };
-        for name in [format!("api-token-{live_port}"), format!("api-token-{dead_port}"), "api-token-1".into(), ".api-token-9-1".into(), "unrelated.conf".into()] {
+        let dead_port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        for name in [format!("api-token-{live_port}"), format!("api-token-{dead_port}"), "api-token-1".into(), ".api-token-9-1".into(), "unrelated.conf".into()]
+        {
             std::fs::write(dir.join(name), "x").unwrap();
         }
         // An interrupted temporary file only goes once it is older than a minute.
@@ -1149,7 +1264,8 @@ mod token_file_tests {
         std::fs::write(dir.join(".api-token-9-2"), "x").unwrap();
         prune_stale_tokens(&dir, 1);
         let left: std::collections::BTreeSet<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        let want: std::collections::BTreeSet<String> = [format!("api-token-{live_port}"), "api-token-1".into(), ".api-token-9-2".into(), "unrelated.conf".into()].into_iter().collect();
+        let want: std::collections::BTreeSet<String> =
+            [format!("api-token-{live_port}"), "api-token-1".into(), ".api-token-9-2".into(), "unrelated.conf".into()].into_iter().collect();
         assert_eq!(left, want, "own port, a live port, a fresh temp file and other files stay");
 
         let path = dir.join("api-token-1");
@@ -1169,51 +1285,71 @@ mod script_tests {
     use super::*;
     #[tokio::test]
     async fn script_api_lists_runs_and_disables_cron_over_a_duplex_stream() {
-        let mut cfg=crate::config::Config::parse("[Script]\njob=type=cron,script-path=job.js,cronexp=\"0 * * * *\",timeout=0.1\n[Rule]\nFINAL,DIRECT\n").unwrap();
-        cfg.scripts[0].source=Some("$notification.post('api-fixture','','complete');$done();".into());
-        let core=Reloader::start(crate::router::Router::new(&cfg).unwrap(),&cfg,"/tmp/sluice-script-api-unused.conf");
-        async fn call(core:Arc<Reloader>,method:&str,path:&str,authorized:bool)->String {
-            let (mut client,server)=tokio::io::duplex(64*1024);
-            let token=Arc::new("fixture-token".into());
-            let serving=tokio::spawn(handle_stream(server,core,token,6170));
-            let auth=if authorized {"Authorization: Bearer fixture-token\r\n"} else {""};
+        let mut cfg =
+            crate::config::Config::parse("[Script]\njob=type=cron,script-path=job.js,cronexp=\"0 * * * *\",timeout=0.1\n[Rule]\nFINAL,DIRECT\n").unwrap();
+        cfg.scripts[0].source = Some("$notification.post('api-fixture','','complete');$done();".into());
+        let core = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "/tmp/sluice-script-api-unused.conf");
+        async fn call(core: Arc<Reloader>, method: &str, path: &str, authorized: bool) -> String {
+            let (mut client, server) = tokio::io::duplex(64 * 1024);
+            let token = Arc::new("fixture-token".into());
+            let serving = tokio::spawn(handle_stream(server, core, token, 6170));
+            let auth = if authorized { "Authorization: Bearer fixture-token\r\n" } else { "" };
             client.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost:6170\r\n{auth}\r\n").as_bytes()).await.unwrap();
-            let mut response=String::new();client.read_to_string(&mut response).await.unwrap();serving.await.unwrap().unwrap();response
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            serving.await.unwrap().unwrap();
+            response
         }
-        assert!(call(core.clone(),"GET","/v1/scripts",false).await.starts_with("HTTP/1.1 401"));
-        assert!(call(core.clone(),"GET","/v1/scripts",true).await.contains("\"type\":\"cron\""));
-        assert!(call(core.clone(),"POST","/v1/scripts/job/run",false).await.starts_with("HTTP/1.1 401"));
-        assert!(call(core.clone(),"POST","/v1/scripts/job/run",true).await.contains("\"outcome\":\"done\""));
-        assert!(call(core.clone(),"GET","/v1/scripts/notifications",true).await.contains("api-fixture"));
-        assert!(call(core.clone(),"POST","/v1/scripts/job/enabled?enabled=false",true).await.starts_with("HTTP/1.1 200"));
-        assert!(call(core.clone(),"POST","/v1/scripts/job/run",true).await.starts_with("HTTP/1.1 409"));
-        assert!(call(core,"POST","/v1/scripts/missing/run",true).await.starts_with("HTTP/1.1 404"));
+        assert!(call(core.clone(), "GET", "/v1/scripts", false).await.starts_with("HTTP/1.1 401"));
+        assert!(call(core.clone(), "GET", "/v1/scripts", true).await.contains("\"type\":\"cron\""));
+        assert!(call(core.clone(), "POST", "/v1/scripts/job/run", false).await.starts_with("HTTP/1.1 401"));
+        assert!(call(core.clone(), "POST", "/v1/scripts/job/run", true).await.contains("\"outcome\":\"done\""));
+        assert!(call(core.clone(), "GET", "/v1/scripts/notifications", true).await.contains("api-fixture"));
+        assert!(call(core.clone(), "POST", "/v1/scripts/job/enabled?enabled=false", true).await.starts_with("HTTP/1.1 200"));
+        assert!(call(core.clone(), "POST", "/v1/scripts/job/run", true).await.starts_with("HTTP/1.1 409"));
+        assert!(call(core, "POST", "/v1/scripts/missing/run", true).await.starts_with("HTTP/1.1 404"));
     }
 
     /// Only readiness is open: a caller without the token learns that the core is up, and
     /// nothing of what it carried (requests, DNS answers, events, profile path, capabilities).
     #[tokio::test]
     async fn without_the_token_only_readiness_is_answered() {
-        let cfg=crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
-        let core=Reloader::start(crate::router::Router::new(&cfg).unwrap(),&cfg,"/tmp/sluice-api-token-unused.conf");
-        async fn get(core:Arc<Reloader>,path:&str,authorized:bool)->String {
-            let (mut client,server)=tokio::io::duplex(64*1024);
-            let serving=tokio::spawn(handle_stream(server,core,Arc::new("fixture-token".into()),6170));
-            let auth=if authorized {"Authorization: Bearer fixture-token\r\n"} else {""};
+        let cfg = crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap();
+        let core = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "/tmp/sluice-api-token-unused.conf");
+        async fn get(core: Arc<Reloader>, path: &str, authorized: bool) -> String {
+            let (mut client, server) = tokio::io::duplex(64 * 1024);
+            let serving = tokio::spawn(handle_stream(server, core, Arc::new("fixture-token".into()), 6170));
+            let auth = if authorized { "Authorization: Bearer fixture-token\r\n" } else { "" };
             client.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost:6170\r\n{auth}\r\n").as_bytes()).await.unwrap();
-            let mut response=String::new();client.read_to_string(&mut response).await.unwrap();serving.await.unwrap().unwrap();response
+            let mut response = String::new();
+            client.read_to_string(&mut response).await.unwrap();
+            serving.await.unwrap().unwrap();
+            response
         }
-        let (mut client,server)=tokio::io::duplex(64*1024);
-        let serving=tokio::spawn(handle_stream(server,core.clone(),Arc::new("fixture-token".into()),6170));
+        let (mut client, server) = tokio::io::duplex(64 * 1024);
+        let serving = tokio::spawn(handle_stream(server, core.clone(), Arc::new("fixture-token".into()), 6170));
         client.write_all(b"HEAD /v1/status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").await.unwrap();
-        let mut head=String::new();client.read_to_string(&mut head).await.unwrap();serving.await.unwrap().unwrap();
-        assert!(head.starts_with("HTTP/1.1 200"),"{head}");
-        let open=get(core.clone(),"/v1/status",false).await;
+        let mut head = String::new();
+        client.read_to_string(&mut head).await.unwrap();
+        serving.await.unwrap().unwrap();
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let open = get(core.clone(), "/v1/status", false).await;
         assert!(open.starts_with("HTTP/1.1 200") && open.contains("\"ready\"") && !open.contains("config") && !open.contains("capabilities"), "{open}");
-        let full=get(core.clone(),"/v1/status",true).await;
+        let full = get(core.clone(), "/v1/status", true).await;
         assert!(full.contains("\"config\"") && full.contains("\"capabilities\""), "{full}");
-        for path in ["/v1/connections","/v1/connections/active","/v1/dns","/v1/dns/privacy","/v1/events","/v1/stats","/v1/profile","/v1/guard","/v1/policies","/v1/route?target=example.com"] {
-            assert!(get(core.clone(),path,false).await.starts_with("HTTP/1.1 401"),"{path}");
+        for path in [
+            "/v1/connections",
+            "/v1/connections/active",
+            "/v1/dns",
+            "/v1/dns/privacy",
+            "/v1/events",
+            "/v1/stats",
+            "/v1/profile",
+            "/v1/guard",
+            "/v1/policies",
+            "/v1/route?target=example.com",
+        ] {
+            assert!(get(core.clone(), path, false).await.starts_with("HTTP/1.1 401"), "{path}");
         }
     }
 }

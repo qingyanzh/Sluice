@@ -1,7 +1,11 @@
 //! Load-balancing strategies imported from Clash profiles.
-use std::{collections::HashMap, net::IpAddr, time::{Duration, Instant}};
-use sha2::{Digest, Sha256};
 use crate::{config::BalanceStrategy, util::Target};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Default)]
 pub(crate) struct State {
@@ -26,11 +30,22 @@ fn jump_hash(mut key: u64, count: usize) -> usize {
 }
 
 impl State {
-    pub(crate) fn choose(&mut self, strategy: BalanceStrategy, group: &str, options: &[String],
-                        healthy: &[bool], target: Option<&Target>, source: Option<IpAddr>) -> String {
-        if options.is_empty() { return "REJECT".into(); }
+    pub(crate) fn choose(
+        &mut self,
+        strategy: BalanceStrategy,
+        group: &str,
+        options: &[String],
+        healthy: &[bool],
+        target: Option<&Target>,
+        source: Option<IpAddr>,
+    ) -> String {
+        if options.is_empty() {
+            return "REJECT".into();
+        }
         let available = |index: usize| healthy.get(index).copied().unwrap_or(false);
-        if target.is_none() { return options[options.iter().enumerate().position(|(index, _)| available(index)).unwrap_or(0)].clone(); }
+        if target.is_none() {
+            return options[options.iter().enumerate().position(|(index, _)| available(index)).unwrap_or(0)].clone();
+        }
         if strategy == BalanceStrategy::RoundRobin {
             let next = self.next.entry(group.into()).or_default();
             for offset in 0..options.len() {
@@ -60,13 +75,18 @@ impl State {
         }
         hash.update(host);
         let key = u64::from_be_bytes(hash.finalize()[..8].try_into().unwrap());
-        let index = (0..5).map(|offset| jump_hash(key.wrapping_add(offset), options.len())).find(|index| available(*index))
-            .or_else(|| (0..options.len()).find(|index| available(*index))).unwrap_or(0);
+        let index = (0..5)
+            .map(|offset| jump_hash(key.wrapping_add(offset), options.len()))
+            .find(|index| available(*index))
+            .or_else(|| (0..options.len()).find(|index| available(*index)))
+            .unwrap_or(0);
         let selected = options[index].clone();
         if strategy == BalanceStrategy::StickySessions {
             if self.sessions.len() >= 1000 {
                 let oldest = self.sessions.iter().min_by_key(|(_, (_, time))| time).map(|(key, _)| key.clone());
-                if let Some(key) = oldest { self.sessions.remove(&key); }
+                if let Some(key) = oldest {
+                    self.sessions.remove(&key);
+                }
             }
             self.sessions.insert(session_key, (selected.clone(), now));
         }

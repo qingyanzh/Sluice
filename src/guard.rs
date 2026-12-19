@@ -46,10 +46,10 @@
 pub(crate) mod udp;
 
 use anyhow::{anyhow, bail, Context, Result};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::util::{Host, Target};
@@ -104,9 +104,21 @@ pub enum ExitFamily {
 }
 
 impl ExitFamily {
-    pub fn name(self) -> &'static str { match self { Self::Any => "any", Self::V4 => "ipv4", Self::V6 => "ipv6" } }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::V4 => "ipv4",
+            Self::V6 => "ipv6",
+        }
+    }
     /// Whether `ip` is of this family (every address is, for `Any`).
-    pub fn admits(self, ip: &IpAddr) -> bool { match self { Self::Any => true, Self::V4 => ip.is_ipv4(), Self::V6 => ip.is_ipv6() } }
+    pub fn admits(self, ip: &IpAddr) -> bool {
+        match self {
+            Self::Any => true,
+            Self::V4 => ip.is_ipv4(),
+            Self::V6 => ip.is_ipv6(),
+        }
+    }
 }
 
 /// How long a suspect's other connections stay guarded after its last visit to the service.
@@ -235,8 +247,17 @@ pub struct GuardConfig {
 
 impl Default for GuardConfig {
     fn default() -> Self {
-        GuardConfig { defs: Vec::new(), strict: true, recheck: Duration::from_secs(60), local_dns: true, ech: false, block_encrypted_dns: true, kill_switch: true,
-            block_ipv6_bypass: true, block_webrtc_leak: true }
+        GuardConfig {
+            defs: Vec::new(),
+            strict: true,
+            recheck: Duration::from_secs(60),
+            local_dns: true,
+            ech: false,
+            block_encrypted_dns: true,
+            kill_switch: true,
+            block_ipv6_bypass: true,
+            block_webrtc_leak: true,
+        }
     }
 }
 
@@ -256,7 +277,9 @@ pub fn is_stun_request(data: &[u8]) -> bool {
 /// TCP may contain several STUN messages in a single read. The header alone is sufficient
 /// to refuse address discovery before forwarding any of it; partial headers are not enough.
 pub fn is_stun_request_prefix(data: &[u8]) -> bool {
-    if data.len() < 20 || data[0] & 0xC0 != 0 || data[4..8] != [0x21, 0x12, 0xA4, 0x42] { return false; }
+    if data.len() < 20 || data[0] & 0xC0 != 0 || data[4..8] != [0x21, 0x12, 0xA4, 0x42] {
+        return false;
+    }
     let length = usize::from(u16::from_be_bytes([data[2], data[3]]));
     let kind = u16::from_be_bytes([data[0], data[1]]);
     length % 4 == 0 && kind & 0x0110 == 0
@@ -270,17 +293,36 @@ pub fn is_stun_request_prefix(data: &[u8]) -> bool {
 /// `plugin-container`) counts; Electron and CEF apps, which ship Chromium for their own
 /// windows, do not.
 pub fn is_browser(path: &str) -> bool {
-    const BROWSERS: [&str; 11] = ["/Google Chrome.app/", "/Google Chrome Canary.app/", "/Chromium.app/", "/Microsoft Edge.app/",
-        "/Brave Browser.app/", "/Arc.app/", "/Opera.app/", "/Vivaldi.app/", "/Firefox.app/", "/Safari.app/", "/com.apple.WebKit."];
-    if BROWSERS.iter().any(|b| path.contains(b)) { return true; }
-    let chromium = path.contains(" Framework.framework/") && path.contains("/Helpers/")
-        && !path.contains("/Electron Framework.framework/") && !path.contains("/Chromium Embedded Framework.framework/");
+    const BROWSERS: [&str; 11] = [
+        "/Google Chrome.app/",
+        "/Google Chrome Canary.app/",
+        "/Chromium.app/",
+        "/Microsoft Edge.app/",
+        "/Brave Browser.app/",
+        "/Arc.app/",
+        "/Opera.app/",
+        "/Vivaldi.app/",
+        "/Firefox.app/",
+        "/Safari.app/",
+        "/com.apple.WebKit.",
+    ];
+    if BROWSERS.iter().any(|b| path.contains(b)) {
+        return true;
+    }
+    let chromium = path.contains(" Framework.framework/")
+        && path.contains("/Helpers/")
+        && !path.contains("/Electron Framework.framework/")
+        && !path.contains("/Chromium Embedded Framework.framework/");
     let firefox = path.contains(".app/Contents/MacOS/") && matches!(path.rsplit('/').next(), Some("firefox" | "plugin-container"));
     chromium || firefox
 }
 
 fn flag(name: &str, value: &str) -> Result<bool> {
-    match value { "true" | "1" => Ok(true), "false" | "0" => Ok(false), _ => bail!("{name} must be true or false") }
+    match value {
+        "true" | "1" => Ok(true),
+        "false" | "0" => Ok(false),
+        _ => bail!("{name} must be true or false"),
+    }
 }
 
 pub const DEFAULT_PROBE: &str = "https://api.ipify.org/?format=json";
@@ -297,7 +339,10 @@ fn split_quoted(s: &str) -> Vec<&str> {
     for (i, c) in s.char_indices() {
         match c {
             '"' => quoted = !quoted,
-            ',' if !quoted => { out.push(s[start..i].trim()); start = i + 1; }
+            ',' if !quoted => {
+                out.push(s[start..i].trim());
+                start = i + 1;
+            }
             _ => {}
         }
     }
@@ -305,7 +350,9 @@ fn split_quoted(s: &str) -> Vec<&str> {
     out.into_iter().filter(|p| !p.is_empty()).collect()
 }
 
-fn unquote(s: &str) -> &str { s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s) }
+fn unquote(s: &str) -> &str {
+    s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s)
+}
 
 fn items(v: &str) -> Vec<String> {
     v.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect()
@@ -317,23 +364,50 @@ impl GuardConfig {
         let (name, value) = line.split_once('=').ok_or_else(|| anyhow!("expected `name = parameters`"))?;
         let (name, value) = (name.trim(), value.trim());
         match name {
-            "strict" => { self.strict = flag(name, value)?; return Ok(()); }
-            "ech" => { self.ech = flag(name, value)?; return Ok(()); }
-            "local-dns" => { self.local_dns = flag(name, value)?; return Ok(()); }
-            "block-encrypted-dns" => { self.block_encrypted_dns = flag(name, value)?; return Ok(()); }
-            "kill-switch" => { self.kill_switch = flag(name, value)?; return Ok(()); }
-            "block-ipv6-bypass" => { self.block_ipv6_bypass = flag(name, value)?; return Ok(()); }
-            "block-webrtc-leak" => { self.block_webrtc_leak = flag(name, value)?; return Ok(()); }
+            "strict" => {
+                self.strict = flag(name, value)?;
+                return Ok(());
+            }
+            "ech" => {
+                self.ech = flag(name, value)?;
+                return Ok(());
+            }
+            "local-dns" => {
+                self.local_dns = flag(name, value)?;
+                return Ok(());
+            }
+            "block-encrypted-dns" => {
+                self.block_encrypted_dns = flag(name, value)?;
+                return Ok(());
+            }
+            "kill-switch" => {
+                self.kill_switch = flag(name, value)?;
+                return Ok(());
+            }
+            "block-ipv6-bypass" => {
+                self.block_ipv6_bypass = flag(name, value)?;
+                return Ok(());
+            }
+            "block-webrtc-leak" => {
+                self.block_webrtc_leak = flag(name, value)?;
+                return Ok(());
+            }
             "recheck" => {
                 let secs: u64 = value.parse().map_err(|_| anyhow!("bad recheck {value:?}"))?;
-                if !(10..=3600).contains(&secs) { bail!("recheck must be 10 to 3600 seconds"); }
+                if !(10..=3600).contains(&secs) {
+                    bail!("recheck must be 10 to 3600 seconds");
+                }
                 self.recheck = Duration::from_secs(secs);
                 return Ok(());
             }
             _ => {}
         }
-        if name.is_empty() || name.contains([',', '"', '=']) { bail!("invalid guard name"); }
-        if self.defs.iter().any(|d| d.name == name) { bail!("duplicate guard {name:?}"); }
+        if name.is_empty() || name.contains([',', '"', '=']) {
+            bail!("invalid guard name");
+        }
+        if self.defs.iter().any(|d| d.name == name) {
+            bail!("duplicate guard {name:?}");
+        }
         let mut params = HashMap::new();
         for part in split_quoted(value) {
             let (k, v) = part.split_once('=').ok_or_else(|| anyhow!("guard {name:?}: expected key=value, got {part:?}"))?;
@@ -344,56 +418,146 @@ impl GuardConfig {
         let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips", "teams", "exit-family"];
         let mut unknown: Vec<&str> = params.keys().map(String::as_str).filter(|k| !supported.contains(k)).collect();
         unknown.sort_unstable();
-        if !unknown.is_empty() { bail!("guard {name:?}: unsupported parameter(s): {}", unknown.join(", ")); }
+        if !unknown.is_empty() {
+            bail!("guard {name:?}: unsupported parameter(s): {}", unknown.join(", "));
+        }
         let apps = params.get("apps").map(|v| items(v)).unwrap_or_default();
-        let domains: Vec<String> = params.get("domains").map(|v| items(v)).unwrap_or_default()
-            .into_iter().map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string()).collect();
-        if let Some(bad) = domains.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) { bail!("guard {name:?}: bad domain {bad:?}"); }
-        let ips = params.get("ips").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| {
-            s.parse::<ipnet::IpNet>().or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from)).map_err(|_| anyhow!("guard {name:?}: bad ips {s:?}"))
-        }).collect::<Result<Vec<_>>>()).transpose()?.unwrap_or_default();
-        if let Some(net) = ips.iter().find(|n| n.prefix_len() < 8) { bail!("guard {name:?}: ips {net} is too wide"); }
-        let teams: Vec<String> = params.get("teams").map(|v| v.split(',').map(|t| t.trim().to_ascii_uppercase()).filter(|t| !t.is_empty()).collect()).unwrap_or_default();
-        if let Some(bad) = teams.iter().find(|t| t.len() != 10 || !t.bytes().all(|b| b.is_ascii_alphanumeric())) { bail!("guard {name:?}: bad team {bad:?}"); }
-        if apps.is_empty() && domains.is_empty() && ips.is_empty() && teams.is_empty() { bail!("guard {name:?} needs apps=, domains=, ips= or teams="); }
-        let companions: Vec<String> = params.get("companions").map(|v| items(v)).unwrap_or_default()
-            .into_iter().map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string()).collect();
-        if let Some(bad) = companions.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) { bail!("guard {name:?}: bad companion {bad:?}"); }
-        if !companions.is_empty() && domains.is_empty() { bail!("guard {name:?}: companions= follow domains= and need it"); }
+        let domains: Vec<String> = params
+            .get("domains")
+            .map(|v| items(v))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string())
+            .collect();
+        if let Some(bad) = domains.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) {
+            bail!("guard {name:?}: bad domain {bad:?}");
+        }
+        let ips = params
+            .get("ips")
+            .map(|v| {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| {
+                        s.parse::<ipnet::IpNet>().or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from)).map_err(|_| anyhow!("guard {name:?}: bad ips {s:?}"))
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(net) = ips.iter().find(|n| n.prefix_len() < 8) {
+            bail!("guard {name:?}: ips {net} is too wide");
+        }
+        let teams: Vec<String> =
+            params.get("teams").map(|v| v.split(',').map(|t| t.trim().to_ascii_uppercase()).filter(|t| !t.is_empty()).collect()).unwrap_or_default();
+        if let Some(bad) = teams.iter().find(|t| t.len() != 10 || !t.bytes().all(|b| b.is_ascii_alphanumeric())) {
+            bail!("guard {name:?}: bad team {bad:?}");
+        }
+        if apps.is_empty() && domains.is_empty() && ips.is_empty() && teams.is_empty() {
+            bail!("guard {name:?} needs apps=, domains=, ips= or teams=");
+        }
+        let companions: Vec<String> = params
+            .get("companions")
+            .map(|v| items(v))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string())
+            .collect();
+        if let Some(bad) = companions.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) {
+            bail!("guard {name:?}: bad companion {bad:?}");
+        }
+        if !companions.is_empty() && domains.is_empty() {
+            bail!("guard {name:?}: companions= follow domains= and need it");
+        }
         let route = match params.get("mode").map(String::as_str) {
-            None | Some("watch") => false, Some("route") => true,
+            None | Some("watch") => false,
+            Some("route") => true,
             Some(other) => bail!("guard {name:?}: mode must be watch or route, not {other:?}"),
         };
         let policy = params.get("policy").cloned().unwrap_or_default();
-        let mut nodes: Vec<String> = params.get("nodes").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
-        if !nodes.is_empty() && !route { bail!("guard {name:?}: nodes= needs mode=route"); }
-        if route && nodes.is_empty() && !policy.is_empty() { nodes.push(policy.clone()); }
-        if route && nodes.is_empty() { bail!("guard {name:?}: mode=route needs nodes= (policy groups or nodes to use)"); }
-        let expect = params.get("expect-ip").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| {
-            s.parse::<ipnet::IpNet>().or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from)).map_err(|_| anyhow!("guard {name:?}: bad expect-ip {s:?}"))
-        }).collect::<Result<Vec<_>>>()).transpose()?.unwrap_or_default();
-        if expect.is_empty() { bail!("guard {name:?} needs expect-ip= (an address or range the exit must be in)"); }
-        if let Some(net) = expect.iter().find(|n| n.prefix_len() == 0) { bail!("guard {name:?}: expect-ip {net} allows every address"); }
+        let mut nodes: Vec<String> =
+            params.get("nodes").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
+        if !nodes.is_empty() && !route {
+            bail!("guard {name:?}: nodes= needs mode=route");
+        }
+        if route && nodes.is_empty() && !policy.is_empty() {
+            nodes.push(policy.clone());
+        }
+        if route && nodes.is_empty() {
+            bail!("guard {name:?}: mode=route needs nodes= (policy groups or nodes to use)");
+        }
+        let expect = params
+            .get("expect-ip")
+            .map(|v| {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| {
+                        s.parse::<ipnet::IpNet>()
+                            .or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from))
+                            .map_err(|_| anyhow!("guard {name:?}: bad expect-ip {s:?}"))
+                    })
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if expect.is_empty() {
+            bail!("guard {name:?} needs expect-ip= (an address or range the exit must be in)");
+        }
+        if let Some(net) = expect.iter().find(|n| n.prefix_len() == 0) {
+            bail!("guard {name:?}: expect-ip {net} allows every address");
+        }
         let probe = params.get("probe").cloned().unwrap_or_else(|| DEFAULT_PROBE.to_string());
         let uri: http::Uri = probe.parse().with_context(|| format!("guard {name:?}: bad probe URL"))?;
-        if uri.scheme_str() != Some("https") || uri.host().is_none() { bail!("guard {name:?}: probe must be an https URL"); }
+        if uri.scheme_str() != Some("https") || uri.host().is_none() {
+            bail!("guard {name:?}: probe must be an https URL");
+        }
         let udp = match params.get("udp").map(String::as_str) {
-            None | Some("block") => false, Some("allow" | "quic") => true,
+            None | Some("block") => false,
+            Some("allow" | "quic") => true,
             Some(other) => bail!("guard {name:?}: udp must be block, quic or allow, not {other:?}"),
         };
         let quic_only = params.get("udp").is_some_and(|mode| mode == "quic");
-        let ports = params.get("ports").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty())
-            .map(|p| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}"))).collect::<Result<Vec<_>>>())
-            .transpose()?.unwrap_or_default();
-        if !ports.is_empty() && apps.is_empty() { bail!("guard {name:?}: ports= limits apps= and needs it"); }
+        let ports = params
+            .get("ports")
+            .map(|v| {
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|p| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}")))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if !ports.is_empty() && apps.is_empty() {
+            bail!("guard {name:?}: ports= limits apps= and needs it");
+        }
         let family = match params.get("exit-family").map(|v| v.to_ascii_lowercase()).as_deref() {
-            None | Some("any") => ExitFamily::Any, Some("ipv4" | "4") => ExitFamily::V4, Some("ipv6" | "6") => ExitFamily::V6,
+            None | Some("any") => ExitFamily::Any,
+            Some("ipv4" | "4") => ExitFamily::V4,
+            Some("ipv6" | "6") => ExitFamily::V6,
             Some(other) => bail!("guard {name:?}: exit-family must be ipv4, ipv6 or any, not {other:?}"),
         };
         if family != ExitFamily::Any && !expect.iter().any(|n| family.admits(&n.addr())) {
             bail!("guard {name:?}: exit-family={} but expect-ip has no {} address", family.name(), family.name());
         }
-        self.defs.push(GuardDef { name: name.to_string(), apps, domains, policy, expect, probe, udp, quic_only, ports, route, nodes, companions, ips, teams, family });
+        self.defs.push(GuardDef {
+            name: name.to_string(),
+            apps,
+            domains,
+            policy,
+            expect,
+            probe,
+            udp,
+            quic_only,
+            ports,
+            route,
+            nodes,
+            companions,
+            ips,
+            teams,
+            family,
+        });
         Ok(())
     }
 }
@@ -448,16 +612,24 @@ pub fn judge(def: &GuardDef, samples: &[Result<IpAddr, String>], real: &[IpAddr]
     let mut ips: Vec<IpAddr> = samples.iter().filter_map(|s| s.as_ref().ok().copied()).collect();
     let errors: Vec<&String> = samples.iter().filter_map(|s| s.as_ref().err()).collect();
     ips.dedup();
-    if ips.iter().any(|ip| real.contains(ip)) { return (State::Leak, ips, None); }
+    if ips.iter().any(|ip| real.contains(ip)) {
+        return (State::Leak, ips, None);
+    }
     let successes = samples.iter().filter(|s| s.is_ok()).count();
     // At least two answers: one could be a cached or lucky connection.
     if successes < 2 {
         return (State::Failed, ips, errors.first().map(|e| e.to_string()).or_else(|| Some("no answer".into())));
     }
-    let mut unique = ips.clone(); unique.sort(); unique.dedup();
-    if unique.len() > 1 { return (State::Unstable, unique, None); }
+    let mut unique = ips.clone();
+    unique.sort();
+    unique.dedup();
+    if unique.len() > 1 {
+        return (State::Unstable, unique, None);
+    }
     let ip = unique[0];
-    if !def.expect.iter().any(|net| net.contains(&ip)) { return (State::Mismatch, unique, None); }
+    if !def.expect.iter().any(|net| net.contains(&ip)) {
+        return (State::Mismatch, unique, None);
+    }
     (State::Verified, unique, None)
 }
 
@@ -466,9 +638,13 @@ pub fn judge(def: &GuardDef, samples: &[Result<IpAddr, String>], real: &[IpAddr]
 /// a family the allowed exits do not include while they do include the other. The node then
 /// is right in one family; `exit-family=` (or allowing the other address) settles it.
 pub fn dual_stack(def: &GuardDef, exit: &Exit) -> bool {
-    if !matches!(exit.state, State::Mismatch | State::Unstable) || exit.ips.is_empty() { return false; }
+    if !matches!(exit.state, State::Mismatch | State::Unstable) || exit.ips.is_empty() {
+        return false;
+    }
     let (v4, v6) = (exit.ips.iter().any(IpAddr::is_ipv4), exit.ips.iter().any(IpAddr::is_ipv6));
-    if v4 && v6 { return true; }
+    if v4 && v6 {
+        return true;
+    }
     let allows = |f: ExitFamily| def.expect.iter().any(|n| f.admits(&n.addr()));
     let (seen, other) = if v6 { (ExitFamily::V6, ExitFamily::V4) } else { (ExitFamily::V4, ExitFamily::V6) };
     exit.state == State::Mismatch && !allows(seen) && allows(other)
@@ -477,9 +653,13 @@ pub fn dual_stack(def: &GuardDef, exit: &Exit) -> bool {
 /// Reads an address from a probe answer: `ip=…` lines (Cloudflare trace), JSON `"ip"`, or the body itself.
 pub fn parse_answer(body: &[u8]) -> Result<IpAddr> {
     let text = std::str::from_utf8(body).context("probe answer is not text")?;
-    if let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("ip=")) { return line.trim().parse().context("bad ip= in probe answer"); }
+    if let Some(line) = text.lines().find_map(|l| l.trim().strip_prefix("ip=")) {
+        return line.trim().parse().context("bad ip= in probe answer");
+    }
     if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
-        if let Some(ip) = value["ip"].as_str() { return ip.parse().context("bad ip in probe answer"); }
+        if let Some(ip) = value["ip"].as_str() {
+            return ip.parse().context("bad ip in probe answer");
+        }
     }
     text.trim().parse().map_err(|_| anyhow!("probe answer has no address"))
 }
@@ -526,9 +706,16 @@ pub type ProbeFn = Arc<dyn Fn(String, String) -> std::pin::Pin<Box<dyn std::futu
 
 /// Runtime state of the configured guards.
 type AddressKey = (String, String, u8);
-struct CachedAddress { ip: IpAddr, at: Instant, asleep: Duration, ttl: Duration }
+struct CachedAddress {
+    ip: IpAddr,
+    at: Instant,
+    asleep: Duration,
+    ttl: Duration,
+}
 impl CachedAddress {
-    fn fresh(&self) -> bool { self.at.elapsed() + crate::netstate::asleep_so_far().saturating_sub(self.asleep) < self.ttl }
+    fn fresh(&self) -> bool {
+        self.at.elapsed() + crate::netstate::asleep_so_far().saturating_sub(self.asleep) < self.ttl
+    }
 }
 
 pub struct Guard {
@@ -583,21 +770,50 @@ pub struct Guard {
 /// A refusal only because the exit could not be verified (`Router::guard_reason`), not because
 /// it was wrong: the request waits for a check that the network or the node cannot complete.
 pub fn held_for_check(reason: &str) -> bool {
-    reason.ends_with(" is not checked yet") || reason.starts_with("could not check the exit of ")
+    reason.ends_with(" is not checked yet")
+        || reason.starts_with("could not check the exit of ")
         || (reason.starts_with("the check of ") && reason.ends_with(" expired"))
 }
 
 impl Guard {
     pub fn new(config: GuardConfig) -> Self {
         let tallies = parking_lot::RwLock::new(config.defs.iter().map(|_| Arc::new(Tally::default())).collect());
-        Guard { config, network_epoch: Default::default(), exits: Default::default(), address_cache: Default::default(), datagrams: Default::default(), datagram_locks: Default::default(), https_cache: Default::default(), locks: Default::default(), real: Default::default(),
-                real_lock: Default::default(), bundles: Default::default(), visits: Default::default(), teams: Default::default(), suspects: Default::default(), dismissed: Default::default(), contacts: Default::default(), suspect_epoch: Default::default(), fed: Default::default(), own_view: Default::default(), monitor: Default::default(), fake_range: None, tunnel_addresses_elsewhere: Default::default(), tallies, used: Default::default(),
-                probe: None,
-                #[cfg(test)] https_probe: None,
-                #[cfg(test)] datagram_probe: None }
+        Guard {
+            config,
+            network_epoch: Default::default(),
+            exits: Default::default(),
+            address_cache: Default::default(),
+            datagrams: Default::default(),
+            datagram_locks: Default::default(),
+            https_cache: Default::default(),
+            locks: Default::default(),
+            real: Default::default(),
+            real_lock: Default::default(),
+            bundles: Default::default(),
+            visits: Default::default(),
+            teams: Default::default(),
+            suspects: Default::default(),
+            dismissed: Default::default(),
+            contacts: Default::default(),
+            suspect_epoch: Default::default(),
+            fed: Default::default(),
+            own_view: Default::default(),
+            monitor: Default::default(),
+            fake_range: None,
+            tunnel_addresses_elsewhere: Default::default(),
+            tallies,
+            used: Default::default(),
+            probe: None,
+            #[cfg(test)]
+            https_probe: None,
+            #[cfg(test)]
+            datagram_probe: None,
+        }
     }
 
-    pub fn is_empty(&self) -> bool { self.config.defs.is_empty() }
+    pub fn is_empty(&self) -> bool {
+        self.config.defs.is_empty()
+    }
     /// Whether a name read from a connection (TLS, QUIC or HTTP) concerns any guard: one of
     /// its domains or companion hosts. The tunnel then routes the connection by that name.
     pub fn names_guarded(&self, name: &str) -> bool {
@@ -607,7 +823,9 @@ impl Guard {
     }
 
     /// Whether matching needs to know which program made the connection.
-    pub fn uses_apps(&self) -> bool { !self.config.defs.is_empty() }
+    pub fn uses_apps(&self) -> bool {
+        !self.config.defs.is_empty()
+    }
 
     /// Whether a name is one of the guarded domains (or below one).
     pub fn domain_guard(&self, name: &str) -> Option<usize> {
@@ -644,27 +862,37 @@ impl Guard {
                         // service rides on them. Waiting for the audit (4 s) left Chrome's Gemini
                         // sign-in to be cut midway (2026-11-26).
                         let closed = self.close_unguarded_companions(path, index);
-                        if closed > 0 { log::warn!("egress guard {}: closed {closed} earlier companion connection(s) of {path}", self.config.defs[index].name); }
+                        if closed > 0 {
+                            log::warn!("egress guard {}: closed {closed} earlier companion connection(s) of {path}", self.config.defs[index].name);
+                        }
                     }
                     if self.suspect(path, identity, index, now) {
                         // What it opened before it showed itself and still runs at the real
                         // address: closed, so it reconnects through the guard.
                         let closed = close_direct_of(path);
-                        if closed > 0 { log::warn!("egress guard: closed {closed} direct connection(s) of {path}"); }
+                        if closed > 0 {
+                            log::warn!("egress guard: closed {closed} direct connection(s) of {path}");
+                        }
                     }
                 }
                 return Some(index);
             }
         }
         if let Host::Ip(ip) = &target.host {
-            if let Some(index) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(ip))) { return Some(index); }
+            if let Some(index) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(ip))) {
+                return Some(index);
+            }
         }
         if let Some(identity) = &identity {
-            if let Some(index) = self.app_match(identity, Some(target.port)) { return Some(index); }
+            if let Some(index) = self.app_match(identity, Some(target.port)) {
+                return Some(index);
+            }
             // A program caught using the service without being named: all of it, for a while.
             let key = identity_key(identity, path.unwrap_or_default());
             if let Some(suspect) = self.suspects.lock().get(&key) {
-                if now.saturating_duration_since(suspect.last) < SUSPECT_WINDOW { return Some(suspect.index); }
+                if now.saturating_duration_since(suspect.last) < SUSPECT_WINDOW {
+                    return Some(suspect.index);
+                }
             }
         }
         // A shared host is guarded only for the program that was just using the service.
@@ -700,10 +928,14 @@ impl Guard {
 
     fn team_of(&self, path: &str) -> Option<String> {
         let signed = signed_path(path);
-        if let Some(cached) = self.teams.lock().get(&signed) { return cached.clone(); }
+        if let Some(cached) = self.teams.lock().get(&signed) {
+            return cached.clone();
+        }
         let found = team_identifier(&signed);
         let mut teams = self.teams.lock();
-        if teams.len() > 512 { teams.clear(); }
+        if teams.len() > 512 {
+            teams.clear();
+        }
         teams.insert(signed, found.clone());
         found
     }
@@ -718,36 +950,63 @@ impl Guard {
     /// service (an editor, a launcher), not the service's own; its connections to the service
     /// are guarded by their domains already.
     fn suspect(&self, path: &str, id: &Identity, index: usize, now: Instant) -> bool {
-        if self.app_match(id, None).is_some() || never_suspect(path, id) { return false; }
+        if self.app_match(id, None).is_some() || never_suspect(path, id) {
+            return false;
+        }
         let key = identity_key(id, path);
-        if self.dismissed.lock().contains(&key) { return false; }
+        if self.dismissed.lock().contains(&key) {
+            return false;
+        }
         if let Some(known) = self.suspects.lock().get_mut(&key) {
             let lapsed = now.saturating_duration_since(known.last) >= SUSPECT_WINDOW;
-            known.last = now; known.index = index;
+            known.last = now;
+            known.index = index;
             return lapsed;
         }
         let team = id.team.clone().or_else(|| self.team_of(path));
-        if id.script.is_none() && team.is_some() { return false; }
+        if id.script.is_none() && team.is_some() {
+            return false;
+        }
         {
             let mut contacts = self.contacts.lock();
-            if contacts.len() > 512 { contacts.retain(|_, (first, _)| now.saturating_duration_since(*first) < SUSPECT_WATCH); }
+            if contacts.len() > 512 {
+                contacts.retain(|_, (first, _)| now.saturating_duration_since(*first) < SUSPECT_WATCH);
+            }
             let contact = (key.clone(), self.config.defs[index].name.clone());
             let entry = contacts.entry(contact.clone()).or_insert((now, 0));
-            if now.saturating_duration_since(entry.0) >= SUSPECT_WATCH { *entry = (now, 0); }
+            if now.saturating_duration_since(entry.0) >= SUSPECT_WATCH {
+                *entry = (now, 0);
+            }
             entry.1 += 1;
-            if entry.1 < SUSPECT_CONTACTS || now.saturating_duration_since(entry.0) < SUSPECT_SPREAD { return false; }
+            if entry.1 < SUSPECT_CONTACTS || now.saturating_duration_since(entry.0) < SUSPECT_SPREAD {
+                return false;
+            }
             contacts.retain(|(program, _), _| program != &key);
         }
-        log::warn!("egress guard: {} ({}) reached guard {} without being one of its apps; guarding it until it is confirmed",
-                   id.exe, path, self.config.defs[index].name);
+        log::warn!(
+            "egress guard: {} ({}) reached guard {} without being one of its apps; guarding it until it is confirmed",
+            id.exe,
+            path,
+            self.config.defs[index].name
+        );
         let mut suspects = self.suspects.lock();
-        if suspects.len() >= 64 { suspects.retain(|_, s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW); }
+        if suspects.len() >= 64 {
+            suspects.retain(|_, s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW);
+        }
         self.suspect_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        suspects.insert(key, Suspect {
-            index, process: path.rsplit('/').next().unwrap_or(path).to_string(), path: path.to_string(),
-            bundle: id.bundle.clone(), team, script: id.script.clone(),
-            since_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64), last: now,
-        });
+        suspects.insert(
+            key,
+            Suspect {
+                index,
+                process: path.rsplit('/').next().unwrap_or(path).to_string(),
+                path: path.to_string(),
+                bundle: id.bundle.clone(),
+                team,
+                script: id.script.clone(),
+                since_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
+                last: now,
+            },
+        );
         true
     }
 
@@ -758,23 +1017,44 @@ impl Guard {
         let mut checked = 0;
         for conn in conns {
             let m = &conn.meta;
-            if conn.is_closed() || m.client.internal || m.outbound == "REJECT" { continue; }
+            if conn.is_closed() || m.client.internal || m.outbound == "REJECT" {
+                continue;
+            }
             checked += 1;
             let carried = m.guard.as_deref().and_then(|name| self.config.defs.iter().position(|d| d.name == name));
             let expected = self.expected_guard(m, now);
             let Some(index) = carried.or(expected.map(|(i, _)| i)) else { continue };
             let bad_exit = |i: usize| self.exit(i, &m.outbound).is_some_and(|e| matches!(e.state, State::Mismatch | State::Unstable | State::Leak));
-            let kind = if carried.is_none() { "unguarded" }
-                else if direct(&m.outbound) { "direct" }
-                else if matches!(m.network, "UDP" | "QUIC") && !self.datagram_allows(index, &m.outbound, &m.target) { "udp" }
-                else if bad_exit(index) || expected.is_some_and(|(i, _)| i != index && bad_exit(i)) { "exit" }
-                else { continue };
+            let kind = if carried.is_none() {
+                "unguarded"
+            } else if direct(&m.outbound) {
+                "direct"
+            } else if matches!(m.network, "UDP" | "QUIC") && !self.datagram_allows(index, &m.outbound, &m.target) {
+                "udp"
+            } else if bad_exit(index) || expected.is_some_and(|(i, _)| i != index && bad_exit(i)) {
+                "exit"
+            } else {
+                continue;
+            };
             conn.close();
             let why = expected.map_or("guard", |(_, why)| why);
-            log::warn!("egress guard {} audit: closed {} via {} from {}: {kind} ({why})", self.config.defs[index].name, m.target, m.outbound,
-                       m.client.path.as_deref().or(m.process.as_deref()).unwrap_or("unknown"));
-            found.push(Violation { index, kind, why, target: m.target.clone(), process: m.process.clone(), path: m.client.path.clone(),
-                                   outbound: m.outbound.clone(), time_ms: crate::live::now_ms() });
+            log::warn!(
+                "egress guard {} audit: closed {} via {} from {}: {kind} ({why})",
+                self.config.defs[index].name,
+                m.target,
+                m.outbound,
+                m.client.path.as_deref().or(m.process.as_deref()).unwrap_or("unknown")
+            );
+            found.push(Violation {
+                index,
+                kind,
+                why,
+                target: m.target.clone(),
+                process: m.process.clone(),
+                path: m.client.path.clone(),
+                outbound: m.outbound.clone(),
+                time_ms: crate::live::now_ms(),
+            });
         }
         let mut monitor = self.monitor.lock();
         monitor.audited += checked;
@@ -803,10 +1083,21 @@ impl Guard {
     fn expected_for(&self, subject: &str, port: u16, m: &crate::live::ConnMeta, now: Instant) -> Option<(usize, &'static str)> {
         let subject = subject.trim_end_matches('.').to_ascii_lowercase();
         let ip = subject.parse::<IpAddr>().ok();
-        let under = |name: &str, suffix: &str| { let s = suffix.trim_start_matches('.').to_ascii_lowercase(); name == s || name.ends_with(&format!(".{s}")) };
+        let under = |name: &str, suffix: &str| {
+            let s = suffix.trim_start_matches('.').to_ascii_lowercase();
+            name == s || name.ends_with(&format!(".{s}"))
+        };
         match ip {
-            None => if let Some(i) = self.config.defs.iter().position(|d| d.domains.iter().any(|s| under(&subject, s))) { return Some((i, "domain")); },
-            Some(ip) => if let Some(i) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some((i, "address")); },
+            None => {
+                if let Some(i) = self.config.defs.iter().position(|d| d.domains.iter().any(|s| under(&subject, s))) {
+                    return Some((i, "domain"));
+                }
+            }
+            Some(ip) => {
+                if let Some(i) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) {
+                    return Some((i, "address"));
+                }
+            }
         }
         let path = m.client.path.as_deref()?;
         let exe = format!("exe:{}", path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase());
@@ -814,28 +1105,45 @@ impl Guard {
         let script = m.client.pid.and_then(|pid| script_identity(path, pid));
         let team = if self.config.defs.iter().any(|d| !d.teams.is_empty()) { self.team_of(path) } else { None };
         for (i, d) in self.config.defs.iter().enumerate() {
-            if !d.ports.is_empty() && !d.ports.contains(&port) { continue; }
+            if !d.ports.is_empty() && !d.ports.contains(&port) {
+                continue;
+            }
             let named = d.apps.iter().any(|a| Some(a) == bundle.as_ref() || Some(a) == script.as_ref() || *a == exe)
                 || team.as_ref().is_some_and(|t| d.teams.contains(t));
-            if named { return Some((i, "app")); }
+            if named {
+                return Some((i, "app"));
+            }
         }
         let key = bundle.clone().or_else(|| script.clone()).unwrap_or_else(|| path.to_string());
         if let Some(s) = self.suspects.lock().get(&key) {
-            if now.saturating_duration_since(s.last) < SUSPECT_WINDOW { return Some((s.index, "suspect")); }
+            if now.saturating_duration_since(s.last) < SUSPECT_WINDOW {
+                return Some((s.index, "suspect"));
+            }
         }
-        if ip.is_some() { return None; }
+        if ip.is_some() {
+            return None;
+        }
         let visits = self.visits.lock();
         for (i, d) in self.config.defs.iter().enumerate() {
             let recent = visits.get(&(path.to_string(), i)).is_some_and(|at| now.saturating_duration_since(*at) < COMPANION_WINDOW);
-            if recent && d.companions.iter().any(|s| under(&subject, s)) { return Some((i, "companion")); }
+            if recent && d.companions.iter().any(|s| under(&subject, s)) {
+                return Some((i, "companion"));
+            }
         }
         None
     }
 
     /// One sweep of every connected socket on this Mac. `carried` holds the local ports
     /// (TCP or UDP) of the connections Sluice carries; `paths` names a process.
-    pub fn sweep(&self, flows: &[crate::process::Flow], carried: &std::collections::HashSet<(bool, u16)>, own_pid: i32,
-                 sees_all: bool, paths: &dyn Fn(i32) -> Option<String>, now: Instant) -> Vec<Bypass> {
+    pub fn sweep(
+        &self,
+        flows: &[crate::process::Flow],
+        carried: &std::collections::HashSet<(bool, u16)>,
+        own_pid: i32,
+        sees_all: bool,
+        paths: &dyn Fn(i32) -> Option<String>,
+        now: Instant,
+    ) -> Vec<Bypass> {
         let mut monitor = self.monitor.lock();
         monitor.sweeps += 1;
         monitor.sees_all = sees_all;
@@ -852,43 +1160,65 @@ impl Guard {
             // Not when another interface holds the same address (another app's TUN on
             // 198.18.0.1): then only what Sluice carries is Sluice's.
             let ours = in_tunnel(flow.local.ip(), self.fake_range) && !elsewhere.contains(&crate::process::canonical(flow.local.ip()));
-            if flow.pid == own_pid || !leaves_for_internet(flow.remote.ip(), self.fake_range)
-                || ours || carried.contains(&(flow.udp, flow.local.port())) {
+            if flow.pid == own_pid || !leaves_for_internet(flow.remote.ip(), self.fake_range) || ours || carried.contains(&(flow.udp, flow.local.port())) {
                 monitor.pending.remove(flow);
                 continue;
             }
             let first = *monitor.pending.entry(*flow).or_insert(now);
-            if now.saturating_duration_since(first) < BYPASS_GRACE { continue; }
+            if now.saturating_duration_since(first) < BYPASS_GRACE {
+                continue;
+            }
             // Judged before and nothing could have changed the verdict: no need to look up the
             // program again (its identity can cost a sysctl and a path resolution per socket).
             let epoch = self.suspect_epoch.load(std::sync::atomic::Ordering::Acquire);
-            if monitor.counted.get(flow).is_some_and(|(index, at)| index.is_some() || *at == epoch) { continue; }
+            if monitor.counted.get(flow).is_some_and(|(index, at)| index.is_some() || *at == epoch) {
+                continue;
+            }
             let path = paths(flow.pid);
             // Sluice's own app and helpers reach the internet for themselves.
-            if path.as_deref().is_some_and(|p| p.contains("/Sluice.app/") || p.contains("/SluiceHelper")) { continue; }
+            if path.as_deref().is_some_and(|p| p.contains("/Sluice.app/") || p.contains("/SluiceHelper")) {
+                continue;
+            }
             let index = self.leak_guard(flow, path.as_deref(), now);
-            if monitor.counted.insert(*flow, (index, epoch)).map(|(before, _)| before) == Some(index) { continue; }
+            if monitor.counted.insert(*flow, (index, epoch)).map(|(before, _)| before) == Some(index) {
+                continue;
+            }
             let process = path.as_deref().map_or_else(|| format!("pid {}", flow.pid), |p| p.rsplit('/').next().unwrap_or(p).to_string());
-            let bypass = Bypass { index, process, path: path.clone(), pid: flow.pid, remote: flow.remote, udp: flow.udp, first_ms: now_ms, last_ms: now_ms, count: 1 };
+            let bypass =
+                Bypass { index, process, path: path.clone(), pid: flow.pid, remote: flow.remote, udp: flow.udp, first_ms: now_ms, last_ms: now_ms, count: 1 };
             match index {
                 Some(index) => {
-                    log::warn!("egress guard {}: {} (pid {}) reached {} {} without passing through Sluice",
-                               self.config.defs[index].name, bypass.process, flow.pid, if flow.udp { "udp" } else { "tcp" }, flow.remote);
+                    log::warn!(
+                        "egress guard {}: {} (pid {}) reached {} {} without passing through Sluice",
+                        self.config.defs[index].name,
+                        bypass.process,
+                        flow.pid,
+                        if flow.udp { "udp" } else { "tcp" },
+                        flow.remote
+                    );
                     if let Some(known) = monitor.leaks.iter_mut().find(|b| b.index == Some(index) && b.path == path && b.remote.ip() == flow.remote.ip()) {
-                        known.last_ms = now_ms; known.count += 1;
+                        known.last_ms = now_ms;
+                        known.count += 1;
                     } else {
                         monitor.leaks.push(bypass.clone());
-                        if monitor.leaks.len() > 40 { monitor.leaks.remove(0); }
+                        if monitor.leaks.len() > 40 {
+                            monitor.leaks.remove(0);
+                        }
                     }
                     found.push(bypass);
                 }
                 None => {
                     let key = path.clone().unwrap_or_else(|| bypass.process.clone());
                     let entry = monitor.others.entry(key).or_insert(bypass);
-                    entry.last_ms = now_ms; entry.remote = flow.remote;
-                    if entry.first_ms != now_ms { entry.count += 1; }
+                    entry.last_ms = now_ms;
+                    entry.remote = flow.remote;
+                    if entry.first_ms != now_ms {
+                        entry.count += 1;
+                    }
                     if monitor.others.len() > 200 {
-                        if let Some(oldest) = monitor.others.iter().min_by_key(|(_, b)| b.last_ms).map(|(k, _)| k.clone()) { monitor.others.remove(&oldest); }
+                        if let Some(oldest) = monitor.others.iter().min_by_key(|(_, b)| b.last_ms).map(|(k, _)| k.clone()) {
+                            monitor.others.remove(&oldest);
+                        }
                     }
                 }
             }
@@ -900,19 +1230,32 @@ impl Guard {
     /// [{"udp":false,"local":"ip:port","remote":"ip:port","pid":1,"path":"/…"}]}`.
     pub fn sweep_fed(&self, body: &str, now: Instant) -> anyhow::Result<Vec<Bypass>> {
         #[derive(serde::Deserialize)]
-        struct Fed { udp: bool, local: SocketAddr, remote: SocketAddr, pid: i32, path: Option<String> }
+        struct Fed {
+            udp: bool,
+            local: SocketAddr,
+            remote: SocketAddr,
+            pid: i32,
+            path: Option<String>,
+        }
         #[derive(serde::Deserialize)]
-        struct Body { flows: Vec<Fed> }
+        struct Body {
+            flows: Vec<Fed>,
+        }
         let body: Body = serde_json::from_str(body)?;
         // The core sees for itself: the app's list is not needed, and would hide its own view.
-        if self.sees_for_itself(now) { return Ok(Vec::new()); }
+        if self.sees_for_itself(now) {
+            return Ok(Vec::new());
+        }
         let paths: HashMap<i32, String> = body.flows.iter().filter_map(|f| Some((f.pid, f.path.clone()?))).collect();
-        let flows: Vec<crate::process::Flow> = body.flows.iter()
+        let flows: Vec<crate::process::Flow> = body
+            .flows
+            .iter()
             .map(|f| {
                 // `::ffff:a.b.c.d` is an IPv4 peer, judged as one (the core's own sweep does the same).
                 let plain = |a: SocketAddr| SocketAddr::new(crate::process::canonical(a.ip()), a.port());
                 crate::process::Flow { udp: f.udp, local: plain(f.local), remote: plain(f.remote), pid: f.pid }
-            }).collect();
+            })
+            .collect();
         *self.fed.lock() = Some(now);
         Ok(self.sweep(&flows, &crate::live::carried_ports(), std::process::id() as i32, false, &|pid| paths.get(&pid).cloned(), now))
     }
@@ -941,10 +1284,14 @@ impl Guard {
     /// one a guard names or suspects.
     fn leak_guard(&self, flow: &crate::process::Flow, path: Option<&str>, now: Instant) -> Option<usize> {
         let ip = flow.remote.ip();
-        if let Some(index) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) { return Some(index); }
+        if let Some(index) = self.config.defs.iter().position(|d| d.ips.iter().any(|net| net.contains(&ip))) {
+            return Some(index);
+        }
         let path = path?;
         let id = self.identity(path, Some(flow.pid));
-        if let Some(index) = self.app_match(&id, Some(flow.remote.port())) { return Some(index); }
+        if let Some(index) = self.app_match(&id, Some(flow.remote.port())) {
+            return Some(index);
+        }
         let suspects = self.suspects.lock();
         suspects.get(&identity_key(&id, path)).filter(|s| now.saturating_duration_since(s.last) < SUSPECT_WINDOW).map(|s| s.index)
     }
@@ -952,17 +1299,39 @@ impl Guard {
     fn monitor_json(&self) -> String {
         use crate::live::json_str;
         let monitor = self.monitor.lock();
-        let item = |b: &Bypass| format!(
-            "{{\"guard\":{},\"process\":{},\"path\":{},\"pid\":{},\"remote\":{},\"network\":\"{}\",\"first_ms\":{},\"last_ms\":{},\"count\":{}}}",
-            b.index.map_or("null".into(), |i| json_str(&self.config.defs[i].name)), json_str(&b.process),
-            b.path.as_deref().map_or("null".into(), json_str), b.pid, json_str(&b.remote.to_string()),
-            if b.udp { "udp" } else { "tcp" }, b.first_ms, b.last_ms, b.count);
+        let item = |b: &Bypass| {
+            format!(
+                "{{\"guard\":{},\"process\":{},\"path\":{},\"pid\":{},\"remote\":{},\"network\":\"{}\",\"first_ms\":{},\"last_ms\":{},\"count\":{}}}",
+                b.index.map_or("null".into(), |i| json_str(&self.config.defs[i].name)),
+                json_str(&b.process),
+                b.path.as_deref().map_or("null".into(), json_str),
+                b.pid,
+                json_str(&b.remote.to_string()),
+                if b.udp { "udp" } else { "tcp" },
+                b.first_ms,
+                b.last_ms,
+                b.count
+            )
+        };
         let mut others: Vec<&Bypass> = monitor.others.values().collect();
         others.sort_by_key(|b| std::cmp::Reverse(b.last_ms));
-        let violations: Vec<String> = monitor.violations.iter().map(|v| format!(
-            "{{\"guard\":{},\"kind\":\"{}\",\"why\":\"{}\",\"target\":{},\"process\":{},\"path\":{},\"outbound\":{},\"time_ms\":{}}}",
-            json_str(&self.config.defs[v.index].name), v.kind, v.why, json_str(&v.target), v.process.as_deref().map_or("null".into(), json_str),
-            v.path.as_deref().map_or("null".into(), json_str), json_str(&v.outbound), v.time_ms)).collect();
+        let violations: Vec<String> = monitor
+            .violations
+            .iter()
+            .map(|v| {
+                format!(
+                    "{{\"guard\":{},\"kind\":\"{}\",\"why\":\"{}\",\"target\":{},\"process\":{},\"path\":{},\"outbound\":{},\"time_ms\":{}}}",
+                    json_str(&self.config.defs[v.index].name),
+                    v.kind,
+                    v.why,
+                    json_str(&v.target),
+                    v.process.as_deref().map_or("null".into(), json_str),
+                    v.path.as_deref().map_or("null".into(), json_str),
+                    json_str(&v.outbound),
+                    v.time_ms
+                )
+            })
+            .collect();
         format!("{{\"audited\":{},\"carried\":{},\"violation_total\":{},\"violations\":[{}],\"sweeps\":{},\"sees_all\":{},\"processes\":{},\"own_processes\":{},\"fed\":{},\"leaks\":[{}],\"others\":[{}]}}",
                 monitor.audited, monitor.carried, monitor.violation_total, violations.join(","), monitor.sweeps, monitor.sees_all, monitor.processes,
                 self.own_view.lock().map_or(0, |(_, n)| n), self.fed_recently(Instant::now()),
@@ -990,9 +1359,13 @@ impl Guard {
 
     /// Records a visit; true when it starts a new companion window (none was running).
     fn visited(&self, path: &str, index: usize, now: Instant) -> bool {
-        if self.config.defs[index].companions.is_empty() { return false; }
+        if self.config.defs[index].companions.is_empty() {
+            return false;
+        }
         let mut visits = self.visits.lock();
-        if visits.len() > 1024 { visits.retain(|_, at| now.saturating_duration_since(*at) < COMPANION_WINDOW); }
+        if visits.len() > 1024 {
+            visits.retain(|_, at| now.saturating_duration_since(*at) < COMPANION_WINDOW);
+        }
         visits.insert((path.to_string(), index), now).is_none_or(|at| now.saturating_duration_since(at) >= COMPANION_WINDOW)
     }
 
@@ -1002,7 +1375,9 @@ impl Guard {
         let mut closed = 0;
         for conn in crate::live::active() {
             let m = &conn.meta;
-            if m.client.path.as_deref() != Some(path) || conn.is_closed() || !self.unguarded_companion_of(m, index) { continue; }
+            if m.client.path.as_deref() != Some(path) || conn.is_closed() || !self.unguarded_companion_of(m, index) {
+                continue;
+            }
             conn.close();
             closed += 1;
         }
@@ -1011,8 +1386,13 @@ impl Guard {
 
     /// A connection to guard `index`'s companion hosts that did not go through the guard.
     fn unguarded_companion_of(&self, m: &crate::live::ConnMeta, index: usize) -> bool {
-        if m.client.internal || m.guard.is_some() || m.outbound == "REJECT" { return false; }
-        let under = |name: &str, suffix: &str| { let name = name.trim_end_matches('.').to_ascii_lowercase(); name == *suffix || name.ends_with(&format!(".{suffix}")) };
+        if m.client.internal || m.guard.is_some() || m.outbound == "REJECT" {
+            return false;
+        }
+        let under = |name: &str, suffix: &str| {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == *suffix || name.ends_with(&format!(".{suffix}"))
+        };
         let names = [Some(split_target(&m.target).0), m.name.clone()];
         names.iter().flatten().any(|n| self.config.defs[index].companions.iter().any(|s| under(n, s)))
     }
@@ -1030,10 +1410,14 @@ impl Guard {
     }
 
     fn bundle_of(&self, path: &str) -> Option<String> {
-        if let Some(cached) = self.bundles.lock().get(path) { return cached.clone(); }
+        if let Some(cached) = self.bundles.lock().get(path) {
+            return cached.clone();
+        }
         let found = bundle_identifier(path);
         let mut bundles = self.bundles.lock();
-        if bundles.len() > 512 { bundles.clear(); }
+        if bundles.len() > 512 {
+            bundles.clear();
+        }
         bundles.insert(path.to_string(), found.clone());
         found
     }
@@ -1044,15 +1428,25 @@ impl Guard {
 
     #[cfg(test)]
     pub(crate) fn record_exit_for_test(&self, index: usize, node: &str, state: State) {
-        self.exits.lock().insert((index, node.to_string()),
-            Exit { state, ips: Vec::new(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() });
+        self.exits.lock().insert(
+            (index, node.to_string()),
+            Exit { state, ips: Vec::new(), error: None, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() },
+        );
     }
 
     #[cfg(test)]
     pub(crate) fn record_exit_ips_for_test(&self, index: usize, node: &str, ips: &[&str]) {
-        self.exits.lock().insert((index, node.to_string()), Exit {
-            state: State::Verified, ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(), error: None,
-            checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() });
+        self.exits.lock().insert(
+            (index, node.to_string()),
+            Exit {
+                state: State::Verified,
+                ips: ips.iter().map(|ip| ip.parse().unwrap()).collect(),
+                error: None,
+                checked: Instant::now(),
+                asleep: crate::netstate::asleep_so_far(),
+                checked_ms: crate::live::now_ms(),
+            },
+        );
     }
 
     /// Verified and still within the recheck interval.
@@ -1070,7 +1464,9 @@ impl Guard {
         // The checked instant also identifies in-flight UDP permits.
         let _generation = self.network_generation();
         if let Some(e) = self.exits.lock().get_mut(&(index, node.to_string())) {
-            if let Some(earlier) = Instant::now().checked_sub(self.config.recheck / 2) { e.checked = e.checked.min(earlier); }
+            if let Some(earlier) = Instant::now().checked_sub(self.config.recheck / 2) {
+                e.checked = e.checked.min(earlier);
+            }
         }
     }
 
@@ -1082,14 +1478,17 @@ impl Guard {
 
     /// Nodes of guard `index` used in the last ten minutes.
     pub fn recently_used(&self, index: usize) -> Vec<String> {
-        self.used.lock().iter().filter(|((i, _), at)| *i == index && at.elapsed() < Duration::from_secs(600))
-            .map(|((_, node), _)| node.clone()).collect()
+        self.used.lock().iter().filter(|((i, _), at)| *i == index && at.elapsed() < Duration::from_secs(600)).map(|((_, node), _)| node.clone()).collect()
     }
 
-    fn tally(&self, index: usize) -> Option<Arc<Tally>> { self.tallies.read().get(index).cloned() }
+    fn tally(&self, index: usize) -> Option<Arc<Tally>> {
+        self.tallies.read().get(index).cloned()
+    }
 
     pub fn count_block(&self, index: usize) {
-        if let Some(t) = self.tally(index) { t.blocked.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
+        if let Some(t) = self.tally(index) {
+            t.blocked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Counts a rejection, exactly once, in `blocked` or `held`, and keeps it among the latest
@@ -1105,45 +1504,60 @@ impl Guard {
         // real refusals out (the card would show a count with no rows behind it).
         let held = held_for_check(reason);
         if queue.iter().filter(|b| held_for_check(&b.reason) == held).count() >= RECENT_BLOCKS {
-            if let Some(oldest) = queue.iter().position(|b| held_for_check(&b.reason) == held) { queue.remove(oldest); }
+            if let Some(oldest) = queue.iter().position(|b| held_for_check(&b.reason) == held) {
+                queue.remove(oldest);
+            }
         }
-        queue.push_back(Block { time_ms: crate::live::now_ms(), target: target.to_string(), node: node.map(String::from), ips, reason: reason.to_string(),
-                                process: owner.map(|o| o.name.clone()), process_path: owner.and_then(|o| o.path.clone()),
-                                pid: owner.map(|o| o.pid).filter(|p| *p > 0), network, request: None });
+        queue.push_back(Block {
+            time_ms: crate::live::now_ms(),
+            target: target.to_string(),
+            node: node.map(String::from),
+            ips,
+            reason: reason.to_string(),
+            process: owner.map(|o| o.name.clone()),
+            process_path: owner.and_then(|o| o.path.clone()),
+            pid: owner.map(|o| o.pid).filter(|p| *p > 0),
+            network,
+            request: None,
+        });
     }
 
     /// Ties the newest unlinked block for `target` to the request record it was logged as.
     pub fn link_block(&self, index: usize, target: &str, request: u64) {
         let Some(tally) = self.tally(index) else { return };
         let mut queue = tally.recent.lock();
-        if let Some(block) = queue.iter_mut().rev().find(|b| b.request.is_none() && b.target == target) { block.request = Some(request); }
+        if let Some(block) = queue.iter_mut().rev().find(|b| b.request.is_none() && b.target == target) {
+            block.request = Some(request);
+        }
     }
 
     /// Forgets every result, after a network change: exits and the real address may differ now.
     pub fn invalidate_all(&self) {
         let mut epoch = self.network_epoch.lock();
         *epoch = epoch.wrapping_add(1);
-        self.invalidate_exits(&|_|true);
+        self.invalidate_exits(&|_| true);
         *self.real.lock() = None;
     }
 
     /// Relay names are stable while their selected hops can change. Invalidate only
     /// those measurements, preserving concrete nodes whose endpoints did not change.
-    pub(crate) fn invalidate_nodes(&self, affected: &dyn Fn(&str)->bool) {
+    pub(crate) fn invalidate_nodes(&self, affected: &dyn Fn(&str) -> bool) {
         let mut epoch = self.network_epoch.lock();
         *epoch = epoch.wrapping_add(1);
         self.invalidate_exits(affected);
     }
 
-    fn invalidate_exits(&self, affected: &dyn Fn(&str)->bool) {
+    fn invalidate_exits(&self, affected: &dyn Fn(&str) -> bool) {
         let mut exits = self.exits.lock();
-        let removed = exits.keys().filter(|(_,node)|affected(node)).cloned().collect::<Vec<_>>();
-        exits.retain(|(_,node),_|!affected(node));
+        let removed = exits.keys().filter(|(_, node)| affected(node)).cloned().collect::<Vec<_>>();
+        exits.retain(|(_, node), _| !affected(node));
         drop(exits);
-        self.datagrams.lock().retain(|(_,node),_|!affected(node));
-        self.address_cache.lock().retain(|(node,_,_),_|!affected(node));
+        self.datagrams.lock().retain(|(_, node), _| !affected(node));
+        self.address_cache.lock().retain(|(node, _, _), _| !affected(node));
         self.https_cache.clear();
-        for (index,node) in removed { self.close_guarded(index,&node); }
+        for (index, node) in removed {
+            self.close_guarded(index, &node);
+        }
     }
 
     /// Keeps results of nodes whose definition did not change across a reload.
@@ -1154,7 +1568,9 @@ impl Guard {
         for ((index, node), exit) in old_exits.iter() {
             let Some(def) = old.config.defs.get(*index) else { continue };
             let Some(new_index) = self.config.defs.iter().position(|d| d == def) else { continue };
-            if unchanged(node) { exits.insert((new_index, node.clone()), exit.clone()); }
+            if unchanged(node) {
+                exits.insert((new_index, node.clone()), exit.clone());
+            }
         }
         *self.real.lock() = old.real.lock().clone();
         drop(exits);
@@ -1163,15 +1579,19 @@ impl Guard {
         // node identity, fresh TCP exit and independent UDP measurement.
         let old_datagrams = old.datagrams.lock();
         let mut datagrams = self.datagrams.lock();
-        for ((index,node),exit) in old_datagrams.iter() {
-            let Some(def) = old.config.defs.get(*index) else { continue; };
-            let Some(next) = self.config.defs.iter().position(|d| d == def) else { continue; };
-            if unchanged(node) && old.datagram_is_fresh(exit) && self.allows(next,node)
-                && self.exit(next,node).is_some_and(|tcp| tcp.ips == exit.tcp_ips) {
-                datagrams.insert((next,node.clone()),exit.clone());
+        for ((index, node), exit) in old_datagrams.iter() {
+            let Some(def) = old.config.defs.get(*index) else {
+                continue;
+            };
+            let Some(next) = self.config.defs.iter().position(|d| d == def) else {
+                continue;
+            };
+            if unchanged(node) && old.datagram_is_fresh(exit) && self.allows(next, node) && self.exit(next, node).is_some_and(|tcp| tcp.ips == exit.tcp_ips) {
+                datagrams.insert((next, node.clone()), exit.clone());
             }
         }
-        drop(datagrams); drop(old_datagrams);
+        drop(datagrams);
+        drop(old_datagrams);
         // What was learned about programs carries over too, by guard name: suspects, dismissals,
         // recent visits (companions), signatures, and the sweep's findings.
         let by_name = |index: usize| old.config.defs.get(index).and_then(|d| self.config.defs.iter().position(|n| n.name == d.name));
@@ -1180,13 +1600,17 @@ impl Guard {
             let Some(index) = by_name(suspect.index) else { continue };
             let carried = Suspect { index, ..suspect.clone() };
             // One the new configuration names was confirmed: it is the service's now, not a suspect.
-            if !self.named(&carried) { suspects.insert(key.clone(), carried); }
+            if !self.named(&carried) {
+                suspects.insert(key.clone(), carried);
+            }
         }
         self.dismissed.lock().extend(old.dismissed.lock().iter().cloned());
         self.contacts.lock().extend(old.contacts.lock().iter().map(|(k, v)| (k.clone(), *v)));
         let mut visits = self.visits.lock();
         for ((path, index), at) in old.visits.lock().iter() {
-            if let Some(index) = by_name(*index) { visits.insert((path.clone(), index), *at); }
+            if let Some(index) = by_name(*index) {
+                visits.insert((path.clone(), index), *at);
+            }
         }
         self.teams.lock().extend(old.teams.lock().iter().map(|(k, v)| (k.clone(), v.clone())));
         // The refusal counts and the latest refusals are "since the core started", not since the
@@ -1196,7 +1620,9 @@ impl Guard {
             let old_tallies = old.tallies.read();
             let mut tallies = self.tallies.write();
             for (old_index, tally) in old_tallies.iter().enumerate() {
-                if let Some(index) = by_name(old_index) { tallies[index] = tally.clone(); }
+                if let Some(index) = by_name(old_index) {
+                    tallies[index] = tally.clone();
+                }
             }
         }
         let old_monitor = old.monitor.lock();
@@ -1216,10 +1642,14 @@ impl Guard {
         monitor.pending = old_monitor.pending.clone();
         monitor.others = old_monitor.others.clone();
         monitor.violations = old_monitor.violations.iter().filter_map(|v| Some(Violation { index: by_name(v.index)?, ..v.clone() })).collect();
-        monitor.leaks = old_monitor.leaks.iter().filter_map(|b| match b.index {
-            Some(index) => Some(Bypass { index: Some(by_name(index)?), ..b.clone() }),
-            None => Some(b.clone()),
-        }).collect();
+        monitor.leaks = old_monitor
+            .leaks
+            .iter()
+            .filter_map(|b| match b.index {
+                Some(index) => Some(Bypass { index: Some(by_name(index)?), ..b.clone() }),
+                None => Some(b.clone()),
+            })
+            .collect();
     }
 
     fn lock_for(&self, index: usize, node: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -1228,7 +1658,9 @@ impl Guard {
 
     fn record(&self, index: usize, node: &str, exit: Exit, epoch: u64) {
         let current = self.network_epoch.lock();
-        if *current != epoch { return; }
+        if *current != epoch {
+            return;
+        }
         // A check that could not measure (probe timed out, TLS reset) says nothing about the
         // exit. While the last verified result is still valid it stands: no connection is closed
         // and no request refused for a moment's packet loss; the background loop keeps checking
@@ -1239,8 +1671,11 @@ impl Guard {
             if let Some(was) = exits.get(&(index, node.to_string())).filter(|w| w.state == State::Verified && w.age() < self.config.recheck) {
                 let age = was.age().as_secs();
                 drop(exits);
-                log::info!("egress guard {}: could not check {node} ({}); its exit verified {age}s ago still stands",
-                           self.config.defs[index].name, exit.error.as_deref().unwrap_or(""));
+                log::info!(
+                    "egress guard {}: could not check {node} ({}); its exit verified {age}s ago still stands",
+                    self.config.defs[index].name,
+                    exit.error.as_deref().unwrap_or("")
+                );
                 return;
             }
             drop(exits);
@@ -1255,10 +1690,14 @@ impl Guard {
                 State::Failed => log::warn!("egress guard {}: could not check {node}: {}", def.name, exit.error.as_deref().unwrap_or("")),
                 state => log::warn!("egress guard {}: {node} exit {} is {}; its requests are rejected", def.name, ips.join(", "), state.name()),
             }
-            crate::live::publish("guard", &format!("{{\"guard\":{},\"node\":{},\"state\":\"{}\"}}",
-                crate::live::json_str(&def.name), crate::live::json_str(node), exit.state.name()));
+            crate::live::publish(
+                "guard",
+                &format!("{{\"guard\":{},\"node\":{},\"state\":\"{}\"}}", crate::live::json_str(&def.name), crate::live::json_str(node), exit.state.name()),
+            );
         }
-        if exit.state != State::Verified && was.is_some_and(|w| w.state == State::Verified) { self.close_guarded(index, node); }
+        if exit.state != State::Verified && was.is_some_and(|w| w.state == State::Verified) {
+            self.close_guarded(index, node);
+        }
     }
 
     /// Closes open connections that this guard sent through `node`.
@@ -1269,13 +1708,19 @@ impl Guard {
         for c in crate::live::active() {
             // Watch mode keeps the rule that chose the path, so the guard is told by its own field.
             let ours = c.meta.guard.as_deref() == Some(name.as_str()) || c.meta.rule == rule;
-            if ours && c.meta.outbound == node && crate::live::close(c.id) { closed += 1; }
+            if ours && c.meta.outbound == node && crate::live::close(c.id) {
+                closed += 1;
+            }
         }
-        if closed > 0 { log::warn!("egress guard {}: closed {closed} connection(s) through {node}", self.config.defs[index].name); }
+        if closed > 0 {
+            log::warn!("egress guard {}: closed {closed} connection(s) through {node}", self.config.defs[index].name);
+        }
     }
 
     /// Checks `node` for guard `index` unless a fresh result exists (or another task is checking it).
-    pub async fn verify(&self, router: &crate::router::Router, index: usize, node: &str) { self.check(router, index, node, false).await }
+    pub async fn verify(&self, router: &crate::router::Router, index: usize, node: &str) {
+        self.check(router, index, node, false).await
+    }
 
     /// Checks `node` again now, whatever the last result.
     pub async fn recheck_now(&self, router: &crate::router::Router, index: usize, node: &str) {
@@ -1283,20 +1728,26 @@ impl Guard {
     }
 
     /// Finds this machine's own address again on the next check.
-    pub fn forget_real(&self) { *self.real.lock() = None; }
+    pub fn forget_real(&self) {
+        *self.real.lock() = None;
+    }
 
     async fn check(&self, router: &crate::router::Router, index: usize, node: &str, force: bool) {
         let lock = self.lock_for(index, node);
         let _held = lock.lock().await;
-        if !force && self.allows(index, node) && !self.wants_refresh(index, node) { return; }
+        if !force && self.allows(index, node) && !self.wants_refresh(index, node) {
+            return;
+        }
         let epoch = *self.network_epoch.lock();
         let def = self.config.defs[index].clone();
         // The probes (each its own connection) and the look-up of this machine's own address
         // run at once: a check takes about one probe, so a guarded request that waits for it
         // (`WAIT`) is rarely refused after a restart or a network change.
         let probe = || async {
-            tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, &def.probe, def.family)).await
-                .map_err(|_| "probe timed out".to_string()).and_then(|r| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))))
+            tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, &def.probe, def.family))
+                .await
+                .map_err(|_| "probe timed out".to_string())
+                .and_then(|r| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))))
         };
         let network = crate::netstate::Attempt::begin();
         let (real, samples) = tokio::join!(self.real_addresses(router), futures_util::future::join_all((0..SAMPLES).map(|_| probe())));
@@ -1308,7 +1759,12 @@ impl Guard {
             log::info!("egress guard {}: {node} not checked, waiting for the network ({})", def.name, error.as_deref().unwrap_or(""));
             return;
         }
-        self.record(index, node, Exit { state, ips, error, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() }, epoch);
+        self.record(
+            index,
+            node,
+            Exit { state, ips, error, checked: Instant::now(), asleep: crate::netstate::asleep_so_far(), checked_ms: crate::live::now_ms() },
+            epoch,
+        );
     }
 
     /// One node's exit as a general IP service sees it, for filling in allowed exits.
@@ -1323,11 +1779,14 @@ impl Guard {
         let timed = |url: &'static str, f: ExitFamily| async move {
             tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, url, f)).await.map_err(|_| anyhow!("timed out")).and_then(|r| r)
         };
-        let actual = async { tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, probe, ExitFamily::Any)).await.map_err(|_| anyhow!("timed out")).and_then(|r| r) };
+        let actual = async {
+            tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, node, probe, ExitFamily::Any)).await.map_err(|_| anyhow!("timed out")).and_then(|r| r)
+        };
         // Each family on its own through a service that has both records.
         let (actual, v4, v6) = tokio::join!(actual, timed(DUAL_STACK_PROBE, ExitFamily::V4), timed(DUAL_STACK_PROBE, ExitFamily::V6));
-        let keep = |r: Result<IpAddr>, f: ExitFamily| r.map_err(|e| crate::diag::redact(&format!("{e:#}"))).and_then(|ip|
-            if f.admits(&ip) { Ok(ip) } else { Err(format!("answered with {ip}")) });
+        let keep = |r: Result<IpAddr>, f: ExitFamily| {
+            r.map_err(|e| crate::diag::redact(&format!("{e:#}"))).and_then(|ip| if f.admits(&ip) { Ok(ip) } else { Err(format!("answered with {ip}")) })
+        };
         Measured { actual: keep(actual, ExitFamily::Any), v4: keep(v4, ExitFamily::V4), v6: keep(v6, ExitFamily::V6) }
     }
 
@@ -1349,7 +1808,11 @@ impl Guard {
                 let ip = resolve_through(router, node, host, family).await.with_context(|| format!("resolving {host} through {node}"))?;
                 crate::ip_info::fetch_at(router, node, &Target { host: Host::Ip(ip), port }, host, path).await
             };
-            if family == ExitFamily::V6 { crate::router::REMOTE_V6.scope(true, fetch).await? } else { fetch.await? }
+            if family == ExitFamily::V6 {
+                crate::router::REMOTE_V6.scope(true, fetch).await?
+            } else {
+                fetch.await?
+            }
         };
         parse_answer(&body)
     }
@@ -1357,17 +1820,25 @@ impl Guard {
     /// This machine's own public addresses, found over DIRECT and kept until the network changes.
     pub async fn real_addresses(&self, router: &crate::router::Router) -> Vec<IpAddr> {
         if let Some((ips, at)) = self.real.lock().clone() {
-            if at.elapsed() < Duration::from_secs(600) { return ips; }
+            if at.elapsed() < Duration::from_secs(600) {
+                return ips;
+            }
         }
         let _held = self.real_lock.lock().await;
         let epoch = *self.network_epoch.lock();
         if let Some((ips, at)) = self.real.lock().clone() {
-            if at.elapsed() < Duration::from_secs(600) { return ips; }
+            if at.elapsed() < Duration::from_secs(600) {
+                return ips;
+            }
         }
         let mut ips = Vec::new();
         if self.probe.is_some() {
             for url in ["https://api.ipify.org/?format=json", "https://api6.ipify.org/?format=json"] {
-                if let Ok(Ok(ip)) = tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, "DIRECT", url, ExitFamily::Any)).await { if !ips.contains(&ip) { ips.push(ip); } }
+                if let Ok(Ok(ip)) = tokio::time::timeout(PROBE_TIMEOUT, self.sample(router, "DIRECT", url, ExitFamily::Any)).await {
+                    if !ips.contains(&ip) {
+                        ips.push(ip);
+                    }
+                }
             }
         } else {
             // Two services per family, both families at once: one blocked service never hides it.
@@ -1376,11 +1847,15 @@ impl Guard {
         }
         // Not knowing the real address only drops the extra leak test; ranges still apply.
         let current = self.network_epoch.lock();
-        if *current == epoch && !ips.is_empty() { *self.real.lock() = Some((ips.clone(), Instant::now())); }
+        if *current == epoch && !ips.is_empty() {
+            *self.real.lock() = Some((ips.clone(), Instant::now()));
+        }
         ips
     }
 
-    pub fn known_real(&self) -> Vec<IpAddr> { self.real.lock().as_ref().map(|r| r.0.clone()).unwrap_or_default() }
+    pub fn known_real(&self) -> Vec<IpAddr> {
+        self.real.lock().as_ref().map(|r| r.0.clone()).unwrap_or_default()
+    }
 
     pub fn status_json(&self, nodes: &dyn Fn(&str) -> Vec<String>) -> String {
         use crate::live::json_str;
@@ -1427,11 +1902,25 @@ impl Guard {
                 node_items.join(","))
         }).collect();
         let now = Instant::now();
-        let suspects: Vec<String> = self.suspects().into_iter().filter(|(_, s)| now.saturating_duration_since(s.last) < SUSPECT_WINDOW).map(|(key, s)| format!(
-            "{{\"key\":{},\"guard\":{},\"app\":{},\"process\":{},\"path\":{},\"bundle\":{},\"team\":{},\"script\":{},\"since_ms\":{}}}",
-            json_str(&key), json_str(&self.config.defs[s.index].name), json_str(&s.app_id()), json_str(&s.process), json_str(&s.path),
-            s.bundle.as_deref().map_or("null".into(), json_str), s.team.as_deref().map_or("null".into(), json_str),
-            s.script.as_deref().map_or("null".into(), json_str), s.since_ms)).collect();
+        let suspects: Vec<String> = self
+            .suspects()
+            .into_iter()
+            .filter(|(_, s)| now.saturating_duration_since(s.last) < SUSPECT_WINDOW)
+            .map(|(key, s)| {
+                format!(
+                    "{{\"key\":{},\"guard\":{},\"app\":{},\"process\":{},\"path\":{},\"bundle\":{},\"team\":{},\"script\":{},\"since_ms\":{}}}",
+                    json_str(&key),
+                    json_str(&self.config.defs[s.index].name),
+                    json_str(&s.app_id()),
+                    json_str(&s.process),
+                    json_str(&s.path),
+                    s.bundle.as_deref().map_or("null".into(), json_str),
+                    s.team.as_deref().map_or("null".into(), json_str),
+                    s.script.as_deref().map_or("null".into(), json_str),
+                    s.since_ms
+                )
+            })
+            .collect();
         format!("{{\"strict\":{},\"recheck\":{},\"local_dns\":{},\"block_encrypted_dns\":{},\"kill_switch\":{},\"block_ipv6_bypass\":{},\"block_webrtc_leak\":{},\"real\":[{}],\"guards\":[{}],\"suspects\":[{}],\"monitor\":{}}}",
             self.config.strict, self.config.recheck.as_secs(), self.config.local_dns, self.config.block_encrypted_dns, self.config.kill_switch,
             self.config.block_ipv6_bypass, self.config.block_webrtc_leak,
@@ -1442,24 +1931,71 @@ impl Guard {
 /// Public DNS-over-HTTPS, -TLS and -QUIC services apps and browsers use on their own.
 /// Names match with their subdomains.
 const ENCRYPTED_DNS_NAMES: &[&str] = &[
-    "dns.google", "dns.google.com", "cloudflare-dns.com", "one.one.one.one", "dns.quad9.net", "quad9.net",
-    "doh.opendns.com", "doh.familyshield.opendns.com", "nextdns.io", "adguard-dns.com", "doh.cleanbrowsing.org",
-    "dns.alidns.com", "doh.pub", "dot.pub", "doh.360.cn", "dns.twnic.tw", "dns.sb", "doh.dns.sb", "dns.mullvad.net",
-    "controld.com", "dns0.eu", "doh.applied-privacy.net",
+    "dns.google",
+    "dns.google.com",
+    "cloudflare-dns.com",
+    "one.one.one.one",
+    "dns.quad9.net",
+    "quad9.net",
+    "doh.opendns.com",
+    "doh.familyshield.opendns.com",
+    "nextdns.io",
+    "adguard-dns.com",
+    "doh.cleanbrowsing.org",
+    "dns.alidns.com",
+    "doh.pub",
+    "dot.pub",
+    "doh.360.cn",
+    "dns.twnic.tw",
+    "dns.sb",
+    "doh.dns.sb",
+    "dns.mullvad.net",
+    "controld.com",
+    "dns0.eu",
+    "doh.applied-privacy.net",
 ];
 const ENCRYPTED_DNS_ADDRESSES: &[&str] = &[
-    "1.1.1.1", "1.0.0.1", "1.1.1.2", "1.0.0.2", "1.1.1.3", "1.0.0.3", "8.8.8.8", "8.8.4.4", "9.9.9.9", "149.112.112.112",
-    "9.9.9.10", "9.9.9.11", "208.67.222.222", "208.67.220.220", "94.140.14.14", "94.140.15.15", "223.5.5.5", "223.6.6.6",
-    "1.12.12.12", "120.53.53.53", "119.29.29.29", "185.222.222.222", "45.11.45.11",
-    "2606:4700:4700::1111", "2606:4700:4700::1001", "2001:4860:4860::8888", "2001:4860:4860::8844", "2620:fe::fe", "2620:fe::9",
+    "1.1.1.1",
+    "1.0.0.1",
+    "1.1.1.2",
+    "1.0.0.2",
+    "1.1.1.3",
+    "1.0.0.3",
+    "8.8.8.8",
+    "8.8.4.4",
+    "9.9.9.9",
+    "149.112.112.112",
+    "9.9.9.10",
+    "9.9.9.11",
+    "208.67.222.222",
+    "208.67.220.220",
+    "94.140.14.14",
+    "94.140.15.15",
+    "223.5.5.5",
+    "223.6.6.6",
+    "1.12.12.12",
+    "120.53.53.53",
+    "119.29.29.29",
+    "185.222.222.222",
+    "45.11.45.11",
+    "2606:4700:4700::1111",
+    "2606:4700:4700::1001",
+    "2001:4860:4860::8888",
+    "2001:4860:4860::8844",
+    "2620:fe::fe",
+    "2620:fe::9",
 ];
 
 /// Why a client connection is an app's own encrypted DNS, which strict mode refuses: a
 /// private resolver would hide guarded names from the fake-IP DNS (and, with ECH, from TLS).
 /// The app falls back to the system resolver, which is Sluice's.
 pub fn encrypted_dns(target: &Target) -> Option<&'static str> {
-    if target.port == 853 { return Some("DNS over TLS/QUIC (port 853)"); }
-    if target.port != 443 { return None; }
+    if target.port == 853 {
+        return Some("DNS over TLS/QUIC (port 853)");
+    }
+    if target.port != 443 {
+        return None;
+    }
     match &target.host {
         Host::Domain(name) => {
             let name = name.trim_end_matches('.').to_ascii_lowercase();
@@ -1489,34 +2025,49 @@ pub async fn resolve_through(router: &crate::router::Router, node: &str, name: &
     let cache = &guard.address_cache;
     {
         let current = guard.network_generation();
-        if *current != epoch { bail!("network changed before guarded address cache lookup"); }
-        if let Some(answer) = cache.lock().get(&key) { if answer.fresh() { return Ok(answer.ip); } }
+        if *current != epoch {
+            bail!("network changed before guarded address cache lookup");
+        }
+        if let Some(answer) = cache.lock().get(&key) {
+            if answer.fresh() {
+                return Ok(answer.ip);
+            }
+        }
     }
     let record = if kind == 28 { "AAAA" } else { "A" };
-    let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("name",&name).append_pair("type",record).finish();
-    let body = router.remote_dns(node,family,&query,false).await?;
+    let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("name", &name).append_pair("type", record).finish();
+    let body = router.remote_dns(node, family, &query, false).await?;
     let (ip, ttl) = dns_answer(&body, kind).ok_or_else(|| anyhow!("no {record} address for {name}"))?;
     let current = guard.network_generation();
-    if *current != epoch { bail!("network changed during guarded address lookup"); }
+    if *current != epoch {
+        bail!("network changed during guarded address lookup");
+    }
     let mut cache = cache.lock();
-    if cache.len() > 2048 { cache.retain(|_, answer| answer.fresh()); }
-    if cache.len() > 2048 { cache.clear(); }
-    if ttl > 0 { cache.insert(key, CachedAddress {ip, at:Instant::now(), asleep:crate::netstate::asleep_so_far(), ttl:Duration::from_secs(ttl.min(300))}); }
+    if cache.len() > 2048 {
+        cache.retain(|_, answer| answer.fresh());
+    }
+    if cache.len() > 2048 {
+        cache.clear();
+    }
+    if ttl > 0 {
+        cache.insert(key, CachedAddress { ip, at: Instant::now(), asleep: crate::netstate::asleep_so_far(), ttl: Duration::from_secs(ttl.min(300)) });
+    }
     Ok(ip)
 }
 
 /// The first address of record type `kind` (1 = A, 28 = AAAA) in a JSON DNS answer, with its TTL.
 fn dns_answer(body: &[u8], kind: u8) -> Option<(IpAddr, u64)> {
     let value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    value["Answer"].as_array()?.iter().filter(|a| a["type"] == kind)
-        .find_map(|a| {
-            let ip = a["data"].as_str()?.parse::<IpAddr>().ok()?;
-            ((kind == 1 && ip.is_ipv4()) || (kind == 28 && ip.is_ipv6())).then_some((ip,a["TTL"].as_u64().unwrap_or(60)))
-        })
+    value["Answer"].as_array()?.iter().filter(|a| a["type"] == kind).find_map(|a| {
+        let ip = a["data"].as_str()?.parse::<IpAddr>().ok()?;
+        ((kind == 1 && ip.is_ipv4()) || (kind == 28 && ip.is_ipv6())).then_some((ip, a["TTL"].as_u64().unwrap_or(60)))
+    })
 }
 
 /// The rule name a guarded decision carries.
-pub fn rule_name(guard: &str) -> String { format!("GUARD,{guard}") }
+pub fn rule_name(guard: &str) -> String {
+    format!("GUARD,{guard}")
+}
 
 /// The bundle identifier of the outermost `.app` around `path`, or of the outermost `.xpc`
 /// service when there is no app: WebKit's network process (`com.apple.WebKit.Networking`),
@@ -1525,10 +2076,14 @@ pub fn rule_name(guard: &str) -> String { format!("GUARD,{guard}") }
 pub fn cached_bundle_identifier(path: &str) -> Option<String> {
     static CACHE: std::sync::OnceLock<Mutex<HashMap<String, Option<String>>>> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().get(path) { return hit.clone(); }
+    if let Some(hit) = cache.lock().get(path) {
+        return hit.clone();
+    }
     let found = bundle_identifier(path);
     let mut cache = cache.lock();
-    if cache.len() > 1024 { cache.clear(); }
+    if cache.len() > 1024 {
+        cache.clear();
+    }
     cache.insert(path.to_string(), found.clone());
     found
 }
@@ -1542,18 +2097,41 @@ fn identity_key(id: &Identity, path: &str) -> String {
 /// app (a browser on chatgpt.com is guarded by domain and companion hosts instead).
 fn never_suspect(path: &str, id: &Identity) -> bool {
     const BROWSERS: &[&str] = &[
-        "com.apple.safari", "com.apple.webkit.networking", "com.google.chrome", "com.google.chrome.canary", "com.google.chrome.beta",
-        "org.chromium.chromium", "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
-        "com.microsoft.edgemac", "com.microsoft.edgemac.beta", "com.brave.browser", "company.thebrowser.browser",
-        "company.thebrowser.dia", "com.operasoftware.opera", "com.vivaldi.vivaldi", "org.torproject.torbrowser",
-        "app.zen-browser.zen", "com.kagi.kagimacos", "com.duckduckgo.macos.browser", "net.imput.helium", "ru.yandex.desktop.yandex-browser",
+        "com.apple.safari",
+        "com.apple.webkit.networking",
+        "com.google.chrome",
+        "com.google.chrome.canary",
+        "com.google.chrome.beta",
+        "org.chromium.chromium",
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.brave.browser",
+        "company.thebrowser.browser",
+        "company.thebrowser.dia",
+        "com.operasoftware.opera",
+        "com.vivaldi.vivaldi",
+        "org.torproject.torbrowser",
+        "app.zen-browser.zen",
+        "com.kagi.kagimacos",
+        "com.duckduckgo.macos.browser",
+        "net.imput.helium",
+        "ru.yandex.desktop.yandex-browser",
     ];
-    if id.bundle.as_ref().is_some_and(|b| BROWSERS.contains(&b.as_str()) || b.starts_with("dev.sluice.") || b.starts_with("com.apple.")) { return true; }
+    if id.bundle.as_ref().is_some_and(|b| BROWSERS.contains(&b.as_str()) || b.starts_with("dev.sluice.") || b.starts_with("com.apple.")) {
+        return true;
+    }
     // Sluice's own programs (its extensions live under its Application Support folder).
-    if id.exe.starts_with("sluice") || path.contains("/Application Support/Sluice/") { return true; }
+    if id.exe.starts_with("sluice") || path.contains("/Application Support/Sluice/") {
+        return true;
+    }
     // Tools a person points at anything; a script they run is judged by the script.
     let tool = interpreter_name(&id.exe);
-    if id.script.is_none() && (["curl", "wget", "ssh", "git", "nc"].contains(&tool.as_str()) || INTERPRETERS.contains(&tool.as_str())) { return true; }
+    if id.script.is_none() && (["curl", "wget", "ssh", "git", "nc"].contains(&tool.as_str()) || INTERPRETERS.contains(&tool.as_str())) {
+        return true;
+    }
     ["/System/", "/usr/", "/sbin/", "/bin/", "/Library/Apple/"].iter().any(|p| path.starts_with(p)) && id.script.is_none()
 }
 
@@ -1574,7 +2152,9 @@ fn close_direct_of(path: &str) -> usize {
 /// `host:port` (or `[v6]:port`) split; the port is 0 when there is none.
 fn split_target(target: &str) -> (String, u16) {
     if let Some(rest) = target.strip_prefix('[') {
-        if let Some((host, tail)) = rest.split_once(']') { return (host.to_string(), tail.trim_start_matches(':').parse().unwrap_or(0)); }
+        if let Some((host, tail)) = rest.split_once(']') {
+            return (host.to_string(), tail.trim_start_matches(':').parse().unwrap_or(0));
+        }
     }
     match target.rsplit_once(':') {
         Some((host, port)) if !host.contains(':') => (host.to_string(), port.parse().unwrap_or(0)),
@@ -1591,7 +2171,8 @@ fn split_target(target: &str) -> (String, u16) {
 /// as reaching a guarded service "without passing through Sluice".
 fn in_tunnel(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
     let ip = crate::process::canonical(ip);
-    fake.is_some_and(|net| net.contains(&ip)) || "198.18.0.0/15".parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip))
+    fake.is_some_and(|net| net.contains(&ip))
+        || "198.18.0.0/15".parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip))
         || format!("{}/64", crate::sysnet::TUN_ADDR6).parse::<ipnet::IpNet>().is_ok_and(|n| n.contains(&ip))
 }
 
@@ -1599,18 +2180,31 @@ fn leaves_for_internet(ip: IpAddr, fake: Option<ipnet::IpNet>) -> bool {
     // `::127.0.0.1` and `::ffff:10.0.0.1` are IPv4: judged as such (a socket list read
     // elsewhere may not have done it).
     let ip = crate::process::canonical(ip);
-    if in_tunnel(ip, fake) { return false; }
+    if in_tunnel(ip, fake) {
+        return false;
+    }
     match ip {
-        IpAddr::V4(v4) => !(v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_multicast() || v4.is_broadcast()
-            || v4.is_unspecified() || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64),
-        IpAddr::V6(v6) => !(v6.is_loopback() || v6.is_multicast() || v6.is_unspecified()
-            || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80),
+        IpAddr::V4(v4) => {
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_unspecified()
+                || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => {
+            !(v6.is_loopback() || v6.is_multicast() || v6.is_unspecified() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80)
+        }
     }
 }
 
 /// The path a signature belongs to: the outermost app bundle, else the executable.
 fn signed_path(path: &str) -> String {
-    match path.find(".app/") { Some(end) => path[..end + 4].to_string(), None => path.to_string() }
+    match path.find(".app/") {
+        Some(end) => path[..end + 4].to_string(),
+        None => path.to_string(),
+    }
 }
 
 /// The Team ID in a program's code signature (developer-signed code only).
@@ -1639,15 +2233,21 @@ pub fn team_identifier(path: &str) -> Option<String> {
     // dictionary value is borrowed from `info` and copied out while it is alive.
     unsafe {
         let url = CFURLCreateFromFileSystemRepresentation(std::ptr::null(), path.as_ptr(), path.len() as isize, 0);
-        if url.is_null() { return None; }
+        if url.is_null() {
+            return None;
+        }
         let mut code: CFRef = std::ptr::null();
         let status = SecStaticCodeCreateWithPath(url, 0, &mut code);
         CFRelease(url);
-        if status != 0 || code.is_null() { return None; }
+        if status != 0 || code.is_null() {
+            return None;
+        }
         let mut info: CFRef = std::ptr::null();
         let status = SecCodeCopySigningInformation(code, SIGNING_INFORMATION, &mut info);
         CFRelease(code);
-        if status != 0 || info.is_null() { return None; }
+        if status != 0 || info.is_null() {
+            return None;
+        }
         let value = CFDictionaryGetValue(info, kSecCodeInfoTeamIdentifier);
         let mut out = None;
         if !value.is_null() && CFGetTypeID(value) == CFStringGetTypeID() {
@@ -1662,7 +2262,9 @@ pub fn team_identifier(path: &str) -> Option<String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn team_identifier(_path: &str) -> Option<String> { None }
+pub fn team_identifier(_path: &str) -> Option<String> {
+    None
+}
 
 /// Programs that run a script named in their arguments.
 const INTERPRETERS: &[&str] = &["node", "python", "python3", "ruby", "bun", "deno", "perl", "java", "php"];
@@ -1672,14 +2274,22 @@ const INTERPRETERS: &[&str] = &["node", "python", "python3", "ruby", "bun", "den
 /// An executable's name without a version: `python3.12` → `python3`, `ruby3.3` → `ruby`.
 fn interpreter_name(exe: &str) -> String {
     let exe = exe.to_ascii_lowercase();
-    if INTERPRETERS.contains(&exe.as_str()) { return exe; }
+    if INTERPRETERS.contains(&exe.as_str()) {
+        return exe;
+    }
     let base = exe.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
-    if INTERPRETERS.contains(&base) { base.to_string() } else { exe.split('.').next().unwrap_or(&exe).to_string() }
+    if INTERPRETERS.contains(&base) {
+        base.to_string()
+    } else {
+        exe.split('.').next().unwrap_or(&exe).to_string()
+    }
 }
 
 pub fn script_identity(path: &str, pid: i32) -> Option<String> {
     let exe = interpreter_name(path.rsplit('/').next()?);
-    if !INTERPRETERS.contains(&exe.as_str()) { return None; }
+    if !INTERPRETERS.contains(&exe.as_str()) {
+        return None;
+    }
     let mut args = process_arguments(pid)?;
     let identity = script_from_arguments(&args)?;
     // A launcher such as `/opt/homebrew/bin/gemini` is a symlink into the package's
@@ -1688,7 +2298,9 @@ pub fn script_identity(path: &str, pid: i32) -> Option<String> {
         if let Some(i) = args.iter().skip(1).position(|a| !a.starts_with('-') && a.starts_with('/')).map(|i| i + 1) {
             if let Ok(real) = std::fs::canonicalize(&args[i]) {
                 args[i] = real.to_string_lossy().into_owned();
-                if let Some(resolved) = script_from_arguments(&args).filter(|id| id.starts_with("npm:")) { return Some(resolved); }
+                if let Some(resolved) = script_from_arguments(&args).filter(|id| id.starts_with("npm:")) {
+                    return Some(resolved);
+                }
             }
         }
     }
@@ -1714,27 +2326,32 @@ fn process_arguments(pid: i32) -> Option<Vec<String>> {
     let mut size: libc::size_t = 0;
     // SAFETY: a size query with a null buffer, then a read into a buffer of that size.
     unsafe {
-        if libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size < 4 { return None; }
+        if libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) != 0 || size < 4 {
+            return None;
+        }
         let mut buffer = vec![0u8; size];
-        if libc::sysctl(mib.as_mut_ptr(), 3, buffer.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) != 0 { return None; }
+        if libc::sysctl(mib.as_mut_ptr(), 3, buffer.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) != 0 {
+            return None;
+        }
         buffer.truncate(size);
         let argc = i32::from_ne_bytes(buffer.get(..4)?.try_into().ok()?) as usize;
         let mut rest = &buffer[4..];
-        let skip = rest.iter().position(|b| *b == 0)?;              // the executable path
+        let skip = rest.iter().position(|b| *b == 0)?; // the executable path
         rest = &rest[skip..];
-        let start = rest.iter().position(|b| *b != 0)?;             // its padding
+        let start = rest.iter().position(|b| *b != 0)?; // its padding
         rest = &rest[start..];
         Some(rest.split(|b| *b == 0).take(argc).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn process_arguments(_pid: i32) -> Option<Vec<String>> { None }
+fn process_arguments(_pid: i32) -> Option<Vec<String>> {
+    None
+}
 
 pub fn bundle_identifier(path: &str) -> Option<String> {
     let components: Vec<&str> = path.split('/').collect();
-    let end = components.iter().position(|c| c.ends_with(".app"))
-        .or_else(|| components.iter().position(|c| c.ends_with(".xpc")))?;
+    let end = components.iter().position(|c| c.ends_with(".app")).or_else(|| components.iter().position(|c| c.ends_with(".xpc")))?;
     let bundle = components[..=end].join("/");
     let value = plist::Value::from_file(format!("{bundle}/Contents/Info.plist")).ok()?;
     value.as_dictionary()?.get("CFBundleIdentifier")?.as_string().map(str::to_ascii_lowercase)

@@ -1,13 +1,13 @@
 //! Local HTTP and SOCKS5 proxy listeners.
 
-use std::sync::Arc;
 use parking_lot::Mutex;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
 use log::{debug, info, warn};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use std::collections::HashMap;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
@@ -27,11 +27,13 @@ const UDP_FLOW_IDLE: Duration = Duration::from_secs(60);
 const REJECTED_UDP_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_HANDSHAKES: usize = 256;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
-static HANDSHAKES: std::sync::LazyLock<Arc<Semaphore>> =
-    std::sync::LazyLock::new(|| Arc::new(Semaphore::new(MAX_HANDSHAKES)));
+static HANDSHAKES: std::sync::LazyLock<Arc<Semaphore>> = std::sync::LazyLock::new(|| Arc::new(Semaphore::new(MAX_HANDSHAKES)));
 
 #[derive(Clone, Copy)]
-pub enum Protocol { Http, Socks5 }
+pub enum Protocol {
+    Http,
+    Socks5,
+}
 
 /// Admission is shared by both listeners (and in-process listeners using the public
 /// connection handlers). Drop the permit once negotiation ends, before any relay.
@@ -49,15 +51,17 @@ impl Handshake {
     }
 
     async fn run<T>(self, negotiation: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-        tokio::time::timeout_at(self.deadline, negotiation).await
-            .map_err(|_| anyhow::anyhow!("proxy handshake timed out"))?
+        tokio::time::timeout_at(self.deadline, negotiation).await.map_err(|_| anyhow::anyhow!("proxy handshake timed out"))?
     }
 }
 
 /// Resource exhaustion and other accept failures must not bring down the core.
 /// Retry with a bounded delay; a successful accept resets the backoff.
 async fn accept_with_backoff<T, F, Fut>(name: &str, mut accept: F) -> T
-where F: FnMut() -> Fut, Fut: std::future::Future<Output = std::io::Result<T>> {
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::io::Result<T>>,
+{
     let mut delay = Duration::from_millis(10);
     loop {
         match accept().await {
@@ -88,7 +92,10 @@ impl LanPolicy {
     }
 
     fn local(ip: std::net::IpAddr) -> bool {
-        match ip { std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(v6.is_loopback(), |v4| v4.is_loopback()), v4 => v4.is_loopback() }
+        match ip {
+            std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(v6.is_loopback(), |v4| v4.is_loopback()),
+            v4 => v4.is_loopback(),
+        }
     }
 
     pub fn admits(&self, ip: std::net::IpAddr) -> bool {
@@ -97,14 +104,16 @@ impl LanPolicy {
 
     /// The credentials a client at `ip` must give, if any.
     pub fn credentials_for(&self, ip: std::net::IpAddr) -> Option<&(String, String)> {
-        if Self::local(ip) { None } else { self.auth.as_ref() }
+        if Self::local(ip) {
+            None
+        } else {
+            self.auth.as_ref()
+        }
     }
 }
 
 pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, protocol: Protocol) -> Result<()> {
-    let listener = crate::util::listen_tcp(&addr, std::time::Duration::ZERO)
-        .await
-        .map_err(|e| crate::util::listen_error(name, &addr, e))?;
+    let listener = crate::util::listen_tcp(&addr, std::time::Duration::ZERO).await.map_err(|e| crate::util::listen_error(name, &addr, e))?;
     info!("{name} proxy listening on {addr}");
     loop {
         let (sock, peer) = accept_with_backoff(name, || listener.accept()).await;
@@ -115,7 +124,9 @@ pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, 
         };
         let _ = sock.set_nodelay(true);
         // Who it is, while the client is surely still connected.
-        if let Ok(local) = sock.local_addr() { crate::process::prefetch_owner(false, peer, local.port()); }
+        if let Ok(local) = sock.local_addr() {
+            crate::process::prefetch_owner(false, peer, local.port());
+        }
         let router = handle.current();
         if !router.lan().admits(peer.ip()) {
             debug!("{name}: refused {peer}, which is not in lan-allowed-ips");
@@ -160,7 +171,14 @@ fn names_first(router: &Router, raw: &Target, target: &Target) -> bool {
 /// Tells the client it may go on (`accepted`), reads the name it then sends, and only then
 /// resolves where it goes (`Router::destination`) and connects, so the rules, the guard and
 /// MITM judge the connection by that name. A refusal closes the socket.
-async fn open_after_name<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(mut sock: S, router: &Arc<Router>, raw: &Target, mut ctx: ConnInfo, accepted: &[u8], early: Vec<u8>) -> Result<()> {
+async fn open_after_name<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static>(
+    mut sock: S,
+    router: &Arc<Router>,
+    raw: &Target,
+    mut ctx: ConnInfo,
+    accepted: &[u8],
+    early: Vec<u8>,
+) -> Result<()> {
     // Who it is, before telling it to go on: a client that only checks it can connect (WPS's
     // pings) closes the moment it hears back, and its socket goes with it.
     ctx.process().await;
@@ -168,14 +186,20 @@ async fn open_after_name<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin
     let mut sock = Prefixed::new(early, sock);
     let (tls, http, _) = router.sniff_ports(raw.port);
     let stale = router.needs_name(raw);
-    let (read, name) = crate::mitm::sniff_tcp_name(&mut sock, stale || tls || raw.port == 443 || router.mitm().is_some(), stale || http || raw.port == 80).await;
+    let (read, name) =
+        crate::mitm::sniff_tcp_name(&mut sock, stale || tls || raw.port == 443 || router.mitm().is_some(), stale || http || raw.port == 80).await;
     let target = match router.destination(raw, name.as_deref()) {
         Ok(target) => target,
-        Err(error) => { debug!("{raw}: {error:#}"); return Ok(()); }
+        Err(error) => {
+            debug!("{raw}: {error:#}");
+            return Ok(());
+        }
     };
     ctx.stun = crate::guard::is_stun_request_prefix(&read);
     ctx.sniffed_domain = name;
-    if ctx.url.is_some() { ctx.url = Some(format!("https://{}/", target.host_str())); }
+    if ctx.url.is_some() {
+        ctx.url = Some(format!("https://{}/", target.host_str()));
+    }
     if let Some(kind) = intercept_for(router, &target) {
         let mut base = ctx;
         base.proto = if matches!(kind, Intercept::Tls) { Proto::Https } else { Proto::Http };
@@ -185,7 +209,9 @@ async fn open_after_name<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin
         };
     }
     if let Ok(Some(mut up)) = open(router, &target, &ctx).await {
-        if !read.is_empty() { up.write_all(&read).await?; }
+        if !read.is_empty() {
+            up.write_all(&read).await?;
+        }
         relay(sock, up).await;
     }
     Ok(())
@@ -194,7 +220,11 @@ async fn open_after_name<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin
 /// Where a proxy request goes before any name is read: a fake address by its name, anything
 /// else as asked. None: a fake address the table lost, which only the name sent next can route.
 fn known_destination(router: &Router, raw: &Target) -> Option<Target> {
-    if router.needs_name(raw) { None } else { router.destination(raw, None).ok() }
+    if router.needs_name(raw) {
+        None
+    } else {
+        router.destination(raw, None).ok()
+    }
 }
 
 /// Connects via the router, logging failures; `Ok(None)` is a REJECT.
@@ -228,7 +258,9 @@ async fn http_head<S: tokio::io::AsyncRead + Unpin>(sock: &mut S) -> Result<Opti
 /// The LAN policy for one accepted client: refused, or the credentials it must give.
 fn lan_admission(sock: &TcpStream, router: &Router) -> Result<Option<(String, String)>> {
     let Ok(peer) = sock.peer_addr() else { return Ok(None) };
-    if !router.lan().admits(peer.ip()) { bail!("{peer} is not in lan-allowed-ips"); }
+    if !router.lan().admits(peer.ip()) {
+        bail!("{peer} is not in lan-allowed-ips");
+    }
     Ok(router.lan().credentials_for(peer.ip()).cloned())
 }
 
@@ -242,7 +274,10 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
     let head = std::str::from_utf8(&buf[..head_end])?.to_string();
     if let Some((user, pass)) = &credentials {
         if !http_authorized(&head, user, pass) {
-            sock.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Sluice\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            sock.write_all(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Sluice\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await?;
             bail!("proxy authentication required");
         }
     }
@@ -265,7 +300,7 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
         };
         if let Some(Intercept::Tls) = intercept_for(&router, &target) {
             let base = tcp_info(&sock, Proto::Https);
-            base.process().await;   // before the reply, as in `open_after_name`
+            base.process().await; // before the reply, as in `open_after_name`
             sock.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
             return crate::mitm::serve_tls(Prefixed::new(body, sock), router, target, base).await;
         }
@@ -298,10 +333,16 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
     let raw = Target::parse_authority(authority, 80)?;
     // The request names its host twice; for an address in the URI, the `Host` header is the
     // name it meant (a fake address the table lost has no other).
-    let host_header = lines.clone().find_map(|line| {
-        let (key, value) = line.split_once(':')?;
-        key.trim().eq_ignore_ascii_case("host").then(|| Target::parse_authority(value.trim(), 80).ok()).flatten()
-    }).and_then(|t| match t.host { crate::util::Host::Domain(name) => Some(name), crate::util::Host::Ip(_) => None });
+    let host_header = lines
+        .clone()
+        .find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim().eq_ignore_ascii_case("host").then(|| Target::parse_authority(value.trim(), 80).ok()).flatten()
+        })
+        .and_then(|t| match t.host {
+            crate::util::Host::Domain(name) => Some(name),
+            crate::util::Host::Ip(_) => None,
+        });
     let target = match router.destination(&raw, host_header.as_deref()) {
         Ok(target) => target,
         Err(error) => {
@@ -312,8 +353,13 @@ async fn http_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshake:
     // Sent upstream: the authority the request went to, which is the name when the URI held an
     // address that stands for one.
     let rewritten = target.to_string() != raw.to_string();
-    let authority = if !rewritten { authority.rsplit('@').next().unwrap_or(authority).to_string() }
-        else if target.port == 80 { target.host_str() } else { format!("{}:{}", target.host_str(), target.port) };
+    let authority = if !rewritten {
+        authority.rsplit('@').next().unwrap_or(authority).to_string()
+    } else if target.port == 80 {
+        target.host_str()
+    } else {
+        format!("{}:{}", target.host_str(), target.port)
+    };
     if !router.rewrites().is_empty() || router.scripts.has_http() || router.http_capture() {
         let base = tcp_info(&sock, Proto::Http);
         return crate::mitm::serve_plain(sock, buf, router, target, base).await;
@@ -353,7 +399,7 @@ struct UdpAssociationKey {
 }
 impl UdpAssociationKey {
     fn new(outbound: &str, target: &str, alias: bool, guard: Option<usize>) -> Self {
-        Self { outbound: outbound.into(), guard, target: (alias || guard.is_some()).then(||target.into()) }
+        Self { outbound: outbound.into(), guard, target: (alias || guard.is_some()).then(|| target.into()) }
     }
 }
 
@@ -377,8 +423,12 @@ impl SocksUdpFlow {
     fn new(live: crate::live::UdpLive, association: UdpAssociationKey) -> Self {
         Self { live, association, activity: Arc::new(Mutex::new(tokio::time::Instant::now())) }
     }
-    fn marker(&self) -> SocksUdpMarker { SocksUdpMarker { live: self.live.0.clone(), activity: self.activity.clone() } }
-    fn active(&self) -> bool { !self.live.is_closed() && self.activity.lock().elapsed() < UDP_FLOW_IDLE }
+    fn marker(&self) -> SocksUdpMarker {
+        SocksUdpMarker { live: self.live.0.clone(), activity: self.activity.clone() }
+    }
+    fn active(&self) -> bool {
+        !self.live.is_closed() && self.activity.lock().elapsed() < UDP_FLOW_IDLE
+    }
 }
 struct SocksUdpAssociation {
     tx: mpsc::Sender<Packet>,
@@ -386,7 +436,9 @@ struct SocksUdpAssociation {
     activity: Arc<Mutex<tokio::time::Instant>>,
 }
 impl Drop for SocksUdpAssociation {
-    fn drop(&mut self) { self.reply.abort(); }
+    fn drop(&mut self) {
+        self.reply.abort();
+    }
 }
 
 fn udp_association_has_capacity<T>(assocs: &HashMap<UdpAssociationKey, T>, key: &UdpAssociationKey) -> bool {
@@ -413,10 +465,13 @@ fn retire_socks_udp_associations(
         }
     }
     let used: std::collections::HashSet<_> = flows.values().map(|flow| &flow.association).collect();
-    assocs.retain(|key, assoc| !assoc.tx.is_closed()
-        && (used.contains(key) || (!explicitly_closed.contains(key) && assoc.activity.lock().elapsed() < UDP_FLOW_IDLE)));
+    assocs.retain(|key, assoc| {
+        !assoc.tx.is_closed() && (used.contains(key) || (!explicitly_closed.contains(key) && assoc.activity.lock().elapsed() < UDP_FLOW_IDLE))
+    });
     let mut markers = live_flows.lock();
-    if markers.len() > 2 * MAX_UDP_FLOWS { markers.retain(|_, flow| !flow.live.is_closed()); }
+    if markers.len() > 2 * MAX_UDP_FLOWS {
+        markers.retain(|_, flow| !flow.live.is_closed());
+    }
 }
 
 /// UDP ASSOCIATE: relays `RSV(2) FRAG ATYP addr port data` datagrams until the TCP
@@ -446,8 +501,11 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
         // ClientHello spans several Initials), so rules and the egress guard see that name
         // for a destination given only as an IP, as on the TUN.
         let mut held: HashMap<String, (Vec<Vec<u8>>, tokio::time::Instant)> = HashMap::new();
-        let sniff_quic = |target: &Target| router.needs_name(target) || (matches!(target.host, crate::util::Host::Ip(_))
-            && ((target.port == 443 && !router.guard().is_empty()) || router.sniff_ports(target.port).2));
+        let sniff_quic = |target: &Target| {
+            router.needs_name(target)
+                || (matches!(target.host, crate::util::Host::Ip(_))
+                    && ((target.port == 443 && !router.guard().is_empty()) || router.sniff_ports(target.port).2))
+        };
         let mut udp_peer = None;
         let live_flows: Arc<SocksUdpMarkers> = Arc::new(Mutex::new(HashMap::new()));
         let mut buf = vec![0u8; MAX_PACKET];
@@ -487,7 +545,9 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                 }
                 routes.remove(&key);
             }
-            if rejected.get(&key).is_some_and(|at| at.elapsed() < REJECTED_UDP_RETRY) { continue; }
+            if rejected.get(&key).is_some_and(|at| at.elapsed() < REJECTED_UDP_RETRY) {
+                continue;
+            }
             if !flows.contains_key(&key) && flows.len() >= MAX_UDP_FLOWS {
                 retire_socks_udp_associations(&mut flows, &mut assocs, &mut routes, &live_flows);
                 if flows.len() >= MAX_UDP_FLOWS {
@@ -500,12 +560,19 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             let mut payloads = vec![payload];
             let mut sniffed = None;
             if !routes.contains_key(&key) && sniff_quic(&target) && (held.contains_key(&key) || crate::mitm::quic_sni::is_initial(&payloads[0])) {
-                if held.len() >= MAX_UDP_FLOWS { held.clear(); }
+                if held.len() >= MAX_UDP_FLOWS {
+                    held.clear();
+                }
                 let entry = held.entry(key.clone()).or_insert_with(|| (Vec::new(), tokio::time::Instant::now()));
                 entry.0.append(&mut payloads);
                 let hello = crate::mitm::quic_sni::inspect(&entry.0);
-                if hello.is_none() && entry.0.len() < 8 && entry.0.iter().map(Vec::len).sum::<usize>() < 65536
-                    && entry.1.elapsed() < std::time::Duration::from_millis(300) { continue; }
+                if hello.is_none()
+                    && entry.0.len() < 8
+                    && entry.0.iter().map(Vec::len).sum::<usize>() < 65536
+                    && entry.1.elapsed() < std::time::Duration::from_millis(300)
+                {
+                    continue;
+                }
                 payloads = held.remove(&key).map(|(packets, _)| packets).unwrap_or_default();
                 sniffed = hello.and_then(|hello| hello.server_name);
             }
@@ -516,7 +583,9 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                         Ok(resolved) => resolved,
                         Err(e) => {
                             debug!("UDP {target}: {e:#}");
-                            if rejected.len() >= MAX_UDP_FLOWS { rejected.clear(); }
+                            if rejected.len() >= MAX_UDP_FLOWS {
+                                rejected.clear();
+                            }
                             rejected.insert(key.clone(), tokio::time::Instant::now());
                             continue;
                         }
@@ -533,7 +602,9 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                         }
                     };
                     if o.is_none() {
-                        if rejected.len() >= MAX_UDP_FLOWS { rejected.clear(); }
+                        if rejected.len() >= MAX_UDP_FLOWS {
+                            rejected.clear();
+                        }
                         rejected.insert(key.clone(), tokio::time::Instant::now());
                         continue;
                     }
@@ -545,13 +616,15 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                 }
             };
             let Some((outbound, meta, resolved, decision)) = outbound else { continue };
-            if payloads.is_empty() { continue; }
+            if payloads.is_empty() {
+                continue;
+            }
             let payload_len: usize = payloads.iter().map(Vec::len).sum();
             // Sent somewhere other than the address the client gave (a fake address's name, a
             // guarded name): its replies may come from any address, so this destination has an
             // association of its own and every reply is reported as from the address it used.
             let alias = (resolved.to_string() != target.to_string()).then(|| target.clone());
-            let assoc_key = UdpAssociationKey::new(&outbound,&key,alias.is_some(),decision.guard);
+            let assoc_key = UdpAssociationKey::new(&outbound, &key, alias.is_some(), decision.guard);
             if !udp_association_has_capacity(&assocs, &assoc_key) {
                 retire_socks_udp_associations(&mut flows, &mut assocs, &mut routes, &live_flows);
                 if !udp_association_has_capacity(&assocs, &assoc_key) {
@@ -571,15 +644,19 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
             };
             let mut sent = true;
             for data in payloads {
-                if router.stun_datagram_would_leak(&outbound, &data)
-                    && ConnInfo::new(Proto::Udp, Some(client), in_port, bound.port()).is_local_client() {
+                if router.stun_datagram_would_leak(&outbound, &data) && ConnInfo::new(Proto::Udp, Some(client), in_port, bound.port()).is_local_client() {
                     sent = false;
                     break;
                 }
-                if tx.send(Packet { addr: resolved.clone(), data }).await.is_err() { sent = false; break; }
+                if tx.send(Packet { addr: resolved.clone(), data }).await.is_err() {
+                    sent = false;
+                    break;
+                }
                 *activity.lock() = tokio::time::Instant::now();
             }
-            if !sent { continue; }
+            if !sent {
+                continue;
+            }
             let flow = flows.entry(key.clone()).or_insert_with(|| {
                 let flow = SocksUdpFlow::new(crate::live::UdpLive::new(meta), assoc_key.clone());
                 live_flows.lock().insert(key.clone(), flow.marker());
@@ -616,9 +693,11 @@ async fn socks5_udp_associate(mut sock: TcpStream, router: Arc<Router>) -> Resul
                         Ok(sent) if sent == out.len() => {
                             let now = tokio::time::Instant::now();
                             *reply_activity.lock() = now;
-                            if let Some(flow) = &marker { *flow.activity.lock() = now; }
+                            if let Some(flow) = &marker {
+                                *flow.activity.lock() = now;
+                            }
                             debug!("SOCKS5 UDP delivered {sent} bytes from {from} to {client}");
-                        },
+                        }
                         Ok(sent) => debug!("SOCKS5 UDP short reply from {from} to {client}: {sent} of {} bytes", out.len()),
                         Err(error) => debug!("SOCKS5 UDP reply from {from} to {client} failed: {error}"),
                     }
@@ -660,7 +739,9 @@ async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
         // RFC 1929 username/password.
         Some((user, pass)) if methods.contains(&2) => {
             sock.write_all(&[5, 2]).await?;
-            if sock.read_u8().await? != 1 { bail!("bad SOCKS5 authentication version"); }
+            if sock.read_u8().await? != 1 {
+                bail!("bad SOCKS5 authentication version");
+            }
             let mut name = vec![0u8; sock.read_u8().await? as usize];
             sock.read_exact(&mut name).await?;
             let mut secret = vec![0u8; sock.read_u8().await? as usize];
@@ -679,7 +760,9 @@ async fn socks5_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>
 
     let mut req = [0u8; 4];
     sock.read_exact(&mut req).await?;
-    if req[0] != 5 || req[2] != 0 { bail!("bad SOCKS5 request version or reserved byte"); }
+    if req[0] != 5 || req[2] != 0 {
+        bail!("bad SOCKS5 request version or reserved byte");
+    }
     let host = match req[3] {
         1 => {
             let mut a = [0u8; 4];
@@ -726,7 +809,7 @@ async fn socks5_conn_admitted(mut sock: TcpStream, router: Arc<Router>, handshak
     };
     if let Some(kind) = intercept_for(&router, &target) {
         let base = tcp_info(&sock, if matches!(kind, Intercept::Tls) { Proto::Https } else { Proto::Http });
-        base.process().await;   // before the reply, as in `open_after_name`
+        base.process().await; // before the reply, as in `open_after_name`
         sock.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
         return match kind {
             Intercept::Tls => crate::mitm::serve_tls(sock, router, target, base).await,

@@ -4,6 +4,7 @@ use crate::{
     util::Target,
 };
 use anyhow::{bail, Result};
+use parking_lot::Mutex;
 use std::{
     fmt,
     io::{self, IoSliceMut},
@@ -12,7 +13,6 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Waker},
 };
-use parking_lot::Mutex;
 
 tokio::task_local! {
     static PATH: Mutex<Option<UdpPipe>>;
@@ -28,7 +28,9 @@ pub(crate) async fn through_route<F: std::future::Future>(pipe: UdpPipe, route: 
 pub(crate) async fn with_route<F: std::future::Future>(route: &[String], future: F) -> F::Output {
     ROUTE.scope(Some(route.to_vec()), future).await
 }
-pub(crate) fn route() -> Option<Vec<String>> { ROUTE.try_with(Clone::clone).ok().flatten() }
+pub(crate) fn route() -> Option<Vec<String>> {
+    ROUTE.try_with(Clone::clone).ok().flatten()
+}
 pub fn take() -> Result<Option<UdpPipe>> {
     match PATH.try_with(|path| path.lock().take()) {
         Ok(Some(pipe)) => Ok(Some(pipe)),
@@ -46,16 +48,16 @@ pub(crate) fn test_server(config: quinn::ServerConfig) -> Result<(UdpPipe, quinn
     let (client, server) = crate::udp::pipe_pair();
     let peer = "127.0.0.1:4444".parse().unwrap();
     let socket = DatagramSocket::new(server, peer, Target::from(peer));
-    let endpoint = quinn::Endpoint::new_with_abstract_socket(
-        quinn::EndpointConfig::default(), Some(config), socket, Arc::new(quinn::TokioRuntime),
-    )?;
+    let endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), Some(config), socket, Arc::new(quinn::TokioRuntime))?;
     Ok((client, endpoint))
 }
 
 fn wake_writers(writers: &Mutex<Vec<Waker>>) {
     let pending = std::mem::take(&mut *writers.lock());
     // Wakers may immediately re-enter a poller; never call them under its lock.
-    for waker in pending { waker.wake(); }
+    for waker in pending {
+        waker.wake();
+    }
 }
 
 pub struct DatagramSocket {
@@ -67,9 +69,7 @@ pub struct DatagramSocket {
 }
 impl fmt::Debug for DatagramSocket {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DatagramSocket")
-            .field("peer", &self.peer)
-            .finish()
+        f.debug_struct("DatagramSocket").field("peer", &self.peer).finish()
     }
 }
 impl DatagramSocket {
@@ -94,7 +94,9 @@ impl DatagramSocket {
                     wake_writers(&wake);
                     let port = packet.addr.port;
                     packet.addr = target.clone();
-                    if preserve_port { packet.addr.port = port; }
+                    if preserve_port {
+                        packet.addr.port = port;
+                    }
                     if pipe.tx.send(packet).await.is_err() {
                         break;
                     }
@@ -111,13 +113,7 @@ impl DatagramSocket {
             drop(rx);
             wake_writers(&wake);
         });
-        Arc::new(Self {
-            tx,
-            rx: Mutex::new(received),
-            peer,
-            preserve_port,
-            writers,
-        })
+        Arc::new(Self { tx, rx: Mutex::new(received), peer, preserve_port, writers })
     }
 }
 #[derive(Debug)]
@@ -158,12 +154,7 @@ impl quinn::AsyncUdpSocket for DatagramSocket {
                 _ => io::ErrorKind::BrokenPipe.into(),
             })
     }
-    fn poll_recv(
-        &self,
-        cx: &mut Context<'_>,
-        buffers: &mut [IoSliceMut<'_>],
-        meta: &mut [quinn::udp::RecvMeta],
-    ) -> Poll<io::Result<usize>> {
+    fn poll_recv(&self, cx: &mut Context<'_>, buffers: &mut [IoSliceMut<'_>], meta: &mut [quinn::udp::RecvMeta]) -> Poll<io::Result<usize>> {
         let packet = match std::task::ready!(self.rx.lock().poll_recv(cx)) {
             Some(packet) => packet,
             None => return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into())),
@@ -182,13 +173,7 @@ impl quinn::AsyncUdpSocket for DatagramSocket {
         Poll::Ready(Ok(1))
     }
     fn local_addr(&self) -> io::Result<SocketAddr> {
-        Ok(if self.peer.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        }
-        .parse()
-        .unwrap())
+        Ok(if self.peer.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" }.parse().unwrap())
     }
 }
 
@@ -200,7 +185,10 @@ mod tests {
     #[test]
     fn waking_queue_waiters_allows_immediate_poller_reentry() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        struct Reentrant { writers: Arc<Mutex<Vec<Waker>>>, calls: AtomicUsize }
+        struct Reentrant {
+            writers: Arc<Mutex<Vec<Waker>>>,
+            calls: AtomicUsize,
+        }
         impl std::task::Wake for Reentrant {
             fn wake(self: Arc<Self>) {
                 assert!(self.writers.try_lock().is_some(), "wake must not retain the poller's lock");

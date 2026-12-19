@@ -4,26 +4,39 @@ use super::*;
 impl Router {
     /// A script requests a background check, owned by this active configuration.
     pub(crate) fn request_script_retest(self: &Arc<Self>, name: &str, runtime: &tokio::runtime::Handle) -> bool {
-        if self.group(name).is_none() || self.maintenance.stopped.is_cancelled() { return false; }
-        if !self.script_retests.lock().insert(name.to_string()) { return true; }
-        struct Pending { router: Arc<Router>, group: String }
+        if self.group(name).is_none() || self.maintenance.stopped.is_cancelled() {
+            return false;
+        }
+        if !self.script_retests.lock().insert(name.to_string()) {
+            return true;
+        }
+        struct Pending {
+            router: Arc<Router>,
+            group: String,
+        }
         impl Drop for Pending {
-            fn drop(&mut self) { self.router.script_retests.lock().remove(&self.group); }
+            fn drop(&mut self) {
+                self.router.script_retests.lock().remove(&self.group);
+            }
         }
         let pending = Pending { router: self.clone(), group: name.to_string() };
         let maintenance = self.maintenance.clone();
         runtime.spawn(async move {
-            maintenance.run(async move {
-                let _pending = pending;
-                crate::netstate::wait_ready().await;
-                _pending.router.check_group_inner(&_pending.group, 4, |_, _, _| {}, crate::stats::node_tests::Source::Script).await;
-            }).await;
+            maintenance
+                .run(async move {
+                    let _pending = pending;
+                    crate::netstate::wait_ready().await;
+                    _pending.router.check_group_inner(&_pending.group, 4, |_, _, _| {}, crate::stats::node_tests::Source::Script).await;
+                })
+                .await;
         });
         true
     }
 
     pub fn test_url(&self, name: &str) -> &str {
-        let group = self.group(name).or_else(|| self.groups.iter().find(|g| g.kind != GroupKind::Select && g.options.iter().any(|o| o == name)))
+        let group = self
+            .group(name)
+            .or_else(|| self.groups.iter().find(|g| g.kind != GroupKind::Select && g.options.iter().any(|o| o == name)))
             .or_else(|| self.groups.iter().find(|g| g.options.iter().any(|o| o == name)));
         match group {
             // The same target a group test uses for it (`option_probe_url`).
@@ -46,12 +59,21 @@ impl Router {
     /// `DIRECT_PROBE_SITES` are tested at once and the first to pass counts,
     /// so DIRECT reads its real latency both where Apple's servers are near and where they are far.
     pub async fn test_node(&self, name: &str, url: &str, timeout: Duration, source: crate::stats::node_tests::Source) -> Result<NodeTest> {
-        let r = if url == DIRECT_PROBE_URL { self.measure_direct_sites(name, &DIRECT_PROBE_SITES, timeout).await } else { self.measure(name, url, timeout).await };
-        if let Err(e) = &r { if e.to_string().starts_with("no such node or group") { return r; } }
+        let r =
+            if url == DIRECT_PROBE_URL { self.measure_direct_sites(name, &DIRECT_PROBE_SITES, timeout).await } else { self.measure(name, url, timeout).await };
+        if let Err(e) = &r {
+            if e.to_string().starts_with("no such node or group") {
+                return r;
+            }
+        }
         let health = HealthCheck::from_result(r.as_ref().map(|t| t.readings.clone()).map_err(|e| anyhow!("{e:#}")));
-        if let Some(error) = &health.error { warn!("health check {name}: {error}"); }
+        if let Some(error) = &health.error {
+            warn!("health check {name}: {error}");
+        }
         // Smart groups model real connections' first responses; a test's first response is the same figure.
-        if self.smart_node(name) { self.quality.lock().record(name, None, health.readings.as_ref().map(|r| r.first_response_ms)); }
+        if self.smart_node(name) {
+            self.quality.lock().record(name, None, health.readings.as_ref().map(|r| r.first_response_ms));
+        }
         let readings = health.readings.clone();
         let history = self.test_history();
         history.record(crate::stats::node_tests::Record {
@@ -83,7 +105,9 @@ impl Router {
 
     /// One test against `url`, recording nothing. The whole test, both requests, fits in `timeout`.
     pub(super) async fn measure(&self, name: &str, url: &str, timeout: Duration) -> Result<NodeTest> {
-        if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) { self.update_network_environment(false).await; }
+        if !self.network_initialized.load(std::sync::atomic::Ordering::Acquire) {
+            self.update_network_environment(false).await;
+        }
         if !self.outbounds.contains_key(name) && self.group(name).is_none() {
             bail!("no such node or group {name:?}");
         }
@@ -131,7 +155,9 @@ impl Router {
         let second_deadline = deadline.min(tokio::time::Instant::now() + budget);
         let second = async {
             let head = response_head(&mut s, &mut buffer).await?;
-            if let Some(refusal) = reuse_refusal(&head) { return Err(refusal); }
+            if let Some(refusal) = reuse_refusal(&head) {
+                return Err(refusal);
+            }
             let sent = tokio::time::Instant::now();
             let closed = |e: std::io::Error| format!("the server closed the connection before a second request ({e})");
             s.write_all(format!("HEAD {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await.map_err(closed)?;
@@ -139,16 +165,26 @@ impl Router {
             let status = read_status_line(&mut s, &mut buffer).await.map_err(|e| {
                 if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::UnexpectedEof) {
                     "the server closed the connection instead of answering a second request".to_string()
-                } else { format!("the second request failed: {e:#}") }
+                } else {
+                    format!("the second request failed: {e:#}")
+                }
             })?;
             let ms = sent.elapsed().as_millis() as u64;
-            if !(200..300).contains(&status) { return Err(format!("the second request was answered HTTP {status}")); }
+            if !(200..300).contains(&status) {
+                return Err(format!("the second request was answered HTTP {status}"));
+            }
             Ok(ms)
         };
         let (rtt_ms, rtt_unavailable) = match tokio::time::timeout_at(second_deadline, second).await {
             Ok(Ok(ms)) => (Some(ms), None),
             Ok(Err(reason)) => (None, Some(reason)),
-            Err(_) => (None, Some(format!("the rest of the first response and a second one took longer than {}ms", (second_deadline - (start + Duration::from_millis(first_response_ms))).as_millis()))),
+            Err(_) => (
+                None,
+                Some(format!(
+                    "the rest of the first response and a second one took longer than {}ms",
+                    (second_deadline - (start + Duration::from_millis(first_response_ms))).as_millis()
+                )),
+            ),
         };
         Ok(NodeTest { outbound, readings: Readings { connect_ms, first_response_ms, rtt_ms, rtt_unavailable }, status, url: url.to_string() })
     }
@@ -156,8 +192,13 @@ impl Router {
     /// One option's check, as groups run it: same request, timeout and validation as a node test.
     pub(super) async fn probe(&self, option: &str, url: &str, source: crate::stats::node_tests::Source) -> HealthCheck {
         // Keep the established REJECT diagnostic unchanged.
-        let result = self.test_node(option, url, PROBE_TIMEOUT, source).await.map(|t| t.readings)
-            .map_err(|e| if e.to_string() == "rejected by REJECT" { anyhow!("rejected") } else { e });
+        let result = self.test_node(option, url, PROBE_TIMEOUT, source).await.map(|t| t.readings).map_err(|e| {
+            if e.to_string() == "rejected by REJECT" {
+                anyhow!("rejected")
+            } else {
+                e
+            }
+        });
         HealthCheck::from_result(result)
     }
 
@@ -170,13 +211,29 @@ impl Router {
     /// Manual checks use a bounded worker pool and publish each completed option
     /// immediately, with how many of the group's options are done (`GroupProgress`).
     /// Automatic selection is still evaluated from the full result set.
-    pub async fn check_group_progress<F>(self: &Arc<Self>, name: &str, concurrency: usize, source: crate::stats::node_tests::Source, progress: F) -> Option<Vec<(String, HealthCheck)>>
-    where F: FnMut(&str, &HealthCheck, GroupProgress) + Send {
+    pub async fn check_group_progress<F>(
+        self: &Arc<Self>,
+        name: &str,
+        concurrency: usize,
+        source: crate::stats::node_tests::Source,
+        progress: F,
+    ) -> Option<Vec<(String, HealthCheck)>>
+    where
+        F: FnMut(&str, &HealthCheck, GroupProgress) + Send,
+    {
         self.check_group_inner(name, concurrency, progress, source).await
     }
 
-    pub(super) async fn check_group_inner<F>(self: &Arc<Self>, name: &str, concurrency: usize, mut progress: F, source: crate::stats::node_tests::Source) -> Option<Vec<(String, HealthCheck)>>
-    where F: FnMut(&str, &HealthCheck, GroupProgress) + Send {
+    pub(super) async fn check_group_inner<F>(
+        self: &Arc<Self>,
+        name: &str,
+        concurrency: usize,
+        mut progress: F,
+        source: crate::stats::node_tests::Source,
+    ) -> Option<Vec<(String, HealthCheck)>>
+    where
+        F: FnMut(&str, &HealthCheck, GroupProgress) + Send,
+    {
         use crate::stats::node_tests::Source;
         let background = matches!(source, Source::Background | Source::Script);
         let g = self.group(name).cloned()?;
@@ -196,7 +253,7 @@ impl Router {
                         done += 1;
                         progress(&g.options[i], &result, GroupProgress { done, total });
                         results[i] = result;
-                    },
+                    }
                     Some(Err(error)) => warn!("health check {name}: task failed: {error}"),
                     None => {}
                 }
@@ -206,9 +263,10 @@ impl Router {
                 let result = if background {
                     // JoinSet workers are separately polled tasks; they need the same
                     // cancellation barrier as their maintenance parent.
-                    me.maintenance.run(me.probe(&o, &url, source)).await
-                        .unwrap_or_else(|| HealthCheck::from_result(Err(anyhow!("router retired"))))
-                } else { me.probe(&o, &url, source).await };
+                    me.maintenance.run(me.probe(&o, &url, source)).await.unwrap_or_else(|| HealthCheck::from_result(Err(anyhow!("router retired"))))
+                } else {
+                    me.probe(&o, &url, source).await
+                };
                 (i, result)
             });
         }
@@ -218,12 +276,14 @@ impl Router {
                     done += 1;
                     progress(&g.options[i], &r, GroupProgress { done, total });
                     results[i] = r;
-                },
+                }
                 Err(e) => warn!("health check {name}: task failed: {e}"),
             }
         }
         for (option, r) in g.options.iter().zip(&results) {
-            if let Some(error) = &r.error { warn!("health check {name}: {option}: {error}"); }
+            if let Some(error) = &r.error {
+                warn!("health check {name}: {option}: {error}");
+            }
         }
         {
             let mut latency = self.latency.write();
@@ -248,11 +308,16 @@ impl Router {
             .options
             .iter()
             .zip(&results)
-            .map(|(o, r)| format!("{o}={}", match (&r.readings, r.reading(shown)) {
-                (None, _) => format!("fail({})", short_health_error(r.error.as_deref().unwrap_or("unknown error"))),
-                (Some(_), Some(ms)) => format!("{ms}ms"),
-                (Some(readings), None) => format!("{}ms first response, no round trip", readings.first_response_ms),
-            }))
+            .map(|(o, r)| {
+                format!(
+                    "{o}={}",
+                    match (&r.readings, r.reading(shown)) {
+                        (None, _) => format!("fail({})", short_health_error(r.error.as_deref().unwrap_or("unknown error"))),
+                        (Some(_), Some(ms)) => format!("{ms}ms"),
+                        (Some(readings), None) => format!("{}ms first response, no round trip", readings.first_response_ms),
+                    }
+                )
+            })
             .collect();
         info!("health check {name} ({}): {}", shown.name(), summary.join(", "));
         if let Some(p) = pick.filter(|p| *p != current) {
@@ -275,13 +340,19 @@ impl Router {
         let mut required = std::collections::HashSet::new();
         while let Some(name) = pending.pop() {
             let Some(group) = self.group(&name) else { continue };
-            if !required.insert(name.clone()) { continue; }
+            if !required.insert(name.clone()) {
+                continue;
+            }
             if let GroupKind::Subnet { default, entries } = &group.kind {
                 let network = self.network.read();
                 pending.push(entries.iter().find(|(condition, _)| network.matches(condition)).map_or(default, |(_, policy)| policy).clone());
             } else if group.kind == GroupKind::Select {
-                if let Some(option) = selected.get(&name) { pending.push(option.clone()); }
-            } else { pending.extend(group.options.iter().cloned()); }
+                if let Some(option) = selected.get(&name) {
+                    pending.push(option.clone());
+                }
+            } else {
+                pending.extend(group.options.iter().cloned());
+            }
         }
         required
     }
@@ -308,15 +379,24 @@ impl Router {
                     for index in 0..router.guard.config.defs.len() {
                         let def = &router.guard.config.defs[index];
                         let probe_target = Target::new(def.domains.first().map_or("guard.invalid", String::as_str), 443);
-                        let mut nodes: Vec<String> = preview_route(async { if def.route {
-                            router.guard_route_nodes(index, &probe_target).into_iter().take(1).map(|(n, _)| n).collect()
-                        } else if !def.policy.is_empty() {
-                            router.guard_nodes(&def.policy, &probe_target).into_iter().take(1).collect()
-                        } else if !def.domains.is_empty() {
-                            // Watch mode: whatever the rules would pick for the service right now.
-                            router.decide_unguarded(&probe_target, &ConnInfo::default()).await.ok().map(|d| d.outbound).into_iter().collect()
-                        } else { Vec::new() } }).await;
-                        for node in router.guard.recently_used(index) { if !nodes.contains(&node) { nodes.push(node); } }
+                        let mut nodes: Vec<String> = preview_route(async {
+                            if def.route {
+                                router.guard_route_nodes(index, &probe_target).into_iter().take(1).map(|(n, _)| n).collect()
+                            } else if !def.policy.is_empty() {
+                                router.guard_nodes(&def.policy, &probe_target).into_iter().take(1).collect()
+                            } else if !def.domains.is_empty() {
+                                // Watch mode: whatever the rules would pick for the service right now.
+                                router.decide_unguarded(&probe_target, &ConnInfo::default()).await.ok().map(|d| d.outbound).into_iter().collect()
+                            } else {
+                                Vec::new()
+                            }
+                        })
+                        .await;
+                        for node in router.guard.recently_used(index) {
+                            if !nodes.contains(&node) {
+                                nodes.push(node);
+                            }
+                        }
                         let direct = |n: &String| matches!(router.outbounds.get(n), Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject));
                         for node in nodes.iter().filter(|n| !direct(n)) {
                             let due = match router.guard.exit(index, node) {
@@ -324,12 +404,13 @@ impl Router {
                                 Some(e) if e.state == crate::guard::State::Verified => e.age() >= recheck / 2,
                                 Some(e) => e.age() >= Duration::from_secs(15),
                             };
-                            if due { router.guard.verify(&router, index, node).await; }
+                            if due {
+                                router.guard.verify(&router, index, node).await;
+                            }
                             // Warm the independently measured UDP exit without delaying the
                             // first HTTP/3 attempt. This shares the foreground check's lock.
-                            if def.udp && router.is_proxy(node) && router.udp_capability(node,443) == "supported"
-                                && router.guard.allows(index,node) {
-                                router.guard.refresh_datagram(&router,index,node).await;
+                            if def.udp && router.is_proxy(node) && router.udp_capability(node, 443) == "supported" && router.guard.allows(index, node) {
+                                router.guard.refresh_datagram(&router, index, node).await;
                             }
                         }
                     }
@@ -352,8 +433,10 @@ impl Router {
                     let live = crate::live::active();
                     let direct = |name: &str| matches!(router.outbounds.get(name), Some(Outbound::Direct | Outbound::BoundDirect(_)));
                     let violations = router.guard.audit(&live, &direct, Instant::now());
-                    crate::capability::record_check("guard-routing",live.len(),violations.len(),0,0);
-                    if !violations.is_empty() { crate::live::publish("guard", "{\"audit\":true}"); }
+                    crate::capability::record_check("guard-routing", live.len(), violations.len(), 0, 0);
+                    if !violations.is_empty() {
+                        crate::live::publish("guard", "{\"audit\":true}");
+                    }
                     let Ok(flows) = tokio::task::spawn_blocking(crate::process::flows).await else { continue };
                     // Inside the system extension's sandbox the core sees only itself; the app,
                     // which sees this user's programs, sends their sockets instead (`/v1/guard/flows`).
@@ -361,7 +444,7 @@ impl Router {
                     router.guard.note_own_view(processes, Instant::now());
                     let blind = flows.iter().all(|f| f.pid == own);
                     if blind && router.guard.fed_recently(Instant::now()) {
-                        crate::capability::record_check("guard-sockets",flows.len(),0,1,0);
+                        crate::capability::record_check("guard-sockets", flows.len(), 0, 1, 0);
                         continue;
                     }
                     let fake = router.guard.fake_range;
@@ -370,8 +453,10 @@ impl Router {
                     }
                     let carried = crate::live::carried_ports();
                     let leaks = router.guard.sweep(&flows, &carried, own, crate::process::sees_all_processes(), &crate::process::path_of, Instant::now());
-                    crate::capability::record_check("guard-sockets",flows.len(),leaks.len(),usize::from(!crate::process::sees_all_processes()),0);
-                    if !leaks.is_empty() { crate::live::publish("guard", "{\"bypass\":true}"); }
+                    crate::capability::record_check("guard-sockets", flows.len(), leaks.len(), usize::from(!crate::process::sees_all_processes()), 0);
+                    if !leaks.is_empty() {
+                        crate::live::publish("guard", "{\"bypass\":true}");
+                    }
                 }
             });
         }
@@ -384,7 +469,9 @@ impl Router {
             self.maintenance.spawn(async move {
                 let mut rounds = 0u32;
                 loop {
-                    let Some(router) = weak.upgrade() else { break; };
+                    let Some(router) = weak.upgrade() else {
+                        break;
+                    };
                     let changed = if router.watches_network() { router.refresh_network_environment_changed().await } else { false };
                     drop(router);
                     rounds = rounds.wrapping_add(1);
@@ -399,7 +486,7 @@ impl Router {
                     // change, and every 30 s in case a drop was too short to show as one.
                     if changed || rounds.is_multiple_of(15) {
                         repair_pinned_route().await;
-                        let _=tokio::task::spawn_blocking(crate::sysnet::reconcile_owned_settings).await;
+                        let _ = tokio::task::spawn_blocking(crate::sysnet::reconcile_owned_settings).await;
                     }
                     // IPv6 follows the network both ways (`sysnet::reconcile_ipv6`): a router that
                     // starts or stops handing out addresses changes no interface or router, so it
@@ -407,7 +494,9 @@ impl Router {
                     let _ = tokio::task::spawn_blocking(crate::sysnet::reconcile_ipv6).await;
                     // Another VPN may lay its routes over enhanced mode's: take them back every
                     // few seconds, and say who it was.
-                    if changed || rounds.is_multiple_of(2) { reclaim_tunnel_routes().await; }
+                    if changed || rounds.is_multiple_of(2) {
+                        reclaim_tunnel_routes().await;
+                    }
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             });
@@ -419,7 +508,9 @@ impl Router {
             let mut tasks = tokio::task::JoinSet::new();
             loop {
                 while let Some(result) = tasks.try_join_next() {
-                    if let Ok(name) = result { running.remove(&name); }
+                    if let Ok(name) = result {
+                        running.remove(&name);
+                    }
                 }
                 // Latency tests wait for a network that works: on one that does not, every
                 // node would fail and the automatic groups would pick from noise.
@@ -430,11 +521,18 @@ impl Router {
                 let Some(router) = weak.upgrade() else { break };
                 let needed = router.required_groups();
                 checked.retain(|name, _| needed.contains(name));
-                for group in router.groups.iter().filter(|g| !matches!(g.kind, GroupKind::Select | GroupKind::Relay | GroupKind::Subnet { .. }) && needed.contains(&g.name)) {
-                    if running.contains(&group.name) || checked.get(&group.name).is_some_and(|last| last.elapsed().as_secs() < group.interval_secs) { continue; }
+                for group in router
+                    .groups
+                    .iter()
+                    .filter(|g| !matches!(g.kind, GroupKind::Select | GroupKind::Relay | GroupKind::Subnet { .. }) && needed.contains(&g.name))
+                {
+                    if running.contains(&group.name) || checked.get(&group.name).is_some_and(|last| last.elapsed().as_secs() < group.interval_secs) {
+                        continue;
+                    }
                     let (name, owner) = (group.name.clone(), router.clone());
                     let maintenance = router.maintenance.clone();
-                    checked.insert(name.clone(), Instant::now()); running.insert(name.clone());
+                    checked.insert(name.clone(), Instant::now());
+                    running.insert(name.clone());
                     tasks.spawn(async move {
                         maintenance.run(owner.check_group_inner(&name, 4, |_, _, _| {}, crate::stats::node_tests::Source::Background)).await;
                         name
@@ -454,14 +552,24 @@ impl Router {
 pub(super) fn url_test_metric(metric: crate::config::LatencyMetric, results: &[HealthCheck]) -> crate::config::LatencyMetric {
     let passed = results.iter().filter(|r| r.passed()).count();
     let comparable = results.iter().filter(|r| r.reading(metric).is_some()).count();
-    if comparable > 0 && comparable * 2 >= passed { metric } else { crate::config::LatencyMetric::FirstResponse }
+    if comparable > 0 && comparable * 2 >= passed {
+        metric
+    } else {
+        crate::config::LatencyMetric::FirstResponse
+    }
 }
 
 /// The lowest reading wins, but the current option is kept unless the winner is better by more
 /// than `tolerance_ms` in that same reading. A current option that passed without this reading is
 /// kept too: one round without a round trip is no reason to leave it. Only a current option that
 /// failed (or is gone) gives way to the best compared one.
-pub(super) fn url_test_pick(options: &[String], results: &[HealthCheck], current: &str, tolerance_ms: u64, metric: crate::config::LatencyMetric) -> Option<String> {
+pub(super) fn url_test_pick(
+    options: &[String],
+    results: &[HealthCheck],
+    current: &str,
+    tolerance_ms: u64,
+    metric: crate::config::LatencyMetric,
+) -> Option<String> {
     let best = options.iter().zip(results).filter_map(|(o, r)| r.reading(metric).map(|ms| (o, ms))).min_by_key(|(_, ms)| *ms);
     let current = options.iter().position(|o| o == current).map(|i| &results[i]);
     match (best, current) {
@@ -482,10 +590,14 @@ async fn read_status_line(s: &mut BoxStream, buffer: &mut Vec<u8>) -> Result<u16
     while buffer.len() < 12 {
         let mut chunk = [0u8; 1024];
         let n = s.read(&mut chunk).await?;
-        if n == 0 { return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()); }
+        if n == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
         buffer.extend_from_slice(&chunk[..n]);
     }
-    if !buffer.starts_with(b"HTTP/1.") { bail!("not an HTTP response"); }
+    if !buffer.starts_with(b"HTTP/1.") {
+        bail!("not an HTTP response");
+    }
     Ok(std::str::from_utf8(&buffer[9..12]).ok().and_then(|c| c.parse().ok()).unwrap_or(0))
 }
 
@@ -495,10 +607,14 @@ pub(super) async fn response_head(s: &mut BoxStream, buffer: &mut Vec<u8>) -> st
     const LIMIT: usize = 16 * 1024;
     loop {
         if let Some(end) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
-            if end + 4 != buffer.len() { return Err("the server sent more than the response head".into()); }
+            if end + 4 != buffer.len() {
+                return Err("the server sent more than the response head".into());
+            }
             return Ok(String::from_utf8_lossy(&buffer[..end]).into_owned());
         }
-        if buffer.len() > LIMIT { return Err("the response head is longer than 16 KiB".into()); }
+        if buffer.len() > LIMIT {
+            return Err("the response head is longer than 16 KiB".into());
+        }
         let mut chunk = [0u8; 1024];
         match s.read(&mut chunk).await {
             Ok(0) => return Err("the server closed the connection after the first response".into()),
@@ -510,7 +626,9 @@ pub(super) async fn response_head(s: &mut BoxStream, buffer: &mut Vec<u8>) -> st
 
 /// Why a connection cannot take a second request after this response head, if it cannot.
 pub(super) fn reuse_refusal(head: &str) -> Option<String> {
-    let connection: Vec<String> = head.lines().skip(1)
+    let connection: Vec<String> = head
+        .lines()
+        .skip(1)
         .filter_map(|line| line.split_once(':'))
         .filter(|(name, _)| name.trim().eq_ignore_ascii_case("connection"))
         .flat_map(|(_, value)| value.split(',').map(|v| v.trim().to_ascii_lowercase()).collect::<Vec<_>>())

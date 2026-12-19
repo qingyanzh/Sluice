@@ -5,32 +5,17 @@ use base64::Engine;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-pub async fn connect(
-    wire: BoxStream,
-    target: &Target,
-    auth: Option<(&str, &str)>,
-) -> Result<BoxStream> {
+pub async fn connect(wire: BoxStream, target: &Target, auth: Option<(&str, &str)>) -> Result<BoxStream> {
     tunnel(wire, &target.to_string(), auth, None).await
 }
 
-pub async fn tunnel(
-    wire: BoxStream,
-    authority: &str,
-    auth: Option<(&str, &str)>,
-    user_agent: Option<&str>,
-) -> Result<BoxStream> {
+pub async fn tunnel(wire: BoxStream, authority: &str, auth: Option<(&str, &str)>, user_agent: Option<&str>) -> Result<BoxStream> {
     let mut request = http::Request::builder().method("CONNECT").uri(authority);
     if let Some(agent) = user_agent {
         request = request.header("user-agent", agent);
     }
     if let Some((user, pass)) = auth {
-        request = request.header(
-            "proxy-authorization",
-            format!(
-                "Basic {}",
-                base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))
-            ),
-        );
+        request = request.header("proxy-authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"))));
     }
     request_tunnel(wire, request.body(())?).await
 }
@@ -45,7 +30,8 @@ pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Resu
         let (response, send) = client.ready().await?.send_request(request, false)?;
         let response = response.await?;
         if !response.status().is_success() {
-            return Err(crate::connection_failure::Failure::http_status(response.status().as_u16()).error(format!("HTTP/2 CONNECT rejected (status {})", response.status())));
+            return Err(crate::connection_failure::Failure::http_status(response.status().as_u16())
+                .error(format!("HTTP/2 CONNECT rejected (status {})", response.status())));
         }
         Ok((send, response.into_body()))
     }
@@ -71,9 +57,7 @@ pub async fn request_tunnel(wire: BoxStream, request: http::Request<()>) -> Resu
                 let mut data = Bytes::copy_from_slice(&buf[..count]);
                 while !data.is_empty() {
                     send.reserve_capacity(data.len());
-                    let capacity = std::future::poll_fn(|cx| send.poll_capacity(cx))
-                        .await
-                        .ok_or_else(|| anyhow::anyhow!("HTTP/2 stream closed"))??;
+                    let capacity = std::future::poll_fn(|cx| send.poll_capacity(cx)).await.ok_or_else(|| anyhow::anyhow!("HTTP/2 stream closed"))??;
                     if capacity > 0 {
                         let chunk = data.split_to(capacity.min(data.len()));
                         send.send_data(chunk, false)?;
@@ -107,7 +91,14 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn graceful_completion_drains_queued_upload_after_response_eof() {
-        use std::{pin::Pin, sync::{Arc, atomic::{AtomicBool, Ordering}}, task::{Context, Poll}};
+        use std::{
+            pin::Pin,
+            sync::{
+                atomic::{AtomicBool, Ordering},
+                Arc,
+            },
+            task::{Context, Poll},
+        };
         use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
         struct Gate {
             wire: tokio::io::DuplexStream,
@@ -122,11 +113,17 @@ mod tests {
         impl AsyncWrite for Gate {
             fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
                 *self.wake.lock() = Some(cx.waker().clone());
-                if self.blocked.load(Ordering::SeqCst) { return Poll::Pending; }
+                if self.blocked.load(Ordering::SeqCst) {
+                    return Poll::Pending;
+                }
                 Pin::new(&mut self.wire).poll_write(cx, buf)
             }
-            fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.wire).poll_flush(cx) }
-            fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.wire).poll_shutdown(cx) }
+            fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                Pin::new(&mut self.wire).poll_flush(cx)
+            }
+            fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+                Pin::new(&mut self.wire).poll_shutdown(cx)
+            }
         }
         let blocked = Arc::new(AtomicBool::new(false));
         let wake = Arc::new(parking_lot::Mutex::new(None));
@@ -156,7 +153,9 @@ mod tests {
         tokio::time::sleep(std::time::Duration::from_millis(30)).await;
         assert!(!server.is_finished(), "the blocked upload has not drained yet");
         blocked.store(false, Ordering::SeqCst);
-        if let Some(waker) = wake.lock().take() { waker.wake(); }
+        if let Some(waker) = wake.lock().take() {
+            waker.wake();
+        }
         tokio::time::timeout(std::time::Duration::from_secs(1), server).await.unwrap().unwrap();
     }
 
@@ -184,8 +183,10 @@ mod tests {
                 connection.abort();
                 let _ = connection.await;
             }
-            tokio::time::timeout(std::time::Duration::from_secs(1), released).await
-                .expect("the HTTP/2 driver must not outlive its caller or tunnel").unwrap_err();
+            tokio::time::timeout(std::time::Duration::from_secs(1), released)
+                .await
+                .expect("the HTTP/2 driver must not outlive its caller or tunnel")
+                .unwrap_err();
             server.abort();
         }
     }
@@ -197,53 +198,29 @@ mod tests {
             let mut connection = h2::server::handshake(server).await.unwrap();
             let (request, mut response) = connection.accept().await.unwrap().unwrap();
             assert_eq!(request.method(), "CONNECT");
-            assert_eq!(
-                request.uri().authority().unwrap().as_str(),
-                "[2001:db8::1]:443"
-            );
+            assert_eq!(request.uri().authority().unwrap().as_str(), "[2001:db8::1]:443");
             assert!(request.uri().scheme().is_none());
             assert!(request.uri().path_and_query().is_none());
-            assert_eq!(
-                request.headers()["proxy-authorization"],
-                "Basic dXNlcjpwYXNz"
-            );
-            let mut send = response
-                .send_response(http::Response::new(()), false)
-                .unwrap();
+            assert_eq!(request.headers()["proxy-authorization"], "Basic dXNlcjpwYXNz");
+            let mut send = response.send_response(http::Response::new(()), false).unwrap();
             let driver = tokio::spawn(async move { while connection.accept().await.is_some() {} });
             let mut receive = request.into_body();
             let mut data = Vec::new();
             while let Some(chunk) = receive.data().await {
                 let chunk = chunk.unwrap();
                 data.extend_from_slice(&chunk);
-                receive
-                    .flow_control()
-                    .release_capacity(chunk.len())
-                    .unwrap();
+                receive.flow_control().release_capacity(chunk.len()).unwrap();
             }
             assert_eq!(data, vec![42; 200_000]);
-            send.send_data(Bytes::from_static(b"complete"), true)
-                .unwrap();
+            send.send_data(Bytes::from_static(b"complete"), true).unwrap();
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             driver.abort();
         });
-        let mut connection = connect(
-            Box::new(wire),
-            &Target::new("2001:db8::1", 443),
-            Some(("user", "pass")),
-        )
-        .await
-        .unwrap();
+        let mut connection = connect(Box::new(wire), &Target::new("2001:db8::1", 443), Some(("user", "pass"))).await.unwrap();
         connection.write_all(&vec![42; 200_000]).await.unwrap();
         connection.shutdown().await.unwrap();
         let mut reply = Vec::new();
-        tokio::time::timeout(
-            std::time::Duration::from_secs(3),
-            connection.read_to_end(&mut reply),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), connection.read_to_end(&mut reply)).await.unwrap().unwrap();
         assert_eq!(reply, b"complete");
         server.await.unwrap();
     }
@@ -253,22 +230,10 @@ mod tests {
         let task = tokio::spawn(async move {
             let mut connection = h2::server::handshake(server).await.unwrap();
             let (_, mut response) = connection.accept().await.unwrap().unwrap();
-            response
-                .send_response(
-                    http::Response::builder().status(407).body(()).unwrap(),
-                    true,
-                )
-                .unwrap();
+            response.send_response(http::Response::builder().status(407).body(()).unwrap(), true).unwrap();
             let _ = connection.accept().await;
         });
-        assert!(
-            connect(Box::new(wire), &Target::new("example.com", 443), None)
-                .await
-                .err()
-                .unwrap()
-                .to_string()
-                .contains("407")
-        );
+        assert!(connect(Box::new(wire), &Target::new("example.com", 443), None).await.err().unwrap().to_string().contains("407"));
         task.abort();
     }
 }

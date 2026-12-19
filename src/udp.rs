@@ -62,13 +62,14 @@ where
             while app.tx.capacity() != app.tx.max_capacity() {
                 tokio::task::yield_now().await;
             }
-        }).await.expect("worker must consume the business packet before closure");
+        })
+        .await
+        .expect("worker must consume the business packet before closure");
         assert!(!app.tx.is_closed());
         let UdpPipe { tx, rx } = app;
         let held_sender = keep_sender.then_some(tx);
         drop(rx);
-        tokio::time::timeout(Duration::from_millis(100), remote.tx.closed()).await
-            .expect("owner closure must cancel a send without releasing queue capacity");
+        tokio::time::timeout(Duration::from_millis(100), remote.tx.closed()).await.expect("owner closure must cancel a send without releasing queue capacity");
         assert!(remote.rx.is_closed(), "worker must release its upstream sender");
         let mut received = 0;
         while let Some(packet) = remote.rx.recv().await {
@@ -92,7 +93,9 @@ struct FragmentPacket {
     size: usize,
 }
 impl<K> Default for DatagramFragments<K> {
-    fn default() -> Self { Self { partial: HashMap::new() } }
+    fn default() -> Self {
+        Self { partial: HashMap::new() }
+    }
 }
 impl<K: std::hash::Hash + Eq + Clone> DatagramFragments<K> {
     pub(crate) fn feed(&mut self, key: K, index: u8, count: u8, addr: Target, data: &[u8], now: std::time::Instant) -> Option<Packet> {
@@ -105,18 +108,27 @@ impl<K: std::hash::Hash + Eq + Clone> DatagramFragments<K> {
             self.partial.remove(&key);
             return Some(Packet { addr, data: data.to_vec() });
         }
-        if !self.partial.contains_key(&key) && self.partial.len() >= 128 { return None; }
-        let packet = self.partial.entry(key.clone()).or_insert_with(|| FragmentPacket {
-            started: now, addr: addr.clone(), slots: vec![None; count as usize], size: 0,
-        });
+        if !self.partial.contains_key(&key) && self.partial.len() >= 128 {
+            return None;
+        }
+        let packet =
+            self.partial.entry(key.clone()).or_insert_with(|| FragmentPacket { started: now, addr: addr.clone(), slots: vec![None; count as usize], size: 0 });
         // Never combine fragments that disagree on count or destination.
-        if packet.slots.len() != count as usize || packet.addr.host != addr.host || packet.addr.port != addr.port { return None; }
+        if packet.slots.len() != count as usize || packet.addr.host != addr.host || packet.addr.port != addr.port {
+            return None;
+        }
         let slot = &mut packet.slots[index as usize];
-        if slot.is_some() { return None; }
-        if packet.size + data.len() > MAX_PACKET { return None; }
+        if slot.is_some() {
+            return None;
+        }
+        if packet.size + data.len() > MAX_PACKET {
+            return None;
+        }
         packet.size += data.len();
         *slot = Some(data.to_vec());
-        if packet.slots.iter().any(Option::is_none) { return None; }
+        if packet.slots.iter().any(Option::is_none) {
+            return None;
+        }
         let data = packet.slots.iter_mut().flat_map(|p| p.take().unwrap()).collect();
         self.partial.remove(&key);
         Some(Packet { addr, data })
@@ -216,8 +228,14 @@ fn preferred_udp_addr(addrs: &[SocketAddr]) -> Option<SocketAddr> {
 /// A send that cannot reach its destination from here at all (no route, no source address,
 /// a refusal reported back), as opposed to a datagram merely lost on the way.
 fn unreachable(error: &std::io::Error) -> bool {
-    matches!(error.kind(), std::io::ErrorKind::NetworkUnreachable | std::io::ErrorKind::HostUnreachable
-        | std::io::ErrorKind::AddrNotAvailable | std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NetworkDown)
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NetworkUnreachable
+            | std::io::ErrorKind::HostUnreachable
+            | std::io::ErrorKind::AddrNotAvailable
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::NetworkDown
+    )
 }
 
 pub fn direct() -> UdpPipe {
@@ -481,7 +499,14 @@ pub fn over_stream(stream: BoxStream, framing: Framing, rx: mpsc::Receiver<Packe
     tokio::spawn(relay_stream(stream, framing, rx, tx, first_frame_sent, STREAM_WRITE_TIMEOUT));
 }
 
-async fn relay_stream(stream: BoxStream, framing: Framing, mut rx: mpsc::Receiver<Packet>, tx: mpsc::Sender<Packet>, first_frame_sent: bool, write_timeout: std::time::Duration) {
+async fn relay_stream(
+    stream: BoxStream,
+    framing: Framing,
+    mut rx: mpsc::Receiver<Packet>,
+    tx: mpsc::Sender<Packet>,
+    first_frame_sent: bool,
+    write_timeout: std::time::Duration,
+) {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let label = framing.label();
     let upload = async {
@@ -500,12 +525,15 @@ async fn relay_stream(stream: BoxStream, framing: Framing, mut rx: mpsc::Receive
                 wr.write_all(&frame).await?;
                 wr.flush().await
             })
-            .await.unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "UDP stream write timed out")))
+            .await
+            .unwrap_or_else(|_| Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "UDP stream write timed out")))
             {
                 debug!("UDP {label}: write packet to {} ({} bytes) after {sent} sent: {e}", p.addr, p.data.len());
                 return;
             }
-            if sent == 0 { debug!("UDP {label}: first packet sent to {} ({} bytes)", p.addr, p.data.len()); }
+            if sent == 0 {
+                debug!("UDP {label}: first packet sent to {} ({} bytes)", p.addr, p.data.len());
+            }
             sent += 1;
         }
         debug!("UDP {label}: upstream closed, {sent} packets sent");
@@ -515,12 +543,19 @@ async fn relay_stream(stream: BoxStream, framing: Framing, mut rx: mpsc::Receive
         loop {
             match framing.decode(&mut rd).await {
                 Ok(Some(p)) => {
-                    if received == 0 { debug!("UDP {label}: first reply from {} ({} bytes)", p.addr, p.data.len()); }
+                    if received == 0 {
+                        debug!("UDP {label}: first reply from {} ({} bytes)", p.addr, p.data.len());
+                    }
                     received += 1;
-                    if tx.send(p).await.is_err() { break }
+                    if tx.send(p).await.is_err() {
+                        break;
+                    }
                 }
                 Ok(None) => break,
-                Err(e) => { debug!("UDP {label}: read reply after {received} received: {e}"); break }
+                Err(e) => {
+                    debug!("UDP {label}: read reply after {received} received: {e}");
+                    break;
+                }
             }
         }
         debug!("UDP {label}: downstream closed, {received} packets received");
@@ -572,8 +607,20 @@ pub fn keep_pipe<T: Send + 'static>(mut pipe: UdpPipe, owner: T) -> UdpPipe {
     let (app, mut side) = pipe_pair();
     tokio::spawn(async move {
         let _owner = owner;
-        let upload = async { while let Some(packet) = side.rx.recv().await { if pipe.tx.send(packet).await.is_err() { break; } } };
-        let download = async { while let Some(packet) = pipe.rx.recv().await { if side.tx.send(packet).await.is_err() { break; } } };
+        let upload = async {
+            while let Some(packet) = side.rx.recv().await {
+                if pipe.tx.send(packet).await.is_err() {
+                    break;
+                }
+            }
+        };
+        let download = async {
+            while let Some(packet) = pipe.rx.recv().await {
+                if side.tx.send(packet).await.is_err() {
+                    break;
+                }
+            }
+        };
         tokio::select! { _ = side.tx.closed() => {}, _ = upload => {}, _ = download => {} }
     });
     app
@@ -595,8 +642,10 @@ mod tests {
         pipe.tx.send(Packet { addr: Target::new("fixture.invalid", 53), data: vec![1] }).await.unwrap();
         starting.await.unwrap();
         drop(pipe);
-        tokio::time::timeout(std::time::Duration::from_millis(500), dropping).await
-            .expect("a silent first connection must be cancelled when the association closes").unwrap_err();
+        tokio::time::timeout(std::time::Duration::from_millis(500), dropping)
+            .await
+            .expect("a silent first connection must be cancelled when the association closes")
+            .unwrap_err();
     }
 
     #[test]
@@ -741,7 +790,11 @@ mod tests {
     }
 
     impl AsyncRead for PendingFlush {
-        fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> std::task::Poll<std::io::Result<()>> {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
             std::pin::Pin::new(&mut self.wire).poll_read(cx, buf)
         }
     }
@@ -751,7 +804,9 @@ mod tests {
             std::pin::Pin::new(&mut self.wire).poll_write(cx, buf)
         }
         fn poll_flush(mut self: std::pin::Pin<&mut Self>, _: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
-            if let Some(started) = self.started.take() { let _ = started.send(()); }
+            if let Some(started) = self.started.take() {
+                let _ = started.send(());
+            }
             std::task::Poll::Pending
         }
         fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
@@ -771,7 +826,9 @@ mod tests {
             let relay = tokio::spawn(relay_stream(local, Framing::Trojan, side.rx, side.tx, false, timeout));
             client.tx.send(query()).await.unwrap();
             tokio::time::timeout(std::time::Duration::from_secs(1), flush_seen).await.unwrap().unwrap();
-            if !deadline { drop(client); }
+            if !deadline {
+                drop(client);
+            }
             tokio::time::timeout(std::time::Duration::from_secs(1), relay).await.unwrap().unwrap();
             drop_seen.await.unwrap_err();
         }
@@ -811,16 +868,18 @@ mod tests {
         assert!(f.decode(&mut r).await.unwrap().is_none());
     }
 }
-    #[test]
-    fn ipv4_mapped_reply_addresses_match_the_original_ipv4_target() {
-        let mut data = vec![4];
-        data.extend_from_slice(&Ipv6Addr::from([0,0,0,0,0,0xffff,0x7f00,1]).octets());
-        data.extend_from_slice(&443u16.to_be_bytes());
-        let (target, used) = parse_socks_addr(&data).unwrap();
-        assert_eq!(used, 19); assert_eq!(target.to_string(), "127.0.0.1:443");
-        let mut encoded=Vec::new(); target.write_socks_addr(&mut encoded).unwrap();
-        assert_eq!(encoded, [1,127,0,0,1,1,187]);
-    }
+#[test]
+fn ipv4_mapped_reply_addresses_match_the_original_ipv4_target() {
+    let mut data = vec![4];
+    data.extend_from_slice(&Ipv6Addr::from([0, 0, 0, 0, 0, 0xffff, 0x7f00, 1]).octets());
+    data.extend_from_slice(&443u16.to_be_bytes());
+    let (target, used) = parse_socks_addr(&data).unwrap();
+    assert_eq!(used, 19);
+    assert_eq!(target.to_string(), "127.0.0.1:443");
+    let mut encoded = Vec::new();
+    target.write_socks_addr(&mut encoded).unwrap();
+    assert_eq!(encoded, [1, 127, 0, 0, 1, 1, 187]);
+}
 
 #[cfg(test)]
 mod fragment_tests {
@@ -850,7 +909,9 @@ mod fragment_tests {
         assert!(fragments.feed(1, 1, 1, addr.clone(), b"x", now).is_none());
         assert!(fragments.feed(1, 0, 1, addr.clone(), &vec![0; MAX_PACKET + 1], now).is_none());
         assert!(fragments.partial.is_empty());
-        for id in 0..128 { assert!(fragments.feed(id, 0, 2, addr.clone(), &vec![0; 40000], now).is_none()); }
+        for id in 0..128 {
+            assert!(fragments.feed(id, 0, 2, addr.clone(), &vec![0; 40000], now).is_none());
+        }
         assert!(fragments.feed(128, 0, 2, addr.clone(), b"x", now).is_none());
         assert_eq!(fragments.partial.len(), 128);
         assert!(fragments.feed(0, 1, 2, addr.clone(), &vec![0; 40000], now).is_none());

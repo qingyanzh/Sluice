@@ -6,7 +6,6 @@
 
 fn main() {
     println!("cargo:rerun-if-env-changed=SLUICE_VERSION");
-    let version = std::env::var("SLUICE_VERSION")
-        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
+    let version = std::env::var("SLUICE_VERSION").unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
     println!("cargo:rustc-env=SLUICE_VERSION={version}");
 }

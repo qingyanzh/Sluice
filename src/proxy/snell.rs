@@ -9,12 +9,16 @@ use aes_gcm::{
     Aes128Gcm,
 };
 use anyhow::{anyhow, bail, Context, Result};
-use log::debug;
 use chacha20poly1305::ChaCha20Poly1305;
-use rand::RngCore;
-use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
+use log::debug;
 use parking_lot::Mutex;
+use rand::RngCore;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 static NEXT_TRACE: AtomicU64 = AtomicU64::new(1);
@@ -30,18 +34,16 @@ pub struct Config {
     udp_port: Option<u16>,
 }
 impl Config {
-    pub fn supports_udp(&self) -> bool { self.version >= 3 }
+    pub fn supports_udp(&self) -> bool {
+        self.version >= 3
+    }
 
     pub fn parse(server: String, port: u16, params: &mut HashMap<String, String>) -> Result<Self> {
-        let psk = params
-            .remove("psk")
-            .ok_or_else(|| anyhow!("Snell needs psk"))?;
+        let psk = params.remove("psk").ok_or_else(|| anyhow!("Snell needs psk"))?;
         if psk.is_empty() {
             bail!("Snell psk cannot be empty");
         }
-        let version = params
-            .remove("version")
-            .map_or(Ok(3), |v| v.parse::<u8>())?;
+        let version = params.remove("version").map_or(Ok(3), |v| v.parse::<u8>())?;
         if !(1..=5).contains(&version) {
             bail!("Snell version must be 1 through 5");
         }
@@ -52,28 +54,19 @@ impl Config {
             Some("false" | "0") => bail!("Snell version 2 always uses reusable connections"),
             _ => bail!("Snell reuse must be true or false"),
         };
-        if reuse && matches!(version, 1 | 3) { bail!("Snell reuse requires version 2, 4 or 5"); }
+        if reuse && matches!(version, 1 | 3) {
+            bail!("Snell reuse requires version 2, 4 or 5");
+        }
         let udp_port = params.remove("udp-port").map(|value| value.parse::<u16>()).transpose()?;
-        if udp_port == Some(0) { bail!("Snell udp-port must not be zero"); }
+        if udp_port == Some(0) {
+            bail!("Snell udp-port must not be zero");
+        }
         let obfs = match params.remove("obfs").as_deref() {
             None | Some("none") => None,
-            Some(mode @ ("http" | "tls")) => Some((
-                mode == "tls",
-                params
-                    .remove("obfs-host")
-                    .unwrap_or_else(|| "www.bing.com".into()),
-            )),
+            Some(mode @ ("http" | "tls")) => Some((mode == "tls", params.remove("obfs-host").unwrap_or_else(|| "www.bing.com".into()))),
             Some(_) => bail!("Snell obfs must be http or tls"),
         };
-        Ok(Self {
-            server,
-            port,
-            psk,
-            version,
-            obfs,
-            reuse,
-            udp_port,
-        })
+        Ok(Self { server, port, psk, version, obfs, reuse, udp_port })
     }
     pub fn parts(&self) -> Vec<String> {
         let mut parts = vec![
@@ -84,7 +77,9 @@ impl Config {
             format!("version={}", self.version),
             format!("reuse={}", self.reuse),
         ];
-        if let Some(port) = self.udp_port { parts.push(format!("udp-port={port}")); }
+        if let Some(port) = self.udp_port {
+            parts.push(format!("udp-port={port}"));
+        }
         if let Some((tls, host)) = &self.obfs {
             parts.push(format!("obfs={}", if *tls { "tls" } else { "http" }));
             parts.push(format!("obfs-host={host}"));
@@ -99,20 +94,18 @@ pub struct Snell {
 }
 type ReadFrames = Framing<tokio::io::ReadHalf<BoxStream>>;
 type WriteFrames = Framing<tokio::io::WriteHalf<BoxStream>>;
-struct IdleSession { read: ReadFrames, write: WriteFrames, since: Instant, uses: u8 }
+struct IdleSession {
+    read: ReadFrames,
+    write: WriteFrames,
+    since: Instant,
+    uses: u8,
+}
 impl Snell {
     pub fn new(config: Config) -> Result<Self> {
-        let transport =
-            Transport::new(config.server.clone(), config.port, false, None, false, None)?;
+        let transport = Transport::new(config.server.clone(), config.port, false, None, false, None)?;
         Ok(Self { config, transport, pool: Arc::new(Mutex::new(Vec::new())) })
     }
-    async fn session(
-        &self,
-        header: &[u8],
-    ) -> Result<(
-        Framing<tokio::io::ReadHalf<BoxStream>>,
-        Framing<tokio::io::WriteHalf<BoxStream>>,
-    )> {
+    async fn session(&self, header: &[u8]) -> Result<(Framing<tokio::io::ReadHalf<BoxStream>>, Framing<tokio::io::WriteHalf<BoxStream>>)> {
         let mut wire = self.transport.connect().await?;
         if let Some((tls, host)) = &self.config.obfs {
             wire = crate::proxy::obfs::simple_obfs(wire, *tls, host, "/", self.config.port);
@@ -133,27 +126,28 @@ impl Snell {
         // Never reuse a direct transport inside a relay chain: doing so would
         // bypass the supplied prefix. That prefix owns this connection.
         let reusable = self.config.reuse && !crate::transport::supplied();
-        let mut header = vec![
-            1,
-            if reusable || self.config.version == 2 { 5 } else { 1 },
-            0,
-            host.len() as u8,
-        ];
+        let mut header = vec![1, if reusable || self.config.version == 2 { 5 } else { 1 }, 0, host.len() as u8];
         header.extend_from_slice(host.as_bytes());
         header.extend_from_slice(&target.port.to_be_bytes());
         let idle = if reusable {
             let mut pool = self.pool.lock();
             pool.retain(|session| session.since.elapsed() < Duration::from_secs(15));
             pool.pop()
-        } else { None };
+        } else {
+            None
+        };
         let (mut read, mut write, uses) = match idle {
-            Some(mut idle) => {
-                match idle.write.write_frame(&header).await {
-                    Ok(()) => (idle.read, idle.write, idle.uses + 1),
-                    Err(_) => { let (read, write) = self.session(&header).await?; (read, write, 1) }
+            Some(mut idle) => match idle.write.write_frame(&header).await {
+                Ok(()) => (idle.read, idle.write, idle.uses + 1),
+                Err(_) => {
+                    let (read, write) = self.session(&header).await?;
+                    (read, write, 1)
                 }
             },
-            None => { let (read, write) = self.session(&header).await?; (read, write, 1) }
+            None => {
+                let (read, write) = self.session(&header).await?;
+                (read, write, 1)
+            }
         };
         let pool = self.pool.clone();
         let (app, inner) = tokio::io::duplex(65536);
@@ -169,8 +163,11 @@ impl Snell {
                 loop {
                     let count = input.read(&mut bytes).await?;
                     if count == 0 {
-                        if reusable { write.write_frame(&[]).await?; }
-                        else { write.io.shutdown().await?; }
+                        if reusable {
+                            write.write_frame(&[]).await?;
+                        } else {
+                            write.io.shutdown().await?;
+                        }
                         break;
                     }
                     write.write_stream(&bytes[..count]).await?;
@@ -199,16 +196,17 @@ impl Snell {
                 output.shutdown().await?;
                 Ok::<_, anyhow::Error>(())
             };
-            let result = tokio::try_join!(
-                async { upload.await.context("Snell TCP upload") },
-                async { download.await.context("Snell TCP download") },
-            );
-            if let Err(error) = &result { debug!("Snell TCP {trace}: {error:#}"); }
+            let result = tokio::try_join!(async { upload.await.context("Snell TCP upload") }, async { download.await.context("Snell TCP download") },);
+            if let Err(error) = &result {
+                debug!("Snell TCP {trace}: {error:#}");
+            }
             if result.is_ok() && reusable && uses < 2 {
                 // Both zero chunks were observed; no bytes from this request may
                 // leak into the next one. Bound age, pool size and server reuse.
                 let mut pool = pool.lock();
-                if pool.len() < 10 { pool.push(IdleSession { read, write, since: Instant::now(), uses }); }
+                if pool.len() < 10 {
+                    pool.push(IdleSession { read, write, since: Instant::now(), uses });
+                }
             }
             debug!("Snell TCP {trace}: worker ended");
         });
@@ -275,17 +273,8 @@ impl Snell {
                         Some(6) => data[0] = 4,
                         _ => bail!("invalid Snell UDP reply"),
                     }
-                    let (addr, offset) = crate::udp::parse_socks_addr(&data)
-                        .ok_or_else(|| anyhow!("invalid Snell UDP address"))?;
-                    if side
-                        .tx
-                        .send(Packet {
-                            addr,
-                            data: data[offset..].to_vec(),
-                        })
-                        .await
-                        .is_err()
-                    {
+                    let (addr, offset) = crate::udp::parse_socks_addr(&data).ok_or_else(|| anyhow!("invalid Snell UDP address"))?;
+                    if side.tx.send(Packet { addr, data: data[offset..].to_vec() }).await.is_err() {
                         break;
                     }
                 }
@@ -297,8 +286,11 @@ impl Snell {
     }
 
     async fn open_udp_v5(&self) -> Result<UdpPipe> {
-        let server = crate::util::resolve_proxy(&self.config.server, self.config.udp_port.unwrap_or(self.config.port)).await?
-            .into_iter().next().ok_or_else(|| anyhow!("no Snell UDP server address"))?;
+        let server = crate::util::resolve_proxy(&self.config.server, self.config.udp_port.unwrap_or(self.config.port))
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("no Snell UDP server address"))?;
         let fallback = Snell::new(self.config.clone())?;
         let config = self.config.clone();
         let (app, mut side) = pipe_pair();
@@ -308,11 +300,12 @@ impl Snell {
             while let Some(packet) = side.rx.recv().await {
                 let key = packet.addr.to_string();
                 quic.retain(|_, tx| !tx.is_closed());
-                let initial = packet.data.len() >= 7 && packet.data[0] & 0xc0 == 0xc0
-                    && packet.data[1..5] != [0, 0, 0, 0];
+                let initial = packet.data.len() >= 7 && packet.data[0] & 0xc0 == 0xc0 && packet.data[1..5] != [0, 0, 0, 0];
                 if !quic.contains_key(&key) && initial && quic.len() < 64 {
                     let Ok(mut socket) = crate::util::udp_socket(&server) else { continue };
-                    if socket.connect(server).await.is_err() { continue; }
+                    if socket.connect(server).await.is_err() {
+                        continue;
+                    }
                     let (tx, mut rx) = tokio::sync::mpsc::channel::<Packet>(32);
                     quic.insert(key.clone(), tx);
                     let back = side.tx.clone();
@@ -381,7 +374,9 @@ impl Snell {
                         }
                     });
                 }
-                if let Some(tx) = &normal { let _ = tx.send(packet).await; }
+                if let Some(tx) = &normal {
+                    let _ = tx.send(packet).await;
+                }
             }
         }));
         Ok(app)
@@ -392,7 +387,9 @@ impl Snell {
 /// salted AEAD envelope. Once installed, that source flow carries raw QUIC.
 async fn quic_envelope(config: &Config, target: &Target, packet: &[u8]) -> Result<Vec<u8>> {
     let host = target.host_str();
-    if host.len() > 255 || packet.is_empty() { bail!("invalid Snell QUIC destination or packet"); }
+    if host.len() > 255 || packet.is_empty() {
+        bail!("invalid Snell QUIC destination or packet");
+    }
     let mut payload = vec![1, 1, 0, host.len() as u8];
     payload.extend_from_slice(host.as_bytes());
     payload.extend_from_slice(&target.port.to_be_bytes());
@@ -417,15 +414,7 @@ struct Framing<T> {
 }
 impl<T> Framing<T> {
     fn new(io: T, config: &Config) -> Self {
-        Self {
-            io,
-            psk: config.psk.clone(),
-            version: config.version,
-            cipher: None,
-            nonce: [0; 12],
-            last_write: None,
-            payload_limit: 1421,
-        }
+        Self { io, psk: config.psk.clone(), version: config.version, cipher: None, nonce: [0; 12], last_write: None, payload_limit: 1421 }
     }
     fn init(&mut self, salt: &[u8]) -> Result<()> {
         let mut key = [0; 32];
@@ -472,9 +461,14 @@ impl<T: AsyncWrite + Unpin> Framing<T> {
     async fn write_stream(&mut self, mut payload: &[u8]) -> Result<()> {
         while !payload.is_empty() {
             let limit = if self.version >= 5 {
-                if self.last_write.is_some_and(|last| last.elapsed() > Duration::from_secs(30)) { 1421 }
-                else { self.payload_limit }
-            } else { 0x3fff };
+                if self.last_write.is_some_and(|last| last.elapsed() > Duration::from_secs(30)) {
+                    1421
+                } else {
+                    self.payload_limit
+                }
+            } else {
+                0x3fff
+            };
             let size = payload.len().min(limit);
             self.write_frame(&payload[..size]).await?;
             payload = &payload[size..];
@@ -496,25 +490,9 @@ impl<T: AsyncWrite + Unpin> Framing<T> {
             self.init(&salt)?;
             self.io.write_all(&salt).await?;
         }
-        let padding = if first && self.version >= 4 && !payload.is_empty() {
-            first_padding.unwrap_or_else(|| 256 + rand::random::<u8>() as usize)
-        } else {
-            0
-        };
+        let padding = if first && self.version >= 4 && !payload.is_empty() { first_padding.unwrap_or_else(|| 256 + rand::random::<u8>() as usize) } else { 0 };
         let length = (payload.len() as u16).to_be_bytes();
-        let header = if self.version >= 4 {
-            vec![
-                4,
-                0,
-                0,
-                (padding >> 8) as u8,
-                padding as u8,
-                length[0],
-                length[1],
-            ]
-        } else {
-            length.to_vec()
-        };
+        let header = if self.version >= 4 { vec![4, 0, 0, (padding >> 8) as u8, padding as u8, length[0], length[1]] } else { length.to_vec() };
         let mut frame = self.crypt(&header, true)?;
         let mut encrypted = if payload.is_empty() { Vec::new() } else { self.crypt(payload, true)? };
         let mut pad = vec![0; padding];
@@ -527,9 +505,13 @@ impl<T: AsyncWrite + Unpin> Framing<T> {
         self.io.write_all(&frame).await?;
         self.io.flush().await?;
         if !payload.is_empty() {
-            let previous = if first { 1460 - 55 - padding }
-                else if self.last_write.is_some_and(|last| last.elapsed() > Duration::from_secs(30)) { 1421 }
-                else { self.payload_limit };
+            let previous = if first {
+                1460 - 55 - padding
+            } else if self.last_write.is_some_and(|last| last.elapsed() > Duration::from_secs(30)) {
+                1421
+            } else {
+                self.payload_limit
+            };
             self.payload_limit = (previous + 1421).min(0x3fff);
             self.last_write = Some(Instant::now());
         }
@@ -550,10 +532,7 @@ impl<T: AsyncRead + Unpin> Framing<T> {
             if header[0] != 4 {
                 bail!("invalid Snell frame version");
             }
-            (
-                u16::from_be_bytes([header[3], header[4]]) as usize,
-                u16::from_be_bytes([header[5], header[6]]) as usize,
-            )
+            (u16::from_be_bytes([header[3], header[4]]) as usize, u16::from_be_bytes([header[5], header[6]]) as usize)
         } else {
             (0, u16::from_be_bytes([header[0], header[1]]) as usize)
         };
@@ -602,31 +581,25 @@ mod tests {
     #[tokio::test]
     async fn dropped_tcp_streams_release_silent_servers_in_all_versions() {
         for version in 1..=5 {
-            let config = Config::parse("must-not-dial.invalid".into(), 443, &mut HashMap::from([
-                ("psk".into(), "secret".into()), ("version".into(), version.to_string()),
-            ])).unwrap();
+            let config = Config::parse(
+                "must-not-dial.invalid".into(),
+                443,
+                &mut HashMap::from([("psk".into(), "secret".into()), ("version".into(), version.to_string())]),
+            )
+            .unwrap();
             let node = Snell::new(config).unwrap();
             let (raw, _peer) = tokio::io::duplex(65536);
             let (closed, released) = tokio::sync::oneshot::channel::<()>();
             let raw = crate::util::keep_stream(Box::new(raw), closed);
             let stream = crate::transport::through(raw, node.connect(&Target::new("example.test", 443))).await.unwrap();
             drop(stream);
-            tokio::time::timeout(Duration::from_secs(1), released).await
-                .expect("dropping a Snell stream releases both halves of a silent server").unwrap_err();
+            tokio::time::timeout(Duration::from_secs(1), released).await.expect("dropping a Snell stream releases both halves of a silent server").unwrap_err();
         }
     }
     #[tokio::test]
     async fn versions_authenticate_frames_preserve_packets_and_detect_tampering() {
         for version in 1..=5 {
-            let config = Config {
-                server: "localhost".into(),
-                port: 1,
-                psk: "secret".into(),
-                version,
-                obfs: None,
-                reuse: false,
-                udp_port: None,
-            };
+            let config = Config { server: "localhost".into(), port: 1, psk: "secret".into(), version, obfs: None, reuse: false, udp_port: None };
             let (writer, reader) = tokio::io::duplex(128);
             let mut writer = Framing::new(writer, &config);
             let mut reader = Framing::new(reader, &config);
@@ -684,7 +657,9 @@ mod tests {
             drop(stream);
             if index == 0 {
                 for _ in 0..100 {
-                    if !node.pool.lock().is_empty() { break; }
+                    if !node.pool.lock().is_empty() {
+                        break;
+                    }
                     tokio::task::yield_now().await;
                 }
                 assert_eq!(node.pool.lock().len(), 1);
@@ -709,7 +684,9 @@ mod tests {
         let mut previous = 0;
         while total < 30000 {
             let bytes = reader.read_frame().await.unwrap();
-            if total + bytes.len() < 30000 { assert!(bytes.len() > previous); }
+            if total + bytes.len() < 30000 {
+                assert!(bytes.len() > previous);
+            }
             previous = bytes.len();
             total += bytes.len();
             assert!(bytes.iter().all(|byte| *byte == 7));
@@ -725,8 +702,11 @@ mod tests {
         let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let key = rustls::pki_types::PrivateKeyDer::Pkcs8(rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.key_pair.serialize_der()));
         let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions().unwrap().with_no_client_auth()
-            .with_single_cert(vec![certificate.cert.der().clone()], key).unwrap();
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.cert.der().clone()], key)
+            .unwrap();
         tls.alpn_protocols = vec![b"h3".to_vec()];
         let server_config = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(tls).unwrap()));
         let endpoint = quinn::Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap();

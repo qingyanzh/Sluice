@@ -25,16 +25,9 @@ fn error(context: impl fmt::Display, detail: impl fmt::Display) -> SamplingError
 }
 fn positive(value: &str, context: &str) -> Result<u64> {
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(error(
-            context,
-            format!("expected positive integer, got {value:?}"),
-        ));
+        return Err(error(context, format!("expected positive integer, got {value:?}")));
     }
-    value
-        .parse::<u64>()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| error(context, "zero or overflowing reading"))
+    value.parse::<u64>().ok().filter(|n| *n > 0).ok_or_else(|| error(context, "zero or overflowing reading"))
 }
 
 // Kept available in tests on macOS so malformed Linux samples are checked there too.
@@ -55,12 +48,7 @@ pub fn parse_status(status: &str) -> Result<(u64, usize)> {
     let parts: Vec<_> = rss.split_ascii_whitespace().collect();
     let kb = match parts.as_slice() {
         [number, "kB"] => positive(number, "VmRSS")?,
-        _ => {
-            return Err(error(
-                "VmRSS",
-                format!("expected integer in kB, got {rss:?}"),
-            ))
-        }
+        _ => return Err(error("VmRSS", format!("expected integer in kB, got {rss:?}"))),
     };
     let threads = positive(field(status, "Threads:")?, "Threads")?;
     let threads = usize::try_from(threads).map_err(|e| error("Threads", e))?;
@@ -71,10 +59,7 @@ pub fn count_entries(path: &Path) -> Result<usize> {
     let entries = std::fs::read_dir(path).map_err(|e| error(path.display(), e))?;
     count_readings(entries, &path.display().to_string())
 }
-pub(crate) fn count_readings<T>(
-    entries: impl Iterator<Item = std::io::Result<T>>,
-    context: &str,
-) -> Result<usize> {
+pub(crate) fn count_readings<T>(entries: impl Iterator<Item = std::io::Result<T>>, context: &str) -> Result<usize> {
     let mut count = 0;
     for entry in entries {
         entry.map_err(|e| error(context, e))?;
@@ -94,8 +79,7 @@ pub fn sample_proc(directory: &Path) -> Result<Resources> {
     let status_path = directory.join("status");
     let task_path = directory.join("task");
     let read_status = || -> Result<(u64, usize)> {
-        let text =
-            std::fs::read_to_string(&status_path).map_err(|e| error(status_path.display(), e))?;
+        let text = std::fs::read_to_string(&status_path).map_err(|e| error(status_path.display(), e))?;
         parse_status(&text).map_err(|e| error(status_path.display(), e))
     };
     let mut mismatch = String::new();
@@ -104,39 +88,22 @@ pub fn sample_proc(directory: &Path) -> Result<Resources> {
         let listed = count_entries(&task_path)?;
         let (_, after) = read_status()?;
         if before == listed && listed == after {
-            return Ok(Resources {
-                rss_kb,
-                threads: listed,
-                fds: count_entries(&directory.join("fd"))?,
-            });
+            return Ok(Resources { rss_kb, threads: listed, fds: count_entries(&directory.join("fd"))? });
         }
         mismatch = format!("Threads before={before}, task entries={listed}, Threads after={after}");
         if attempt < 2 {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
-    Err(error(
-        directory.display(),
-        format!("thread readings disagree after 3 attempts: {mismatch}"),
-    ))
+    Err(error(directory.display(), format!("thread readings disagree after 3 attempts: {mismatch}")))
 }
 
 #[cfg(any(target_os = "macos", test))]
 pub fn command(program: &str, args: &[&str]) -> Result<String> {
     let context = format!("{program} {args:?}");
-    let output = std::process::Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|e| error(&context, e))?;
+    let output = std::process::Command::new(program).args(args).output().map_err(|e| error(&context, e))?;
     if !output.status.success() || !output.stderr.is_empty() {
-        return Err(error(
-            &context,
-            format!(
-                "{}; stderr={}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            ),
-        ));
+        return Err(error(&context, format!("{}; stderr={}", output.status, String::from_utf8_lossy(&output.stderr))));
     }
     String::from_utf8(output.stdout).map_err(|e| error(context, e))
 }
@@ -150,28 +117,14 @@ pub fn parse_ps_threads(text: &str, pid: u32) -> Result<usize> {
     // column, so read it by the header boundary rather than whitespace position.
     let mut lines = text.lines().filter(|line| !line.trim().is_empty());
     let header = lines.next().unwrap_or_default();
-    let end = header
-        .find("PID")
-        .filter(|_| header.contains("STAT"))
-        .map(|start| start + 3)
-        .ok_or_else(|| error("ps threads", "missing PID/STAT header"))?;
+    let end = header.find("PID").filter(|_| header.contains("STAT")).map(|start| start + 3).ok_or_else(|| error("ps threads", "missing PID/STAT header"))?;
     let mut count = 0;
     for line in lines {
         let prefix = line.get(..end).unwrap_or_default();
-        let actual = prefix
-            .split_ascii_whitespace()
-            .last()
-            .and_then(|n| n.parse::<u32>().ok());
-        let fields: Vec<_> = line
-            .get(end..)
-            .unwrap_or_default()
-            .split_ascii_whitespace()
-            .collect();
+        let actual = prefix.split_ascii_whitespace().last().and_then(|n| n.parse::<u32>().ok());
+        let fields: Vec<_> = line.get(end..).unwrap_or_default().split_ascii_whitespace().collect();
         if actual != Some(pid) || fields.len() < 5 {
-            return Err(error(
-                format!("ps threads pid {pid}"),
-                format!("malformed row {line:?}"),
-            ));
+            return Err(error(format!("ps threads pid {pid}"), format!("malformed row {line:?}")));
         }
         count += 1;
     }
@@ -193,17 +146,11 @@ pub fn sample_current() -> Result<Resources> {
         Ok(Resources {
             rss_kb: parse_ps_rss(&command("/bin/ps", &["-o", "rss=", "-p", &pid])?)?,
             fds: count_entries(Path::new("/dev/fd"))?,
-            threads: parse_ps_threads(
-                &command("/bin/ps", &["-M", "-p", &pid])?,
-                std::process::id(),
-            )?,
+            threads: parse_ps_threads(&command("/bin/ps", &["-M", "-p", &pid])?, std::process::id())?,
         })
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
-        Err(error(
-            format!("pid {pid}"),
-            "unsupported resource sampling platform",
-        ))
+        Err(error(format!("pid {pid}"), "unsupported resource sampling platform"))
     }
 }

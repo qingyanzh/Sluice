@@ -1,19 +1,23 @@
 //! C ABI for NEPacketTunnelProvider. The descriptor carries framed IP packets.
 use anyhow::{bail, Context, Result};
+use parking_lot::Mutex;
 use std::{
     ffi::{c_char, CStr},
     os::fd::FromRawFd,
     sync::Arc,
     time::Duration,
 };
-use parking_lot::Mutex;
 use tokio::sync::oneshot;
 
 struct Running {
     stop: Option<oneshot::Sender<()>>,
     worker: std::thread::JoinHandle<()>,
 }
-enum TunnelState { Stopped, Running(Running), Stopping }
+enum TunnelState {
+    Stopped,
+    Running(Running),
+    Stopping,
+}
 static RUNNING: Mutex<TunnelState> = Mutex::new(TunnelState::Stopped);
 static STOPPED: parking_lot::Condvar = parking_lot::Condvar::new();
 static ERROR: Mutex<String> = Mutex::new(String::new());
@@ -22,11 +26,7 @@ static ERROR: Mutex<String> = Mutex::new(String::new());
 /// # Safety
 /// path and dns must be NUL-terminated UTF-8; fd must be an owned Unix stream socket.
 #[no_mangle]
-pub unsafe extern "C" fn sluice_tunnel_start(
-    fd: i32,
-    path: *const c_char,
-    dns: *const c_char,
-) -> i32 {
+pub unsafe extern "C" fn sluice_tunnel_start(fd: i32, path: *const c_char, dns: *const c_char) -> i32 {
     crate::diag::mark_started();
     let wire = std::os::unix::net::UnixStream::from_raw_fd(fd);
     let result = (|| -> Result<()> {
@@ -48,9 +48,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
             let result = (|| -> Result<()> {
-                let runtime = tokio::runtime::Builder::new_multi_thread()
-                    .enable_all()
-                    .build()?;
+                let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
                 runtime.block_on(async move {
                     let start = tokio::time::timeout(Duration::from_secs(40), async {
                         crate::util::set_egress(crate::util::Egress { if_index: None, dns: upstream });
@@ -131,10 +129,7 @@ pub unsafe extern "C" fn sluice_tunnel_start(
         });
         match ready_rx.recv_timeout(Duration::from_secs(45)) {
             Ok(Ok(())) => {
-                *running = TunnelState::Running(Running {
-                    stop: Some(stop_tx),
-                    worker,
-                });
+                *running = TunnelState::Running(Running { stop: Some(stop_tx), worker });
                 Ok(())
             }
             response => {
@@ -157,7 +152,9 @@ pub fn request_stop() -> bool {
     let mut running = RUNNING.lock();
     match &mut *running {
         TunnelState::Running(running) => {
-            if let Some(stop) = running.stop.take() { let _ = stop.send(()); }
+            if let Some(stop) = running.stop.take() {
+                let _ = stop.send(());
+            }
             true
         }
         // A shutdown request in a stopping NE must not fall back to SIGTERM.
@@ -171,18 +168,25 @@ pub extern "C" fn sluice_tunnel_stop() {
     let mut running = {
         let mut state = RUNNING.lock();
         if matches!(*state, TunnelState::Stopping) {
-            while matches!(*state, TunnelState::Stopping) { STOPPED.wait(&mut state); }
+            while matches!(*state, TunnelState::Stopping) {
+                STOPPED.wait(&mut state);
+            }
             // This caller joined the existing stop; it must not stop a replacement
             // that acquired the lock before this waiter resumed.
             return;
         }
         match std::mem::replace(&mut *state, TunnelState::Stopping) {
             TunnelState::Running(running) => running,
-            TunnelState::Stopped => { *state = TunnelState::Stopped; return; }
+            TunnelState::Stopped => {
+                *state = TunnelState::Stopped;
+                return;
+            }
             TunnelState::Stopping => unreachable!(),
         }
     };
-    if let Some(stop) = running.stop.take() { let _ = stop.send(()); }
+    if let Some(stop) = running.stop.take() {
+        let _ = stop.send(());
+    }
     let _ = running.worker.join();
     *RUNNING.lock() = TunnelState::Stopped;
     STOPPED.notify_all();
@@ -212,8 +216,11 @@ struct PhysicalRecovery {
 }
 impl PhysicalRecovery {
     fn observe(&mut self, reading: Option<crate::policy::PhysicalNetwork>) -> bool {
-        let Some(mut network) = reading else { return false; };
-        network.dns.sort(); network.dns.dedup();
+        let Some(mut network) = reading else {
+            return false;
+        };
+        network.dns.sort();
+        network.dns.dedup();
         if network.interface.is_empty() {
             self.disconnected = self.previous.is_some();
             return false;
@@ -228,7 +235,9 @@ static PHYSICAL_RECOVERY: Mutex<PhysicalRecovery> = Mutex::new(PhysicalRecovery 
 
 /// Reset at extension lifecycle boundaries, not during an internal recovery.
 #[no_mangle]
-pub extern "C" fn sluice_network_reset() { *PHYSICAL_RECOVERY.lock() = PhysicalRecovery::default(); }
+pub extern "C" fn sluice_network_reset() {
+    *PHYSICAL_RECOVERY.lock() = PhysicalRecovery::default();
+}
 
 /// 1 requests recovery; 0 means unchanged, disconnected or unreadable. This does
 /// not execute system commands or start/stop the runtime.
@@ -285,10 +294,12 @@ mod tests {
         assert!(!tracker.observe(None));
         assert!(tracker.observe(Some(a.clone())));
         assert!(!tracker.observe(Some(a.clone())));
-        let mut b = a.clone(); b.dns = vec!["192.0.2.2".parse().unwrap()];
+        let mut b = a.clone();
+        b.dns = vec!["192.0.2.2".parse().unwrap()];
         assert!(tracker.observe(Some(b)));
         assert!(tracker.observe(Some(a.clone())));
-        let mut b = a.clone(); b.interface = "en7".into();
+        let mut b = a.clone();
+        b.interface = "en7".into();
         assert!(tracker.observe(Some(b)));
         assert!(tracker.observe(Some(a)));
     }
@@ -296,9 +307,13 @@ mod tests {
     #[test]
     fn physical_dns_never_publishes_a_truncated_list() {
         let mut buffer = [42i8; 1];
-        unsafe { sluice_physical_dns(buffer.as_mut_ptr(), buffer.len()); }
-        assert_eq!(buffer[0],0);
-        unsafe { sluice_physical_dns(std::ptr::null_mut(),0); }
+        unsafe {
+            sluice_physical_dns(buffer.as_mut_ptr(), buffer.len());
+        }
+        assert_eq!(buffer[0], 0);
+        unsafe {
+            sluice_physical_dns(std::ptr::null_mut(), 0);
+        }
     }
 
     #[test]
@@ -309,8 +324,10 @@ mod tests {
         }
         let app = include_str!("../apps/macos/Sources/SluiceApp/App/SluiceApp.swift");
         assert!(app.contains("self.core?.coreOwnsTheNetwork == true { return }"), "path monitoring is fallback only");
-        for file in [include_str!("../apps/macos/Sources/SluiceApp/Takeover/TakeoverKeeper.swift"),
-                     include_str!("../apps/macos/Sources/SluiceApp/Core/Core+SystemProxy.swift")] {
+        for file in [
+            include_str!("../apps/macos/Sources/SluiceApp/Takeover/TakeoverKeeper.swift"),
+            include_str!("../apps/macos/Sources/SluiceApp/Core/Core+SystemProxy.swift"),
+        ] {
             assert!(!file.contains("SystemProxy.hasPrimaryService()"), "runtime decisions read the core's primary service");
         }
         for api in ["sluice_physical_dns", "sluice_network_changed", "sluice_network_reset"] {
@@ -336,7 +353,10 @@ mod tests {
         assert_eq!(unsafe { sluice_tunnel_start(wire.into_raw_fd(), std::ptr::null(), std::ptr::null()) }, -1);
         assert!(ERROR.lock().contains("already running"), "restart is refused before configuration/runtime setup");
         let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let second = std::thread::spawn(move || { sluice_tunnel_stop(); done_tx.send(()).unwrap(); });
+        let second = std::thread::spawn(move || {
+            sluice_tunnel_stop();
+            done_tx.send(()).unwrap();
+        });
         assert!(done_rx.recv_timeout(Duration::from_millis(20)).is_err(), "a concurrent stop also waits for cleanup");
         release_tx.send(()).unwrap();
         first.join().unwrap();

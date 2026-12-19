@@ -47,22 +47,28 @@ fn median(mut values: Vec<f64>) -> f64 {
 }
 
 fn load_ms(text: &str, rounds: usize) -> f64 {
-    median((0..rounds).map(|_| {
-        let started = Instant::now();
-        let cfg = Config::parse(text).unwrap();
-        let router = Router::new(&cfg).unwrap();
-        std::hint::black_box(&router);
-        started.elapsed().as_secs_f64() * 1000.0
-    }).collect())
+    median(
+        (0..rounds)
+            .map(|_| {
+                let started = Instant::now();
+                let cfg = Config::parse(text).unwrap();
+                let router = Router::new(&cfg).unwrap();
+                std::hint::black_box(&router);
+                started.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect(),
+    )
 }
 
 async fn decide_per_sec(router: &Router, count: usize) -> f64 {
-    let targets: Vec<Target> = (0..count).map(|i| match i % 4 {
-        0 => Target::new(&format!("www.site{}.example", (i * 7919) % 20_000), 443),
-        1 => Target::new(&format!("a.kw{}x.test", i % 500), 443),
-        2 => Target::new(&format!("10.{}.{}.9", (i % 3000) >> 8, (i % 3000) & 0xff), 443),
-        _ => Target::new(&format!("nomatch{i}.invalid"), 443),
-    }).collect();
+    let targets: Vec<Target> = (0..count)
+        .map(|i| match i % 4 {
+            0 => Target::new(&format!("www.site{}.example", (i * 7919) % 20_000), 443),
+            1 => Target::new(&format!("a.kw{}x.test", i % 500), 443),
+            2 => Target::new(&format!("10.{}.{}.9", (i % 3000) >> 8, (i % 3000) & 0xff), 443),
+            _ => Target::new(&format!("nomatch{i}.invalid"), 443),
+        })
+        .collect();
     let ctx = ConnInfo::default();
     let started = Instant::now();
     for target in &targets {
@@ -84,12 +90,22 @@ async fn aead_mbps(method: &str, bytes: usize) -> f64 {
     let writer = tokio::spawn(async move {
         let chunk = vec![7u8; 64 * 1024];
         let mut left = bytes;
-        while left > 0 { let n = left.min(chunk.len()); plain_in.write_all(&chunk[..n]).await.unwrap(); left -= n; }
+        while left > 0 {
+            let n = left.min(chunk.len());
+            plain_in.write_all(&chunk[..n]).await.unwrap();
+            left -= n;
+        }
         plain_in.shutdown().await.unwrap();
     });
     let mut buffer = vec![0u8; 64 * 1024];
     let mut seen = 0;
-    while seen < bytes { let n = plain_out.read(&mut buffer).await.unwrap(); if n == 0 { break; } seen += n; }
+    while seen < bytes {
+        let n = plain_out.read(&mut buffer).await.unwrap();
+        if n == 0 {
+            break;
+        }
+        seen += n;
+    }
     assert_eq!(seen, bytes, "every byte comes back");
     let elapsed = started.elapsed().as_secs_f64();
     writer.await.unwrap();
@@ -106,7 +122,11 @@ async fn sink() -> (u16, tokio::task::JoinHandle<()>) {
             let Ok((mut socket, _)) = listener.accept().await else { break };
             tokio::spawn(async move {
                 let mut buffer = vec![0u8; 256 * 1024];
-                while let Ok(n) = socket.read(&mut buffer).await { if n == 0 { break; } }
+                while let Ok(n) = socket.read(&mut buffer).await {
+                    if n == 0 {
+                        break;
+                    }
+                }
             });
         }
     });
@@ -122,7 +142,11 @@ async fn direct_relay_mbps(router: &Router, bytes: usize) -> f64 {
     let chunk = vec![1u8; 256 * 1024];
     let started = Instant::now();
     let mut left = bytes;
-    while left > 0 { let n = left.min(chunk.len()); stream.write_all(&chunk[..n]).await.unwrap(); left -= n; }
+    while left > 0 {
+        let n = left.min(chunk.len());
+        stream.write_all(&chunk[..n]).await.unwrap();
+        left -= n;
+    }
     stream.shutdown().await.unwrap();
     let elapsed = started.elapsed().as_secs_f64();
     server.abort();
@@ -144,7 +168,9 @@ async fn memory_per_conn_kb(router: &Router, count: usize) -> f64 {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let before = resident_kb();
     let mut held = Vec::with_capacity(count);
-    for _ in 0..count { held.push(router.connect_decided(&decision, &target, &ctx).await.unwrap()); }
+    for _ in 0..count {
+        held.push(router.connect_decided(&decision, &target, &ctx).await.unwrap());
+    }
     tokio::time::sleep(Duration::from_millis(500)).await;
     let after = resident_kb();
     drop(held);
@@ -170,7 +196,9 @@ async fn decide_breakdown(router: &Router) -> serde_json::Value {
     for (name, make) in kinds {
         let targets: Vec<Target> = (0..2000).map(make).collect();
         let started = Instant::now();
-        for t in &targets { std::hint::black_box(router.decide_with(t, &ctx).await.unwrap()); }
+        for t in &targets {
+            std::hint::black_box(router.decide_with(t, &ctx).await.unwrap());
+        }
         out.insert(name.into(), (2000.0 / started.elapsed().as_secs_f64()).into());
     }
     out.into()

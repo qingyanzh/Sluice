@@ -22,8 +22,7 @@ pub async fn serve(pipe: crate::udp::UdpPipe, peer: SocketAddr, router: Arc<Rout
     let config = mitm.quic_server_config(&target.host_str())?;
     let socket = crate::quic_pipe::DatagramSocket::new(pipe, peer, peer.into());
     let endpoint = quinn::Endpoint::new_with_abstract_socket(quinn::EndpointConfig::default(), Some(config), socket, Arc::new(quinn::TokioRuntime))?;
-    let incoming = tokio::time::timeout(std::time::Duration::from_secs(10), endpoint.accept()).await?
-        .ok_or_else(|| anyhow!("MITM QUIC endpoint closed"))?;
+    let incoming = tokio::time::timeout(std::time::Duration::from_secs(10), endpoint.accept()).await?.ok_or_else(|| anyhow!("MITM QUIC endpoint closed"))?;
     let connection = tokio::time::timeout(std::time::Duration::from_secs(10), incoming).await??;
     let session = Arc::new(Session::new(router, base, "https", target));
     let mut h3 = h3::server::Connection::<_, Bytes>::new(h3_quinn::Connection::new(connection)).await?;
@@ -63,24 +62,34 @@ pub async fn serve(pipe: crate::udp::UdpPipe, peer: SocketAddr, router: Arc<Rout
                 };
                 let download = async {
                     let response = match session.handle(request).await {
-                        Ok(response)=>response,
-                        Err(error)=>{send.stop_stream(h3::error::Code::H3_REQUEST_CANCELLED); return Err(error);}
+                        Ok(response) => response,
+                        Err(error) => {
+                            send.stop_stream(h3::error::Code::H3_REQUEST_CANCELLED);
+                            return Err(error);
+                        }
                     };
                     let (mut parts, mut body) = response.into_parts();
                     parts.version = Version::HTTP_3;
                     send.send_response(Response::from_parts(parts, ())).await?;
                     while let Some(frame) = body.frame().await {
                         let frame = frame?;
-                        if let Some(data) = frame.data_ref() { send.send_data(data.clone()).await?; }
-                        if let Some(trailers) = frame.trailers_ref() { send.send_trailers(trailers.clone()).await?; }
+                        if let Some(data) = frame.data_ref() {
+                            send.send_data(data.clone()).await?;
+                        }
+                        if let Some(trailers) = frame.trailers_ref() {
+                            send.send_trailers(trailers.clone()).await?;
+                        }
                     }
                     send.finish().await?;
                     Ok::<_, anyhow::Error>(())
                 };
                 tokio::try_join!(upload, download)?;
                 Ok::<_, anyhow::Error>(())
-            }.await;
-            if let Err(error) = result { debug!("MITM HTTP/3 request: {error:#}"); }
+            }
+            .await;
+            if let Err(error) = result {
+                debug!("MITM HTTP/3 request: {error:#}");
+            }
         });
     }
     Ok(())

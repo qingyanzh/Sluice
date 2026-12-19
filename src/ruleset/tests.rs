@@ -3,14 +3,23 @@ async fn sets_record_their_last_load_hits_and_the_rules_that_use_them() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-set-status-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
     std::fs::write(dir.join("ads.list"), "DOMAIN-SUFFIX,ads.example\nDOMAIN,track.example\n").unwrap();
-    let text = format!("[Rule]\nRULE-SET,{0},REJECT\nOR,((RULE-SET,{0}),(DOMAIN,x.example)),DIRECT\nRULE-SET,{1},DIRECT\nFINAL,DIRECT\n",
-        dir.join("ads.list").display(), dir.join("missing.list").display());
+    let text = format!(
+        "[Rule]\nRULE-SET,{0},REJECT\nOR,((RULE-SET,{0}),(DOMAIN,x.example)),DIRECT\nRULE-SET,{1},DIRECT\nFINAL,DIRECT\n",
+        dir.join("ads.list").display(),
+        dir.join("missing.list").display()
+    );
     let cfg = crate::config::Config::parse(&text).unwrap();
     let router = crate::router::Router::new(&cfg).unwrap();
-    for set in router.rule_sets() { let _ = load_on(&set, &dir, Duration::ZERO, None).await; }
+    for set in router.rule_sets() {
+        let _ = load_on(&set, &dir, Duration::ZERO, None).await;
+    }
     let usage = router.rule_set_usage();
     let ads = usage.iter().find(|(s, _)| s[0].source.ends_with("ads.list")).unwrap();
-    assert_eq!(ads.1.iter().map(|(i, _, p)| (*i, p.as_str())).collect::<Vec<_>>(), [(1, "REJECT"), (2, "DIRECT")], "the same file is one set used by two rules");
+    assert_eq!(
+        ads.1.iter().map(|(i, _, p)| (*i, p.as_str())).collect::<Vec<_>>(),
+        [(1, "REJECT"), (2, "DIRECT")],
+        "the same file is one set used by two rules"
+    );
     assert_eq!(ads.0.len(), 2, "each rule keeps its own copy");
     let status = ads.0[0].status.lock().clone();
     assert_eq!((status.entries, status.from.as_deref(), status.error.as_ref()), (2, Some("file"), None));
@@ -65,9 +74,15 @@ fn templates_are_used_only_when_signed_compatible_and_limited_to_groups_and_rule
     verify_template(template, &sign(template), &key).unwrap();
     // Any change after signing, another key, or a template that reaches beyond groups and rules.
     assert!(verify_template(&format!("{template}\n"), &sign(template), &key).is_err());
-    let other = engine.encode(ring::signature::Ed25519KeyPair::from_pkcs8(ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap().public_key().as_ref());
+    let other = engine.encode(
+        ring::signature::Ed25519KeyPair::from_pkcs8(ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap().as_ref()).unwrap().public_key().as_ref(),
+    );
     assert!(verify_template(template, &sign(template), &other).is_err());
-    for extra in ["proxies:\n  - {name: X, type: ss, server: a.example, port: 1, cipher: aes-128-gcm, password: x}\n", "dns: {nameserver: [1.1.1.1]}\n", "proxy-providers: {}\n"] {
+    for extra in [
+        "proxies:\n  - {name: X, type: ss, server: a.example, port: 1, cipher: aes-128-gcm, password: x}\n",
+        "dns: {nameserver: [1.1.1.1]}\n",
+        "proxy-providers: {}\n",
+    ] {
         let text = format!("{template}\n{extra}");
         assert!(verify_template(&text, &sign(&text), &key).is_err(), "{extra}");
     }
@@ -85,14 +100,21 @@ async fn startup_download_budget_is_shared_and_failures_schedule_refresh() {
     use std::cell::Cell;
     let polled = Cell::new(false);
     let ((), refresh) = with_startup_cache(async {
-        STARTUP_DEADLINE.scope(tokio::time::Instant::now() + Duration::from_millis(40), async {
-            let result = startup_download(std::future::pending::<Result<()>>()).await;
-            assert!(result.unwrap_err().to_string().contains("startup download budget"));
-            // Every later source skips network work, rather than getting a new timeout.
-            let result = startup_download(async { polled.set(true); Ok(()) }).await;
-            assert!(result.is_err());
-        }).await;
-    }).await;
+        STARTUP_DEADLINE
+            .scope(tokio::time::Instant::now() + Duration::from_millis(40), async {
+                let result = startup_download(std::future::pending::<Result<()>>()).await;
+                assert!(result.unwrap_err().to_string().contains("startup download budget"));
+                // Every later source skips network work, rather than getting a new timeout.
+                let result = startup_download(async {
+                    polled.set(true);
+                    Ok(())
+                })
+                .await;
+                assert!(result.is_err());
+            })
+            .await;
+    })
+    .await;
     assert!(refresh);
     assert!(!polled.get());
     assert_eq!(startup_download(async { Ok(42) }).await.unwrap(), 42);
@@ -110,20 +132,22 @@ async fn cold_text_and_binary_fetches_defer_and_still_allow_cached_resources() {
     });
     let cache = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-budget-{}.txt", rand::random::<u64>())));
     let ((), refresh) = with_startup_cache(async {
-        STARTUP_DEADLINE.scope(tokio::time::Instant::now() + Duration::from_millis(60), async {
-            assert!(fetch_cached(&url, Duration::ZERO, None, &cache).await.is_err());
-            assert!(!cache.exists(), "Timed-out downloads must not create a cache");
-            assert!(fetch_binary_cached(&url, Duration::ZERO, &cache, None, |_| Ok(())).await.is_err());
-            // Budget exhaustion must not stop later resources using existing caches.
-            std::fs::write(&cache, "cached").unwrap();
-            assert_eq!(fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap().text, "cached");
-            assert_eq!(fetch_binary_cached(&url, Duration::ZERO, &cache, None, |b| Ok(b.to_vec())).await.unwrap(), b"cached");
-        }).await;
-    }).await;
+        STARTUP_DEADLINE
+            .scope(tokio::time::Instant::now() + Duration::from_millis(60), async {
+                assert!(fetch_cached(&url, Duration::ZERO, None, &cache).await.is_err());
+                assert!(!cache.exists(), "Timed-out downloads must not create a cache");
+                assert!(fetch_binary_cached(&url, Duration::ZERO, &cache, None, |_| Ok(())).await.is_err());
+                // Budget exhaustion must not stop later resources using existing caches.
+                std::fs::write(&cache, "cached").unwrap();
+                assert_eq!(fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap().text, "cached");
+                assert_eq!(fetch_binary_cached(&url, Duration::ZERO, &cache, None, |b| Ok(b.to_vec())).await.unwrap(), b"cached");
+            })
+            .await;
+    })
+    .await;
     server.abort();
     assert!(refresh);
 }
-
 
 /// Each fixture runs exclusively on loopback, with no DNS or external requests.
 async fn mock_http(responses: Vec<Vec<u8>>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
@@ -137,7 +161,9 @@ async fn mock_http(responses: Vec<Vec<u8>>) -> (String, tokio::task::JoinHandle<
             loop {
                 let byte = socket.read_u8().await.unwrap();
                 request.push(byte);
-                if request.ends_with(b"\r\n\r\n") { break; }
+                if request.ends_with(b"\r\n\r\n") {
+                    break;
+                }
             }
             requests.push(String::from_utf8(request).unwrap());
             socket.write_all(&response).await.unwrap();
@@ -156,7 +182,11 @@ fn response(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
 
 /// A signing key for template fixtures, the template-site override and an isolated cache.
 use ring::signature::KeyPair as _;
-struct TemplateSite { key: String, pair: ring::signature::Ed25519KeyPair, cache: crate::util::TestPath }
+struct TemplateSite {
+    key: String,
+    pair: ring::signature::Ed25519KeyPair,
+    cache: crate::util::TestPath,
+}
 impl TemplateSite {
     fn new() -> Self {
         use base64::Engine;
@@ -173,8 +203,7 @@ impl TemplateSite {
         base64::engine::general_purpose::STANDARD.encode(self.pair.sign(text.as_bytes()).as_ref()).into_bytes()
     }
     async fn run<T>(&self, base: &str, future: impl std::future::Future<Output = T>) -> T {
-        crate::resource_cache::with_test_directory(self.cache.to_path_buf(),
-            TEST_TEMPLATES.scope((base.to_string(), self.key.clone()), future)).await
+        crate::resource_cache::with_test_directory(self.cache.to_path_buf(), TEST_TEMPLATES.scope((base.to_string(), self.key.clone()), future)).await
     }
 }
 
@@ -186,14 +215,20 @@ async fn an_older_signed_template_never_replaces_a_newer_one() {
     let builtin = builtin_template("sluice:template/smart-cn").unwrap();
     let current = template_version(builtin);
     assert!(current > 0, "the built-in template has a version");
-    let with = |version: u64, mark: &str| format!("{}# {mark}\n", builtin.replacen(&format!("# sluice-template-version: {current}\n"), &format!("# sluice-template-version: {version}\n"), 1));
+    let with = |version: u64, mark: &str| {
+        format!("{}# {mark}\n", builtin.replacen(&format!("# sluice-template-version: {current}\n"), &format!("# sluice-template-version: {version}\n"), 1))
+    };
     let (older, newer) = (with(current - 1, "older"), with(current + 1, "newer"));
     let ok = |body: &[u8]| response("200 OK", &format!("Content-Length: {}\r\n", body.len()), body);
     let (base, server) = mock_http(vec![
-        ok(&site.sign(&older)), ok(older.as_bytes()),
-        ok(&site.sign(&newer)), ok(newer.as_bytes()),
-        ok(&site.sign(&older)), ok(older.as_bytes()),
-    ]).await;
+        ok(&site.sign(&older)),
+        ok(older.as_bytes()),
+        ok(&site.sign(&newer)),
+        ok(newer.as_bytes()),
+        ok(&site.sign(&older)),
+        ok(older.as_bytes()),
+    ])
+    .await;
     let fetch = || template("sluice:template/smart-cn", Duration::ZERO, &|_: &str| Ok(()));
     site.run(&base, async {
         let first = fetch().await.unwrap();
@@ -202,7 +237,8 @@ async fn an_older_signed_template_never_replaces_a_newer_one() {
         assert_eq!((second.from, second.text.as_str()), ("signed", newer.as_str()));
         let third = fetch().await.unwrap();
         assert_eq!((third.from, third.text.as_str()), ("signed-cache", newer.as_str()), "an old signed copy served again is a rollback");
-    }).await;
+    })
+    .await;
     server.await.unwrap();
 }
 
@@ -212,28 +248,42 @@ async fn an_older_signed_template_never_replaces_a_newer_one() {
 async fn the_signed_geosite_database_is_verified_and_kept_across_a_failed_update() {
     let site = TemplateSite::new();
     let (a, b) = (b"geosite release A".to_vec(), b"geosite release B".to_vec());
-    let sign = |bytes: &[u8]| { use base64::Engine; base64::engine::general_purpose::STANDARD.encode(site.pair.sign(bytes).as_ref()).into_bytes() };
+    let sign = |bytes: &[u8]| {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(site.pair.sign(bytes).as_ref()).into_bytes()
+    };
     let ok = |body: &[u8]| response("200 OK", &format!("Content-Length: {}\r\n", body.len()), body);
     let (base, server) = mock_http(vec![
-        ok(&sign(&a)), ok(&a),
-        ok(&sign(&b)), response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
-        ok(&sign(&b)), response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
-        ok(&sign(&b)), ok(&b),
-    ]).await;
+        ok(&sign(&a)),
+        ok(&a),
+        ok(&sign(&b)),
+        response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
+        ok(&sign(&b)),
+        response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
+        ok(&sign(&b)),
+        ok(&b),
+    ])
+    .await;
     let read = || fetch_binary(SLUICE_GEOSITE, Path::new("/"), Duration::ZERO, None, |bytes| Ok(bytes.to_vec()));
     site.run(&base, async {
         assert_eq!(read().await.unwrap(), a);
         assert_eq!(read().await.unwrap(), a, "release B's body failed; A is still verified by its own signature");
         assert_eq!(read().await.unwrap(), a, "and again: B's signature was never recorded as A's");
         assert_eq!(read().await.unwrap(), b);
-    }).await;
+    })
+    .await;
     let requests = server.await.unwrap();
     assert!(requests.iter().all(|r| r.starts_with("GET /geosite.dat")), "{requests:?}");
 }
 
 #[test]
 fn a_file_in_a_privacy_protected_folder_says_why_it_cannot_be_read() {
-    for path in ["/Users/a/Desktop/sub.yaml", "/Users/a/Documents/x/sub.yaml", "/Users/a/Downloads/s.txt", "/Users/a/Library/Mobile Documents/com~apple~CloudDocs/s.yaml"] {
+    for path in [
+        "/Users/a/Desktop/sub.yaml",
+        "/Users/a/Documents/x/sub.yaml",
+        "/Users/a/Downloads/s.txt",
+        "/Users/a/Library/Mobile Documents/com~apple~CloudDocs/s.yaml",
+    ] {
         assert!(protected_folder(Path::new(path)).is_some(), "{path}");
         let error = read_failure(std::io::Error::from(std::io::ErrorKind::PermissionDenied), Path::new(path));
         assert_eq!(crate::problem::classify(&error).0, Code::FileProtected, "{path}");
@@ -263,10 +313,14 @@ async fn a_new_signature_never_invalidates_the_previous_signed_template() {
     let b = format!("{builtin}\n# sluice-template-rollout: 0\n# fixture B\n");
     let ok = |body: &[u8]| response("200 OK", &format!("Content-Length: {}\r\n", body.len()), body);
     let (base, server) = mock_http(vec![
-        ok(&site.sign(&a)), ok(a.as_bytes()),
-        ok(&site.sign(&b)), ok(b.as_bytes()),
-        ok(&site.sign(&b)), response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
-    ]).await;
+        ok(&site.sign(&a)),
+        ok(a.as_bytes()),
+        ok(&site.sign(&b)),
+        ok(b.as_bytes()),
+        ok(&site.sign(&b)),
+        response("500 Internal Server Error", "Content-Length: 0\r\n", b""),
+    ])
+    .await;
     let fetch = || template("sluice:template/smart-cn", Duration::ZERO, &|_: &str| Ok(()));
     site.run(&base, async {
         let first = fetch().await.unwrap();
@@ -277,7 +331,8 @@ async fn a_new_signature_never_invalidates_the_previous_signed_template() {
         // B's body cannot be downloaded.
         let kept = fetch().await.unwrap();
         assert_eq!((kept.from, kept.text.as_str()), ("signed-cache", a.as_str()), "{:?}", kept.last_error);
-    }).await;
+    })
+    .await;
     let requests = server.await.unwrap();
     assert_eq!(requests.iter().filter(|r| r.starts_with("GET /smart-cn.yaml.sig ")).count(), 3);
 }
@@ -300,7 +355,8 @@ async fn a_scheduled_refresh_makes_the_first_template_download() {
         // From then on the downloaded copy is used, fresh within the interval.
         let cached = template("sluice:template/smart-cn", interval, &|_: &str| Ok(())).await.unwrap();
         assert_eq!(cached.text, published);
-    }).await;
+    })
+    .await;
     let requests = server.await.unwrap();
     assert_eq!(requests.len(), 2, "only the scheduled refresh asked the website: {requests:?}");
 }
@@ -321,16 +377,21 @@ async fn download_proxy_tunnels_domain_without_local_dns_and_keeps_request_metad
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut head = Vec::new();
-        while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(socket.read_u8().await.unwrap());
+        }
         assert!(head.starts_with(b"CONNECT download.invalid:80 HTTP/1.1\r\n"));
         socket.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.unwrap();
         head.clear();
-        while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(socket.read_u8().await.unwrap());
+        }
         assert!(head.starts_with(b"GET /subscription?type=yaml HTTP/1.1\r\n"));
         assert!(String::from_utf8(head).unwrap().contains("User-Agent: Fixture/1\r\n"));
         socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nSubscription-Userinfo: total=100\r\n\r\nnodes").await.unwrap();
     });
-    let (status, headers, body) = http_exchange(&url::Url::parse("http://download.invalid/subscription?type=yaml").unwrap(), "Fixture/1", 0, Some(proxy), None).await.unwrap();
+    let (status, headers, body) =
+        http_exchange(&url::Url::parse("http://download.invalid/subscription?type=yaml").unwrap(), "Fixture/1", 0, Some(proxy), None).await.unwrap();
     assert_eq!(status, 200);
     assert_eq!(headers["subscription-userinfo"], "total=100");
     assert_eq!(body, "nodes");
@@ -348,7 +409,9 @@ async fn interrupted_download_retries_with_a_fresh_connection() {
         for first in [true, false] {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut head = Vec::new();
-            while !head.ends_with(b"\r\n\r\n") { head.push(socket.read_u8().await.unwrap()); }
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(socket.read_u8().await.unwrap());
+            }
             if first {
                 socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial").await.unwrap();
             } else {
@@ -372,7 +435,8 @@ async fn invalid_rule_downloads_keep_good_cache_and_allow_explicit_empty_or_part
             response("200 OK", "", b"<html>Login required</html>"),
             response("200 OK", "", partial.as_bytes()),
             response("200 OK", "", b"# empty on purpose\npayload:\n"),
-        ]).await;
+        ])
+        .await;
         let cache = cache_path(&url, None);
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
         std::fs::write(&cache, good).unwrap();
@@ -397,8 +461,8 @@ async fn startup_uses_expired_text_without_contacting_server_and_refresh_keeps_n
     std::fs::write(&cache, "cached nodes").unwrap();
     let sidecar = cache.with_extension("meta.json");
     std::fs::write(&sidecar, br#"{"total":100,"last_fetch":1}"#).unwrap();
-    let (result, refresh) = tokio::time::timeout(Duration::from_millis(200),
-        with_startup_cache(fetch_cached(&url, Duration::ZERO, None, &cache))).await.unwrap();
+    let (result, refresh) =
+        tokio::time::timeout(Duration::from_millis(200), with_startup_cache(fetch_cached(&url, Duration::ZERO, None, &cache))).await.unwrap();
     let result = result.unwrap();
     assert_eq!(result.text, "cached nodes");
     assert_eq!(result.from, "startup cache");
@@ -541,7 +605,8 @@ async fn http_redirects_gzip_chunked_and_default_agent() {
     let (origin, redirects) = mock_http(vec![
         response("302 Found", "Location: ../next?token=1\r\n", b""),
         response("307 Temporary Redirect", &format!("Location: {destination}/final\r\n"), b""),
-    ]).await;
+    ])
+    .await;
     let result = http_get(&format!("{origin}/dir/start"), None).await.unwrap();
     assert!(result.text.starts_with("HK = trojan"));
     assert_eq!(result.metadata.total, Some(3));
@@ -565,13 +630,17 @@ async fn http_complete_bodies_do_not_wait_for_connection_close() {
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
             let response = if chunked {
                 b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=yes\r\nhello\r\n0\r\nX-Trailer: done\r\n\r\n".as_slice()
             } else {
                 b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello".as_slice()
             };
-            for fragment in response.chunks(7) { socket.write_all(fragment).await.unwrap(); }
+            for fragment in response.chunks(7) {
+                socket.write_all(fragment).await.unwrap();
+            }
             let _ = keep_open.await;
         });
         let result = tokio::time::timeout(Duration::from_secs(1), http_get(&url, None)).await;
@@ -643,7 +712,8 @@ async fn cached_metadata_survives_reload_and_stale_fallback() {
     let (url, server) = mock_http(vec![
         response("200 OK", "Subscription-Userinfo: download=8; total=100\r\nProfile-Update-Interval: 6\r\n", b"nodes"),
         response("403 Forbidden", "", "禁止访问".as_bytes()),
-    ]).await;
+    ])
+    .await;
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-sub-cache-{}-{}", std::process::id(), url.rsplit(':').next().unwrap())));
     let cache = dir.join("body.txt");
     let first = fetch_cached(&url, Duration::ZERO, None, &cache).await.unwrap();

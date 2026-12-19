@@ -58,7 +58,9 @@ impl Brutal {
     fn slot(&mut self, now: Instant) -> &mut Slot {
         let second = now.saturating_duration_since(self.start).as_secs();
         let slot = &mut self.slots[(second % SLOTS as u64) as usize];
-        if slot.second != second { *slot = Slot { second, acked: 0, lost: 0 }; }
+        if slot.second != second {
+            *slot = Slot { second, acked: 0, lost: 0 };
+        }
         slot
     }
 
@@ -70,9 +72,7 @@ impl Brutal {
 
     fn update_ack_rate(&mut self, now: Instant) {
         let second = now.saturating_duration_since(self.start).as_secs();
-        let (acked, lost) = self.slots.iter()
-            .filter(|s| s.second + SLOTS as u64 > second)
-            .fold((0, 0), |(a, l), s| (a + s.acked, l + s.lost));
+        let (acked, lost) = self.slots.iter().filter(|s| s.second + SLOTS as u64 > second).fold((0, 0), |(a, l), s| (a + s.acked, l + s.lost));
         self.ack_rate = if acked + lost < MIN_SAMPLES { 1.0 } else { (acked as f64 / (acked + lost) as f64).max(MIN_ACK_RATE) };
     }
 }
@@ -88,19 +88,29 @@ impl Controller for Brutal {
         self.update_ack_rate(now);
     }
 
-    fn on_mtu_update(&mut self, new_mtu: u16) { self.mtu = new_mtu as u64; }
+    fn on_mtu_update(&mut self, new_mtu: u16) {
+        self.mtu = new_mtu as u64;
+    }
 
     fn window(&self) -> u64 {
-        if self.rtt.is_zero() { return INITIAL_WINDOW; }
+        if self.rtt.is_zero() {
+            return INITIAL_WINDOW;
+        }
         let rate = self.rate.load(Ordering::Relaxed) as f64;
         ((rate * self.rtt.as_secs_f64() * WINDOW_MULTIPLIER / self.ack_rate) as u64).max(self.mtu * 2)
     }
 
-    fn clone_box(&self) -> Box<dyn Controller> { Box::new(self.clone()) }
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
 
-    fn initial_window(&self) -> u64 { INITIAL_WINDOW }
+    fn initial_window(&self) -> u64 {
+        INITIAL_WINDOW
+    }
 
-    fn into_any(self: Box<Self>) -> Box<dyn Any> { self }
+    fn into_any(self: Box<Self>) -> Box<dyn Any> {
+        self
+    }
 }
 
 /// Hysteria 2 decides after authentication whether uploads use Brutal (the client set an
@@ -136,7 +146,11 @@ struct Switch {
 
 impl Switch {
     fn active(&self) -> &dyn Controller {
-        if self.use_brutal.load(Ordering::Relaxed) { self.brutal.as_ref() } else { self.bbr.as_ref() }
+        if self.use_brutal.load(Ordering::Relaxed) {
+            self.brutal.as_ref()
+        } else {
+            self.bbr.as_ref()
+        }
     }
 }
 
@@ -161,12 +175,18 @@ impl Controller for Switch {
         self.bbr.on_mtu_update(new_mtu);
         self.brutal.on_mtu_update(new_mtu);
     }
-    fn window(&self) -> u64 { self.active().window() }
+    fn window(&self) -> u64 {
+        self.active().window()
+    }
     fn clone_box(&self) -> Box<dyn Controller> {
         Box::new(Switch { bbr: self.bbr.clone_box(), brutal: self.brutal.clone_box(), use_brutal: self.use_brutal.clone() })
     }
-    fn initial_window(&self) -> u64 { self.active().initial_window() }
-    fn into_any(self: Box<Self>) -> Box<dyn Any> { self }
+    fn initial_window(&self) -> u64 {
+        self.active().initial_window()
+    }
+    fn into_any(self: Box<Self>) -> Box<dyn Any> {
+        self
+    }
 }
 
 #[cfg(test)]
@@ -188,11 +208,17 @@ mod tests {
         // 1 MB/s × 0.1 s × 2 = 200 kB while there are too few samples to judge.
         assert_eq!(brutal.window(), 200_000);
         let now = start + Duration::from_millis(500);
-        for _ in 0..90 { brutal.acked(now, rtt); }
-        for _ in 0..10 { brutal.on_congestion_event(now, now, false, 1200); }
+        for _ in 0..90 {
+            brutal.acked(now, rtt);
+        }
+        for _ in 0..10 {
+            brutal.on_congestion_event(now, now, false, 1200);
+        }
         assert!((brutal.ack_rate - 0.91).abs() < 0.01, "{}", brutal.ack_rate);
         assert_eq!(brutal.window(), (200_000.0 / brutal.ack_rate) as u64, "losses widen the window to keep the rate");
-        for _ in 0..200 { brutal.on_congestion_event(now, now, false, 1200); }
+        for _ in 0..200 {
+            brutal.on_congestion_event(now, now, false, 1200);
+        }
         assert_eq!(brutal.ack_rate, MIN_ACK_RATE, "heavy loss stops at the floor");
         // Old slots age out after five seconds.
         let later = start + Duration::from_secs(7);

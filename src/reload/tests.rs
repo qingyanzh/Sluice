@@ -31,20 +31,25 @@ async fn reload_retires_the_old_routers_audit_without_closing_its_connections() 
     let path = write(&root, "test.conf", text);
     let cfg = Config::parse(text).unwrap();
     let mut router = Router::new(&cfg).unwrap();
-    router.set_guard_probe(Arc::new(|node, _| Box::pin(async move {
-        Ok(if node == "DIRECT" { "192.0.2.1" } else { "198.51.100.1" }.parse().unwrap())
-    })));
+    router.set_guard_probe(Arc::new(|node, _| Box::pin(async move { Ok(if node == "DIRECT" { "192.0.2.1" } else { "198.51.100.1" }.parse().unwrap()) })));
     let core = Reloader::start(router, &cfg, &path);
     let old = core.handle.current(); // A long-lived relay can retain this owner.
-    let open = |guard: Option<&str>| crate::live::register(crate::live::ConnMeta {
-        network: "tcp", target: "retired-audit.invalid:443".into(),
-        outbound: if guard.is_some() { "Node" } else { "DIRECT" }.into(),
-        guard: guard.map(Into::into), ..Default::default()
-    });
+    let open = |guard: Option<&str>| {
+        crate::live::register(crate::live::ConnMeta {
+            network: "tcp",
+            target: "retired-audit.invalid:443".into(),
+            outbound: if guard.is_some() { "Node" } else { "DIRECT" }.into(),
+            guard: guard.map(Into::into),
+            ..Default::default()
+        })
+    };
     let before = open(None);
     let direct = |_: &str| false;
-    assert_eq!(old.guard().audit(std::slice::from_ref(&before), &direct, Instant::now()).len(), 1,
-               "the old guard would close an unguarded connection to this domain");
+    assert_eq!(
+        old.guard().audit(std::slice::from_ref(&before), &direct, Instant::now()).len(),
+        1,
+        "the old guard would close an unguarded connection to this domain"
+    );
     crate::live::unregister(before.id);
     // No connection marked with the removed guard is registered: tests run in parallel
     // and share the live list, and another test's Router would audit (and close) it.
@@ -109,7 +114,11 @@ async fn a_dead_source_without_nodes_does_not_block_other_updates() {
     let path = root.join("test.conf").to_string_lossy().into_owned();
     let source = root.join("nodes.txt");
     std::fs::write(&source, "HK = trojan, old.example, 443, password=fixture\n").unwrap();
-    std::fs::write(&path, "[Subscription]\nAirport = policy-path=nodes.txt\nDead = policy-path=missing.txt\n[Proxy Group]\nP = select, use=Airport\n[Rule]\nFINAL,P\n").unwrap();
+    std::fs::write(
+        &path,
+        "[Subscription]\nAirport = policy-path=nodes.txt\nDead = policy-path=missing.txt\n[Proxy Group]\nP = select, use=Airport\n[Rule]\nFINAL,P\n",
+    )
+    .unwrap();
     let (cfg, router) = build(read_config(&path).unwrap(), &path, false).await.unwrap();
     let core = Reloader::start(router, &cfg, &path);
     assert_eq!(core.subscriptions.read().iter().find(|s| s.group == "Dead").unwrap().node_count, 0);
@@ -137,13 +146,21 @@ async fn expired_cache_serves_traffic_before_background_subscription_and_rule_re
     for path in [&sub_cache, &rules_cache] {
         std::fs::File::open(path).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
     }
-    let path = write(&root, "start.conf", &format!("[Subscription]\nAir = policy-path={sub}\n[Proxy Group]\nMain = select, DIRECT, REJECT, use=Air\n[Rule]\nDOMAIN-SET,{rules},REJECT\nFINAL,DIRECT\n"));
+    let path = write(
+        &root,
+        "start.conf",
+        &format!(
+            "[Subscription]\nAir = policy-path={sub}\n[Proxy Group]\nMain = select, DIRECT, REJECT, use=Air\n[Rule]\nDOMAIN-SET,{rules},REJECT\nFINAL,DIRECT\n"
+        ),
+    );
     let (request_tx, mut request_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         assert!(request.starts_with(b"GET /sub "));
         request_tx.send(()).unwrap();
         release_rx.await.unwrap();
@@ -151,12 +168,15 @@ async fn expired_cache_serves_traffic_before_background_subscription_and_rule_re
         socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         let (mut socket, _) = listener.accept().await.unwrap();
         request.clear();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         assert!(request.starts_with(b"GET /rules "));
         let body = "updated.example\n";
         socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     });
-    let (cfg, router, refresh) = tokio::time::timeout(Duration::from_millis(500), build_for_startup(read_config(&path).unwrap(), &path)).await.unwrap().unwrap();
+    let (cfg, router, refresh) =
+        tokio::time::timeout(Duration::from_millis(500), build_for_startup(read_config(&path).unwrap(), &path)).await.unwrap().unwrap();
     assert!(refresh);
     assert_eq!(cfg.subscriptions[0].node_count, 1);
     assert!(cfg.subscriptions[0].last_error.is_none());
@@ -187,7 +207,9 @@ async fn expired_cache_serves_traffic_before_background_subscription_and_rule_re
         while core.subscriptions.read()[0].node_count != 2 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     assert_eq!(core.handle.current().resolve("Main").unwrap(), "REJECT", "Refresh must preserve the user's selection");
     assert_eq!(core.handle.current().decide(&crate::util::Target::new("updated.example", 443)).await.unwrap().policy, "REJECT");
     assert_eq!(core.handle.current().decide(&target).await.unwrap().policy, "DIRECT");
@@ -214,7 +236,8 @@ async fn expired_subscription_fixture() -> (crate::util::TestPath, String, std::
     std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
     std::fs::write(&cache, "Old = trojan, old.example, 443, password=fixture\n").unwrap();
     std::fs::File::open(&cache).unwrap().set_modified(SystemTime::UNIX_EPOCH).unwrap();
-    let path = write(&root, "start.conf", &format!("[Subscription]\nAir=policy-path={source}\n[Proxy Group]\nMain=select,DIRECT,use=Air\n[Rule]\nFINAL,DIRECT\n"));
+    let path =
+        write(&root, "start.conf", &format!("[Subscription]\nAir=policy-path={source}\n[Proxy Group]\nMain=select,DIRECT,use=Air\n[Rule]\nFINAL,DIRECT\n"));
     (root, path, cache, listener)
 }
 
@@ -240,15 +263,24 @@ async fn a_named_update_downloads_only_that_subscription() {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else { return };
             let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
             let path = String::from_utf8_lossy(&request).split_whitespace().nth(1).unwrap_or("").to_string();
             seen[usize::from(path == "/b")].fetch_add(1, Ordering::SeqCst);
             let body = if path == "/b" { "NewB = trojan, b.example, 443, password=fixture\n" } else { "NewA = trojan, a.example, 443, password=fixture\n" };
             socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         }
     });
-    let path = write(&root, "two.conf", &format!("[Subscription]\nA=policy-path={a}\nB=policy-path={b}\n[Proxy Group]\nMain=select,DIRECT,use=A,use=B\n[Rule]\nFINAL,DIRECT\n"));
-    let (cfg, _) = tokio::time::timeout(Duration::from_secs(5), subscription::with_refresh_of("A", build(read_config(&path).unwrap(), &path, true))).await.unwrap().unwrap();
+    let path = write(
+        &root,
+        "two.conf",
+        &format!("[Subscription]\nA=policy-path={a}\nB=policy-path={b}\n[Proxy Group]\nMain=select,DIRECT,use=A,use=B\n[Rule]\nFINAL,DIRECT\n"),
+    );
+    let (cfg, _) = tokio::time::timeout(Duration::from_secs(5), subscription::with_refresh_of("A", build(read_config(&path).unwrap(), &path, true)))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(counts[0].load(Ordering::SeqCst), 1, "the named subscription is downloaded");
     assert_eq!(counts[1].load(Ordering::SeqCst), 0, "the other, fresh in its cache, is not");
     let nodes = |name: &str| cfg.subscriptions.iter().find(|s| s.group == name).unwrap().nodes.clone();
@@ -271,19 +303,26 @@ async fn manual_refresh_policy_cannot_be_consumed_by_a_concurrent_cached_build()
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         let body = "New = trojan, new.example, 443, password=fixture\n";
         socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     });
     subscription::with_refresh(true, async {
         let background_path = path.clone();
-        let (cached, _) = tokio::time::timeout(Duration::from_secs(2), tokio::spawn(async move {
-            build(read_config(&background_path).unwrap(), &background_path, true).await.unwrap()
-        })).await.unwrap().unwrap();
+        let (cached, _) = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::spawn(async move { build(read_config(&background_path).unwrap(), &background_path, true).await.unwrap() }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(cached.subscriptions[0].nodes, ["Old"]);
         let (updated, _) = tokio::time::timeout(Duration::from_secs(2), build(read_config(&path).unwrap(), &path, true)).await.unwrap().unwrap();
         assert_eq!(updated.subscriptions[0].nodes, ["New"]);
-    }).await;
+    })
+    .await;
     server.await.unwrap();
     let _ = std::fs::remove_file(cache.with_extension("meta.json"));
     std::fs::remove_file(cache).unwrap();
@@ -298,7 +337,9 @@ async fn failed_background_update_keeps_cached_nodes_and_exposes_the_failure() {
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         socket.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n").await.unwrap();
     });
     let (cfg, router, refresh) = build_for_startup(read_config(&path).unwrap(), &path).await.unwrap();
@@ -324,7 +365,9 @@ async fn background_refresh_retries_stale_fallback_and_recovers_without_waiting_
         for success in [false, true] {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut request = Vec::new();
-            while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(socket.read_u8().await.unwrap());
+            }
             if success {
                 let body = "New = trojan, new.example, 443, password=fixture\n";
                 socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
@@ -340,10 +383,14 @@ async fn background_refresh_retries_stale_fallback_and_recovers_without_waiting_
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let sources = core.subscriptions.read().clone();
-            if sources[0].last_error.is_none() && sources[0].nodes == ["New"] { break; }
+            if sources[0].last_error.is_none() && sources[0].nodes == ["New"] {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     server.await.unwrap();
     assert!(core.ready());
     assert!(std::fs::read_to_string(&cache).unwrap().starts_with("New ="));
@@ -360,16 +407,20 @@ async fn profile_switch_cancels_pending_startup_retry() {
     let core = Reloader::start(router, &cfg, &path);
     core.mark_ready();
     core.spawn_startup_refresh_with_delays(&[Duration::from_millis(200)]);
-    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept()).await
-        .expect("startup refresh did not reach the isolated listener").unwrap();
+    let (mut socket, _) =
+        tokio::time::timeout(Duration::from_secs(2), listener.accept()).await.expect("startup refresh did not reach the isolated listener").unwrap();
     let mut request = Vec::new();
-    while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+    while !request.ends_with(b"\r\n\r\n") {
+        request.push(socket.read_u8().await.unwrap());
+    }
     socket.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n").await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         while core.subscriptions.read()[0].last_error.is_none() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-    }).await.unwrap();
+    })
+    .await
+    .unwrap();
     let next = write(&root, "next.conf", "[Rule]\nFINAL,REJECT\n");
     core.switch_profile(&next).await.unwrap();
     assert!(tokio::time::timeout(Duration::from_millis(400), listener.accept()).await.is_err());
@@ -415,7 +466,9 @@ async fn rule_only_refresh_retries_stale_fallback_and_stops_at_limit() {
     for _ in 0..2 {
         let (mut socket, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept()).await.unwrap().unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         socket.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n").await.unwrap();
     }
     assert!(tokio::time::timeout(Duration::from_millis(150), listener.accept()).await.is_err());
@@ -434,7 +487,9 @@ async fn downloaded_nodes_do_not_replace_cache_until_router_validation_succeeds(
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         let body = "New = trojan, new.example, 443, password=fixture\n";
         socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     });
@@ -455,7 +510,9 @@ async fn invalid_http_200_subscription_does_not_replace_cached_nodes_or_bytes() 
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         let body = "<html>Captive portal login</html>";
         socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     });
@@ -501,7 +558,9 @@ async fn background_refresh_cannot_overwrite_a_profile_selected_during_download(
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         request_tx.send(()).unwrap();
         release_rx.await.unwrap();
         let body = "New = trojan, new.example, 443, password=fixture\n";
@@ -510,7 +569,10 @@ async fn background_refresh_cannot_overwrite_a_profile_selected_during_download(
     let (cfg, router, _) = build_for_startup(read_config(&path).unwrap(), &path).await.unwrap();
     let core = Reloader::start(router, &cfg, &path);
     core.mark_ready();
-    let worker = { let core = core.clone(); tokio::spawn(async move { core.refresh_startup_cache(None).await }) };
+    let worker = {
+        let core = core.clone();
+        tokio::spawn(async move { core.refresh_startup_cache(None).await })
+    };
     tokio::time::timeout(Duration::from_secs(2), request_rx).await.unwrap().unwrap();
     let next = write(&root, "next.conf", "[Rule]\nFINAL,REJECT\n");
     tokio::time::timeout(Duration::from_millis(500), core.switch_profile(&next)).await.unwrap().unwrap();
@@ -538,7 +600,9 @@ async fn selection_is_not_delayed_by_a_subscription_download_and_survives_it() {
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") { request.push(socket.read_u8().await.unwrap()); }
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(socket.read_u8().await.unwrap());
+        }
         request_tx.send(()).unwrap();
         release_rx.await.unwrap();
         let body = "Old = trojan, old.example, 443, password=fixture\nNew = trojan, new.example, 443, password=fixture\n";
@@ -551,11 +615,13 @@ async fn selection_is_not_delayed_by_a_subscription_download_and_survives_it() {
     assert_eq!(main.selected, "DIRECT");
     // Subscription nodes carry their source in the option name.
     let old = main.options.iter().map(|o| o.name.clone()).find(|n| n.contains("Old")).expect("cached node");
-    let update = { let core = core.clone(); tokio::spawn(async move { core.update_subscriptions(None).await }) };
+    let update = {
+        let core = core.clone();
+        tokio::spawn(async move { core.update_subscriptions(None).await })
+    };
     tokio::time::timeout(Duration::from_secs(2), request_rx).await.unwrap().unwrap();
     // The download is in flight and will not finish until released.
-    tokio::time::timeout(Duration::from_millis(500), core.select("Main", &old)).await
-        .expect("a selection must not wait for the download").unwrap();
+    tokio::time::timeout(Duration::from_millis(500), core.select("Main", &old)).await.expect("a selection must not wait for the download").unwrap();
     assert_eq!(core.handle.current().groups().into_iter().find(|g| g.name == "Main").unwrap().selected, old);
     release_tx.send(()).unwrap();
     update.await.unwrap().unwrap();
@@ -568,14 +634,23 @@ async fn selection_is_not_delayed_by_a_subscription_download_and_survives_it() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-
 #[tokio::test]
 async fn starter_config_has_working_private_and_cn_rules() {
     let swift = include_str!("../../apps/macos/Sources/SluiceApp/Core/Core.swift");
     let text = swift.split("static let starterConfig = \"\"\"").nth(1).unwrap().split("\"\"\"").next().unwrap();
     let cfg = Config::parse(text).unwrap();
     let router = Router::new(&cfg).unwrap();
-    for ip in ["10.1.2.3:80", "172.16.1.1:80", "192.168.1.1:80", "127.0.0.1:80", "169.254.1.1:80", "[fc00::1]:80", "[fe80::1]:80", "114.114.114.114:80", "[240e::1]:80"] {
+    for ip in [
+        "10.1.2.3:80",
+        "172.16.1.1:80",
+        "192.168.1.1:80",
+        "127.0.0.1:80",
+        "169.254.1.1:80",
+        "[fc00::1]:80",
+        "[fe80::1]:80",
+        "114.114.114.114:80",
+        "[240e::1]:80",
+    ] {
         let d = router.decide(&crate::util::Target::parse_authority(ip, 80).unwrap()).await.unwrap();
         assert_eq!(d.policy, "DIRECT", "{ip}");
         assert_ne!(d.rule, "FINAL", "{ip}");
@@ -604,7 +679,9 @@ fn a_renamed_node_stays_chosen_by_its_server() {
     std::fs::create_dir_all(&*dir).unwrap();
     let config = dir.join("p.conf");
     let config = config.to_str().unwrap();
-    let profile = |hk: &str| Config::parse(&format!("[Proxy]\n{hk} = trojan, hk.example, 443, password=x\nJP 01 = trojan, jp.example, 443, password=x\nSG 01 = trojan, jp.example, 8443, password=x\n[Proxy Group]\nMain = select, JP 01, {hk}, SG 01\n[Rule]\nFINAL,Main\n")).unwrap();
+    let profile = |hk: &str| {
+        Config::parse(&format!("[Proxy]\n{hk} = trojan, hk.example, 443, password=x\nJP 01 = trojan, jp.example, 443, password=x\nSG 01 = trojan, jp.example, 8443, password=x\n[Proxy Group]\nMain = select, JP 01, {hk}, SG 01\n[Rule]\nFINAL,Main\n")).unwrap()
+    };
     let first = Router::new(&profile("HK 01")).unwrap();
     first.select("Main", "HK 01").unwrap();
     save_selections(&first, config).unwrap();

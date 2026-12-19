@@ -47,7 +47,11 @@ impl Kind {
     }
 
     fn key_len(self) -> usize {
-        if self == Kind::Aes128 { 16 } else { 32 }
+        if self == Kind::Aes128 {
+            16
+        } else {
+            32
+        }
     }
 }
 
@@ -76,10 +80,18 @@ fn aes_block(key: &[u8], block: &mut [u8; 16], encrypt: bool) {
     let b = GenericArray::from_mut_slice(block);
     if key.len() == 16 {
         let c = aes::Aes128::new_from_slice(key).expect("key length");
-        if encrypt { c.encrypt_block(b) } else { c.decrypt_block(b) }
+        if encrypt {
+            c.encrypt_block(b)
+        } else {
+            c.decrypt_block(b)
+        }
     } else {
         let c = aes::Aes256::new_from_slice(key).expect("key length");
-        if encrypt { c.encrypt_block(b) } else { c.decrypt_block(b) }
+        if encrypt {
+            c.encrypt_block(b)
+        } else {
+            c.decrypt_block(b)
+        }
     }
 }
 
@@ -102,14 +114,22 @@ impl Cipher {
 
     fn seal(&self, nonce: &[u8], data: &[u8]) -> Vec<u8> {
         let n = GenericArray::from_slice(nonce);
-        match self { Cipher::A128(c) => c.encrypt(n, data), Cipher::A256(c) => c.encrypt(n, data), Cipher::Chacha(c) => c.encrypt(n, data) }
-            .expect("aead encrypt")
+        match self {
+            Cipher::A128(c) => c.encrypt(n, data),
+            Cipher::A256(c) => c.encrypt(n, data),
+            Cipher::Chacha(c) => c.encrypt(n, data),
+        }
+        .expect("aead encrypt")
     }
 
     fn open(&self, nonce: &[u8], data: &[u8]) -> Result<Vec<u8>> {
         let n = GenericArray::from_slice(nonce);
-        match self { Cipher::A128(c) => c.decrypt(n, data), Cipher::A256(c) => c.decrypt(n, data), Cipher::Chacha(c) => c.decrypt(n, data) }
-            .map_err(|_| anyhow!("shadowsocks 2022 decryption failed (wrong key or method?)"))
+        match self {
+            Cipher::A128(c) => c.decrypt(n, data),
+            Cipher::A256(c) => c.decrypt(n, data),
+            Cipher::Chacha(c) => c.decrypt(n, data),
+        }
+        .map_err(|_| anyhow!("shadowsocks 2022 decryption failed (wrong key or method?)"))
     }
 }
 
@@ -127,7 +147,9 @@ impl Session {
     fn bump(&mut self) {
         for b in self.nonce.iter_mut() {
             *b = b.wrapping_add(1);
-            if *b != 0 { break; }
+            if *b != 0 {
+                break;
+            }
         }
     }
 
@@ -156,7 +178,8 @@ impl Ss2022 {
     pub fn new(kind: Kind, password: &str) -> Result<Self> {
         let mut psks = Vec::new();
         for part in password.split(':') {
-            let key = base64::engine::general_purpose::STANDARD.decode(part.trim())
+            let key = base64::engine::general_purpose::STANDARD
+                .decode(part.trim())
                 .context("shadowsocks 2022 password must be a base64 key (e.g. from `openssl rand -base64 32`)")?;
             if key.len() != kind.key_len() {
                 bail!("shadowsocks 2022 key must be {} bytes, got {}", kind.key_len(), key.len());
@@ -206,7 +229,9 @@ impl Ss2022 {
         let mut buf = vec![0u8; 16 * 1024];
         loop {
             let n = src.read(&mut buf).await?;
-            if n == 0 { break; }
+            if n == 0 {
+                break;
+            }
             out.clear();
             for chunk in buf[..n].chunks(MAX_CHUNK) {
                 out.extend(st.seal(&(chunk.len() as u16).to_be_bytes()));
@@ -235,9 +260,13 @@ impl Ss2022 {
         let mut fixed = vec![0u8; 1 + 8 + kl + 2 + TAG];
         src.read_exact(&mut fixed).await?;
         let fixed = st.open(&fixed)?;
-        if fixed[0] != 1 { bail!("shadowsocks 2022: not a response header"); }
+        if fixed[0] != 1 {
+            bail!("shadowsocks 2022: not a response header");
+        }
         check_time(u64::from_be_bytes(fixed[1..9].try_into().unwrap()))?;
-        if fixed[9..9 + kl] != *request_salt { bail!("shadowsocks 2022: response is for another request"); }
+        if fixed[9..9 + kl] != *request_salt {
+            bail!("shadowsocks 2022: response is for another request");
+        }
         let mut len = u16::from_be_bytes([fixed[9 + kl], fixed[10 + kl]]) as usize;
         let mut buf = vec![0u8; MAX_CHUNK + TAG];
         loop {
@@ -326,7 +355,9 @@ impl Ss2022 {
         // UDP identity headers: hash of the next key XOR the separate header, per identity key.
         for pair in self.psks.windows(2) {
             let mut block: [u8; 16] = blake3::hash(&pair[1]).as_bytes()[..16].try_into().unwrap();
-            for (b, h) in block.iter_mut().zip(header) { *b ^= h; }
+            for (b, h) in block.iter_mut().zip(header) {
+                *b ^= h;
+            }
             aes_block(&pair[0], &mut block, true);
             out.extend_from_slice(&block);
         }
@@ -338,12 +369,16 @@ impl Ss2022 {
     /// replay of one already delivered (per server session, as SIP022 requires).
     fn open_udp_reply(&self, session: u64, packet: &[u8], replay: &mut Replay) -> Result<(Target, Vec<u8>)> {
         let (header, body) = if self.kind == Kind::Chacha20 {
-            if packet.len() < 24 + 16 + TAG { bail!("short packet"); }
+            if packet.len() < 24 + 16 + TAG {
+                bail!("short packet");
+            }
             let c = XChaCha20Poly1305::new_from_slice(self.user_psk()).expect("key length");
             let plain = c.decrypt(GenericArray::from_slice(&packet[..24]), &packet[24..]).map_err(|_| anyhow!("decryption failed"))?;
             (<[u8; 16]>::try_from(&plain[..16]).unwrap(), plain[16..].to_vec())
         } else {
-            if packet.len() < 16 + TAG { bail!("short packet"); }
+            if packet.len() < 16 + TAG {
+                bail!("short packet");
+            }
             let mut header: [u8; 16] = packet[..16].try_into().unwrap();
             aes_block(self.user_psk(), &mut header, false);
             let key = derive(SESSION_CONTEXT, self.user_psk(), &header[..8], self.kind.key_len());
@@ -351,14 +386,20 @@ impl Ss2022 {
         };
         let server_session = u64::from_be_bytes(header[..8].try_into().unwrap());
         let packet_id = u64::from_be_bytes(header[8..].try_into().unwrap());
-        if body.len() < 1 + 8 + 8 + 2 || body[0] != 1 { bail!("not a server packet"); }
+        if body.len() < 1 + 8 + 8 + 2 || body[0] != 1 {
+            bail!("not a server packet");
+        }
         check_time(u64::from_be_bytes(body[1..9].try_into().unwrap()))?;
-        if u64::from_be_bytes(body[9..17].try_into().unwrap()) != session { bail!("reply for another session"); }
+        if u64::from_be_bytes(body[9..17].try_into().unwrap()) != session {
+            bail!("reply for another session");
+        }
         let padding = u16::from_be_bytes([body[17], body[18]]) as usize;
         let rest = body.get(19 + padding..).ok_or_else(|| anyhow!("bad padding"))?;
         let (addr, offset) = parse_socks_addr(rest).ok_or_else(|| anyhow!("bad address"))?;
         // Only an authentic, well-formed packet moves the window.
-        if !replay.accept(server_session, packet_id) { bail!("replayed server packet"); }
+        if !replay.accept(server_session, packet_id) {
+            bail!("replayed server packet");
+        }
         Ok((addr, rest[offset..].to_vec()))
     }
 }
@@ -366,7 +407,9 @@ impl Ss2022 {
 /// Sliding replay windows of server packet IDs, one per server session (a server may start a
 /// new session; a few are kept, the least recently seen dropped first).
 #[derive(Default)]
-struct Replay { sessions: Vec<(u64, u64, u128)> }
+struct Replay {
+    sessions: Vec<(u64, u64, u128)>,
+}
 
 impl Replay {
     const SESSIONS: usize = 4;
@@ -375,7 +418,9 @@ impl Replay {
         let index = match self.sessions.iter().position(|(s, _, _)| *s == session) {
             Some(i) => i,
             None => {
-                if self.sessions.len() >= Self::SESSIONS { self.sessions.remove(0); }
+                if self.sessions.len() >= Self::SESSIONS {
+                    self.sessions.remove(0);
+                }
                 self.sessions.push((session, id, 1));
                 return true;
             }
@@ -388,7 +433,12 @@ impl Replay {
             true
         } else {
             let back = *newest - id;
-            if back >= 128 || *seen & (1 << back) != 0 { false } else { *seen |= 1 << back; true }
+            if back >= 128 || *seen & (1 << back) != 0 {
+                false
+            } else {
+                *seen |= 1 << back;
+                true
+            }
         };
         let entry = self.sessions.remove(index);
         self.sessions.push(entry);
@@ -404,9 +454,7 @@ mod tests {
     async fn owner_close_cancels_blocked_udp_send() {
         for kind in [Kind::Aes128, Kind::Aes256, Kind::Chacha20] {
             let client = Ss2022::new(kind, &key(kind.key_len(), 7)).unwrap();
-            crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async {
-                client.open_udp(network, Target::new("127.0.0.1", 12345))
-            }).await;
+            crate::udp::assert_owner_close_cancels_blocked_udp_send(|network| async { client.open_udp(network, Target::new("127.0.0.1", 12345)) }).await;
         }
     }
 
@@ -460,7 +508,10 @@ mod import_tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert!(matches!(&nodes[0].1, ProxyDef::Shadowsocks { password, .. } if password == key));
 
-        let (nodes, errors) = crate::yaml_nodes::parse(&format!("proxies:\n  - {{name: HK, type: ss, server: hk.example, port: 443, cipher: 2022-blake3-aes-128-gcm, password: \"{key}\"}}\n")).unwrap();
+        let (nodes, errors) = crate::yaml_nodes::parse(&format!(
+            "proxies:\n  - {{name: HK, type: ss, server: hk.example, port: 443, cipher: 2022-blake3-aes-128-gcm, password: \"{key}\"}}\n"
+        ))
+        .unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         assert!(matches!(&nodes[0].1, ProxyDef::Shadowsocks { password, .. } if password == key));
 

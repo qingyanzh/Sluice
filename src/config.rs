@@ -57,13 +57,22 @@ pub struct General {
 
 #[derive(Debug, Clone)]
 pub enum ProxyDef {
-    TlsConfigured { inner: Box<ProxyDef>, options: crate::transport::TlsOptions },
+    TlsConfigured {
+        inner: Box<ProxyDef>,
+        options: crate::transport::TlsOptions,
+    },
     /// Connections ride a sing-mux session (`smux=true`) over the inner node.
-    Muxed { inner: Box<ProxyDef>, mux: crate::proxy::singmux::MuxOptions },
+    Muxed {
+        inner: Box<ProxyDef>,
+        mux: crate::proxy::singmux::MuxOptions,
+    },
     /// Preserve an explicit per-node UDP policy without changing TCP transport.
     UdpDisabled(Box<ProxyDef>),
     /// Where the node's own connections leave this Mac, and whether QUIC goes through it.
-    Egress { inner: Box<ProxyDef>, egress: NodeEgress },
+    Egress {
+        inner: Box<ProxyDef>,
+        egress: NodeEgress,
+    },
     Masque(crate::proxy::masque::Config),
     TrustTunnel(crate::proxy::trust_tunnel::Config),
     Snell(crate::proxy::snell::Config),
@@ -74,17 +83,60 @@ pub enum ProxyDef {
     Juicity(crate::proxy::juicity::Juicity),
     Mieru(crate::proxy::mieru::Mieru),
     WireGuard(crate::proxy::wireguard::Config),
-    Socks5 { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
-    H2Connect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
-    HttpConnect { server: String, port: u16, username: Option<String>, password: Option<String>, tls: bool, sni: Option<String>, skip_cert_verify: bool },
-    Shadowsocks { server: String, port: u16, method: String, password: String, plugin: Option<SsPlugin> },
+    Socks5 {
+        server: String,
+        port: u16,
+        username: Option<String>,
+        password: Option<String>,
+        tls: bool,
+        sni: Option<String>,
+        skip_cert_verify: bool,
+    },
+    H2Connect {
+        server: String,
+        port: u16,
+        username: Option<String>,
+        password: Option<String>,
+        tls: bool,
+        sni: Option<String>,
+        skip_cert_verify: bool,
+    },
+    HttpConnect {
+        server: String,
+        port: u16,
+        username: Option<String>,
+        password: Option<String>,
+        tls: bool,
+        sni: Option<String>,
+        skip_cert_verify: bool,
+    },
+    Shadowsocks {
+        server: String,
+        port: u16,
+        method: String,
+        password: String,
+        plugin: Option<SsPlugin>,
+    },
     Ssr(crate::proxy::ssr::Config),
     /// `name = direct[, interface=...]`.
     Direct(crate::direct::Config),
-    Trojan { server: String, port: u16, password: String, sni: Option<String>, skip_cert_verify: bool, layer: Option<Layer> },
+    Trojan {
+        server: String,
+        port: u16,
+        password: String,
+        sni: Option<String>,
+        skip_cert_verify: bool,
+        layer: Option<Layer>,
+    },
     AnyTls {
-        server: String, port: u16, password: String, sni: Option<String>,
-        skip_cert_verify: bool, tfo: bool, alpn: Vec<String>, udp: bool,
+        server: String,
+        port: u16,
+        password: String,
+        sni: Option<String>,
+        skip_cert_verify: bool,
+        tfo: bool,
+        alpn: Vec<String>,
+        udp: bool,
         client_fingerprint: Option<String>,
         padding_scheme: Option<String>,
     },
@@ -172,7 +224,9 @@ impl NodeEgress {
         let mut parts = Vec::new();
         self.interface.to_line(&mut parts);
         parts.remove(0); // "direct"
-        if self.block_quic { parts.push("block-quic=true".into()); }
+        if self.block_quic {
+            parts.push("block-quic=true".into());
+        }
         parts
     }
 }
@@ -187,10 +241,16 @@ impl ProxyDef {
         }
     }
     pub fn underlying(&self) -> &Self {
-        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.underlying(), _ => self }
+        match self {
+            Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.underlying(),
+            _ => self,
+        }
     }
     pub fn underlying_mut(&mut self) -> &mut Self {
-        match self { Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.underlying_mut(), _ => self }
+        match self {
+            Self::UdpDisabled(inner) | Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } => inner.underlying_mut(),
+            _ => self,
+        }
     }
     pub fn tls_options(&self) -> crate::transport::TlsOptions {
         match self {
@@ -219,10 +279,13 @@ impl ProxyDef {
     }
 
     pub fn udp_enabled(&self) -> bool {
-        if let Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } = self { return inner.udp_enabled(); }
-        if let Self::Snell(config) = self { return config.supports_udp(); }
-        !matches!(self, Self::UdpDisabled(_) | Self::AnyTls { udp: false, .. }
-            | Self::HttpConnect { .. } | Self::H2Connect { .. } | Self::Ssh(_))
+        if let Self::TlsConfigured { inner, .. } | Self::Muxed { inner, .. } | Self::Egress { inner, .. } = self {
+            return inner.udp_enabled();
+        }
+        if let Self::Snell(config) = self {
+            return config.supports_udp();
+        }
+        !matches!(self, Self::UdpDisabled(_) | Self::AnyTls { udp: false, .. } | Self::HttpConnect { .. } | Self::H2Connect { .. } | Self::Ssh(_))
     }
 
     pub fn endpoint(&self) -> crate::util::Target {
@@ -240,23 +303,39 @@ impl ProxyDef {
             Self::Ssr(config) => (&config.server, &config.port),
             Self::Direct(_) => return crate::util::Target::new("0.0.0.0", 0),
             Self::External(program) => return crate::util::Target::new("127.0.0.1", program.port),
-            Self::H2Connect { server, port, .. } | Self::Socks5 { server, port, .. } | Self::HttpConnect { server, port, .. }
-            | Self::Shadowsocks { server, port, .. } | Self::Trojan { server, port, .. }
-            | Self::AnyTls { server, port, .. } | Self::Vless { server, port, .. }
-            | Self::Vmess { server, port, .. } | Self::Hysteria2 { server, port, .. } | Self::Hysteria { server, port, .. } => (server, port),
+            Self::H2Connect { server, port, .. }
+            | Self::Socks5 { server, port, .. }
+            | Self::HttpConnect { server, port, .. }
+            | Self::Shadowsocks { server, port, .. }
+            | Self::Trojan { server, port, .. }
+            | Self::AnyTls { server, port, .. }
+            | Self::Vless { server, port, .. }
+            | Self::Vmess { server, port, .. }
+            | Self::Hysteria2 { server, port, .. }
+            | Self::Hysteria { server, port, .. } => (server, port),
         };
         crate::util::Target::new(server, *port)
     }
 
     /// Renders the proxy as a `[Proxy]` line that `parse_proxy` reads back.
     pub fn to_line(&self, name: &str) -> String {
-        if let Self::UdpDisabled(inner) = self { return format!("{}, udp=false", inner.to_line(name)); }
-        if let Self::Egress { inner, egress } = self { return format!("{}, {}", inner.to_line(name), egress.parts().join(", ")); }
-        if let Self::Muxed { inner, mux } = self { return format!("{}, {}", inner.to_line(name), mux.parts().join(", ")); }
+        if let Self::UdpDisabled(inner) = self {
+            return format!("{}, udp=false", inner.to_line(name));
+        }
+        if let Self::Egress { inner, egress } = self {
+            return format!("{}, {}", inner.to_line(name), egress.parts().join(", "));
+        }
+        if let Self::Muxed { inner, mux } = self {
+            return format!("{}, {}", inner.to_line(name), mux.parts().join(", "));
+        }
         if let Self::TlsConfigured { inner, options } = self {
             let mut line = inner.to_line(name);
-            if let Some(alpn) = &options.alpn { line.push_str(&format!(", alpn={}", serde_json::to_string(&alpn.join("|")).expect("string serialization"))); }
-            if let Some(fingerprint) = &options.client_fingerprint { line.push_str(&format!(", client-fingerprint={}", serde_json::to_string(fingerprint).expect("string serialization"))); }
+            if let Some(alpn) = &options.alpn {
+                line.push_str(&format!(", alpn={}", serde_json::to_string(&alpn.join("|")).expect("string serialization")));
+            }
+            if let Some(fingerprint) = &options.client_fingerprint {
+                line.push_str(&format!(", client-fingerprint={}", serde_json::to_string(fingerprint).expect("string serialization")));
+            }
             return line;
         }
         let mut parts: Vec<String> = Vec::new();
@@ -276,7 +355,9 @@ impl ProxyDef {
             if let Some(Layer::H2(h)) = layer {
                 parts.push("h2=true".into());
                 parts.push(format!("h2-path={}", h.path));
-                if !h.hosts.is_empty() { parts.push(format!("h2-host={}", h.hosts.join("|"))); }
+                if !h.hosts.is_empty() {
+                    parts.push(format!("h2-host={}", h.hosts.join("|")));
+                }
             }
             if let Some(Layer::Xhttp(x)) = layer {
                 parts.push("xhttp=true".into());
@@ -290,7 +371,14 @@ impl ProxyDef {
                 }
             }
             if let Some(Layer::Ws(w) | Layer::HttpUpgrade(w) | Layer::HttpHeader(w)) = layer {
-                parts.push(match layer { Some(Layer::Ws(_)) => "ws=true", Some(Layer::HttpUpgrade(_)) => "http-upgrade=true", _ => "http-header=true" }.into());
+                parts.push(
+                    match layer {
+                        Some(Layer::Ws(_)) => "ws=true",
+                        Some(Layer::HttpUpgrade(_)) => "http-upgrade=true",
+                        _ => "http-header=true",
+                    }
+                    .into(),
+                );
                 parts.push(format!("ws-path={}", w.path));
                 let mut headers: Vec<String> = w.host.iter().map(|h| format!("Host:{h}")).collect();
                 headers.extend(w.headers.iter().map(|(k, v)| format!("{k}:{v}")));
@@ -313,12 +401,28 @@ impl ProxyDef {
             ProxyDef::H2Connect { server, port, username, password, tls, sni, skip_cert_verify }
             | ProxyDef::Socks5 { server, port, username, password, tls, sni, skip_cert_verify }
             | ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify } => {
-                let kind = if matches!(self, Self::H2Connect { .. }) { "http2" } else if matches!(self, Self::Socks5 { .. }) { "socks5" } else if *tls { "https" } else { "http" };
+                let kind = if matches!(self, Self::H2Connect { .. }) {
+                    "http2"
+                } else if matches!(self, Self::Socks5 { .. }) {
+                    "socks5"
+                } else if *tls {
+                    "https"
+                } else {
+                    "http"
+                };
                 parts.extend([kind.into(), server.clone(), port.to_string()]);
-                if matches!(self, Self::H2Connect { tls: false, .. }) { parts.push("tls=false".into()); }
-                if matches!(self, Self::Socks5 { .. }) && *tls { parts.push("tls=true".into()); }
-                if let Some(value) = username { parts.push(format!("username={value}")); }
-                if let Some(value) = password { parts.push(format!("password={value}")); }
+                if matches!(self, Self::H2Connect { tls: false, .. }) {
+                    parts.push("tls=false".into());
+                }
+                if matches!(self, Self::Socks5 { .. }) && *tls {
+                    parts.push("tls=true".into());
+                }
+                if let Some(value) = username {
+                    parts.push(format!("username={value}"));
+                }
+                if let Some(value) = password {
+                    parts.push(format!("password={value}"));
+                }
                 tls_bits(&mut parts, sni, *skip_cert_verify);
             }
             ProxyDef::Shadowsocks { server, port, method, password, plugin } => {
@@ -354,13 +458,19 @@ impl ProxyDef {
             ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
                 parts.extend(["anytls".into(), server.clone(), port.to_string(), format!("password={password}")]);
                 tls_bits(&mut parts, sni, *skip_cert_verify);
-                if let Some(fp) = client_fingerprint { parts.push(format!("client-fingerprint={fp}")); }
+                if let Some(fp) = client_fingerprint {
+                    parts.push(format!("client-fingerprint={fp}"));
+                }
                 if let Some(scheme) = padding_scheme {
                     use base64::Engine;
                     parts.push(format!("padding-scheme=base64:{}", base64::engine::general_purpose::STANDARD.encode(scheme)));
                 }
-                if *tfo { parts.push("tfo=true".into()); }
-                if !alpn.is_empty() { parts.push(format!("alpn={}", alpn.join("|"))); }
+                if *tfo {
+                    parts.push("tfo=true".into());
+                }
+                if !alpn.is_empty() {
+                    parts.push(format!("alpn={}", alpn.join("|")));
+                }
                 parts.push(format!("udp={udp}"));
             }
             ProxyDef::Vless { server, port, uuid, tls, sni, skip_cert_verify, layer, reality, flow } => {
@@ -383,8 +493,12 @@ impl ProxyDef {
             ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, up_mbps, down_mbps } => {
                 parts.extend(["hysteria2".into(), server.clone(), port.to_string(), format!("password={password}")]);
                 tls_bits(&mut parts, sni, *skip_cert_verify);
-                if let Some(up) = up_mbps { parts.push(format!("up={up}")); }
-                if let Some(down) = down_mbps { parts.push(format!("down={down}")); }
+                if let Some(up) = up_mbps {
+                    parts.push(format!("up={up}"));
+                }
+                if let Some(down) = down_mbps {
+                    parts.push(format!("down={down}"));
+                }
                 if let Some(o) = obfs {
                     parts.push("obfs=salamander".into());
                     parts.push(format!("obfs-password={o}"));
@@ -401,10 +515,18 @@ impl ProxyDef {
                 parts.push(format!("up={up_mbps}"));
                 parts.push(format!("down={down_mbps}"));
                 tls_bits(&mut parts, sni, *skip_cert_verify);
-                if let Some(o) = obfs { parts.push(format!("obfs={o}")); }
-                if let Some(a) = alpn { parts.push(format!("alpn={a}")); }
-                if let Some(p) = ports { parts.push(format!("port-hopping={}", p.replace(',', ";"))); }
-                if let Some(i) = hop_interval { parts.push(format!("port-hopping-interval={i}")); }
+                if let Some(o) = obfs {
+                    parts.push(format!("obfs={o}"));
+                }
+                if let Some(a) = alpn {
+                    parts.push(format!("alpn={a}"));
+                }
+                if let Some(p) = ports {
+                    parts.push(format!("port-hopping={}", p.replace(',', ";")));
+                }
+                if let Some(i) = hop_interval {
+                    parts.push(format!("port-hopping-interval={i}"));
+                }
             }
             ProxyDef::Vmess { server, port, uuid, method, tls, sni, skip_cert_verify, layer, alter_id } => {
                 parts.extend(["vmess".into(), server.clone(), port.to_string(), format!("username={uuid}")]);
@@ -419,14 +541,17 @@ impl ProxyDef {
                 layer_bits(&mut parts, layer);
             }
         }
-        let parts: Vec<String> = parts.into_iter().map(|part| {
-            if let Some((key, value)) = part.split_once('=') {
-                if value.contains([',', '"', '\r', '\n']) || value.trim() != value {
-                    return format!("{key}={}", serde_json::to_string(value).expect("string serialization"));
+        let parts: Vec<String> = parts
+            .into_iter()
+            .map(|part| {
+                if let Some((key, value)) = part.split_once('=') {
+                    if value.contains([',', '"', '\r', '\n']) || value.trim() != value {
+                        return format!("{key}={}", serde_json::to_string(value).expect("string serialization"));
+                    }
                 }
-            }
-            part
-        }).collect();
+                part
+            })
+            .collect();
         format!("{name} = {}", parts.join(", "))
     }
 }
@@ -443,15 +568,23 @@ pub enum GroupKind {
     Select,
     /// Picks the lowest `metric` reading; only switches when the gain exceeds `tolerance_ms`,
     /// which is in the same reading.
-    UrlTest { tolerance_ms: u64, metric: LatencyMetric },
+    UrlTest {
+        tolerance_ms: u64,
+        metric: LatencyMetric,
+    },
     /// Picks the first option that passes the health check.
     Fallback,
     /// Spreads connections randomly over healthy options.
     LoadBalance,
     /// Adaptive quality from real connection first responses, tests and failures.
-    Smart { priorities: Vec<(String, f64)> },
+    Smart {
+        priorities: Vec<(String, f64)>,
+    },
     /// First matching condition of the current outgoing network, otherwise default.
-    Subnet { default: String, entries: Vec<(String, String)> },
+    Subnet {
+        default: String,
+        entries: Vec<(String, String)>,
+    },
     /// Ordered TCP proxy hops, entry first and exit last.
     Relay,
 }
@@ -508,7 +641,11 @@ pub struct GroupDef {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BalanceStrategy { ConsistentHashing, RoundRobin, StickySessions }
+pub enum BalanceStrategy {
+    ConsistentHashing,
+    RoundRobin,
+    StickySessions,
+}
 
 impl BalanceStrategy {
     pub fn parse(value: &str) -> Result<Self> {
@@ -604,11 +741,17 @@ impl GroupDef {
         }
         let mut parts = vec![kind.to_string()];
         if let GroupKind::Smart { priorities } = &self.kind {
-            if !priorities.is_empty() { parts.push(format!("policy-priority=\"{}\"", priorities.iter().map(|(re, factor)| format!("{re}:{factor}")).collect::<Vec<_>>().join(";"))); }
+            if !priorities.is_empty() {
+                parts.push(format!("policy-priority=\"{}\"", priorities.iter().map(|(re, factor)| format!("{re}:{factor}")).collect::<Vec<_>>().join(";")));
+            }
         }
         parts.extend(self.options.iter().cloned());
-        if self.persistent { parts.push("persistent=true".into()); }
-        if let Some(strategy) = self.strategy { parts.push(format!("strategy={}", strategy.name())); }
+        if self.persistent {
+            parts.push("persistent=true".into());
+        }
+        if let Some(strategy) = self.strategy {
+            parts.push(format!("strategy={}", strategy.name()));
+        }
         parts.push(format!("url=\"{}\"", self.url));
         parts.push(format!("interval={}", self.interval_secs));
         if let GroupKind::UrlTest { tolerance_ms, metric } = self.kind {
@@ -616,20 +759,41 @@ impl GroupDef {
             parts.push(format!("tolerance={tolerance_ms}"));
             parts.push(format!("latency-metric={}", metric.name()));
         }
-        for (key, value) in [("policy-path", &self.policy_path), ("user-agent", &self.user_agent), ("policy-regex-filter", &self.policy_filter), ("policy-regex-exclude", &self.policy_exclude)] {
+        for (key, value) in [
+            ("policy-path", &self.policy_path),
+            ("user-agent", &self.user_agent),
+            ("policy-regex-filter", &self.policy_filter),
+            ("policy-regex-exclude", &self.policy_exclude),
+        ] {
             if let Some(value) = value {
                 parts.push(format!("{key}=\"{value}\""));
             }
         }
         parts.push(format!("update-interval={}", self.update_interval_secs));
-        if !self.sources.is_empty() { parts.push(format!("use={}", self.sources.join("|"))); }
-        if !self.sources_by_name.is_empty() { parts.push(format!("use-by-name={}", self.sources_by_name.join("|"))); }
-        if let Some(filter) = &self.node_filter { parts.push(format!("node-filter=\"{filter}\"")); }
-        if let Some(filter) = &self.node_exclude_filter { parts.push(format!("node-exclude-filter=\"{filter}\"")); }
-        if !self.node_exclude_type.is_empty() { parts.push(format!("node-exclude-type={}", self.node_exclude_type.join("|"))); }
-        if let Some(region) = &self.node_region { parts.push(format!("node-region={region}")); }
-        if !self.node_exclude_regions.is_empty() { parts.push(format!("node-exclude-regions={}", self.node_exclude_regions.join("|"))); }
-        if let Some(filter) = &self.node_exclude_region_filter { parts.push(format!("node-exclude-region-filter=\"{filter}\"")); }
+        if !self.sources.is_empty() {
+            parts.push(format!("use={}", self.sources.join("|")));
+        }
+        if !self.sources_by_name.is_empty() {
+            parts.push(format!("use-by-name={}", self.sources_by_name.join("|")));
+        }
+        if let Some(filter) = &self.node_filter {
+            parts.push(format!("node-filter=\"{filter}\""));
+        }
+        if let Some(filter) = &self.node_exclude_filter {
+            parts.push(format!("node-exclude-filter=\"{filter}\""));
+        }
+        if !self.node_exclude_type.is_empty() {
+            parts.push(format!("node-exclude-type={}", self.node_exclude_type.join("|")));
+        }
+        if let Some(region) = &self.node_region {
+            parts.push(format!("node-region={region}"));
+        }
+        if !self.node_exclude_regions.is_empty() {
+            parts.push(format!("node-exclude-regions={}", self.node_exclude_regions.join("|")));
+        }
+        if let Some(filter) = &self.node_exclude_region_filter {
+            parts.push(format!("node-exclude-region-filter=\"{filter}\""));
+        }
         format!("{} = {}", self.name, parts.join(", "))
     }
 }
@@ -710,13 +874,19 @@ pub struct NodeScope {
 }
 
 impl NodeScope {
-    pub fn takes_subscription(&self, name: &str) -> bool { self.subscriptions.iter().any(|s| s == name) }
+    pub fn takes_subscription(&self, name: &str) -> bool {
+        self.subscriptions.iter().any(|s| s == name)
+    }
     /// A manual node or chain, by its name: names are case-sensitive everywhere else, so
     /// `HK` and `hk` are different nodes here too.
-    pub fn takes_node(&self, name: &str) -> bool { self.nodes.iter().any(|n| n == name) }
+    pub fn takes_node(&self, name: &str) -> bool {
+        self.nodes.iter().any(|n| n == name)
+    }
     /// A subscription node, by its server identity (`kind|server|port`), whose host part
     /// is case-insensitive.
-    pub fn takes_server(&self, identity: &str) -> bool { self.nodes.iter().any(|n| n.eq_ignore_ascii_case(identity)) }
+    pub fn takes_server(&self, identity: &str) -> bool {
+        self.nodes.iter().any(|n| n.eq_ignore_ascii_case(identity))
+    }
 }
 
 fn split_kv(line: &str) -> Result<(&str, &str)> {
@@ -753,13 +923,26 @@ fn listen_addr(v: &str) -> String {
 fn proxy_fields(rest: &str) -> Result<Vec<&str>> {
     let mut quoted = false;
     let mut escaped = false;
-    let parts: Vec<&str> = rest.split(|c| {
-        if escaped { escaped = false; return false; }
-        if quoted && c == '\\' { escaped = true; return false; }
-        if c == '"' { quoted = !quoted; }
-        c == ',' && !quoted
-    }).map(str::trim).collect();
-    if quoted || escaped { bail!("unterminated quoted proxy value"); }
+    let parts: Vec<&str> = rest
+        .split(|c| {
+            if escaped {
+                escaped = false;
+                return false;
+            }
+            if quoted && c == '\\' {
+                escaped = true;
+                return false;
+            }
+            if c == '"' {
+                quoted = !quoted;
+            }
+            c == ',' && !quoted
+        })
+        .map(str::trim)
+        .collect();
+    if quoted || escaped {
+        bail!("unterminated quoted proxy value");
+    }
     Ok(parts)
 }
 
@@ -781,16 +964,17 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         if s.starts_with('"') {
             // New exports use JSON escapes. Retain legacy quoted paths such as
             // "DOMAIN\user", whose backslash sequence is not JSON.
-            serde_json::from_str(s).or_else(|_| {
-                s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string)
-                    .ok_or_else(|| anyhow!("invalid quoted proxy value"))
-            })
+            serde_json::from_str(s)
+                .or_else(|_| s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string).ok_or_else(|| anyhow!("invalid quoted proxy value")))
+        } else {
+            Ok(s.to_string())
         }
-        else { Ok(s.to_string()) }
     };
     if parts[0].eq_ignore_ascii_case("external") {
         // A program to run: only a profile's own lines may name one, never a subscription.
-        if lenient { bail!("unsupported proxy type \"external\" here: a program to run is added in Sluice itself, never from a subscription or pasted text"); }
+        if lenient {
+            bail!("unsupported proxy type \"external\" here: a program to run is added in Sluice itself, never from a subscription or pasted text");
+        }
         let mut params = HashMap::new();
         for p in &parts[1..] {
             let (k, v) = split_kv(p)?;
@@ -805,7 +989,9 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         let def = if udp_disabled { ProxyDef::UdpDisabled(Box::new(def)) } else { def };
         let mut unknown: Vec<String> = params.into_keys().collect();
         unknown.sort_unstable();
-        if !unknown.is_empty() { bail!("unsupported external parameter(s): {}", unknown.join(", ")); }
+        if !unknown.is_empty() {
+            bail!("unsupported external parameter(s): {}", unknown.join(", "));
+        }
         return Ok((name.to_string(), def, unknown));
     }
     if parts[0].eq_ignore_ascii_case("direct") {
@@ -839,23 +1025,36 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
         params.insert(k.to_ascii_lowercase(), value(v)?);
     }
     for key in ["tls", "skip-cert-verify", "tfo", "udp", "ws", "h2", "grpc", "http-header", "http-upgrade", "xhttp"] {
-        if params.get(key).is_some_and(|value| !matches!(value.as_str(), "true" | "false" | "1" | "0")) { bail!("{key} must be true or false"); }
+        if params.get(key).is_some_and(|value| !matches!(value.as_str(), "true" | "false" | "1" | "0")) {
+            bail!("{key} must be true or false");
+        }
     }
-    if matches!(parts[0].to_ascii_lowercase().as_str(), "http" | "https" | "http2" | "ssh") && params.get("udp").is_some_and(|value| matches!(value.as_str(), "true" | "1")) { bail!("this proxy type does not support UDP"); }
-    if matches!(parts[0].to_ascii_lowercase().as_str(), "trojan" | "anytls") && params.get("tls").is_some_and(|value| matches!(value.as_str(), "false" | "0")) { bail!("this protocol requires TLS"); }
+    if matches!(parts[0].to_ascii_lowercase().as_str(), "http" | "https" | "http2" | "ssh")
+        && params.get("udp").is_some_and(|value| matches!(value.as_str(), "true" | "1"))
+    {
+        bail!("this proxy type does not support UDP");
+    }
+    if matches!(parts[0].to_ascii_lowercase().as_str(), "trojan" | "anytls") && params.get("tls").is_some_and(|value| matches!(value.as_str(), "false" | "0")) {
+        bail!("this protocol requires TLS");
+    }
     let udp_disabled = if !parts[0].eq_ignore_ascii_case("anytls") {
         match params.remove("udp").as_deref() {
             None | Some("true" | "1") => false,
             Some("false" | "0") => true,
             Some(_) => bail!("udp must be true or false"),
         }
-    } else { false };
-    let stream_tls_options = if matches!(parts[0].to_ascii_lowercase().as_str(), "trojan" | "vmess" | "vless" | "socks5" | "socks5-tls" | "http" | "https" | "http2") {
-        Some(crate::transport::TlsOptions {
-            alpn: params.remove("alpn").map(|value| value.split('|').map(String::from).collect()),
-            client_fingerprint: params.remove("client-fingerprint"),
-        })
-    } else { None };
+    } else {
+        false
+    };
+    let stream_tls_options =
+        if matches!(parts[0].to_ascii_lowercase().as_str(), "trojan" | "vmess" | "vless" | "socks5" | "socks5-tls" | "http" | "https" | "http2") {
+            Some(crate::transport::TlsOptions {
+                alpn: params.remove("alpn").map(|value| value.split('|').map(String::from).collect()),
+                client_fingerprint: params.remove("client-fingerprint"),
+            })
+        } else {
+            None
+        };
     let mut take = |k: &str| params.remove(k);
     let layer = if matches!(take("h2").as_deref(), Some("true" | "1")) {
         let hosts = take("h2-host").map(|h| h.split('|').map(str::trim).filter(|h| !h.is_empty()).map(String::from).collect()).unwrap_or_default();
@@ -874,8 +1073,7 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
     } else if matches!(take("http-upgrade").as_deref(), Some("true" | "1")) {
         Some(Layer::HttpUpgrade(WsOpts::from_params(take("ws-path"), take("ws-headers"))))
     } else {
-        matches!(take("ws").as_deref(), Some("true" | "1"))
-            .then(|| Layer::Ws(WsOpts::from_params(take("ws-path"), take("ws-headers"))))
+        matches!(take("ws").as_deref(), Some("true" | "1")).then(|| Layer::Ws(WsOpts::from_params(take("ws-path"), take("ws-headers"))))
     };
     let def = match parts[0].to_ascii_lowercase().as_str() {
         "masque" => {
@@ -1085,10 +1283,15 @@ fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, ProxyDef, Vec<
 pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     let (name, rest) = split_kv(line)?;
     let mut quoted = false;
-    let mut parts = rest.split(|c| {
-        if c == '"' { quoted = !quoted; }
-        c == ',' && !quoted
-    }).map(str::trim).filter(|p| !p.is_empty());
+    let mut parts = rest
+        .split(|c| {
+            if c == '"' {
+                quoted = !quoted;
+            }
+            c == ',' && !quoted
+        })
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
     let kind = parts.next().ok_or_else(|| anyhow!("empty group"))?.to_ascii_lowercase();
     if kind == "subnet" {
         let mut default = None;
@@ -1096,9 +1299,13 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         for part in parts {
             let (condition, policy) = part.split_once('=').ok_or_else(|| anyhow!("subnet entries require condition=policy"))?;
             let (condition, policy) = (condition.trim(), unquote(policy.trim()));
-            if policy.is_empty() { bail!("empty subnet policy"); }
+            if policy.is_empty() {
+                bail!("empty subnet policy");
+            }
             if condition.eq_ignore_ascii_case("default") {
-                if default.replace(policy.to_string()).is_some() { bail!("duplicate subnet default"); }
+                if default.replace(policy.to_string()).is_some() {
+                    bail!("duplicate subnet default");
+                }
             } else {
                 crate::policy::validate_condition(condition)?;
                 entries.push((condition.to_string(), policy.to_string()));
@@ -1106,7 +1313,11 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         }
         let default = default.ok_or_else(|| anyhow!("subnet requires default=policy"))?;
         let mut group = parse_group(&format!("{name} = select, {default}"))?;
-        for (_, policy) in &entries { if !group.options.contains(policy) { group.options.push(policy.clone()); } }
+        for (_, policy) in &entries {
+            if !group.options.contains(policy) {
+                group.options.push(policy.clone());
+            }
+        }
         group.kind = GroupKind::Subnet { default, entries };
         return Ok(group);
     }
@@ -1119,9 +1330,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
             None => options.push(p.to_string()),
         }
     }
-    let num = |k: &str, default: u64| -> Result<u64> {
-        params.get(k).map_or(Ok(default), |v| v.parse().map_err(|_| anyhow!("bad {k} {v:?}")))
-    };
+    let num = |k: &str, default: u64| -> Result<u64> { params.get(k).map_or(Ok(default), |v| v.parse().map_err(|_| anyhow!("bad {k} {v:?}"))) };
     let kind = match kind.as_str() {
         "select" => GroupKind::Select,
         "url-test" => GroupKind::UrlTest {
@@ -1142,23 +1351,31 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
                     let (pattern, factor) = part.rsplit_once(':').ok_or_else(|| anyhow!("policy-priority requires regex:factor pairs"))?;
                     crate::policy::priority_regex(pattern).context("bad policy-priority regex")?;
                     let factor: f64 = factor.parse().context("bad policy-priority factor")?;
-                    if !factor.is_finite() || factor <= 0.0 { bail!("policy-priority factor must be positive and finite"); }
+                    if !factor.is_finite() || factor <= 0.0 {
+                        bail!("policy-priority factor must be positive and finite");
+                    }
                     priorities.push((pattern.to_string(), factor));
                 }
             }
             GroupKind::Smart { priorities }
-        },
+        }
         other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance, relay, smart, subnet)"),
     };
     let policy_path = params.get("policy-path").cloned();
-    let list = |key: &str| -> Vec<String> { params.get(key).map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default() };
+    let list = |key: &str| -> Vec<String> {
+        params.get(key).map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default()
+    };
     let sources = list("use");
     // Only a source the group uses; one an editor removed from `use=` but left here is ignored.
     let sources_by_name: Vec<String> = list("use-by-name").into_iter().filter(|s| sources.contains(s)).collect();
     let node_filter = params.get("node-filter").cloned();
-    if let Some(filter) = &node_filter { crate::util::NameFilter::new(filter).context("bad node-filter")?; }
+    if let Some(filter) = &node_filter {
+        crate::util::NameFilter::new(filter).context("bad node-filter")?;
+    }
     let node_exclude_filter = params.get("node-exclude-filter").cloned();
-    if let Some(filter) = &node_exclude_filter { crate::util::NameFilter::new(filter).context("bad node-exclude-filter")?; }
+    if let Some(filter) = &node_exclude_filter {
+        crate::util::NameFilter::new(filter).context("bad node-exclude-filter")?;
+    }
     let node_region = params.get("node-region").map(|r| r.trim().to_ascii_uppercase());
     if node_region.as_ref().is_some_and(|r| r != "OTHER" && !(r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()))) {
         bail!("node-region must be a two-letter region code or OTHER");
@@ -1174,8 +1391,10 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(filter) = &node_exclude_region_filter {
         crate::util::NameFilter::new(filter).context("bad node-exclude-region-filter")?;
     }
-    let node_exclude_type: Vec<String> = params.get("node-exclude-type").map(|v| v.split('|').map(str::trim)
-        .filter(|s| !s.is_empty()).map(str::to_ascii_lowercase).collect()).unwrap_or_default();
+    let node_exclude_type: Vec<String> = params
+        .get("node-exclude-type")
+        .map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase).collect())
+        .unwrap_or_default();
     let user_agent = params.get("user-agent").cloned();
     if let Some(value) = &user_agent {
         http::HeaderValue::from_str(value).context("bad user-agent")?;
@@ -1189,22 +1408,52 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
     if let Some(re) = params.get("policy-regex-exclude") {
         crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-exclude: {e}"))?;
     }
-    let supported = ["policy-path", "policy-regex-exclude", "use", "use-by-name", "node-filter", "node-exclude-filter", "node-exclude-type", "node-region", "node-exclude-regions", "node-exclude-region-filter", "user-agent", "policy-regex-filter",
-        "url", "interval", "update-interval", "import-groups", "import-rules", "template", "tolerance", "latency-metric", "persistent", "policy-priority", "strategy"];
+    let supported = [
+        "policy-path",
+        "policy-regex-exclude",
+        "use",
+        "use-by-name",
+        "node-filter",
+        "node-exclude-filter",
+        "node-exclude-type",
+        "node-region",
+        "node-exclude-regions",
+        "node-exclude-region-filter",
+        "user-agent",
+        "policy-regex-filter",
+        "url",
+        "interval",
+        "update-interval",
+        "import-groups",
+        "import-rules",
+        "template",
+        "tolerance",
+        "latency-metric",
+        "persistent",
+        "policy-priority",
+        "strategy",
+    ];
     let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
     unknown.sort_unstable();
-    if !unknown.is_empty() { bail!("unsupported group parameter(s): {}", unknown.join(", ")); }
+    if !unknown.is_empty() {
+        bail!("unsupported group parameter(s): {}", unknown.join(", "));
+    }
     let persistent = match params.get("persistent").map(String::as_str) {
-        None | Some("false" | "0") => false, Some("true" | "1") => true,
+        None | Some("false" | "0") => false,
+        Some("true" | "1") => true,
         _ => bail!("persistent must be true or false"),
     };
-    if params.contains_key("policy-priority") && !matches!(kind, GroupKind::Smart { .. }) { bail!("policy-priority requires a smart group"); }
+    if params.contains_key("policy-priority") && !matches!(kind, GroupKind::Smart { .. }) {
+        bail!("policy-priority requires a smart group");
+    }
     // Only url-test compares test readings: fallback takes the first option that passes, load-balance
     // only whether one passes, smart its own model of real first responses.
     if params.contains_key("latency-metric") && !matches!(kind, GroupKind::UrlTest { .. }) {
         bail!("latency-metric requires a url-test group (fallback, load-balance and smart do not compare test readings)");
     }
-    if persistent && kind != GroupKind::LoadBalance { bail!("persistent requires a load-balance group"); }
+    if persistent && kind != GroupKind::LoadBalance {
+        bail!("persistent requires a load-balance group");
+    }
     let strategy = params.get("strategy").map(|value| BalanceStrategy::parse(value)).transpose()?;
     if strategy.is_some() && (kind != GroupKind::LoadBalance || persistent) {
         bail!("strategy requires a load-balance group without persistent=true");
@@ -1271,11 +1520,32 @@ impl Config {
             }
             if line.starts_with('[') && line.ends_with(']') {
                 section = line[1..line.len() - 1].trim().to_string();
-                if !matches!(section.as_str(), "General" | "Proxy" | "Proxy Group" | "Subscription" |
-                    "Host" | "Network DNS" | "DNS Rule" | "DNS Fallback" | "Rule" | "MITM" | "URL Rewrite" | "Header Rewrite" | "Body Rewrite" | "Map Local" | "Egress Guard" | "Node Scope" | "Module" | "Script") {
+                if !matches!(
+                    section.as_str(),
+                    "General"
+                        | "Proxy"
+                        | "Proxy Group"
+                        | "Subscription"
+                        | "Host"
+                        | "Network DNS"
+                        | "DNS Rule"
+                        | "DNS Fallback"
+                        | "Rule"
+                        | "MITM"
+                        | "URL Rewrite"
+                        | "Header Rewrite"
+                        | "Body Rewrite"
+                        | "Map Local"
+                        | "Egress Guard"
+                        | "Node Scope"
+                        | "Module"
+                        | "Script"
+                ) {
                     bail!("line {}: unsupported section [{}]", i + 1, section);
                 }
-                if section == "Node Scope" { cfg.node_scope.get_or_insert_with(NodeScope::default); }
+                if section == "Node Scope" {
+                    cfg.node_scope.get_or_insert_with(NodeScope::default);
+                }
                 continue;
             }
             // Never echo a whole config line: proxy credentials may be present.
@@ -1285,7 +1555,13 @@ impl Config {
                     let (k, v) = split_kv(line).with_context(ctx)?;
                     let g = &mut cfg.general;
                     match k {
-                        "scripting" => g.scripting = Some(match v { "true" => true, "false" => false, _ => bail!("scripting must be true or false") }),
+                        "scripting" => {
+                            g.scripting = Some(match v {
+                                "true" => true,
+                                "false" => false,
+                                _ => bail!("scripting must be true or false"),
+                            })
+                        }
                         "http-listen" => g.http_listen = Some(listen_addr(v)),
                         "socks5-listen" => g.socks5_listen = Some(listen_addr(v)),
                         "api-listen" => g.api_listen = Some(listen_addr(v)),
@@ -1293,8 +1569,20 @@ impl Config {
                         "geosite-db" => g.geosite_db = Some(v.to_string()),
                         "asn-db" => g.asn_db = Some(v.to_string()),
                         "loglevel" => g.loglevel = Some(v.to_string()),
-                        "ipv6" => g.ipv6 = Some(match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("invalid ipv6 value {v:?}") }),
-                        "dns-ipv6" => g.dns_ipv6 = Some(match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("invalid dns-ipv6 value") }),
+                        "ipv6" => {
+                            g.ipv6 = Some(match v {
+                                "true" | "1" => true,
+                                "false" | "0" => false,
+                                _ => bail!("invalid ipv6 value {v:?}"),
+                            })
+                        }
+                        "dns-ipv6" => {
+                            g.dns_ipv6 = Some(match v {
+                                "true" | "1" => true,
+                                "false" | "0" => false,
+                                _ => bail!("invalid dns-ipv6 value"),
+                            })
+                        }
                         "sniff-tls" | "sniff-http" | "sniff-quic" => {
                             let ranges = list(v).iter().map(|port| crate::rule::PortRange::parse(port)).collect::<Result<_>>()?;
                             match k {
@@ -1305,32 +1593,48 @@ impl Config {
                         }
                         "enhanced-mode" => g.enhanced_mode = matches!(v, "true" | "1"),
                         "enhanced-backend" => {
-                            if !matches!(v, "helper" | "network-extension") { bail!("invalid enhanced-backend"); }
+                            if !matches!(v, "helper" | "network-extension") {
+                                bail!("invalid enhanced-backend");
+                            }
                             g.enhanced_backend = Some(v.into());
-                        },
+                        }
                         "tun-mtu" => g.tun_mtu = Some(v.parse().map_err(|_| anyhow!("bad tun-mtu")).with_context(ctx)?),
                         "fake-ip-range" => g.fake_ip_range = Some(v.to_string()),
                         "rule-set-update-interval" => {
                             g.rule_set_update_interval = Some(v.parse().map_err(|_| anyhow!("bad rule-set-update-interval")).with_context(ctx)?)
                         }
-                        "dns-server" => {
-                            g.dns_server = v.split(',').map(str::trim).filter(|s| !s.is_empty() && *s != "system").map(String::from).collect()
-                        }
+                        "dns-server" => g.dns_server = v.split(',').map(str::trim).filter(|s| !s.is_empty() && *s != "system").map(String::from).collect(),
                         "dns-bootstrap-server" => g.dns_bootstrap = list(v),
                         "dns-bootstrap-system-fallback" => g.dns_bootstrap_system_fallback = matches!(v, "true" | "1"),
                         "encrypted-dns-server" => g.encrypted_dns_server = list(v),
                         "encrypted-dns-follow-outbound-mode" => g.encrypted_dns_follow_outbound_mode = matches!(v, "true" | "1"),
                         "hijack-dns" => g.hijack_dns = list(v),
                         "always-real-ip" => g.always_real_ip = list(v),
-                        "allow-lan" => g.allow_lan = match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("{}: allow-lan must be true or false", ctx()) },
-                        "gateway-mode" => g.gateway_mode = match v { "true" | "1" => true, "false" | "0" => false, _ => bail!("{}: gateway-mode must be true or false", ctx()) },
+                        "allow-lan" => {
+                            g.allow_lan = match v {
+                                "true" | "1" => true,
+                                "false" | "0" => false,
+                                _ => bail!("{}: allow-lan must be true or false", ctx()),
+                            }
+                        }
+                        "gateway-mode" => {
+                            g.gateway_mode = match v {
+                                "true" | "1" => true,
+                                "false" | "0" => false,
+                                _ => bail!("{}: gateway-mode must be true or false", ctx()),
+                            }
+                        }
                         "lan-allowed-ips" => {
                             let ranges = list(v);
-                            for range in &ranges { crate::rule::Cidr::parse(range).with_context(|| format!("{}: lan-allowed-ips {range:?}", ctx()))?; }
+                            for range in &ranges {
+                                crate::rule::Cidr::parse(range).with_context(|| format!("{}: lan-allowed-ips {range:?}", ctx()))?;
+                            }
                             g.lan_allowed_ips = ranges;
                         }
                         "lan-auth" => {
-                            let (user, pass) = v.split_once(':').filter(|(u, p)| !u.is_empty() && !p.is_empty())
+                            let (user, pass) = v
+                                .split_once(':')
+                                .filter(|(u, p)| !u.is_empty() && !p.is_empty())
                                 .ok_or_else(|| anyhow!("{}: lan-auth must be user:password", ctx()))?;
                             g.lan_auth = Some((user.to_string(), pass.to_string()));
                         }
@@ -1357,8 +1661,15 @@ impl Config {
                     if path.is_empty() || !group.options.is_empty() || !group.sources.is_empty() {
                         bail!("{}: subscription only accepts source parameters", ctx());
                     }
-                    cfg.providers.push(SubscriptionDef { name: name.into(), path, user_agent: group.user_agent,
-                        filter: group.policy_filter, exclude: group.policy_exclude, update_interval_secs: group.update_interval_secs, template: group.template });
+                    cfg.providers.push(SubscriptionDef {
+                        name: name.into(),
+                        path,
+                        user_agent: group.user_agent,
+                        filter: group.policy_filter,
+                        exclude: group.policy_exclude,
+                        update_interval_secs: group.update_interval_secs,
+                        template: group.template,
+                    });
                     // Groups and rules come only from a Sluice template, and a template brings both.
                     if (group.import_groups || group.import_rules || group.template) && !(group.import_groups && group.import_rules && group.template) {
                         bail!("{}: template=true, import-groups=true and import-rules=true go together", ctx());
@@ -1371,7 +1682,9 @@ impl Config {
                 "Node Scope" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
                     let value = unquote(v).trim().to_string();
-                    if value.is_empty() { bail!("{}: [Node Scope] needs a value", ctx()); }
+                    if value.is_empty() {
+                        bail!("{}: [Node Scope] needs a value", ctx());
+                    }
                     let scope = cfg.node_scope.get_or_insert_with(NodeScope::default);
                     match k {
                         "subscription" => scope.subscriptions.push(value),
@@ -1393,7 +1706,9 @@ impl Config {
                 "DNS Rule" => cfg.dns_rules.push(serde_json::from_str(line).with_context(ctx)?),
                 "DNS Fallback" => {
                     let fallback = serde_json::from_str(line).with_context(ctx)?;
-                    if cfg.dns_fallback.replace(fallback).is_some() { bail!("[DNS Fallback] accepts one configuration"); }
+                    if cfg.dns_fallback.replace(fallback).is_some() {
+                        bail!("[DNS Fallback] accepts one configuration");
+                    }
                 }
                 "Rule" => match line.split_once(',').filter(|(kind, _)| kind.trim().eq_ignore_ascii_case("SUBSCRIPTION-RULES")) {
                     // Filled in from the subscription when it is loaded.
@@ -1407,14 +1722,19 @@ impl Config {
                                 _ => bail!("{}: SUBSCRIPTION-RULES only accepts skip=<id>|<id>", ctx()),
                             }
                         }
-                        if name.is_empty() { bail!("{}: SUBSCRIPTION-RULES needs a subscription name", ctx()); }
+                        if name.is_empty() {
+                            bail!("{}: SUBSCRIPTION-RULES needs a subscription name", ctx());
+                        }
                         cfg.rule_imports.push((cfg.rules.len(), name, skip));
                     }
                     None => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
                 },
                 "MITM" => {
                     let (k, v) = split_kv(line).with_context(ctx)?;
-                    if !matches!(k, "hostname" | "ca-p12" | "ca-passphrase" | "ca-cert" | "ca-key" | "skip-server-cert-verify" | "h2" | "enable" | "http-capture") {
+                    if !matches!(
+                        k,
+                        "hostname" | "ca-p12" | "ca-passphrase" | "ca-cert" | "ca-key" | "skip-server-cert-verify" | "h2" | "enable" | "http-capture"
+                    ) {
                         bail!("line {}: unsupported [MITM] option {k:?}", i + 1);
                     }
                     cfg.mitm.set(k, v);
@@ -1422,12 +1742,16 @@ impl Config {
                 "Egress Guard" => cfg.guard.set(line).with_context(ctx)?,
                 "Script" => {
                     let script = crate::script::ScriptConfig::parse(line).with_context(ctx)?;
-                    if cfg.scripts.iter().any(|s| s.name == script.name) { bail!("duplicate script name {:?}", script.name); }
+                    if cfg.scripts.iter().any(|s| s.name == script.name) {
+                        bail!("duplicate script name {:?}", script.name);
+                    }
                     cfg.scripts.push(script);
                 }
                 "Module" => {
                     let module = crate::module::ModuleDef::parse(line).with_context(ctx)?;
-                    if cfg.modules.iter().any(|m| m.name == module.name) { bail!("{}: module {:?} is listed twice", ctx(), module.name); }
+                    if cfg.modules.iter().any(|m| m.name == module.name) {
+                        bail!("{}: module {:?} is listed twice", ctx(), module.name);
+                    }
                     cfg.modules.push(module);
                 }
                 "Map Local" => cfg.rewrites.local.push(crate::map_local::MapLocal::parse(line).with_context(ctx)?),
@@ -1438,8 +1762,11 @@ impl Config {
             }
         }
         at.set(0);
-        crate::sysnet::RoutePlan::new(cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15"),
-            &cfg.general.tun_included_routes, &cfg.general.tun_excluded_routes)?;
+        crate::sysnet::RoutePlan::new(
+            cfg.general.fake_ip_range.as_deref().unwrap_or("198.18.0.0/15"),
+            &cfg.general.tun_included_routes,
+            &cfg.general.tun_excluded_routes,
+        )?;
         if cfg.general.allow_lan {
             for listen in [&mut cfg.general.http_listen, &mut cfg.general.socks5_listen].into_iter().flatten() {
                 *listen = lan_listen(listen);
