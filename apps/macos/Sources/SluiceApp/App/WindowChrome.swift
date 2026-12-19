@@ -242,14 +242,14 @@ struct PageBarHost: ViewModifier {
             .modifier(FallbackTitle(title: active ? title : nil))
             .toolbar {
                 if active {
-                    ToolbarItemGroup(placement: .primaryAction) {
-                        Group {
-                            window
-                            if let inspector, inspector.owner != nil, !inspector.isPresented {
-                                InspectorSwitchButton(inspector: inspector)
-                            }
-                        }
-                        .modifier(BandControls())
+                    // The window's own items (the panel, the notices) at the left beside the
+                    // title, the page's at the right: before, the window's bell led every page's
+                    // row and the order changed from page to page (user 12-19: “工具栏按钮排序设计杂乱”).
+                    if let window {
+                        ToolbarItemGroup(placement: .navigation) { window.modifier(BandControls()) }
+                    }
+                    if let inspector, inspector.owner != nil, !inspector.isPresented {
+                        ToolbarItem(placement: .primaryAction) { InspectorSwitchButton(inspector: inspector).modifier(BandControls()) }
                     }
                     if searchInToolbar, let search, search.searchesPage {
                         ToolbarItem(placement: .primaryAction) {

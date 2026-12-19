@@ -445,7 +445,6 @@ struct ExitInspector: View {
         // K3: the services whose last check went through this node.
         if isNode { ServicesSection(node: exit.node) }
         appsSection
-        actions
     }
 
     /// The exits the folded card stands for, each with its rate and connections.
@@ -562,7 +561,7 @@ struct ExitInspector: View {
         let day = quality.ledger.summary(exit.node, hours: 24, now: Date())
         let test = core.nodeTests[exit.node]
         // One node: "Node" in English (the key 节点 is the page's name, "Nodes").
-        Section(Localization.isEnglish ? "Node" : "节点") {
+        Section {
             if let node {
                 if let server = node.server {
                     LabeledContent(L("服务器")) {
@@ -596,6 +595,12 @@ struct ExitInspector: View {
             if node == nil && manual == nil && test == nil && day.availability == nil {
                 Text(L("节点不在当前节点库中")).foregroundStyle(DS.ink2)
             }
+        } header: {
+            // The node's one action beside its title, where it acts (user 12-19: a row of buttons
+            // at the inspector's foot, far from what they act on).
+            InspectorSectionHeader(title: Localization.isEnglish ? "Node" : "节点") {
+                if isNode { Button(L("测试延迟")) { core.test(node: exit.node) }.disabled(!core.canTestNodes) }
+            }
         }
     }
 
@@ -604,7 +609,7 @@ struct ExitInspector: View {
     @ViewBuilder private func groupSection(_ group: PolicyGroup) -> some View {
         let facts = core.groupContext().facts(group)
         let hits = groupRules.filter { $0.policy == group.group }
-        Section(String(format: L("策略组 %@"), facts.title)) {
+        Section {
             LabeledContent(L("方式"), value: facts.kind)
             if facts.isSelectable && core.state == .running {
                 let lookup = core.latencyLookup
@@ -621,6 +626,10 @@ struct ExitInspector: View {
                     Text(verbatim: hits.count > 1 ? String(format: L("%@ 等 %lld 条"), title, hits.count) : title)
                         .lineLimit(1).truncationMode(.middle)
                 }
+            }
+        } header: {
+            InspectorSectionHeader(title: String(format: L("策略组 %@"), facts.title)) {
+                Button(L("在策略页打开")) { pane = .policy }
             }
         }
         .task(id: group.group) {
@@ -670,33 +679,18 @@ struct ExitInspector: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        let looked = lookups.entries[exit.id == ExitFlowModel.directID ? "DIRECT" : exit.node]?.v4?.ip
-        let ip = exit.isDefault ? core.publicIPAddresses[.ipv4]?.ip ?? exit.ip : looked ?? exit.ip
-        // No group of buttons without a button (the folded and the direct exit have none).
-        if isNode || ip != nil { buttons(ip) }
-    }
+}
 
-    @ViewBuilder private func buttons(_ ip: String?) -> some View {
-        Section {
-            InspectorButtons {
-                if isNode {
-                    Button(L("测试延迟")) { core.test(node: exit.node) }
-                    if let policy, policy.isSelectable, core.state == .running {
-                        Menu(L("切换节点…")) {
-                            ForEach(policy.options, id: \.name) { option in
-                                Button(PolicyGroupFacts.optionLabel(option.name, labels: core.groupLabels)) { core.select(group: policy.group, option: option.name) }
-                            }
-                        }
-                        .menuStyle(.button).fixedSize()
-                    }
-                }
-                if let ip {
-                    PrivacyCopyControl(kind: .exitIP, value: ip) { Text(L("拷贝出口 IP")) }
-                }
-                if isNode { Button(L("在策略页打开")) { pane = .policy } }
-            }
-            .controlSize(.small)
+/// A section's title with the one action that belongs to it at its right, as a link: the
+/// inspector's actions sit where they act, not in a block at its foot.
+struct InspectorSectionHeader<Action: View>: View {
+    let title: String
+    @ViewBuilder var action: Action
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(verbatim: title)
+            Spacer(minLength: 8)
+            action.buttonStyle(.link).font(DS.footnote).foregroundStyle(AccentRole.link.color)
         }
     }
 }
@@ -759,7 +753,6 @@ struct AppInspector: View {
         rulesSection(mine)
         targetsSection(mine)
         appSection(mine)
-        actions(mine)
     }
 
     @ViewBuilder private func header(_ mine: [ActiveConnection], _ shares: [ActivityInspectorContent.ExitShare]) -> some View {
@@ -783,7 +776,8 @@ struct AppInspector: View {
     }
 
     @ViewBuilder private func appSection(_ mine: [ActiveConnection]) -> some View {
-        Section(L("应用")) {
+        let executable = mine.lazy.compactMap { RequestFacts($0).executableName }.first
+        Section {
             if let path = mine.first?.processPath {
                 LabeledContent(L("路径")) {
                     Text(verbatim: path).font(DS.code).lineLimit(2).truncationMode(.head).multilineTextAlignment(.trailing).textSelection(.enabled)
@@ -794,29 +788,26 @@ struct AppInspector: View {
                 ThemePicker(title: L("在出口列表中"), label: true, selection: display,
                             choices: choices.indices.map { ThemeChoice(value: $0, title: choices[$0]) }, placeholder: choices[0])
             }
-        }
-    }
-
-    @ViewBuilder private func actions(_ mine: [ActiveConnection]) -> some View {
-        let executable = mine.lazy.compactMap { RequestFacts($0).executableName }.first
-        Section {
-            InspectorButtons {
-                Button(L("在面板中查看其连接")) { core.showPanel(.active) }
-                if let executable {
-                    Menu(L("为此项新建规则…")) {
-                        ForEach(core.policyGroups.map(\.group), id: \.self) { policy in
-                            Button(subscriptionNodeLabel(policy)) { addRule(executable, policy) }
+        } header: {
+            // Its actions beside its title (user 12-19: buttons stacked at the inspector's foot).
+            InspectorSectionHeader(title: L("应用")) {
+                HStack(spacing: 12) {
+                    Button(L("查看连接")) { core.showPanel(.active) }
+                    if let executable {
+                        Menu(L("新建规则")) {
+                            ForEach(core.policyGroups.map(\.group), id: \.self) { policy in
+                                Button(subscriptionNodeLabel(policy)) { addRule(executable, policy) }
+                            }
+                            Divider()
+                            Button(L("直接连接")) { addRule(executable, "DIRECT") }
+                            Button(L("拒绝")) { addRule(executable, "REJECT") }
                         }
-                        Divider()
-                        Button(L("直接连接")) { addRule(executable, "DIRECT") }
-                        Button(L("拒绝")) { addRule(executable, "REJECT") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                        .disabled(!core.canChangeProfile)
+                        .help(String(format: L("新建 PROCESS-NAME,%@ 规则，添加到规则开头"), executable))
                     }
-                    .menuStyle(.button).fixedSize()
-                    .disabled(!core.canChangeProfile)
-                    .help(String(format: L("新建 PROCESS-NAME,%@ 规则，添加到规则开头"), executable))
                 }
             }
-            .controlSize(.small)
         }
     }
 

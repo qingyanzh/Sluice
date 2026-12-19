@@ -908,11 +908,24 @@ struct LeadMark: View {
     let symbol: String
     let verdict: Verdict
     static let width: CGFloat = 40
-    var body: some View {
-        IconPlate(tone: verdict.plate, size: Self.width) {
-            Image(systemName: symbol)
-                .font(DS.display.weight(.bold)).symbolRenderingMode(.monochrome)
-                .contentTransition(.symbolEffect(.replace))
+    /// A verdict's glyph as the system's filled circle (`checkmark` → `checkmark.circle.fill`);
+    /// a symbol of its own (a shield) as given.
+    static func filled(_ symbol: String) -> String {
+        switch symbol {
+        case "checkmark", "exclamationmark", "xmark", "ellipsis": "\(symbol).circle.fill"
+        case "pause.fill": "pause.circle.fill"
+        case "arrow.clockwise": "arrow.clockwise.circle.fill"
+        default: symbol
         }
+    }
+    var body: some View {
+        // The system's status symbol, large and in the verdict's colour, no tile (as System
+        // Settings' “你的 Mac 已是最新”): a bare glyph on a grey tile read as a placeholder.
+        Image(systemName: Self.filled(symbol))
+            .font(DS.heroFigure).imageScale(.large).symbolRenderingMode(.hierarchical)
+            .foregroundStyle(verdict == .neutral || verdict == .checking ? DS.ink2 : verdict.color)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: Self.width, height: Self.width)
+            .accessibilityHidden(true)
     }
 }

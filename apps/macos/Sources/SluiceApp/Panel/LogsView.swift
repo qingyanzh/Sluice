@@ -54,8 +54,22 @@ struct LogsView: View {
                 .modifier(PanelToolbar(owner: .logs, selection: view,
                                        expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
                                        items: toolbarItems(lines)))
-                // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.logs", prompt: "搜索日志", text: $filter))
+                // Its part of the panel's fixed toolbar: which lines, following the newest, more.
+                .panelCommands(.logs, signature: AnyHashable([Kind.allCases.firstIndex(of: kind) ?? 0, follow ? 1 : 0, wrap ? 1 : 0, lines.isEmpty ? 1 : 0]),
+                               toggle: .init(title: "跟随最新", symbol: "arrow.down.to.line", on: follow,
+                                             help: follow ? "正在跟随最新日志；点按停止自动滚动" : "已暂停跟随；点按自动滚动到最新日志") { follow.toggle() },
+                               filter: .init(options: Kind.allCases.map { (String(describing: $0), $0.title) }, selected: String(describing: kind),
+                                             help: "全部、路由、系统或仅警告与错误") { id in
+                                   kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
+                               },
+                               more: [
+                                .init(title: "导出…", symbol: "square.and.arrow.up", enabled: !lines.isEmpty) { exportLogs(lines) },
+                                .init(title: "自动换行", symbol: "text.word.spacing", checked: wrap) { wrap.toggle() },
+                                .init(title: "清除日志", symbol: "trash", destructive: true, dividerBefore: true) {
+                                    Confirmation.ask(.init(title: L("清除日志"), message: L("将清除窗口中显示的日志，磁盘上的日志文件不受影响。此操作无法撤销"), button: L("清除"))) { core.clearLogs() }
+                                },
+                               ])
             NativeLogTable(lines: lines, follow: follow, wrap: wrap)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {

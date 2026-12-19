@@ -178,24 +178,26 @@ struct NodesView: View {
                             detail: core.canStopNodeTests ? "不再开始新的测试，已开始的测试照常返回结果"
                                 : core.testLatencyBlocked == nil ? "测试全部节点的延迟，无需启动代理" : "内核可用后可测试延迟")
         }
-        PageItem("nodes.add", gap: false) {
-            addMenu(toolbar: true)
-                .actionHelp("添加", detail: "添加订阅、粘贴节点或新建链路")
-        }
         // Three actions at most; refreshing and the smart profile's regions go into 更多.
         // A smart profile's regions make it a menu; otherwise the one item is a button (a menu
         // holding only 刷新列表, VM 12-15). Two identifiers: an item that changes kind in place
         // is not laid out again by the toolbar.
-        if smart {
-            PageItem("nodes.more") {
-                moreMenu(all, toolbar: true)
-                    .actionHelp("更多", detail: "刷新列表；经每个节点查询出口地址，按实际地区归入智能配置的地区组")
-            }
-        } else {
+        // Every page's order: view options, actions, add, then more (user 12-19).
+        if !smart {
             PageItem("nodes.refresh") {
                 Button { refreshFromSources() } label: { Label(refreshing ? "正在刷新…" : "刷新列表", systemImage: "arrow.clockwise") }
                     .disabled(refreshing)
                     .actionHelp("刷新列表", detail: "重新下载订阅并读取全部节点")
+            }
+        }
+        PageItem("nodes.add") {
+            addMenu(toolbar: true)
+                .actionHelp("添加", detail: "添加订阅、粘贴节点或新建链路")
+        }
+        if smart {
+            PageItem("nodes.more") {
+                moreMenu(all, toolbar: true)
+                    .actionHelp("更多", detail: "刷新列表；经每个节点查询出口地址，按实际地区归入智能配置的地区组")
             }
         }
         // The system's search field as the page's last item, as on the other table pages: over

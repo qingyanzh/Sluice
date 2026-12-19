@@ -440,11 +440,25 @@ struct PrivacyCopyControl<Label: View>: View {
     let value: String
     @ViewBuilder var label: Label
     @PrivacySetting private var privacy
+    /// Copied a moment ago: the label turns into a tick, so the click is seen to have worked
+    /// (user 12-19: “IP旁边的按钮不能用”: it copied, and said nothing).
+    @State private var copied = false
 
     var body: some View {
         let hidden = privacy.isHidden(kind)
         HStack(spacing: 4) {
-            Button { copyText(value) } label: { label }.disabled(hidden)
+            Button {
+                copyText(value)
+                withAnimation(.easeOut(duration: 0.15)) { copied = true }
+            } label: {
+                if copied { Image(systemName: "checkmark").font(DS.footnote.weight(.semibold)).foregroundStyle(Verdict.ok.color) } else { label }
+            }
+            .disabled(hidden)
+            .task(id: copied) {
+                guard copied else { return }
+                try? await Task.sleep(for: .seconds(1.5))
+                withAnimation(.easeOut(duration: 0.15)) { copied = false }
+            }
             if hidden { Text(L(kind.hiddenNote)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
         }
     }

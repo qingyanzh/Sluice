@@ -114,20 +114,15 @@ enum DS {
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
-    /// Verdict colours: the released 2.1.8's green, amber and red; views take
-    /// them through `Verdict.color`.
-    static let ok = tone(light: 0x1E7B22, dark: 0x62D860)
-    /// Health as a fill: dots, bars (`Verdict.fill`). The status menu's green, a step calmer, so it
-    /// carries a whole row (user 12-19: the forest green and grey read dull).
-    static let okFill = tone(light: 0x3CC13B, dark: 0x3CC13B)
-    /// Attention: amber.
-    static let warn = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 156 / 255, green: 94 / 255, blue: 7 / 255, alpha: 1) })
-    /// Attention as a fill: a brighter amber.
-    static let warnFill = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 241 / 255, green: 184 / 255, blue: 102 / 255, alpha: 1) : NSColor(srgbRed: 208 / 255, green: 138 / 255, blue: 30 / 255, alpha: 1) })
-    /// Problem: red.
-    static let fail = tone(light: 0xC93B36, dark: 0xF47A75)
-    /// A problem as a fill: the status menu's red.
-    static let failFill = tone(light: 0xED5954, dark: 0xED5954)
+    /// Verdict colours: the system's own green, orange and red, in words and in fills alike, as
+    /// Apple's apps mark state (user 12-19: “延迟前面为什么要用粉红点”: the fills were a coral
+    /// #ED5954, a step off the words' red). Views take them through `Verdict.color` and `.fill`.
+    static let ok = Color(nsColor: .systemGreen)
+    static let okFill = Color(nsColor: .systemGreen)
+    static let warn = Color(nsColor: .systemOrange)
+    static let warnFill = Color(nsColor: .systemOrange)
+    static let fail = Color(nsColor: .systemRed)
+    static let failFill = Color(nsColor: .systemRed)
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
@@ -146,10 +141,11 @@ enum DS {
             let dimmed = linear * brightness
             return dimmed <= 0.0031308 ? 12.92 * dimmed : 1.055 * pow(dimmed, 1 / 2.4) - 0.055
         }
+        // The verdict red (the system's), a little deeper as the quota runs out.
         return Color(nsColor: NSColor(name: nil) { appearance in
-            let v: UInt32 = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0xF47A75 : 0xC93B36
-            return NSColor(srgbRed: shade(CGFloat((v >> 16) & 0xFF) / 255), green: shade(CGFloat((v >> 8) & 0xFF) / 255),
-                           blue: shade(CGFloat(v & 0xFF) / 255), alpha: 1)
+            var red = NSColor.systemRed
+            appearance.performAsCurrentDrawingAppearance { red = NSColor.systemRed.usingColorSpace(.sRGB) ?? .systemRed }
+            return NSColor(srgbRed: shade(red.redComponent), green: shade(red.greenComponent), blue: shade(red.blueComponent), alpha: 1)
         })
     }
 
@@ -615,10 +611,10 @@ extension AnyTransition {
     }
 }
 
-/// A table's alternating rows, only for a long list: under a few rows they filled the rest of the
-/// page with empty stripes that read as a list still loading (user 12-18). A long list is where
-/// they help the eye along a row, and there the rows cover the page.
+/// Every table's rows alternate, as the log's and Activity Monitor's, whatever its length: from
+/// 12 rows only, short tables drew separators and long ones stripes, so the nodes, policy, rule
+/// set and DNS tables each looked like another kind (user 12-19: one table style). An empty table
+/// draws none, so no stripes run through its empty state's words.
 enum TableStripes {
-    static let from = 12
-    static func shown(_ rows: Int) -> AlternatingRowBackgroundBehavior { rows >= from ? .enabled : .disabled }
+    static func shown(_ rows: Int) -> AlternatingRowBackgroundBehavior { rows > 0 ? .enabled : .disabled }
 }

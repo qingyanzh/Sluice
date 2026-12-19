@@ -266,13 +266,23 @@ struct CopyValueButton: View {
     let help: String
     let value: String
     @State private var hover = false
+    /// A tick for a moment after a click: a copy that says nothing looked broken (user 12-19).
+    @State private var copied = false
     var body: some View {
-        Button { copyText(value) } label: {
-            Image(systemName: "doc.on.doc").font(DS.footnote)
-                .foregroundStyle(hover ? DS.ink : DS.ink2)
+        Button {
+            copyText(value)
+            withAnimation(.easeOut(duration: 0.15)) { copied = true }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc").font(DS.footnote.weight(copied ? .semibold : .regular))
+                .foregroundStyle(copied ? Verdict.ok.color : hover ? DS.ink : DS.ink2)
                 .accessibilityLabel(L(help))
         }
         .buttonStyle(.plain).onHover { hover = $0 }
         .actionHelp(help, detail: value)
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation(.easeOut(duration: 0.15)) { copied = false }
+        }
     }
 }

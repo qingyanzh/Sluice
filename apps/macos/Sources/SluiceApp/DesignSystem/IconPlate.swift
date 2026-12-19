@@ -9,11 +9,10 @@ struct IconPlate<Glyph: View>: View {
     @ViewBuilder let glyph: Glyph
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+        // The symbol alone, as a system list's icon: no tile behind it (user 12-19: “图标为什么背景留个灰色框”).
         glyph
             .foregroundStyle(tone.glyph)
             .frame(width: size, height: size)
-            .background(.quaternary, in: shape)
             .accessibilityHidden(true)
     }
 }

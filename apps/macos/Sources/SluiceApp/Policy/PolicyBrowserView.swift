@@ -607,16 +607,16 @@ struct PolicyView: View {
     @ViewBuilder private var toolbarItems: some View {
         // The outbound mode is the first step of the route on the page; occasional views go
         // into 更多, so the toolbar holds three actions at most.
+        // Every page's order: how to look at it, what to do, then add (user 12-19).
+        PageItem("policy.flow") {
+            Button { openWindow(id: "policy-flow") } label: { CommandLabel(.policyFlow) }
+                .actionHelp(AppCommand.policyFlow.shortTitle, detail: "规则、策略组和节点之间的引用关系")
+        }
         PageItem("policy.test") { TestAllLatencyButton(help: "测试当前配置的所有策略组", toolbar: true) }
         PageItem("policy.new") {
             Button { edit(nil) } label: { CommandLabel(.newGroup) }
                 .disabled(!core.canChangeProfile)
                 .actionHelp(AppCommand.newGroup.shortTitle, detail: "创建策略组并选择节点与出站方式")
-        }
-        // One item is a button, not a menu holding it (VM 12-15).
-        PageItem("policy.flow") {
-            Button { openWindow(id: "policy-flow") } label: { CommandLabel(.policyFlow) }
-                .actionHelp(AppCommand.policyFlow.shortTitle, detail: "规则、策略组和节点之间的引用关系")
         }
     }
 

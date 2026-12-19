@@ -75,7 +75,7 @@ struct TrafficInspectorPane: View {
                     LabeledContent(L("下载"), value: DisplayFormat.bytes(unsigned: row.down, precision: .detail)).monospacedDigit()
                     LabeledContent(L("上传"), value: DisplayFormat.bytes(unsigned: row.up, precision: .detail)).monospacedDigit()
                 }
-                Section(L("出口")) {
+                Section {
                     ForEach(row.children ?? [row]) { exit in
                         LabeledContent {
                             Text(verbatim: DisplayFormat.bytes(unsigned: ByteCount.adding(exit.up, exit.down))).monospacedDigit().foregroundStyle(DS.ink2)
@@ -87,12 +87,8 @@ struct TrafficInspectorPane: View {
                             }
                         }
                     }
-                }
-                Section {
-                    InspectorButtons {
-                        Button(L("在最近请求中查看")) { core.showPanel(.recent) }
-                    }
-                    .controlSize(.small)
+                } header: {
+                    InspectorSectionHeader(title: L("出口")) { Button(L("查看请求")) { core.showPanel(.recent) } }
                 }
             }
             .formStyle(.cards)
@@ -119,7 +115,7 @@ struct DNSInspectorPane: View {
                     }
                     .padding(.vertical, 4)
                 }
-                Section(L("解析结果")) {
+                Section {
                     if entry.answers.isEmpty { Text(L("无解析结果")).foregroundStyle(DS.ink2) }
                     ForEach(entry.answers, id: \.self) { answer in
                         HStack {
@@ -128,14 +124,15 @@ struct DNSInspectorPane: View {
                             CopyValueButton(help: "拷贝", value: answer)
                         }
                     }
-                }
-                Section {
-                    InspectorButtons {
-                        Button(L("拷贝域名")) { copyText(entry.name) }
-                        if !entry.answers.isEmpty { Button(L("拷贝解析结果")) { copyText(entry.answers.joined(separator: "\n")) } }
+                } header: {
+                    InspectorSectionHeader(title: L("解析结果")) {
+                        HStack(spacing: 12) {
+                            Button(L("拷贝域名")) { copyText(entry.name) }
+                            if entry.answers.count > 1 { Button(L("拷贝全部")) { copyText(entry.answers.joined(separator: "\n")) } }
+                        }
                     }
-                    .controlSize(.small)
                 }
+
             }
             .formStyle(.cards)
             .id(entry.id)

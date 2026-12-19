@@ -505,7 +505,7 @@ struct MainView: View {
                     ForEach(kept, id: \.self) { kept in
                         page(kept)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: kept == .activity)), notices: AnyView(WindowNotices(page: kept)), title: kept.title))
+                            .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: true)), notices: AnyView(WindowNotices(page: kept)), title: kept.title))
                             .opacity(kept == current ? 1 : 0)
                             .allowsHitTesting(kept == current)
                             .accessibilityHidden(kept != current)
@@ -515,7 +515,7 @@ struct MainView: View {
                         page(current)
                             .id(current)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                            .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core)), notices: AnyView(WindowNotices(page: current)), title: current.title))
+                            .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: true)), notices: AnyView(WindowNotices(page: current)), title: current.title))
                             // No transition and no fade: the page is swapped at once, as the
                             // system's split views (System Settings, Finder) do and as the page
                             // kept alive above already was; one page fading and another not read

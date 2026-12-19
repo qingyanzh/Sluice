@@ -61,6 +61,8 @@ struct PanelView: View {
     /// its switch (⌃⌘S), remembered.
     @State private var sidebar = SidebarState()
     @State private var sources = PanelSourcesSlot()
+    /// What the fixed toolbar items do for the view on screen (`PanelToolbarItems`).
+    @State private var commands = PanelCommands()
     @AppStorage("panel.sidebarFolded") private var sidebarFolded = false
     /// What the app gave the split view and has not seen arrive back yet: two writes in one
     /// update (a view leaving, the next arriving) come back one by one.
@@ -110,12 +112,11 @@ struct PanelView: View {
                     view(kind)
                         .environment(\.windowInspector, inspectors[kind])
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .modifier(PageBarHost(window: AnyView(NoticeStrip(events: core.events, toolbarButton: true)), title: kind.title, searchInToolbar: true))
                         // Outside the bar as well: the bar reads it too. Inside it only, all six
                         // views took themselves for the one on screen and each kept its bell in
                         // the toolbar (12-19, `WindowTourTests`).
                         .environment(\.pageActive, pageActive && kind == current)
-                        .opacity(kind == current ? 1 : 0)
+                        .opacity(kind == current ? 1 : 0.001)
                         .allowsHitTesting(kind == current)
                         .accessibilityHidden(kind != current)
                 }
@@ -133,6 +134,12 @@ struct PanelView: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                     .help(L(current.destinationTitle))
                 }
+                // One set of items for every view, never rebuilt on a switch (`PanelCommands`).
+                ToolbarItemGroup(placement: .primaryAction) {
+                    NoticeStrip(events: core.events, toolbarButton: true)
+                    PanelToolbarItems(commands: commands, search: search)
+                    if column.owner != nil, !column.isPresented { InspectorSwitchButton(inspector: column) }
+                }
             }
             .themeButtons()
             // The tables keep their own minimum (`DashboardRequestsView`).
@@ -149,10 +156,17 @@ struct PanelView: View {
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
         .environment(\.panelSources, sources)
+        .environment(\.panelCommands, commands)
         // The column shows where the view has a list and people have not folded it.
         .onChange(of: sources.model == nil, initial: true) { _, none in
             let wanted: NavigationSplitViewVisibility = none || sidebarFolded ? .detailOnly : .all
-            if sidebar.visibility != wanted { sidebarWritten.append(wanted); sidebar.visibility = wanted }
+            // At once, never animated: the split view's animated fold relaid the table out on
+            // every frame of it, most of a switch to or from 最近 and 活动.
+            if sidebar.visibility != wanted {
+                sidebarWritten.append(wanted)
+                var instant = Transaction(); instant.disablesAnimations = true
+                withTransaction(instant) { sidebar.visibility = wanted }
+            }
         }
         .onChange(of: sidebar.visibility) { _, shown in
             // The app's own write arriving is not people's choice: taken for it, folding the
@@ -228,9 +242,9 @@ struct PanelToolbar<Items: View>: ViewModifier {
     let selection: Binding<RequestsViewKind>
     let expanded: Bool
     let items: Items
-    func body(content: Content) -> some View {
-        content.modifier(PageToolbar(items: items))
-    }
+    /// The items are the panel's fixed toolbar now (`PanelToolbarItems`); a view says what they
+    /// do with `panelCommands`.
+    func body(content: Content) -> some View { content }
 }
 
 /// Opens the panel (⌥⌘R): the one panel window, brought to the front if it is open.

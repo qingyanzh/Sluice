@@ -3828,7 +3828,14 @@
           "save",
           "Task {",
           1,
-          "f4a55cbfdadb8453c9f6736350c318bc7e67827591343b426b7c8fe8fcdfc0a1"
+          "0771cffff39da7c4b67aa6d9f7da46ab753326f3107a07a2ce4c9d6a5e0cd925"
+        ],
+        [
+          "async",
+          "saveProxyService",
+          ".task(id: copied) {",
+          1,
+          "77488f1407bd19c9ec0d64c30d9c8cf7aee9d7dfab7fd802c195a161917e4035"
         ]
       ]
     },
@@ -3888,6 +3895,19 @@
           "DispatchQueue.main.async { MainActor.assumeIsolated { self?.fire() } }",
           1,
           "a182d597deb9182e7afa457df674cac7d3044538ffabf485537375b873070783"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Support/PrivacyDisplay.swift": {
+      "owner": "PrivacyDisplay",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "set",
+          ".task(id: copied) {",
+          1,
+          "7609d14cc591775f9fae3fb6c1aa6a58b92c45c41fe1588c2afeb606f14fa5b0"
         ]
       ]
     },

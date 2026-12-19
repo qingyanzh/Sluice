@@ -162,6 +162,33 @@ struct DashboardRequestsView: View {
             // Edge to edge under Finder's toolbar; a card before macOS 26.1.
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
         }
+        // Its part of the panel's fixed toolbar (`PanelCommands`): pause, the outcome filter and more.
+        .panelCommands(kind, signature: AnyHashable([paused ? 1 : 0, Self.kindIndex(filters.kind), source.isEmpty ? 1 : 0,
+                                                     core.mitmSettings.active ? 1 : 0, core.state == .running && !core.reloading ? 1 : 0]),
+                       toggle: .init(title: AppCommand.pauseUpdates.title, symbol: paused ? "play" : AppCommand.pauseUpdates.icon, on: paused,
+                                     help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") { togglePause(source) },
+                       filter: .init(options: [("all", "全部"), ("proxy", "代理"), ("direct", "直连"), ("reject", "拒绝")],
+                                     selected: ["all", "proxy", "direct", "reject"][Self.kindIndex(filters.kind)],
+                                     help: "全部、经代理、直连或被拒绝的请求") { id in
+                           filters.kind = [.all, .proxy, .direct, .reject][["all", "proxy", "direct", "reject"].firstIndex(of: id) ?? 0]
+                       },
+                       more: [
+                        .init(title: core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", symbol: "lock.open") { mitmShown = true },
+                        .init(title: "清除请求", symbol: "trash", enabled: !active && !source.isEmpty, destructive: true, dividerBefore: true) {
+                            Confirmation.ask(Self.clearQuestion) { clear() }
+                        },
+                        .init(title: "重载配置", symbol: "arrow.triangle.2.circlepath", enabled: core.state == .running && !core.reloading,
+                              dividerBefore: true) { core.reload() },
+                       ])
+        .sheet(isPresented: $mitmShown) {
+            // A sheet from the fixed toolbar's menu (a popover needs the item it opened from).
+            VStack(alignment: .trailing, spacing: 12) {
+                MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
+                Button(L("完成")) { mitmShown = false }.keyboardShortcut(.defaultAction).glassButton(prominent: true)
+            }
+            .padding(16)
+            .fittedSheet(width: 480)
+        }
         // The selected request in the window's inspector (`WindowInspector`, on the panel's root
         // so its switch sits above it, as in the main window): one pane while this view shows,
         // its content from `inspection`, so the column never changes width as the selection does.
@@ -292,6 +319,10 @@ struct DashboardRequestsView: View {
             case .kind(let kind): filters.kind = kind
             }
         }
+    }
+
+    nonisolated static func kindIndex(_ kind: PanelView.OutboundKind) -> Int {
+        switch kind { case .all: 0; case .proxy: 1; case .direct: 2; case .reject: 3 }
     }
 
     /// The height of a table's status line.
