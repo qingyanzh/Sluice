@@ -1529,6 +1529,13 @@
       "sites": [
         [
           "callback",
+          "detach",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "f86df6bcd7cc7bc63de078b2e669d938295f6a8cf0cde31e1bb71e81b57de36d"
+        ],
+        [
+          "callback",
           "keepWindowWidth",
           "DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in",
           1,

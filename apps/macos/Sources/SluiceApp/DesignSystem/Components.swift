@@ -638,6 +638,7 @@ struct SystemSearchField: NSViewRepresentable {
         if self.owner != owner {
             if shown { keepWindowWidth() }
             Self.atOnce { self.owner = owner; isPresented = shown }
+            setColumnCollapsed(!shown)
         }
         // Unchanged values are not set again: each set tells the window to update.
         if self.help != help { self.help = help }
@@ -651,6 +652,28 @@ struct SystemSearchField: NSViewRepresentable {
         guard self.owner == owner else { return }
         Self.atOnce { self.owner = nil; content = nil }
         remember = nil
+        // On the next turn, and only if no page took the column meanwhile: from one page with an
+        // inspector to another it stays open, never closed and opened again.
+        DispatchQueue.main.async { [weak self] in
+            if let self, self.owner == nil { self.setColumnCollapsed(true) }
+        }
+    }
+    /// The column opened or closed in AppKit at once, before SwiftUI asks for it: SwiftUI's own
+    /// request comes animated whatever its transaction says, and the window laid itself out on
+    /// every frame of the slide, the largest part of a switch between a page with an inspector
+    /// and one without (659 samples, VM release build 12-19). Finding the column already where it
+    /// should be, SwiftUI has nothing left to animate.
+    private func setColumnCollapsed(_ collapsed: Bool) {
+        guard let window else { return }
+        for split in SplitColumnsKeepWindow.controllers(in: window) {
+            for item in split.splitViewItems where item.behavior == .inspector && item.isCollapsed != collapsed {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    context.allowsImplicitAnimation = false
+                    item.isCollapsed = collapsed
+                }
+            }
+        }
     }
     /// A page that comes or goes brings its inspector with it at once; only people's own switch
     /// slides it. Sliding in with a page, the column pushed the whole split view aside and the
