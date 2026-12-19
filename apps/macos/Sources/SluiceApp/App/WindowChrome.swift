@@ -149,7 +149,13 @@ struct PageToolbar<Items: View>: ViewModifier {
     func body(content: Content) -> some View {
         content.toolbar {
             if active {
-                ToolbarItemGroup(placement: .primaryAction) { items.modifier(BandControls()) }
+                // One toolbar item holding the page's controls, not one item each: every item is
+                // made anew in AppKit on a page switch (about 18 ms each, measured 12-09), and a
+                // release build in the VM still spent ~30% of a 90–300 ms switch on the toolbar
+                // (12-19). One item is one capsule, as the system groups related items.
+                ToolbarItem(placement: .primaryAction) {
+                    HStack(spacing: 0) { items }.modifier(BandControls()).controlGroupStyle(.navigation)
+                }
             }
         }
     }
