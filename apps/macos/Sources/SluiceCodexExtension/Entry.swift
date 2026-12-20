@@ -68,7 +68,7 @@ enum CodexExtensionMain {
                 case .refresh:
                     let id = try accountID(request)
                     guard let index = store.accounts.firstIndex(where: { $0.id == id }) else { throw CodexFailure("找不到此账号") }
-                    try refresh(store, indices: [index]) { _ in }
+                    try refresh(store, indices: [index], reuseBilling: request.reuseBilling == true) { _ in }
                 }
                 return CodexExtensionReply(snapshot: store.snapshot())
             }
@@ -79,7 +79,7 @@ enum CodexExtensionMain {
         }
     }
 
-    static func refresh(_ store: CodexAccountStore, indices: [Int], didUpdate: (Int) throws -> Void) throws {
+    static func refresh(_ store: CodexAccountStore, indices: [Int], reuseBilling: Bool = false, didUpdate: (Int) throws -> Void) throws {
         let binary = Result { try CodexDesktop.binary() }
         let root = store.directory
         try CodexUsageRefresh.run(in: store, indices: indices, query: { credential in
@@ -92,7 +92,7 @@ enum CodexExtensionMain {
             try server.useReadOnlyToken(credential)
             let result = try server.request("account/rateLimits/read", params: ["excludeResetCreditDetails": false])
             return (try CodexAccountServer.quotas(result), CodexAccountServer.resetCredits(result))
-        }, didUpdate: didUpdate)
+        }, reuseBilling: reuseBilling, billing: ChatGPTBilling.read, didUpdate: didUpdate)
     }
 
     static func accountID(_ request: CodexExtensionRequest) throws -> String {

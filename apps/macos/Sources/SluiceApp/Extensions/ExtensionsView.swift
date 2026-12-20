@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import SwiftUI
 import SluiceCodexShared
@@ -56,6 +57,7 @@ struct ExtensionsView: View {
     @ObservedObject var manager: CodexExtensionManager
     @ObservedObject private var tokens: TokenUsageStore
     @State private var switching: CodexAccount?
+    @Environment(\.quotaClock) private var clock
     @PrivacySetting private var privacy
     @State private var removing: CodexAccount?
     @State private var renaming: CodexAccount?
@@ -199,14 +201,18 @@ struct ExtensionsView: View {
     /// account's own card shows the same quota).
     private var alertLine: String? {
         guard !manager.waitingForDesktopLogin,
-              let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold) else { return nil }
+              let advice = CodexQuotaAdvisor.advice(manager.snapshot, threshold: quotaThreshold, now: clock ?? .now) else { return nil }
         return advice.sentence(label: privacy.account(CodexQuotaAdvisor.label(advice.account, in: manager.snapshot)))
     }
 
     @ViewBuilder private var accountsSection: some View {
+        if let snapshot = manager.snapshot, let account = snapshot.accounts.first(where: { $0.id == snapshot.currentID }),
+           !account.usesAPIKey {
+            currentCard(account, snapshot)
+        }
         SavedAccountsHeader(openTitle: "打开 ChatGPT", addHelp: L("添加账号将重新打开 ChatGPT，先保存工作"),
                             refreshHelp: L("检查登录并刷新已保存账号的额度和重置卡"),
-                            count: savedAccounts.count, summary: alertLine ?? codexSummary, alerting: alertLine != nil,
+                            count: savedAccounts.count, summary: alertLine ?? codexSummary, alerting: alertLine != nil, compact: manager.snapshot?.currentID != nil,
                             capture: { Task { await manager.perform(CodexExtensionRequest(.capture)) } },
                             add: { Task { await manager.perform(CodexExtensionRequest(.login)) } },
                             refresh: { try await manager.refreshStatus(); return .refreshed },
@@ -234,23 +240,51 @@ struct ExtensionsView: View {
     /// An account's quotas as the list shows them (none for API billing; the two usual windows,
     /// not read yet, before the first reading).
     private func quotas(_ account: CodexAccount) -> [SavedAccountQuota] {
-        account.usesAPIKey ? [] : account.usage.isEmpty ? [
-            SavedAccountQuota(title: L("五小时额度"), remaining: nil),
-            SavedAccountQuota(title: L("周额度"), remaining: nil),
-        ] : account.usage.map { quota in
-            SavedAccountQuota(title: CodexQuotaPresentation(quota).title,
+        guard !account.usesAPIKey else { return [] }
+        return [300, 10_080].map { minutes in
+            guard let quota = account.usage.first(where: { $0.windowMinutes == minutes }) else {
+                return SavedAccountQuota(title: L(minutes == 300 ? "五小时额度" : "周额度"), remaining: nil, windowMinutes: minutes)
+            }
+            return SavedAccountQuota(title: CodexQuotaPresentation(quota).title,
                               remaining: quota.remainingPercent,
-                              resetsAt: quota.resetsAt, windowMinutes: quota.windowMinutes)
+                              resetsAt: quota.resetsAt, windowMinutes: quota.windowMinutes,
+                              warning: quota.warning, critical: quota.critical)
         }
+    }
+
+    private func currentCard(_ account: CodexAccount, _ snapshot: CodexSnapshot) -> some View {
+        let info = account.subscription
+        let now = clock ?? .now
+        let status = account.billingStatus(at: now)
+        let advice = CodexQuotaAdvisor.advice(snapshot, threshold: quotaThreshold, now: clock ?? .now)
+        let expiry = account.resetCredits?.cards?.compactMap(\.expiresAt).min()
+        let fields: [(String, String?)] = [
+            ("方案", info?.plan ?? account.plan),
+            ("计费周期", CurrentAccountCard.join(CurrentAccountCard.period(info?.period), info?.currency)),
+            ("订阅状态", CurrentAccountCard.join(status.title, status != .free && info?.delinquent == false ? L("无欠费") : nil)),
+            ("本期到期", info?.expires.map { DisplayFormat.billingDate($0, year: true, time: true) }),
+            ("工作区", CurrentAccountCard.join(info?.structure == "personal" ? L("个人") : info?.structure,
+                                             info?.role == "owner" ? L("所有者") : info?.role)),
+            ("额度重置卡", CurrentAccountCard.credits(account.resetCredits?.availableCount, expiry: expiry)),
+            ("登录方式", "Codex · ChatGPT"),
+            ("账号创建", info?.created.map { DisplayFormat.billingDate($0, year: true) })
+        ]
+        let cancelled = status == .ending ? account : snapshot.accounts.first { $0.billingStatus(at: now) == .ending }
+        return CurrentAccountCard(email: privacy.account(account.email), plan: account.plan ?? info?.plan,
+            checked: account.checkedAt, quotas: quotas(account), subscription: info,
+            cancellation: cancelled.map { (privacy.account($0.email), $0.subscription?.renewalDate(.ending)) },
+            fields: fields, advice: advice, target: advice?.target.map { privacy.account(CodexQuotaAdvisor.label($0, in: snapshot)) })
     }
 
     private func accountCard(_ account: CodexAccount, snapshot: CodexSnapshot) -> some View {
         let detail = account.label == account.email ? "" : account.email
         let quotas = self.quotas(account)
+        let status = account.billingStatus(at: clock ?? .now)
         return SavedAccountCard(label: account.label, detail: detail, plan: account.plan,
                                 currentBadge: account.id == snapshot.currentID ? "当前登录" : nil,
                                 quotas: quotas, usageNote: account.usesAPIKey ? "API 按量计费，无五小时或周额度" : nil,
                                 usageError: account.usesAPIKey ? nil : account.usageError, checkedAt: account.checkedAt,
+                                renewal: account.subscription?.renewalText(status) ?? status.title, renewalAttention: status.attention,
                                 canSwitch: CodexAccountSwitching.canSwitch(to: account.id, in: snapshot),
                                 resetCards: account.resetCredits?.cards?.map {
                                     .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡",

@@ -21,13 +21,9 @@
 - **验证**：12-17 单元与虚拟机各项通过（明细见 git）。未验证：小组件只验试验包，`build-dmg.sh` 的小组件架构核对未经打包。本机网络与 Helper 未动。
 - **颜色（12-19，用户定）**：状态色用桌面卡片的值（`DS.ok`/`warn`/`fail`）；延迟单独一套，取菜单栏 `MenuPalette`（`Verdict.latencyColor`），两者不混用。少用红字：数字用正文色，状态由进度条表达；破坏性操作用普通按钮，红色只在确认框。
 - **面板与请求表（12-20）**：常驻视图各在独立 `NSHostingView` 用 `isHidden` 切换（`PanelKeptHost`），切换不写 UserDefaults，列设置用 `StoredData`；最近、活动为原生 `NativeRequestTable`。实时数据下切回最近仍有一次约 125 ms，来源未定位。
-- **账号页改版（交给 Codex）**：已做 `bf16dee5`：账号为一张列表（`SavedAccountsGrid`、`SavedAccountQuotaCell`），过了重置时刻显示“已重置 · 待刷新”，超 30 分钟标“已过期”。待做（Claude、ChatGPT 两页同结构）：
-  - 列表上方加“当前账号”卡：首行邮箱、方案标签、更新时间；三栏主数据（数字 26 pt 半粗正文色，4 pt 进度条，下写“重置于 04:30 · 41 分钟后”）：5 小时、7 天，第三栏 Claude 为“7 天窗口构成”、ChatGPT 为“订阅续费”。
-  - 卡内次要信息为 4×2 网格（标签 11 pt `ink2` 在上，值 13 pt）。Claude：订阅（方案·计费周期·状态）、续费、超额用量、额度重置券、登录方式、今日用量（`TokenUsage` 按账号）、本次使用（`ClaudeAccountTimeline`）、账号创建；ChatGPT：方案、计费周期·币种、订阅状态（含欠费）、本期到期、工作区·角色、额度重置卡、登录方式、账号创建。
-  - 卡底一行建议：粗体结论加原因（“建议保留当前账号”“建议切换到 x”），ChatGPT 不再续费时改为到期提醒。列表加“续费”列（Claude 无日期时写 App Store；ChatGPT 已取消续费用 `attention` 色）。颜色阈值改用服务端 `meter.warning`/`critical`，不再固定 20%。
-  - 数据（12-20 本机实测字段名）：Claude 网页会话（`ClaudeDesktopUsage`）`organizations/{uuid}/subscription_details`：`status`、`billing_interval`、`next_charge_date`、`plan_ending_at`、`app_store_app`（非空即应用商店订阅、无续费日）；用量接口去掉 `skip_spend=1` 后有 `seven_day_breakdown.rows[]`（`display_name`、`percent_of_limit`）、`meter`、`extra_usage`、`spend`、`cedar_ember`。
-  - ChatGPT：`chatgpt.com/backend-api/accounts/check/v4-2023-04-27`，头 `Authorization: Bearer` 加 `chatgpt-account-id`（取自 Codex 的 `auth.json`），`accounts.<id>.entitlement` 有 `expires_at`、`renews_at`、`cancels_at`、`billing_period`、`billing_currency`、`subscription_plan`、`is_delinquent`；`account` 有 `plan_type`、`is_trial`、`structure`、`account_user_role`、`created_time`；另一子对象有 `will_renew`。
-  - 约束：以上均为未公开接口，字段全部可选，读失败不影响额度读取；在扩展内读取，经 `SluiceClaudeShared`/`SluiceCodexShared` 的结构传给应用；解析用夹具做单元测试，测试不读本机；样式稿在用户的 claude.ai 画布。验收：浅深色、中英文、最窄宽度快照，`DesignTokenLintTests` 通过。
+- **账号页改版（12-20）**：按用户提供的两张样稿，Claude 与 ChatGPT 共用当前账号卡、两档额度窗口、4×2 详情和建议。Claude 展示模型占比、按账号归属的今日 Token、当前使用时长和最近使用；680 pt 下最近使用以时钟图标并入续费列。本次使用从本轮 Sluice 观察到打开账号起算，休眠暂停，重新检测到关闭或切换后清零。ChatGPT 区分免费、试用、有效、欠费、取消续费和已到期。切换建议排除超过 30 分钟的读数和已知授权异常，列出当前重置时间与备用账号的最少剩余额度。
+- **数据与边界**：Claude 扩展读组织的 `subscription_details`、带明细的 `usage` 和 `account`，ChatGPT 扩展按账号 ID 读 `accounts/check/v4-2023-04-27`。新增信息可缺省，订阅读取失败仍显示额度。自动刷新按 Claude 组织或 ChatGPT 账号复用订阅信息 30 分钟，无数据时 3 分钟后可重试；手动刷新重新查。暂按已用百分比解释 `meter.warning/critical`，成对且 0 < warning < critical ≤ 1 时按比例换算，没有阈值时用主题色；ChatGPT 账期进度按续费或到期日向前推一个计费周期估算。应用与两扩展需配套更新，新字段才能显示。
+- **账号页验证**：离线夹具、额度与 Token 相关单元测试、`DesignTokenLintTests` 和 `SpecChecklistLintTests` 通过。核对 820/680 pt 中英文浅深色快照。未用真实账号验证未公开接口、阈值单位与实际账期，未在虚拟机或专用机验证，未打包发布，待用户逐页确认。
 - **下一步**：用户 12-18：应用稳定后不再开发界面；待用户确认；T-90 真机部分待真实 Wi-Fi 认证网络（见“需要真机确认”）；待用户定待办 35 的 IP 类型数据来源；下次发布等用户决定。
 
 ### 待办表

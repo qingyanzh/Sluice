@@ -16,6 +16,7 @@ struct SavedAccountsHeader: View {
     var summary: String? = nil
     /// The summary is the quota alert (said in the attention colour).
     var alerting = false
+    var compact = false
     let capture: () -> Void
     let add: () -> Void
     let refresh: () async throws -> AccountRefreshResult
@@ -44,13 +45,16 @@ struct SavedAccountsHeader: View {
                 // a lone button under the summary read as stray (user 12-19).
                 HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
                     Text("已保存账号").font(DS.usageLead).foregroundStyle(DS.ink)
+                    if compact { Text(verbatim: String(count)).foregroundStyle(DS.ink2) }
                     Spacer(minLength: DS.inline)
                     if count > 0 { Button("添加账号…", action: add).appHelp(addHelp) }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
-                    Text(count == 0 ? L("暂无已保存账号") : line).font(DS.body)
-                        .foregroundStyle(alerting ? Verdict.attention.color : DS.ink2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if !compact {
+                        Text(count == 0 ? L("暂无已保存账号") : line).font(DS.body)
+                            .foregroundStyle(alerting ? Verdict.attention.color : DS.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     // How a refresh went, for a moment, where the page says what is in effect.
                     if refreshing {
                         ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…"))
@@ -117,6 +121,9 @@ struct SavedAccountQuota {
     var resetsAt: Date? = nil
     var windowMinutes: Int? = nil
 
+    var warning: Double?
+    var critical: Double?
+
     func resetText(at now: Date) -> String? {
         guard let resetsAt else { return nil }
         guard windowMinutes == 300 || windowMinutes == 10_080 else {
@@ -140,10 +147,20 @@ struct SavedAccountQuota {
             : String(format: L("%lld 小时 %lld 分钟后重置"), minutes / 60, minutes % 60)
     }
 
-    /// The quota scale's colour (`DS.quotaTint`, its one definition); a quota not read yet
-    /// takes the scale's resting colour.
     var tint: Color {
-        DS.quotaTint(remaining: (remaining.flatMap { $0.isFinite ? $0 : nil } ?? 100) / 100)
+        guard let remaining, remaining.isFinite else { return DS.barTrack }
+        let used = 100 - remaining
+        let normal = AccentRole.progress.color
+        // Accept paired fractional thresholds as well as percentages. Only convert an
+        // unambiguous pair. A lone threshold retains the API's percentage scale.
+        let scale: Double
+        if let warning, let critical {
+            guard warning > 0, warning < critical, critical <= 100 else { return normal }
+            scale = critical <= 1 ? 100 : 1
+        } else { scale = 1 }
+        if let critical, critical > 0, used >= critical * scale { return Verdict.problem.fill }
+        if let warning, warning > 0, used >= warning * scale { return Verdict.attention.fill }
+        return normal
     }
 
     /// What is left as a percentage (`DisplayFormat`): rounded down, so it
@@ -168,6 +185,7 @@ struct SavedAccountQuota {
 /// commands in its menu. Every row of a list lines up under the same column titles
 /// (`SavedAccountsGrid`), so the titles are said once and the figures read down a column.
 struct SavedAccountCard: View {
+    @Environment(\.quotaClock) private var clock
     let label: String
     let detail: String
     var plan: String? = nil
@@ -176,6 +194,10 @@ struct SavedAccountCard: View {
     var usageNote: String? = nil
     var usageError: String? = nil
     var checkedAt: Date? = nil
+    var renewal: String?
+    @Environment(\.compactAccounts) private var compactAccounts
+    var recent: String?
+    var renewalAttention = false
     var canSwitch = true
     var canRefresh = true
     var refreshUnavailableHelp = "账号登录后可刷新"
@@ -196,7 +218,7 @@ struct SavedAccountCard: View {
 
     /// How old a reading may be before the row says it is out of date: the accounts refresh
     /// every 3 minutes (`AccountRefreshSchedule`), so older than this means they stopped.
-    static let staleAfter: TimeInterval = 30 * 60
+    static let staleAfter = QuotaAlertLine.staleAfter
 
     var body: some View {
         // One row of the list (`SavedAccountsGrid`): the account, each quota in its column, then
@@ -211,6 +233,20 @@ struct SavedAccountCard: View {
                 ForEach(Array(quotas.prefix(2).enumerated()), id: \.offset) { _, quota in
                     SavedAccountQuotaCell(quota: quota).frame(width: SavedAccountsGrid<EmptyView>.quotaWidth)
                 }
+            }
+            VStack(alignment: .leading, spacing: DS.inline / 2) {
+                Text(verbatim: renewal ?? DisplayFormat.none)
+                    .font(DS.body).foregroundStyle(renewalAttention ? Verdict.attention.color : DS.ink)
+                if compactAccounts, let recent, recent != DisplayFormat.none {
+                    Label { Text(verbatim: recent) } icon: { Image(systemName: "clock") }
+                        .font(DS.accountLabel).foregroundStyle(DS.ink2)
+                        .appHelp(L("最近使用") + " " + recent)
+                        .accessibilityLabel(L("最近使用") + " " + recent)
+                }
+            }.frame(width: SavedAccountsGrid<EmptyView>.renewalWidth, alignment: .leading)
+            if let recent, !compactAccounts {
+                Text(verbatim: recent).font(DS.footnote).foregroundStyle(DS.ink2)
+                    .frame(width: SavedAccountsGrid<EmptyView>.recentWidth, alignment: .leading)
             }
             actions.frame(width: SavedAccountsGrid<EmptyView>.actionsWidth, alignment: .trailing)
         }
@@ -248,20 +284,28 @@ struct SavedAccountCard: View {
             // Nothing read yet says so here, on the row's second line (a line of its own made
             // the row taller than the others).
             let unread = usageNote == nil && checkedAt == nil && resetCardCount == nil && resetCards == nil
-            let updated = checkedAt.map { String(format: L("%@ 更新"), DisplayFormat.moment($0)) } ?? (unread ? L("尚未读取额度") : nil)
+            let updated = checkedAt.map { date in
+                let moment = DisplayFormat.moment(date, now: clock ?? .now)
+                return compactAccounts ? moment : String(format: L("%@ 更新"), moment)
+            } ?? (unread ? L("尚未读取额度") : nil)
             let second = [plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? "", privacy.account(detail),
                           usageNote == nil ? updated ?? "" : ""].filter { !$0.isEmpty }
-            let stale = usageNote == nil && checkedAt.map { Date().timeIntervalSince($0) > Self.staleAfter } == true
+            let stale = usageNote == nil && checkedAt.map { (clock ?? .now).timeIntervalSince($0) > Self.staleAfter } == true
             if let usageError {
                 Text(L(usageError)).font(DS.footnote).foregroundStyle(Verdict.attention.color)
                     .lineLimit(1).truncationMode(.tail).appHelp(L(usageError))
             } else if stale, let checkedAt {
                 // Out of date: said in words, the figures beside it are this old.
                 let head = [plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? "", privacy.account(detail)].filter { !$0.isEmpty }
-                (Text(verbatim: head.isEmpty ? "" : head.joined(separator: " · ") + " · ")
-                 + Text(String(format: L("已过期 · %@"), DisplayFormat.moment(checkedAt))).foregroundStyle(Verdict.attention.color))
-                    .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).monospacedDigit()
-                    .appHelp(L("更新于：") + DisplayFormat.dateTime(checkedAt))
+                let expired = String(format: L("已过期 · %@"), DisplayFormat.moment(checkedAt, now: clock ?? .now))
+                HStack(spacing: DS.inline / 2) {
+                    if !head.isEmpty && !compactAccounts {
+                        Text(verbatim: head.joined(separator: " · ") + " ·").foregroundStyle(DS.ink2)
+                    }
+                    Text(verbatim: expired).foregroundStyle(Verdict.attention.color).layoutPriority(1)
+                }
+                .font(DS.footnote).lineLimit(1).monospacedDigit()
+                .appHelp(L("更新于：") + DisplayFormat.dateTime(checkedAt))
             } else if !second.isEmpty {
                 Text(second.joined(separator: " · ")).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(second.joined(separator: " · "))
@@ -310,11 +354,12 @@ struct SavedAccountCard: View {
     private var resetCardButton: some View {
         Button { showingResetCards = true } label: {
             HStack(spacing: 2) {
-                Text(String(format: L("重置卡 %d 张"), resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0)).monospacedDigit()
-                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(DS.ink2)
+                Image(systemName: "ticket")
+                Text(verbatim: String(resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0)).monospacedDigit()
             }
         }
         .buttonStyle(.plain)
+        .fixedSize().accessibilityLabel(String(format: L("重置卡 %d 张"), resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0))
         .appHelp(L("额度重置卡"))
         .solidPopover(isPresented: $showingResetCards, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
@@ -343,7 +388,7 @@ struct SavedAccountCard: View {
     }
 
     private var actions: some View {
-        HStack(spacing: DS.inline) {
+        HStack(spacing: DS.inline / 2) {
             if refreshing {
                 ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…"))
             } else if let refreshResult {
@@ -355,7 +400,7 @@ struct SavedAccountCard: View {
             if let currentBadge {
                 Text(L(currentBadge)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize()
             } else {
-                Button("切换", action: activate).disabled(!canSwitch).appHelp("退出并切换账号")
+                Button("切换", action: activate).fixedSize().disabled(!canSwitch).appHelp("退出并切换账号")
             }
             Menu { commands } label: {
                 Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
@@ -482,10 +527,12 @@ struct SavedAccountQuotaLine: View {
 /// carries the state; red figures read as alarm, user 12-19). A window whose reset time has
 /// passed since the reading says so (已重置 · 待刷新) instead of showing the old figure.
 struct SavedAccountQuotaCell: View {
+    @Environment(\.quotaClock) private var clock
     let quota: SavedAccountQuota
     var body: some View {
         TimelineView(.everyMinute) { context in
-            let reset = quota.resetsAt.map { $0 <= context.date } ?? false
+            let now = clock ?? context.date
+            let reset = quota.resetsAt.map { $0 <= now } ?? false
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
                     if quota.remaining == nil {
@@ -498,7 +545,7 @@ struct SavedAccountQuotaCell: View {
                         Text(verbatim: quota.leftText).foregroundStyle(DS.ink)
                     }
                     Spacer(minLength: 4)
-                    Text(verbatim: reset ? L("待刷新") : Self.shortReset(quota, now: context.date))
+                    Text(verbatim: reset ? L("待刷新") : Self.shortReset(quota, now: now))
                         .font(DS.footnote).foregroundStyle(DS.ink2)
                 }
                 .font(DS.body).monospacedDigit().lineLimit(1)
@@ -508,7 +555,7 @@ struct SavedAccountQuotaCell: View {
                     ThemeBar(fraction: (quota.remaining ?? 0) / 100, fill: quota.tint, height: 4)
                 }
             }
-            .appHelp([quota.resetText(at: context.date), quota.resetsAt.map { L("重置于") + " " + DisplayFormat.dateTime($0) }]
+            .appHelp([quota.resetText(at: now), quota.resetsAt.map { L("重置于") + " " + DisplayFormat.dateTime($0) }]
                 .compactMap { $0 }.joined(separator: "\n"))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(L(quota.title) + "，" + (reset ? L("已重置，待刷新") : quota.leftDescription))
@@ -518,34 +565,46 @@ struct SavedAccountQuotaCell: View {
     /// When it resets, short (`DisplayFormat`): the time on the same day ("04:30"), else the day.
     static func shortReset(_ quota: SavedAccountQuota, now: Date) -> String {
         guard let date = quota.resetsAt else { return "" }
-        return Calendar.current.isDate(date, inSameDayAs: now) ? DisplayFormat.moment(date, now: now) : DisplayFormat.date(date, now: now)
+        return Calendar.current.isDate(date, inSameDayAs: now) ? DisplayFormat.moment(date, now: now) : DisplayFormat.billingDate(date)
     }
 }
 
 /// The saved accounts, each its own group on the page (`SavedAccountCard`). `quotaTitles` is
 /// kept for the call sites.
 struct SavedAccountsGrid<Content: View>: View {
-    var quotaTitles: [String] = [L("五小时额度"), L("周额度")]
+    @State private var compact = false
+    var showRecent = false
+    var quotaTitles: [String] = [L("5 小时窗口"), L("7 天窗口")]
     @ViewBuilder var content: Content
     /// The list's columns: each quota and the account's actions keep one width, so the figures
     /// read down a column; the account takes the rest.
-    static var quotaWidth: CGFloat { 132 }
-    static var actionsWidth: CGFloat { 136 }
-    static var columnGap: CGFloat { 18 }
+    static var minimumWithRecent: CGFloat {
+        actionsWidth * 2 + quotaWidth * 2 + renewalWidth + recentWidth + columnGap * 5
+    }
+    static var recentWidth: CGFloat { 76 }
+    static var quotaWidth: CGFloat { 108 }
+    static var renewalWidth: CGFloat { 84 }
+    static var actionsWidth: CGFloat { 132 }
+    static var columnGap: CGFloat { DS.gap }
     var body: some View {
-        // All accounts in one group, as one list under its column titles (one group per account
-        // before 12-20).
+        let minimum = Self.minimumWithRecent
         Section {
             HStack(spacing: Self.columnGap) {
                 Text("账号").frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(Array(quotaTitles.prefix(2).enumerated()), id: \.offset) { _, title in
                     Text(verbatim: title).frame(width: Self.quotaWidth, alignment: .leading)
                 }
+                Text("续费").frame(width: Self.renewalWidth, alignment: .leading)
+                if showRecent && !compact { Text("最近使用").frame(width: Self.recentWidth, alignment: .leading) }
                 Color.clear.frame(width: Self.actionsWidth, height: 1)
             }
             .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
             .accessibilityHidden(true)
-            content
+            .onGeometryChange(for: Bool.self) { $0.size.width < minimum } action: { compact = $0 }
+            content.environment(\.compactAccounts, compact)
+        } footer: {
+            Text(L(showRecent ? "额度每 3 分钟刷新，用量来自本机 Claude Code 记录。" : "额度来自 Codex，订阅来自 ChatGPT 账户，每 3 分钟刷新。"))
+                .font(DS.accountLabel).foregroundStyle(DS.ink2)
         }
     }
 
@@ -648,6 +707,7 @@ struct ThemeBar: View {
 extension EnvironmentValues {
     /// The time a quota countdown is read at; nil is now. Snapshots pin it, so the text does not
     /// drift with how long a run takes (12-14).
+    @Entry var compactAccounts = false
     @Entry var quotaClock: Date? = nil
 }
 

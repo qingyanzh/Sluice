@@ -36,7 +36,7 @@ enum ClaudeDesktopUsage {
 
     private static let missing = ClaudeUsage.Failure.desktopLoginPending
 
-    static func query(directory: URL,
+    static func query(directory: URL, cachedBilling: ClaudeBilling? = nil, now: Date = .now,
                       readSession: @escaping @Sendable (URL) throws -> Session = { try session(in: $0) },
                       readAPI: @escaping @Sendable (URL) throws -> Result? = { try ClaudeDesktopAPI.read(in: $0) },
                       requireDesktop: @escaping @Sendable () throws -> Void = {},
@@ -77,18 +77,24 @@ enum ClaudeDesktopUsage {
         guard let organization, UUID(uuidString: organization.uuid) != nil else {
             throw ClaudeUsage.Failure(message: "先在 Claude 桌面端选择要查看的账号")
         }
-        async let quotaData = request("organizations/\(organization.uuid)/usage?cedar_ember=1&skip_spend=1")
+        async let quotaData = request("organizations/\(organization.uuid)/usage?cedar_ember=1")
+        let cached = cachedBilling?.reusable(for: organization.uuid, now: now) == true ? cachedBilling : nil
+        async let billing: Data? = cached == nil ? try? request("organizations/\(organization.uuid)/subscription_details") : nil
         async let accountReply = request("account")
         let (data, accountData) = try await (quotaData, accountReply)
         let snapshot = try ClaudeUsage.decodeResponse(data)
         guard let account = try? JSONDecoder().decode(Account.self, from: accountData),
               account.email_address.contains("@") else { throw ClaudeUsage.Failure.invalidResponse }
+        let subscription = await billing
         let after = try await Task.detached { try readSession(directory) }.value
         try requireDesktop()
         guard session == after else {
             throw ClaudeUsage.Failure(message: "Claude 桌面账号已变化，刷新")
         }
-        return Result(snapshot: snapshot, email: account.email_address, plan: organization.plan, resetCredits: resetCredits(data))
+        var result = Result(snapshot: snapshot, email: account.email_address, plan: organization.plan, resetCredits: resetCredits(data))
+        result.details = details(usage: data, subscription: subscription, account: accountData, organization: organization.uuid, now: now)
+        if let cached { result.details?.billing = cached }
+        return result
     }
 
     static func loginStatus(in directory: URL, allowInteraction: Bool = false,

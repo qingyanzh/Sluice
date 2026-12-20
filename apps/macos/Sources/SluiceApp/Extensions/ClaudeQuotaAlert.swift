@@ -67,7 +67,8 @@ enum ClaudeQuotaAdvisor {
                      threshold: Int, now: Date = .now) -> (key: String, remaining: Double)? {
         let line = 100 - Double(threshold)
         return keys.filter { $0 != active }.compactMap { key -> (String, Double, Date)? in
-            guard let snapshot = reading(usage[key]) else { return nil }
+            guard let snapshot = reading(usage[key]), QuotaAlertLine.fresh(snapshot.checkedAt, now: now),
+                  (usage[key]?.details?.billing?.ending ?? .distantFuture) > now else { return nil }
             let left = [snapshot.session, snapshot.week].compactMap { remaining($0, now: now) }
             guard !left.isEmpty, let tight = left.min(), tight > line else { return nil }
             return (key, tight, snapshot.checkedAt)

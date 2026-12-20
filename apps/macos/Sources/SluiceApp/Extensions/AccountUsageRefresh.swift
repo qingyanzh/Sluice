@@ -34,8 +34,34 @@ struct ClaudeAccountUsageEntry: Codable {
     var plan: String?
     var authentication: String?
     var resetCredits: ClaudeResetCredits?
+    var details: ClaudeAccountDetails?
     var usesCodeLogin: Bool?
     var usesAPIBilling: Bool { authentication == "apiKey" || authentication == "console" }
+}
+
+/// Time observed in this run of Sluice. Pauses do not change historical token attribution.
+struct ClaudeSession: Equatable {
+    private(set) var key: String?
+    private var started: Date?
+    private var accumulated: TimeInterval = 0
+
+    mutating func observe(_ account: String?, paused: Bool, at now: Date) {
+        if key != account {
+            key = account
+            accumulated = 0
+            started = nil
+        }
+        if paused, let started {
+            accumulated += max(0, now.timeIntervalSince(started))
+            self.started = nil
+        } else if !paused, account != nil, started == nil {
+            started = now
+        }
+    }
+
+    func elapsed(at now: Date) -> TimeInterval {
+        accumulated + (started.map { max(0, now.timeIntervalSince($0)) } ?? 0)
+    }
 }
 
 struct AccountRefreshSchedule {
@@ -111,6 +137,16 @@ final class AccountUsageRefresh: ObservableObject {
     /// The Mac or its display is asleep: nobody sees the quotas, and a dark wake must not
     /// spend the network on them. Refreshing resumes on wake.
     private(set) var paused = false
+    @Published private(set) var session = ClaudeSession()
+
+    /// Inactive desktop profiles normally have no running process. Only known failures
+    /// disqualify them, so a successful cached reading can still be proposed.
+    func candidates(_ keys: [String]) -> [String] {
+        keys.filter { key in
+            guard errors[key] == nil else { return false }
+            return gates[key]?.status?.loggedIn != false
+        }
+    }
     private let defaults: UserDefaults
     private let claudeRequest: (ClaudeExtensionRequest) async throws -> ClaudeExtensionReply
     private let claudeAvailable: () -> Bool
@@ -161,12 +197,17 @@ final class AccountUsageRefresh: ObservableObject {
     }
 
     func stop() {
+        session = ClaudeSession()
         task?.cancel(); task = nil
         codexTask?.cancel(); codexTask = nil
     }
 
     /// The system or the display went to sleep (true) or woke (false).
-    func setPaused(_ asleep: Bool) { paused = asleep }
+    func setPaused(_ asleep: Bool, now: Date = .now) {
+        paused = asleep
+        if asleep { session.observe(session.key, paused: true, at: now) }
+        // Resume once detection has confirmed which profile is still open.
+    }
 
     func tick(now: Date = .now) async {
         guard !paused, !Task.isCancelled else { return }
@@ -228,6 +269,7 @@ final class AccountUsageRefresh: ObservableObject {
     }
 
     func desktopClosed() {
+        session = ClaudeSession()
         noteClaudeAccount(nil)
         if let activeClaudeProfile { markInactive(activeClaudeProfile) }
         activeClaudeProfile = nil
@@ -237,6 +279,9 @@ final class AccountUsageRefresh: ObservableObject {
         guard !Task.isCancelled else { return nil }
         let active = await activeClaudeKey()
         guard !Task.isCancelled else { return nil }
+        var observed = session
+        observed.observe(active, paused: paused, at: .now)
+        if observed != session { session = observed }
         noteClaudeAccount(active)
         if activeClaudeProfile != active {
             if let activeClaudeProfile { markInactive(activeClaudeProfile) }
@@ -332,7 +377,9 @@ final class AccountUsageRefresh: ObservableObject {
         do {
             guard await detectClaudeProfile() == active else { throw ClaudeUsage.Failure.desktopNotRunning }
             try Task.checkCancellation()
-            let reply = try await claudeRequest(.init(.desktopUsage, directory: directory(key), allowInteraction: allowInteraction))
+            var request = ClaudeExtensionRequest(.desktopUsage, directory: try directory(key), allowInteraction: allowInteraction)
+            if !allowInteraction { request.cachedBilling = usage[key]?.details?.billing }
+            let reply = try await claudeRequest(request)
             guard let result = reply.desktopUsage else { throw ClaudeUsage.Failure.invalidResponse }
             try Task.checkCancellation()
             guard await detectClaudeProfile() == active else { throw ClaudeUsage.Failure.desktopNotRunning }
@@ -354,7 +401,7 @@ final class AccountUsageRefresh: ObservableObject {
     func record(_ result: ClaudeDesktopUsageResult, for key: String) {
         var cache = usage
         cache[key] = .init(snapshot: result.snapshot, email: result.email, plan: result.plan,
-                           authentication: result.authentication, resetCredits: result.resetCredits)
+                           authentication: result.authentication, resetCredits: result.resetCredits, details: result.details)
         if let data = try? JSONEncoder().encode(cache) { defaults.set(data, forKey: "claudeDesktop.directUsage") }
         errors.removeValue(forKey: key)
         if key == activeClaudeProfile { checkQuota() }
@@ -363,7 +410,7 @@ final class AccountUsageRefresh: ObservableObject {
     /// Re-judges the quota alert from the cached readings (after a reading, a switch or a
     /// change of the alert line).
     func checkQuota() {
-        quotaWatch?.evaluate(active: activeClaudeProfile, keys: savedClaudeKeys, usage: usage)
+        quotaWatch?.evaluate(active: activeClaudeProfile, keys: candidates(savedClaudeKeys), usage: usage)
     }
     func clearError(_ key: String) { errors.removeValue(forKey: key) }
 }

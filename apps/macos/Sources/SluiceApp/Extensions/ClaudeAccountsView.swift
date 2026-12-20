@@ -1,3 +1,4 @@
+import SluiceMenuKit
 import AppKit
 import SwiftUI
 import SluiceClaudeShared
@@ -26,6 +27,7 @@ struct ClaudeAccountsView: View {
 
     @AppStorage("claudeDesktop.profiles") private var storedProfiles = Data()
     @AppStorage("claudeDesktop.lastOpened") private var lastOpened = ""
+    @Environment(\.quotaClock) private var clock
     @PrivacySetting private var privacy
     private var enabled: Bool { extensionManager.enabled }
     /// Whether the default account is listed, and the note people gave it ("" shows the
@@ -90,6 +92,9 @@ struct ClaudeAccountsView: View {
                   ClaudeDesktopSession.runningPID == nil else { return }
             current = nil
             refresher.desktopClosed()
+        }
+        .task(id: enabled && part == .accounts) {
+            if enabled && part == .accounts && !extensionManager.previewMode { await tokens.keepFresh() }
         }
         .task(id: enabled) {
             guard enabled else { return }
@@ -184,9 +189,13 @@ struct ClaudeAccountsView: View {
                 }
             }
             if enabled && extensionManager.installed {
+                if let active = current?.storageKey ?? previewActive, let entry = usage[active],
+                   entry.usesCodeLogin != true, !entry.usesAPIBilling {
+                    currentCard(active, entry)
+                }
                 SavedAccountsHeader(openTitle: "打开 Claude", addHelp: L("添加账号将重新打开 Claude，先保存工作"),
                                     refreshHelp: L(refresher.canRefreshSavedClaude ? "检查登录并刷新已保存账号的额度和重置卡" : "检查本机 Claude 登录状态"),
-                                    count: (defaultSaved ? 1 : 0) + profiles.count, summary: alertLine ?? summary, alerting: alertLine != nil,
+                                    count: (defaultSaved ? 1 : 0) + profiles.count, summary: alertLine ?? summary, alerting: alertLine != nil, compact: current != nil || previewActive != nil,
                                     capture: { Task { await captureAccount() } },
                                     add: { Task { await addAccount() } },
                                     refresh: { try await refreshStatus() },
@@ -196,7 +205,7 @@ struct ClaudeAccountsView: View {
                                     settings: { showingSettings = true })
                     .disabled(pendingLogin != nil || extensionManager.blocksInput)
                 // All accounts in one list under its column titles (`SavedAccountsGrid`).
-                SavedAccountsGrid {
+                SavedAccountsGrid(showRecent: true) {
                     if defaultSaved {
                         accountCard(destination: .standard, profile: nil)
                     }
@@ -221,7 +230,7 @@ struct ClaudeAccountsView: View {
         guard let entry = usage[current.storageKey], entry.usesAPIBilling != true, let session = entry.snapshot?.session else {
             return String(format: L("当前 %@"), name)
         }
-        let quota = quota(title: L("五小时额度"), window: session, windowMinutes: 300)
+        let quota = SavedAccountQuota(title: L("五小时额度"), remaining: session.remaining)
         return String(format: L("当前 %@，五小时额度%@"), name, quota.leftDescription)
     }
 
@@ -249,7 +258,7 @@ struct ClaudeAccountsView: View {
     private var quotaAdvice: ClaudeQuotaAdvice? {
         guard let active = current?.storageKey ?? previewActive else { return nil }
         let keys = (defaultSaved ? ["default"] : []) + profiles.map { $0.id.uuidString }
-        return ClaudeQuotaAdvisor.advice(active: active, keys: keys, usage: usage, threshold: quotaThreshold)
+        return ClaudeQuotaAdvisor.advice(active: active, keys: refresher.candidates(keys), usage: usage, threshold: quotaThreshold, now: clock ?? .now)
     }
 
     private var quotaMenu: some View {
@@ -283,6 +292,68 @@ struct ClaudeAccountsView: View {
         UUID(uuidString: key).map(Destination.saved) ?? .standard
     }
 
+    private func windows(_ entry: UsageEntry?) -> [SavedAccountQuota] {
+        if entry?.usesAPIBilling == true { return [] }
+        func reading(_ title: String, _ window: ClaudeUsage.Window?, _ minutes: Int) -> SavedAccountQuota {
+            .init(title: L(title), remaining: window?.remaining, resetsAt: window?.reset, windowMinutes: minutes,
+                  warning: entry?.details?.warning, critical: entry?.details?.critical)
+        }
+        return [reading("五小时额度", entry?.snapshot?.session, 300), reading("周额度", entry?.snapshot?.week, 10_080)]
+    }
+
+    private var timeline: ClaudeAccountTimeline {
+        extensionManager.previewMode ? .init() : .current
+    }
+
+    private func recent(_ key: String) -> String {
+        if key == (current?.storageKey ?? previewActive) { return L("使用中") }
+        let marks = timeline.marks
+        guard let index = marks.lastIndex(where: { $0.account == key }) else { return DisplayFormat.none }
+        return DisplayFormat.moment(marks[min(index + 1, marks.count - 1)].date)
+    }
+
+    /// A desktop profile key identifies one account even when several profiles share an email.
+    private func todayTokens(_ key: String, email: String) -> Int? {
+        guard !extensionManager.previewMode, tokens.updatedAt != nil else { return nil }
+        let history = timeline, sole = soleAccountKey
+        let unique = usage.values.filter { $0.email?.caseInsensitiveCompare(email) == .orderedSame }.count == 1
+        let report = tokens.report(.claude, key: attributionKey + "|profiles") { event in
+            TokenUsageStore.claudeAccountKey(event, timeline: history, soleAccount: sole)
+        }
+        let accounts = report.buckets(.day).last?.breakdown.accounts ?? []
+        var total = TokenCounts()
+        for line in accounts where line.name == key || (unique && TokenLogins.email(line.name)?.caseInsensitiveCompare(email) == .orderedSame) {
+            total += line.counts
+        }
+        return total.total
+    }
+
+    private func currentCard(_ key: String, _ entry: UsageEntry) -> some View {
+        let details = entry.details ?? ClaudeAccountDetails()
+        let email = displayLabel(destination(forKey: key))
+        let today = todayTokens(key, email: email)
+        let extra = details.extraEnabled == false ? L("未开启") :
+            details.extraPercent.map { DisplayFormat.percent($0 / 100, rounding: .down) } ?? (details.extraEnabled == true ? L("已开启") : nil)
+        let status = details.billing?.status == "active" ? L("有效") : details.billing?.status
+        let cards = entry.resetCredits?.cards
+        let fields: [(String, String?)] = [
+            ("订阅", CurrentAccountCard.join(entry.plan, CurrentAccountCard.period(details.billing?.interval), status)),
+            ("续费", details.billing?.appStore == true ? L("由 App Store 管理") : details.billing?.renewalText),
+            ("超额用量", extra),
+            ("额度重置券", CurrentAccountCard.credits(entry.creditCount, expiry: cards?.map(\.expiresAt).min())),
+            ("登录方式", "Claude Desktop"),
+            ("今日用量", today.map { DisplayFormat.large($0) + " tokens" }),
+            ("本次使用", nil),
+            ("账号创建", details.created.map { DisplayFormat.billingDate($0, year: true) })
+        ]
+        let session = refresher.session
+        let advice = quotaAdvice
+        return CurrentAccountCard(email: privacy.account(email), plan: entry.plan, checked: entry.snapshot?.checkedAt,
+            quotas: windows(entry), claude: details, session: !extensionManager.previewMode && session.key == key ? session : nil,
+            fields: fields, advice: advice?.general,
+            target: advice?.target.map { privacy.account(displayLabel(destination(forKey: $0))) })
+    }
+
     private func accountCard(destination: Destination, profile: Profile?) -> some View {
         let entry = usage[destination.storageKey].flatMap { $0.usesCodeLogin == true ? nil : $0 }
         let snapshot = entry?.snapshot
@@ -295,18 +366,16 @@ struct ClaudeAccountsView: View {
                                 // The account open now says so on both services' pages (review 12-18: a faded 切换 here,
                                 // 当前登录 on ChatGPT's); 当前账号 while its sign-in is not confirmed yet.
                                 currentBadge: current == destination ? (refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : "当前账号") : nil,
-                                quotas: entry?.usesAPIBilling == true ? [] : [
-                                    quota(title: L("五小时额度"), window: snapshot?.session, windowMinutes: 300),
-                                    quota(title: L("周额度"), window: snapshot?.week, windowMinutes: 10_080),
-                                ],
+                                quotas: windows(entry),
                                 usageNote: entry?.usesAPIBilling == true ? "API 按量计费，无五小时或周额度" : nil,
                                 usageError: refresher.errors[destination.storageKey], checkedAt: snapshot?.checkedAt,
+                                renewal: entry?.details?.billing?.renewalText, recent: recent(destination.storageKey),
                                 canSwitch: current != destination,
                                 canRefresh: refresher.gates[destination.storageKey]?.canRefresh == true,
                                 refreshUnavailableHelp: "打开此账号并完成登录",
                                 resetCards: entry?.resetCredits?.cards.map {
                                     .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
-                                }, resetCardCount: entry?.resetCredits?.cards.reduce(0, { $0.addingReportingOverflow($1.count).overflow ? Int.max : $0 + $1.count }),
+                                }, resetCardCount: entry?.creditCount,
                                 tone: .orange,
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {
@@ -345,11 +414,6 @@ struct ClaudeAccountsView: View {
         feedback = "已保存当前账号"
         opening = false
         try? await refreshUsage(current)
-    }
-
-    private func quota(title: String, window: ClaudeUsage.Window?, windowMinutes: Int) -> SavedAccountQuota {
-        SavedAccountQuota(title: title, remaining: window?.remaining,
-                          resetsAt: window?.reset, windowMinutes: windowMinutes)
     }
 
     private func resetType(_ type: String) -> String {
@@ -506,4 +570,8 @@ struct ClaudeDefaultAccount: Equatable {
         Self(defaults).save(to: defaults)
         defaults.removeObject(forKey: legacyKey)
     }
+}
+
+private extension ClaudeAccountUsageEntry {
+    var creditCount: Int? { resetCredits?.cards.reduce(0, { $0.addingReportingOverflow($1.count).overflow ? Int.max : $0 + $1.count }) }
 }

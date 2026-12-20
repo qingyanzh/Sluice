@@ -548,7 +548,9 @@ final class CodexExtensionManager: ObservableObject {
             guard enabled, !busy, !Task.isCancelled else { return }
             let every = account.id == snapshot?.currentID ? currentEvery : AccountRefreshSchedule.interval
             guard refreshSchedule.isDue(account.id, checkedAt: account.checkedAt, now: now, interval: every) else { continue }
-            do { _ = try await refresh(.init(.refresh, accountID: account.id), now: now) }
+            var request = CodexExtensionRequest(.refresh, accountID: account.id)
+            request.reuseBilling = true
+            do { _ = try await refresh(request, now: now) }
             catch { /* Keep the last quota snapshot; retry at the next interval. */ }
         }
     }

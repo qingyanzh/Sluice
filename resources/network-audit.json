@@ -2121,6 +2121,13 @@
         [
           "async",
           "file",
+          ".task(id: enabled && part == .accounts) {",
+          1,
+          "8dec81554d0aa6b8601287f856cd751e7cb7fdbc0466955d9ff214a172bc3e2f"
+        ],
+        [
+          "async",
+          "file",
           ".task(id: enabled) {",
           1,
           "78d8b425bf336f425fd11b47e70e137ef897ffbfadf28e94f51cad7edd75002e"

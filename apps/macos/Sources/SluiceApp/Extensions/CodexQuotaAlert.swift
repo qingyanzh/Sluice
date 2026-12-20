@@ -35,6 +35,8 @@ enum CodexQuotaAdvisor {
                      now: Date = .now) -> (id: String, remaining: Double)? {
         let line = 100 - Double(threshold)
         return snapshot.accounts.filter { $0.id != active }.compactMap { account -> (String, Double, Date)? in
+            guard account.usageError == nil, QuotaAlertLine.fresh(account.checkedAt, now: now),
+                  ![.unpaid, .expired].contains(account.billingStatus(at: now)) else { return nil }
             let left = windows(account, now: now).map(\.left)
             guard let tight = left.min(), tight > line else { return nil }
             return (account.id, tight, account.checkedAt ?? .distantPast)

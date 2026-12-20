@@ -564,7 +564,7 @@ final class DesignTokenLintTests: XCTestCase {
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
             // The filled part of a share or progress bar.
-            "progress": ["AccountManagementComponents.swift": 1, "UpdateWindow.swift": 1],
+            "progress": ["AccountManagementComponents.swift": 2, "UpdateWindow.swift": 1],
             // A chart's chosen mark, the one data colour.
             "data": ["TokenUsageView.swift": 1],
         ]

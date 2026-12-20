@@ -78,7 +78,7 @@ import SluiceMenuKit
         defer { accountSuites.forEach { UserDefaults.standard.removePersistentDomain(forName: $0) } }
         // One moment for every account store: their reset times count from it and the pages'
         // countdowns read at it (`quotaClock`), so a slow run does not move them.
-        let accountsNow = Date()
+        let accountsNow = Self.tokenNow
         func accountDefaults(hidden: Bool, defaultEmail: Bool = true, legacyDefaultLabel: String? = nil) throws -> UserDefaults {
             let suite = "PageSnapshots.accounts.\(UUID().uuidString)"
             accountSuites.append(suite)
@@ -299,7 +299,7 @@ import SluiceMenuKit
         for (name, page) in pages where included(name) {
             // Each fixture window its own toolbar identifier: windows sharing one form a toolbar
             // family, which AppKit keeps in step (a page's inspector separator went in twice).
-            let host = NSHostingView(rootView: page.environment(\.windowToolbarID, "snapshot.\(name).\(dark)").environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
+            let host = NSHostingView(rootView: page.environment(\.quotaClock, accountsNow).environment(\.windowToolbarID, "snapshot.\(name).\(dark)").environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
             // The settings window and the panel are never narrower than 860 pt (the panel since its
             // sidebar is always there, 12-18).
             let window = SnapshotBaseline.window(width: name == "settings" || name.hasPrefix("requests") || name == "logs" ? max(860, pageWidth) : pageWidth, height: 640)
@@ -321,6 +321,8 @@ import SluiceMenuKit
         // text built when a view is made (the event list's notices) is English too. Whole pages at
         // 1180; the inspector groups in the 820 window their Chinese fixtures use.
         let englishFixtures: [(name: String, page: Bool, width: CGFloat, make: () -> AnyView)] = [
+            ("en-accounts-chatgpt-hidden", true, pageWidth, { AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()), part: .accounts, tool: .chatGPT).frame(height: 640).defaultAppStorage(hiddenStore)) }),
+            ("en-accounts-claude-hidden", true, pageWidth, { AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(hiddenStore)) }),
             ("en-accounts-claude-default", true, 1180, { AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(defaultStore).environment(\.quotaClock, accountsNow)) }),
             ("en-activity-k1-k4", true, 1180, { AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false, events: AppEvents(journal: nil))) }),
             ("en-activity-services", true, 820, { AnyView(Form {
@@ -340,21 +342,24 @@ import SluiceMenuKit
         defer { DisplayFormat.locale = dateLocale }
         DisplayFormat.locale = Locale(identifier: "en_US")
         for fixture in englishFixtures where included(fixture.name) {
-            try EnglishFixture.run {
-                let name = (fixture.page ? "page-" : "sheet-") + fixture.name
-                let host = NSHostingView(rootView: fixture.make().environment(\.windowToolbarID, "snapshot.\(fixture.name)").environment(core).defaultAppStorage(defaults)
-                    .environment(\.locale, Locale(identifier: "en_US")).environment(\.colorScheme, .light).tint(DS.accent)
-                    .background(fixture.page ? DS.page : DS.sheet).transaction(SnapshotBaseline.still))
-                let window = SnapshotBaseline.window(width: fixture.width, height: 640)
-                window.appearance = NSAppearance(named: .aqua)
-                window.contentView = host
-                SnapshotBaseline.settle(host, fixture: fixture.name, until: { !core.loadingIPInfo })
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                try SnapshotBaseline.check(bitmap, name: name)
-                SnapshotBaseline.liveCapture(window, name: name)
-                window.contentView = nil
-                window.toolbar = nil
+            for dark in fixture.name.hasSuffix("-hidden") ? [false, true] : [false] {
+                NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                try EnglishFixture.run {
+                    let name = (fixture.page ? "page-" : "sheet-") + fixture.name + (fixture.name.hasSuffix("-hidden") ? widthSuffix : "") + (dark ? "-dark" : "")
+                    let host = NSHostingView(rootView: fixture.make().environment(\.quotaClock, accountsNow).environment(\.windowToolbarID, "snapshot.\(fixture.name)").environment(core).defaultAppStorage(defaults)
+                        .environment(\.locale, Locale(identifier: "en_US")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent)
+                        .background(fixture.page ? DS.page : DS.sheet).transaction(SnapshotBaseline.still))
+                    let window = SnapshotBaseline.window(width: fixture.width, height: 640)
+                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                    window.contentView = host
+                    SnapshotBaseline.settle(host, fixture: fixture.name, until: { !core.loadingIPInfo })
+                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    try SnapshotBaseline.check(bitmap, name: name)
+                    SnapshotBaseline.liveCapture(window, name: name)
+                    window.contentView = nil
+                    window.toolbar = nil
+                }
             }
             XCTAssertFalse(Localization.isEnglish, "the language comes back after an English fixture")
         }
@@ -420,13 +425,19 @@ import SluiceMenuKit
 
     /// Two saved ChatGPT accounts: the one in use nearly out of its five-hour quota.
     static func codexNearLimit() -> CodexSnapshot {
-        // The page judges against the real clock, so the windows reset from now.
-        let now = Date()
+        let now = tokenNow
         func account(_ id: String, _ email: String, session: Double, week: Double) -> CodexAccount {
             var account = CodexAccount(id: id, label: email, email: email, workspace: id, plan: "plus")
             account.usage = [CodexQuota(name: "primary", usedPercent: session, windowMinutes: 300, resetsAt: now.addingTimeInterval(5_430)),
                              CodexQuota(name: "secondary", usedPercent: week, windowMinutes: 10_080, resetsAt: now.addingTimeInterval(300_000))]
-            account.checkedAt = tokenNow.addingTimeInterval(-120)
+            account.checkedAt = now.addingTimeInterval(-120)
+            var info = ChatGPTSubscription()
+            info.period = "monthly"; info.currency = "USD"; info.willRenew = id == "a"
+            info.plan = "ChatGPT Plus"; info.structure = "personal"; info.role = "owner"; info.delinquent = false
+            info.created = tokenNow; info.expires = now.addingTimeInterval(1_209_600)
+            info.renews = id == "a" ? info.expires : nil
+            account.subscription = info
+            account.resetCredits = .init(availableCount: 1, cards: nil)
             return account
         }
         return CodexSnapshot(accounts: [account("a", "aurora@example.com", session: 93, week: 41),
@@ -447,17 +458,20 @@ import SluiceMenuKit
         PrivacyDisplay.set(.account, hidden: hidden, in: store)
         if let legacyDefaultLabel { store.set(legacyDefaultLabel, forKey: ClaudeDefaultAccount.legacyKey) }
         store.set(try JSONEncoder().encode([ClaudeAccountProfile(id: claudeProfile, label: workEmail)]), forKey: "claudeDesktop.profiles")
-        // The page judges against the real clock, so the windows reset from now; read today at
+        // The stale account was read at
         // 00:05 (written as a time of day), the same whenever the snapshot runs.
         let now = date.timeIntervalSinceReferenceDate
         let checked = Calendar.current.startOfDay(for: date).addingTimeInterval(5 * 60).timeIntervalSinceReferenceDate
         func entry(_ email: String, _ plan: String, session: Double, week: Double) -> [String: Any] {
             ["email": email, "plan": plan,
-             "snapshot": ["checkedAt": checked, "session": ["remaining": session, "reset": now + 5_430],
+             "details": ["billing": ["organization": "fixture", "checkedAt": now, "interval": "monthly", "status": "active", "appStore": true], "extraEnabled": false,
+                         "warning": 70, "critical": 85, "created": now - 70_000_000,
+                         "shares": [["name": "Opus", "percent": 58], ["name": "Sonnet", "percent": 29], ["name": "Haiku", "percent": 5], ["name": "Other", "percent": 3]]],
+             "snapshot": ["checkedAt": email == workEmail ? checked : now - 120, "session": ["remaining": session, "reset": now + 5_430],
                           "week": ["remaining": week, "reset": now + 300_000]]]
         }
         var usage: [String: Any] = [claudeProfile.uuidString: entry(workEmail, "Max 5x", session: 80, week: 64)]
-        if defaultEmail { usage["default"] = entry("aurora@example.com", "Pro", session: 100, week: 26) }
+        if defaultEmail { usage["default"] = entry("aurora@example.com", "Pro", session: 12, week: 5) }
         store.set(try JSONSerialization.data(withJSONObject: usage), forKey: "claudeDesktop.directUsage")
     }
 

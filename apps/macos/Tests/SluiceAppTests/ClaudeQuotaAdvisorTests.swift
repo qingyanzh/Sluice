@@ -15,6 +15,27 @@ final class ClaudeQuotaAdvisorTests: XCTestCase {
         return .init(snapshot: snapshot, email: nil, plan: nil, authentication: authentication)
     }
 
+    func testStaleBackupCannotWinOverFreshReading() {
+        let usage = ["a": entry(session: 3, week: 4), "b": entry(session: 99, week: 99, checked: -1801),
+                     "c": entry(session: 42, week: 41, checked: -1800)]
+        let advice = ClaudeQuotaAdvisor.advice(active: "a", keys: ["a", "b", "c"], usage: usage, threshold: 90, now: now)
+        XCTAssertEqual(advice?.target, "c")
+    }
+
+    func testObservedTimeExcludesSleepAndResetsOnCloseAndSwitch() {
+        var session = ClaudeSession()
+        session.observe("a", paused: false, at: now)
+        session.observe("a", paused: true, at: now.addingTimeInterval(60))
+        session.observe("a", paused: true, at: now.addingTimeInterval(70))
+        session.observe("a", paused: false, at: now.addingTimeInterval(600))
+        XCTAssertEqual(session.elapsed(at: now.addingTimeInterval(610)), 70)
+        session.observe("b", paused: false, at: now.addingTimeInterval(620))
+        XCTAssertEqual(session.elapsed(at: now.addingTimeInterval(630)), 10)
+        session.observe(nil, paused: false, at: now.addingTimeInterval(650))
+        session.observe("b", paused: false, at: now.addingTimeInterval(700))
+        XCTAssertEqual(session.elapsed(at: now.addingTimeInterval(705)), 5)
+    }
+
     func testUnderTheLineGivesNoAdvice() {
         let usage = ["default": entry(session: 50, week: 80)]
         XCTAssertNil(ClaudeQuotaAdvisor.advice(active: "default", keys: ["default"], usage: usage, threshold: 90, now: now))

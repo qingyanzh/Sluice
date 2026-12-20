@@ -34,6 +34,12 @@ struct QuotaAdvice: Equatable {
 /// The alert line, the same choices for every service.
 enum QuotaAlertLine {
     static let defaultThreshold = 90
+    static let staleAfter: TimeInterval = 30 * 60
+
+    static func fresh(_ checked: Date?, now: Date) -> Bool {
+        guard let checked else { return false }
+        return (0...staleAfter).contains(now.timeIntervalSince(checked))
+    }
     /// The common lines, offered as one-click choices under the slider.
     static let choices = [80, 90, 95]
     /// Any whole percent in this range; a used-up window alerts on its own.

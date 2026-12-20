@@ -4,6 +4,29 @@ import SluiceClaudeShared
 @testable import SluiceClaudeExtension
 
 final class ClaudeDesktopUsageTests: XCTestCase {
+    func testOptionalBillingAndModelShares() {
+        let usage = Data(#"""
+        {"meter":{"warning":70,"critical":85},"extra_usage":{"is_enabled":false},
+         "seven_day_breakdown":{"rows":[null,{"display_name":"Opus","percent_of_limit":58},
+            {"display_name":"bad","percent_of_limit":-1}]}}
+        """#.utf8)
+        let billing = Data(#"{"status":"active","billing_interval":"month","app_store_app":"ios","next_charge_date":false}"#.utf8)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let details = ClaudeDesktopUsage.details(usage: usage, subscription: billing,
+            account: Data(#"{"created_at":"2024-03-11T10:12:15Z"}"#.utf8), organization: "a", now: now)
+        XCTAssertEqual(details.shares?.map(\.name), ["Opus"])
+        XCTAssertEqual(details.warning, 70)
+        XCTAssertEqual(details.critical, 85)
+        XCTAssertEqual(details.extraEnabled, false)
+        XCTAssertEqual(details.billing?.appStore, true)
+        XCTAssertNil(details.billing?.charge)
+        XCTAssertNotNil(details.created)
+        XCTAssertNil(ClaudeDesktopUsage.details(usage: usage, subscription: nil, account: Data(), organization: "a", now: now).billing?.status)
+        XCTAssertTrue(details.billing?.reusable(for: "a", now: now.addingTimeInterval(1799)) == true)
+        XCTAssertFalse(details.billing?.reusable(for: "b", now: now) == true)
+        XCTAssertFalse(details.billing?.reusable(for: "a", now: now.addingTimeInterval(1800)) == true)
+    }
+
     func testBankedResetCardsAreReadFromOfficialGrantsWithTheirOwnExpiry() throws {
         let data = Data(#"{"cedar_ember":{"eligible":true,"grants":[{"id":"full","clears":["five_hour","seven_day"],"resets_left":2,"ends_at":"2027-01-01T10:00:00.000Z","label":"Official offer"},{"id":"weekly","clears":["seven_day"],"resets_left":1,"ends_at":"2027-01-02T10:00:00Z"},{"id":"fable","clears":["five_hour"],"gives_back_weekly":true,"resets_left":1,"ends_at":"2027-01-01T10:00:00Z"},{"id":"expired","resets_left":1,"ends_at":"2020-01-01T00:00:00Z"},{"id":"paused","resets_left":1,"paused":true,"ends_at":"2027-01-01T10:00:00Z"},{"id":"used","resets_left":0,"ends_at":"2027-01-01T10:00:00Z"}]}}"#.utf8)
         let result = try XCTUnwrap(ClaudeDesktopUsage.resetCredits(data, now: Date(timeIntervalSince1970: 1_790_000_000)))
@@ -76,8 +99,10 @@ final class ClaudeDesktopUsageTests: XCTestCase {
             switch request.url?.path {
             case "/api/organizations":
                 data = Data(#"[{"uuid":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","plan_display_name":"Max"},{"uuid":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","name":"Hidden organization","capabilities":["claude_pro"]}]"#.utf8)
+            case "/api/organizations/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/subscription_details":
+                throw ClaudeUsage.Failure.invalidResponse
             case "/api/organizations/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/usage":
-                XCTAssertEqual(request.url?.query, "cedar_ember=1&skip_spend=1")
+                XCTAssertEqual(request.url?.query, "cedar_ember=1")
                 data = Data(#"{"five_hour":{"utilization":12},"seven_day":{"utilization":34}}"#.utf8)
             case "/api/account":
                 data = Data(#"{"email_address":"person@example.test"}"#.utf8)

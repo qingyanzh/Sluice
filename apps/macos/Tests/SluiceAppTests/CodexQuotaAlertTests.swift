@@ -20,6 +20,29 @@ final class CodexQuotaAlertTests: XCTestCase {
         CodexSnapshot(accounts: accounts, currentID: current, desktopRunning: true, credentialWarning: nil)
     }
 
+    func testUnusableAlternativesAreSkipped() {
+        var failed = account("failed", session: 0, week: 0)
+        failed.usageError = "expired"
+        var unpaid = account("unpaid", session: 0, week: 0)
+        unpaid.subscription = ChatGPTSubscription()
+        unpaid.subscription?.delinquent = true
+        let options = snapshot([account("a", session: 96, week: 30), failed, unpaid,
+                                account("stale", session: 0, week: 0, checked: -1801),
+                                account("fresh", session: 32, week: 35, checked: -1800)])
+        XCTAssertEqual(CodexQuotaAdvisor.advice(options, threshold: 90, now: now)?.target, "fresh")
+    }
+
+    func testBillingStatusDistinguishesFreeEndingExpiredAndUnpaid() {
+        var value = ChatGPTSubscription()
+        value.willRenew = false
+        value.expires = now.addingTimeInterval(30)
+        XCTAssertEqual(value.status(at: now, fallbackPlan: "free"), .free)
+        XCTAssertEqual(value.status(at: now, fallbackPlan: "plus"), .ending)
+        XCTAssertEqual(value.status(at: now.addingTimeInterval(30), fallbackPlan: "plus"), .expired)
+        value.delinquent = true
+        XCTAssertEqual(value.status(at: now, fallbackPlan: "plus"), .unpaid)
+    }
+
     func testTheMostUsedWindowOverTheLineDecidesAndTheRoomiestAccountIsSuggested() throws {
         let advice = try XCTUnwrap(CodexQuotaAdvisor.advice(snapshot([
             account("a", session: 92, week: 96),

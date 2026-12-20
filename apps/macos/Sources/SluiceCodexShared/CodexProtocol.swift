@@ -13,6 +13,8 @@ public struct CodexAccount: Codable, Identifiable, Equatable, Sendable {
     public var checkedAt: Date?
     public var usageError: String?
     public var resetCredits: CodexResetCredits?
+    public var subscription: ChatGPTSubscription?
+    public var billingCheckedAt: Date?
 
     public init(id: String, label: String, email: String, workspace: String, plan: String? = nil) {
         self.id = id; self.label = label; self.email = email; self.workspace = workspace
@@ -40,9 +42,12 @@ public struct CodexQuota: Codable, Equatable, Sendable {
     public var usedPercent: Double
     public var windowMinutes: Int?
     public var resetsAt: Date?
+    public var warning: Double?
+    public var critical: Double?
     public var remainingPercent: Double { max(0, min(100, 100 - usedPercent)) }
 
-    public init(name: String, usedPercent: Double, windowMinutes: Int?, resetsAt: Date?) {
+    public init(name: String, usedPercent: Double, windowMinutes: Int?, resetsAt: Date?, warning: Double? = nil, critical: Double? = nil) {
+        self.warning = warning; self.critical = critical
         self.name = name; self.usedPercent = usedPercent
         self.windowMinutes = windowMinutes; self.resetsAt = resetsAt
     }
@@ -66,6 +71,7 @@ public struct CodexExtensionRequest: Codable, Sendable {
     public var accountID: String?
     public var label: String?
     public var refreshUsage: Bool?
+    public var reuseBilling: Bool?
     public init(_ action: Action, accountID: String? = nil, label: String? = nil, refreshUsage: Bool? = nil) {
         self.action = action; self.accountID = accountID; self.label = label; self.refreshUsage = refreshUsage
     }
@@ -98,4 +104,21 @@ public struct CodexFailure: LocalizedError, Sendable {
     public let message: String
     public var errorDescription: String? { message }
     public init(_ message: String) { self.message = message }
+}
+
+public struct ChatGPTSubscription: Codable, Equatable, Sendable {
+    public var expires: Date?
+    public var renews: Date?
+    public var cancels: Date?
+    public var willRenew: Bool?
+    public var period: String?
+    public var currency: String?
+    public var plan: String?
+    public var delinquent: Bool?
+    public var trial: Bool?
+    public var structure: String?
+    public var role: String?
+    public var created: Date?
+    public var cancelled: Bool { willRenew == false || cancels != nil }
+    public init() {}
 }

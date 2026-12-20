@@ -69,6 +69,7 @@ public struct ClaudeDesktopUsageResult: Codable, Sendable {
     public let plan: String?
     public let authentication: String?
     public let resetCredits: ClaudeResetCredits?
+    public var details: ClaudeAccountDetails?
     public init(snapshot: ClaudeUsage.Snapshot, email: String, plan: String?, authentication: String? = nil, resetCredits: ClaudeResetCredits? = nil) {
         self.snapshot = snapshot; self.email = email; self.plan = plan; self.authentication = authentication; self.resetCredits = resetCredits
     }
@@ -112,6 +113,7 @@ public struct ClaudeExtensionRequest: Codable, Sendable {
     public var directory: URL?
     public var source: ClaudeUsage.Source?
     public var allowInteraction: Bool?
+    public var cachedBilling: ClaudeBilling?
     public var requiredDesktopPID: Int32?
     public init(_ action: Action, directory: URL? = nil, source: ClaudeUsage.Source? = nil, allowInteraction: Bool = false) {
         self.action = action; self.directory = directory; self.source = source; self.allowInteraction = allowInteraction
@@ -136,4 +138,39 @@ public struct ClaudeExtensionReply: Codable, Sendable {
         self.desktopUsage = desktopUsage; self.usage = usage; self.source = source; self.error = error; self.desktopStatus = desktopStatus
         self.capabilities = capabilities
     }
+}
+
+public struct ClaudeBilling: Codable, Sendable {
+    public let organization: String
+    public let checkedAt: Date
+    public var status: String?
+    public var interval: String?
+    public var charge: Date?
+    public var ending: Date?
+    public var appStore: Bool?
+    public init(organization: String, checkedAt: Date) {
+        self.organization = organization
+        self.checkedAt = checkedAt
+    }
+    public func reusable(for id: String, now: Date) -> Bool {
+        let available = status != nil || interval != nil || charge != nil || ending != nil || appStore != nil
+        let lifetime: TimeInterval = available ? 1800 : 180
+        return organization == id && (0..<lifetime).contains(now.timeIntervalSince(checkedAt))
+    }
+}
+
+public struct ClaudeAccountDetails: Codable, Sendable {
+    public struct Share: Codable, Sendable {
+        public let name: String
+        public let percent: Double
+        public init(name: String, percent: Double) { self.name = name; self.percent = percent }
+    }
+    public var billing: ClaudeBilling?
+    public var created: Date?
+    public var extraEnabled: Bool?
+    public var extraPercent: Double?
+    public var warning: Double?
+    public var critical: Double?
+    public var shares: [Share]?
+    public init() {}
 }

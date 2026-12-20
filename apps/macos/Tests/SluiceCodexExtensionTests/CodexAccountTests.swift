@@ -15,6 +15,26 @@ private final class MemoryVault: CodexCredentialVault {
 }
 
 final class CodexAccountTests: XCTestCase {
+    func testBillingSelectsOnlyTheRequestedAccount() throws {
+        let fixture = Data(#"""
+        {"accounts":{"other":{"subscription":{"will_renew":true}},"a":{
+          "entitlement":{"expires_at":"2027-01-08T09:12:00.000Z","renews_at":{},"billing_period":"monthly",
+                         "is_delinquent":true,"billing_currency":"USD","subscription_plan":"Plus"},
+          "account":{"created_time":1700000000,"structure":"personal","account_user_role":"owner"},
+          "subscription":{"will_renew":false}}}}
+        """#.utf8)
+        let value = try XCTUnwrap(ChatGPTBilling.parse(fixture, accountID: "a"))
+        XCTAssertTrue(value.cancelled)
+        XCTAssertEqual(value.plan, "Plus")
+        XCTAssertEqual(value.delinquent, true)
+        XCTAssertEqual(value.role, "owner")
+        XCTAssertEqual(value.created, Date(timeIntervalSince1970: 1_700_000_000))
+        XCTAssertNotNil(value.expires)
+        XCTAssertNil(value.renews)
+        XCTAssertNil(ChatGPTBilling.parse(fixture, accountID: "unknown"))
+        XCTAssertNil(ChatGPTBilling.parse(Data(), accountID: "a"))
+    }
+
     private var root: URL!
     private var home: URL!
     private var vault: MemoryVault!
@@ -32,6 +52,29 @@ final class CodexAccountTests: XCTestCase {
         let claims: [String: Any] = ["sub": subject, "email": subject + "@example.com", "https://api.openai.com/auth": ["chatgpt_plan_type": "plus"]]
         let encoded = try JSONSerialization.data(withJSONObject: claims).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         return try CodexCredential(JSONSerialization.data(withJSONObject: ["OPENAI_API_KEY": NSNull(), "tokens": ["id_token": "header." + encoded + ".signature", "account_id": workspace, "access_token": token, "refresh_token": "refresh-secret"]]))
+    }
+
+    func testAutomaticRefreshReusesBillingButManualRefreshBypassesIt() throws {
+        let store = try store()
+        try store.capture(credential("one", token: "fixture"))
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        func refresh(_ seconds: Double, reuse: Bool) throws {
+            try CodexUsageRefresh.run(in: store, indices: [0], query: { _ in
+                ([CodexQuota(name: "primary", usedPercent: 10, windowMinutes: 300, resetsAt: nil)], nil)
+            }, reuseBilling: reuse, now: date.addingTimeInterval(seconds), billing: { _ in
+                var value = ChatGPTSubscription()
+                value.plan = String(seconds)
+                return value
+            }, didUpdate: { _ in })
+        }
+        try refresh(0, reuse: true)
+        try refresh(1799, reuse: true)
+        XCTAssertEqual(store.accounts[0].subscription?.plan, "0.0")
+        XCTAssertEqual(store.accounts[0].checkedAt, date.addingTimeInterval(1799))
+        try refresh(1800, reuse: true)
+        XCTAssertEqual(store.accounts[0].subscription?.plan, "1800.0")
+        try refresh(1801, reuse: false)
+        XCTAssertEqual(store.accounts[0].subscription?.plan, "1801.0")
     }
 
     func testBatchQuotaRefreshUpdatesAllAccountsAndKeepsCacheForFailedAccount() throws {
@@ -221,9 +264,11 @@ final class CodexAccountTests: XCTestCase {
 
     func testQuotaSupportsMultipleBucketsAndMissingOptionalWindows() throws {
         let quotas = try CodexAccountServer.quotas(["rateLimitsByLimitId": [
-            "codex": ["primary": ["usedPercent": 25.0, "windowDurationMins": 300, "resetsAt": 1_800_000_000.0], "secondary": NSNull()],
+            "codex": ["meter": ["warning": 72, "critical": 91], "primary": ["usedPercent": 25.0, "windowDurationMins": 300, "resetsAt": 1_800_000_000.0], "secondary": NSNull()],
             "other": ["primary": ["usedPercent": 99.0]]
         ]])
+        XCTAssertEqual(quotas[0].warning, 72); XCTAssertEqual(quotas[0].critical, 91)
+        XCTAssertNil(quotas[1].warning)
         XCTAssertEqual(quotas.count, 2); XCTAssertEqual(quotas[0].remainingPercent, 75)
         XCTAssertEqual(quotas[0].windowMinutes, 300); XCTAssertNil(quotas[1].resetsAt)
         XCTAssertThrowsError(try CodexAccountServer.quotas([:]))

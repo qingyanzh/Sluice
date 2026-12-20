@@ -26,7 +26,7 @@ enum ClaudeExtensionMain {
                 guard let directory = request.directory, directory.isFileURL else { throw ClaudeUsage.Failure.missing }
                 let interaction = request.allowInteraction == true
                 let pid = request.requiredDesktopPID
-                reply = try await ClaudeExtensionReply(desktopUsage: ClaudeDesktopUsage.query(directory: directory,
+                reply = try await ClaudeExtensionReply(desktopUsage: ClaudeDesktopUsage.query(directory: directory, cachedBilling: request.cachedBilling,
                     readSession: { try ClaudeDesktopUsage.session(in: $0, readPassword: { try ClaudeDesktopUsage.storagePassword(allowInteraction: interaction) }) },
                     readAPI: { try ClaudeDesktopAPI.read(in: $0, allowInteraction: interaction) },
                     requireDesktop: {

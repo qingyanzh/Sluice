@@ -32,6 +32,15 @@ public enum DisplayFormat {
 
     // MARK: Dates and times
 
+    /// Compact billing dates for the renewal column, with the full date in account details.
+    public static func billingDate(_ date: Date, year: Bool = false, time: Bool = false) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        let day = String(format: "%02d-%02d", parts.month ?? 0, parts.day ?? 0)
+        let prefix = year ? String(format: "%04d-", parts.year ?? 0) : ""
+        let suffix = time ? String(format: " %02d:%02d", parts.hour ?? 0, parts.minute ?? 0) : ""
+        return prefix + day + suffix
+    }
+
     /// A day: "11月20日" / "Nov 20"; another year adds it: "2025年3月2日" / "Mar 2, 2025".
     public static func date(_ date: Date, now: Date = Date()) -> String {
         let sameYear = calendar.isDate(date, equalTo: now, toGranularity: .year)

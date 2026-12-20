@@ -218,9 +218,14 @@ final class CodexAccountServer {
                 let minutes = number(window["windowDurationMins"]).flatMap { value -> Int? in
                     value.isFinite && value > 0 && value < Double(Int.max) && value.rounded() == value ? Int(value) : nil
                 }
+                let meter = (window["meter"] ?? bucket["meter"] ?? result["meter"]) as? [String: Any]
+                func threshold(_ key: String) -> Double? {
+                    number(meter?[key]).flatMap { (0...100).contains($0) ? $0 : nil }
+                }
                 return CodexQuota(name: (bucket["limitName"] as? String ?? name) + " · " + key,
                                   usedPercent: used, windowMinutes: minutes,
-                                  resetsAt: number(window["resetsAt"]).flatMap { (0...4_102_444_800).contains($0) ? Date(timeIntervalSince1970: $0) : nil })
+                                  resetsAt: number(window["resetsAt"]).flatMap { (0...4_102_444_800).contains($0) ? Date(timeIntervalSince1970: $0) : nil },
+                                  warning: threshold("warning"), critical: threshold("critical"))
             }
         }
     }
