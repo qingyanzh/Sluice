@@ -199,7 +199,7 @@ struct LoginItemCard: View {
         FeatureCard(icon: "person.crop.circle", title: "登录时打开",
                     detail: needsApproval
                         ? "在“系统设置 › 通用 › 登录项”中允许 Sluice" : "登录 macOS 时自动打开 Sluice",
-                    isOn: Binding(get: { enabled }, set: set),
+                    isOn: Binding(get: { enabled }, set: { set($0) }),
                     status: error ?? "", statusOn: enabled,
                     statusTone: error == nil ? nil : Verdict.problem.color)
             .onAppear(perform: readStatus)

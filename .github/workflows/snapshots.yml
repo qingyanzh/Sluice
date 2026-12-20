@@ -49,6 +49,9 @@ jobs:
           sw_vers
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The core builds before the app; keep it when a later step fails.
+          cache-on-failure: true
       - name: Prepare folders
         run: |
           mkdir -p "$OUT/images" "$OUT/logs"
