@@ -30,7 +30,7 @@
 
 ### 1.1.1 本机虚拟机 CI
 
-GitHub Actions 停用期间，CI 在本机虚拟机里自动跑；检查清单只有一份 `scripts/ci/checks.sh`，`ci.yml` 的 `build`、`server` 也调用它。
+`ci.yml` 停用期间，完整的 CI 在本机虚拟机里自动跑；检查清单只有一份 `scripts/ci/checks.sh`，`ci.yml` 的 `build`、`server` 和 `gate.yml` 的各任务也调用它。`gate.yml` 在 GitHub 上跑能跑的部分（见 `AGENTS.md`），不含启动真实内核的 Swift 测试，所以发布仍以虚拟机的完整结果为准。
 
 - `scripts/vm/ci-prepare.sh [--rebuild]`：由 `sluice-test-clean` 复制出 CI 镜像 `sluice-ci`，装入宿主机的 Xcode 与 Rust 工具链（含 cargo-deny），版本与宿主机一致；宿主机升级 Xcode 或 Rust 后加 `--rebuild`。
 - `scripts/vm/ci-run.sh [<提交>]`：宿主机克隆该提交、拉好 Rust 与 Swift 依赖和安全公告库，复制出一次性的 `sluice-ci-run`；客户机先关掉全部网卡、确认没有默认路由也连不上外网，再离线跑 `checks.sh all`，结果在 `ci-logs/local-ci/<时间>-<提交>/`（`summary.txt`、`checks/results.tsv`、各步日志；`latest` 指向最新一次），并发系统通知。退出码：0 通过，1 检查失败，2 环境错误（宿主机拉依赖、虚拟机、隔离失败，不是对代码的结论），3 超时，4 已有运行。
