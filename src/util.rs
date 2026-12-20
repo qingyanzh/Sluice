@@ -497,6 +497,23 @@ pub fn keep_stream<T: Send + Unpin + 'static>(wire: BoxStream, owner: T) -> BoxS
 #[cfg(test)]
 pub struct TestPath(pub std::path::PathBuf);
 
+/// A folder for this test process's files, owned by the user running the tests.
+///
+/// The resource cache writes only into folders owned by the cache's user, so a cache file
+/// straight in the system temp folder fails wherever that folder is root's (Linux `/tmp`,
+/// for any user but root), though it passes on macOS, whose temp folder is the user's.
+#[cfg(test)]
+pub fn test_temp_dir() -> std::path::PathBuf {
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::env::temp_dir().join(format!("sluice-tests-{}-{}", unsafe { libc::geteuid() }, std::process::id()));
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).expect("test temp folder");
+        dir
+    })
+    .clone()
+}
+
 #[cfg(test)]
 impl TestPath {
     pub fn new(path: std::path::PathBuf) -> Self {

@@ -29,6 +29,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Checks (scripts/ci/checks.sh linux)
         run: bash scripts/ci/checks.sh linux
+      - name: Failed tests
+        if: failure()
+        run: grep -hE '^(---- |test .* FAILED|thread .* panicked)' ci-logs/checks/*.log || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:
