@@ -114,7 +114,15 @@ struct RuleView: View {
                     if tableWidth > 0 { rulesTable(rows) } else { Color.clear }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onTableWidthChange { width in tableWidth = width; refit() }
+                .onTableWidthChange { width in
+                    // Widths saved at another width are dropped with the first width, before the
+                    // table is built, not 400 ms after it showed (a second build moved the columns
+                    // once the page had opened, user 12-19).
+                    let first = tableWidth == 0
+                    tableWidth = width
+                    if first { dropStaleWidths() }
+                    refit()
+                }
                 // Once the width has settled: widths the table recorded at another width are rebuilt.
                 .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
                 .onChange(of: savedColumns) { refit() }

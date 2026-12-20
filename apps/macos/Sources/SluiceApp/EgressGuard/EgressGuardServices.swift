@@ -14,12 +14,16 @@ struct GuardServicesList: View {
     let remove: (EgressGuardSettings.Entry) -> Void
     @ObservedObject private var state = EgressGuardState.shared
 
-    /// The list's own width, from its title row: below `foldsBelow` the route goes under the
-    /// service's name instead of its own column.
-    @State private var width: CGFloat = 0
+    /// The page's width, known from the first frame: below `foldsBelow` the route goes under the
+    /// service's name instead of its own column. The list measured itself after its first frame,
+    /// drew the wide columns and then folded them, so the services moved once the page had opened
+    /// (user 12-19: “出口守护 服务必须长时间点击…才能稳定内容”).
+    @Environment(\.pageWidth) private var pageWidth
     @FocusState private var focused: String?
     static let foldsBelow: CGFloat = 620
-    private var folded: Bool { width > 0 && width < Self.foldsBelow }
+    /// The card's padding and the form's margins between the page's edge and the list.
+    static let inset: CGFloat = 80
+    private var folded: Bool { pageWidth.isFinite && pageWidth - Self.inset < Self.foldsBelow }
     private var columns: [RowColumns.Column] {
         folded ? [.flex(1.3), .flex(1.3), .fixed(48), .flex(1.1)] : [.flex(1.2), .flex(0.7), .flex(1.3), .fixed(48), .flex(1.1)]
     }
@@ -34,7 +38,6 @@ struct GuardServicesList: View {
         }
         .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
         .accessibilityHidden(true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         ForEach(entries) { entry in row(entry) }
     }
 
