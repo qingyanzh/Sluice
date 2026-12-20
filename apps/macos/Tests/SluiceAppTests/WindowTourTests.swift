@@ -390,6 +390,13 @@ import XCTest
 
     /// The search field in the window's toolbar (the panel's).
     private func toolbarSearchPrompt(_ window: NSWindow) -> String? {
+        // Toolbar items can live outside the content view's ancestor tree on macOS.
+        // Inspect the search item's own view before checking the window hierarchy.
+        for item in window.toolbar?.items ?? [] where !item.isHidden {
+            if let view = item.view, let field = views(NSSearchField.self, in: view).first {
+                return field.placeholderString
+            }
+        }
         guard let root = window.contentView?.superview else { return nil }
         let top = window.frame.height - 60
         return views(NSSearchField.self, in: root).filter(isShown).first { $0.convert($0.bounds, to: nil).minY > top }?.placeholderString
