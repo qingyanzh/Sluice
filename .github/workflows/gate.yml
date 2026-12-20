@@ -56,6 +56,12 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-deny
+      # The protocol suite's test certificates are made with OpenSSL's `-addext` and
+      # `x509 -req` extensions; the runner's default `openssl` may be LibreSSL.
+      - name: Use OpenSSL 3
+        run: |
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+          "$(brew --prefix openssl@3)/bin/openssl" version; which -a openssl; openssl version
       - name: Checks (scripts/ci/checks.sh build, without swift-test)
         env:
           CHECKS_SKIP: swift-test

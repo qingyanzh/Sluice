@@ -141,9 +141,11 @@ linux_checks() {
 
 swift_parts_checks() {
   local product
-  for product in SluiceHelper SluiceTunnel SluiceClaudeExtension SluiceCodexExtension SluiceWidget; do
+  for product in SluiceHelper SluiceClaudeExtension SluiceCodexExtension SluiceWidget; do
     step "swift-build-$product" bash -c "cd apps/macos && swift build --product $product"
   done
+  # The network extension is a target the app bundles, not a product of its own.
+  step swift-build-SluiceTunnel bash -c "cd apps/macos && swift build --target SluiceTunnel"
 }
 
 server_checks() {
