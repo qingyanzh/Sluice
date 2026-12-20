@@ -23,6 +23,11 @@ concurrency:
   group: snapshots-${{ github.ref }}
   cancel-in-progress: true
 
+# An explicit bash runs with -o pipefail, so a failed build piped into tee fails its step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   snapshots:
     # The package's minimum is macOS 26.1, so the test bundle only runs on a macOS 26 host.
@@ -33,9 +38,12 @@ jobs:
       SLUICE_SNAPSHOT_FILTER: ${{ inputs.filter }}
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26
+      # The newest Xcode on the image: the app uses macOS 27 SDK APIs behind #available
+      # (preferredImageVisibility), which Xcode 26 cannot compile.
+      - name: Select newest Xcode
         run: |
-          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          ls -d /Applications/Xcode*.app
+          xcode=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
           if [[ -n $xcode ]]; then sudo xcode-select -s "$xcode"; fi
           xcodebuild -version
           sw_vers
