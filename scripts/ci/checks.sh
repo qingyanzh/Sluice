@@ -131,6 +131,8 @@ build_checks() {
 linux_checks() {
   step linux-cargo-test cargo test --locked
   step linux-clippy cargo clippy --locked --all-targets -- -D warnings
+  # Downloads the crates.io releases, so not in the offline groups.
+  step vendor-patches python3 -I scripts/vendor_patches.py --latest
 }
 
 server_checks() {
