@@ -240,15 +240,24 @@ enum AppNames {
         return NSWorkspace.shared.icon(forFile: url.path)
     }
 
+    /// How many icons are kept: one per client, so a long session that sees many short-lived
+    /// tools (each `node` script, each helper) does not keep every icon for good.
+    static let iconLimit = 1024
+
     static func icon(_ process: String?) -> NSImage {
         let key = process ?? ""
-        lock.lock(); defer { lock.unlock() }
-        if let hit = icons[key] { return hit }
+        // Looked up under the lock, worked out outside it: finding an icon reads bundles on
+        // disk, and every name and path lookup (each row of a table) waits on this lock.
+        lock.lock()
+        if let hit = icons[key] { lock.unlock(); return hit }
+        let path = paths[key]
+        let guess = guessedIcons[key]
+        lock.unlock()
         let icon: NSImage
         if key == internalClient { icon = sluiceIcon }
         else if key.hasPrefix(devicePrefix) { icon = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)! }
         else if key == systemClient { icon = NSImage(systemSymbolName: "gearshape.2", accessibilityDescription: nil)! }
-        else if let path = paths[key] {
+        else if let path {
             // The outermost app bundle on the path, or the executable itself for tools.
             let url = URL(fileURLWithPath: path)
             let app = containingApplicationURL(url)
@@ -258,16 +267,30 @@ enum AppNames {
         } else {
             // No path yet: a guess, kept briefly, so the app's own icon shows once its path is
             // known (one row must not keep a stand-in that another, drawn later, does not).
-            if let (at, guess) = guessedIcons[key], at.timeIntervalSinceNow > -30 { return guess }
+            if let (at, guessed) = guess, at.timeIntervalSinceNow > -30 { return guessed }
             // Unknown: a neutral symbol, never the system's blank app tile (it read as a missing
             // image in every list, user 12-19: “通讯录同步”, “未识别的应用”).
-            icon = process.flatMap { application(for: $0)?.icon } ?? unknownIcon
-            guessedIcons[key] = (Date(), icon)
-            return icon
+            let found = process.flatMap { application(for: $0)?.icon } ?? unknownIcon
+            lock.lock()
+            if paths[key] == nil {
+                if guessedIcons.count >= iconLimit { guessedIcons.removeAll(keepingCapacity: true) }
+                guessedIcons[key] = (Date(), found)
+            }
+            lock.unlock()
+            return found
         }
-        icons[key] = icon
+        lock.lock(); defer { lock.unlock() }
+        // A path reported meanwhile (`client`) dropped the icon made for the old one: keep only
+        // an icon made for the path that is known now.
+        if paths[key] == path {
+            if icons.count >= iconLimit { icons.removeAll(keepingCapacity: true) }
+            icons[key] = icon
+        }
         return icon
     }
+
+    /// The icons kept now (tests).
+    static var cachedIconCount: Int { lock.lock(); defer { lock.unlock() }; return icons.count + guessedIcons.count }
 
     static func display(_ process: String?) -> String {
         guard let process, !process.isEmpty else { return L("未识别的应用") }
@@ -278,10 +301,14 @@ enum AppNames {
             let script = String(process[range.upperBound...]), interpreter = String(process[..<range.lowerBound].split(separator: "/").last ?? process[..<range.lowerBound])
             return "\(knownScripts[script] ?? script)（\(interpreter)）"
         }
+        // As for icons: resolving a name reads bundles on disk, so it runs outside the lock.
+        lock.lock()
+        if let hit = cache[process] { lock.unlock(); return hit }
+        let path = paths[process]
+        lock.unlock()
+        let name = named(resolve(process, path: path) ?? (process.hasPrefix("/") ? URL(fileURLWithPath: process).lastPathComponent : process), process: process)
         lock.lock(); defer { lock.unlock() }
-        if let hit = cache[process] { return hit }
-        let name = named(resolve(process) ?? (process.hasPrefix("/") ? URL(fileURLWithPath: process).lastPathComponent : process), process: process)
-        cache[process] = name
+        if paths[process] == path { cache[process] = name }
         return name
     }
 
@@ -298,9 +325,9 @@ enum AppNames {
         return paths[process]
     }
 
-    private static func resolve(_ process: String) -> String? {
+    private static func resolve(_ process: String, path: String?) -> String? {
         // A known path: the bundle that contains it, running or not.
-        if let path = paths[process] {
+        if let path {
             if let product = nestedProduct(on: path) { return product.name }
             let executable = process.hasPrefix("/") ? URL(fileURLWithPath: path).lastPathComponent : process
             if isDeveloperTool(path) { return systemServices[executable].map { Localization.isEnglish ? $0.1 : $0.0 } ?? executable }
