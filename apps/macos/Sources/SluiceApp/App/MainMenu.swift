@@ -15,16 +15,20 @@ struct MainMenuCommands: Commands {
         CommandGroup(before: .textEditing) { MenuItems(core: core, commands: [.find]) }
         CommandGroup(after: .sidebar) { ViewMenuItems(core: core) }
         CommandMenu("代理") { ProxyMenuItems(core: core) }
-        CommandMenu("规则与策略") {
-            MenuItems(core: core, commands: [.addRule, .testRule, .batchEditRules, nil, .newGroup, nil, .addSubscription, .addNode, .newChain, nil,
-                                             .edit, .showDetails, .rename, .toggleEnabled, .moveUp, .moveDown, nil, .useInGroup, .setGlobalExit, .showInNodes, nil,
-                                             .selectNode, .duplicateGroup, .overrideGroup, .setDefaultExit, .relatedRule, .groupReferences, nil, .showHitRequests])
-        }
+        CommandMenu("规则与策略") { MenuItems(core: core, commands: Self.rulesAndPolicies) }
         CommandMenu("请求") { RequestMenuBarItems() }
         CommandGroup(after: .windowArrangement) {
             MenuItems(core: core, commands: [nil, .openPanel, .events])
         }
         CommandGroup(replacing: .help) { MenuItems(core: core, commands: [.userGuide, nil, .reportProblem]) }
+    }
+
+    /// 规则与策略, with its type written out: as an inline literal Swift 6.3 (Xcode 26.6, CI
+    /// 12-20) gave up type-checking it among the other menus.
+    private static var rulesAndPolicies: [AppCommand?] {
+        [.addRule, .testRule, .batchEditRules, nil, .newGroup, nil, .addSubscription, .addNode, .newChain, nil,
+         .edit, .showDetails, .rename, .toggleEnabled, .moveUp, .moveDown, nil, .useInGroup, .setGlobalExit, .showInNodes, nil,
+         .selectNode, .duplicateGroup, .overrideGroup, .setDefaultExit, .relatedRule, .groupReferences, nil, .showHitRequests]
     }
 }
 
