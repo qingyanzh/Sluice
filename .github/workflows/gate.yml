@@ -34,3 +34,24 @@ jobs:
         with:
           name: linux-checks-logs
           path: ci-logs/checks
+
+  # The account service and gateway deploy on Linux.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - uses: taiki-e/install-action@cargo-deny
+      - name: Checks (scripts/ci/checks.sh server)
+        run: bash scripts/ci/checks.sh server
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-checks-logs
+          path: ci-logs/checks
