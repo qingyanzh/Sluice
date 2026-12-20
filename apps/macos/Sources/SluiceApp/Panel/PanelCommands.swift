@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The panel's toolbar is built once, for every view: the views, the notices, the search, and a
-// state button, a filter and a menu of more where the view uses them. Each view only says what
+// state button, a filter and a menu of more, hidden where the view has no use for them. Each view only says what
 // those items do while it shows (`PanelCommands`). Before 12-19 every view declared its own items, and each switch had
 // the toolbar take them all down and build the next view's: about half of a 120–370 ms switch
 // (a sample of the debug build: NSToolbarView layout, ToolbarBridge, item views re-added to the
@@ -90,58 +90,87 @@ private struct PanelCommandsAttach: ViewModifier {
     private struct Key: Equatable { let active: Bool; let signature: AnyHashable }
 }
 
-/// The panel's items, after the views' segments: the state button, the filter and the more menu
-/// show only on a view that uses them (user 12-19: a disabled pause and filter on the traffic,
-/// clients and DNS views were controls for nothing). The search field stays on every view. The
-/// set is still one, so a switch adds or takes away at most these three items; it does not
-/// rebuild the toolbar (`PanelCommands`).
-struct PanelToolbarItems: View {
+/// The panel's items, after the views' segments: the state button, the filter and the more menu,
+/// each its own toolbar item that is hidden, not removed, on a view with no use for it (user
+/// 12-19: a disabled pause and filter on the traffic, clients and DNS views were controls for
+/// nothing). Taking them out of the toolbar and putting them back on each switch more than doubled
+/// the main thread's time per switch (debug build, `WindowTourTests.testPanelSwitchTimes`: a
+/// median 420 ms against 188 ms with fixed items); hiding keeps the toolbar's items the same.
+struct PanelToolbarItems: ToolbarContent {
     let commands: PanelCommands
     let search: WindowSearch
-    var body: some View {
-        if let toggle = commands.toggle {
-            Button { toggle.run() } label: {
-                Label(L(toggle.title), systemImage: toggle.symbol)
-            }
-            .foregroundStyle(toggle.on ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(.primary))
-            .help(L(toggle.help))
+    var body: some ToolbarContent {
+        ToolbarItem(id: "panel.toggle", placement: .primaryAction) {
+            PanelToggleButton(commands: commands).modifier(BandControls())
         }
+        .hidden(commands.toggle == nil)
+        ToolbarItem(id: "panel.filter", placement: .primaryAction) {
+            PanelFilterMenu(commands: commands).modifier(BandControls())
+        }
+        .hidden(commands.filter == nil)
+        ToolbarItem(id: "panel.more", placement: .primaryAction) {
+            PanelMoreMenu(commands: commands).modifier(BandControls())
+        }
+        .hidden(commands.more.isEmpty)
+        ToolbarItem(id: "panel.search", placement: .primaryAction) {
+            SystemSearchField(prompt: search.searchesPage ? search.prompt : "搜索",
+                              text: Binding(get: { search.text }, set: { search.type($0) }),
+                              focusRequest: search.focusRequest)
+                .frame(width: DS.toolbarSearchWidth)
+                .disabled(!search.searchesPage)
+                .modifier(BandControls())
+        }
+    }
+}
 
-        if let filter = commands.filter {
-            Menu {
+private struct PanelToggleButton: View {
+    let commands: PanelCommands
+    var body: some View {
+        let toggle = commands.toggle
+        Button { toggle?.run() } label: {
+            Label(L(toggle?.title ?? "暂停更新"), systemImage: toggle?.symbol ?? "pause")
+        }
+        .foregroundStyle(toggle?.on == true ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(.primary))
+        .help(L(toggle?.help ?? ""))
+    }
+}
+
+private struct PanelFilterMenu: View {
+    let commands: PanelCommands
+    var body: some View {
+        let filter = commands.filter
+        Menu {
+            if let filter {
                 Picker(L("筛选"), selection: Binding(get: { filter.selected }, set: { filter.choose($0) })) {
                     ForEach(filter.options, id: \.id) { option in Text(L(option.title)).tag(option.id) }
                 }
                 .pickerStyle(.inline).labelsHidden()
-            } label: {
-                Label(L("筛选"), systemImage: filter.narrowed ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
             }
-            .toolbarMenu(indicator: false)
-            .help(L(filter.help))
+        } label: {
+            Label(L("筛选"), systemImage: filter?.narrowed == true ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
+        .toolbarMenu(indicator: false)
+        .help(L(filter?.help ?? ""))
+    }
+}
 
-        if !commands.more.isEmpty {
-            Menu {
-                ForEach(commands.more) { entry in
-                    if entry.dividerBefore { Divider() }
-                    if let checked = entry.checked {
-                        SwiftUI.Toggle(L(entry.title), systemImage: entry.symbol, isOn: Binding(get: { checked }, set: { _ in entry.run() }))
-                            .disabled(!entry.enabled)
-                    } else {
-                        Button(role: entry.destructive ? .destructive : nil, action: entry.run) {
-                            Label(L(entry.title), systemImage: entry.symbol)
-                        }
+private struct PanelMoreMenu: View {
+    let commands: PanelCommands
+    var body: some View {
+        Menu {
+            ForEach(commands.more) { entry in
+                if entry.dividerBefore { Divider() }
+                if let checked = entry.checked {
+                    SwiftUI.Toggle(L(entry.title), systemImage: entry.symbol, isOn: Binding(get: { checked }, set: { _ in entry.run() }))
                         .disabled(!entry.enabled)
+                } else {
+                    Button(role: entry.destructive ? .destructive : nil, action: entry.run) {
+                        Label(L(entry.title), systemImage: entry.symbol)
                     }
+                    .disabled(!entry.enabled)
                 }
-            } label: { Label(L("更多"), systemImage: "ellipsis") }
-            .toolbarMenu(indicator: false)
-        }
-
-        SystemSearchField(prompt: search.searchesPage ? search.prompt : "搜索",
-                          text: Binding(get: { search.text }, set: { search.type($0) }),
-                          focusRequest: search.focusRequest)
-            .frame(width: DS.toolbarSearchWidth)
-            .disabled(!search.searchesPage)
+            }
+        } label: { Label(L("更多"), systemImage: "ellipsis") }
+        .toolbarMenu(indicator: false)
     }
 }

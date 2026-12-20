@@ -122,8 +122,9 @@ struct PanelView: View {
             .toolbar {
                 // The views at the top, as Activity Monitor's (user 12-19); ⌘1–⌘6 as its menu.
                 // The segments name the view; a title beside them only took the room the view's
-                // own items need.
-                ToolbarItem(placement: .principal) {
+                // own items need. At the leading edge: centred, they moved sideways whenever the
+                // trailing items hid or showed on a switch, under the pointer that chose them.
+                ToolbarItem(placement: .navigation) {
                     Picker(L("视图"), selection: selection) {
                         ForEach(RequestsViewKind.allCases) { kind in Text(L(kind.title)).tag(kind) }
                     }
@@ -131,11 +132,16 @@ struct PanelView: View {
                     .help(L(current.destinationTitle))
                 }
                 // One set of items for every view, never rebuilt on a switch (`PanelCommands`).
-                ToolbarItemGroup(placement: .primaryAction) {
+                // The view's items at the trailing end, the segments staying at the leading one.
+                ToolbarSpacer(.flexible, placement: .primaryAction)
+                ToolbarItem(id: "panel.notices", placement: .primaryAction) {
                     NoticeStrip(events: core.events, toolbarButton: true).modifier(BandControls())
-                    PanelToolbarItems(commands: commands, search: search).modifier(BandControls())
-                    if column.owner != nil, !column.isPresented { InspectorSwitchButton(inspector: column) }
                 }
+                PanelToolbarItems(commands: commands, search: search)
+                ToolbarItem(id: "panel.inspector", placement: .primaryAction) {
+                    InspectorSwitchButton(inspector: column)
+                }
+                .hidden(column.owner == nil || column.isPresented)
             }
             .themeButtons()
             // The tables keep their own minimum (`DashboardRequestsView`).

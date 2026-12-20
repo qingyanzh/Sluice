@@ -94,7 +94,8 @@ import XCTest
 
     private func toolbar(_ window: NSWindow) -> [String] {
         // SwiftUI's separators and spaces carry an identifier made anew each time.
-        (window.toolbar?.items ?? []).filter { !($0.label.isEmpty && $0.paletteLabel.isEmpty && UUID(uuidString: $0.itemIdentifier.rawValue) != nil) }.map { item in
+        // Hidden items are not shown (the panel hides the ones a view has no use for).
+        (window.toolbar?.items ?? []).filter { !$0.isHidden }.filter { !($0.label.isEmpty && $0.paletteLabel.isEmpty && UUID(uuidString: $0.itemIdentifier.rawValue) != nil) }.map { item in
             let label = item.label.isEmpty ? item.paletteLabel : item.label
             return label.isEmpty ? item.itemIdentifier.rawValue : label
         }
@@ -171,6 +172,41 @@ import XCTest
                 XCTAssertEqual(toolbarSearchPrompt(window), prompts[kind].map { L($0) }, "\(kind), visit \(round): the search names another view")
                 // Every view lists its sources there, so the column never folds on a switch.
                 XCTAssertTrue(sidebarShown(window), "\(kind), visit \(round): the sidebar")
+            }
+        }
+    }
+
+    /// `SLUICE_PANEL_PERF=1`: how long the main thread is held after each switch of the panel's
+    /// views, the second round (every view already built) as people switch. Prints, asserts
+    /// nothing: a debug build's times are only comparable with each other.
+    func testPanelSwitchTimes() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SLUICE_PANEL_PERF"] == "1")
+        let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 760))
+        defer { tour.cleanup() }
+        let window = tour.window
+        tour.core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(PanelRequestsCompareTests.feed.joined(separator: ","))]".utf8))
+        tour.core.connectionsLoaded = true
+        settle(window) { toolbar(window) }
+        var longest = 0.0, total = 0.0
+        var turnStarted = 0.0
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, activity in
+            let now = CFAbsoluteTimeGetCurrent()
+            if activity == .afterWaiting { turnStarted = now; return }
+            if turnStarted > 0 { let ms = (now - turnStarted) * 1000; longest = max(longest, ms); total += ms; turnStarted = 0 }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        let rounds = Int(ProcessInfo.processInfo.environment["SLUICE_PANEL_PERF_ROUNDS"] ?? "") ?? 3
+        for round in 1...rounds {
+            for kind in RequestsViewKind.allCases {
+                longest = 0; total = 0
+                let start = CFAbsoluteTimeGetCurrent()
+                tour.core.requestedPanelView = kind
+                // The switch's own work: the turn that sets it, then the window settling.
+                RunLoop.main.run(until: Date().addingTimeInterval(0.001))
+                let first = (CFAbsoluteTimeGetCurrent() - start) * 1000
+                settle(window, limit: 3) { toolbar(window) + [toolbarSearchPrompt(window) ?? "-"] }
+                print("panel-perf round=\(round) view=\(kind.rawValue) first=\(Int(first)) longestTurn=\(Int(longest)) busy=\(Int(total))")
             }
         }
     }
