@@ -50,7 +50,7 @@ import XCTest
     }
 
     func testRequestsFitBesideTheInspectorAtTheMinimumPanelWidth() {
-        let width: CGFloat = 680 - DS.inspectorWidth
+        let width: CGFloat = 680 - DS.panelInspectorWidth
         let fit = DashboardRequestsView.columns
         let hidden = fit.hidden(width: width) { _ in .automatic }
         let shown = fit.columns.filter { !hidden.contains($0.id) }

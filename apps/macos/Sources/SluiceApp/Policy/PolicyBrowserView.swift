@@ -973,7 +973,7 @@ struct PolicyGroupCell: View {
                 HStack(spacing: DS.inline) {
                     name.truncationMode(.middle)
                     ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                        Circle().fill(part.verdict.fill).frame(width: 6, height: 6).accessibilityLabel(Text(verbatim: part.text))
+                        Circle().fill(part.verdict.latencyFill).frame(width: 6, height: 6).accessibilityLabel(Text(verbatim: part.text))
                     }
                 }
             } else {
@@ -1000,7 +1000,7 @@ struct PolicyGroupCell: View {
     private func exceptionRun(_ parts: [PolicyGroupFacts.Exception], leading: Bool) -> Text {
         parts.enumerated().reduce(Text(verbatim: "")) { run, item in
             let separator = item.offset > 0 || leading ? coloured(" · ", DS.ink2) : Text(verbatim: "")
-            return Text("\(run)\(separator)\(coloured(item.element.text, item.element.verdict.color))" as LocalizedStringKey)
+            return Text("\(run)\(separator)\(coloured(item.element.text, item.element.verdict.latencyColor))" as LocalizedStringKey)
         }
     }
 }

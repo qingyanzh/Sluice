@@ -731,8 +731,10 @@ struct InkLabeledContent: LabeledContentStyle {
 /// screen (`WindowInspector`).
 struct WindowInspectorColumn: ViewModifier {
     let inspector: WindowInspector
+    /// The width the column first takes (`DS.inspectorWidth`, the panel's `DS.panelInspectorWidth`).
+    var idealWidth: CGFloat = DS.inspectorWidth
 
-    static let widthRange: ClosedRange<Double> = 260...420
+    static let widthRange: ClosedRange<Double> = 280...460
 
     func body(content: Content) -> some View {
         content
@@ -749,7 +751,7 @@ struct WindowInspectorColumn: ViewModifier {
                     inspector.set(shown)
                 })) {
                 column
-                    .inspectorColumnWidth(min: Self.widthRange.lowerBound, ideal: Double(DS.inspectorWidth), max: Self.widthRange.upperBound)
+                    .inspectorColumnWidth(min: Self.widthRange.lowerBound, ideal: Double(idealWidth), max: Self.widthRange.upperBound)
                     .toolbar {
                         // Only over an open inspector: a page with none kept a switch that did
                         // nothing, and a closed one has its switch among the page's items.

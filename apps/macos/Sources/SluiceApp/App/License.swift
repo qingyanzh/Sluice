@@ -495,6 +495,7 @@ struct AccountSettingsCard: View {
         // This Mac and its sync: the error, when there is one, is this row's description.
         SettingsRow(title: "这台 Mac", detail: license.syncError ?? deviceLine,
                     status: license.syncError == nil ? nil : (L("同步失败"), Verdict.attention.color)) {
+          HStack(spacing: DS.inline) {
             Button { Task { await license.refresh() } } label: {
                 Label {
                     Text("同步授权")
@@ -507,19 +508,20 @@ struct AccountSettingsCard: View {
                 }
             }
             .glassButton().disabled(license.syncing).adaptiveAction("同步授权", help: "立即同步授权")
-        }
-        // The one destructive action, alone at the end in red words, no fill (visual direction 9).
-        VStack(alignment: .leading, spacing: 4) {
-            Button("取消这台 Mac 的授权", role: .destructive) { confirmDeactivate = true }
-                .buttonStyle(.plain).foregroundStyle(Verdict.problem.color).disabled(working)
-            if let actionError { Text(actionError).font(DS.footnote).foregroundStyle(Verdict.attention.color) }
-        }
-        .confirmationDialog("取消这台 Mac 的授权", isPresented: $confirmDeactivate, titleVisibility: .visible) {
+            // The destructive action as System Settings' "Sign Out…": a plain button beside the
+            // device's other action, red only in the confirmation (user 12-19: a line of red
+            // words read badly).
+            Button("取消授权…") { confirmDeactivate = true }
+                .glassButton().disabled(working).appHelp(L("取消这台 Mac 的授权"))
+                .confirmationDialog("取消这台 Mac 的授权", isPresented: $confirmDeactivate, titleVisibility: .visible) {
             Button("取消授权", role: .destructive) { deactivate() }
             Button("取消", role: .cancel) {}
         } message: {
             Text("这台 Mac 将退出账户并释放一个授权名额，系统代理和增强模式将关闭，之后可在其他 Mac 上登录")
         }
+          }
+        }
+        if let actionError { Text(actionError).font(DS.footnote).foregroundStyle(Verdict.attention.color) }
     }
 
     /// The licence's state in words before its line, only when it asks for action.

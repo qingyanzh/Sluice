@@ -87,7 +87,7 @@ struct LogsView: View {
                 }
                 // The chosen line whole, as the other five views show their row (review 12-19).
                 .panelInspector(.logs, help: "在右侧显示选中日志的完整内容", shownKey: "panel.logs.inspector") {
-                    LogInspectorPane(model: inspected)
+                    LogInspectorPane(model: inspected, lines: lines)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {

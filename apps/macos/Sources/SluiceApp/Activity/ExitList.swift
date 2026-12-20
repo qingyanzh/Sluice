@@ -60,7 +60,7 @@ struct ExitList: View {
                         .font(DS.body).foregroundStyle(DS.ink2).monospacedDigit()
                     }
                     Spacer(minLength: 12)
-                    FigureWithUnit(value: flowReading(exit.rateDown, exit.rateUp)).fixedSize()
+                    RatePair(down: exit.rateDown, up: exit.rateUp).fixedSize()
                 }
                 .allowsHitTesting(false)
                 HStack(alignment: .center, spacing: 16) {

@@ -193,27 +193,101 @@ struct ClientInspectorPane: View {
 
 // MARK: 日志
 
-/// A log line in full: when, how serious, what kind, and its whole message to read and copy.
+/// What the log inspector says of one line besides its words: a routing line taken apart, how
+/// often the same thing appears among the lines kept, and the lines around it. Worked out from the
+/// lines as shown (masked as the table shows them), so it never reveals a hidden value.
+struct LogLineFacts: Equatable {
+    let routing: RoutingLog?
+    /// How many kept lines name the same target (a routing line) or say the same words (any other).
+    let occurrences: Int
+    let firstTime: String?
+    let lastTime: String?
+    /// Up to `around` lines before and after it, in order, the line itself among them.
+    let neighbours: [LogLine]
+
+    static let around = 3
+
+    init(_ line: LogLine, in lines: [LogLine]) {
+        let routing = RoutingLog(line.message)
+        self.routing = routing
+        let same: [LogLine] = if let routing {
+            lines.filter { RoutingLog($0.message)?.target == routing.target }
+        } else {
+            lines.filter { $0.message == line.message }
+        }
+        occurrences = max(1, same.count)
+        firstTime = same.first?.time
+        lastTime = same.last?.time
+        if let index = lines.firstIndex(where: { $0.id == line.id }) {
+            neighbours = Array(lines[max(0, index - Self.around)...min(lines.count - 1, index + Self.around)])
+        } else {
+            neighbours = [line]
+        }
+    }
+}
+
+/// A log line in full: when, how serious, what kind, a routing line's parts, how often it recurs,
+/// the lines around it, and its whole message to read and copy (user 12-19: the level, the time
+/// and the words alone left the inspector empty).
 struct LogInspectorPane: View {
     let model: PanelSelection<LogLine>
+    /// The lines as the table shows them, for the recurrence and the lines around the chosen one.
+    var lines: [LogLine] = []
     var body: some View {
         if let line = model.row {
             let level = LogLevel(line.level)
+            let facts = LogLineFacts(line, in: lines)
             Form {
                 Section {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: level.label).font(DS.toolbarTitle)
                             .foregroundStyle(level == .error ? Verdict.problem.color : level == .warning ? Verdict.attention.color : DS.ink)
-                        Text(verbatim: readingLine([line.time, RoutingLog(line.message) != nil ? L("路由") : L("系统")]))
+                        Text(verbatim: readingLine([line.time, facts.routing != nil ? L("路由") : L("系统")]))
                             .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                     }
                     .padding(.vertical, 4)
+                }
+                if let routing = facts.routing {
+                    Section {
+                        LabeledContent(L("目标")) { Text(verbatim: routing.target).font(DS.code).textSelection(.enabled).lineLimit(2).truncationMode(.middle) }
+                        if let network = routing.network { LabeledContent(L("网络"), value: network) }
+                        if let process = routing.process { LabeledContent(L("应用"), value: process) }
+                        LabeledContent(L("规则")) {
+                            Text(verbatim: routing.ruleValue.isEmpty ? routing.ruleType : routing.ruleType + " · " + routing.ruleValue)
+                                .textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+                        }
+                        LabeledContent(L("策略"), value: subscriptionShortLabel(routing.policy))
+                        LabeledContent(L("出站"), value: subscriptionNodeLabel(routing.outbound))
+                    } header: {
+                        InspectorSectionHeader(title: L("路由")) { Button(L("拷贝目标")) { copyText(routing.target) } }
+                    }
+                }
+                Section(L("出现")) {
+                    LabeledContent(facts.routing != nil ? L("同一目标") : L("相同内容"), value: Localization.count("%lld 条", facts.occurrences))
+                    if facts.occurrences > 1, let first = facts.firstTime, let last = facts.lastTime {
+                        LabeledContent(L("首次"), value: first).monospacedDigit()
+                        LabeledContent(L("最近"), value: last).monospacedDigit()
+                    }
                 }
                 Section {
                     Text(verbatim: line.message).font(DS.code).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
                     InspectorSectionHeader(title: L("内容")) { Button(L("拷贝")) { copyText(line.message) } }
+                }
+                if facts.neighbours.count > 1 {
+                    Section(L("前后日志")) {
+                        ForEach(facts.neighbours) { near in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: readingLine([near.time, LogLevel(near.level).label]))
+                                    .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
+                                Text(verbatim: near.message).font(DS.footnote)
+                                    .foregroundStyle(near.id == line.id ? DS.ink : DS.ink2)
+                                    .fontWeight(near.id == line.id ? .semibold : .regular)
+                                    .lineLimit(2).truncationMode(.tail)
+                            }
+                        }
+                    }
                 }
             }
             .formStyle(.cards)

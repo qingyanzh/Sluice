@@ -66,11 +66,13 @@ struct ActivityGlanceRow: View {
         ForEach(list.prefix(Self.rows)) { status in
             let health = SubscriptionHealth(status)
             let expiry: String? = health.verdict != .ok ? health.word : status.expiryDate.map { SubscriptionHealth.expiryText($0) }
-            let expiryText = Text(verbatim: expiry.map { " · " + $0 } ?? "").foregroundStyle(health.verdict == .ok ? DS.ink2 : health.verdict.color)
+            // The state in the line's own grey: the bar carries the colour (user 12-19: a red word
+            // under a blue bar read badly), and the status card above already names the problem.
             let countText = Text(Localization.count("%lld 个节点", status.nodeCount))
-            let detail = Text("\(countText)\(expiryText)" as LocalizedStringKey)
+            let detail = Text("\(countText)\(Text(verbatim: expiry.map { " · " + $0 } ?? ""))" as LocalizedStringKey)
             UsageRow(title: Text(verbatim: subscriptionShortLabel(status.group)), badge: UsageBadge(kind: .subscription(subscriptionShortLabel(status.group))), detail: detail,
                      fraction: status.remainingFraction.map { 1 - $0 },
+                     tint: status.remainingFraction.map(DS.quotaTint(remaining:)),
                      value: Text(verbatim: status.remainingFraction == nil ? DisplayFormat.none
                                  : DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0)))
         }

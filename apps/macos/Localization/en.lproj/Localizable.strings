@@ -891,6 +891,7 @@
 "登录…" = "Sign In…";
 "取消这台 Mac 的授权" = "Deauthorize This Mac";
 "取消授权" = "Deactivate";
+"取消授权…" = "Deactivate…";
 "这台 Mac 将退出账户并释放一个授权名额，系统代理和增强模式将关闭，之后可在其他 Mac 上登录" = "This Mac signs out and frees a license seat you can use on another Mac. System proxy and enhanced mode turn off.";
 "立即同步授权" = "Sync license now";
 "续费…" = "Renew…";
@@ -4049,3 +4050,9 @@
 "在右侧显示选中日志的完整内容" = "Show the selected log line in full on the right";
 "未选择日志" = "No log line selected";
 "选择一行，查看日志的完整内容" = "Select a row to see the line in full";
+"前后日志" = "Nearby Lines";
+"出现" = "Occurrences";
+"首次" = "First";
+"同一目标" = "Same Target";
+"相同内容" = "Same Message";
+"拷贝目标" = "Copy Target";

@@ -109,6 +109,14 @@ import XCTest
         XCTAssertNil(GuardServicesList.neighbour(of: "a", step: -1, in: names))
     }
 
+    /// A click's focus does not select a service (its tap does, once); only Tab does.
+    func testOnlyKeyboardFocusSelectsAGuardService() {
+        XCTAssertTrue(GuardServicesList.focusFromKeyboard(.keyDown))
+        XCTAssertFalse(GuardServicesList.focusFromKeyboard(.leftMouseDown))
+        XCTAssertFalse(GuardServicesList.focusFromKeyboard(.leftMouseUp))
+        XCTAssertFalse(GuardServicesList.focusFromKeyboard(nil))
+    }
+
     /// One item with undo is deleted without asking; the command still reads as destructive.
     func testADeletionWithUndoDoesNotAsk() {
         let saved = Confirmation.ask

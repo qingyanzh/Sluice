@@ -55,4 +55,35 @@ final class SemanticColorsTests: XCTestCase {
         XCTAssertTrue(LogsView.Kind.system.admits(system)); XCTAssertFalse(LogsView.Kind.system.admits(routing))
         XCTAssertTrue(LogsView.Kind.problems.admits(system)); XCTAssertFalse(LogsView.Kind.problems.admits(routing))
     }
+
+    /// The log inspector's facts: a routing line taken apart, its target counted across the kept
+    /// lines with the first and last time, and up to three lines on each side.
+    func testLogInspectorFactsCountTheTargetAndKeepTheLinesAround() {
+        func line(_ id: Int, _ time: String, _ message: String, level: String = "info") -> LogLine {
+            LogLine(id: id, time: time, level: level, message: message)
+        }
+        let lines = [
+            line(1, "10:00:01", "HTTPS a.test:443 (Safari) -> Proxy [FINAL] via HK"),
+            line(2, "10:00:02", "dns ready"),
+            line(3, "10:00:03", "HTTPS b.test:443 -> Proxy [FINAL] via HK"),
+            line(4, "10:00:04", "dns ready"),
+            line(5, "10:00:05", "HTTPS a.test:443 (Mail) -> DIRECT [GEOIP,CN] via DIRECT"),
+            line(6, "10:00:06", "x"), line(7, "10:00:07", "y"), line(8, "10:00:08", "z"), line(9, "10:00:09", "w"),
+        ]
+        let routed = LogLineFacts(lines[4], in: lines)
+        XCTAssertEqual(routed.routing?.target, "a.test:443")
+        XCTAssertEqual(routed.occurrences, 2)
+        XCTAssertEqual(routed.firstTime, "10:00:01")
+        XCTAssertEqual(routed.lastTime, "10:00:05")
+        XCTAssertEqual(routed.neighbours.map(\.id), [2, 3, 4, 5, 6, 7, 8])
+
+        let system = LogLineFacts(lines[1], in: lines)
+        XCTAssertNil(system.routing)
+        XCTAssertEqual(system.occurrences, 2, "the same words, wherever they are")
+        XCTAssertEqual(system.neighbours.map(\.id), [1, 2, 3, 4, 5])
+
+        let alone = LogLineFacts(line(99, "11:00:00", "gone"), in: lines)
+        XCTAssertEqual(alone.occurrences, 1)
+        XCTAssertEqual(alone.neighbours.map(\.id), [99], "a line no longer kept shows by itself")
+    }
 }

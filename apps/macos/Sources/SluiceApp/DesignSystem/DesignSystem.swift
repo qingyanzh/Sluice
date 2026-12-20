@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import SluiceMenuKit
 
 // Sluice's design system: colour levels, type, surfaces, buttons, alerts and empty states.
 // Every view in the app draws from these; nothing else defines colours or surfaces.
@@ -29,8 +30,13 @@ enum DS {
     /// inspector opens without widening the window.
     static let windowMinWidth: CGFloat = sidebarWidth + pageMinWidth + inspectorWidth
     /// The window inspector's width as the split view first gives it (it does not shrink it to
-    /// its minimum when the window is narrow, so the window's minimum counts this).
-    static let inspectorWidth: CGFloat = 300
+    /// its minimum when the window is narrow, so the window's minimum counts this). 340: at 300 a
+    /// reading and its value ("成功率 96% · 建立耗时 275 ms", a carrier's name) broke onto two
+    /// right-aligned lines beside their label (user 12-19).
+    static let inspectorWidth: CGFloat = 340
+    /// The panel's inspector: the request tables need their room at the panel's narrowest, and a
+    /// request's detail reads in label-over-value rows that fit 300.
+    static let panelInspectorWidth: CGFloat = 300
     static let sidebarWidth: CGFloat = 212
     /// A search field in a window's toolbar (the panel's).
     static let toolbarSearchWidth: CGFloat = 170
@@ -114,15 +120,22 @@ enum DS {
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
-    /// Verdict colours: the system's own green, orange and red, in words and in fills alike, as
-    /// Apple's apps mark state (user 12-19: “延迟前面为什么要用粉红点”: the fills were a coral
-    /// #ED5954, a step off the words' red). Views take them through `Verdict.color` and `.fill`.
-    static let ok = Color(nsColor: .systemGreen)
-    static let okFill = Color(nsColor: .systemGreen)
-    static let warn = Color(nsColor: .systemOrange)
-    static let warnFill = Color(nsColor: .systemOrange)
-    static let fail = Color(nsColor: .systemRed)
-    static let failFill = Color(nsColor: .systemRed)
+    /// Verdict colours: the desktop card's (`WidgetTone`), in words and in fills alike, one value
+    /// per appearance (user 12-19: the system's bright red, orange and green read too loud; the
+    /// card's quota ring red, amber and guard green are the ones to keep). Views take them
+    /// through `Verdict.color` and `.fill`; a latency's red is the menu bar's (`latencyPoor`).
+    static let ok = tone(light: 0x1E7B22, dark: 0x62D860)
+    static let okFill = ok
+    static let warn = tone(light: 0xD08A1E, dark: 0xF1B866)
+    static let warnFill = warn
+    static let fail = tone(light: 0xC93B36, dark: 0xF47A75)
+    static let failFill = fail
+    /// Latency has its own scale, the menu bar's badges (`MenuPalette.latencyGood/Medium/Poor`),
+    /// not the verdict colours: a reading is the same green, amber or red in the menu and the
+    /// window (user 12-19: latency and state are different roles and must not share one colour).
+    static let latencyGood = Color(nsColor: MenuPalette.latencyGood)
+    static let latencyMedium = Color(nsColor: MenuPalette.latencyMedium)
+    static let latencyPoor = Color(nsColor: MenuPalette.latencyPoor)
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
@@ -141,11 +154,11 @@ enum DS {
             let dimmed = linear * brightness
             return dimmed <= 0.0031308 ? 12.92 * dimmed : 1.055 * pow(dimmed, 1 / 2.4) - 0.055
         }
-        // The verdict red (the system's), a little deeper as the quota runs out.
+        // The verdict red (the card's ring), a little deeper as the quota runs out.
         return Color(nsColor: NSColor(name: nil) { appearance in
-            var red = NSColor.systemRed
-            appearance.performAsCurrentDrawingAppearance { red = NSColor.systemRed.usingColorSpace(.sRGB) ?? .systemRed }
-            return NSColor(srgbRed: shade(red.redComponent), green: shade(red.greenComponent), blue: shade(red.blueComponent), alpha: 1)
+            let v: UInt32 = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0xF47A75 : 0xC93B36
+            func c(_ shift: UInt32) -> CGFloat { shade(CGFloat((v >> shift) & 0xFF) / 255) }
+            return NSColor(srgbRed: c(16), green: c(8), blue: c(0), alpha: 1)
         })
     }
 

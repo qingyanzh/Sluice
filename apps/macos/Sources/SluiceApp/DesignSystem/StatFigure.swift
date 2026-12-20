@@ -44,3 +44,40 @@ struct FigureWithUnit: View {
             .liveFigure(Double(parts.number.filter { $0.isNumber || $0 == "." }) ?? 0)
     }
 }
+
+/// A row's current rates, down and up side by side ("↓ 1.9 KB/s  ↑ 2.1 KB/s"), at the size of the
+/// words around them: the number in the text ink, the arrow and unit secondary. Each reading keeps
+/// the width of the widest one ("↓ 999.9 KB/s"), so the readings of rows one under another line
+/// up and do not move as the figures change (user 12-19: one large bold figure, the larger of the
+/// two only, read too heavy). A quiet row is one faint "—".
+struct RatePair: View {
+    let down: UInt64
+    let up: UInt64
+
+    static var readingWidth: CGFloat {
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        return ceil(("↓ 999.9 KB/s" as NSString).size(withAttributes: [.font: font]).width) + 2
+    }
+
+    var body: some View {
+        if down == 0 && up == 0 {
+            Text(verbatim: DisplayFormat.none).font(DS.body).foregroundStyle(DS.inkFaint)
+                .accessibilityLabel(Text("无流量"))
+        } else {
+            HStack(spacing: DS.inline) {
+                reading("↓", down)
+                reading("↑", up)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func reading(_ arrow: String, _ bytes: UInt64) -> some View {
+        let parts = FigureWithUnit.split(DisplayFormat.rate(Double(bytes)))
+        let number = Text(verbatim: parts.number).foregroundStyle(DS.ink)
+        let rest = Text(verbatim: parts.unit.isEmpty ? "" : "\u{2009}" + parts.unit).foregroundStyle(DS.ink2)
+        return Text("\(Text(verbatim: arrow + " ").foregroundStyle(DS.ink2))\(number)\(rest)" as LocalizedStringKey)
+            .font(DS.body).monospacedDigit().lineLimit(1)
+            .frame(width: Self.readingWidth, alignment: .trailing)
+    }
+}

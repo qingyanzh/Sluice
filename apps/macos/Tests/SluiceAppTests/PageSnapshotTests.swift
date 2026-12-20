@@ -254,7 +254,7 @@ import SluiceMenuKit
             ("diagnostics", AnyView(SendDiagnosticsSheet(accountEmail: .some(nil)))),
             // At the panel inspector column's width, as people see it (it was drawn 980 pt wide,
             // a layout the app never shows; user, 12-15).
-            ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: DS.inspectorWidth, height: 720))),
+            ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: DS.panelInspectorWidth, height: 720))),
             ("guard-options-full", AnyView(EgressGuardView().frame(width: 820).padding(20))),
             ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
                 Text("UDP 与 HTTP/3").font(DS.body)

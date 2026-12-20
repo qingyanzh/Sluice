@@ -23,6 +23,17 @@ enum Verdict: Equatable {
         case .neutral, .checking: DS.ink2
         }
     }
+    /// The colour of a latency judged so: the latency scale (`DS.latencyGood` …), the menu bar's,
+    /// never the verdict colours (user 12-19).
+    var latencyColor: Color {
+        switch self {
+        case .ok: DS.latencyGood
+        case .attention: DS.latencyMedium
+        case .problem: DS.latencyPoor
+        case .neutral, .checking: DS.ink2
+        }
+    }
+    var latencyFill: Color { latencyColor }
     /// The judgement's sign, beside its words.
     var mark: String {
         switch self {

@@ -41,6 +41,9 @@ struct UsageRow: View {
     var detail: Text? = nil
     /// The bar's filled share, 0–1; nil draws no bar (a row of facts).
     var fraction: Double? = nil
+    /// The bar's fill; nil is the theme's progress blue. A quota passes its scale
+    /// (`DS.quotaTint`), so the bar itself says it is running out, not a red word beside it.
+    var tint: Color? = nil
     var note: Text? = nil
     let value: Text
     /// The row's own width, measured: a narrow page (a 900 pt window beside the inspector) gives
@@ -62,7 +65,7 @@ struct UsageRow: View {
             .padding(.trailing, narrow ? 16 : 24)
             VStack(alignment: .leading, spacing: 4) {
                 if let fraction {
-                    ShareBar(fraction: fraction)
+                    if let tint { ThemeBar(fraction: fraction, fill: tint) } else { ShareBar(fraction: fraction) }
                 }
                 if let note {
                     note.font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(narrow ? 2 : 1)
