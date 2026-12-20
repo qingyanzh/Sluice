@@ -144,8 +144,9 @@ swift_parts_checks() {
   for product in SluiceHelper SluiceClaudeExtension SluiceCodexExtension SluiceWidget; do
     step "swift-build-$product" bash -c "cd apps/macos && swift build --product $product"
   done
-  # The network extension is a target the app bundles, not a product of its own.
-  step swift-build-SluiceTunnel bash -c "cd apps/macos && swift build --target SluiceTunnel"
+  # The network extension exists in the package only with SLUICE_BUILD_EXTENSION=1, and links
+  # the release core library (target/release/libsluice.a, from `cargo build --release`).
+  step swift-build-SluiceTunnel bash -c "test -f target/release/libsluice.a && cd apps/macos && SLUICE_BUILD_EXTENSION=1 swift build --product SluiceTunnel"
 }
 
 server_checks() {
