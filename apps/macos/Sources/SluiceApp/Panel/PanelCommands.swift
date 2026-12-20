@@ -1,13 +1,12 @@
 import SwiftUI
 
-// The panel's toolbar is built once, for every view: the views, the notices, the search, and a
-// state button, a filter and a menu of more, hidden where the view has no use for them. Each view only says what
-// those items do while it shows (`PanelCommands`). Before 12-19 every view declared its own items, and each switch had
-// the toolbar take them all down and build the next view's: about half of a 120–370 ms switch
-// (a sample of the debug build: NSToolbarView layout, ToolbarBridge, item views re-added to the
-// window). User 12-19: “面板应用切换 … 页面存在明显卡顿”.
+// The panel's toolbar: the views, the notices and the search for every view, then each view's own
+// items (a state button, a filter, a menu of more, as it has them). Each view only says what those
+// items do while it shows (`PanelCommands`), and the toolbar shows that view's items. A switch
+// once cost a toolbar rebuild of 120–370 ms; most of it was every kept view recomputed along with
+// it (`PanelKeptHost`), not the items, which now cost a few milliseconds (12-20).
 
-/// What the panel's fixed toolbar items do for the view on screen.
+/// What the panel's toolbar items do for the view on screen, and which it has.
 @Observable @MainActor final class PanelCommands {
     /// The state button: pause the list, follow the log.
     struct Toggle {
@@ -90,28 +89,31 @@ private struct PanelCommandsAttach: ViewModifier {
     private struct Key: Equatable { let active: Bool; let signature: AnyHashable }
 }
 
-/// The panel's items, after the views' segments: the state button, the filter and the more menu,
-/// each its own toolbar item that is hidden, not removed, on a view with no use for it (user
-/// 12-19: a disabled pause and filter on the traffic, clients and DNS views were controls for
-/// nothing). Taking them out of the toolbar and putting them back on each switch more than doubled
-/// the main thread's time per switch (debug build, `WindowTourTests.testPanelSwitchTimes`: a
-/// median 420 ms against 188 ms with fixed items); hiding keeps the toolbar's items the same.
+/// The panel's items, after the views' segments: each view has its own (Photos changes its
+/// toolbar with the section shown): the 最近 and 活动 views pause, filter and more, the log follows
+/// and has more, the DNS view has more, the traffic and clients views none. Each item is named by
+/// what it is (pause, follow, filter, more), so a button two views share stays where it is and a
+/// switch adds or takes away only the others: named by view, 最近 → 活动 rebuilt three identical
+/// buttons (91 → 157 ms to first frame, 12-20). The search field stays.
 struct PanelToolbarItems: ToolbarContent {
     let commands: PanelCommands
     let search: WindowSearch
     var body: some ToolbarContent {
-        ToolbarItem(id: "panel.toggle", placement: .primaryAction) {
-            PanelToggleButton(commands: commands).modifier(BandControls())
+        if let toggle = commands.toggle {
+            ToolbarItem(id: "panel.toggle.\(toggle.title)", placement: .primaryAction) {
+                PanelToggleButton(commands: commands).modifier(BandControls())
+            }
         }
-        .hidden(commands.toggle == nil)
-        ToolbarItem(id: "panel.filter", placement: .primaryAction) {
-            PanelFilterMenu(commands: commands).modifier(BandControls())
+        if commands.filter != nil {
+            ToolbarItem(id: "panel.filter", placement: .primaryAction) {
+                PanelFilterMenu(commands: commands).modifier(BandControls())
+            }
         }
-        .hidden(commands.filter == nil)
-        ToolbarItem(id: "panel.more", placement: .primaryAction) {
-            PanelMoreMenu(commands: commands).modifier(BandControls())
+        if !commands.more.isEmpty {
+            ToolbarItem(id: "panel.more", placement: .primaryAction) {
+                PanelMoreMenu(commands: commands).modifier(BandControls())
+            }
         }
-        .hidden(commands.more.isEmpty)
         ToolbarItem(id: "panel.search", placement: .primaryAction) {
             SystemSearchField(prompt: search.searchesPage ? search.prompt : "搜索",
                               text: Binding(get: { search.text }, set: { search.type($0) }),

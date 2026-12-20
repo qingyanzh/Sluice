@@ -66,7 +66,7 @@ struct PanelView: View {
     /// its switch (⌃⌘S), remembered.
     @State private var sidebar = SidebarState()
     @State private var sources = PanelSourcesSlot()
-    /// What the fixed toolbar items do for the view on screen (`PanelToolbarItems`).
+    /// The view on screen's toolbar items and what they do (`PanelToolbarItems`).
     @State private var commands = PanelCommands()
     @AppStorage("panel.sidebarFolded") private var sidebarFolded = false
     /// The search at the top of the sidebar: the view on screen's (`PageSearch`).
