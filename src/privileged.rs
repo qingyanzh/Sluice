@@ -971,6 +971,19 @@ fn account(uid: libc::uid_t) -> Result<Account> {
     }
 }
 
+/// Whose rights a root-started core takes for `profile`: its owner.
+///
+/// The file must be the profile itself: not a symlink (whose target could change after the
+/// helper checked it) and not hard-linked (a link lets anyone put a root-owned file under
+/// their own path, and a root-owned profile runs the whole core as root).
+fn profile_owner(profile: &std::path::Path) -> Result<libc::uid_t> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(profile).with_context(|| format!("read {}", profile.display()))?;
+    ensure!(metadata.file_type().is_file(), "{} is not a regular file (a symlink or folder is not a profile)", profile.display());
+    ensure!(metadata.nlink() == 1, "{} has {} links; a profile must have one", profile.display(), metadata.nlink());
+    Ok(metadata.uid())
+}
+
 /// Called first in `main`, before any thread or runtime exists.
 ///
 /// - `run --as-owner <profile>` as root, for a profile a user owns: this process becomes
@@ -982,11 +995,10 @@ pub fn prepare(args: &[String]) {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
         ["run", "--as-owner", profile] if unsafe { libc::geteuid() } == 0 => {
-            use std::os::unix::fs::MetadataExt;
-            let owner = match std::fs::metadata(profile) {
-                Ok(metadata) => metadata.uid(),
+            let owner = match profile_owner(std::path::Path::new(profile)) {
+                Ok(owner) => owner,
                 Err(e) => {
-                    report(format_args!("read {profile}: {e}"));
+                    report(format_args!("{e:#}"));
                     std::process::exit(1)
                 }
             };

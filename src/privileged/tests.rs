@@ -392,3 +392,31 @@ fn routes_are_keyed_by_family_scope_and_destination() {
     let (_, plain) = RouteKey::parse(&s(&["-n", "delete", "-ifscope", "en0", "-net", "default"])).unwrap();
     assert_eq!(key, plain, "-inet is the default family");
 }
+
+/// A root-started core takes the profile's owner, so only the profile itself may decide it:
+/// a symlink or a hard link could present someone else's (or a root-owned) file.
+#[test]
+fn the_profile_owner_comes_only_from_the_profile_itself() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-owner-{}", rand::random::<u64>())));
+    std::fs::create_dir_all(&*dir).unwrap();
+    let profile = dir.join("p.conf");
+    std::fs::write(&profile, "[Rule]\nFINAL,DIRECT\n").unwrap();
+    let own = std::fs::metadata(&profile).unwrap().uid();
+    assert_eq!(profile_owner(&profile).unwrap(), own);
+
+    let link = dir.join("link.conf");
+    std::os::unix::fs::symlink(&profile, &link).unwrap();
+    assert!(format!("{:#}", profile_owner(&link).unwrap_err()).contains("not a regular file"));
+
+    let hard = dir.join("hard.conf");
+    std::fs::hard_link(&profile, &hard).unwrap();
+    for path in [&profile, &hard] {
+        assert!(format!("{:#}", profile_owner(path).unwrap_err()).contains("has 2 links"));
+    }
+    std::fs::remove_file(&hard).unwrap();
+    assert_eq!(profile_owner(&profile).unwrap(), own, "one link again");
+
+    assert!(format!("{:#}", profile_owner(&dir).unwrap_err()).contains("not a regular file"));
+    assert!(format!("{:#}", profile_owner(&dir.join("missing.conf")).unwrap_err()).contains("read "));
+}

@@ -74,7 +74,9 @@ public enum SluiceHelperInfo {
     /// in its netops half, and lets that core's group through the kill switch.
     /// 10: keeps its logs in a protected store (archives, `SF_NOUNLINK`, 7-day retention) and
     /// takes the app's own log streams through `appendLog`.
-    public static let version = "10"
+    /// 11: starts the core only for a profile the client's own account owns (no other user's
+    /// profile, no root-owned file unless the client is root), resolved and checked first.
+    public static let version = "11"
     /// The effective group of a core that runs as a user (the kernel's `privileged::CORE_GID`).
     /// No group record has it; only root can give it to a process.
     public static let coreGroup: gid_t = 1_397_506_885
