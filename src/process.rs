@@ -334,6 +334,7 @@ pub fn utun_owner(interface: &str) -> Option<i32> {
 }
 
 /// The kernel-control unit of a utun socket: `com.apple.net.utun_control`, unit = interface + 1.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // read only by macOS's proc_pidfdinfo walk
 fn utun_unit(kind: i32, name: &[u8], unit: u32) -> Option<u32> {
     const SOCKINFO_KERN_CTL: i32 = 6;
     let name = name.split(|b| *b == 0).next().unwrap_or_default();

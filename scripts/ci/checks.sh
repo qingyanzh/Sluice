@@ -3,6 +3,8 @@
 # (scripts/vm/ci-run.sh) both run this script, so the two cannot drift apart.
 #
 #   scripts/ci/checks.sh build    the macOS build job: lint scripts, core, app
+#   scripts/ci/checks.sh linux    the core's tests and clippy on Linux, so code outside
+#                                 `cfg(target_os = "macos")` keeps building elsewhere
 #   scripts/ci/checks.sh server   the account service and gateway
 #   scripts/ci/checks.sh all      both
 #   scripts/ci/checks.sh fast [path ...]
@@ -126,6 +128,11 @@ build_checks() {
   step swift-test env SLUICE_CORE="$root/target/release/sluice" bash -c 'cd apps/macos && swift test'
 }
 
+linux_checks() {
+  step linux-cargo-test cargo test --locked
+  step linux-clippy cargo clippy --locked --all-targets -- -D warnings
+}
+
 server_checks() {
   # The Linux /proc soak sampler only runs on Linux.
   if [[ $(uname -s) == Linux ]]; then
@@ -138,10 +145,11 @@ server_checks() {
 
 case $group in
   build) build_checks ;;
+  linux) linux_checks ;;
   server) server_checks ;;
   all) build_checks; server_checks ;;
   fast) run_fast ;;
-  *) echo "usage: $0 build|server|all|fast [path ...]" >&2; exit 2 ;;
+  *) echo "usage: $0 build|linux|server|all|fast [path ...]" >&2; exit 2 ;;
 esac
 
 echo "== $failed failed; logs in $logs"

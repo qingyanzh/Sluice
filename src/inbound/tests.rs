@@ -525,6 +525,7 @@ fn tls_hello(name: &str) -> Vec<u8> {
 
 /// A client that only checks it can get through (WPS's pings): it closes the moment it
 /// hears "200", before sending anything. It is named all the same.
+#[cfg(target_os = "macos")] // names the client from macOS's socket owner
 #[tokio::test]
 async fn a_client_that_closes_on_the_first_reply_is_still_named() {
     let cfg = crate::config::Config::parse("[Rule]\nFINAL,REJECT\n[Egress Guard]\nchatgpt = domains=chatgpt.com, expect-ip=203.0.113.0/28\n").unwrap();

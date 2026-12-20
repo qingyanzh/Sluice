@@ -153,6 +153,7 @@ fn global_node_library_and_independent_subscriptions_contribute_private_hosts() 
     assert_clean(&text, &["manual.private.example", "profile.private.example", "library.private.example"]);
 }
 
+#[cfg(target_os = "macos")] // zips with /usr/bin/ditto
 #[test]
 fn subscription_node_hosts_are_removed_from_config_and_bundle_logs() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-diag-servers-{}", std::process::id())));
@@ -315,6 +316,7 @@ fn copy_skips_symlinks() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+#[cfg(target_os = "macos")] // zips with /usr/bin/ditto
 #[test]
 fn zip_excludes_resource_forks_and_extended_attributes() {
     let base = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-zip-{}", std::process::id())));
@@ -337,6 +339,7 @@ fn zip_excludes_resource_forks_and_extended_attributes() {
     fs::remove_dir_all(&base).unwrap();
 }
 
+#[cfg(target_os = "macos")] // zips with /usr/bin/ditto
 #[test]
 fn concurrent_exports_dont_collide() {
     let base = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-exp-{}", std::process::id())));

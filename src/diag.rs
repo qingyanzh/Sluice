@@ -654,6 +654,7 @@ fn copy_archives_redacted(src: &Path, dst: &Path, now: SystemTime) -> Result<usi
 }
 
 /// Whether the store exists and carries the root-only append-only flag, said plainly.
+#[cfg(target_os = "macos")]
 fn protected_store_state(dir: &Path) -> String {
     use std::os::macos::fs::MetadataExt;
     const SF_APPEND: u32 = 0x0004_0000;
@@ -661,6 +662,15 @@ fn protected_store_state(dir: &Path) -> String {
         Err(_) => format!("{}: missing; logs are only in the user folder and are not protected\n", dir.display()),
         Ok(m) if m.st_flags() & SF_APPEND != 0 => format!("{}: protected (sappnd)\n", dir.display()),
         Ok(_) => format!("{}: present but not protected (no sappnd; helper older than protocol 10?)\n", dir.display()),
+    }
+}
+
+/// Other systems have no BSD file flags, so nothing there is protected.
+#[cfg(not(target_os = "macos"))]
+fn protected_store_state(dir: &Path) -> String {
+    match fs::symlink_metadata(dir) {
+        Err(_) => format!("{}: missing; logs are only in the user folder and are not protected\n", dir.display()),
+        Ok(_) => format!("{}: present but not protected (file flags are macOS only)\n", dir.display()),
     }
 }
 

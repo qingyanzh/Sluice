@@ -1094,7 +1094,7 @@ fn become_user(uid: libc::uid_t) -> Result<()> {
     let account = account(uid)?;
     unsafe {
         ensure!(libc::getgrgid(CORE_GID).is_null(), "group {CORE_GID} exists; the kill switch could not tell the core apart");
-        ensure!(libc::initgroups(account.name.as_ptr(), account.gid as libc::c_int) == 0, "initgroups: {}", std::io::Error::last_os_error());
+        ensure!(libc::initgroups(account.name.as_ptr(), account.gid as _) == 0, "initgroups: {}", std::io::Error::last_os_error());
         ensure!(libc::setgid(CORE_GID) == 0, "setgid: {}", std::io::Error::last_os_error());
         ensure!(libc::setuid(account.uid) == 0, "setuid: {}", std::io::Error::last_os_error());
         ensure!(libc::geteuid() == uid && libc::getegid() == CORE_GID && libc::setuid(0) != 0, "root was not given up");

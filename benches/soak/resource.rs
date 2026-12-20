@@ -99,6 +99,7 @@ pub fn sample_proc(directory: &Path) -> Result<Resources> {
 }
 
 #[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // sampled with ps on macOS; parsed by the tests everywhere
 pub fn command(program: &str, args: &[&str]) -> Result<String> {
     let context = format!("{program} {args:?}");
     let output = std::process::Command::new(program).args(args).output().map_err(|e| error(&context, e))?;
@@ -108,10 +109,12 @@ pub fn command(program: &str, args: &[&str]) -> Result<String> {
     String::from_utf8(output.stdout).map_err(|e| error(context, e))
 }
 #[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // sampled with ps on macOS; parsed by the tests everywhere
 pub fn parse_ps_rss(text: &str) -> Result<u64> {
     positive(text.trim(), "ps RSS (KiB)")
 }
 #[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // sampled with ps on macOS; parsed by the tests everywhere
 pub fn parse_ps_threads(text: &str, pid: u32) -> Result<usize> {
     // Secondary thread rows omit USER, TT and COMMAND. PID retains its fixed
     // column, so read it by the header boundary rather than whitespace position.

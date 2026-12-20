@@ -48,10 +48,12 @@ mod identity;
 pub(crate) mod udp;
 mod watch;
 
+#[cfg(test)]
+use identity::interpreter_name;
+#[cfg(all(test, target_os = "macos"))]
+use identity::process_arguments;
 pub use identity::{bundle_identifier, cached_bundle_identifier, script_from_arguments, script_identity, team_identifier};
 use identity::{identity_key, never_suspect, signed_path};
-#[cfg(test)]
-use identity::{interpreter_name, process_arguments};
 
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;

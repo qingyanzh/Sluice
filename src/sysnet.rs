@@ -1232,6 +1232,7 @@ struct OwnedDns {
 pub const TUNNEL_DNS_KEY: &str = "State:/Network/Service/dev.sluice.Sluice.tunnel/DNS";
 
 /// The fields of [`TUNNEL_DNS_KEY`]: these servers for every name (`""` matches all domains).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // published only through macOS's configd
 fn tunnel_dns_fields(interface: &str, servers: &[IpAddr]) -> Vec<(&'static str, crate::sysconfig::Field)> {
     use crate::sysconfig::Field;
     vec![
@@ -1275,11 +1276,17 @@ pub fn tunnel_dns_local(_dns: Option<(&str, &[IpAddr])>) -> Result<()> {
 }
 
 /// The servers and interface of the published key, as read back from configd.
+#[cfg(target_os = "macos")]
 fn read_tunnel_dns() -> Result<(Vec<String>, Option<String>)> {
     use crate::sysconfig::Source;
     let store = crate::sysconfig::Store::open().ok_or_else(|| anyhow!("configd is not reachable"))?;
     let dict = store.get(TUNNEL_DNS_KEY);
     Ok((crate::sysconfig::list(dict.as_ref(), "ServerAddresses"), crate::sysconfig::text(dict.as_ref(), "InterfaceName")))
+}
+/// configd exists only on macOS; the audit counts this as an unreadable moment.
+#[cfg(not(target_os = "macos"))]
+fn read_tunnel_dns() -> Result<(Vec<String>, Option<String>)> {
+    anyhow::bail!("configd is macOS only")
 }
 static OWNED_DNS: parking_lot::Mutex<Option<OwnedDns>> = parking_lot::Mutex::new(None);
 static FORWARDING_AUDIT: parking_lot::Mutex<bool> = parking_lot::Mutex::new(false);
