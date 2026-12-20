@@ -328,7 +328,6 @@ struct RuleConfigSheet: View {
     @State private var pickingApp = false
     @State private var conditions: [RuleKind.Condition] = []
     @State private var atTop = false
-    @State private var typeQuery = ""
     /// The rule as it opened, in the form it would be written (`written`): save waits for a change.
     @State private var opened: String?
     var title: String { isNew ? "添加规则" : "编辑规则" }
@@ -372,13 +371,11 @@ struct RuleConfigSheet: View {
             SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "自上而下匹配，命中第一条即停止")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 12)
-            HStack(alignment: .top, spacing: 0) {
-                categoryList.frame(width: 276).padding(.leading, DS.sheetInset).padding(.bottom, 8)
-                // The scroll bar's room is part of the margin, so the form ends where the footer does.
-                ScrollView {
-                    form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 12)
-                }.scrollBarRoom()
-            }
+            // One column: the type is one grouped pop-up (a category list beside a type list chose
+            // twice and left half the sheet blank, review 12-19).
+            ScrollView {
+                form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 12)
+            }.scrollBarRoom()
             // The line it writes, always in sight above the buttons (it sat at the scroll's foot and
             // was cut off, user 12-19).
             HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -395,7 +392,7 @@ struct RuleConfigSheet: View {
         }
         // The sheet surface (and `onCard`, so buttons sit white like every dialog's); the header,
         // list and footer lay out their own `DS.sheetInset` edges.
-        .resizableSheet(width: 860, minWidth: 760, minHeight: 520, idealHeight: 600, inset: false)
+        .resizableSheet(width: 620, minWidth: 560, minHeight: 480, idealHeight: 560, inset: false)
         .onAppear {
             opened = Self.written(rule)
             startedFinal = rule.isFinal
@@ -403,100 +400,40 @@ struct RuleConfigSheet: View {
             if kind?.input == .logical { conditions = RuleKind.conditions(rule.value) ?? [] }
         }
         .onChange(of: rule) { error = nil }
-        // A search that hides the current type moves to the first type it still shows, so the
-        // two levels and the form always agree.
-        .onChange(of: typeQuery) {
-            if let kind, matches(kind) { return }
-            if let best = RuleKind.best(for: typeQuery) { choose(best) }
-        }
         .onChange(of: conditions) { _, value in if kind?.input == .logical { rule.value = RuleKind.serialise(value) } }
     }
 
     // MARK: Types
 
-    /// The first level: what the rule looks at. Each category says it in one line, so the list
-    /// reads as seven choices rather than thirty-three types; a search narrows both levels.
-    private var categoryList: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SearchField(prompt: "搜索类型", text: $typeQuery, width: nil).controlSize(.small)
-            // The system's list and selection (2026-12-09: no longer drawn rows): arrows, focus and
-            // the selected row's look are the system's.
-            List(selection: Binding(get: { shownCategory }, set: { category in
-                // A disabled row is still reached with the arrow keys: the final rule's category
-                // stays closed while the profile has one.
-                if category == .fallback && finalTaken { return }
-                // A category always shows one of its types: keep the current one if it belongs here.
-                if let category, kind?.category != category, let first = kinds(in: category).first { choose(first) }
-            })) {
-                ForEach(RuleKind.Category.allCases) { category in
-                    let count = kinds(in: category).count
-                    if count > 0 {
-                        let blocked = category == .fallback && finalTaken
-                        categoryRow(category, count: count).tag(category)
-                            .disabled(blocked)
-                            .appHelp(blocked ? L(StructuredConfig.secondFinalReason) : "")
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .overlay {
-                if RuleKind.Category.allCases.allSatisfy({ kinds(in: $0).isEmpty }) {
-                    // Readable on the list's background (VM 12-12: the faintest ink did not show).
-                    Text("无匹配的类型").font(DS.body).foregroundStyle(DS.ink2)
-                }
-            }
-        }
-    }
-
-    private func kinds(in category: RuleKind.Category) -> [RuleKind] {
-        RuleKind.all.filter { $0.category == category && matches($0) }
-    }
-
-    private var shownCategory: RuleKind.Category { kind?.category ?? .domain }
-
     /// A profile keeps one final rule: another rule cannot become one (new, or edited from
     /// another kind). Offered disabled with the reason, not hidden (6.1 第 6 条).
     private var finalTaken: Bool { hasFinal && !startedFinal }
 
-    private func categoryRow(_ category: RuleKind.Category, count: Int) -> some View {
-        // Rows of a system sidebar list: `.secondary` stays so the selected row turns it white (6.2).
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    Text(L(category.title)).font(DS.body)
-                    Spacer(minLength: 4)
-                    if !typeQuery.isEmpty || count > 1 {
-                        Text(verbatim: "\(count)").font(DS.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                }
-                Text(L(category.detail)).font(DS.footnote).foregroundStyle(.secondary)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 4)
-        } icon: {
-            Image(systemName: category.icon)
-        }
-    }
-
     /// The second level: the types of the chosen category, as the system's radio group above the
     /// form (2026-12-09: no longer drawn tiles).
     @ViewBuilder private var typeTiles: some View {
-        let items = kinds(in: shownCategory)
-        // One pop-up, not a column of seven radios that pushed the form down (user 12-19).
-        if items.count > 1 {
-            section("类型") {
-                SheetPicker(selection: Binding(get: { kind?.id ?? "" }, set: { id in
-                    if let item = items.first(where: { $0.id == id }) { choose(item) }
-                }), choices: items.map { SheetChoice(value: $0.id, title: $0.localizedTitle + "  " + $0.id) })
-                .frame(maxWidth: .infinity, alignment: .leading)
+        section("类型") {
+            Menu {
+                ForEach(RuleKind.Category.allCases) { category in
+                    let items = RuleKind.all.filter { $0.category == category }
+                    if !items.isEmpty {
+                        Section(L(category.title)) {
+                            ForEach(items) { item in
+                                let blocked = item.category == .fallback && finalTaken
+                                Toggle(isOn: Binding(get: { kind?.id == item.id }, set: { if $0 { choose(item) } })) {
+                                    Text(verbatim: item.localizedTitle + "  " + item.id)
+                                }
+                                .disabled(blocked)
+                                .help(blocked ? L(StructuredConfig.secondFinalReason) : L(item.summary))
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Text(verbatim: kind.map { $0.localizedTitle + "  " + $0.id } ?? L("选择类型"))
             }
+            .glassMenu().fixedSize()
         }
-    }
-
-    private func matches(_ item: RuleKind) -> Bool {
-        let q = typeQuery.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty || item.id.localizedCaseInsensitiveContains(q) || item.title.localizedCaseInsensitiveContains(q)
-            || item.summary.localizedCaseInsensitiveContains(q)
     }
 
     private func choose(_ item: RuleKind) {
@@ -523,14 +460,6 @@ struct RuleConfigSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     typeTiles
                     VStack(alignment: .leading, spacing: 4) {
-                        // The chosen tile already names the type; a category of one type has no
-                        // tiles, so its name heads the explanation instead.
-                        if kinds(in: kind.category).count <= 1 {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(verbatim: kind.localizedTitle).font(DS.heading).foregroundStyle(DS.ink)
-                                RuleTypeTag(type: kind.id)
-                            }
-                        }
                         Text(L(kind.summary)).font(DS.bodyStrong).foregroundStyle(DS.ink)
                         Text(L(kind.detail)).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }

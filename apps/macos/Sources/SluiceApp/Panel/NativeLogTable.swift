@@ -12,6 +12,8 @@ struct NativeLogTable: NSViewRepresentable {
     /// Where the columns' widths and shown columns are kept; nil keeps none (a test gives its
     /// own, snapshots none: `savedColumns`).
     var autosaveName: String? = NativeLogTable.savedColumns
+    /// The line chosen (the last of a selection), for the panel's inspector; nil with none.
+    var onSelect: ((LogLine?) -> Void)? = nil
     /// The app's name for them. v3: the time column is sized to its text now; widths saved
     /// before cut it off. Snapshots set it to nil, so no width saved by an earlier test is drawn.
     nonisolated(unsafe) static var savedColumns: String? = "SluiceLogs.Columns.v3"
@@ -105,6 +107,7 @@ struct NativeLogTable: NSViewRepresentable {
         // Stripes are for reading along rows: with none they ran through the empty state's words.
         let stripes = !lines.isEmpty
         if context.coordinator.table?.usesAlternatingRowBackgroundColors != stripes { context.coordinator.table?.usesAlternatingRowBackgroundColors = stripes }
+        context.coordinator.onSelect = onSelect
         context.coordinator.update(lines: lines, follow: follow)
     }
 
@@ -112,6 +115,7 @@ struct NativeLogTable: NSViewRepresentable {
         weak var table: NSTableView?
         weak var scroll: NSScrollView?
         private(set) var lines: [LogLine] = []
+        var onSelect: ((LogLine?) -> Void)?
         private var following = false
         private var messageWidths: [Int: (line: LogLine, width: CGFloat)] = [:]
         private(set) var wrap = false
@@ -221,6 +225,14 @@ struct NativeLogTable: NSViewRepresentable {
             ])
             return cell
         }
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard let table else { return }
+            let row = table.selectedRowIndexes.last
+            let line = row.flatMap { lines.indices.contains($0) ? lines[$0] : nil }
+            // After the table's own update: the inspector's state is SwiftUI's.
+            DispatchQueue.main.async { [onSelect] in onSelect?(line) }
+        }
+
         func update(lines next: [LogLine], follow: Bool) {
             guard let table, let scroll else { return }
             let changed = lines != next

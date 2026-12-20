@@ -39,6 +39,8 @@ struct AppTraffic: Identifiable, Equatable {
             let source = String(exit[exit.index(after: exit.startIndex)..<slash])
             return source.removingPercentEncoding ?? source
         }
+        // The kind of source for a node of no subscription: the 出口 column beside it names the
+        // node (naming it here too said one thing twice in a row, 12-19).
         return chains.contains(exit) ? L("链路") : L("手动添加")
     }
 

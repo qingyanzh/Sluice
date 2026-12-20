@@ -189,3 +189,37 @@ struct ClientInspectorPane: View {
         }
     }
 }
+
+
+// MARK: 日志
+
+/// A log line in full: when, how serious, what kind, and its whole message to read and copy.
+struct LogInspectorPane: View {
+    let model: PanelSelection<LogLine>
+    var body: some View {
+        if let line = model.row {
+            let level = LogLevel(line.level)
+            Form {
+                Section {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: level.label).font(DS.toolbarTitle)
+                            .foregroundStyle(level == .error ? Verdict.problem.color : level == .warning ? Verdict.attention.color : DS.ink)
+                        Text(verbatim: readingLine([line.time, RoutingLog(line.message) != nil ? L("路由") : L("系统")]))
+                            .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section {
+                    Text(verbatim: line.message).font(DS.code).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    InspectorSectionHeader(title: L("内容")) { Button(L("拷贝")) { copyText(line.message) } }
+                }
+            }
+            .formStyle(.cards)
+            .id(line.id)
+        } else {
+            PanelNothingSelected(title: "未选择日志", detail: "选择一行，查看日志的完整内容")
+        }
+    }
+}

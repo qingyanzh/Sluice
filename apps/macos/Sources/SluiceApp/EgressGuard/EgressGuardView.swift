@@ -219,12 +219,12 @@ struct EgressGuardView: View {
             LeadMark(symbol: overall.icon, verdict: overall.verdict)
             VStack(alignment: .leading, spacing: 4) {
                 Text(L(overall.title)).font(DS.display).contentTransition(.opacity).animation(DS.spring, value: overall.title)
-                Text(verbatim: overall.subline).font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-                // Why the cover is short, in words people read, not only on hover (review 12-19).
-                if let gap {
-                    Text(verbatim: (short.map { $0 + "：" } ?? "") + gap).font(DS.body).foregroundStyle(Verdict.attention.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                // Two lines, as the activity card: what stands, then what falls short in a word in
+                // the attention colour, its whole reason on hover and in the 拦截 options' notes.
+                (Text(verbatim: overall.subline).foregroundStyle(DS.ink2)
+                 + Text(verbatim: short.map { " · " + $0 } ?? "").foregroundStyle(Verdict.attention.color))
+                    .font(DS.body).fixedSize(horizontal: false, vertical: true)
+                    .help(gap ?? "")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if gap != nil {

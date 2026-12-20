@@ -18,6 +18,7 @@ struct LogsView: View {
     /// Which lines to show: everything, one routing decision per connection, the core's
     /// other messages, or only warnings and errors.
     @State private var kindList = RequestSources()
+    @State private var inspected = PanelSelection<LogLine>()
 
     /// The sidebar's list: routing, system and problem lines, with how many of each.
     static func kinds(_ logs: [LogLine], selected: Kind) -> RequestSources.State {
@@ -79,10 +80,14 @@ struct LogsView: View {
                                     Confirmation.ask(.init(title: L("清除日志"), message: L("将清除窗口中显示的日志，磁盘上的日志文件不受影响。此操作无法撤销"), button: L("清除"))) { core.clearLogs() }
                                 },
                                ])
-            NativeLogTable(lines: lines, follow: follow, wrap: wrap)
+            NativeLogTable(lines: lines, follow: follow, wrap: wrap, onSelect: { inspected.row = $0 })
                 // Which lines, in the panel's sidebar with their counts (the toolbar's filter before).
                 .panelSources(.logs, model: kindList, state: Self.kinds(core.logs, selected: kind)) { id in
                     kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
+                }
+                // The chosen line whole, as the other five views show their row (review 12-19).
+                .panelInspector(.logs, help: "在右侧显示选中日志的完整内容", shownKey: "panel.logs.inspector") {
+                    LogInspectorPane(model: inspected)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {

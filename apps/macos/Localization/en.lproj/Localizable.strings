@@ -4046,3 +4046,6 @@
 "全部记录" = "All Records";
 "全部日志" = "All Logs";
 "查看连接" = "Show Connections";
+"在右侧显示选中日志的完整内容" = "Show the selected log line in full on the right";
+"未选择日志" = "No log line selected";
+"选择一行，查看日志的完整内容" = "Select a row to see the line in full";

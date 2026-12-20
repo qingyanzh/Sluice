@@ -2861,6 +2861,13 @@
       "sites": [
         [
           "callback",
+          "tableViewSelectionDidChange",
+          "DispatchQueue.main.async { [onSelect] in onSelect?(line) }",
+          1,
+          "4d76280555e6b65e0c1c2a26936744a20bb6fd2e4ffefe49e5922937e0c20a07"
+        ],
+        [
+          "callback",
           "viewDidMoveToSuperview",
           "clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
           1,

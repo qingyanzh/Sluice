@@ -146,7 +146,7 @@ import XCTest
 
     /// The panel since 12-19: its six views are the toolbar's segments, the sidebar lists each
     /// view's sources and stays on every view, each view's search is in the toolbar, and every view
-    /// but the log has an inspector.
+    /// has an inspector.
     func testThePanelKeepsOneToolbarSearchAndSidebarThroughEveryView() throws {
         let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 760))
         defer { tour.cleanup() }
@@ -167,7 +167,7 @@ import XCTest
                 XCTAssertLessThanOrEqual(items.filter { $0.contains("通知") }.count, 1, "\(kind), visit \(round): \(items)")
                 if let earlier = first[kind] { XCTAssertEqual(items, earlier, "\(kind): the toolbar differs on the second visit") }
                 first[kind] = items
-                XCTAssertEqual(items.filter { $0.contains("检查器") }.count, kind == .logs ? 0 : 1, "\(kind), visit \(round): \(items)")
+                XCTAssertEqual(items.filter { $0.contains("检查器") }.count, 1, "\(kind), visit \(round): \(items)")
                 XCTAssertEqual(toolbarSearchPrompt(window), prompts[kind].map { L($0) }, "\(kind), visit \(round): the search names another view")
                 // Every view lists its sources there, so the column never folds on a switch.
                 XCTAssertTrue(sidebarShown(window), "\(kind), visit \(round): the sidebar")
@@ -226,6 +226,41 @@ import XCTest
             }
             XCTAssertGreaterThan(first.count, 5, "the pages were clicked")
         }
+    }
+
+    /// The inspector column is opened and closed in AppKit first (`WindowInspector`): after a run
+    /// of switches with no pause between them it matches the page on screen, and a column people
+    /// closed stays closed through a visit elsewhere (review 12-19: two owners of one state).
+    func testTheInspectorFollowsQuickSwitchesAndPeoplesChoice() throws {
+        let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1180, height: 820))
+        defer { tour.cleanup() }
+        let window = tour.window, core = tour.core
+        func inspectorOpen() -> Bool {
+            SplitColumnsKeepWindow.controllers(in: window).contains { split in
+                split.splitViewItems.contains { $0.behavior == .inspector && !$0.isCollapsed }
+            }
+        }
+        settle(window) { inspectorOpen() }
+        for pane in [Pane.nodes, .profile, .policy, .dns, .rule, .accounts, .nodes, .service] {
+            core.requestedPane = pane
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        settle(window) { inspectorOpen() }
+        XCTAssertFalse(inspectorOpen(), "代理服务 has no inspector")
+        core.requestedPane = .nodes
+        settle(window) { inspectorOpen() }
+        XCTAssertTrue(inspectorOpen(), "the nodes page opens its inspector")
+        // People close it; another page and back, it stays closed.
+        let toggle = try XCTUnwrap(window.toolbar?.items.first { $0.label.contains("检查器") || $0.paletteLabel.contains("检查器") })
+        if let button = toggle.view as? NSButton ?? toggle.view?.subviews.compactMap({ $0 as? NSButton }).first { button.performClick(nil) }
+        else if let action = toggle.action { NSApp.sendAction(action, to: toggle.target, from: toggle) }
+        settle(window) { inspectorOpen() }
+        let closedByPeople = !inspectorOpen()
+        core.requestedPane = .profile
+        settle(window) { inspectorOpen() }
+        core.requestedPane = .nodes
+        settle(window) { inspectorOpen() }
+        if closedByPeople { XCTAssertFalse(inspectorOpen(), "closed by people, it stays closed on the way back") }
     }
 
     /// Hidden and shown again, the sidebar takes its room from the page: the columns together are
