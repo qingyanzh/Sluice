@@ -38,6 +38,46 @@ jobs:
           name: linux-checks-logs
           path: ci-logs/checks
 
+  # The macOS build job's list (scripts/ci/checks.sh build) without the app's tests: GitHub's
+  # newest Xcode (26.6) cannot build the app target yet, so its products that do not need it
+  # are built on their own. The full list still runs in the local VM CI (docs/acceptance.md 1.1.1).
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the newest Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-deny
+      - name: Checks (scripts/ci/checks.sh build, without swift-test)
+        env:
+          CHECKS_SKIP: swift-test
+        run: bash scripts/ci/checks.sh build
+      - name: Checks (scripts/ci/checks.sh swift-parts)
+        if: always()
+        env:
+          CHECKS_LOG_DIR: ci-logs/swift-parts
+        run: bash scripts/ci/checks.sh swift-parts
+      - name: Failed checks
+        if: failure()
+        run: |
+          cat ci-logs/checks/results.tsv ci-logs/swift-parts/results.tsv 2>/dev/null | grep -v pass || true
+          grep -hE '^(---- |test .* FAILED|thread .* panicked|.*error:)' ci-logs/checks/*.log ci-logs/swift-parts/*.log 2>/dev/null | head -80 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-checks-logs
+          path: |
+            ci-logs/checks
+            ci-logs/swift-parts
+
   # The account service and gateway deploy on Linux.
   server:
     runs-on: ubuntu-latest

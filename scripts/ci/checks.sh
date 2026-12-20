@@ -6,6 +6,10 @@
 #   scripts/ci/checks.sh linux    the core's tests and clippy on Linux, so code outside
 #                                 `cfg(target_os = "macos")` keeps building elsewhere
 #   scripts/ci/checks.sh server   the account service and gateway
+#   scripts/ci/checks.sh swift-parts
+#                                 builds the app package's products that do not need the app
+#                                 target (helper, tunnel, extensions, widget), for runners whose
+#                                 Xcode cannot build the app yet; swift-test covers them otherwise
 #   scripts/ci/checks.sh all      both
 #   scripts/ci/checks.sh fast [path ...]
 #                                 the pure-script steps that take seconds (fast_steps below), run
@@ -135,6 +139,13 @@ linux_checks() {
   step vendor-patches python3 -I scripts/vendor_patches.py --latest
 }
 
+swift_parts_checks() {
+  local product
+  for product in SluiceHelper SluiceTunnel SluiceClaudeExtension SluiceCodexExtension SluiceWidget; do
+    step "swift-build-$product" bash -c "cd apps/macos && swift build --product $product"
+  done
+}
+
 server_checks() {
   # The Linux /proc soak sampler only runs on Linux.
   if [[ $(uname -s) == Linux ]]; then
@@ -148,10 +159,11 @@ server_checks() {
 case $group in
   build) build_checks ;;
   linux) linux_checks ;;
+  swift-parts) swift_parts_checks ;;
   server) server_checks ;;
   all) build_checks; server_checks ;;
   fast) run_fast ;;
-  *) echo "usage: $0 build|linux|server|all|fast [path ...]" >&2; exit 2 ;;
+  *) echo "usage: $0 build|linux|server|swift-parts|all|fast [path ...]" >&2; exit 2 ;;
 esac
 
 echo "== $failed failed; logs in $logs"
