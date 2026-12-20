@@ -70,17 +70,38 @@ impl Config {
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Config> {
-        let secret = crate::env("SERVER_SECRET", "");
+        Config::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// The configuration from `lookup` (the environment in production; a map in tests).
+    ///
+    /// A missing `SERVER_SECRET` or `LICENSE_SIGNING_KEY` is refused unless the service runs
+    /// for plain-HTTP development (`COOKIE_SECURE=0`). A random stand-in would start a service
+    /// that looks healthy while every session and every issued license ends at its next
+    /// restart, which a misconfigured deployment would only notice from its users.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> anyhow::Result<Config> {
+        let var = |name: &str, default: &str| lookup(name).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string());
+        let secure_cookie = var("COOKIE_SECURE", "1") != "0";
+        let development = !secure_cookie;
+        let secret = var("SERVER_SECRET", "");
         let secret = if secret.is_empty() {
-            tracing::warn!("SERVER_SECRET is not set: using a random secret, so codes and sessions end at restart");
+            anyhow::ensure!(
+                development,
+                "SERVER_SECRET is not set; set it to at least 32 random characters (only plain-HTTP development, COOKIE_SECURE=0, may run without it)"
+            );
+            tracing::warn!("SERVER_SECRET is not set: using a random secret, so codes and sessions end at restart (development only)");
             crypto::new_token().into_bytes()
         } else {
             anyhow::ensure!(secret.len() >= 32, "SERVER_SECRET must be at least 32 characters");
             secret.into_bytes()
         };
-        let license_key = match crate::env("LICENSE_SIGNING_KEY", "") {
+        let license_key = match var("LICENSE_SIGNING_KEY", "") {
             k if k.is_empty() => {
-                tracing::warn!("LICENSE_SIGNING_KEY is not set: using a random key, so issued licenses stop verifying at restart");
+                anyhow::ensure!(
+                    development,
+                    "LICENSE_SIGNING_KEY is not set; set the stable base64 Ed25519 seed the shipped apps verify (only plain-HTTP development, COOKIE_SECURE=0, may run without it)"
+                );
+                tracing::warn!("LICENSE_SIGNING_KEY is not set: using a random key, so issued licenses stop verifying at restart (development only)");
                 ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng)
             }
             k => {
@@ -90,25 +111,25 @@ impl Config {
                 ed25519_dalek::SigningKey::from_bytes(&seed)
             }
         };
-        let site_key = crate::env("TURNSTILE_SITE_KEY", "");
-        let turnstile_secret = crate::env("TURNSTILE_SECRET", "");
+        let site_key = var("TURNSTILE_SITE_KEY", "");
+        let turnstile_secret = var("TURNSTILE_SECRET", "");
         let turnstile = (!site_key.is_empty() && !turnstile_secret.is_empty()).then(|| Turnstile {
             site_key,
             secret: turnstile_secret,
-            verify_url: crate::env("TURNSTILE_VERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
+            verify_url: var("TURNSTILE_VERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify"),
         });
         Ok(Config {
             secret,
             code_ttl: 600,
             code_attempts: 5,
             web_session_ttl: 30 * 86400,
-            secure_cookie: crate::env("COOKIE_SECURE", "1") != "0",
-            codes_per_ip_hour: crate::env("CODES_PER_IP_HOUR", "10").parse().unwrap_or(10),
-            trial_seconds: crate::env("TRIAL_DAYS", "14").parse::<i64>().unwrap_or(14) * 86400,
+            secure_cookie,
+            codes_per_ip_hour: var("CODES_PER_IP_HOUR", "10").parse().unwrap_or(10),
+            trial_seconds: var("TRIAL_DAYS", "14").parse::<i64>().unwrap_or(14) * 86400,
             license_key,
-            admin_emails: crate::env("ADMIN_EMAILS", "").split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect(),
+            admin_emails: var("ADMIN_EMAILS", "").split(',').map(|e| e.trim().to_lowercase()).filter(|e| !e.is_empty()).collect(),
             turnstile,
-            payment_note: crate::env("PAYMENT_INSTRUCTIONS", ""),
+            payment_note: var("PAYMENT_INSTRUCTIONS", ""),
         })
     }
 }
@@ -711,6 +732,44 @@ async fn revoke_device(State(s): State<AppState>, headers: HeaderMap, Path(id): 
 
 #[cfg(test)]
 mod tests {
+    fn config_from(vars: &[(&str, &str)]) -> anyhow::Result<Config> {
+        let vars: std::collections::HashMap<String, String> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        Config::from_lookup(|name| vars.get(name).cloned())
+    }
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+    const SEED: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+
+    #[test]
+    fn production_refuses_to_start_without_its_secret_or_license_key() {
+        let missing_secret = config_from(&[("LICENSE_SIGNING_KEY", SEED)]).err().expect("no SERVER_SECRET");
+        assert!(missing_secret.to_string().contains("SERVER_SECRET is not set"), "{missing_secret}");
+        let missing_key = config_from(&[("SERVER_SECRET", SECRET)]).err().expect("no LICENSE_SIGNING_KEY");
+        assert!(missing_key.to_string().contains("LICENSE_SIGNING_KEY is not set"), "{missing_key}");
+        // An empty value counts as missing, as `crate::env` always treated it.
+        assert!(config_from(&[("SERVER_SECRET", ""), ("LICENSE_SIGNING_KEY", SEED)]).is_err());
+        assert!(config_from(&[("COOKIE_SECURE", "1"), ("SERVER_SECRET", SECRET)]).is_err());
+    }
+
+    #[test]
+    fn production_starts_with_both_and_keeps_the_given_key() {
+        let config = config_from(&[("SERVER_SECRET", SECRET), ("LICENSE_SIGNING_KEY", SEED)]).unwrap();
+        assert!(config.secure_cookie);
+        assert_eq!(config.secret, SECRET.as_bytes());
+        let seed: [u8; 32] = std::array::from_fn(|i| i as u8);
+        assert_eq!(config.license_key.to_bytes(), seed);
+        assert!(config_from(&[("SERVER_SECRET", "short"), ("LICENSE_SIGNING_KEY", SEED)]).is_err(), "a short secret is still refused");
+    }
+
+    #[test]
+    fn plain_http_development_still_runs_with_stand_ins() {
+        let config = config_from(&[("COOKIE_SECURE", "0")]).unwrap();
+        assert!(!config.secure_cookie);
+        assert!(config.secret.len() >= 32);
+        let again = config_from(&[("COOKIE_SECURE", "0")]).unwrap();
+        assert_ne!(config.secret, again.secret, "a fresh stand-in each start");
+    }
+
     use super::*;
 
     #[tokio::test]
