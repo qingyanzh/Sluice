@@ -54,6 +54,13 @@ struct ReorderState: Equatable {
     /// the whole profile).
     fileprivate var probed: Int?
     fileprivate var session: Set<Int> = []
+
+    /// Written out: with fileprivate members, Swift 6.3 (Xcode 26.6, CI 12-20) keeps the
+    /// memberwise initialiser fileprivate, and the snapshot tests build a drag in progress.
+    init(dragging: Set<Int> = [], gap: Int? = nil) {
+        self.dragging = dragging
+        self.gap = gap
+    }
 }
 
 /// The room an open slot takes and the line drawn in it.
