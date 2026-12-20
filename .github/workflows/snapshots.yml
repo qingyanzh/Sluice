@@ -1,0 +1,91 @@
+# Renders the app's pages to images on a macOS 26 runner, for review without a Mac at hand.
+# Uses the snapshot tests (apps/macos/Tests/SluiceAppTests/SnapshotBaseline.swift) with
+# SLUICE_ACTION_SNAPSHOTS set: every fixture is written out, light and dark, at the default
+# page width and the narrow one (680, the main window's minimum). Baselines are not in git,
+# so nothing is compared here; the images and logs are uploaded as artifacts.
+name: Snapshots
+
+on:
+  push:
+    branches: ['claude/**']
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: Page fixtures to render (SLUICE_SNAPSHOT_FILTER, comma-separated); empty renders all
+        type: string
+        default: ''
+      retina:
+        description: Also write full-resolution (@2x) images
+        type: boolean
+        default: false
+
+concurrency:
+  group: snapshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  snapshots:
+    # The package's minimum is macOS 26.1, so the test bundle only runs on a macOS 26 host.
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      OUT: ${{ github.workspace }}/ci-logs/snapshots
+      SLUICE_SNAPSHOT_FILTER: ${{ inputs.filter }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [[ -n $xcode ]]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+          sw_vers
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Prepare folders
+        run: |
+          mkdir -p "$OUT/images" "$OUT/logs"
+          if [[ '${{ inputs.retina }}' == 'true' ]]; then
+            mkdir -p "$OUT/retina"
+            echo "SLUICE_RETINA_SNAPSHOTS=$OUT/retina" >> "$GITHUB_ENV"
+          fi
+      - name: Build core
+        run: cargo build --release 2>&1 | tee "$OUT/logs/cargo-build.log"
+      - name: Build app and tests
+        working-directory: apps/macos
+        run: swift build --build-tests 2>&1 | tee "$OUT/logs/swift-build.log"
+      - name: Render snapshots
+        working-directory: apps/macos
+        env:
+          SLUICE_CORE: ${{ github.workspace }}/target/release/sluice
+          SLUICE_ACTION_SNAPSHOTS: ${{ github.workspace }}/ci-logs/snapshots/images
+          SLUICE_REVIEW_DIR: ${{ github.workspace }}/ci-logs/snapshots/review
+        run: |
+          set -o pipefail
+          # An empty filter means every fixture; the tests read only an unset variable that way.
+          [[ -n $SLUICE_SNAPSHOT_FILTER ]] || unset SLUICE_SNAPSHOT_FILTER
+          status=0
+          swift test --skip-build \
+            --filter 'PageSnapshotTests|DialogSnapshotTests|AcceptanceSnapshotTests|RichPageSnapshotTests' \
+            2>&1 | tee "$OUT/logs/render.log" || status=$?
+          SLUICE_SNAPSHOT_WIDTH=680 swift test --skip-build --filter 'PageSnapshotTests' \
+            2>&1 | tee "$OUT/logs/render-680.log" || status=$?
+          count=$(find "$OUT/images" -name '*.png' | wc -l | tr -d ' ')
+          echo "Rendered $count images" | tee -a "$GITHUB_STEP_SUMMARY"
+          ls "$OUT/images" > "$OUT/images.txt"
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: ci-logs/snapshots/images
+          if-no-files-found: warn
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-logs
+          path: |
+            ci-logs/snapshots/logs
+            ci-logs/snapshots/images.txt
+            ci-logs/snapshots/review
+            ci-logs/snapshots/retina
+          if-no-files-found: warn
