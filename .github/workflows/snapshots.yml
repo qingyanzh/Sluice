@@ -38,8 +38,8 @@ jobs:
       SLUICE_SNAPSHOT_FILTER: ${{ inputs.filter }}
     steps:
       - uses: actions/checkout@v4
-      # The newest Xcode on the image: the app uses macOS 27 SDK APIs behind #available
-      # (preferredImageVisibility), which Xcode 26 cannot compile.
+      # The newest Xcode on the image (26.6 on 12-20; no Xcode 27 yet). The images therefore
+      # show macOS 26 drawing, not the macOS 27 the app is developed on.
       - name: Select newest Xcode
         run: |
           ls -d /Applications/Xcode*.app

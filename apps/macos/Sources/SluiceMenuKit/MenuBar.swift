@@ -270,7 +270,13 @@ public class MenuRowItem: NSMenuItem {
     /// An image that carries the row's meaning (an app's icon), shown even where macOS 27 hides
     /// menu images by default.
     public var showsImageAlways = false {
-        didSet { if #available(macOS 27, *) { preferredImageVisibility = showsImageAlways ? .visible : .automatic } }
+        // The property is in the macOS 27 SDK only (Swift 6.4 and later); an older Xcode, as on
+        // the CI image, builds without it, and macOS 26 never hides menu images anyway.
+        didSet {
+            #if compiler(>=6.4)
+            if #available(macOS 27, *) { preferredImageVisibility = showsImageAlways ? .visible : .automatic }
+            #endif
+        }
     }
 }
 
