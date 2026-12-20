@@ -243,6 +243,11 @@ final class CodexExtensionManager: ObservableObject {
         }
     }
 
+    /// Whether the user accepted what this extension reads (asked before its first install;
+    /// an extension installed before the question existed was installed knowingly too).
+    var credentialConsentGiven: Bool { installed || defaults.bool(forKey: kind.consentKey) }
+    func recordCredentialConsent() { defaults.set(true, forKey: kind.consentKey) }
+
     func setEnabled(_ value: Bool) {
         guard installed, !busy else { return }
         enabled = value; defaults.set(value, forKey: enabledKey)

@@ -7,6 +7,20 @@ enum AccountExtensionKind {
     var executableName: String { self == .codex ? "SluiceCodexExtension" : "SluiceClaudeExtension" }
     var locationKey: String { "extensions.\(identifier).installDirectory" }
     var enabledKey: String { "extensions.\(identifier).enabled" }
+    /// Set once the user accepted, before the first install, what the extension reads.
+    var consentKey: String { "extensions.\(identifier).credentialConsent" }
+
+    /// Asked before the first install: the extension reads another app's sign-in, which
+    /// security tools can flag and the user should choose knowingly (review 12-20).
+    var consentTitle: String { self == .codex ? "安装 ChatGPT 账号管理扩展？" : "安装 Claude 账号管理扩展？" }
+    var consentDetail: String {
+        switch self {
+        case .codex:
+            "扩展会读取 ChatGPT 桌面端和 Codex 保存的登录文件与钥匙串凭据，只用来向 chatgpt.com 和 api.openai.com 查询额度、切换账号，不发往其他地方。其中部分接口没有公开文档，可能随时变化。"
+        case .claude:
+            "扩展会读取 Claude 桌面端保存的登录 Cookie（用钥匙串里的 Claude Safe Storage 密钥解密）和 Claude Code 的登录令牌，只用来向 claude.ai 和 api.anthropic.com 查询额度和账号信息，不发往其他地方。这些接口没有公开文档，可能随时变化；安全软件可能提示有程序读取了登录凭据。"
+        }
+    }
     var feed: URL { URL(string: "https://sluice.top/extensions/\(identifier)/manifest.json")! }
     var defaultDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Sluice/Extensions/\(identifier)")

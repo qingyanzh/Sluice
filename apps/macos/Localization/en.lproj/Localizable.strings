@@ -4107,3 +4107,8 @@
 "订阅已到期" = "Subscription expired";
 "检查订阅状态" = "Check your subscription";
 "备用账号至少剩余 %@" = "Alternative has at least %@ left";
+"安装 ChatGPT 账号管理扩展？" = "Install the ChatGPT account extension?";
+"安装 Claude 账号管理扩展？" = "Install the Claude account extension?";
+"扩展会读取 ChatGPT 桌面端和 Codex 保存的登录文件与钥匙串凭据，只用来向 chatgpt.com 和 api.openai.com 查询额度、切换账号，不发往其他地方。其中部分接口没有公开文档，可能随时变化。" = "The extension reads the sign-in files and Keychain credentials that the ChatGPT desktop app and Codex keep, and uses them only to ask chatgpt.com and api.openai.com for quotas and to switch accounts; they go nowhere else. Some of these services are undocumented and may change at any time.";
+"扩展会读取 Claude 桌面端保存的登录 Cookie（用钥匙串里的 Claude Safe Storage 密钥解密）和 Claude Code 的登录令牌，只用来向 claude.ai 和 api.anthropic.com 查询额度和账号信息，不发往其他地方。这些接口没有公开文档，可能随时变化；安全软件可能提示有程序读取了登录凭据。" = "The extension reads the sign-in cookie the Claude desktop app keeps (decrypted with the Claude Safe Storage key in Keychain) and Claude Code's sign-in token, and uses them only to ask claude.ai and api.anthropic.com for quotas and account details; they go nowhere else. These services are undocumented and may change at any time, and security software may report that a program read sign-in credentials.";
+"继续安装" = "Install";
