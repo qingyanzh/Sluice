@@ -4107,3 +4107,13 @@
 "订阅已到期" = "Subscription expired";
 "检查订阅状态" = "Check your subscription";
 "备用账号至少剩余 %@" = "Alternative has at least %@ left";
+"立即安装" = "Install Now";
+"配置未能恢复：" = "The config could not be restored: ";
+"按策略拒绝，未建立连接" = "Rejected by policy; no connection was made";
+"调试" = "Debug";
+"内核未返回该节点" = "The core did not return this node";
+"检测超时" = "Timed out";
+"网络保护自检未通过" = "Network protection self-check failed";
+"内核正在重试修复，详情见诊断" = "The core is retrying the repair; see Diagnostics for details";
+"选择类型" = "Choose Type";
+"例如 *.example.com" = "e.g. *.example.com";
