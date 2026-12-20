@@ -124,9 +124,6 @@ struct AppTraffic: Identifiable, Equatable {
 /// the rate over time is the activity page's; here are the amounts.
 struct AppTrafficView: View {
     @Environment(Core.self) private var core
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    let view: Binding<RequestsViewKind>
     @State private var query = ""
     /// The app chosen in the panel's sidebar (`PanelSourcesColumn`); nil lists every app.
     @State private var app: String?
@@ -136,10 +133,10 @@ struct AppTrafficView: View {
     @State private var inspected = PanelSelection<AppTraffic>()
     /// The library's chain names (read when the view shows), for 链路 in 流量来源.
     @State private var chains: Set<String> = []
-    static let choiceFits = ToolbarFit(iconsOnly: 720, withText: 720)
-    static let searchFits = ToolbarFit(iconsOnly: 640, withText: 680)
 
-    var body: some View { LiveScope(core.live) { liveBody } }
+    var body: some View {
+        LiveScope(core.live) { liveBody } 
+    }
 
     private func sorted(_ rows: [AppTraffic]) -> [AppTraffic] {
         rows.sorted(using: sortOrder).map { row in
@@ -150,14 +147,13 @@ struct AppTrafficView: View {
     }
 
     /// The columns people chose from the header menu (7.2 第 2 条).
-    @AppStorage("panel.traffic.columns") private var savedColumns = Data()
+    @StoredData("panel.traffic.columns") private var savedColumns
     @ViewBuilder private var liveBody: some View {
         let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
         let all = AppTraffic.make(totals: core.stats?.apps, requests: core.connections, sources: sources, chains: chains)
         let rows = sorted(AppTraffic.filter(all, query.trimmingCharacters(in: .whitespacesAndNewlines)).filter { app == nil || ($0.app ?? "") == app })
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
-                .modifier(PanelToolbar(owner: .traffic, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.traffic", prompt: "应用、出口或订阅", text: $query))
             Table(rows, children: \.children, selection: $selection, sortOrder: $sortOrder,
@@ -249,8 +245,5 @@ struct AppTrafficView: View {
         }
         .font(DS.footnote).foregroundStyle(DS.ink2)
         .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
-    }
-
-    @ViewBuilder private var toolbarItems: some View {
     }
 }

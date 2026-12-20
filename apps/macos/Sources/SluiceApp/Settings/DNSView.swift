@@ -10,13 +10,9 @@ struct DNSView: View {
 struct DNSCacheView: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// The panel's view switch, at the left of this view's toolbar.
-    let view: Binding<RequestsViewKind>
     @State private var search = ""
     /// The columns people chose from the header menu (7.2 第 2 条).
-    @AppStorage("panel.dns.columns") private var savedColumns = Data()
+    @StoredData("panel.dns.columns") private var savedColumns
     @State private var entries: [DNSCacheEntry] = []
     @State private var loaded = false
     @State private var working = false
@@ -44,11 +40,6 @@ struct DNSCacheView: View {
         return true
     }
 
-    /// The search field shortens first, then the five views fold into a menu (measured in the
-    /// running window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 660, withText: 760)
-    static let viewFits = ToolbarFit(iconsOnly: 780, withText: 780)
-
     /// The sidebar's list: each record type with how many names it holds.
     static func types(_ entries: [DNSCacheEntry], selected: String?) -> RequestSources.State {
         let counts = Dictionary(grouping: entries, by: \.type).mapValues(\.count)
@@ -60,15 +51,13 @@ struct DNSCacheView: View {
     }
 
     var body: some View {
+
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let rows = entries.filter { $0.matches(query) && (type == nil || $0.type == type) }.sorted {
             ($0.name, $0.type) < ($1.name, $1.type)
         }
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
-                .modifier(PanelToolbar(owner: .dns, selection: view,
-                                       expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                                       items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.dns", prompt: "域名、类型或解析结果", text: $search))
                 // Its part of the panel's fixed toolbar: clearing the cache, in more.
@@ -166,18 +155,6 @@ struct DNSCacheView: View {
             await poll()
         }
 
-    }
-
-    @ViewBuilder private var toolbarItems: some View {
-        // The cache refreshes itself every second, so no refresh item.
-        PageItem("panel.dns.flush") {
-            Button {
-                flushRequested = true
-                requestID = UUID()
-            } label: { Label("清空缓存", systemImage: "trash") }
-                .actionHelp("清空缓存", detail: "清空内核 DNS 缓存，下次访问时重新解析")
-                .disabled(core.state != .running || working || entries.isEmpty)
-        }
     }
 
     @MainActor

@@ -46,7 +46,7 @@ struct NodesView: View {
     @State private var inspection = NodesInspection()
     @Environment(\.pageActive) private var pageActive
     /// The columns people chose from the header menu, their order and widths (9.2).
-    @AppStorage("nodes.columns") private var savedColumns = Data()
+    @StoredData("nodes.columns") private var savedColumns
     @AppStorage("nodes.columns.width") private var savedColumnsWidth = 0.0
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0

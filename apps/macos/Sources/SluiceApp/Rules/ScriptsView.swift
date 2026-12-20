@@ -21,7 +21,7 @@ struct ScriptsView: View {
     @State private var inspection = ScriptsInspection()
     @AppStorage("scripts.inspector") private var showInspector = true
     /// The columns people chose from the header menu, their order and widths (7.2 第 2 条).
-    @AppStorage("scripts.columns") private var savedColumns = Data()
+    @StoredData("scripts.columns") private var savedColumns
     @AppStorage("scripts.columns.width") private var savedColumnsWidth = 0.0
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []

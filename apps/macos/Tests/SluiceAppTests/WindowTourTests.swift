@@ -27,6 +27,8 @@ import XCTest
             .environment(\.locale, Locale(identifier: "zh_Hans_CN")))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)
+        // `SLUICE_TOUR_DARK=1`: the tour in dark appearance, to look at with `SLUICE_TOUR_SHOTS`.
+        if ProcessInfo.processInfo.environment["SLUICE_TOUR_DARK"] == "1" { window.appearance = NSAppearance(named: .darkAqua) }
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
@@ -164,7 +166,9 @@ import XCTest
                 settle(window) { toolbar(window) + [toolbarSearchPrompt(window) ?? "-", sidebarShown(window) ? "sidebar" : "-"] }
                 let items = toolbar(window)
                 if round == 2 { try shoot(window, "panel-\(kind.rawValue)") }
-                XCTAssertEqual(tour.core.preferences.string(forKey: RequestsViewKind.storageKey) ?? "recent", kind.rawValue, "visit \(round): the view did not show")
+                // The view is not written to the store on a switch (a write re-evaluates every
+                // view reading `@AppStorage`, kept views included); it is stored as the panel closes.
+                XCTAssertNil(tour.core.preferences.string(forKey: RequestsViewKind.storageKey), "visit \(round): stored on a switch")
                 XCTAssertLessThanOrEqual(items.filter { $0.contains("通知") }.count, 1, "\(kind), visit \(round): \(items)")
                 if let earlier = first[kind] { XCTAssertEqual(items, earlier, "\(kind): the toolbar differs on the second visit") }
                 first[kind] = items
@@ -174,11 +178,48 @@ import XCTest
                 XCTAssertTrue(sidebarShown(window), "\(kind), visit \(round): the sidebar")
             }
         }
+        // Closed, the panel remembers the last view for the next time it opens.
+        window.contentViewController = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(tour.core.preferences.string(forKey: RequestsViewKind.storageKey), RequestsViewKind.allCases.last?.rawValue)
+    }
+
+    /// The main menu's 请求 reads the selected request through the scene's focused values
+    /// (`requestCommands`). The request views sit in their own AppKit hosts (`PanelKeptHost`);
+    /// what they publish must still reach the menu, read here as the menu reads it.
+    func testTheRequestMenuSeesTheSelectedRequest() throws {
+        final class Seen { var entries: Int?; var commands: Int? }
+        struct Probe: View {
+            let seen: Seen
+            @FocusedValue(\.requestCommands) private var context
+            var body: some View {
+                Color.clear.onChange(of: context?.entries.count, initial: true) { _, n in seen.entries = n }
+            }
+        }
+        let seen = Seen()
+        let tour = try open({ _ in AnyView(PanelWindow().background(Probe(seen: seen))) }, size: NSSize(width: 1280, height: 760))
+        defer { tour.cleanup() }
+        let window = tour.window
+        tour.core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(PanelRequestsCompareTests.feed.joined(separator: ","))]".utf8))
+        tour.core.connectionsLoaded = true
+        tour.core.requestedPanelView = .recent
+        window.makeKeyAndOrderFront(nil)
+        settle(window) { toolbar(window) }
+        // The requests table: the widest table in the window, the sidebar's list being narrower.
+        let root = try XCTUnwrap(window.contentView?.superview)
+        let table = try XCTUnwrap(views(NSTableView.self, in: root).filter { isShown($0) && $0.numberOfRows > 50 }.max { $0.bounds.width < $1.bounds.width })
+        XCTAssertTrue(window.makeFirstResponder(table))
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        settle(window) { seen.entries ?? -1 }
+        XCTAssertNotNil(seen.entries, "the menu saw no request context")
+        XCTAssertGreaterThan(seen.entries ?? 0, 0, "the menu saw the context but no entries for the selected request")
     }
 
     /// `SLUICE_PANEL_PERF=1`: how long the main thread is held after each switch of the panel's
-    /// views, the second round (every view already built) as people switch. Prints, asserts
-    /// nothing: a debug build's times are only comparable with each other.
+    /// views, the second round on (every view already built) as people switch. Prints, asserts
+    /// nothing: a debug build's times are only comparable with each other. `SLUICE_PANEL_DATA=heavy`
+    /// fills the panel as in daily use, `SLUICE_PANEL_LIVE=1` keeps the feed moving meanwhile,
+    /// `SLUICE_PANEL_PERF_ROUNDS` sets the rounds.
     func testPanelSwitchTimes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["SLUICE_PANEL_PERF"] == "1")
         let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 760))
@@ -186,6 +227,33 @@ import XCTest
         let window = tour.window
         tour.core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(PanelRequestsCompareTests.feed.joined(separator: ","))]".utf8))
         tour.core.connectionsLoaded = true
+        if ProcessInfo.processInfo.environment["SLUICE_PANEL_DATA"] == "heavy" { try Self.fillAsInUse(tour.core) }
+        // `SLUICE_PANEL_LIVE=1`: the feed keeps moving while the views are switched, as the core's
+        // event stream does: 3 requests and 5 log lines every 0.25 s, every open connection's
+        // rate each second. Decoded beforehand, so the timer only swaps values in.
+        var live: Timer?
+        if ProcessInfo.processInfo.environment["SLUICE_PANEL_LIVE"] == "1" {
+            let core = tour.core
+            let pool = try Self.requestPool(4_000)
+            let rates = try (0..<2).map { try Self.activeList(phase: $0) }
+            var next = 0, tick = 0
+            live = Timer(timeInterval: 0.25, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    tick += 1
+                    var list = core.connections
+                    for _ in 0..<3 { list.append(pool[next % pool.count]); next += 1 }
+                    if list.count > 2000 { list.removeFirst(list.count - 2000) }
+                    core.connections = list
+                    var logs = core.logs
+                    for k in 0..<5 { logs.append(LogLine(id: 100_000 + tick * 5 + k, time: "23:59:59", level: "INFO", message: "HTTPS live.example.com:443 (Safari) -> Proxy [FINAL] via HK")) }
+                    if logs.count > 2000 { logs.removeFirst(logs.count - 2000) }
+                    core.logs = logs
+                    if tick % 4 == 0 { core.activeConnections = rates[(tick / 4) % 2] }
+                }
+            }
+            RunLoop.main.add(live!, forMode: .common)
+        }
+        defer { live?.invalidate() }
         settle(window) { toolbar(window) }
         var longest = 0.0, total = 0.0
         var turnStarted = 0.0
@@ -209,6 +277,63 @@ import XCTest
                 print("panel-perf round=\(round) view=\(kind.rawValue) first=\(Int(first)) longestTurn=\(Int(longest)) busy=\(Int(total))")
             }
         }
+    }
+
+    /// A panel as in daily use: the 2,000 recent requests the core keeps, 300 open connections,
+    /// 2,000 log lines (half of them routing lines). The DNS view reads the core's API, which a
+    /// test has not: it stays empty.
+    static func fillAsInUse(_ core: Core) throws {
+        let hosts = ["github.com", "api.github.com", "objects.githubusercontent.com", "www.google.com", "fonts.gstatic.com",
+                     "update.code.visualstudio.com", "registry.npmjs.org", "static.example.cn", "chatgpt.com", "claude.ai",
+                     "www.youtube.com", "rr3.googlevideo.com", "weixin.qq.com", "slack.com", "api.example.org"]
+        let apps = ["Safari", "Google Chrome", "Code", "Terminal", "ChatGPT", "Claude", "Slack", "Mail", "Music", "WeChat", "curl", "node"]
+        let recent = (0..<2000).map { i in
+            let host = hosts[i % hosts.count]
+            return PanelRequestsCompareTests.request(10_000 + i, "\(host):443", rule: i % 3 == 0 ? "FINAL" : "DOMAIN-SUFFIX,\(host)",
+                                                     policy: i % 4 == 0 ? "DIRECT" : "Proxy", outbound: i % 4 == 0 ? "DIRECT" : (i % 3 == 0 ? "JP" : "HK"),
+                                                     process: apps[i % apps.count], up: 1_000 + i * 37, down: 20_000 + i * 913, open: i % 7 == 0)
+        }
+        core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(recent.joined(separator: ","))]".utf8))
+        let active = (0..<300).map { i in
+            let host = hosts[i % hosts.count]
+            return #"{"id":\#(50_000 + i),"start_ms":\#(1_765_000_000_000 + i * 900),"network":"\#(i % 9 == 0 ? "udp" : "https")","target":"\#(host):443","src":"127.0.0.1:\#(20_000 + i)","#
+                + #""rule":"\#(i % 3 == 0 ? "FINAL" : "DOMAIN-SUFFIX,\(host)")","policy":"\#(i % 4 == 3 ? "DIRECT" : "Proxy")","chain":[],"#
+                + #""outbound":"\#(i % 4 == 3 ? "DIRECT" : "HK")","process":"\#(apps[i % apps.count])","up":\#(12_000 + i * 310),"down":\#(480_000 + i * 9_100),"#
+                + #""rate_up":\#(i % 2 == 0 ? 1_200 + i * 3 : 0),"rate_down":\#(i % 2 == 0 ? 48_000 + i * 210 : 0)}"#
+        }
+        core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data("[\(active.joined(separator: ","))]".utf8))
+        core.activeConnectionsLoaded = true
+        core.logs = (0..<2000).map { i in
+            let host = hosts[i % hosts.count]
+            let message = i % 2 == 0 ? "HTTPS \(host):443 (\(apps[i % apps.count])) -> Proxy [DOMAIN-SUFFIX,\(host)] via HK"
+                : ["dns: resolved \(host) in \(i % 40) ms", "[HK] connected \(host):443 in \(200 + i % 90) ms", "rule-set updated: ai (\(i) rules)"][i % 3]
+            return LogLine(id: i, time: String(format: "23:%02d:%02d", (i / 60) % 60, i % 60), level: i % 50 == 0 ? "WARN" : "INFO", message: message)
+        }
+    }
+
+    /// Requests the live feed appends, numbered after the 2,000 kept ones.
+    static func requestPool(_ count: Int) throws -> [Connection] {
+        let hosts = ["github.com", "chatgpt.com", "www.google.com", "claude.ai", "slack.com", "registry.npmjs.org"]
+        let apps = ["Safari", "Google Chrome", "Code", "ChatGPT", "Claude", "Slack"]
+        let rows = (0..<count).map { i in
+            PanelRequestsCompareTests.request(100_000 + i, "\(hosts[i % hosts.count]):443", rule: "DOMAIN-SUFFIX,\(hosts[i % hosts.count])",
+                                              policy: i % 4 == 0 ? "DIRECT" : "Proxy", outbound: i % 4 == 0 ? "DIRECT" : "HK",
+                                              process: apps[i % apps.count], up: 900 + i, down: 30_000 + i * 17)
+        }
+        return try JSONDecoder().decode([Connection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+    }
+
+    /// The 300 open connections with their rates at one of two moments.
+    static func activeList(phase: Int) throws -> [ActiveConnection] {
+        let hosts = ["github.com", "chatgpt.com", "www.google.com", "claude.ai", "slack.com", "registry.npmjs.org"]
+        let apps = ["Safari", "Google Chrome", "Code", "ChatGPT", "Claude", "Slack"]
+        let rows = (0..<300).map { i in
+            #"{"id":\#(50_000 + i),"start_ms":\#(1_765_000_000_000 + i * 900),"network":"https","target":"\#(hosts[i % hosts.count]):443","src":"127.0.0.1:\#(20_000 + i)","#
+            + #""rule":"FINAL","policy":"Proxy","chain":[],"outbound":"HK","process":"\#(apps[i % apps.count])","#
+            + #""up":\#(12_000 + i * 310 + phase * 4_000),"down":\#(480_000 + i * 9_100 + phase * 90_000),"#
+            + #""rate_up":\#((i + phase) % 2 == 0 ? 1_200 + i * 3 : 0),"rate_down":\#((i + phase) % 2 == 0 ? 48_000 + i * 210 : 0)}"#
+        }
+        return try JSONDecoder().decode([ActiveConnection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
     }
 
     /// The search field in the window's toolbar (the panel's).

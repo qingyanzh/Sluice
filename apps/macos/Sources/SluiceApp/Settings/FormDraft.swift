@@ -60,11 +60,55 @@ extension Core {
     func setFormDraft(_ page: String, _ values: [String: String]?) { formDrafts["\(page)|\(configPath)"] = values }
 }
 
-/// A table's column choices (shown, order, widths) kept in `@AppStorage` data, one key per view
-///, for tables that do not fit columns to the width.
+/// A table's column choices as stored data, in the app's store (`core.preferences`, as
+/// `@AppStorage` keeps it, same key, so what people chose stays). Not `@AppStorage`: a `Data` value
+/// there reads as changed on every write to the store under any key, so each page switch (which
+/// stores the page) re-evaluated every page holding one, kept pages behind the current one
+/// included, with their rows, sort and tables (12-20, measured in the panel). This reads its key
+/// once and changes only when its own value does. For keys only the view itself writes.
+@MainActor @propertyWrapper struct StoredData: DynamicProperty {
+    @Environment(Core.self) private var core
+    @State private var box: Box
+
+    init(_ key: String) { _box = State(initialValue: Box(key: key)) }
+
+    var wrappedValue: Data {
+        get { box.read(core.preferences) }
+        nonmutating set { box.write(newValue, core.preferences) }
+    }
+    var projectedValue: Binding<Data> {
+        let box = box, store = core.preferences
+        return Binding(get: { box.read(store) }, set: { box.write($0, store) })
+    }
+
+    @Observable @MainActor final class Box {
+        @ObservationIgnored let key: String
+        @ObservationIgnored private var value: Data?
+        @ObservationIgnored private var store: UserDefaults?
+        /// The one observed part: bumped by a write that changes the value.
+        private var revision = 0
+        init(key: String) { self.key = key }
+        func read(_ defaults: UserDefaults) -> Data {
+            _ = revision
+            if value == nil || store !== defaults { store = defaults; value = defaults.data(forKey: key) ?? Data() }
+            return value ?? Data()
+        }
+        func write(_ new: Data, _ defaults: UserDefaults) {
+            guard new != read(defaults) else { return }
+            value = new
+            defaults.set(new, forKey: key)
+            revision += 1
+        }
+    }
+}
+
+/// A table's column choices (shown, order, widths) kept as stored data (`StoredData`), one key per
+/// view, for tables that do not fit columns to the width.
 enum StoredColumns {
     static func binding<Row: Sendable>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
         Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },
-                set: { data.wrappedValue = (try? JSONEncoder().encode($0)) ?? Data() })
+                // Only a change: a table writes its customization back on its updates, and an equal
+                // write still changed the stored value and re-evaluated the view holding it (12-20).
+                set: { let next = (try? JSONEncoder().encode($0)) ?? Data(); if next != data.wrappedValue { data.wrappedValue = next } })
     }
 }

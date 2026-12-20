@@ -45,7 +45,12 @@ struct PanelView: View {
     @Environment(\.toolbarShowsText) private var toolbarShowsText
     /// A fixed view (snapshots); nil follows the remembered one.
     let pinned: RequestsViewKind?
-    @AppStorage(RequestsViewKind.storageKey) private var stored = RequestsViewKind.recent.rawValue
+    /// The view on screen, kept in memory while the panel is open and stored when it closes
+    /// (`remember`). Not `@AppStorage`: a write to the app's store re-evaluates every view that
+    /// reads any `@AppStorage` (the log view's wrapping, the privacy choice, the tables' columns),
+    /// kept views behind the current one included, past the live gate that keeps them still: each
+    /// switch recomputed the hidden log view's 2,000 lines and every request table (12-20).
+    @State private var chosen: RequestsViewKind?
     @State private var opened: [RequestsViewKind] = []
     /// The panel's inspector column: the request views fill it with the selected request.
     /// One inspector per view, kept while the view is hidden: the window's column shows the
@@ -84,9 +89,11 @@ struct PanelView: View {
         }
     }
 
-    private var current: RequestsViewKind { pinned ?? RequestsViewKind(rawValue: stored) ?? .recent }
+    private var current: RequestsViewKind {
+        pinned ?? chosen ?? core.preferences.string(forKey: RequestsViewKind.storageKey).flatMap(RequestsViewKind.init(rawValue:)) ?? .recent
+    }
     private var selection: Binding<RequestsViewKind> {
-        Binding(get: { current }, set: { stored = $0.rawValue })
+        Binding(get: { current }, set: { chosen = $0 })
     }
 
     var body: some View {
@@ -104,17 +111,19 @@ struct PanelView: View {
             .navigationSplitViewColumnWidth(min: DS.sidebarWidth, ideal: DS.sidebarWidth, max: 300)
         } detail: {
             ZStack(alignment: .top) {
-                ForEach(shown) { kind in
-                    view(kind)
-                        .environment(\.windowInspector, inspectors[kind])
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        // Outside the bar as well: the bar reads it too. Inside it only, all six
-                        // views took themselves for the one on screen and each kept its bell in
-                        // the toolbar (12-19, `WindowTourTests`).
-                        .environment(\.pageActive, pageActive && kind == current)
-                        .opacity(kind == current ? 1 : 0.001)
-                        .allowsHitTesting(kind == current)
-                        .accessibilityHidden(kind != current)
+                // The views run under the glass sidebar, toolbar and inspector as one view did in
+                // this tree: the host fills that whole area and is told the safe area it covers.
+                GeometryReader { proxy in
+                    ForEach(shown) { kind in
+                        // Each view in its own AppKit host, hidden by AppKit (`PanelKeptHost`).
+                        PanelKeptHost(kind: kind, shown: kind == current, safeArea: proxy.safeAreaInsets)
+                            .environment(\.windowInspector, inspectors[kind])
+                            // Inside the host as well: the views and their bar read it. Each view
+                            // reads only its own, so a hidden view keeps no bell in the toolbar
+                            // (12-19, `WindowTourTests`).
+                            .environment(\.pageActive, pageActive && kind == current)
+                    }
+                    .ignoresSafeArea()
                 }
             }
             .transaction { $0.animation = nil }
@@ -191,6 +200,9 @@ struct PanelView: View {
         .onChange(of: core.requestFocus) { _, focus in
             if focus != nil { selection.wrappedValue = .recent }
         }
+        // The view is stored once, as the panel closes or the app quits, not on each switch.
+        .onDisappear { remember() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in remember() }
     }
 
     private struct InspectorMirror: Equatable {
@@ -201,6 +213,12 @@ struct PanelView: View {
 
     /// The window's column takes the current view's: its content, whether people keep it open, and
     /// their choice back to that view when they toggle it. A view without one leaves it empty.
+    /// Stores the view on screen for the next time the panel opens.
+    private func remember() {
+        guard pinned == nil, let chosen, core.preferences.string(forKey: RequestsViewKind.storageKey) != chosen.rawValue else { return }
+        core.preferences.set(chosen.rawValue, forKey: RequestsViewKind.storageKey)
+    }
+
     private static func mirror(_ source: WindowInspector?, into column: WindowInspector) {
         guard let source, let owner = source.owner, let content = source.content else {
             if let shown = column.owner { column.detach(shown) }
@@ -214,27 +232,6 @@ struct PanelView: View {
         }
     }
 
-    @ViewBuilder private func view(_ kind: RequestsViewKind) -> some View {
-        switch kind {
-        case .recent, .active: DashboardRequestsView(active: kind == .active, view: selection)
-        case .dns: DNSCacheView(view: selection)
-        case .clients: RequestsClientsView(view: selection)
-        case .traffic: AppTrafficView(view: selection)
-        case .logs: LogsView(view: selection)
-        }
-    }
-}
-
-/// A panel view's own toolbar items; its name is the title the panel gives it (`PageBarHost`). The view switch is the
-/// sidebar's rows since 12-18; `selection` and `expanded` are kept for the call sites.
-struct PanelToolbar<Items: View>: ViewModifier {
-    let owner: RequestsViewKind
-    let selection: Binding<RequestsViewKind>
-    let expanded: Bool
-    let items: Items
-    /// The items are the panel's fixed toolbar now (`PanelToolbarItems`); a view says what they
-    /// do with `panelCommands`.
-    func body(content: Content) -> some View { content }
 }
 
 /// Opens the panel (⌥⌘R): the one panel window, brought to the front if it is open.
@@ -305,12 +302,107 @@ private struct FixedMinimumLayout: Layout {
     }
 }
 
+/// One of the panel's kept views, compared by its kind alone. The panel's body is evaluated again
+/// on every switch (the view chosen, the window's inspector and sidebar taking the new view's), and
+/// each evaluation used to construct all six views anew: a request view's init makes its column
+/// storage (`@AppStorage` with the view's own key), never equal to the last, so SwiftUI could
+/// skip none of them and every switch recomputed every kept view's rows, sort and table several
+/// times (12-20, `WindowTourTests.testPanelSwitchTimes`). Equal kinds here stop that at this view.
+private struct PanelKeptView: View, Equatable {
+    let kind: RequestsViewKind
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.kind == b.kind }
+    var body: some View {
+        switch kind {
+        case .recent, .active: DashboardRequestsView(active: kind == .active)
+        case .dns: DNSCacheView()
+        case .clients: RequestsClientsView()
+        case .traffic: AppTrafficView()
+        case .logs: LogsView()
+        }
+    }
+}
+
+/// A kept view in an AppKit host of its own, which AppKit hides while another view shows.
+///
+/// Why not SwiftUI's own hiding: every way to put one of six kept views in front of the others
+/// inside one SwiftUI tree (opacity, an offset off the page, z-order) changes the display list
+/// around the views' AppKit tables, and SwiftUI then takes each table out of the window and puts
+/// it back (`-[NSTableView _setWindow:]` for the view leaving and the view arriving), or, moved
+/// off the page, retiles it as the scroll view's titlebar insets change. With 2,000 requests and
+/// a live feed that was most of a switch (12-20, `WindowTourTests.testPanelSwitchTimes`).
+/// `isHidden` leaves the tables where they are: the SwiftUI tree here never changes on a switch.
+///
+/// The host is a separate SwiftUI tree, so this view's whole environment is handed in (the core,
+/// the app's store, the view's inspector, `pageActive`, the panel's slots, the theme); focused
+/// values still reach the main menu (`testTheRequestMenuSeesTheSelectedRequest`).
+private struct PanelKeptHost: NSViewRepresentable {
+    let kind: RequestsViewKind
+    let shown: Bool
+    /// The safe area the panel's tree gives its content (the toolbar, the glass sidebar and
+    /// inspector over it): the host fills the area beneath them and its content keeps clear of
+    /// them, as when the views were in the panel's tree (their tables' insets and widths).
+    let safeArea: EdgeInsets
+
+    private func root(_ environment: EnvironmentValues) -> AnyView {
+        AnyView(PanelKeptView(kind: kind).equatable().environment(\.self, environment))
+    }
+    func makeNSView(context: Context) -> KeptPageView {
+        let page = KeptPageView()
+        page.safeArea = safeArea
+        page.root = root(context.environment)
+        page.isHidden = !shown
+        return page
+    }
+    func updateNSView(_ page: KeptPageView, context: Context) {
+        page.safeArea = safeArea
+        page.applySafeArea()
+        page.root = root(context.environment)
+        if page.isHidden == shown { page.isHidden = !shown }
+    }
+
+    /// Builds the view's host at its first real size: built at zero, a table laid out its
+    /// columns for no width and kept them (the traffic view's columns ran past the page).
+    final class KeptPageView: NSView {
+        private var host: NSHostingView<AnyView>?
+        var root: AnyView? {
+            didSet { if let root, let host { host.rootView = root } }
+        }
+        var safeArea = EdgeInsets() {
+            didSet { if safeArea != oldValue { applySafeArea() } }
+        }
+        /// The panel's safe area, less what AppKit already gives this view where the host sits
+        /// (the titlebar; the glass inspector once AppKit has laid it out). Measured on this view,
+        /// which carries none of the host's additions, and again on every layout: read once, an
+        /// inset AppKit added later was counted twice and the 最近 view lost the inspector's width.
+        func applySafeArea() {
+            guard let host else { return }
+            let base = safeAreaInsets, added = host.additionalSafeAreaInsets
+            let rtl = userInterfaceLayoutDirection == .rightToLeft
+            let next = NSEdgeInsets(top: max(0, safeArea.top - base.top),
+                                    left: max(0, (rtl ? safeArea.trailing : safeArea.leading) - base.left),
+                                    bottom: max(0, safeArea.bottom - base.bottom),
+                                    right: max(0, (rtl ? safeArea.leading : safeArea.trailing) - base.right))
+            if !NSEdgeInsetsEqual(next, added) { host.additionalSafeAreaInsets = next }
+        }
+        override func layout() {
+            super.layout()
+            applySafeArea()
+            guard host == nil, bounds.width > 0, bounds.height > 0, let root else { return }
+            let host = NSHostingView(rootView: root)
+            // The panel sizes it; its content never sizes the panel.
+            host.sizingOptions = []
+            host.frame = bounds
+            host.autoresizingMask = [.width, .height]
+            addSubview(host)
+            self.host = host
+            applySafeArea()
+        }
+    }
+}
+
 /// Live connections summed by where they come from (this Mac, devices on the network).
 private struct RequestsClientsView: View {
     @Environment(Core.self) private var core
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    let view: Binding<RequestsViewKind>
     @State private var query = ""
     @State private var sortOrder = [KeyPathComparator(\Client.id)]
     @State private var selection: Client.ID?
@@ -325,12 +417,11 @@ private struct RequestsClientsView: View {
         let up: UInt64
         let down: UInt64
     }
-    static let choiceFits = ToolbarFit(iconsOnly: 720, withText: 720)
-    static let searchFits = ToolbarFit(iconsOnly: 640, withText: 680)
-
     /// The columns people chose from the header menu (7.2 第 2 条).
-    @AppStorage("panel.clients.columns") private var savedColumns = Data()
-    var body: some View { LiveScope(core.live) { liveBody } }
+    @StoredData("panel.clients.columns") private var savedColumns
+    var body: some View {
+        LiveScope(core.live) { liveBody } 
+    }
     @ViewBuilder private var liveBody: some View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let clients = Dictionary(grouping: core.activeConnections, by: { DashboardRequest.clientAddress($0.src) }).map { source, rows in
@@ -340,7 +431,6 @@ private struct RequestsClientsView: View {
         let total = Set(core.activeConnections.map { DashboardRequest.clientAddress($0.src) }).count
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
-                .modifier(PanelToolbar(owner: .clients, selection: view, expanded: Self.choiceFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText), items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.clients", prompt: "来源地址", text: $query))
             Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder,
@@ -380,9 +470,6 @@ private struct RequestsClientsView: View {
         }
         .onChange(of: selection, initial: true) { _, id in inspected.row = id }
         .onPageVisibility { visible in core.observeActiveConnections(visible, source: RequestsViewKind.clients.observer) }
-    }
-
-    @ViewBuilder private var toolbarItems: some View {
     }
 
     /// The sidebar's list: this Mac and the devices on the network, with their connections.

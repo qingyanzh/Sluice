@@ -132,7 +132,7 @@ struct RuleSetsView: View {
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
     /// The columns people chose from the header menu, their order and widths (7.2 table pages).
-    @AppStorage("ruleSets.columns") private var savedColumns = Data()
+    @StoredData("ruleSets.columns") private var savedColumns
     @AppStorage("ruleSets.columns.width") private var savedColumnsWidth = 0.0
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []

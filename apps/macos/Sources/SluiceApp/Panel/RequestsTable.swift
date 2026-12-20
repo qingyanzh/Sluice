@@ -45,9 +45,10 @@ struct DashboardRequestFilters: Equatable {
 struct DashboardRequestsView: View {
     typealias Grouping = DashboardRequestFilters.Grouping
     @Environment(Core.self) private var core
+    /// Its only input, so the panel's re-evaluation skips a view whose kind is unchanged: a
+    /// binding passed in (the view switch, before 12-20) is never equal to the last one, and every
+    /// switch recomputed every kept request view, filters, sort and table, several times.
     let active: Bool
-    /// The panel's view switch, at the left of this view's toolbar.
-    let view: Binding<RequestsViewKind>
     @State private var filters = DashboardRequestFilters()
     private var kind: RequestsViewKind { active ? .active : .recent }
     /// Each view watches the feed under its own name.
@@ -60,7 +61,7 @@ struct DashboardRequestsView: View {
     @State private var cache = DashboardRows()
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
     /// The columns people chose from the header menu, their order and widths; each view keeps its own.
-    @AppStorage private var savedColumns: Data
+    @StoredData private var savedColumns: Data
     @AppStorage private var savedColumnsWidth: Double
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []
@@ -87,9 +88,9 @@ struct DashboardRequestsView: View {
     @Environment(\.panelSources) private var sourcesSlot
     @State private var inspection = RequestInspection()
 
-    init(active: Bool, view: Binding<RequestsViewKind>) {
-        self.active = active; self.view = view
-        _savedColumns = AppStorage(wrappedValue: Data(), "panel.\(active ? "active" : "recent").columns")
+    init(active: Bool) {
+        self.active = active
+        _savedColumns = StoredData("panel.\(active ? "active" : "recent").columns")
         _savedColumnsWidth = AppStorage(wrappedValue: 0, "panel.\(active ? "active" : "recent").columns.width")
     }
 
@@ -97,7 +98,9 @@ struct DashboardRequestsView: View {
         paused ? frozen : active ? cache.active(core.activeConnections) : cache.recent(core.connections)
     }
 
-    var body: some View { LiveScope(core.live) { liveBody } }
+    var body: some View {
+        LiveScope(core.live) { liveBody }
+    }
     @ViewBuilder private var liveBody: some View {
         let source = source
         let (matching, groups, rows) = filters.apply(to: source, sortedBy: sortOrder)
@@ -107,9 +110,6 @@ struct DashboardRequestsView: View {
         VStack(spacing: 0) {
             // The title alone; the controls are the window's toolbar items, as Finder's. The count is in the status line.
             Color.clear.frame(height: 0)
-                .modifier(PanelToolbar(owner: kind, selection: view,
-                                       expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                                       items: toolbarItems(source: source)))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.\(kind.rawValue)", prompt: "应用、目标或策略", text: $filters.query))
             VStack(spacing: 0) {
@@ -238,66 +238,6 @@ struct DashboardRequestsView: View {
     private var flat: Bool {
         return true
     }
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// The width beside the inspector, as the page narrows: the search field shortens first, then
-    /// the six views fold into a menu (the switch, the app list, pause and more, the search and the
-    /// notices in the content's section of the toolbar, measured in the real window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 840, withText: 960)
-    static let viewFits = ToolbarFit(iconsOnly: 700, withText: 820)
-
-    /// Mail's grouping: the app list's switch on its own; pausing and
-    /// the occasional commands of the feed in one capsule; then the search. The inspector's switch
-    /// is the window's, above the inspector.
-    @ViewBuilder private func toolbarItems(source: [DashboardRequest]) -> some View {
-        let prefix = "panel.\(kind.rawValue)"
-        PageItem("\(prefix).pause", gap: false) {
-            PageStateButton(title: AppCommand.pauseUpdates.title, symbol: AppCommand.pauseUpdates.icon, on: paused,
-                            help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") {
-                togglePause(source)
-            }
-        }
-        PageItem("\(prefix).outcome") { outcomeMenu }
-        PageItem("\(prefix).more") { moreMenu(source: source).menuIndicator(.hidden) }
-    }
-
-    /// Which outcomes to show, as Mail's filter: the symbol filled while it narrows the list.
-    private var outcomeMenu: some View {
-        Menu {
-            Picker(L("显示"), selection: Binding(get: { filters.kind }, set: { filters.kind = $0 })) {
-                Text(L("全部")).tag(PanelView.OutboundKind.all)
-                Text(L("代理")).tag(PanelView.OutboundKind.proxy)
-                Text(L("直连")).tag(PanelView.OutboundKind.direct)
-                Text(L("拒绝")).tag(PanelView.OutboundKind.reject)
-            }
-            .pickerStyle(.inline).labelsHidden()
-        } label: {
-            Label(L("筛选"), systemImage: filters.kind == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-        }
-        .toolbarMenu(indicator: false)
-        .actionHelp("筛选", detail: "全部、经代理、直连或被拒绝的请求")
-    }
-
-    /// HTTPS decryption, clearing and reloading: occasional, so in one menu.
-    private func moreMenu(source: [DashboardRequest]) -> some View {
-        Menu {
-            Button(core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", systemImage: core.mitmSettings.active ? "lock.open.fill" : "lock.open") { mitmShown = true }
-            if !active {
-                Divider()
-                Button(role: .destructive) { Confirmation.ask(Self.clearQuestion) { clear() } } label: { CommandLabel(.clearRequests) }
-                    .disabled(source.isEmpty)
-            }
-            Divider()
-            Button("重载配置", systemImage: "arrow.triangle.2.circlepath") { core.reload() }
-                .disabled(core.state != .running || core.reloading)
-        } label: { Label("更多", systemImage: "ellipsis") }
-            .toolbarMenu(indicator: false)
-            .actionHelp("更多", detail: "HTTPS 解密、清除请求与重载配置")
-            .solidPopover(isPresented: $mitmShown, arrowEdge: .bottom) {
-                MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
-            }
-    }
-
     /// What the filter bar lists for these rows: all requests, then each app or host by name.
     private func sourcesState(groups: [String: [DashboardRequest]], titles: [String: String], total: Int) -> RequestSources.State {
         let byApp = filters.grouping == .application
@@ -429,7 +369,15 @@ struct DashboardRequestsView: View {
     /// The table's customization: people's, with what does not fit hidden on top.
     private var columnCustomization: Binding<TableColumnCustomization<DashboardRequest>> {
         Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
+                set: {
+                    // Only a change: the table writes the customization back on its updates, and an
+                    // equal write still changed the stored value, re-evaluated this view and refitted
+                    // (12-20, every switch of the panel's views).
+                    guard !settling else { return }
+                    let next = FittedColumns.encode(fittedColumns.receiving($0))
+                    if next != savedColumns { savedColumns = next }
+                    if savedColumnsWidth != tableWidth { savedColumnsWidth = tableWidth }
+                })
     }
     /// Widths recorded at another table width no longer fill it (`FittedColumns.isStale`).
     private func dropStaleWidths() {

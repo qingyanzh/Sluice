@@ -5,10 +5,6 @@ import SwiftUI
 /// view's toolbar items.
 struct LogsView: View {
     @Environment(Core.self) var core
-    /// The panel's view switch, at the left of this view's toolbar.
-    let view: Binding<RequestsViewKind>
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
     @State private var filter = ""
     @State private var follow = true
     @State private var kind = Kind.all
@@ -20,12 +16,20 @@ struct LogsView: View {
     @State private var kindList = RequestSources()
     @State private var inspected = PanelSelection<LogLine>()
 
+    /// Which lines are routing decisions, read once a line (`RoutingLog` is a regular
+    /// expression): the sidebar's counts and the list's filter asked it of all 2,000 kept lines
+    /// four times on every evaluation of this view (12-20, the largest part of a panel switch).
+    @State private var routing = LogRouting()
+
     /// The sidebar's list: routing, system and problem lines, with how many of each.
-    static func kinds(_ logs: [LogLine], selected: Kind) -> RequestSources.State {
+    static func kinds(_ logs: [LogLine], selected: Kind, routing: LogRouting = LogRouting()) -> RequestSources.State {
         let symbols: [Kind: String] = [.routing: "arrow.triangle.branch", .system: "gearshape", .problems: "exclamationmark.triangle"]
+        let routed = logs.reduce(0) { $0 + (routing.isRouting($1) ? 1 : 0) }
+        let problems = logs.reduce(0) { $0 + (LogSeverity(level: $1.level) != .normal ? 1 : 0) }
+        let counts: [Kind: Int] = [.routing: routed, .system: logs.count - routed, .problems: problems]
         let entries = [Kind.routing, .system, .problems].map { kind in
             RequestSources.Entry(id: String(describing: kind), title: L(kind.title), process: nil,
-                                 count: logs.filter(kind.admits).count, failing: false, symbol: symbols[kind])
+                                 count: counts[kind] ?? 0, failing: false, symbol: symbols[kind])
         }
         return RequestSources.State(entries: entries, total: logs.count, selected: selected == .all ? nil : String(describing: selected),
                                     allTitle: L("全部日志"), groups: false)
@@ -35,17 +39,20 @@ struct LogsView: View {
         var title: String {
             switch self { case .all: "全部"; case .routing: "路由"; case .system: "系统"; case .problems: "问题" }
         }
-        func admits(_ line: LogLine) -> Bool {
+        func admits(_ line: LogLine) -> Bool { admits(line, routing: LogRouting()) }
+        func admits(_ line: LogLine, routing: LogRouting) -> Bool {
             switch self {
             case .all: true
-            case .routing: RoutingLog(line.message) != nil
-            case .system: RoutingLog(line.message) == nil
+            case .routing: routing.isRouting(line)
+            case .system: !routing.isRouting(line)
             case .problems: LogSeverity(level: line.level) != .normal
             }
         }
     }
 
-    var body: some View { LiveScope(core.live) { liveBody } }
+    var body: some View {
+        LiveScope(core.live) { liveBody } 
+    }
 
     /// Lines as shown, copied and searched: what the person hid stays hidden (emails, node
     /// servers, exit IPs the core writes, `PrivacyDisplay.redact`), and the search reads the
@@ -61,13 +68,14 @@ struct LogsView: View {
     }
     @ViewBuilder private var liveBody: some View {
         let problems = core.logs.filter { LogSeverity(level: $0.level) != .normal }.count
-        let lines = Self.shown(core.logs, privacy: privacy, filter: filter).filter(kind.admits)
+        // The kept lines' kinds first, from their own words (a hidden value masked does not change
+        // whether a line is a routing decision); the shown lines are then found by their ids.
+        let _ = routing.keep(core.logs)
+        let chosen = kind, routing = routing
+        let lines = Self.shown(core.logs, privacy: privacy, filter: filter).filter { chosen.admits($0, routing: routing) }
         VStack(spacing: 0) {
             // The controls are the window's toolbar items, as Finder's. The count of problems is a state and goes to the status line.
             Color.clear.frame(height: 0)
-                .modifier(PanelToolbar(owner: .logs, selection: view,
-                                       expanded: Self.viewFits.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                                       items: toolbarItems(lines)))
                 .background(PageSearch(id: "panel.logs", prompt: "搜索日志", text: $filter))
                 // Its part of the panel's fixed toolbar: which lines, following the newest, more.
                 .panelCommands(.logs, signature: AnyHashable([Kind.allCases.firstIndex(of: kind) ?? 0, follow ? 1 : 0, wrap ? 1 : 0, lines.isEmpty ? 1 : 0]),
@@ -82,7 +90,7 @@ struct LogsView: View {
                                ])
             NativeLogTable(lines: lines, follow: follow, wrap: wrap, onSelect: { inspected.row = $0 })
                 // Which lines, in the panel's sidebar with their counts (the toolbar's filter before).
-                .panelSources(.logs, model: kindList, state: Self.kinds(core.logs, selected: kind)) { id in
+                .panelSources(.logs, model: kindList, state: Self.kinds(core.logs, selected: kind, routing: routing)) { id in
                     kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
                 }
                 // The chosen line whole, as the other five views show their row (review 12-19).
@@ -107,60 +115,6 @@ struct LogsView: View {
         }
     }
 
-    /// As the page narrows the search field shortens first; only then do the four kinds fold
-    /// into one menu (measured in the running window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 1000, withText: 1100)
-    static let kindsFit = ToolbarFit(iconsOnly: 920, withText: 1020)
-    /// The panel's six views fold into a menu last (measured in the running window, macOS 27).
-    static let viewFits = ToolbarFit(iconsOnly: 760, withText: 860)
-
-    /// The same choice folded into one menu: the filter symbol, the names inside.
-    private var kindMenu: some View {
-        Menu {
-            Picker("筛选", selection: $kind) {
-                ForEach(Kind.allCases, id: \.self) { kind in
-                    Text(LocalizedStringKey(kind.title)).tag(kind)
-                }
-            }
-            .pickerStyle(.inline).labelsHidden()
-        } label: {
-            Label("筛选", systemImage: kind == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle")
-        }
-        .glassMenu()
-        .actionHelp("筛选", detail: "全部、路由、系统或仅警告与错误")
-    }
-
-    /// Following is a state: the accent while it follows, the text colour while paused.
-    private var followButton: some View {
-        PageStateButton(title: "跟随最新", symbol: "arrow.down.to.line", on: follow,
-                        help: follow ? "正在跟随最新日志；点按停止自动滚动" : "已暂停跟随；点按自动滚动到最新日志") { follow.toggle() }
-    }
-
-    /// Export, a view option and the destructive action, out of the way.
-    @ViewBuilder private func moreMenu(_ lines: [LogLine], toolbar: Bool) -> some View {
-        let menu = Menu {
-            Button("导出…", systemImage: "square.and.arrow.up") { exportLogs(lines) }.disabled(lines.isEmpty)
-            Toggle("自动换行", systemImage: "text.word.spacing", isOn: $wrap)
-            Divider()
-            Button("清除日志", systemImage: "trash", role: .destructive) {
-                Confirmation.ask(.init(title: L("清除日志"), message: L("将清除窗口中显示的日志，磁盘上的日志文件不受影响。此操作无法撤销"), button: L("清除"))) { core.clearLogs() }
-            }
-        } label: { Label("更多", systemImage: "ellipsis") }
-            .actionHelp("更多", detail: "导出、自动换行与清除日志（不删除磁盘日志文件）")
-        // A toolbar item drawn by the toolbar; the round icon before macOS 26.1.
-        if toolbar { menu.toolbarMenu(indicator: false) } else { menu.roundMenu() }
-    }
-
-    /// The page's items in Finder's order: filter, follow, more, then the search field; each
-    /// its own capsule (a `ToolbarSpacer` between).
-    @ViewBuilder private func toolbarItems(_ lines: [LogLine]) -> some View {
-        PageChoice(id: "panel.logs.kind", title: "筛选", options: Kind.allCases.map { ($0, $0.title) }, selection: $kind,
-                   expanded: Self.kindsFit.fits(pageWidth: pageWidth, showsText: toolbarShowsText),
-                   help: "全部、路由、系统或仅警告与错误")
-        PageItem("panel.logs.follow") { followButton }
-        PageItem("panel.logs.more") { moreMenu(lines, toolbar: true) }
-    }
-
     private func exportLogs(_ lines: [LogLine]) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Sluice.log"
@@ -174,3 +128,23 @@ struct LogsView: View {
 }
 
 /// The system's search field (`NSSearchField`), drawn by the system wherever it is placed.
+
+/// Whether each log line is a routing decision (`RoutingLog`), worked out once a line and kept
+/// by its id while the line is kept. A cache, not state people see: never observed.
+final class LogRouting {
+    private var known: [Int: Bool] = [:]
+    func isRouting(_ line: LogLine) -> Bool {
+        if let known = known[line.id] { return known }
+        let routing = RoutingLog(line.message) != nil
+        known[line.id] = routing
+        return routing
+    }
+    /// Classifies `lines` and forgets lines no longer kept (the log keeps 2,000).
+    func keep(_ lines: [LogLine]) {
+        for line in lines where known[line.id] == nil { known[line.id] = RoutingLog(line.message) != nil }
+        if known.count > lines.count * 2 {
+            let ids = Set(lines.map(\.id))
+            known = known.filter { ids.contains($0.key) }
+        }
+    }
+}

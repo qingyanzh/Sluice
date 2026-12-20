@@ -7,7 +7,7 @@ struct StructuredConfigEditors: View {
     @Binding var text: String
     var section: String
     var parsedDocument: StructuredConfig? = nil
-    @AppStorage("tableColumnShares") private var columnData = Data()
+    @StoredData("tableColumnShares") private var columnData
     @State private var selection: Set<Int> = []
     @State private var anchor: Int?
     /// A drag reordering rows (`ListReorder`).

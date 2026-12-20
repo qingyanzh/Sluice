@@ -115,7 +115,7 @@ struct PolicyView: View {
     @State private var scrollTarget: String?
     @State private var sortOrder = [KeyPathComparator(\PolicyRow.place)]
     /// The columns people chose from the header menu, their order and widths (9.2).
-    @AppStorage("policy.columns") private var savedColumns = Data()
+    @StoredData("policy.columns") private var savedColumns
     @AppStorage("policy.columns.width") private var savedColumnsWidth = 0.0
     @State private var fitted: Set<String> = []
     @State private var tableWidth: CGFloat = 0

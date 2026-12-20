@@ -46,7 +46,7 @@ struct RuleView: View {
     /// Visual review only: rows shown as selected once the rules load.
     var previewSelection: Set<Int> = []
     /// The columns people chose from the header menu, their order and widths (9.2).
-    @AppStorage("rules.columns") private var savedColumns = Data()
+    @StoredData("rules.columns") private var savedColumns
     @AppStorage("rules.columns.width") private var savedColumnsWidth = 0.0
     /// The columns the window is too narrow for (`TableColumnFit`).
     @State private var fitted: Set<String> = []
