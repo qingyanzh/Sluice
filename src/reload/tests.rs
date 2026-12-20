@@ -678,6 +678,8 @@ fn a_renamed_node_stays_chosen_by_its_server() {
     let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-identity-{}", rand::random::<u64>())));
     std::fs::create_dir_all(&*dir).unwrap();
     let config = dir.join("p.conf");
+    // A root core gives the saved files the profile's owner, so the profile must exist.
+    std::fs::write(&config, "").unwrap();
     let config = config.to_str().unwrap();
     let profile = |hk: &str| {
         Config::parse(&format!("[Proxy]\n{hk} = trojan, hk.example, 443, password=x\nJP 01 = trojan, jp.example, 443, password=x\nSG 01 = trojan, jp.example, 8443, password=x\n[Proxy Group]\nMain = select, JP 01, {hk}, SG 01\n[Rule]\nFINAL,Main\n")).unwrap()

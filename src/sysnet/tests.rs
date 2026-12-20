@@ -225,14 +225,12 @@ mod ipv6_follows_the_network {
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
         // Start: a router, no address.
         assert_eq!(state.follow(&net(router), false, at(0), &mut run).unwrap(), Some(Ipv6Mode::Held));
-        drop(run);
         assert_eq!(rec.take_mode(), HELD);
         // An address arrives: nothing until it has held for the settle time.
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
         assert_eq!(state.follow(&net(router), true, at(2), &mut run).unwrap(), None);
         assert_eq!(state.follow(&net(router), true, at(2 + crate::ipv6net::SETTLE.as_secs() - 1), &mut run).unwrap(), None);
         assert_eq!(state.follow(&net(router), true, at(2 + crate::ipv6net::SETTLE.as_secs()), &mut run).unwrap(), Some(Ipv6Mode::Captured));
-        drop(run);
         let mut expected: Vec<String> = UNHOLD.iter().map(|c| c.to_string()).collect();
         expected.extend(
             [
@@ -247,12 +245,10 @@ mod ipv6_follows_the_network {
         // The router moves (another access point): the routes follow it.
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
         assert_eq!(state.follow(&net(Some("fe80::777%en0")), true, at(40), &mut run).unwrap(), Some(Ipv6Mode::Captured));
-        drop(run);
         assert!(rec.take_mode().iter().any(|c| c == "route -n add -inet6 -ifscope en0 -net default fe80::777%en0"));
         // The address goes (the network now advertises no prefix): held again at once.
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
         assert_eq!(state.follow(&net(router), false, at(42), &mut run).unwrap(), Some(Ipv6Mode::Held));
-        drop(run);
         let mut expected: Vec<String> = [
             "route -n delete -inet6 -net 8000::/1 -interface utun6",
             "route -n delete -inet6 -net ::/1 -interface utun6",
@@ -274,7 +270,6 @@ mod ipv6_follows_the_network {
         let mut state = Ipv6Routes::new("utun6", "en0", &RoutePlan { capture_ipv6: true, excluded6: vec!["2001:db8::/32".into()], ..Default::default() });
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
         assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Captured));
-        drop(run);
         let commands = rec.take_mode();
         assert!(commands.contains(&"route -n add -inet6 -net 2001:db8::/32 fe80::1%en0".to_string()), "{commands:?}");
         let deletes = state.route_deletes();
@@ -293,7 +288,6 @@ mod ipv6_follows_the_network {
         assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(30), &mut run).unwrap(), None, "settling");
         assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, t0 + Duration::from_secs(60), &mut run).unwrap(), Some(Ipv6Mode::Captured));
         assert_eq!(state.follow(&net(None), false, t0 + Duration::from_secs(62), &mut run).unwrap(), Some(Ipv6Mode::Off));
-        drop(run);
         assert!(rec.take_mode().last().is_some_and(|c| c == "ifconfig utun6 inet6 fdfe:dcba:9876::1 delete"));
         assert!(state.route_deletes().is_empty());
     }
@@ -305,7 +299,6 @@ mod ipv6_follows_the_network {
         let mut state = Ipv6Routes::new("utun6", "en0", &RoutePlan { capture_ipv6: true, refuse_ipv6: true, ..Default::default() });
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);
         assert_eq!(state.follow(&net(Some("fe80::1%en0")), true, Instant::now(), &mut run).unwrap(), Some(Ipv6Mode::Held));
-        drop(run);
         assert_eq!(rec.take_mode(), HELD);
         let mut off = Ipv6Routes::new("utun6", "en0", &RoutePlan { refuse_ipv6: true, ..Default::default() });
         let mut run = |p: &str, a: &[&str]| rec.run(p, a);

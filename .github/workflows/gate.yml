@@ -1,0 +1,36 @@
+# The checks GitHub's own runners can do today, on every pull request and push to main.
+# The full list stays in scripts/ci/checks.sh; this workflow only picks its groups.
+# ci.yml (disabled while Actions was unpaid) keeps the macOS app tests and manual suites.
+name: Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The core ships for macOS, but code outside `cfg(target_os = "macos")` must keep
+  # building and passing elsewhere (Linux runners are also the cheap place for tests).
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Checks (scripts/ci/checks.sh linux)
+        run: bash scripts/ci/checks.sh linux
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-checks-logs
+          path: ci-logs/checks
