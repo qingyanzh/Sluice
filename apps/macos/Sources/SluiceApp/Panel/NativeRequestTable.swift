@@ -341,8 +341,13 @@ struct NativeRequestTable: NSViewRepresentable {
         }
         /// Shows the columns people chose that fit the table's width (`TableColumnFit`): people's
         /// choice wins, and only columns left automatic give way, least important first.
+        /// Set while `applyColumns` runs: resizing and tiling the table can post the clip view's
+        /// frame change again, and a nested pass would change the columns under the first one.
+        private var applyingColumns = false
         func applyColumns() {
-            guard let table, let scroll, let parent else { return }
+            guard !applyingColumns, let table, let scroll, let parent else { return }
+            applyingColumns = true
+            defer { applyingColumns = false }
             let stored = customization
             let width = scroll.contentView.bounds.width - scroll.contentInsets.left - scroll.contentInsets.right
             guard width > 0 else { return }
@@ -450,7 +455,21 @@ final class RequestTableView: NSTableView {
         guard let clip = superview as? NSClipView else { return }
         clip.postsFrameChangedNotifications = true
         clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.widthChanged?() }
+            MainActor.assumeIsolated { self?.scheduleWidthChange() }
+        }
+    }
+    /// The clip view's frame changes while AppKit lays the scroll view out (its content insets
+    /// among it). Changing column widths and tiling the table from inside that pass is the
+    /// suspected cause of the 3.0.1 crash (an exception from AppKit while it updated the column
+    /// constraints), so the change is handled once, on the next turn of the main run loop.
+    private var widthChangeScheduled = false
+    private func scheduleWidthChange() {
+        guard !widthChangeScheduled else { return }
+        widthChangeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.widthChangeScheduled = false
+            self.widthChanged?()
         }
     }
     isolated deinit { if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) } }

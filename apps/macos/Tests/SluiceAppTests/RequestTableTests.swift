@@ -70,4 +70,22 @@ import XCTest
         XCTAssertEqual(fit.receiving(fit.shown)[visibility: "downRate"], .automatic, "still fitted: people's choice unchanged")
         XCTAssertEqual(fit.receiving(fit.shown)[visibility: "rule"], .hidden)
     }
+
+    /// The clip view's frame changes while AppKit lays the scroll view out; the table changes its
+    /// columns only on the next turn of the run loop, once for any number of changes (the 3.0.1
+    /// crash came from updating column constraints inside that layout).
+    func testAWidthChangeWaitsForTheNextRunLoopTurnAndComesOnce() {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let table = RequestTableView(frame: .zero)
+        var calls = 0
+        table.widthChanged = { calls += 1 }
+        scroll.documentView = table
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        calls = 0
+        scroll.contentView.setFrameSize(NSSize(width: 500, height: 300))
+        scroll.contentView.setFrameSize(NSSize(width: 520, height: 300))
+        XCTAssertEqual(calls, 0, "not from inside the frame change")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        XCTAssertEqual(calls, 1, "two changes in one turn: one update")
+    }
 }
