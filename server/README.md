@@ -43,13 +43,13 @@ account service's log. The website notices the gateway and stops using demo mode
 |---|---|---|
 | `ACCOUNT_LISTEN` | `127.0.0.1:8081` | Keep it on localhost; only the gateway should reach it. |
 | `DATABASE_PATH` | `sluice-accounts.db` | SQLite file. Back it up. |
-| `SERVER_SECRET` | random per start | At least 32 characters. Keys the MACs of codes and tokens; changing it ends every session. Required in production. |
+| `SERVER_SECRET` | none; random per start only when `COOKIE_SECURE=0` | At least 32 characters. Keys the MACs of codes and tokens; changing it ends every session. The service refuses to start without it unless it runs for plain-HTTP development. |
 | `SMTP_URL` | empty (log only) | `smtps://user:pass@smtp.example.com:465`, or `smtp://…:587` for STARTTLS. |
 | `MAIL_FROM` | `Sluice <no-reply@sluice.top>` | |
-| `LICENSE_SIGNING_KEY` | random per start (development only) | Stable base64 32-byte Ed25519 seed in production. Changing it invalidates license tokens already verified by shipped app keys. |
+| `LICENSE_SIGNING_KEY` | none; random per start only when `COOKIE_SECURE=0` | Stable base64 32-byte Ed25519 seed. Changing it invalidates license tokens already verified by shipped app keys. The service refuses to start without it unless it runs for plain-HTTP development. |
 | `ADMIN_EMAILS` | empty | Comma-separated administrator emails; keep the service and deployment configuration aligned. |
 | `TRIAL_DAYS` | `14` | Trial duration; account-device trial markers prevent reuse. |
-| `COOKIE_SECURE` | `1` | `0` only for plain-HTTP development. |
+| `COOKIE_SECURE` | `1` | `0` only for plain-HTTP development, which also lets the two keys above fall back to random stand-ins. |
 | `GUARD_SEED` | `/srv/website/…` (Compose), `/srv/sluice/website/…` (systemd), then `../website/guard/presets.json` | The egress guard preset seed merged at every start: new entries are added, entries it retires are retired, an admin's decisions are kept. While the list is empty, `GET /v1/guard/presets` answers 503 so installations keep their copy. |
 
 `sluice-gateway`
