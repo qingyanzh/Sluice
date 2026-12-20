@@ -194,29 +194,27 @@ struct SavedAccountCard: View {
     @State private var refreshResult: String?
     @State private var refreshError: String?
 
+    /// How old a reading may be before the row says it is out of date: the accounts refresh
+    /// every 3 minutes (`AccountRefreshSchedule`), so older than this means they stopped.
+    static let staleAfter: TimeInterval = 30 * 60
+
     var body: some View {
-        Section {
+        // One row of the list (`SavedAccountsGrid`): the account, each quota in its column, then
+        // the switch. Before 12-20 each account was a group of full-width quota lines with large
+        // red figures; a reading a day old showed as current.
+        HStack(alignment: .center, spacing: SavedAccountsGrid<EmptyView>.columnGap) {
+            account.frame(maxWidth: .infinity, alignment: .leading)
             if let usageNote {
-                Text(L(usageNote)).font(DS.body).foregroundStyle(DS.ink2)
-                    .padding(.vertical, 8)
+                Text(L(usageNote)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2)
+                    .frame(width: SavedAccountsGrid<EmptyView>.quotaWidth * 2 + SavedAccountsGrid<EmptyView>.columnGap, alignment: .leading)
             } else {
-                ForEach(Array(quotas.enumerated()), id: \.offset) { _, quota in SavedAccountQuotaLine(quota: quota) }
-            }
-            if let usageError {
-                Label(L(usageError), systemImage: "exclamationmark.triangle.fill").labelStyle(.titleAndIcon)
-                    .font(DS.footnote).foregroundStyle(Verdict.attention.color)
-                    .lineLimit(2).textSelection(.enabled).appHelp(L(usageError))
-            }
-            if (resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0) > 0 {
-                LabeledContent {
-                    resetCardButton
-                } label: {
-                    Text("额度重置卡")
+                ForEach(Array(quotas.prefix(2).enumerated()), id: \.offset) { _, quota in
+                    SavedAccountQuotaCell(quota: quota).frame(width: SavedAccountsGrid<EmptyView>.quotaWidth)
                 }
             }
-        } header: {
-            header
+            actions.frame(width: SavedAccountsGrid<EmptyView>.actionsWidth, alignment: .trailing)
         }
+        .padding(.vertical, 4)
         .contextMenu { commands }
         .accessibilityElement(children: .contain)
     }
@@ -253,7 +251,18 @@ struct SavedAccountCard: View {
             let updated = checkedAt.map { String(format: L("%@ 更新"), DisplayFormat.moment($0)) } ?? (unread ? L("尚未读取额度") : nil)
             let second = [plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? "", privacy.account(detail),
                           usageNote == nil ? updated ?? "" : ""].filter { !$0.isEmpty }
-            if !second.isEmpty {
+            let stale = usageNote == nil && checkedAt.map { Date().timeIntervalSince($0) > Self.staleAfter } == true
+            if let usageError {
+                Text(L(usageError)).font(DS.footnote).foregroundStyle(Verdict.attention.color)
+                    .lineLimit(1).truncationMode(.tail).appHelp(L(usageError))
+            } else if stale, let checkedAt {
+                // Out of date: said in words, the figures beside it are this old.
+                let head = [plan.map { $0.prefix(1).uppercased() + String($0.dropFirst()) } ?? "", privacy.account(detail)].filter { !$0.isEmpty }
+                (Text(verbatim: head.isEmpty ? "" : head.joined(separator: " · ") + " · ")
+                 + Text(String(format: L("已过期 · %@"), DisplayFormat.moment(checkedAt))).foregroundStyle(Verdict.attention.color))
+                    .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).monospacedDigit()
+                    .appHelp(L("更新于：") + DisplayFormat.dateTime(checkedAt))
+            } else if !second.isEmpty {
                 Text(second.joined(separator: " · ")).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled).appHelp(second.joined(separator: " · "))
             }
@@ -301,7 +310,7 @@ struct SavedAccountCard: View {
     private var resetCardButton: some View {
         Button { showingResetCards = true } label: {
             HStack(spacing: 2) {
-                Text(String(format: L("%d 张"), resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0)).monospacedDigit()
+                Text(String(format: L("重置卡 %d 张"), resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0)).monospacedDigit()
                 Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(DS.ink2)
             }
         }
@@ -335,6 +344,14 @@ struct SavedAccountCard: View {
 
     private var actions: some View {
         HStack(spacing: DS.inline) {
+            if refreshing {
+                ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…"))
+            } else if let refreshResult {
+                Text(L(refreshResult)).font(DS.footnote).foregroundStyle(refreshError == nil ? DS.ink2 : Verdict.attention.color)
+                    .lineLimit(1).appHelp(refreshError ?? "")
+            } else if (resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0) > 0 {
+                resetCardButton.font(DS.footnote)
+            }
             if let currentBadge {
                 Text(L(currentBadge)).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize()
             } else {
@@ -460,12 +477,77 @@ struct SavedAccountQuotaLine: View {
     }
 }
 
+/// One quota in its column of the accounts list: what is left with when it resets beside it,
+/// over a short bar in the quota scale (`DS.quotaTint`), the figure in the text colour (the bar
+/// carries the state; red figures read as alarm, user 12-19). A window whose reset time has
+/// passed since the reading says so (已重置 · 待刷新) instead of showing the old figure.
+struct SavedAccountQuotaCell: View {
+    let quota: SavedAccountQuota
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let reset = quota.resetsAt.map { $0 <= context.date } ?? false
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    if quota.remaining == nil {
+                        Text(verbatim: DisplayFormat.none).foregroundStyle(DS.inkFaint)
+                    } else if reset {
+                        Text("已重置").foregroundStyle(DS.ink)
+                    } else if let left = quota.remaining, left <= 0 {
+                        Text("已用完").foregroundStyle(DS.ink)
+                    } else {
+                        Text(verbatim: quota.leftText).foregroundStyle(DS.ink)
+                    }
+                    Spacer(minLength: 4)
+                    Text(verbatim: reset ? L("待刷新") : Self.shortReset(quota, now: context.date))
+                        .font(DS.footnote).foregroundStyle(DS.ink2)
+                }
+                .font(DS.body).monospacedDigit().lineLimit(1)
+                if reset || quota.remaining == nil {
+                    Capsule().fill(DS.barTrack).frame(height: 4)
+                } else {
+                    ThemeBar(fraction: (quota.remaining ?? 0) / 100, fill: quota.tint, height: 4)
+                }
+            }
+            .appHelp([quota.resetText(at: context.date), quota.resetsAt.map { L("重置于") + " " + DisplayFormat.dateTime($0) }]
+                .compactMap { $0 }.joined(separator: "\n"))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L(quota.title) + "，" + (reset ? L("已重置，待刷新") : quota.leftDescription))
+        }
+    }
+
+    /// When it resets, short (`DisplayFormat`): the time on the same day ("04:30"), else the day.
+    static func shortReset(_ quota: SavedAccountQuota, now: Date) -> String {
+        guard let date = quota.resetsAt else { return "" }
+        return Calendar.current.isDate(date, inSameDayAs: now) ? DisplayFormat.moment(date, now: now) : DisplayFormat.date(date, now: now)
+    }
+}
+
 /// The saved accounts, each its own group on the page (`SavedAccountCard`). `quotaTitles` is
 /// kept for the call sites.
 struct SavedAccountsGrid<Content: View>: View {
     var quotaTitles: [String] = [L("五小时额度"), L("周额度")]
     @ViewBuilder var content: Content
-    var body: some View { content }
+    /// The list's columns: each quota and the account's actions keep one width, so the figures
+    /// read down a column; the account takes the rest.
+    static var quotaWidth: CGFloat { 132 }
+    static var actionsWidth: CGFloat { 136 }
+    static var columnGap: CGFloat { 18 }
+    var body: some View {
+        // All accounts in one group, as one list under its column titles (one group per account
+        // before 12-20).
+        Section {
+            HStack(spacing: Self.columnGap) {
+                Text("账号").frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(Array(quotaTitles.prefix(2).enumerated()), id: \.offset) { _, title in
+                    Text(verbatim: title).frame(width: Self.quotaWidth, alignment: .leading)
+                }
+                Color.clear.frame(width: Self.actionsWidth, height: 1)
+            }
+            .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+            .accessibilityHidden(true)
+            content
+        }
+    }
 
     /// The quota titles of a list's accounts, in the order first seen.
     static func titles(_ quotas: [[SavedAccountQuota]]) -> [String] {

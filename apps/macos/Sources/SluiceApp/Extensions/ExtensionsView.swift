@@ -223,9 +223,11 @@ struct ExtensionsView: View {
                 Label(L(warning), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).textSelection(.enabled)
             }
         }
-        // Each account its own group, its quotas in aligned rows.
+        // All accounts in one list under its column titles (`SavedAccountsGrid`).
         if let snapshot = manager.snapshot, !snapshot.accounts.isEmpty {
-            ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot).disabled(manager.blocksInput) }
+            SavedAccountsGrid {
+                ForEach(snapshot.accounts) { account in accountCard(account, snapshot: snapshot).disabled(manager.blocksInput) }
+            }
         }
     }
 

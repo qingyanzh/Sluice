@@ -195,8 +195,8 @@ struct ClaudeAccountsView: View {
                                     checkUpdate: { Task { await extensionManager.checkForUpdate() } },
                                     settings: { showingSettings = true })
                     .disabled(pendingLogin != nil || extensionManager.blocksInput)
-                // Each account its own group, its quotas in aligned rows.
-                Group {
+                // All accounts in one list under its column titles (`SavedAccountsGrid`).
+                SavedAccountsGrid {
                     if defaultSaved {
                         accountCard(destination: .standard, profile: nil)
                     }

@@ -4056,3 +4056,9 @@
 "同一目标" = "Same Target";
 "相同内容" = "Same Message";
 "拷贝目标" = "Copy Target";
+"已重置" = "Reset";
+"待刷新" = "Refresh due";
+"重置于" = "Resets";
+"已重置，待刷新" = "Reset, refresh due";
+"重置卡 %d 张" = "%d reset cards";
+"已过期 · %@" = "Out of date · %@";
