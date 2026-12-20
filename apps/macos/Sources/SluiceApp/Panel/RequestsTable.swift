@@ -60,24 +60,9 @@ struct DashboardRequestsView: View {
     @State private var frozen: [DashboardRequest] = []
     @State private var cache = DashboardRows()
     @State private var sortOrder = [KeyPathComparator(\DashboardRequest.number, order: .reverse)]
-    /// The columns people chose from the header menu, their order and widths; each view keeps its own.
+    /// The columns people chose from the header menu; each view keeps its own (widths and order
+    /// are the native table's, `NativeRequestTable.autosaveName`).
     @StoredData private var savedColumns: Data
-    @AppStorage private var savedColumnsWidth: Double
-    /// The columns the window is too narrow for (`TableColumnFit`).
-    @State private var fitted: Set<String> = []
-    @State private var tableWidth: CGFloat = 0
-    /// A wider width waiting to hold before the table is fitted to it (`onTableWidthChange`).
-    @State private var widerWidth: CGFloat?
-    /// When the view last came back on screen (`onTableWidthChange`).
-    @State private var shownAt = Date.distantPast
-    /// The width last measured, also while the view is hidden; applied only while it shows.
-    @State private var measuredWidth: CGFloat = 0
-    /// While the table is rebuilt for a new set of columns: the outgoing table writes back the
-    /// widths it had stretched to, which must not reach the new one.
-    @State private var settling = false
-    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
-    @State private var tableGeneration = 0
-    @State private var batch = TableBatch()
     @AppStorage("dashboard.showDetails") private var showDetails = true
     /// What the filter bar above the table shows (`RequestFilterBar`).
     @State private var sources = RequestSources()
@@ -91,7 +76,6 @@ struct DashboardRequestsView: View {
     init(active: Bool) {
         self.active = active
         _savedColumns = StoredData("panel.\(active ? "active" : "recent").columns")
-        _savedColumnsWidth = AppStorage(wrappedValue: 0, "panel.\(active ? "active" : "recent").columns.width")
     }
 
     private var source: [DashboardRequest] {
@@ -113,47 +97,8 @@ struct DashboardRequestsView: View {
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.\(kind.rawValue)", prompt: "应用、目标或策略", text: $filters.query))
             VStack(spacing: 0) {
-                // The table is built once its width is known, with only the columns that
-                // fit: a table first laid out wider keeps that width when columns hide.
-                Group {
-                    if tableWidth > 0 { requestsTable(rows, titles: titles) } else { Color.clear }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // Fitted only while shown: hidden, the view lost its inspector, measured the
-                // wider room, rebuilt with more columns, and came back scrolled sideways for
-                // seconds while it refitted (VM 12-15).
-                .onTableWidthChange { width in
-                    measuredWidth = width
-                    guard pageActive || tableWidth == 0 else { return }
-                    // Narrower at once: the table must fit. Wider only once the width has held
-                    // (`widerWidth`): back from a view without an inspector the room was briefly
-                    // the inspector's too, and the table was rebuilt at that width and again when
-                    // the inspector returned, which kept the inspector out for about 2 s (VM 12-17).
-                    // Only just after the view came back: anywhere else (the panel opening, the window
-                    // widened) a wider table refits at once, or it showed fewer columns meanwhile.
-                    let returning = Date().timeIntervalSince(shownAt) < 1
-                    if tableWidth == 0 || width < tableWidth || (width > tableWidth && !returning) { widerWidth = nil; tableWidth = width; refit() }
-                    else { widerWidth = width > tableWidth ? width : nil }
-                }
-                .task(id: widerWidth) {
-                    guard let wider = widerWidth else { return }
-                    try? await Task.sleep(for: .milliseconds(350))
-                    guard !Task.isCancelled, widerWidth == wider, measuredWidth == wider, pageActive else { return }
-                    widerWidth = nil; tableWidth = wider; refit()
-                }
-                .onChange(of: pageActive) { _, active in
-                    if active { shownAt = Date() }
-                    // Back on screen: refit at once only if the table would not fit (the
-                    // window narrowed while it was hidden). A wider room is the moment
-                    // before the inspector returns; refitting there rebuilt the 2,000-row
-                    // table twice and kept the inspector out for up to 3 s (VM 12-16).
-                    // The inspector's return changes the width, which refits as usual.
-                    guard active, measuredWidth > 0, measuredWidth < tableWidth else { return }
-                    tableWidth = measuredWidth; refit()
-                }
-                // Once the width has settled: widths the table recorded at another width are rebuilt.
-                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-                .onChange(of: savedColumns) { refit() }
+                table(rows, titles: titles)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 footer(rows: rows, of: source.count)
             }
@@ -303,21 +248,6 @@ struct DashboardRequestsView: View {
         }
     }
 
-    private func requestsTable(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
-        ScrollViewReader { proxy in
-            table(rows, titles: titles)
-                // 编辑 → 拷贝 (⌘C): the selected request's target, as the row menu's 拷贝 › 目标.
-                .onCopyCommand {
-                    guard let selection, let row = rows.first(where: { $0.id == selection }) else { return [] }
-                    return [NSItemProvider(object: RequestFacts(dashboard: row).target as NSString)]
-                }
-                .onChange(of: scrollTarget) { _, id in
-                    guard let id else { return }
-                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }
-                }
-        }
-    }
-
     /// The table's columns and the order they give way: the rates first, then the duration, the protocol, the upload and download totals; the
     /// rule second to last and the policy last, since troubleshooting reads request → rule → group →
     /// node. Time, client and URL never hide; the client's name is cut (`.tail`), never widening
@@ -361,97 +291,15 @@ struct DashboardRequestsView: View {
         return column
     })
     private var fit: TableColumnFit { active ? Self.activeColumns : Self.columns }
-    private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
-
-    private var fittedColumns: FittedColumns<DashboardRequest> {
-        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
-    }
-    /// The table's customization: people's, with what does not fit hidden on top.
-    private var columnCustomization: Binding<TableColumnCustomization<DashboardRequest>> {
-        Binding(get: { fittedColumns.shown },
-                set: {
-                    // Only a change: the table writes the customization back on its updates, and an
-                    // equal write still changed the stored value, re-evaluated this view and refitted
-                    // (12-20, every switch of the panel's views).
-                    guard !settling else { return }
-                    let next = FittedColumns.encode(fittedColumns.receiving($0))
-                    if next != savedColumns { savedColumns = next }
-                    if savedColumnsWidth != tableWidth { savedColumnsWidth = tableWidth }
-                })
-    }
-    /// Widths recorded at another table width no longer fill it (`FittedColumns.isStale`).
-    private func dropStaleWidths() {
-        guard tableWidth > 0, FittedColumns<DashboardRequest>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<DashboardRequest>.decode(savedColumns), ids: Self.columns.columns.map(\.id)))
-        savedColumnsWidth = tableWidth
-        tableGeneration += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-    private func refit() {
-        guard tableWidth > 0 else { return }
-        let stored = FittedColumns<DashboardRequest>.decode(savedColumns)
-        let next = fit.hidden(width: tableWidth) { stored[visibility: $0] }
-        guard next != fitted else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: Self.columns.columns.map(\.id)))
-        fitted = next
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
 
     private func table(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
-        // Read here, outside the cells (6.9 崩溃): the guard page's name for each guarded service.
-        let guardTitles = RuleReading.guardTitles(core)
-        return Table(rows, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
-            // Who, where, why, how, how much: the destination comes right after the client
-            // so it stays in view at the narrowest window; figures sit together at the end.
-            // A failed connection's dot leads the time; arrival order (the request number) sorts
-            // it, so the default newest-first order is this column's. The number is in the help.
-            TableColumn("时间", value: \.number) { row in
-                HStack(spacing: 8) {
-                    RequestStatusDot(row: row)
-                    Text(row.time).monospacedDigit().cellForeground(DS.ink2, soft: true)
-                }
-                .appHelp(L("请求 #\(row.number)"))
-            }.width(min: 76, ideal: Self.ideal("time")).customizationID("time").disabledCustomizationBehavior(.visibility)
-            TableColumn("客户端", value: \.applicationSort) { ClientCell(process: $0.clientIdentity, title: titles[$0.application] ?? $0.owner.name) }
-                .width(min: 80, ideal: Self.ideal("client")).customizationID("client").disabledCustomizationBehavior(.visibility)
-            TableColumn("URL", value: \.target) { URLText(text: $0.displayURL).appHelp($0.displayURL) }
-                .width(min: 120, ideal: fittedColumns.filling("url", in: fit, width: tableWidth)).customizationID("url").disabledCustomizationBehavior(.visibility)
-            TableColumn("规则", value: \.rule) { RuleCell(reading: RuleReading(rule: $0.rule, position: nil, guardTitles: guardTitles)) }
-                .width(min: 96, ideal: Self.ideal("rule")).customizationID("rule")
-            TableColumn("策略", value: \.outbound) { OutboundTag(name: $0.outbound).appHelp($0.policy) }
-                .width(min: 72, ideal: Self.ideal("policy")).customizationID("policy")
-            TableColumn("协议", value: \.network) { Text(verbatim: $0.protocolTag).cellForeground(DS.ink2, soft: true) }
-                .width(min: 48, ideal: Self.ideal("protocol")).customizationID("protocol")
-            // Figures: right-aligned, monospaced digits.
-            Group {
-                TableColumn("上传", value: \DashboardRequest.up) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.up, of: row)) }
-                    .width(min: 48, ideal: Self.ideal("up")).alignment(.trailing).customizationID("up")
-                TableColumn("上传速率", value: \DashboardRequest.rateUpSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateUp, open: row.open)) }
-                    .width(min: 60, ideal: Self.ideal("upRate")).alignment(.trailing).customizationID("upRate")
-                TableColumn("下载", value: \DashboardRequest.down) { (row: DashboardRequest) in FigureText(text: DashboardRequest.bytesText(row.down, of: row)) }
-                    .width(min: 48, ideal: Self.ideal("down")).alignment(.trailing).customizationID("down")
-                TableColumn("下载速率", value: \DashboardRequest.rateDownSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.rateText(row.rateDown, open: row.open)) }
-                    .width(min: 60, ideal: Self.ideal("downRate")).alignment(.trailing).customizationID("downRate")
-                TableColumn("时长", value: \DashboardRequest.durationSort) { (row: DashboardRequest) in FigureText(text: DashboardRequest.durationText(row.duration())) }
-                    .width(min: 52, ideal: Self.ideal("duration")).alignment(.trailing).customizationID("duration")
+        NativeRequestTable(rows: rows, titles: titles, guardTitles: RuleReading.guardTitles(core), fit: fit,
+                           selection: $selection, sortOrder: $sortOrder, scrollTarget: $scrollTarget, savedColumns: $savedColumns,
+                           autosaveName: "SluiceRequests.\(kind.rawValue).v1",
+                           entries: { entries(for: $0) }, perform: { core.perform($0, filter: applyFilter) })
+            .overlay {
+                if rows.isEmpty { emptyState.transition(.opacity) }
             }
-        }
-        .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
-        // A new set of fitted columns builds a new table: cells made for the old layout were
-        // left clipped or blank when SwiftUI showed a column again (seen in the test VM).
-        .id(TableIdentity(fitted: fitted, generation: tableGeneration, batch: batch.number(for: rows.map(\.id))))
-        .contextMenu(forSelectionType: String.self) { ids in
-            if let id = ids.first, let row = rows.first(where: { $0.id == id }) {
-                RequestMenuItems(entries: entries(for: row), hidesDisabled: true) { intent in
-                    core.perform(intent, filter: applyFilter)
-                }
-            }
-        }
-        .overlay {
-            if rows.isEmpty { emptyState.transition(.opacity) }
-        }
     }
 
     /// Why the table is empty, in the system's empty view (`ContentUnavailableView`), title in

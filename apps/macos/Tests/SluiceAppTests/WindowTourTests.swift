@@ -215,6 +215,58 @@ import XCTest
         XCTAssertGreaterThan(seen.entries ?? 0, 0, "the menu saw the context but no entries for the selected request")
     }
 
+    /// The 最近 view's native table (`NativeRequestTable`) does what its SwiftUI table did: a
+    /// header click sorts, the header menu hides a column and remembers it, a selected row stays
+    /// selected as new requests arrive, Esc clears it (the menu's view of it:
+    /// `testTheRequestMenuSeesTheSelectedRequest`).
+    func testTheNativeRequestTableSortsChoosesColumnsAndKeepsTheSelection() throws {
+        let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 760))
+        defer { tour.cleanup() }
+        let window = tour.window, core = tour.core
+        let pool = try Self.requestPool(40)
+        core.connections = Array(pool.prefix(30))
+        core.connectionsLoaded = true
+        core.requestedPanelView = .recent
+        settle(window) { toolbar(window) }
+        let root = try XCTUnwrap(window.contentView?.superview)
+        let table = try XCTUnwrap(views(RequestTableView.self, in: root).first { isShown($0) })
+        XCTAssertEqual(table.numberOfRows, 30)
+        func cell(_ row: Int, _ column: String) -> String {
+            let index = table.column(withIdentifier: NSUserInterfaceItemIdentifier(column))
+            return (table.view(atColumn: index, row: row, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue ?? ""
+        }
+        // Newest first, as the SwiftUI table sorted by the request number.
+        XCTAssertEqual(table.sortDescriptors.first?.key, "time")
+        // A header click: by URL, ascending.
+        table.sortDescriptors = [NSSortDescriptor(key: "url", ascending: true)]
+        settle(window) { cell(0, "url") }
+        let urls = (0..<table.numberOfRows).map { cell($0, "url") }
+        XCTAssertEqual(urls, urls.sorted(), "sorted by URL")
+        // The header menu hides a column, and the choice is kept where the SwiftUI table kept it.
+        let menu = try XCTUnwrap(table.headerView?.menu)
+        let protocolItem = try XCTUnwrap(menu.items.firstIndex { $0.representedObject as? String == "protocol" })
+        let column = try XCTUnwrap(table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("protocol")))
+        let wasHidden = column.isHidden
+        menu.performActionForItem(at: protocolItem)
+        settle(window) { column.isHidden }
+        XCTAssertNotEqual(column.isHidden, wasHidden)
+        let stored = FittedColumns<DashboardRequest>.decode(core.preferences.data(forKey: "panel.recent.columns") ?? Data())
+        XCTAssertEqual(stored[visibility: "protocol"], wasHidden ? .visible : .hidden)
+        // A selected row stays selected as new requests come in.
+        XCTAssertTrue(window.makeFirstResponder(table))
+        table.selectRowIndexes([3], byExtendingSelection: false)
+        let chosen = cell(3, "url")
+        core.connections = Array(pool.prefix(35))
+        settle(window) { table.numberOfRows }
+        XCTAssertEqual(table.numberOfRows, 35)
+        XCTAssertGreaterThanOrEqual(table.selectedRow, 0, "the selection survives new rows")
+        XCTAssertEqual(cell(table.selectedRow, "url"), chosen, "and stays on the same request")
+        // Esc clears it.
+        table.cancelOperation(nil)
+        settle(window) { table.selectedRow }
+        XCTAssertEqual(table.selectedRow, -1)
+    }
+
     /// `SLUICE_PANEL_PERF=1`: how long the main thread is held after each switch of the panel's
     /// views, the second round on (every view already built) as people switch. Prints, asserts
     /// nothing: a debug build's times are only comparable with each other. `SLUICE_PANEL_DATA=heavy`

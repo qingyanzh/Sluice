@@ -2875,6 +2875,47 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/NativeRequestTable.swift": {
+      "owner": "NativeRequestTable",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "setSelection",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "8d692cad0f680311ef61726c88191cd66c065cf0c9e3505e3226fe2f31ea95ed"
+        ],
+        [
+          "callback",
+          "tableView",
+          "DispatchQueue.main.async { [weak self] in self?.parent?.sortOrder = [comparator] }",
+          1,
+          "08a587b814166a48cf0bdd7b82ca3825e03a0e6142e8a2b365c7c5ac4834b573"
+        ],
+        [
+          "callback",
+          "toggleColumn",
+          "DispatchQueue.main.async { [weak self] in self?.applyColumns() }",
+          1,
+          "8941330b7c30a5b1ab6b30a442dc5c500b75d6719951ce2ea1634934d4659c22"
+        ],
+        [
+          "callback",
+          "updateNSView",
+          "DispatchQueue.main.async { scrollTarget = nil }",
+          1,
+          "ef04b3ef5a065776f93b9fe59aa8e0895c81ddd15bcdff669be352156ef7a289"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
+          1,
+          "20bfd51c6e8bbe07fc05a2f27ce69605d04f6313ede14523fcb5d8932e41dfd3"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/PanelView.swift": {
       "owner": "PanelView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -2932,47 +2973,6 @@
           "set.set(.replay) { Task { replayNote = await core.replay(exchange) } }",
           1,
           "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/Panel/RequestsTable.swift": {
-      "owner": "RequestsTable",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "apply",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
-        ],
-        [
-          "async",
-          "apply",
-          ".task(id: widerWidth) {",
-          1,
-          "9b696daa5513d03238e11ad89e8cb5d4c95c1afc2dcb125e8ffa589a6fb54e26"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "requestsTable",
-          "DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }",
-          1,
-          "f08c874df9a93c8b64d086ee059034f3fc21ef3e18c935139565d70c60db3933"
         ]
       ]
     },
