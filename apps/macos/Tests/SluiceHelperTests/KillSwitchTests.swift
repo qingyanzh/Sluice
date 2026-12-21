@@ -4,7 +4,7 @@ import SluiceHelperShared
 
 final class KillSwitchTests: XCTestCase {
     func testRulesLetOnlySluicesOwnUtunAndLocalNetworksThroughAndRefuseEveryoneElse() {
-        let rules = KillSwitch.rules(tunnel: "utun7")
+        let rules = KillSwitch.rules(tunnel: "utun7", captiveAgent: nil)
         let lines = rules.split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
         XCTAssertEqual(lines.count, 6)
         XCTAssertTrue(lines[0].hasPrefix("table <sluice_local> const {"))
@@ -21,18 +21,33 @@ final class KillSwitchTests: XCTestCase {
     /// 2026-11-25: Surge held utun6 on 198.18.0.1 while Sluice's core was down; the old
     /// address rule let user traffic out through it. With no Sluice core nothing passes.
     func testWithoutARunningCoreNoTunnelPasses() {
-        let lines = KillSwitch.rules(tunnel: nil).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
+        let lines = KillSwitch.rules(tunnel: nil, captiveAgent: nil).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
         XCTAssertEqual(lines.count, 5)
         XCTAssertFalse(lines.contains { $0.contains("utun") || $0.contains("198.18") })
         XCTAssertEqual(lines.last, "block return out quick proto { tcp, udp } all")
         XCTAssertEqual(KillSwitch.rules(tunnel: "utun7; pass out all"), KillSwitch.rules(tunnel: nil), "an invalid name is no tunnel")
     }
 
+    /// 12-21: with the kill switch on, the Wi-Fi login window never came and every join asked
+    /// for the login again: the system's check was let out only while the core's verdict said
+    /// "web login", so it was refused as macOS checked on joining and right after the login.
+    /// It now passes at all times, on 80 and 443 only, and by that account only.
+    func testTheSystemsWebLoginCheckAlwaysPassesOnItsTwoPortsOnly() {
+        for tunnel in ["utun7", nil] {
+            let lines = KillSwitch.rules(tunnel: tunnel, captiveAgent: 32).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
+            let check = "pass out quick proto tcp to any port { 80, 443 } user 32 flags any no state"
+            XCTAssertTrue(lines.contains(check), "with and without a running core")
+            XCTAssertLessThan(lines.firstIndex(of: check)!, lines.firstIndex(of: "block return out quick proto { tcp, udp } all")!)
+            XCTAssertEqual(lines.filter { $0.contains("user ") }, [check], "no other account passes")
+        }
+        XCTAssertFalse(KillSwitch.rules(tunnel: "utun7", captiveAgent: 0).contains("user "), "never root")
+    }
+
     /// A core that runs as the profile's owner passes by its group, which only root can give;
     /// every other process of that account is still refused.
     func testACoreThatRunsAsAUserPassesByItsGroupOnly() {
         let group = SluiceHelperInfo.coreGroup
-        let lines = KillSwitch.rules(tunnel: "utun7", group: group).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
+        let lines = KillSwitch.rules(tunnel: "utun7", group: group, captiveAgent: nil).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
         XCTAssertEqual(lines.count, 7)
         XCTAssertEqual(lines[3], "pass out quick proto { tcp, udp } all group \(group) flags any no state")
         XCTAssertEqual(lines.last, "block return out quick proto { tcp, udp } all", "the group passes before the block")

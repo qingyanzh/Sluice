@@ -151,7 +151,8 @@ expect no _mdnsresponder 198.51.100.7 80 "mDNSResponder only to the network's DN
 curl -s -m 5 --interface en0 -o /dev/null "http://$portal/login"
 for _ in $(seq 30); do curl -s -m 5 -X POST -H "Authorization: Bearer $(token)" "http://127.0.0.1:$port/v1/network/check" > /dev/null; pass_rules | grep -q . || break; sleep 2; done
 check "logged in: the pass is cleared" "! pass_rules | grep -q ."
-expect no _captiveagent 17.253.144.10 80 "after the login nothing passes but the core"
+expect yes _captiveagent 17.253.144.10 80 "after the login the system's check still gets out, so macOS sees the login done"
+expect no me "$public_portal" 80 "after the login the login page's pass is gone"
 # A core that stops while a login page is up takes its pass with it.
 sudo pkill -f fakeportal; sleep 1
 sudo ./fakeportal "$portal" "http://$public_portal/login" > logs/portal-redirect2.log 2>&1 &
