@@ -233,7 +233,12 @@ pub(super) async fn answer(router: &crate::router::Router, query: &[u8], q: &Que
         cache.retain(|_, v| v.epoch == epoch && v.age().as_secs() < v.ttl as u64);
     }
     if cache.len() >= 1024 {
-        cache.clear();
+        // Still full: the oldest eighth goes, not every answer at once.
+        let mut by_age: Vec<_> = cache.iter().map(|(k, v)| (v.at, k.clone())).collect();
+        by_age.sort_unstable_by_key(|entry| entry.0);
+        for (_, old) in by_age.into_iter().take(1024 / 8) {
+            cache.remove(&old);
+        }
     }
     if ttl > 0 {
         cache.insert(key, Cached { epoch, at: Instant::now(), asleep: crate::netstate::asleep_so_far(), records: decoded, ttl });

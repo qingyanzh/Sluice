@@ -318,6 +318,34 @@ fn cache_respects_ttl() {
     assert_eq!(c.flush(), 1);
 }
 
+/// A full cache drops its oldest answers, not all of them (it was cleared at once when full,
+/// and the panel's DNS list with it).
+#[test]
+fn a_full_cache_drops_its_oldest_answers_not_all() {
+    let mut c = Cache::default();
+    let t0 = Instant::now();
+    let answer = |name: &str| {
+        let q = query(name, TYPE_A);
+        let parsed = parse_question(&q).unwrap();
+        build_response(&q, &parsed, &[v("1.2.3.4")], 3600)
+    };
+    for i in 0..MAX_CACHE {
+        c.put(&format!("n{i}.test"), TYPE_A, &answer(&format!("n{i}.test")), t0 + Duration::from_millis(i as u64));
+    }
+    assert_eq!(c.list(t0).len(), MAX_CACHE);
+    let later = t0 + Duration::from_secs(10);
+    c.put("new.test", TYPE_A, &answer("new.test"), later);
+    let left = c.list(later).len();
+    assert!(left > MAX_CACHE * 3 / 4 && left < MAX_CACHE, "kept {left}");
+    assert!(c.get("new.test", TYPE_A, 1, later).is_some(), "the newest is kept");
+    assert!(c.get("n0.test", TYPE_A, 1, later).is_none(), "the oldest went");
+    assert!(c.get(&format!("n{}.test", MAX_CACHE - 1), TYPE_A, 1, later).is_some(), "recent ones stay");
+    // Refreshing a name already cached evicts nothing.
+    let before = c.list(later).len();
+    c.put("new.test", TYPE_A, &answer("new.test"), later);
+    assert_eq!(c.list(later).len(), before);
+}
+
 #[test]
 fn hijack_entries() {
     assert_eq!(parse_hijack("8.8.8.8:53").unwrap(), (Some(v("8.8.8.8")), 53));
