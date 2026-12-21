@@ -221,10 +221,11 @@ async fn k3_loopback_https_available_and_unfollowed_redirect() {
         if response.contains("302") {
             assert_eq!(result.evidence.redirect_target.as_deref(), Some("https://127.0.0.1:1/never-follow"));
         }
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        assert!(f.task.is_finished());
+        // The fixture ends 100 ms after its answer, having seen no second connection (a followed
+        // redirect would make it panic). Waited for, not slept on: a fixed 120 ms sleep left
+        // 20 ms for the TLS close and the timer, and a busy macOS runner missed it (12-21).
         let task = std::mem::replace(&mut f.task, tokio::spawn(async {}));
-        task.await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task).await.expect("the fixture finishes").unwrap();
     }
 }
 
