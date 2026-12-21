@@ -186,6 +186,28 @@ import XCTest
         XCTAssertEqual(again.structure, m.structure, "and it stays so")
     }
 
+    /// 3.0.5 crashed here: an app on two folded exits was listed twice under "其他出口", and the
+    /// inspector's ordering built a dictionary that traps on a repeated key.
+    func testAnAppOnTwoFoldedExitsIsListedOnceUnderOtherExits() {
+        var t = T()
+        var conns = [c("A", "日本 03", 200_000), c("B", "新加坡 01", 200_000), c("C", "台湾 02", 200_000)]
+        run(&t, from: 0, seconds: 3, conns, guards: [ai])
+        conns += [c("E", "韩国 04", 300_000), c("E", "泰国 05", 100_000)]
+        let m = run(&t, from: 3, seconds: 6, conns, guards: [ai])
+        XCTAssertTrue(m.exits.contains { $0.id == M.foldedExitsID })
+        let folded = m.uses[M.foldedExitsID] ?? []
+        XCTAssertEqual(folded.filter { $0.app == "E" }.count, 1, "one line for E")
+        XCTAssertEqual(Set(folded.map(\.app)).count, folded.count, "no app twice")
+        for (exit, list) in m.uses { XCTAssertEqual(Set(list.map(\.app)).count, list.count, "no app twice under \(exit)") }
+        XCTAssertGreaterThan(folded.first { $0.app == "E" }?.rate ?? 0, 300_000, "both exits' rates together")
+    }
+
+    func testMergedUsesAddRepeatsInFirstOrder() {
+        let merged = M.Use.merged([.init(app: "E", rateDown: 10, rateUp: 1, idle: true), .init(app: "A", rateDown: 5, rateUp: 0, idle: false),
+                                   .init(app: "E", rateDown: 20, rateUp: 2, idle: false)])
+        XCTAssertEqual(merged, [.init(app: "E", rateDown: 30, rateUp: 3, idle: false), .init(app: "A", rateDown: 5, rateUp: 0, idle: false)])
+    }
+
     func testTheDefaultAndGuardedExitsShowWithoutTraffic() {
         var t = T()
         let m = run(&t, from: 0, seconds: 1, [], guards: [ai])

@@ -247,12 +247,13 @@ struct NativeLogTable: NSViewRepresentable {
                 // Measure only new/changed messages, without creating offscreen cells.
                 // The minimum keeps the last column from squeezing long lines back
                 // into the viewport when AppKit resizes the table.
-                messageWidths = Dictionary(uniqueKeysWithValues: next.map { line in
+                // Not `uniqueKeysWithValues`: a repeated line id must not trap the app.
+                messageWidths = Dictionary(next.map { line in
                     let width: CGFloat
                     if let cached = messageWidths[line.id], cached.line == line { width = cached.width }
                     else { width = ceil(messageText(line).size().width) }
                     return (line.id, (line: line, width: width))
-                })
+                }, uniquingKeysWith: { _, latest in latest })
                 if !wrap, let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) {
                     column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + LogHeaderCell.inset + 4)
                     column.width = max(column.width, column.minWidth)
