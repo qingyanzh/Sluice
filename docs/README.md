@@ -13,6 +13,7 @@
 | `docs/acceptance.md` | 测试环境、开发机约束、手工用例、目前做不到的验证 |
 | `docs/release.md` | 打包、签名、发布清单与门槛、发布历史 |
 | `docs/design/activity/README.md` | 活动页的定稿设计 |
+| `docs/design/quality.md` | 质量整改的目标、问题、控件清单、统一方案与自行决定 |
 | `deploy/README.md` | 服务器首次部署 |
 | `deploy/UPGRADE-GUIDE.zh.md` | 生产升级：按改动选择步骤、检查与回滚 |
 | `server/README.md` | 账户服务与网关的本地运行、配置和约束 |
