@@ -100,6 +100,9 @@ jobs:
         with:
           cache-on-failure: true
       - name: Checks (scripts/ci/checks.sh app)
+        env:
+          # Each page as the window tour draws it, in the logs' artifact: macOS 26 is seen nowhere else.
+          SLUICE_TOUR_SHOTS: ${{ github.workspace }}/ci-logs/checks/tour
         run: bash scripts/ci/checks.sh app
       - name: Failed tests
         if: failure()

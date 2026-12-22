@@ -382,6 +382,9 @@ mod tests {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let program = Program { exec: "/usr/bin/python3".into(), args: vec!["-I".into(), "-c".into(),
             format!("import socket,time;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('127.0.0.1',{port}));s.listen();time.sleep(60)")], port };
+        // A Mac's first python3 (the tools' shim finding it) can take longer than a program is given to
+        // listen: a busy CI runner did (12-21). What is tested here is the start, not that.
+        let _ = std::process::Command::new("/usr/bin/python3").args(["-I", "-c", "import socket, time"]).status();
         // As the core does: SIGTERM blocked in the thread that starts the program.
         unsafe {
             let mut set: libc::sigset_t = std::mem::zeroed();
