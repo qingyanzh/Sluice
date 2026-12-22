@@ -114,6 +114,23 @@ pub fn lookup_owner_asked(udp: bool, local: SocketAddr, rport: u16, asked: Insta
     owner_of(pid, guard.as_mut())
 }
 
+/// [`lookup_owner`] for many sockets, answered from one scan taken now.
+pub fn lookup_owners(sockets: &[(bool, SocketAddr, u16)]) -> Vec<Option<Owner>> {
+    if sockets.is_empty() {
+        return Vec::new();
+    }
+    let mut guard = SNAPSHOT.lock();
+    let began = Instant::now();
+    let seen = sys::scan();
+    let pids: Vec<Option<i32>> = sockets.iter().map(|(udp, local, rport)| find(&seen, *udp, *local, *rport).map(|s| s.pid)).collect();
+    *guard = Some(Snapshot { taken: began, sockets: seen, names: HashMap::new() });
+    pids.into_iter().map(|pid| owner_of(pid?, guard.as_mut())).collect()
+}
+
+// How many times this test's thread walked every process.
+#[cfg(test)]
+thread_local!(pub(crate) static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// Programs that recently owned a client connection, newest first.
 static LIKELY: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 const LIKELY_KEEP: usize = 24;
@@ -286,6 +303,8 @@ mod sys {
     }
 
     pub fn scan() -> Sockets {
+        #[cfg(test)]
+        super::SCANS.with(|n| n.set(n.get() + 1));
         remote(Query::Scan).map(from_wire).unwrap_or_else(local::scan)
     }
     pub fn scan_pid(pid: i32) -> Sockets {
@@ -315,8 +334,8 @@ pub struct Flow {
 }
 
 /// Every connected socket of every other process this core can see (all of them as root). Its
-/// own are left out: the guard never judges them, and reading them, one system call each, cost a
-/// whole CPU core once there were thousands.
+/// own are left out: the guard never judges them, and each costs a system call to read (7,000 of
+/// them made a look take 11 ms instead of 1.6).
 pub fn flows() -> Vec<Flow> {
     sys::flows(std::process::id() as i32)
 }

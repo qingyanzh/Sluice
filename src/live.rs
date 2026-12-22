@@ -7,7 +7,7 @@
 
 use parking_lot::Mutex;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::Waker;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -60,6 +60,8 @@ pub struct LiveConn {
     wakers: Mutex<Vec<Waker>>,
     /// The client's process, found after the connection opened (`identify_open`).
     pub late_owner: OnceLock<crate::process::Owner>,
+    /// Rounds of `identify_open` it has been through without a name.
+    unidentified_rounds: AtomicU32,
     /// Tests only: the test thread that listed it (see [`active`]).
     #[cfg(test)]
     test_thread: std::thread::ThreadId,
@@ -158,6 +160,7 @@ pub fn register(meta: ConnMeta) -> Arc<LiveConn> {
         closed: AtomicBool::new(false),
         wakers: Mutex::new(Vec::new()),
         late_owner: OnceLock::new(),
+        unidentified_rounds: AtomicU32::new(0),
         #[cfg(test)]
         test_thread: std::thread::current().id(),
     });
@@ -281,14 +284,25 @@ pub fn close_all() -> usize {
 /// The first lookup can miss (the socket was mid-scan, or the client was busy opening a
 /// burst); a connection that stays open should not stay "未识别应用" for its whole life.
 /// Fills the live entry and its recent record. Blocking: run off the async runtime.
+///
+/// One walk over the Mac's processes answers a whole round, and a connection is looked up in
+/// rounds 1, 2, 4 … 64 only (two minutes): one whose client is gone is never found. Each was
+/// walked for on its own, every round for as long as it stayed open, and with 7,000 of them
+/// netops, which does the walking, used a whole CPU core for hours (12-22).
 pub fn identify_open() -> usize {
     let mut found = 0;
-    for conn in active() {
-        let Some((udp, client, port)) = conn.meta.lookup else { continue };
-        if conn.late_owner.get().is_some() || conn.meta.process.is_some() || conn.is_closed() {
-            continue;
-        }
-        let Some(owner) = crate::process::lookup_owner(udp, client, port) else { continue };
+    let unnamed: Vec<_> = active()
+        .into_iter()
+        .filter(|c| c.late_owner.get().is_none() && c.meta.process.is_none() && !c.is_closed())
+        .filter_map(|c| c.meta.lookup.map(|socket| (c, socket)))
+        .filter(|(c, _)| {
+            let round = c.unidentified_rounds.fetch_add(1, Ordering::Relaxed).saturating_add(1);
+            round.is_power_of_two() && round <= 64
+        })
+        .collect();
+    let sockets: Vec<_> = unnamed.iter().map(|(_, socket)| *socket).collect();
+    for ((conn, _), owner) in unnamed.into_iter().zip(crate::process::lookup_owners(&sockets)) {
+        let Some(owner) = owner else { continue };
         crate::conns::identify(&conn.meta.traffic, &owner);
         if conn.late_owner.set(owner).is_ok() {
             found += 1;
@@ -441,6 +455,31 @@ mod tests {
         for (network, udp) in [("TCP", false), ("HTTP", false), ("HTTPS", false), ("UDP", true), ("QUIC", true)] {
             assert_eq!(super::is_udp(network), udp, "{network}");
         }
+    }
+
+    /// Clients that are gone are never found: a whole round of them costs one walk over the Mac's
+    /// processes, and they are given up after a while.
+    #[test]
+    fn unnamed_connections_share_one_scan_and_are_given_up() {
+        let open: Vec<_> = (0..60)
+            .map(|i| register(ConnMeta { lookup: Some((false, std::net::SocketAddr::from(([127, 0, 0, 1], 20_000 + i)), 1)), ..meta("gone.example:443") }))
+            .collect();
+        let scans = || crate::process::SCANS.with(|n| n.get());
+        let before = scans();
+        assert_eq!(identify_open(), 0);
+        assert_eq!(scans() - before, 1, "one walk for sixty connections");
+        for _ in 0..500 {
+            identify_open();
+        }
+        assert_eq!(scans() - before, 7, "rounds 1, 2, 4 … 64, then no more");
+        // One that opens now is still looked for, and found.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let found = register(ConnMeta { lookup: Some((false, client.local_addr().unwrap(), port)), ..meta("here.example:443") });
+        assert_eq!(identify_open(), 1);
+        assert_eq!(found.pid(), Some(std::process::id() as i32));
+        open.iter().chain([&found]).for_each(|c| unregister(c.id));
     }
 
     #[test]

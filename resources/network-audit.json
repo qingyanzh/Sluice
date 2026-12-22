@@ -5820,13 +5820,6 @@
           "spawn_health_checks",
           "self.maintenance.spawn(async move {",
           1,
-          "0a906da0accdcf128261c5b2e5357283393c00b3067a3d01aefe20a4ec4c7840"
-        ],
-        [
-          "async",
-          "spawn_health_checks",
-          "self.maintenance.spawn(async move {",
-          1,
           "1ec721f8cff98b6c8ec530cd7585e24854238c98b8cd70bae5ad067ee80ebae3"
         ],
         [
@@ -5835,6 +5828,13 @@
           "self.maintenance.spawn(async move {",
           1,
           "32ac371101656ace8c19f0b9cacc96e667fefe8426529421680e4eb1eebadd61"
+        ],
+        [
+          "async",
+          "spawn_health_checks",
+          "self.maintenance.spawn(async move {",
+          1,
+          "77199725c196a1ed3d2a0aebcb8c0963a468e49a6a3638f625f733130d8ed60c"
         ],
         [
           "async",

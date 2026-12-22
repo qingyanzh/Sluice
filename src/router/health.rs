@@ -1,23 +1,6 @@
 //! Node tests and the background health checks of automatic groups.
 use super::*;
 
-/// How often the guard looks at every connected socket on this Mac, when looking is quick.
-const SWEEP_EVERY: Duration = Duration::from_secs(4);
-
-/// The wait after a look that took `took`: longer after a slow one, so that it takes a twentieth
-/// of one CPU core, but never so long that the guard's own view goes stale
-/// (`Guard::sees_for_itself`).
-fn sweep_pause(took: Duration) -> Duration {
-    (took * 20).clamp(SWEEP_EVERY, Duration::from_secs(10))
-}
-
-#[test]
-fn a_slow_look_at_the_sockets_waits_longer_before_the_next() {
-    assert_eq!(sweep_pause(Duration::from_millis(30)), SWEEP_EVERY);
-    assert_eq!(sweep_pause(Duration::from_millis(400)), Duration::from_secs(8));
-    assert_eq!(sweep_pause(Duration::from_secs(3)), Duration::from_secs(10));
-}
-
 impl Router {
     /// A script requests a background check, owned by this active configuration.
     pub(crate) fn request_script_retest(self: &Arc<Self>, name: &str, runtime: &tokio::runtime::Handle) -> bool {
@@ -442,9 +425,8 @@ impl Router {
             let weak = Arc::downgrade(self);
             self.maintenance.spawn(async move {
                 let own = std::process::id() as i32;
-                let mut pause = SWEEP_EVERY;
                 loop {
-                    tokio::time::sleep(pause).await;
+                    tokio::time::sleep(Duration::from_secs(4)).await;
                     let Some(router) = weak.upgrade() else { break };
                     // First what Sluice carries: each connection checked again, independently of
                     // the decision that let it through (`Guard::audit`).
@@ -455,9 +437,7 @@ impl Router {
                     if !violations.is_empty() {
                         crate::live::publish("guard", "{\"audit\":true}");
                     }
-                    let began = Instant::now();
                     let Ok(flows) = tokio::task::spawn_blocking(crate::process::flows).await else { continue };
-                    pause = sweep_pause(began.elapsed());
                     // Inside the system extension's sandbox the core sees only itself; the app,
                     // which sees this user's programs, sends their sockets instead (`/v1/guard/flows`).
                     let processes = flows.iter().map(|f| f.pid).collect::<std::collections::HashSet<_>>().len();
