@@ -1065,13 +1065,20 @@ impl Cache {
 
     fn put(&mut self, name: &str, qtype: u16, resp: &[u8], now: Instant) {
         let Some(ttl) = cache_ttl(resp) else { return };
-        if self.map.len() >= MAX_CACHE {
+        let key = (name.to_string(), qtype);
+        if self.map.len() >= MAX_CACHE && !self.map.contains_key(&key) {
             self.map.retain(|_, e| now.saturating_duration_since(e.stored).as_secs() < e.ttl as u64);
             if self.map.len() >= MAX_CACHE {
-                self.map.clear();
+                // Full of live answers: the oldest eighth goes, never the whole cache (it emptied
+                // at once when full, and so did the panel's DNS list built from it).
+                let mut by_age: Vec<_> = self.map.iter().map(|(k, e)| (e.stored, k.clone())).collect();
+                by_age.sort_unstable_by_key(|entry| entry.0);
+                for (_, old) in by_age.into_iter().take(MAX_CACHE / 8) {
+                    self.map.remove(&old);
+                }
             }
         }
-        self.map.insert((name.to_string(), qtype), CacheEntry { resp: resp.to_vec(), stored: now, ttl });
+        self.map.insert(key, CacheEntry { resp: resp.to_vec(), stored: now, ttl });
     }
 
     pub fn flush(&mut self) -> usize {

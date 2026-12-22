@@ -136,6 +136,25 @@ struct ExitFlowModel: Equatable {
         var rateUp: UInt64
         var idle: Bool
         var rate: UInt64 { rateDown &+ rateUp }
+
+        /// One entry per app, in the order each first came: a repeated app's rates are added,
+        /// and it reads idle only if every entry did.
+        static func merged(_ uses: [Use]) -> [Use] {
+            var order: [String] = []
+            var byApp: [String: Use] = [:]
+            for use in uses {
+                if var seen = byApp[use.app] {
+                    seen.rateDown &+= use.rateDown
+                    seen.rateUp &+= use.rateUp
+                    seen.idle = seen.idle && use.idle
+                    byApp[use.app] = seen
+                } else {
+                    order.append(use.app)
+                    byApp[use.app] = use
+                }
+            }
+            return order.compactMap { byApp[$0] }
+        }
     }
 
     var apps: [App] = []
@@ -559,8 +578,11 @@ struct ExitFlowTracker {
         // The inspector's lists in a steady order: the last order, an app moving up past the one
         // before it only when clearly faster (a third more, and at least 1 KB/s more). Sorted by
         // the exact rate, close or tiny rates reordered the list every second.
-        for (exit, uses) in model.uses {
-            let byApp = Dictionary(uniqueKeysWithValues: uses.map { ($0.app, $0) })
+        for (exit, listed) in model.uses {
+            // One entry per app: the model gives one already; merged again here so a repeat can
+            // never trap (`uniqueKeysWithValues` on a repeated app crashed the app, 3.0.5).
+            let uses = ExitFlowModel.Use.merged(listed)
+            let byApp = Dictionary(uses.map { ($0.app, $0) }, uniquingKeysWith: { first, _ in first })
             var order = (useOrder[exit] ?? []).filter { byApp[$0] != nil }
             order += uses.map(\.app).filter { !order.contains($0) }.sorted { (byApp[$0]!.rate, $1) > (byApp[$1]!.rate, $0) }
             var moved = true
@@ -653,7 +675,7 @@ struct ExitFlowTracker {
             exits.insert(card, at: at)
         }
         let target: (String) -> String = { foldedExits[$0] != nil ? ExitFlowModel.foldedExitsID : $0 }
-        let exitIndex = Dictionary(uniqueKeysWithValues: exits.enumerated().map { ($1.id, $0) })
+        let exitIndex = Dictionary(exits.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         // Flows: each drawn app to each exit it used lately (idle: to the exit of its row);
         // every other app's into "其他 N 个".
@@ -718,6 +740,9 @@ struct ExitFlowTracker {
         // For the inspectors: every known app's rates, and each exit's apps by name.
         var rates: [String: ExitFlowModel.Use] = [:]
         var uses: [String: [ExitFlowModel.Use]] = [:]
+        // "其他出口" lists each app once: an app on two folded exits has one line, their sum.
+        // (It was listed once per folded exit, and the inspector's ordering trapped on the repeat.)
+        var foldedUses: [ExitFlowModel.Use] = []
         for (app, state) in appStates {
             let idle = now.timeIntervalSince(state.lastActive) >= Self.idleAfter
             rates[app] = .init(app: app, rateDown: UInt64(state.down), rateUp: UInt64(state.up), idle: idle)
@@ -725,9 +750,10 @@ struct ExitFlowTracker {
                 let u = ExitFlowModel.Use(app: app, rateDown: UInt64(use.down), rateUp: UInt64(use.up),
                                           idle: now.timeIntervalSince(use.lastActive) >= Self.idleAfter)
                 uses[exitID, default: []].append(u)
-                if foldedExits[exitID] != nil { uses[ExitFlowModel.foldedExitsID, default: []].append(u) }
+                if foldedExits[exitID] != nil { foldedUses.append(u) }
             }
         }
+        if !foldedUses.isEmpty { uses[ExitFlowModel.foldedExitsID] = ExitFlowModel.Use.merged(foldedUses) }
         return ExitFlowModel(apps: apps, exits: exits, flows: flowList, rates: rates, uses: uses)
     }
 

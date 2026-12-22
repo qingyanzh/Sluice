@@ -27,8 +27,8 @@ enum KillSwitch {
     nonisolated(unsafe) static var core: TunnelOwner.Core?
     static var tokenFile: String { directory + "/kill-switch.token" }
     /// The sub-anchor the core fills while the network wants a web login (`privileged::
-    /// CAPTIVE_ANCHOR`): only the system's check by its own account, the login page's addresses
-    /// and the network's DNS for mDNSResponder, written by netops from the core's verdict.
+    /// CAPTIVE_ANCHOR`): the login page's addresses and the network's DNS for mDNSResponder,
+    /// written by netops from the core's verdict (the system's check passes in `rules` itself).
     /// The helper only mounts it and empties it whenever no core runs.
     static var captiveAnchor: String { anchor + "/captive" }
 
@@ -55,11 +55,22 @@ enum KillSwitch {
         group == SluiceHelperInfo.coreGroup && getgrgid(group) == nil
     }
 
-    static func rules(tunnel: String?, group: gid_t? = nil) -> String {
+    /// The system's own web-login check account (`_captiveagent`), if this Mac has it.
+    static var captiveAgentID: uid_t? { getpwnam("_captiveagent").map { $0.pointee.pw_uid } }
+
+    /// `captiveAgent`: the system's web-login check passes on 80 and 443 at all times. Passed
+    /// only while the core's verdict said "web login" (12-17), it was refused at the moment
+    /// macOS checks, as a Wi-Fi network is joined, before the core had looked, and again right
+    /// after the login: the login window never came, and macOS, never seeing the login
+    /// succeed, asked for it on every join. The account sends only that check.
+    static func rules(tunnel: String?, group: gid_t? = nil, captiveAgent: uid_t? = captiveAgentID) -> String {
         var pass = tunnel.flatMap { valid(interface: $0) ? "pass out quick on \($0) proto { tcp, udp } all flags any no state\n" : nil }
             ?? "# No Sluice core runs: nothing leaves through any tunnel.\n"
         if let group, valid(group: group) {
             pass += "pass out quick proto { tcp, udp } all group \(group) flags any no state\n"
+        }
+        if let captiveAgent, captiveAgent > 0 {
+            pass += "pass out quick proto tcp to any port { 80, 443 } user \(captiveAgent) flags any no state\n"
         }
         return """
         # Sluice egress guard kill switch: every process sends TCP and UDP only through
