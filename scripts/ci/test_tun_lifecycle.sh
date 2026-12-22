@@ -65,6 +65,7 @@ kill() {
     builtin kill "$@"
 }
 curl() { [[ -s $MOCK_STATUS ]] && cat "$MOCK_STATUS"; }
+api_curl() { shift; curl "$@"; } # no token: nothing listens here
 netstat() { echo 'default 192.0.2.1 en0'; }
 scutil() { echo 'nameserver[0] : 192.0.2.53'; }
 sleep() {

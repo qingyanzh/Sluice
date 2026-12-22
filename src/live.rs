@@ -472,14 +472,18 @@ mod tests {
             identify_open();
         }
         assert_eq!(scans() - before, 7, "rounds 1, 2, 4 … 64, then no more");
-        // One that opens now is still looked for, and found.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let found = register(ConnMeta { lookup: Some((false, client.local_addr().unwrap(), port)), ..meta("here.example:443") });
-        assert_eq!(identify_open(), 1);
-        assert_eq!(found.pid(), Some(std::process::id() as i32));
-        open.iter().chain([&found]).for_each(|c| unregister(c.id));
+        open.iter().for_each(|c| unregister(c.id));
+        // One that opens now is still looked for, and found (only macOS reads processes).
+        #[cfg(target_os = "macos")]
+        {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let found = register(ConnMeta { lookup: Some((false, client.local_addr().unwrap(), port)), ..meta("here.example:443") });
+            assert_eq!(identify_open(), 1);
+            assert_eq!(found.pid(), Some(std::process::id() as i32));
+            unregister(found.id);
+        }
     }
 
     #[test]

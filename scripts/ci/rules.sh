@@ -48,7 +48,7 @@ EOF
 
 # Field $2 of the newest /v1/connections record whose target contains $1.
 last_conn() {
-    curl -s "$api/v1/connections" | python3 -c "
+    api_curl 16270 -s "$api/v1/connections" | python3 -c "
 import json, sys
 hits = [c for c in json.load(sys.stdin) if '$1' in c['target']]
 print(hits[-1]['$2'] if hits else 'none')"
@@ -74,9 +74,9 @@ check "python HTTPS direct ($code)" "$([ "$code" = 200 ]; echo $?)"
 py=$(last_conn example.com process)
 check "connection log names python ($py)" "$([ "$py" != curl ] && [ "$py" != None ] && [ "$py" != none ]; echo $?)"
 
-route=$(curl -s "$api/v1/route?target=and.test:8443")
+route=$(api_curl 16270 -s "$api/v1/route?target=and.test:8443")
 check "AND rule via /v1/route ($route)" "$(echo "$route" | grep -q '"outbound":"REJECT"'; echo $?)"
-route=$(curl -s "$api/v1/route?target=example.com&process=curl")
+route=$(api_curl 16270 -s "$api/v1/route?target=example.com&process=curl")
 check "/v1/route process= ($route)" "$(echo "$route" | grep -q '"process":"curl"'; echo $?)"
 
 echo "== phase 2: $py -> DIRECT, everything else REJECT"

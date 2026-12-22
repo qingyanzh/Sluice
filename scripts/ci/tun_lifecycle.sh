@@ -90,7 +90,7 @@ assert_clean() {
     echo 'FAIL stale TUN routes or DNS'; exit 1
 }
 assert_selection() {
-    curl -fsS "$api/v1/policies" | python3 -c 'import json,sys; g=next(g for g in json.load(sys.stdin) if g["group"]=="Proxy"); assert g["selected"]==sys.argv[1], g' "$1"
+    api_curl "$api_port" -fsS "$api/v1/policies" | python3 -c 'import json,sys; g=next(g for g in json.load(sys.stdin) if g["group"]=="Proxy"); assert g["selected"]==sys.argv[1], g' "$1"
     echo "PASS selection $1 retained"
 }
 stop_core() {
@@ -142,6 +142,8 @@ start_core() {
     # Independent rescue even if a client/test hangs while GitHub is routed via utun.
     (sleep 90; if [[ -s $core_pid_file ]]; then read -r pid < "$core_pid_file"; fi; sudo kill -TERM "$pid" 2>/dev/null || true) & watchdog=$!
     wait_ready "$launcher" "$log"
+    # Without the token the status says only that it is ready.
+    api_curl "$api_port" -fsS -m 5 "$api/v1/status" > "$work/status.json"
     python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["enhanced_mode"] == (sys.argv[2] == "true")' "$work/status.json" "$1"
 }
 restart_mode() {

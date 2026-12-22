@@ -4,6 +4,7 @@
 # curl (--cacert), never by the keychain.
 # Needs a built ./target/release/sluice.
 set -u
+source "$(dirname "$0")/api_auth.sh"
 cd "$(dirname "$0")/../.."
 mkdir -p ci-logs
 work=$(mktemp -d)
@@ -75,7 +76,7 @@ check "excluded host is not decrypted ($issuer)" "$(echo "$issuer" | grep -vq Sl
 
 code=$(c -x $hp -o /dev/null -w '%{http_code}' https://example.com/blocked)
 check "URL-REGEX matches the full https URL ($code)" "$([ "$code" = 403 ]; echo $?)"
-curl -s "$api/v1/connections" > "$work/conns.json"
+api_curl 16370 -s "$api/v1/connections" > "$work/conns.json"
 python3 - "$work/conns.json" <<'PY'
 import json, sys
 cs = json.load(open(sys.argv[1]))
