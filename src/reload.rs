@@ -35,7 +35,8 @@ fn read_config_snapshot(path: &str) -> Result<(Config, String)> {
     Ok((cfg, text))
 }
 
-fn config_dir(path: &str) -> &Path {
+/// Where the profile's relative paths and its node library are.
+pub fn config_dir(path: &str) -> &Path {
     Path::new(path).parent().unwrap_or(Path::new("."))
 }
 

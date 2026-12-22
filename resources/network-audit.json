@@ -4729,6 +4729,26 @@
         ]
       ]
     },
+    "src/cli.rs": {
+      "owner": "cli",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "netops",
+          "tokio::task::spawn_blocking(move || privileged::serve(stream, privileged::Host::system())).await?",
+          1,
+          "1e26009877d5578b21e69301de01f896ec1777032656cfbac9db4ec77816f25b"
+        ],
+        [
+          "async",
+          "save_history",
+          "Ok(tokio::task::spawn_blocking(move || history.flush()).await?)",
+          1,
+          "5127f4cf0cbc9a6366ed3b0676aff0dc5f71635c0dcef1b25f1cb6523753918a"
+        ]
+      ]
+    },
     "src/diag.rs": {
       "owner": "diag",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -4922,38 +4942,24 @@
         ],
         [
           "async",
-          "run",
+          "serve",
           "tasks.spawn(api::serve(addr, reloader.clone()));",
           1,
           "72cdad297fd5b8a12da6d79af0aab9bac8c08d29b655b76b8b37270d8f24a382"
         ],
         [
           "async",
-          "run",
+          "serve",
           "tasks.spawn(inbound::serve(\"HTTP\", addr, handle.clone(), inbound::Protocol::Http));",
           1,
           "6cb926ef17ae03e5a11316c8b341508511605644c0cb829fdafdd91b2f4a37b7"
         ],
         [
           "async",
-          "run",
+          "serve",
           "tasks.spawn(inbound::serve(\"SOCKS5\", addr, handle.clone(), inbound::Protocol::Socks5));",
           1,
           "93044083d821209cd434e0067fa9558883014aa27f00a1a0f12ddfac364c0825"
-        ],
-        [
-          "async",
-          "run",
-          "tokio::task::spawn_blocking(move || history.flush()).await?;",
-          3,
-          "5127f4cf0cbc9a6366ed3b0676aff0dc5f71635c0dcef1b25f1cb6523753918a"
-        ],
-        [
-          "async",
-          "run",
-          "tokio::task::spawn_blocking(move || privileged::serve(stream, privileged::Host::system())).await??;",
-          1,
-          "1e26009877d5578b21e69301de01f896ec1777032656cfbac9db4ec77816f25b"
         ],
         [
           "async",
