@@ -78,6 +78,11 @@ fast_steps() {
     python3 -I scripts/ci/docs_check.py
   fast icon-buttons '^apps/macos/Sources/SluiceApp/.*\.swift$|^scripts/ci/icon_buttons\.py$' \
     python3 -I scripts/ci/icon_buttons.py
+  # A Chinese literal given to L() with no English shows in Chinese in the English interface.
+  fast localization-keys '^apps/macos/(Sources/SluiceApp/.*\.swift|Localization/en\.lproj/Localizable\.strings)$|^scripts/ci/(test_)?localization_keys\.py$' \
+    python3 -I scripts/ci/localization_keys.py
+  fast localization-keys-tests '^scripts/ci/(test_)?localization_keys\.py$' \
+    python3 -I -m unittest discover -s scripts/ci -p test_localization_keys.py
   fast license-key-tests '^scripts/(ci/(test_)?license_key\.py|build-(app|dmg)\.sh|site-release\.sh)$' \
     python3 -I -m unittest discover -s scripts/ci -p test_license_key.py
   fast templates '^resources/templates/|^scripts/(templates|check-templates)\.py$' \

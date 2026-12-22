@@ -57,4 +57,24 @@ final class NodeRegionTests: XCTestCase {
         XCTAssertNil(NodeRegion.code(for: "Balancer-B1-3"))
         XCTAssertEqual(NodeRegion.flag(for: "SG 01"), "🇸🇬"); XCTAssertNil(NodeRegion.flag(for: "TW 01"))
     }
+
+    /// A long session sees many short-lived clients; their icons are not all kept for good.
+    func testTheIconCacheStaysBounded() {
+        for i in 0..<(AppNames.iconLimit + 200) { _ = AppNames.icon(AppNames.devicePrefix + "10.9.\(i / 256).\(i % 256)") }
+        XCTAssertLessThanOrEqual(AppNames.cachedIconCount, 2 * AppNames.iconLimit)
+    }
+
+    /// Icons and names are worked out outside the shared lock (they read bundles on disk), so
+    /// lookups from many threads at once finish, and a path reported meanwhile is not undone.
+    func testLookupsFromManyThreadsFinish() {
+        let path = "/System/Applications/Calculator.app/Contents/MacOS/Calculator"
+        DispatchQueue.concurrentPerform(iterations: 64) { i in
+            let name = "SluiceTestTool\(i % 8)"
+            _ = AppNames.client(name: name, path: path, ownRequest: false)
+            _ = AppNames.icon(name)
+            _ = AppNames.display(name)
+            _ = AppNames.path(name)
+        }
+        XCTAssertEqual(AppNames.path("SluiceTestTool0"), path)
+    }
 }

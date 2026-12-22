@@ -327,12 +327,28 @@ private final class LogTableView: NSTableView {
         guard let clip = superview as? NSClipView else { return }
         clip.postsFrameChangedNotifications = true
         clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.followClipView() }
+            MainActor.assumeIsolated { self?.scheduleFollow() }
         }
         followClipView()
     }
+    /// The clip view's frame changes during AppKit's layout of the scroll view; resizing the
+    /// table and reloading it from inside that pass is what the 3.0.1 crash points at (see
+    /// `RequestTableView.scheduleWidthChange`), so it waits for the next turn of the run loop.
+    private var followScheduled = false
+    private var following = false
+    private func scheduleFollow() {
+        guard !followScheduled else { return }
+        followScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.followScheduled = false
+            self.followClipView()
+        }
+    }
     private func followClipView() {
-        guard fillsLastColumn, let clip = superview as? NSClipView else { return }
+        guard !following, fillsLastColumn, let clip = superview as? NSClipView else { return }
+        following = true
+        defer { following = false }
         let width = clip.bounds.width
         let before = tableColumns.last?.width
         if abs(frame.width - width) > 0.5 { setFrameSize(NSSize(width: width, height: frame.height)) }

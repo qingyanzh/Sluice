@@ -2868,6 +2868,13 @@
       "sites": [
         [
           "callback",
+          "scheduleFollow",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "b9f5a565e7674050979f94b0c39922d732a9a57617cf49075a5bc2a2bbd5f7c6"
+        ],
+        [
+          "callback",
           "tableViewSelectionDidChange",
           "DispatchQueue.main.async { [onSelect] in onSelect?(line) }",
           1,
@@ -2878,7 +2885,7 @@
           "viewDidMoveToSuperview",
           "clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
           1,
-          "8a10ee167020f87671c290b5dfcf81993f5d2933c40d1d35da5c68f1e048b6d7"
+          "3b532354b4e4eb734f5b1f39bc4a6cacf44bd48028815677d396093f75cc83f0"
         ]
       ]
     },
@@ -2886,6 +2893,13 @@
       "owner": "NativeRequestTable",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "callback",
+          "scheduleWidthChange",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "81d4e89042248e55328842cd5a46442b7177ed63b0a93712c869bcbb8889f019"
+        ],
         [
           "callback",
           "setSelection",
@@ -2919,7 +2933,7 @@
           "viewDidMoveToSuperview",
           "clipObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
           1,
-          "20bfd51c6e8bbe07fc05a2f27ce69605d04f6313ede14523fcb5d8932e41dfd3"
+          "d4ba1e3aab0f087902b508db9c8c6091c6ae2ea68a2341d850348184ad0a1521"
         ]
       ]
     },

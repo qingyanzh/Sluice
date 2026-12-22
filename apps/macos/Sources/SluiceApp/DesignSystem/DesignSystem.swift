@@ -95,10 +95,21 @@ enum DS {
     /// The theme blue as a fill under white text (2.1.8's): deeper in dark mode, where the text
     /// blue is too light to carry white.
     static let accentSolid = tone(light: 0x3262BF, dark: 0x4A72DE)
-    /// A colour with its own light and dark tone (sRGB hex).
-    private static func tone(light: UInt32, dark: UInt32) -> Color {
+    /// Whether macOS's Increase Contrast is on for `appearance` (System Settings › Accessibility ›
+    /// Display). The system then reports the high-contrast variant of the appearance, and every
+    /// dynamic colour is resolved again, so turning it on or off applies at once.
+    static func increasedContrast(_ appearance: NSAppearance) -> Bool {
+        let variants: [NSAppearance.Name] = [.accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]
+        return appearance.bestMatch(from: variants + [.aqua, .darkAqua]).map { variants.contains($0) } ?? false
+    }
+    /// A colour with its own light and dark tone (sRGB hex), and optionally stronger tones for
+    /// Increase Contrast: the custom inks and edges do not follow that setting by themselves, as
+    /// the system's colours do.
+    private static func tone(light: UInt32, dark: UInt32, contrast: (light: UInt32, dark: UInt32)? = nil) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            let v = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let strong = DS.increasedContrast(appearance) ? contrast : nil
+            let v = isDark ? (strong?.dark ?? dark) : (strong?.light ?? light)
             return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255,
                            blue: CGFloat(v & 0xFF) / 255, alpha: 1)
         })
@@ -108,15 +119,15 @@ enum DS {
     /// Primary text: titles, names and every important word.
     // Neutral greys, as the Claude settings measure (#181818 / #646464 at the glyphs' darkest pixels, user 12-17): the blue-tinted
     // inks before (#1D232C / #5A5F66) read colder and harder beside the white cards.
-    static let ink = tone(light: 0x1A1A1A, dark: 0xE8E8E8)
+    static let ink = tone(light: 0x1A1A1A, dark: 0xE8E8E8, contrast: (0x000000, 0xFFFFFF))
     /// The second ink, the only other one for text that works (user 12-17, after Claude Duet,
     /// which measures two: #262626 and #6B6B6B): descriptions, details under a name, other
     /// columns, units, read-only values, hints. Still above 4.5:1. The 2.1.8 ink between this
     /// and the title's (#454A52) is gone: with three near-black inks every line read alike.
-    static let ink2 = tone(light: 0x646464, dark: 0x9E9E9E)
+    static let ink2 = tone(light: 0x646464, dark: 0x9E9E9E, contrast: (0x404040, 0xC8C8C8))
     /// Empty and unavailable: a "—" with nothing behind it, a step not reached, a switch that is
     /// off (Duet's disabled rows measure #939393). Never for words that must be read.
-    static let inkFaint = tone(light: 0x9B9B9B, dark: 0x6E6E6E)
+    static let inkFaint = tone(light: 0x9B9B9B, dark: 0x6E6E6E, contrast: (0x6E6E6E, 0x9E9E9E))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
@@ -242,9 +253,11 @@ enum DS {
     static let sheet = formPage
     /// Margin of sheet content, header and footer alike.
     static let sheetInset: CGFloat = 20
-    /// The card edge: a hairline, darker on light, lighter on dark.
+    /// The card edge: a hairline, darker on light, lighter on dark. With Increase Contrast it is
+    /// a clear line, so cards stay apart from the page (at 6% they all but vanish).
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.06)
+        let alpha: CGFloat = DS.increasedContrast(a) ? 0.35 : 0.06
+        return a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(alpha) : NSColor.black.withAlphaComponent(alpha)
     })
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
