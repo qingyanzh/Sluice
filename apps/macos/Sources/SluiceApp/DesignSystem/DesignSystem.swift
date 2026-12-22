@@ -26,6 +26,14 @@ enum DS {
     /// 568 since 12-21 (480 before): a window no narrower than 1120, so names keep their tags and
     /// readings beside an open inspector (user: “最小宽度是否限制的大一些”).
     static let pageMinWidth: CGFloat = 568
+    /// What the page's column asks of the split view. macOS 26 adds an open inspector to it twice,
+    /// once for the page and once for the window: the columns came out 348 pt wider than the window
+    /// and, centred in it, put the sidebar past its left edge (seen in a real window on GitHub's
+    /// macOS 26 runner, 12-21). There the window's own minimum (`windowMinWidth`) alone keeps the
+    /// page its room.
+    static var pageColumnMinWidth: CGFloat {
+        if #available(macOS 27, *) { pageMinWidth } else { 0 }
+    }
     /// The widest column of a form page. The window has no widest since 12-21 (user; 1280 from
     /// 12-17), so tables use a large screen; a form's rows would part from their controls.
     static let formMaxWidth: CGFloat = 1068

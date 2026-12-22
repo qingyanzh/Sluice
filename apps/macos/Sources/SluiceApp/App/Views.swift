@@ -551,7 +551,7 @@ struct MainView: View {
             // The page keeps the room its table needs: with the inspector open as well the split
             // view makes the window wider (AppKit's minimum), it never squeezes the page under the
             // inspector (a table scrolled sideways, its disclosure triangles out of sight).
-            .frame(minWidth: DS.pageMinWidth, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+            .frame(minWidth: DS.pageColumnMinWidth, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             // No clip: a page's scroll view passes under the toolbar, where the system draws its
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
