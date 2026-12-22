@@ -20,7 +20,7 @@ struct StatFigure: View {
             switch self {
             case .hero: DS.usageLead
             case .regular: DS.statLabel.weight(.medium)
-            case .lead: DS.display
+            case .lead: DS.usageLead
             case .reading: DS.statLabel
             }
         }

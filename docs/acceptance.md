@@ -52,6 +52,7 @@ CI 在 GitHub 上跑（`AGENTS.md`）；本机的自动任务 12-21 起停用。
   - 只改虚拟机网络服务的 DNS 时才复位（DNS 一变就是新网络、新代次，会多出“网络已变化”）。
 - 整轮：`nohup ~/verdict/tour.sh <名字> zh|en light|dark &`，依次正常 → 出口异常 → 外网不通 → 恢复 → 网页认证 → 登录 → 断网 → 确认中 → 恢复，每个状态截整屏（守护页加桌面小组件）和打开通知列表的一张，裁决记在 `shots/<名字>/verdicts.txt`，跑完生成 `shots/<名字>.done`，约 8 分钟。
 - 节点页“无法读取订阅节点”：`app.sh start nodes.conf zh light nodes`（订阅地址 `127.0.0.1:8099` 此时没人监听），截图后 `python3 ~/verdict/serve.py &` 再点“重试”。
+- 活动页的流量：`~/verdict/app.sh start activity.conf zh light activity` 后 `~/verdict/activity.sh start [bad]`，几个不同名字的客户端经三个本地“节点”按固定速率下载，只用 127.0.0.1；`bad` 加一个一直失败的目标。看启动时就有流量的情况，要在应用启动后几秒内开始。
 - 延迟读数（2026-12-11）：`~/verdict/latency.sh start zh|en light|dark nodes|policy` 起本地节点（`latency.py`：三档往返延迟约 30/140/260 ms、一个通过但关闭连接的“没有往返延迟”、一个拒绝连接），并经 API 先做几轮测试（含 `日本 01` 一段失败），再用 `app.sh shot` 截图。虚拟机无外网，读数是本地夹具，不代表真实节点的分布。
 - 点按与拖动：`~/verdict/mouse click x y [cmd]`、`mouse drag x1 y1 x2 y2`（`scripts/vm/verdict/mouse.swift`，`verdict.sh` 编译）；System Events 的 `click at` 点不中 SwiftUI 表格的行，也拖不动。坐标是屏幕点（截图像素的一半，屏幕宽 1792 点）；经 ssh 运行时用 `sudo launchctl asuser 501 sudo -u admin` 进入登录会话。
 - 用完关掉虚拟机（`tart stop sluice-test`），把内存还给宿主机。

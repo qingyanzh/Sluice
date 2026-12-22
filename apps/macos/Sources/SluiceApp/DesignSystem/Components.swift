@@ -663,6 +663,17 @@ struct SystemSearchField: NSViewRepresentable {
     /// every frame of the slide, the largest part of a switch between a page with an inspector
     /// and one without (659 samples, VM release build 12-19). Finding the column already where it
     /// should be, SwiftUI has nothing left to animate.
+    /// The column as the switch says, after the window changed size: resized while it is still being
+    /// laid out (at launch, with traffic already on the page), AppKit folds the column by itself and
+    /// tells no one, so the switch said open over nothing until another page was visited (VM 12-21,
+    /// 3.0.5 as well).
+    func matchColumn() {
+        guard owner != nil else { return }
+        // Its room comes from the page, as when a page brings it: nothing else holds the window's
+        // width since it has no widest (12-21).
+        if isPresented { keepWindowWidth() }
+        setColumnCollapsed(!isPresented)
+    }
     private func setColumnCollapsed(_ collapsed: Bool) {
         guard let window else { return }
         for split in SplitColumnsKeepWindow.controllers(in: window) {
@@ -686,12 +697,12 @@ struct SystemSearchField: NSViewRepresentable {
     /// A column that comes without an animation takes its room by widening the window, whatever its
     /// `collapseBehavior` says (VM 12-19: 1180 pt became 1280 on the first page with an inspector;
     /// `perf.sh` checks it). Until it is laid out the content may not grow, so the page gives way.
-    private func keepWindowWidth() {
+    private func keepWindowWidth(for seconds: TimeInterval = 0.2) {
         guard widthLimit == nil, let content = window?.contentView, content.bounds.width > 0 else { return }
         let limit = content.widthAnchor.constraint(lessThanOrEqualToConstant: content.bounds.width)
         limit.isActive = true
         widthLimit = limit
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
             self?.widthLimit?.isActive = false
             self?.widthLimit = nil
         }
@@ -704,7 +715,10 @@ struct SystemSearchField: NSViewRepresentable {
         detach(current)
     }
     func toggle() { set(!isPresented) }
-    func set(_ shown: Bool) { isPresented = shown; remember?(shown) }
+    func set(_ shown: Bool) {
+        if shown { keepWindowWidth(for: 0.6) }
+        isPresented = shown; remember?(shown)
+    }
 }
 
 /// A window's inspector column (`.inspector` on the window's root, so the system gives it a

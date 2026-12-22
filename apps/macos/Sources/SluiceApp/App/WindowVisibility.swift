@@ -68,8 +68,39 @@ struct WindowVisibilityObserver: NSViewRepresentable {
 /// set again on each `generation` (a page change).
 struct SplitColumnsKeepWindow: NSViewRepresentable {
     let generation: AnyHashable
-    func makeNSView(context: Context) -> NSView { NSView() }
+    /// Called once a change of the window's size has settled.
+    var resized: () -> Void = {}
+    func makeNSView(context: Context) -> NSView { Watcher() }
+
+    /// Applies again once a change of the window's size has settled, which moves the columns too.
+    final class Watcher: NSView {
+        var settled: () -> Void = {}
+        private var token: (any NSObjectProtocol)?
+        private var waiting = false
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let token { NotificationCenter.default.removeObserver(token) }
+            token = window.map { window in
+                NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.resized() }
+                }
+            }
+        }
+        private func resized() {
+            guard !waiting else { return }
+            waiting = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self else { return }
+                waiting = false
+                guard let window else { return }
+                SplitColumnsKeepWindow.apply(window)
+                settled()
+            }
+        }
+        isolated deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+    }
     func updateNSView(_ view: NSView, context: Context) {
+        (view as? Watcher)?.settled = resized
         DispatchQueue.main.async { [weak view] in
             guard let window = view?.window else { return }
             Self.apply(window)
@@ -97,10 +128,16 @@ struct SplitColumnsKeepWindow: NSViewRepresentable {
         return found
     }
 
+    /// “840+340”: where a column starts in its split view, and its width.
+    private static func place(_ view: NSView, in split: NSSplitView) -> String {
+        let frame = view.convert(view.bounds, to: split)
+        return "\(Int(frame.minX))+\(Int(frame.width))\(view.isHiddenOrHasHiddenAncestor ? " hidden" : "")\(view.window == nil ? " out" : "")"
+    }
+
     static func dump(_ window: NSWindow) {
         for split in controllers(in: window) {
-            let items = split.splitViewItems.map { "\($0.behavior.rawValue)/\($0.collapseBehavior.rawValue)/\($0.isCollapsed)/\(Int($0.minimumThickness))-\(Int($0.maximumThickness))/\(Int($0.viewController.view.frame.width))" }
-            FileHandle.standardError.write(Data("perf split \(items.joined(separator: ","))\n".utf8))
+            let items = split.splitViewItems.map { "\($0.behavior.rawValue)/\($0.collapseBehavior.rawValue)/\($0.isCollapsed)/\(Int($0.minimumThickness))-\(Int($0.maximumThickness))/\(Self.place($0.viewController.view, in: split.splitView))" }
+            FileHandle.standardError.write(Data("perf split \(Int(split.splitView.bounds.width)): \(items.joined(separator: ","))\n".utf8))
         }
     }
 

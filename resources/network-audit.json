@@ -735,6 +735,13 @@
         ],
         [
           "callback",
+          "becameKey",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "be7a811f384eab069c4ddf5e78c26c7b2cb5f6a21fe396006535e5f6b8bb162a"
+        ],
+        [
+          "callback",
           "body",
           "DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) {",
           1,
@@ -746,6 +753,13 @@
           "DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }",
           1,
           "ae885d808892a9bd8513cab10facaf400c4950349da6c696cb10f140715fd758"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "firstKey = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in",
+          1,
+          "5b507d314c1e2d685f72277508fe3f3bdb0e2d86ddc689a74ec6b73d4448ad93"
         ],
         [
           "system-write",
@@ -796,6 +810,13 @@
       "sites": [
         [
           "callback",
+          "resized",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in",
+          1,
+          "ed2657d78c9b748beffa430eb641cc1011774afcb2ff73e2841d012715484f0e"
+        ],
+        [
+          "callback",
           "updateNSView",
           "DispatchQueue.main.async { [weak view] in",
           1,
@@ -814,6 +835,13 @@
           "DispatchQueue.main.async { [weak self] in self?.reportVisibility() }",
           1,
           "873708d6fd29641b080b1b709fb69432cd2df215373d71ab9bee70bdd9650bce"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in",
+          1,
+          "cfa0e5cbc93e254d67f3fa14d501c19c496e50b9767dba2b271042695e563ce5"
         ],
         [
           "callback",
@@ -1517,9 +1545,9 @@
         [
           "callback",
           "keepWindowWidth",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in",
           1,
-          "be37f95a59a832055a27449396760cada554c441314ebce0007fc789aae1aeec"
+          "7bda149b0689c1f09d3e5790ad5740432525833289d047ffa09d6f55235424e9"
         ],
         [
           "callback",

@@ -131,8 +131,8 @@ import SwiftUI
         XCTAssertTrue(ExitColumns(card: 860).named)
     }
 
-    /// Nothing on the page asks for more than the narrowest page gives it (480 pt beside the
-    /// inspector), in either language: a card that does pushes every card past the window's edge.
+    /// Nothing on the page asks for more than the narrowest page gives it (`pageMinWidth`, beside
+    /// the inspector), in either language: a card that does pushes every card past the window's edge.
     func testThePageFitsItsNarrowestWidth() throws {
         for problem in [false, true] {
             let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
@@ -156,6 +156,31 @@ import SwiftUI
             }
             check("zh")
             try EnglishFixture.run { check("en") }
+        }
+    }
+
+    /// The window takes the page's own minimum for the page column: more than `pageMinWidth` and the
+    /// split view has no room for the inspector, and closes it (VM 12-21). Measured after the page
+    /// was laid out wide, as it is when the inspector opens.
+    func testThePageAsksForNoMoreThanItsMinimum() throws {
+        for problem in [false, true] {
+            let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
+            defer { cleanup() }
+            try ActivityFixture.fill(core, problem: problem)
+            core.systemProxyOn = !problem
+            let parts: [(String, AnyView)] = [
+                ("page", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.design(problem: problem), live: false, events: BusyPagesTests.problems(2)))),
+            ]
+            for (name, view) in parts {
+                let controller = NSHostingController(rootView: view.environment(core).defaultAppStorage(defaults))
+                let window = SnapshotBaseline.window(width: 1068, height: 860)
+                window.contentViewController = controller
+                window.setContentSize(NSSize(width: 1068, height: 860))
+                for _ in 0..<12 { controller.view.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+                let least = controller.sizeThatFits(in: CGSize(width: 1, height: 860)).width
+                XCTAssertLessThanOrEqual(least, DS.pageMinWidth, "\(name), problems \(problem)")
+                window.contentViewController = nil
+            }
         }
     }
 
@@ -187,7 +212,7 @@ import SwiftUI
     // MARK: pictures
 
     /// `SLUICE_ACTIVITY_SHOTS=<folder>`: the page with the design's figures at the widths the window
-    /// gives it (1032, 1120, 1280, with and without the inspector), light and dark, both languages.
+    /// gives it (1120, its least, to 1700, with and without the inspector), light and dark, both languages.
     func testThePageAsDesigned() throws {
         guard let folder = ProcessInfo.processInfo.environment["SLUICE_ACTIVITY_SHOTS"].map({ URL(fileURLWithPath: $0) }) else { return }
         if try SnapshotBaseline.runIsolated("ActivityTrafficTests/testThePageAsDesigned", in: Self.self) { return }
@@ -197,9 +222,9 @@ import SwiftUI
         let us = ActivitySelection.exit("🇺🇸 美国 02")
         let shots: [(name: String, width: CGFloat, problem: Bool, pick: ActivitySelection?, dark: Bool, english: Bool)] = [
             ("1120", 908, false, nil, false, false), ("1120-dark", 908, false, nil, true, false), ("1120-en", 908, false, nil, false, true),
-            ("1032", 820, false, nil, false, false), ("1280-dark", 1068, false, nil, true, false),
-            ("1120-inspector", 568, false, us, false, false), ("1032-inspector", 480, false, us, false, false), ("1032-inspector-en", 480, false, us, false, true),
-            ("1120-problem", 568, true, us, false, false), ("1120-problem-dark", 908, true, nil, true, false), ("1032-problem-en", 480, true, us, false, true),
+            ("1280-dark", 1068, false, nil, true, false), ("1700", 1488, false, nil, false, false),
+            ("1120-inspector", 568, false, us, false, false), ("1120-inspector-en", 568, false, us, false, true),
+            ("1120-problem", 568, true, us, false, false), ("1120-problem-dark", 908, true, nil, true, false), ("1120-problem-en", 568, true, us, false, true),
         ]
         for shot in shots {
             let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()

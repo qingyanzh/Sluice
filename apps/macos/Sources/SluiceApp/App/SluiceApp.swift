@@ -330,8 +330,8 @@ struct SluiceApp: App {
                 })
                 .task { if let launch = E2ELaunch.current { await launch.prepareWindow(core: core) } }
         }
-        .defaultSize(width: 1120, height: 860)
-        // The window keeps the content's minimum and maximum width itself (`MainView`).
+        .defaultSize(width: 1200, height: 860)
+        // The window keeps the content's minimum width itself (`MainView`).
         .windowResizability(.contentSize)
         // Finder's toolbar: icon items the system draws, their names under them when the
         // toolbar shows text (right-click the toolbar to choose).

@@ -276,7 +276,25 @@ private struct SidebarStartsUnfocused: NSViewRepresentable {
             guard let window else { return }
             window.initialFirstResponder = self
             if window.firstResponder is NSTableView { window.makeFirstResponder(self) }
+            // The search field over the list is the next key view: the window handed it the keyboard
+            // as it first came forward, so the page opened with a focused filter and Esc was the
+            // field's (activity page, VM 12-21). Once, the first time; a click or ⌘F focuses it.
+            guard firstKey == nil else { return }
+            firstKey = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.becameKey() }
+            }
         }
+        private var firstKey: (any NSObjectProtocol)?
+        private func becameKey() {
+            guard let token = firstKey else { return }
+            NotificationCenter.default.removeObserver(token)
+            // After AppKit's own choice, made as the window becomes key.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window, window.firstResponder is NSText || window.firstResponder is NSTableView else { return }
+                window.makeFirstResponder(self)
+            }
+        }
+        isolated deinit { if let firstKey { NotificationCenter.default.removeObserver(firstKey) } }
         override func drawFocusRingMask() {}
         override var focusRingMaskBounds: NSRect { .zero }
     }
@@ -570,19 +588,19 @@ struct MainView: View {
             withAnimation(.easeOut(duration: 0.12)) { paletteShown = true }
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
-        .background(SplitColumnsKeepWindow(generation: AnyHashable(pane)))
+        .background(SplitColumnsKeepWindow(generation: AnyHashable(pane)) { windowInspector.matchColumn() })
         .themeRoot()
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
-        // The window's width limits are fixed (user 12-17: “直接限制窗口最窄和最宽宽度”) and the
-        // window keeps them itself (`.windowResizability(.contentSize)` on the scene). They never
+        // The window's least width is fixed (user 12-17; no widest since 12-21) and the
+        // window keeps it itself (`.windowResizability(.contentSize)` on the scene). They never
         // follow the inspector: limits that changed with it made AppKit resize the window as a
         // page with an inspector was left, and the split view gave the sidebar a new width
         // (user 12-17: “侧边栏还会自己动”); limits the window did not keep left the content
         // centred in a wider window with blank sides (“宽窗口时两边怎么是空白”). The minimum
         // has room for the sidebar, the page's minimum and the inspector, so opening it never
         // widens the window; it takes its width from the page.
-        .frame(minWidth: DS.windowMinWidth, maxWidth: DS.windowMaxWidth, minHeight: 640)
+        .frame(minWidth: DS.windowMinWidth, maxWidth: .infinity, minHeight: 640, maxHeight: .infinity)
         // Settings are a window of their own: asking for the settings page opens it and
         // leaves the page shown where it was (E2E screenshots still show the page).
         .modifier(PageFollowsSelection(selection: $selection, pane: $pane))

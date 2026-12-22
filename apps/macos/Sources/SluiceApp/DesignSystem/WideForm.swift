@@ -2,8 +2,8 @@ import SwiftUI
 
 /// A settings-style page (visual direction): the same `Section`s
 /// as `Form { … }.formStyle(.grouped)` (header, rows, footer), each a white card on the grey
-/// page, in one column across the window. The window's own width is capped
-/// (`DS.windowMaxWidth`), so the column never grows past a readable width; there is no second
+/// page, in one column, centred and never past a readable width (`DS.formMaxWidth`) in a wide
+/// window; there is no second
 /// column (user 12-17: “如果两列乱的话 就限制一列”). A section with only a footer is a line of
 /// text on the page (the page's one line at the top). Rows are the system's controls laid out as
 /// a grouped form's: the title (and its description) at the left, the value or control at the right.
@@ -18,6 +18,8 @@ struct WideForm<Content: View>: View {
                 }
             }
             .padding(.horizontal, DS.gutter).padding(.vertical, DS.wideGap)
+            .frame(maxWidth: DS.formMaxWidth)
+            .frame(maxWidth: .infinity)
         }
         // A bare ScrollView gets no scroll edge under the toolbar (VM 12-10, the activity page):
         // the system's own hard edge, as on the activity page and the grouped forms.

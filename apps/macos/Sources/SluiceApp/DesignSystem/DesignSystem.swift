@@ -23,9 +23,12 @@ enum DS {
     /// shorter than a row height makes the row that high.
     static let tableRowPadding: CGFloat = 8
     /// The narrowest a page gets beside the sidebar and the inspector (`MainView`'s detail column).
-    static let pageMinWidth: CGFloat = 480
-    /// The main window's widest, with or without the inspector (user 12-17).
-    static let windowMaxWidth: CGFloat = 1280
+    /// 568 since 12-21 (480 before): a window no narrower than 1120, so names keep their tags and
+    /// readings beside an open inspector (user: “最小宽度是否限制的大一些”).
+    static let pageMinWidth: CGFloat = 568
+    /// The widest column of a form page. The window has no widest since 12-21 (user; 1280 from
+    /// 12-17), so tables use a large screen; a form's rows would part from their controls.
+    static let formMaxWidth: CGFloat = 1068
     /// The main window's narrowest: the sidebar, the page's minimum and the inspector, so the
     /// inspector opens without widening the window.
     static let windowMinWidth: CGFloat = sidebarWidth + pageMinWidth + inspectorWidth
@@ -293,9 +296,10 @@ enum DS {
     /// Figures people come to a page for, one scale everywhere: the page's one total, the readings
     /// beside it (tokens by kind, the current rates, a quota left), and the label over each.
     static let heroFigure = Font.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit()   // 26
-    /// The activity page's one lead figure, the download rate over its chart (the approved design,
-    /// docs/design/activity): larger than any text style, so it is a size of its own.
-    static let leadFigure = Font.system(size: 42, weight: .semibold).monospacedDigit()
+    /// The activity page's one lead figure, the download rate over its chart. A size of its own, one
+    /// step over the readings beside it: the design's 42 pt outweighed the page in a real window
+    /// (user 12-21).
+    static let leadFigure = Font.system(size: 30, weight: .semibold).monospacedDigit()
     static let accountLabel = Font.caption
     static let meterHeight: CGFloat = 4
     static let statFigure = Font.system(.title2, design: .rounded).weight(.semibold).monospacedDigit()       // 17

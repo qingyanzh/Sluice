@@ -20,7 +20,7 @@ struct TrafficHero: View {
                     .frame(width: 190)
                     .accessibilityLabel(Text("时间范围"))
             }
-            HStack(alignment: .bottom, spacing: 16) {
+            HStack(alignment: .lastTextBaseline, spacing: 16) {
                 FigureWithUnit(value: DisplayFormat.rate(readings.down), size: .lead)
                     .accessibilityLabel(Text(verbatim: L("下载") + " " + DisplayFormat.rate(readings.down)))
                 Spacer(minLength: 0)
@@ -31,9 +31,9 @@ struct TrafficHero: View {
                     Rectangle().fill(DS.hairline).frame(width: 1, height: 40)
                     StatFigure(label: L("本次流量"), value: DisplayFormat.bytes(unsigned: readings.total, precision: .detail), size: .reading)
                 }
-                .fixedSize().padding(.bottom, 4)
+                .fixedSize()
             }
-            .padding(.bottom, 12)
+            .padding(.top, 8).padding(.bottom, 12)
             TrafficChart(model: chart, span: span, chosen: chosen?.name)
         }
         .padding(.horizontal, DS.cardPadding).padding(.vertical, 12)

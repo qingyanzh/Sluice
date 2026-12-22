@@ -483,6 +483,47 @@ import XCTest
         if closedByPeople { XCTAssertFalse(inspectorOpen(), "closed by people, it stays closed on the way back") }
     }
 
+    /// The activity page with traffic shows its inspector as the window opens, on the way back from
+    /// another page, and after its window was made narrower: a page column that asked for the width
+    /// it last had left the inspector no room, and it stayed shut behind a switch that said open
+    /// (VM 12-21; without traffic the page was narrow enough to hide it).
+    func testTheActivityPageKeepsItsInspectorWithTraffic() throws {
+        for (width, late) in [(DS.windowMinWidth, false), (1180.0, true), (1700.0, true)] {
+            let tour = try open({ core in
+                if !late { try? ActivityFixture.fill(core, problem: true) }
+                return AnyView(MainView().themeRoot())
+            }, size: NSSize(width: width, height: 820))
+            defer { tour.cleanup() }
+            let window = tour.window, core = tour.core
+            // Each column where it is in the window: an open one pushed past the edge is not shown.
+            func columns() -> String {
+                let edge = window.contentView?.bounds.width ?? 0
+                return SplitColumnsKeepWindow.controllers(in: window).flatMap { split in
+                    split.splitViewItems.map { item in
+                        let view = item.viewController.view, frame = view.convert(view.bounds, to: nil)
+                        let name = item.behavior == .inspector ? "inspector" : item.behavior == .sidebar ? "sidebar" : "page"
+                        return "\(name) \(item.isCollapsed || frame.maxX > edge + 1 || frame.width < 100 ? "shut" : "\(Int(frame.minX))+\(Int(frame.width))")"
+                    }
+                }.joined(separator: ", ")
+            }
+            if late {
+                // As at launch: the window first, then the core answers.
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                try ActivityFixture.fill(core, problem: false)
+                window.setContentSize(NSSize(width: width, height: 860))
+            }
+            func inspectorOpen() -> Bool { columns().contains("inspector") && !columns().contains("inspector shut") }
+            // Traffic arrives after the window: the page is laid out again with its cards.
+            for _ in 0..<3 { core.activeConnectionsAt = Date(); settle(window) { columns() } }
+            XCTAssertTrue(inspectorOpen(), "\(Int(width)), as the window opens: \(columns())")
+            for pane in [Pane.nodes, .activity, .service, .activity] {
+                core.requestedPane = pane
+                settle(window) { columns() }
+                XCTAssertEqual(inspectorOpen(), pane != .service, "\(Int(width)), \(pane.title): \(columns())")
+            }
+        }
+    }
+
     /// Hidden and shown again, the sidebar takes its room from the page: the columns together are
     /// as wide as the window. (The freeze on its first return shows only in a window on screen:
     /// `perf.sh`, VM 12-19.)
