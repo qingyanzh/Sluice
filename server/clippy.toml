@@ -1,2 +1,3 @@
 # The server keeps std locks and recovers poisoned ones at each call site
 # (`unwrap_or_else(|e| e.into_inner())`); the kernel's lock rule in ../clippy.toml does not apply.
+too-many-lines-threshold = 200

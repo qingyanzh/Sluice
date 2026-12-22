@@ -6,3 +6,5 @@ disallowed-types = [
     { path = "std::sync::RwLock", reason = "use parking_lot::RwLock (no poisoning)" },
     { path = "std::sync::Condvar", reason = "use parking_lot::Condvar with parking_lot::Mutex" },
 ]
+# A longer function does several things: give each a function with a name (`too_many_lines`).
+too-many-lines-threshold = 200

@@ -22,6 +22,7 @@ Sluice 是 macOS 上的专业网络代理软件：Rust 内核（`src/`）、Swif
 
 - **不留无用代码**：没人用的函数、文案、脚本和资源直接删，历史在 git 里。只给测试用的 Rust 函数标 `#[cfg(test)]`。
 - **注释用英文，写代码表达不了的原因和约束**：不复述代码，不写改动经过、日期或对话，不引用文档里会变的小节号。平台行为的假设写明实测依据。
+- **一个函数只做一件事**：超过 200 行的 Rust 函数 clippy 会拒绝（`clippy.toml`），Swift 同此标准。拆解析、转发这类函数前，先用旧代码录下答案（测试，或新旧两个版本跑同一批输入），拆完逐条对照。
 - **Rust**：格式按 `rustfmt.toml`，锁用 `parking_lot`（`clippy.toml`）；模块测试超过约 300 行时放进同名文件夹的 `tests.rs`。`vendor/` 只按 `vendor/README.md` 改。
 - **Swift**：Swift 6 语言模式。系统可能在后台线程回调的闭包写 `@Sendable`，否则运行时会因主线程检查崩溃；`@unchecked Sendable`、`nonisolated(unsafe)` 写明理由。
 - **界面**：用系统组件和 `apps/macos/Sources/SluiceApp/DesignSystem/` 里的令牌与组件，不写死字号、颜色和间距；浅色深色、中文英文、最窄窗口都要看。能从源码判定的规则写成源码检查测试（`DesignTokenLintTests`、`SpecChecklistLintTests`）。
