@@ -743,16 +743,16 @@
         [
           "callback",
           "body",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) {",
-          1,
-          "c4abd731fbd009f7a4d25245f0412e39c1fd592b12a1004001a1f187ed8138ba"
-        ],
-        [
-          "callback",
-          "rows",
           "DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }",
           1,
           "ae885d808892a9bd8513cab10facaf400c4950349da6c696cb10f140715fd758"
+        ],
+        [
+          "callback",
+          "body",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) {",
+          1,
+          "c4abd731fbd009f7a4d25245f0412e39c1fd592b12a1004001a1f187ed8138ba"
         ],
         [
           "callback",

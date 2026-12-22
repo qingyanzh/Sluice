@@ -188,6 +188,7 @@ struct Sidebar: View {
         // The list can scroll its last row clear of the bar: the bar did not inset the list, and
         // at 692 pt tall 代理服务 stayed under 接管 even when selected (VM 12-15).
         .contentMargins(.bottom, takeoverHeight, for: .scrollContent)
+        .modifier(ListCutAtBar(height: takeoverHeight))
         // The system's hard edge at the bar: rows that pass under it are cut there. With the soft
         // edge, 代理服务 showed blurred through behind 接管 at the shortest height, reading as two
         // labels on one line (VM 12-17).
@@ -221,6 +222,22 @@ struct Sidebar: View {
             SidebarRow(icon: p.icon, title: p.title, selected: pane == p)
                 .appHelp(Pane.numbered.firstIndex(of: p).map { L(p.title) + "  ⌘\($0 + 1)" } ?? p.title)   // the title alone has its English
                 .sidebarListRow(p)
+        }
+    }
+}
+
+/// macOS 26 draws no hard edge in a sidebar: the last rows showed through the takeover switches,
+/// two names on one line (GitHub's macOS 26 runner, 12-21). There the list itself is cut at the bar.
+private struct ListCutAtBar: ViewModifier {
+    let height: CGFloat
+
+    func body(content: Content) -> some View {
+        if #available(macOS 27, *) {
+            content
+        } else {
+            content.mask {
+                Rectangle().padding(.bottom, height).ignoresSafeArea()
+            }
         }
     }
 }
