@@ -2,7 +2,7 @@ import XCTest
 @testable import SluiceApp
 
 /// The catalog is read again when the running core fetched a subscription itself
-/// (`Core.catalogOutdated`; VM 12-17: the nodes page kept the first failure and the old nodes).
+/// (`Core.catalogOutdated`: the nodes page kept the first failure and the old nodes).
 final class SubscriptionCatalogFreshnessTests: XCTestCase {
     private func status(_ group: String, fetch: UInt64? = nil, error: String? = nil, nodes: Int = 0) -> SubscriptionStatus {
         var s = SubscriptionStatus(group: group, url: "http://127.0.0.1:8099/\(group).txt")

@@ -7,7 +7,7 @@ import SluiceMenuKit
 /// network quality row write it the same way.
 @MainActor final class LatencyReadingTests: XCTestCase {
     func testTheReadingsWords() {
-        // Round-trip bands, 2026-12-11: under 100 ms normal, under 200 ms slower, then slow.
+        // Round-trip bands: under 100 ms normal, under 200 ms slower, then slow.
         XCTAssertEqual(LatencyReading(milliseconds: 42).text, "42 ms")
         XCTAssertEqual(LatencyReading(milliseconds: 42).state, .normal)
         XCTAssertEqual(LatencyReading(milliseconds: 142).text, "142 ms")
@@ -45,7 +45,7 @@ import SluiceMenuKit
     }
 
     /// The menu bar's 网络质量 row is a node reading: the latency badge every node row has
-    /// (12-12, user: “网络质量设计成和延迟一样”), its colour from the same thresholds.
+    /// and its colour from the same thresholds.
     @MainActor func testTheMenuBarQualityIsALatencyBadge() {
         for ms in [nil, -5, -1, 1, 162, 299, 300, 412, 1_234] as [Int?] {
             XCTAssertEqual(MenuBarStatusItem.latencyBadge(ms, testing: false), .latency(LatencyReading(milliseconds: ms).text, ms), "\(String(describing: ms))")

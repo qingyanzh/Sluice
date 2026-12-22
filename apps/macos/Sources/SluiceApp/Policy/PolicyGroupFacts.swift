@@ -72,7 +72,7 @@ struct PolicyGroupFacts: Equatable {
     var timesOut: Bool { !spreads && LatencyClassification(milliseconds: latency) == .timeout }
 
     /// A member as a choice: its name, DIRECT with its meaning (the status menu's wording), a
-    /// group by its title (`PolicyGroupContext.labels`: VM round 18, ⌘K read “AI · Proxy” for a
+    /// group by its title (`PolicyGroupContext.labels`: ⌘K read “AI · Proxy” for a
     /// template's AI the policy page calls “AI · Sluice 模板”).
     static func optionLabel(_ name: String, labels: [String: String]) -> String {
         // DIRECT in the words the policy page's 当前 uses (“DIRECT · Direct” read twice in English).
@@ -84,7 +84,7 @@ struct PolicyGroupFacts: Equatable {
     static func choice(_ name: String, lookup: PolicyLatencyLookup, labels: [String: String]) -> String {
         var label = optionLabel(name, labels: labels)
         // The region's flag where the name has none, as the activity page's exit cards show it
-        // (todo 26: some members of the 当前 menu had a flag and some did not).
+        // (some members of the 当前 menu had a flag and some did not).
         if let flag = NodeRegion.flag(for: label), !label.hasPrefix(flag) { label = flag + " " + label }
         guard let latency = lookup.latency(name) else { return label }
         return label + " · " + LatencyReading(milliseconds: latency).text
@@ -110,7 +110,7 @@ struct PolicyGroupContext {
     var labels: [String: String] = [:]
 
     /// Group names as people read them: the name without its source, and where two groups
-    /// would read the same (the profile's own “AI” and a template's “AI”, VM round 17) the
+    /// would read the same (the profile's own “AI” and a template's “AI”) the
     /// imported one says where it comes from: “AI · Sluice 模板”, “AI · 订阅名”. The one owner
     /// of a group's title (`PolicyGroupFacts.title`), so the inspectors, the menu and ⌘K agree.
     static func labels(_ references: [String], templates: Set<String>) -> [String: String] {
@@ -183,7 +183,7 @@ struct PolicyGroupContext {
         if group.type == "load-balance" { return L("按连接分配") }
         if group.type == "relay" { return group.options.map { subscriptionShortLabel($0.name) }.joined(separator: " → ") }
         if group.selected.isEmpty { return DisplayFormat.none }
-        // REJECT in the one word every page uses (`Outbound.title`; VM round 13: the menu wrote
+        // REJECT in the one word every page uses (`Outbound.title`: the menu wrote
         // 拒绝连接 beside the rules page's 拒绝).
         if lookup.leaf(group.group).map(Outbound.isReject) == true { return Outbound.title(Outbound.reject) }
         if lookup.onlyDirect(group.group) { return L("仅直连") }
@@ -206,7 +206,7 @@ struct PolicyGroupContext {
             let reason = failure(failing.group) ?? failing.lastError.map(NoticeCatalog.shortReason) ?? ""
             // The group's state in the core's word for it (“策略组「X」无可用节点”, the activity
             // page's problem row); the subscription's reason is the detail, worded by its owner
-            // (`Core.subscriptionFailureReason`). VM round 16: DE read 订阅更新失败 here and
+            // (`Core.subscriptionFailureReason`). DE read 订阅更新失败 here and
             // 无可用节点 on the activity page.
             return .init(title: L("无可用节点"), detail: String(format: L("订阅“%@”更新失败：%@，本组无可用节点，请求将被拒绝"), subscriptionShortLabel(failing.group), reason), verdict: .problem)
         }

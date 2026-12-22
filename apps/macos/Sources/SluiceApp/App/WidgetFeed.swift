@@ -4,8 +4,7 @@ import SluiceWidgetShared
 import WidgetKit
 
 /// The desktop widgets' data: the system's WidgetKit widgets
-/// (`SluiceWidget`, Contents/PlugIns/SluiceWidget.appex) replaced Sluice's own floating cards on
-/// 12-15 (user: “桌面卡片能不能设计成系统原生的”). The system places, sizes, tints and backs
+/// (`SluiceWidget`, Contents/PlugIns/SluiceWidget.appex). The system places, sizes, tints and backs
 /// them; the app writes what they say (`WidgetSnapshotStore`) and asks the system to read it again
 /// when it changed. Every word and judgement is the page's own presentation model
 /// (`EgressGuardPresentation`, `Core.guardState`, `SavedAccountQuota`): the widget only lays it out.

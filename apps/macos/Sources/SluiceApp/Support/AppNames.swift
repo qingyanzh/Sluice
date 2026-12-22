@@ -269,7 +269,7 @@ enum AppNames {
             // known (one row must not keep a stand-in that another, drawn later, does not).
             if let (at, guessed) = guess, at.timeIntervalSinceNow > -30 { return guessed }
             // Unknown: a neutral symbol, never the system's blank app tile (it read as a missing
-            // image in every list, user 12-19: “通讯录同步”, “未识别的应用”).
+            // image in every list: “通讯录同步”, “未识别的应用”).
             let found = process.flatMap { application(for: $0)?.icon } ?? unknownIcon
             lock.lock()
             if paths[key] == nil {

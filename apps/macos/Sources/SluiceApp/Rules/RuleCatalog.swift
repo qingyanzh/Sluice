@@ -260,8 +260,7 @@ struct RuleKind: Identifiable, Equatable {
         case "PROCESS-BUNDLE":
             if !value.contains(".") || value.contains(" ") { return "需要应用的包标识符，如 com.openai.chat" }
         case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "GEOIP-DAT":
-            // The core also reads a path relative to the profile ("rules/custom.list", VM round
-            // 25 could not save one): only another scheme is refused.
+            // The core also reads a path relative to the profile ("rules/custom.list"): only another scheme is refused.
             let scheme = value.range(of: "://").map { value[..<$0.lowerBound].lowercased() }
             if value.isEmpty || (scheme != nil && scheme != "https" && scheme != "http") {
                 return "填写 https 地址或本机文件路径"

@@ -100,7 +100,7 @@ struct NodeTestResult: Decodable, Equatable {
         case firstResponseMs = "first_response_ms", rttMs = "rtt_ms", rttUnavailable = "rtt_unavailable"
     }
 
-    /// Whether the core gave the three readings (2026-12-11 on); before, `latency_ms` was all.
+    /// Whether the core gave the three readings ; an older core gives `latency_ms` alone.
     private var hasReadings: Bool { firstResponseMs != nil || rttMs != nil || rttUnavailable != nil }
 
     /// The latency the app shows for this test (`LatencyValue`), the one place it is derived:

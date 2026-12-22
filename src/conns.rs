@@ -329,7 +329,7 @@ mod tests {
         }
     }
 
-    /// 2026-11-28: a 27 GB download stayed at 2.3 GB in the app because 500 newer requests
+    /// A 27 GB download stayed at 2.3 GB in the app because 500 newer requests
     /// pushed its still-open record out. Open connections stay until they end; finished and
     /// never-opened ones make room first.
     #[test]

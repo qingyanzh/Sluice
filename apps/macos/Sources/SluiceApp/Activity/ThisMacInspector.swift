@@ -48,9 +48,9 @@ struct ThisMacInspector: View {
         // No 配置 group: the profile is the sidebar's 配置 row and its page (one fact once).
     }
 
-    /// This Mac's own network, here with the rest of “这台 Mac” (12-18: a card of its own on the
+    /// This Mac's own network, here with the rest of “这台 Mac” (a card of its own on the
     /// page said the same kind of facts as this inspector, in two places). Addresses in the body
-    /// face with even digits, not the code face (visual direction 6).
+    /// face with even digits, not the code face.
     @State private var local: [LocalIPAddress]?
     /// The verdict's colour only when the network is not fine.
     static func tone(_ severity: NetworkVerdictPresentation.Severity) -> Color {
@@ -176,7 +176,7 @@ struct PublicExitSection: View {
         Section {
             address("IPv4", v4Address, error: v4Error)
             address("IPv6", v6Address, error: v6Error)
-            // Two checks can read an exit (12-12 同源 audit): which one each family's address is.
+            // Two checks can read an exit : which one each family's address is.
             let told = Self.provenance(looked: (v4 != nil, v6 != nil),
                                        fell: (v4 == nil && v4Address != nil, v6 == nil && v6Address != nil),
                                        fallbackSource: fallbackSource, at: at, fallbackAt: fallbackAt)

@@ -30,7 +30,7 @@ struct SubscriptionHealth: Equatable {
         else if status.nodeCount == 0, status.lastFetchDate != nil { self.init(status.filtered ? .filteredEmpty : .noUsableNodes) }
         else if expiry == .problem { self.init(.expired) }
         else if quota == .problem { self.init(.depleted) }
-        // Ending soon says how soon (“1 天后到期”), on the nodes row and the menu alike (VM round 13).
+        // Ending soon says how soon (“1 天后到期”), on the nodes row and the menu alike.
         else if expiry == .attention, let date = status.expiryDate { self.init(.expiring, word: Self.expiryNote(date, now: now)) }
         else if quota == .attention { self.init(.nearlyDepleted) }
         else { self.init(.ok) }

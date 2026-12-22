@@ -1,7 +1,7 @@
 @testable import SluiceApp
 import XCTest
 
-/// The rules, rule sets and scripts pages' own decisions (12-12 rework).
+/// The rules, rule sets and scripts pages' own decisions.
 @MainActor final class AdvancedPagesTests: XCTestCase {
     /// “查看命中的请求” finds the requests of rules the core reports with more after their text:
     /// a rule set's download route, a GeoIP database's country, the final rule.
@@ -98,7 +98,7 @@ import XCTest
     /// Records go in the list without lighting the bell; a closed problem of the core's stays
     /// closed while it holds and is news again after it clears.
     /// A problem known before the core timed it (since 0) is dated when first seen, and moves to
-    /// the core's time once it has one; never 1 January 1970 at the bottom of the list (VM round 12).
+    /// the core's time once it has one; never 1 January 1970 at the bottom of the list.
     @MainActor func testAProblemWithoutATimeIsNotDated1970() {
         let events = AppEvents(journal: nil)
         let now = Date(timeIntervalSince1970: 1_800_000_000)

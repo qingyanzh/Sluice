@@ -189,7 +189,7 @@ struct GuardStatus: Decodable, Equatable {
 
         /// The whole-Mac monitor in one reading (word, verdict, detail): one sentence that never
         /// contradicts the word. Blind to other programs, it is not in effect and claims no
-        /// absence (VM round 14: “无程序绕过 Sluice（无法查看其他程序…）” beside a green 未发现泄漏).
+        /// absence (“无程序绕过 Sluice（无法查看其他程序…）” beside a green 未发现泄漏).
         func reading(leaks: Int, recentViolations: Int) -> (word: String, verdict: Verdict, detail: String) {
             let checked = L("每 4 秒复核 \(carried ?? 0) 条连接，断开 \(violationTotal ?? 0) 条")
             if leaks > 0 {

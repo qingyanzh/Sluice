@@ -363,7 +363,7 @@ struct ClaudeAccountsView: View {
         let remark = profile?.label ?? defaultNote
         let detail = remark == email ? "" : remark
         return SavedAccountCard(label: email, detail: detail, plan: entry?.plan,
-                                // The account open now says so on both services' pages (review 12-18: a faded 切换 here,
+                                // The account open now says so on both services' pages (a faded 切换 here,
                                 // 当前登录 on ChatGPT's); 当前账号 while its sign-in is not confirmed yet.
                                 currentBadge: current == destination ? (refresher.gates[destination.storageKey]?.isLoggedIn == true ? "当前登录" : "当前账号") : nil,
                                 quotas: windows(entry),
@@ -523,11 +523,11 @@ struct ClaudeAccountsView: View {
 /// The default Claude account's entry in the saved list: whether it is listed, and the note
 /// people gave it. No note is an empty note, shown as the interface's own words (`label`), so
 /// the label is never stored as words that a save in another language would turn into a note
-/// ("Default Account" kept as a remark, review).
+/// ("Default Account" kept as a remark).
 struct ClaudeDefaultAccount: Equatable {
     static let savedKey = "claudeDesktop.defaultSaved"
     static let noteKey = "claudeDesktop.defaultNote"
-    /// Before 12-14 one string: "" for removed, and for no note the stored words "默认账号", or
+    /// Older versions stored one string: "" for removed, and for no note the stored words "默认账号", or
     /// "Default Account" when the English field was saved unedited.
     static let legacyKey = "claudeDesktop.defaultLabel"
     static let legacyDefaultWords: Set<String> = ["默认账号", "Default Account"]

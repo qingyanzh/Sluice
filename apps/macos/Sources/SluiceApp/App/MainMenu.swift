@@ -7,7 +7,7 @@ struct MainMenuCommands: Commands {
     var core: Core
 
     var body: some Commands {
-        // Two groups: the Xcode 26 SDK's CommandsBuilder takes at most ten children (CI).
+        // Two groups: the Xcode 26 SDK's CommandsBuilder takes at most ten children.
         Group {
             SidebarCommands()
             ToolbarCommands()

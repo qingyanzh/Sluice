@@ -46,7 +46,8 @@ struct WidgetRender {
         let sizes: [(WidgetFamily, String, CGSize)] = [(.systemSmall, "small", CGSize(width: 170, height: 170)),
                                                        (.systemMedium, "medium", CGSize(width: 364, height: 170)),
                                                        (.systemLarge, "large", CGSize(width: 364, height: 382)),
-                                                       // The large card as the desktop drew it on the user's Mac (12-18): about square.
+                                                       // The large card as the desktop drew it on
+                                                       // the user's Mac: about square.
                                                        (.systemLarge, "large-square", CGSize(width: 344, height: 344))]
         for dark in [false, true] {
             for (family, name, size) in sizes {

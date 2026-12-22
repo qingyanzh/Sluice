@@ -336,7 +336,7 @@ struct SettingsWindow: View {
         // fixed column width.
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
             VStack(alignment: .leading, spacing: 0) {
-                // The system's search field (2026-12-09: no longer a drawn glass capsule).
+                // The system's search field (no longer a drawn glass capsule).
                 SystemSearchField(prompt: "搜索设置", text: $query,
                                   onSubmit: { if let first = listed.first { stored = first.rawValue } },
                                   focusRequest: focusRequest, blurRequest: blurRequest)
@@ -365,7 +365,7 @@ struct SettingsWindow: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
             // After the click has been handled, as the main sidebar does (in the binding's setter
-            // the list was not yet the first responder, and kept the focused blue; VM).
+            // the list was not yet the first responder, and kept the focused blue).
             .onChange(of: stored) { Sidebar.handKeyboardOnAfterClick() }
             .themeButtons()
             .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
@@ -476,8 +476,7 @@ struct SettingsPaneContent: View {
             ForEach(pane.sections, id: \.self) { SettingsSectionContent(section: $0, titled: pane.sections.count > 1) }
         }
         // The pane's name in the window toolbar at the left, as every main-window page shows its
-        // own (`PaneHeader`); the content starts with the settings. Until 12-15 the toolbar was an
-        // empty band and the name sat in the first row of the form (user: “设置页面和主窗口不一样”).
+        // own (`PaneHeader`); the content starts with the settings.
         .paneHeader {
             PaneHeader(title: pane.title, inToolbar: true) {} trailing: {}
         }

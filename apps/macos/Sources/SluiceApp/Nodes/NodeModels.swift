@@ -201,7 +201,7 @@ enum NodesSheet: Identifiable {
 
 /// Whether the nodes shown answer, by the one latency judgement every page uses
 /// (`LatencyClassification`): answered (whatever its speed, which the reading's colour says),
-/// timed out, not tested. The only counts the interface writes about latency (2026-12-11: no
+/// timed out, not tested. The only counts the interface writes about latency (no
 /// speed words in counts either); the same terms as a source's "19 / 28 可用".
 struct NodeVerdicts: Equatable {
     var available = 0, failed = 0, untested = 0

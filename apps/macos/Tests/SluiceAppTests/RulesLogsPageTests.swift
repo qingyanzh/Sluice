@@ -61,7 +61,7 @@ final class RulesLogsPageTests: XCTestCase {
     }
 
     /// The level column is as wide as its widest word in the interface's language, so a word
-    /// such as "Warning" is never cut (VM round 19: "Warnir" at a fixed 64 pt).
+    /// such as "Warning" is never cut ("Warnir" at a fixed 64 pt).
     func testTheLevelColumnFitsItsWidestWord() {
         let long = NSAttributedString(string: "Warning", attributes: [.font: NSFont.systemFont(ofSize: 13)]) // TODO(type): system text style
         let short = NSAttributedString(string: "Info", attributes: [.font: NSFont.systemFont(ofSize: 13)]) // TODO(type): system text style

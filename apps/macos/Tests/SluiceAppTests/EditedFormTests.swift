@@ -38,7 +38,7 @@ import XCTest
         XCTAssertNotEqual(GroupConfigSheet.written(edited).serialised, written.serialised)
     }
 
-    /// VM round 25: an existing rule set on a path relative to the profile could not be saved.
+    /// An existing rule set on a path relative to the profile could not be saved.
     func testAnExistingRelativeRuleSetSavesOnceChanged() throws {
         let opened = try XCTUnwrap(StructuredConfig.Rule(line: "RULE-SET,rules/custom.list,Proxy"))
         let valid = { (rule: StructuredConfig.Rule) in RuleKind.kind(rule.type)?.problem(with: rule.value) == nil }
@@ -74,7 +74,7 @@ import XCTest
     }
 }
 
-/// VM round 26: with modules loaded, the rules come from the core's list, which prints a rule set
+/// With modules loaded, the rules come from the core's list, which prints a rule set
 /// without its options; the profile's own rows take them from the profile line.
 @MainActor final class RuleRowOptionsTests: XCTestCase {
     func testAProfileRuleSetShowsItsNoResolve() {

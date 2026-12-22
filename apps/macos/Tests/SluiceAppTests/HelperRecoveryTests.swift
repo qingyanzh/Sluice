@@ -14,7 +14,7 @@ import XCTest
     func testTimedOutRequestDoesNotCancelOtherRepliesAndIgnoresItsLateReply() async throws {
         // No race between a timer and a reply: the slow request's reply is held until its timeout
         // has been seen, then sent late. (With a 20 ms timeout against an 80 ms reply, a loaded
-        // machine ran the reply first: “Expected timeout”, VM CI 12-16.)
+        // machine ran the reply first: “Expected timeout”.)
         let held = HeldReply<Int>()
         async let slow: Int = HelperClient.awaitReply(timeout: 0.05) { reply in held.keep(reply) }
         async let independent: Int = HelperClient.awaitReply(timeout: 10) { reply in
@@ -71,7 +71,7 @@ import XCTest
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
     }
 
-    /// 2026-11-28: after an update the first check after re-registering reached the old helper
+    /// After an update the first check after re-registering reached the old helper
     /// (an older version) or nothing yet, and the update was reported as failed.
     func testANewHelperThatAnswersAMomentLaterCounts() async throws {
         var checks = 0

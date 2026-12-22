@@ -1,6 +1,6 @@
 use super::*;
 
-/// 2026-11-25: the Claude card showed a block count with no rows. Thousands of requests
+/// The Claude card showed a block count with no rows. Thousands of requests
 /// held while exits could not be checked had pushed every real refusal out of the list.
 #[test]
 fn held_requests_never_push_real_refusals_out_of_the_list() {
@@ -27,7 +27,7 @@ fn held_requests_never_push_real_refusals_out_of_the_list() {
     assert_eq!(status["guards"][0]["recent"].as_array().unwrap().len(), 2 * RECENT_BLOCKS);
 }
 
-/// VM round 13: three refused requests read 已拦截 2, then nothing, after a reload.
+/// Three refused requests read 已拦截 2, then nothing, after a reload.
 #[test]
 fn refusal_counts_survive_a_reload() {
     let config = |extra: &str| {
@@ -43,7 +43,7 @@ fn refusal_counts_survive_a_reload() {
     // Reloaded with another guard first: counts follow the guard by name, not by place.
     let new = Guard::new(config(r#"gemini = domains=gemini.google.com, policy=P, expect-ip=203.0.113.0/28"#));
     new.inherit(&old, &|_| true);
-    // VM round 14: a request that waited for the exit check on the router being replaced
+    // A request that waited for the exit check on the router being replaced
     // records its refusal there after the reload; it still counts, once.
     old.record_block(1, &target, Some("N"), "could not check the exit of N: timed out", None, "HTTPS");
     new.record_block(0, &Target::new("gemini.google.com", 443), Some("N"), "exit 198.51.100.4 of N is outside 203.0.113.0/28", None, "HTTPS");
@@ -736,7 +736,7 @@ fn the_audit_closes_connections_that_do_not_follow_the_guard() {
     assert_eq!(split_target("a.example:80"), ("a.example".into(), 80));
 }
 
-/// VM round 14: after a reload the monitor read “无法查看其他程序” until the next sweep.
+/// After a reload the monitor read “无法查看其他程序” until the next sweep.
 #[test]
 fn what_the_sweep_could_see_survives_a_reload() {
     let config = || {
@@ -833,7 +833,7 @@ fn sockets_leaving_without_sluice_are_found_and_leaks_named() {
     assert!(leaves_for_internet("2001:4860::1".parse().unwrap(), None));
 }
 
-/// 2026-11-25: Surge's TUN held 198.18.0.1 like Sluice's. A socket bound there is only
+/// Surge's TUN held 198.18.0.1 like Sluice's. A socket bound there is only
 /// Sluice's when no other interface holds that address; otherwise only carried ones are.
 #[test]
 fn a_tunnel_address_another_interface_holds_is_not_proof_of_sluice() {

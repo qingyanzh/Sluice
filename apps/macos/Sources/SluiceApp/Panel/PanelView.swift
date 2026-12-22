@@ -117,7 +117,7 @@ struct PanelView: View {
                             .environment(\.windowInspector, inspectors[kind])
                             // Inside the host as well: the views and their bar read it. Each view
                             // reads only its own, so a hidden view keeps no bell in the toolbar
-                            // (12-19, `WindowTourTests`).
+                            // (`WindowTourTests`).
                             .environment(\.pageActive, pageActive && kind == current)
                     }
                     .ignoresSafeArea()
@@ -167,7 +167,7 @@ struct PanelView: View {
         .environment(\.panelCommands, commands)
         // Every view lists its sources there (apps, record types, log kinds, clients), so the
         // column stays: folding it on four of the six views moved the table and the toolbar's
-        // segments sideways on each switch (review). People fold it with its switch.
+        // segments sideways on each switch. People fold it with its switch.
         .onAppear { if sidebarFolded, sidebar.visibility != .detailOnly { sidebar.visibility = .detailOnly } }
         .onChange(of: sidebar.visibility) { _, shown in sidebarFolded = shown == .detailOnly }
         .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
@@ -267,7 +267,7 @@ struct PanelWindow: View {
             // the inspector's system split view (`WindowInspectorColumn`) at times keeps a split
             // it had (panes [680, 52] in a 680 pt split view, or the width it had before the
             // window narrowed) and reports it as its minimum, so the panel could not be narrowed
-            // (`DashboardTests`, about half the runs; CI 12-14/15). Given the window's size, the
+            // (`DashboardTests`, about half the runs on CI). Given the window's size, the
             // split view lays its panes out again.
             .modifier(PanelMinimumSize(width: 880, height: 480))
     }
@@ -301,7 +301,7 @@ private struct FixedMinimumLayout: Layout {
 /// each evaluation used to construct all six views anew: a request view's init makes its column
 /// storage (`@AppStorage` with the view's own key), never equal to the last, so SwiftUI could
 /// skip none of them and every switch recomputed every kept view's rows, sort and table several
-/// times (12-20, `WindowTourTests.testPanelSwitchTimes`). Equal kinds here stop that at this view.
+/// times (`WindowTourTests.testPanelSwitchTimes`). Equal kinds here stop that at this view.
 private struct PanelKeptView: View, Equatable {
     let kind: RequestsViewKind
     nonisolated static func == (a: Self, b: Self) -> Bool { a.kind == b.kind }
@@ -323,7 +323,7 @@ private struct PanelKeptView: View, Equatable {
 /// around the views' AppKit tables, and SwiftUI then takes each table out of the window and puts
 /// it back (`-[NSTableView _setWindow:]` for the view leaving and the view arriving), or, moved
 /// off the page, retiles it as the scroll view's titlebar insets change. With 2,000 requests and
-/// a live feed that was most of a switch (12-20, `WindowTourTests.testPanelSwitchTimes`).
+/// a live feed that was most of a switch (`WindowTourTests.testPanelSwitchTimes`).
 /// `isHidden` leaves the tables where they are: the SwiftUI tree here never changes on a switch.
 ///
 /// The host is a separate SwiftUI tree, so this view's whole environment is handed in (the core,

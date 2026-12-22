@@ -54,7 +54,7 @@ struct EgressGuardView: View {
     var body: some View {
         let settings = core.guardSettings
         // One column (`WideForm`): the state card (the conclusion, then each exception as a row
-        // of it with its fix: 12-17 review, a notice card above the state card said the same
+        // of it with its fix: a notice card above the state card said the same
         // thing twice), the services table, then the options.
         WideForm {
             Section {
@@ -294,8 +294,9 @@ struct EgressGuardView: View {
     // MARK: Options
 
     /// The protection switches in three groups by what they guard: interception, DNS, and
-    /// watching and sharing. One switch to a row, as every settings row (visual direction 4, 12-17:
-    /// two to a row wrapped every description), each with what it does under its name; a switch that needs another stays in that switch's group.
+    /// watching and sharing. One switch to a row, as every settings row (two to a row wrapped
+    /// every description), each with what it does under its name; a switch that needs another
+    /// stays in that switch's group.
     @ViewBuilder private func options(_ settings: EgressGuardSettings) -> some View {
         let locked = (settings.entries.isEmpty && !state.killSwitchOn) || !core.canChangeProfile
         Section {

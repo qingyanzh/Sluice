@@ -3,7 +3,7 @@ import SwiftUI
 /// A one-line row whose pieces stay by rank, not by place: the highest ranks keep their room,
 /// a piece that does not fit is left out whole (never cut to “2” or a lone “·”), and the one
 /// piece marked `Shrinks` (a name) gives way down to `nameMinimum` but never vanishes. Pieces
-/// are drawn in their written order. The nodes page's source rows use it (VM rounds 13–15).
+/// are drawn in their written order. The nodes page's source rows use it.
 struct PriorityRow: Layout {
     var spacing: CGFloat = 8
     /// The least a shrinking piece (the name) keeps, or its whole width when that is less.
@@ -83,7 +83,7 @@ struct PriorityRow: Layout {
 
 extension PriorityRow {
     /// A figure after another, “· 2027年1月到期”: the dot with the row's own spacing on both
-    /// sides (VM round 16: a space after the dot and the row's 8 pt before it read “3 个节点 ·2027…”),
+    /// sides (a space after the dot and the row's 8 pt before it read “3 个节点 ·2027…”),
     /// dot and words one piece, so neither is shown without the other.
     struct Piece: View {
         let text: String

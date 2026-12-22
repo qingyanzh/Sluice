@@ -28,7 +28,7 @@ import XCTest
         XCTAssertEqual(badge(.captive), "需要网页认证")
         XCTAssertEqual(badge(.internetDown), "外网不可达")
         // Not a network problem: the failed exit check is the guard's own result.
-        // The guard's own check failed: its state, the activity tag's word (VM round 13).
+        // The guard's own check failed: its state, the activity tag's word.
         XCTAssertEqual(badge(.exitFailed), "检测失败")
         XCTAssertEqual(badge(.confirming(nil)), "检测失败", "a verdict being confirmed is no network conclusion")
         XCTAssertEqual(badge(.normal), "检测失败")
@@ -63,7 +63,7 @@ import XCTest
         XCTAssertEqual(overall(.exitFailed).tone, DS.warn)
         XCTAssertEqual(overall(.confirming(.internet)).title, "检测失败", "no network conclusion while confirming")
         XCTAssertFalse(overall(.confirming(.internet)).subline.contains("未验证的连接继续暂停"))
-        // A check in progress: the card's word is the guard's own (VM round 16: 正在检测出口 on
+        // A check in progress: the card's word is the guard's own (正在检测出口 on
         // the desktop card beside 检测中 on the activity card).
         let checking = heldJSON().replacingOccurrences(of: #""state":"failed","allowed":false,"dual_stack":false,"checking":false"#,
                                                        with: #""allowed":false,"dual_stack":false,"checking":true"#)

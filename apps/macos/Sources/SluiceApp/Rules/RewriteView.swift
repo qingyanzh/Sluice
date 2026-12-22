@@ -96,8 +96,8 @@ private struct RewriteMitmSection: View {
                         .disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
-            // Off, the controls grey as the system draws them; the words stay readable (user
-            // 12-17: the whole block at half opacity read as broken).
+            // Off, the controls grey as the system draws them; the words stay readable (the whole
+            // block at half opacity read as broken).
             .disabled(!settings.enabled)
             Toggle(isOn: Binding(get: { settings.httpCapture }, set: { on in change { $0.httpCapture = on } })) {
                 Text(L("HTTP 抓包"))

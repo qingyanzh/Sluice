@@ -249,7 +249,7 @@ struct UpdateView: View {
             .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 20)
         }
         .frame(width: 480)
-        // The app's form surface: light grey, the notes a white card on it (visual direction 2).
+        // The app's form surface: light grey, the notes a white card on it.
         .background(DS.formPage)
         .animation(DS.spring, value: driver.phase)
     }

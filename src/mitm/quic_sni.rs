@@ -165,9 +165,52 @@ pub fn inspect(datagrams: &[Vec<u8>]) -> Option<ClientHello> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// The Initial packets of a client asking for `name`, its ClientHello spread over `count`
+    /// of them. Quinn negotiates QUIC v1 only, so these are built as v2 from a real TLS
+    /// ClientHello with the protection keys of RFC 9369.
+    pub(crate) fn initials(name: &str, count: usize) -> Vec<Vec<u8>> {
+        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+        let mut client = rustls::ClientConnection::new(Arc::new(tls), name.to_string().try_into().unwrap()).unwrap();
+        let mut records = Vec::new();
+        client.write_tls(&mut records).unwrap();
+        let hello = &records[5..];
+        let cid = [0x11; 8];
+        let suite = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256.tls13().unwrap();
+        let keys = rustls::quic::Keys::initial(rustls::quic::Version::V2, suite, suite.quic.unwrap(), &cid, rustls::Side::Client);
+        let size = hello.len().div_ceil(count);
+        let packet = |(number, part): (usize, &[u8])| {
+            // One CRYPTO frame: its offset in the ClientHello, its length, its bytes.
+            let mut payload = vec![6];
+            payload.extend_from_slice(&((number * size) as u16 | 0x4000).to_be_bytes());
+            payload.extend_from_slice(&(part.len() as u16 | 0x4000).to_be_bytes());
+            payload.extend_from_slice(part);
+            payload.resize(1200, 0);
+            let mut packet = vec![0xd0, 0x6b, 0x33, 0x43, 0xcf, 8];
+            packet.extend_from_slice(&cid);
+            packet.extend_from_slice(&[0, 0]);
+            packet.extend_from_slice(&((payload.len() + 17) as u16 | 0x4000).to_be_bytes());
+            let pn = packet.len();
+            packet.push(number as u8);
+            let tag = keys.local.packet.encrypt_in_place(number as u64, &packet, &mut payload).unwrap();
+            packet.extend_from_slice(&payload);
+            packet.extend_from_slice(tag.as_ref());
+            let sample = packet[pn + 4..pn + 4 + keys.local.header.sample_len()].to_vec();
+            let mut first = packet[0];
+            keys.local.header.encrypt_in_place(&sample, &mut first, &mut packet[pn..pn + 1]).unwrap();
+            packet[0] = first;
+            packet
+        };
+        hello.chunks(size).enumerate().map(packet).collect()
+    }
 
     #[tokio::test]
     async fn extracts_authenticated_initial_client_hello_for_both_versions_without_changing_packets() {
@@ -202,40 +245,8 @@ mod tests {
             drop(connecting);
             endpoint.close(0u32.into(), b"done");
         }
-        // Quinn currently negotiates QUIC v1. Independently construct a v2
-        // Initial from a real TLS ClientHello using RFC 9369 protection keys.
-        let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(rustls::RootCertStore::empty())
-            .with_no_client_auth();
-        tls.alpn_protocols = vec![b"h3".to_vec()];
-        let mut client = rustls::ClientConnection::new(Arc::new(tls), "v2.example".try_into().unwrap()).unwrap();
-        let mut records = Vec::new();
-        client.write_tls(&mut records).unwrap();
-        let hello = &records[5..];
-        let mut payload = vec![6, 0];
-        payload.extend_from_slice(&((hello.len() as u16) | 0x4000).to_be_bytes());
-        payload.extend_from_slice(hello);
-        payload.resize(1200, 0);
-        let cid = [0x11; 8];
-        let mut header = vec![0xd0, 0x6b, 0x33, 0x43, 0xcf, 8];
-        header.extend_from_slice(&cid);
-        header.extend_from_slice(&[0, 0]);
-        header.extend_from_slice(&(((payload.len() + 17) as u16) | 0x4000).to_be_bytes());
-        let pn = header.len();
-        header.push(0);
-        let suite = rustls::crypto::ring::cipher_suite::TLS13_AES_128_GCM_SHA256.tls13().unwrap();
-        let keys = rustls::quic::Keys::initial(rustls::quic::Version::V2, suite, suite.quic.unwrap(), &cid, rustls::Side::Client);
-        let tag = keys.local.packet.encrypt_in_place(0, &header, &mut payload).unwrap();
-        let mut packet = header;
-        packet.extend_from_slice(&payload);
-        packet.extend_from_slice(tag.as_ref());
-        let sample = packet[pn + 4..pn + 4 + keys.local.header.sample_len()].to_vec();
-        let mut first = packet[0];
-        keys.local.header.encrypt_in_place(&sample, &mut first, &mut packet[pn..pn + 1]).unwrap();
-        packet[0] = first;
-        let hello = inspect(&[packet]).unwrap();
+        let packets = initials("v2.example", 1);
+        let hello = inspect(&packets).unwrap();
         assert_eq!(hello.server_name.as_deref(), Some("v2.example"));
         assert!(hello.http3);
         assert!(!is_initial(b"not QUIC"));

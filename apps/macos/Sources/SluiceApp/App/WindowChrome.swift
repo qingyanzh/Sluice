@@ -3,7 +3,7 @@ import SwiftUI
 
 // The windows' top band: the system's toolbar.
 //
-// 12-18 the band was drawn by the app for a day: the system toolbar had laid the page's items over
+// The band was drawn by the app for a day: the system toolbar had laid the page's items over
 // the inspector, and switching pages was slow. Both came from where the inspector was attached
 // (inside the detail column), not from the toolbar: with `.inspector` on the split view itself
 // the toolbar gets a section of its own over the inspector, its switch alone in it, the window
@@ -100,7 +100,7 @@ struct SidebarSearchField: View {
     var openCommands: (() -> Void)?
     /// One field on every page, never another control in its place: the field turned into the
     /// command button and back as pages changed, and the sidebar read as jumping under the click
-    /// (user 12-19, after three fixes that kept only the rows in place). A page with nothing to
+    /// (after three fixes that kept only the rows in place). A page with nothing to
     /// search lends it to the whole app: a click opens the command palette (⌘K).
     var body: some View {
         // One field object for every page: only its prompt and what a click does change.

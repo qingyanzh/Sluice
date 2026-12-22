@@ -228,7 +228,7 @@ struct ProfileNodeScopeSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("全部节点"))
                     // Says where the count is from: the profile's own [Proxy] nodes are not in
-                    // it (“0 个订阅 · 1 个节点” read as this profile's total, VM).
+                    // it (“0 个订阅 · 1 个节点” read as this profile's total).
                     Text(String(format: L("订阅与节点库：%lld 个订阅 · %lld 个节点"), sources.count,
                                 catalog.count + library.nodes.count + library.chains.count))
                         .font(DS.footnote).foregroundStyle(DS.ink2)

@@ -82,7 +82,7 @@ public enum MenuLatencyBadge {
         paragraph.tabStops = [NSTextTab(textAlignment: .right, location: rightEdge)]
         // The name fits the room before the widest badge, cut in the middle: a long name no
         // longer pushes its own badge out of the column or widens the submenu, and its cut does
-        // not change while a test runs (VM 12-12, a 60-node group).
+        // not change while a test runs (a 60-node group).
         let shown = fittedName(name, rightEdge: rightEdge).shown
         let result = NSMutableAttributedString(string: shown + "\t", attributes: [.font: font, .paragraphStyle: paragraph])
         let attachment = NSTextAttachment()

@@ -39,7 +39,7 @@ extension AppCommand {
     // 显示
     static let commandPalette = AppCommand(id: "view.palette", title: "命令面板…", icon: "command", shortcut: KeyboardShortcut("k"))
     /// Ours, not SwiftUI's `InspectorCommands`: that one joined the system's English verb to the
-    /// toolbar item's name (“Hide检查器”, VM). The title follows the state where offered.
+    /// toolbar item's name (“Hide检查器”). The title follows the state where offered.
     static let inspector = AppCommand(id: "view.inspector", title: "显示检查器", icon: "sidebar.right", shortcut: KeyboardShortcut("i", modifiers: [.control, .command]))
     static func page(_ pane: Pane) -> AppCommand {
         let number = Pane.numbered.firstIndex(of: pane).map { KeyboardShortcut(KeyEquivalent(Character("\($0 + 1)"))) }

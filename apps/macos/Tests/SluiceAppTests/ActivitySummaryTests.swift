@@ -138,7 +138,7 @@ import XCTest
     func testAlreadyOnlineOnlyWhenEveryLayerIsFine() {
         XCTAssertEqual(ActivitySummary.make(facts()).basis, "已联网，无待处理的问题")
         XCTAssertEqual(ActivitySummary.make(facts { $0.network = self.core(nil, .ok) }).basis, "已联网，无待处理的问题")
-        // 9.4: confirming states no conclusion of its own, so the page says it is confirming, in grey.
+        // Confirming states no conclusion of its own, so the page says it is confirming, in grey.
         let confirming = ActivitySummary.make(facts { $0.network = self.core(.internet, .unknown) })
         XCTAssertEqual(confirming.title, "正在确认联网")
         XCTAssertEqual(confirming.basis, "正在检测链路、网页认证与外网")

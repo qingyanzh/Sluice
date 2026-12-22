@@ -135,7 +135,7 @@ final class NetworkNoticeTests: XCTestCase {
                        "DIRECT sends it directly (rule FINAL)", "guarded UDP is not supported"] {
             let status = try guardStatus(waits + [reason])
             XCTAssertFalse(try XCTUnwrap(status.recent.last).heldForConnectivity)
-            // The state word is the exit check's (VM round 13: no event words); the violation stays
+            // The state word is the exit check's (no event words); the violation stays
             // visible as a refusal in the list, which does not fold it while offline.
             XCTAssertEqual(EgressGuardPresentation.badge(status, running: true, now: now, network: .init(conclusion: .disconnected, origin: .core, evidence: [], exitNode: nil, exitReason: nil)).0, "等待联网", reason)
         }

@@ -215,7 +215,7 @@ impl Failure {
 /// The failure to report for a source after an attempt (`fetched`: whether the content came from
 /// the server this time). A failure the network caused (`NetworkNotReady`: the attempt never
 /// reached the server) does not replace the last real one, nor does a cached copy used
-/// meanwhile: the server's own reason stays as it was (VM round 15: a server refusing
+/// meanwhile: the server's own reason stays as it was (a server refusing
 /// connections read “待联网后更新” once the network went down). Only a source with no real
 /// failure on record reads as waiting for the network.
 pub fn settled_failure(source: &str, failure: Option<Failure>, fetched: bool) -> Option<Failure> {
@@ -536,7 +536,7 @@ mod tests {
     use super::*;
     use anyhow::Context;
 
-    /// VM round 15: the network going down must not rewrite a real failure as “waiting”.
+    /// The network going down must not rewrite a real failure as “waiting”.
     #[test]
     fn a_network_wait_keeps_the_last_real_failure() {
         let source = "http://settled.test/sub";

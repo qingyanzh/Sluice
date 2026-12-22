@@ -135,7 +135,7 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             // What the chosen type does, and when to pick it, under the title.
             // What a group is; how this type chooses is said once, under 类型 (it was said three
-            // times: here, under the type and over the members, VM).
+            // times: here, under the type and over the members).
             SheetHeader(icon: "square.stack.3d.up", title: title,
                         detail: "从成员中选出流量的出口，保存后写入当前配置", trailing: summary)
             // Aligned by their labels (by their bottoms, the name's label sat 22 pt lower).

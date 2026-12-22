@@ -647,7 +647,7 @@ mod tests {
         apply(cfg, &dir, strict).await
     }
 
-    /// K03-03: a remote module whose server later answers with a maintenance page or with
+    /// A remote module whose server later answers with a maintenance page or with
     /// something that is not a usable module keeps the last usable copy, cached and applied,
     /// and the failed update is reported.
     #[tokio::test]

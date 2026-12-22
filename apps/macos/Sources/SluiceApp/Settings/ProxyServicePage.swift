@@ -39,7 +39,7 @@ struct ProxyServicePage: View {
                     listenRow(title: "SOCKS5 代理", scheme: "socks5", listen: core.summary.socksListen,
                               detail: "支持 TCP 与 UDP，适合游戏和终端", port: $socksPort)
                     SettingsRow(title: L("控制 API"), detail: L("供 Sluice 应用控制内核，仅限本机")) {
-                        // One unbroken address (it wrapped into fragments at 1180, VM).
+                        // One unbroken address (it wrapped into fragments at 1180).
                         if let port = core.summary.apiPort {
                             HStack(spacing: 8) {
                                 AddressText(text: "127.0.0.1:\(port)")
@@ -163,7 +163,7 @@ struct ProxyServicePage: View {
             HStack(spacing: 8) {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
                     // The host and the port read as one address: the prefix right against the
-                    // field (it never wraps, VM round 26 stacked "127.0.0.1" a character per line).
+                    // field (it never wraps; it stacked "127.0.0.1" a character per line).
                     HStack(spacing: 2) {
                         AddressText(text: host + ":")
                         TextField(L("端口"), text: port, prompt: Text(L("端口")).foregroundStyle(DS.inkFaint)).labelsHidden().textFieldStyle(.sheet)

@@ -75,8 +75,7 @@ import SwiftUI
     /// should be, SwiftUI has nothing left to animate.
     /// The column as the switch says, after the window changed size: resized while it is still being
     /// laid out (at launch, with traffic already on the page), AppKit folds the column by itself and
-    /// tells no one, so the switch said open over nothing until another page was visited (VM 12-21,
-    /// 3.0.5 as well).
+    /// tells no one, so the switch said open over nothing until another page was visited (3.0.5 as well).
     func matchColumn() {
         guard owner != nil else { return }
         // Its room comes from the page, as when a page brings it: nothing else holds the window's
@@ -98,7 +97,7 @@ import SwiftUI
     }
     /// A page that comes or goes brings its inspector with it at once; only people's own switch
     /// slides it. Sliding in with a page, the column pushed the whole split view aside and the
-    /// sidebar moved up to 25 pt under the pointer and back (12-19, `WindowTourTests`).
+    /// sidebar moved up to 25 pt under the pointer and back (`WindowTourTests`).
     private static func atOnce(_ change: () -> Void) {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
@@ -208,7 +207,7 @@ struct WindowInspectorKey: EnvironmentKey { static let defaultValue: WindowInspe
 /// sampled in the test VM, macOS 27.2: #FFFFFF and #2F2F2F against #282828 for the plain window
 /// background); no system colour drawn in the inspector renders as that step (the window, control
 /// and text backgrounds all came out #282828, the inspector's own material #363636), so the step
-/// is laid over the window background here. 12-15, user: “右侧边栏背景能否和主窗口的一致”.
+/// is laid over the window background here.
 struct InspectorSurface: View {
     // The settings pages' light grey: the inspector's groups are white cards on it (`CardFormStyle`).
     var body: some View { DS.formPage }

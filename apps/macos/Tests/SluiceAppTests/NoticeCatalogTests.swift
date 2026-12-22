@@ -145,7 +145,7 @@ final class NoticeCatalogTests: XCTestCase {
 }
 
 /// The core's words for a group or rule naming a policy the profile lacks, as the catalog read
-/// prints them, say which group and which name (todo 35: “配置无法读取”).
+/// prints them, say which group and which name (“配置无法读取”).
 final class UnknownPolicyNoticeTests: XCTestCase {
     func testTheCatalogReadNamesTheGroupAndTheMissingPolicy() {
         let output = """

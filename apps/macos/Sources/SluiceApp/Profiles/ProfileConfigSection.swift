@@ -162,13 +162,13 @@ struct ProfileConfigEntrySheet: View {
                 else { rewriteFields }
             }
             // Saving waits for a complete entry, as every other sheet's main button does (the DNS
-            // rule sheet offered a solid 保存 with its value still empty, VM).
+            // rule sheet offered a solid 保存 with its value still empty).
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
                         enabled: !busy && entry.problem == nil
                             && EditedForm.canSave(entry.line, opened: opened, isNew: request.line == nil, valid: core.canChangeProfile),
                         cancelEnabled: !busy, cancel: { dismiss() }, action: submit)
         }
-        // As tall as its fields (it opened 640 pt tall with a third of that used, VM).
+        // As tall as its fields (it opened 640 pt tall with a third of that used).
         .fittedSheet(width: 620).interactiveDismissDisabled(busy)
     }
     private var hostFields: some View {

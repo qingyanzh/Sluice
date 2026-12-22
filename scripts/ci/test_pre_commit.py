@@ -38,7 +38,7 @@ class PreCommitTests(unittest.TestCase):
             shutil.copy2(ROOT / relative, target)
         # Every checker the fast steps name passes unless a test says otherwise.
         for relative in ("scripts/ci/network_inventory.py", "scripts/ci/docs_check.py",
-                         "scripts/ci/icon_buttons.py", "scripts/templates.py"):
+                         "scripts/ci/icon_buttons.py", "scripts/ci/comments_check.py", "scripts/templates.py"):
             self.write(relative, PASSING_STUB)
         self.write("docs/development.md", "status\n")
         self.write("src/net.rs", "fn main() {}\n")

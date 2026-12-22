@@ -435,7 +435,7 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     let present = sh("netstat", &["-rn", "-f", "inet"]).map(|t| has_scoped_default(&t, &iface)).unwrap_or(true);
     let ipv4_verdict = network_verdict((&iface, router), (&physical.interface, physical.router), present);
     let verdict = ipv4_verdict;
-    // Same interface: the new network's DNS (K04-05). Another interface restarts enhanced mode,
+    // Same interface: the new network's DNS. Another interface restarts enhanced mode,
     // which picks its upstream afresh.
     if physical.interface == iface && ipv4_verdict != NetworkVerdict::Restart {
         refresh_followed_dns(&iface, &physical.dns);

@@ -111,18 +111,9 @@ fn wireguard(map: &Map<String, Value>) -> Result<serde_norway::Value> {
     Ok(serde_norway::to_value(out)?)
 }
 
-fn node(value: &Value) -> Result<serde_norway::Value> {
-    let map = object(value, "outbound")?;
-    let kind = map.get("type").and_then(Value::as_str).ok_or_else(|| anyhow!("sing-box outbound requires type"))?;
-    if kind == "wireguard" {
-        let options = map
-            .iter()
-            .filter(|(key, value)| !inactive_dial_option(key, value) && !(key.as_str() == "tcp_fast_open" && *value == false))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        return wireguard(&options);
-    }
-    let specific: &[&str] = match kind {
+/// The options each outbound type may carry beside the common ones.
+fn specific_options(kind: &str) -> Result<&'static [&'static str]> {
+    Ok(match kind {
         "anytls" => &["password", "padding_scheme", "idle_session_check_interval", "idle_session_timeout", "min_idle_session"],
         "vless" => &["uuid", "flow", "packet_encoding"],
         "vmess" => &["uuid", "security", "alter_id", "packet_encoding"],
@@ -148,7 +139,23 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
         "tuic" => &["uuid", "password", "congestion_control", "udp_relay_mode"],
         "ssh" => &["user", "password", "private_key_path", "host_key"],
         _ => bail!("sing-box outbound type {kind:?} is not supported"),
-    };
+    })
+}
+
+/// One sing-box outbound, written as the Clash node of the same meaning, which the YAML importer
+/// then reads. What cannot be carried over is refused, never dropped.
+fn node(value: &Value) -> Result<serde_norway::Value> {
+    let map = object(value, "outbound")?;
+    let kind = map.get("type").and_then(Value::as_str).ok_or_else(|| anyhow!("sing-box outbound requires type"))?;
+    if kind == "wireguard" {
+        let options = map
+            .iter()
+            .filter(|(key, value)| !inactive_dial_option(key, value) && !(key.as_str() == "tcp_fast_open" && *value == false))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        return wireguard(&options);
+    }
+    let specific = specific_options(kind)?;
     let common = ["type", "tag", "server", "server_port", "tls", "transport", "tcp_fast_open", "network"];
     let unsupported = map
         .iter()
@@ -207,6 +214,26 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
             ("down", "down"),
         ],
     );
+    port_hopping(map, &mut out)?;
+    host_key(map, &mut out)?;
+    if kind == "socks" && map.get("version").is_some_and(|v| v != "5") {
+        bail!("only sing-box SOCKS version 5 is supported");
+    }
+    tcp_fast_open(kind, map, &mut out)?;
+    anytls_session(map, &mut out)?;
+    packet_encoding(kind, map, &mut out)?;
+    obfuscation(kind, map, &mut out)?;
+    plugin_options(map, &mut out)?;
+    if let Some(options) = map.get("tls") {
+        tls(kind, object(options, "tls")?, &mut out)?;
+    }
+    if let Some(options) = map.get("transport") {
+        transport(object(options, "transport")?, &mut out)?;
+    }
+    Ok(serde_norway::to_value(out)?)
+}
+
+fn port_hopping(map: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
     // `server_ports`: a list of ports and `start:end` ranges, as Sluice's `ports` text.
     if let Some(ports) = map.get("server_ports") {
         let list: Vec<&str> = match ports {
@@ -227,6 +254,10 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
         };
         out.insert("hop-interval".into(), Value::from(seconds));
     }
+    Ok(())
+}
+
+fn host_key(map: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
     // `host_key`: OpenSSH public keys; Sluice pins one, by its SHA-256 fingerprint. A list
     // it cannot pin is refused rather than silently falling back to known_hosts.
     if let Some(keys) = map.get("host_key") {
@@ -239,9 +270,10 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
         let key = russh::keys::ssh_key::PublicKey::from_openssh(key.trim()).map_err(|e| anyhow!("host_key is not an OpenSSH public key: {e}"))?;
         out.insert("host-key".into(), Value::from(key.fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string()));
     }
-    if kind == "socks" && map.get("version").is_some_and(|v| v != "5") {
-        bail!("only sing-box SOCKS version 5 is supported");
-    }
+    Ok(())
+}
+
+fn tcp_fast_open(kind: &str, map: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
     if let Some(tfo) = map.get("tcp_fast_open") {
         if kind != "anytls" && tfo != false {
             bail!("TCP Fast Open is not implemented for {kind}");
@@ -250,6 +282,10 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
             out.insert("tfo".into(), tfo.clone());
         }
     }
+    Ok(())
+}
+
+fn anytls_session(map: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
     if let Some(padding) = map.get("padding_scheme") {
         let lines = padding.as_array().ok_or_else(|| anyhow!("padding_scheme must be a string list"))?;
         let lines = lines.iter().map(|v| v.as_str().ok_or_else(|| anyhow!("padding_scheme entries must be text"))).collect::<Result<Vec<_>>>()?;
@@ -264,6 +300,10 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
             bail!("non-default sing-box {key} is not supported");
         }
     }
+    Ok(())
+}
+
+fn packet_encoding(kind: &str, map: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
     if let Some(encoding) = map.get("packet_encoding") {
         if encoding != "xudp" && encoding != "packetaddr" {
             bail!("unsupported sing-box packet_encoding");
@@ -275,15 +315,23 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
         }
         out.insert("packet-encoding".into(), encoding.clone());
     }
+    Ok(())
+}
+
+fn obfuscation(kind: &str, map: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
     if let Some(obfs) = map.get("obfs") {
         if kind == "hysteria2" {
             let obfs = object(obfs, "obfs")?;
             keys(obfs, &["type", "password"], "obfs")?;
-            copy(obfs, &mut out, &[("type", "obfs"), ("password", "obfs-password")]);
+            copy(obfs, out, &[("type", "obfs"), ("password", "obfs-password")]);
         } else {
             out.insert("obfs".into(), obfs.clone());
         }
     }
+    Ok(())
+}
+
+fn plugin_options(map: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
     if let Some(opts) = map.get("plugin_opts") {
         let raw = opts.as_str().ok_or_else(|| anyhow!("plugin_opts must be text"))?;
         let values: Map<String, Value> = raw
@@ -296,103 +344,113 @@ fn node(value: &Value) -> Result<serde_norway::Value> {
             .collect();
         out.insert("plugin-opts".into(), Value::Object(values));
     }
-    if let Some(tls) = map.get("tls") {
-        let tls = object(tls, "tls")?;
-        keys(tls, &["enabled", "server_name", "insecure", "alpn", "utls", "reality"], "TLS")?;
-        for key in ["enabled", "insecure"] {
-            if tls.get(key).is_some_and(|value| !value.is_boolean()) {
-                bail!("sing-box TLS {key} must be boolean");
-            }
-        }
-        if matches!(kind, "anytls" | "trojan" | "hysteria" | "hysteria2" | "tuic") && tls.get("enabled") == Some(&Value::Bool(false)) {
-            bail!("{kind} requires TLS");
-        }
-        // Disabled TLS suboptions have no effect in the source configuration.
-        if tls.get("enabled") == Some(&Value::Bool(false)) {
-            out.insert("tls".into(), false.into());
-        } else {
-            copy(tls, &mut out, &[("enabled", "tls"), ("server_name", "sni"), ("insecure", "skip-cert-verify"), ("alpn", "alpn")]);
-            // QUIC protocols always use TLS; their Clash form has no `tls` switch.
-            if matches!(kind, "hysteria" | "hysteria2" | "tuic") {
-                out.remove("tls");
-            }
-            if let Some(reality) = tls.get("reality") {
-                let reality = object(reality, "reality")?;
-                keys(reality, &["enabled", "public_key", "short_id"], "REALITY")?;
-                if reality.get("enabled").is_some_and(|value| !value.is_boolean()) {
-                    bail!("sing-box REALITY enabled must be boolean");
-                }
-                if reality.get("enabled") == Some(&Value::Bool(true)) {
-                    if kind != "vless" {
-                        bail!("REALITY is supported only for VLESS");
-                    }
-                    let mut opts = Map::new();
-                    copy(reality, &mut opts, &[("public_key", "public-key"), ("short_id", "short-id")]);
-                    out.insert("reality-opts".into(), Value::Object(opts));
-                }
-            }
-            if let Some(utls) = tls.get("utls") {
-                let utls = object(utls, "utls")?;
-                keys(utls, &["enabled", "fingerprint"], "uTLS")?;
-                if utls.get("enabled").is_some_and(|value| !value.is_boolean()) {
-                    bail!("sing-box uTLS enabled must be boolean");
-                }
-                if utls.get("enabled") == Some(&Value::Bool(true)) {
-                    let fingerprint = utls.get("fingerprint").and_then(Value::as_str).unwrap_or("chrome");
-                    if fingerprint != "chrome" {
-                        bail!("only the Chrome-like TLS profile is supported");
-                    }
-                    if matches!(kind, "anytls" | "vless" | "vmess" | "trojan") {
-                        out.insert("client-fingerprint".into(), fingerprint.into());
-                    } else {
-                        bail!("uTLS for {kind} is not implemented");
-                    }
-                }
-            }
+    Ok(())
+}
+
+fn tls(kind: &str, tls: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
+    keys(tls, &["enabled", "server_name", "insecure", "alpn", "utls", "reality"], "TLS")?;
+    for key in ["enabled", "insecure"] {
+        if tls.get(key).is_some_and(|value| !value.is_boolean()) {
+            bail!("sing-box TLS {key} must be boolean");
         }
     }
-    if let Some(transport) = map.get("transport") {
-        let transport = object(transport, "transport")?;
-        let kind = transport.get("type").and_then(Value::as_str).ok_or_else(|| anyhow!("transport needs type"))?;
-        let allowed: &[&str] = match kind {
-            "ws" => &["type", "path", "headers", "max_early_data", "early_data_header_name"],
-            "httpupgrade" => &["type", "path", "headers", "host"],
-            "grpc" => &["type", "service_name"],
-            _ => bail!("unsupported sing-box transport {kind:?}"),
-        };
-        keys(transport, allowed, "transport")?;
-        if transport.get("max_early_data").is_some_and(|value| value.as_u64() != Some(0)) {
-            bail!("sing-box WebSocket early data is not implemented");
+    let disabled = tls.get("enabled") == Some(&Value::Bool(false));
+    if disabled && matches!(kind, "anytls" | "trojan" | "hysteria" | "hysteria2" | "tuic") {
+        bail!("{kind} requires TLS");
+    }
+    // Disabled TLS suboptions have no effect in the source configuration.
+    if disabled {
+        out.insert("tls".into(), false.into());
+        return Ok(());
+    }
+    copy(tls, out, &[("enabled", "tls"), ("server_name", "sni"), ("insecure", "skip-cert-verify"), ("alpn", "alpn")]);
+    // QUIC protocols always use TLS; their Clash form has no `tls` switch.
+    if matches!(kind, "hysteria" | "hysteria2" | "tuic") {
+        out.remove("tls");
+    }
+    if let Some(options) = tls.get("reality") {
+        reality(kind, object(options, "reality")?, out)?;
+    }
+    if let Some(options) = tls.get("utls") {
+        utls(kind, object(options, "utls")?, out)?;
+    }
+    Ok(())
+}
+
+fn reality(kind: &str, reality: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
+    keys(reality, &["enabled", "public_key", "short_id"], "REALITY")?;
+    if reality.get("enabled").is_some_and(|value| !value.is_boolean()) {
+        bail!("sing-box REALITY enabled must be boolean");
+    }
+    if reality.get("enabled") == Some(&Value::Bool(true)) {
+        if kind != "vless" {
+            bail!("REALITY is supported only for VLESS");
         }
-        if transport.get("early_data_header_name").is_some_and(|value| value.as_str().is_none()) {
-            bail!("early_data_header_name must be text");
-        }
-        out.insert("network".into(), kind.into());
         let mut opts = Map::new();
-        match kind {
-            "ws" | "httpupgrade" => {
-                copy(transport, &mut opts, &[("path", "path"), ("headers", "headers")]);
-                if let Some(host) = transport.get("host") {
-                    let host = host.as_str().ok_or_else(|| anyhow!("HTTPUpgrade host must be text"))?;
-                    let headers = opts.entry("headers").or_insert_with(|| Value::Object(Map::new()));
-                    let headers = headers.as_object_mut().ok_or_else(|| anyhow!("transport headers must be an object"))?;
-                    headers.retain(|key, _| !key.eq_ignore_ascii_case("host"));
-                    headers.insert("Host".into(), host.into());
-                }
-                if kind == "httpupgrade" {
-                    out.insert("network".into(), "ws".into());
-                    opts.insert("v2ray-http-upgrade".into(), true.into());
-                }
-                out.insert("ws-opts".into(), Value::Object(opts));
-            }
-            "grpc" => {
-                copy(transport, &mut opts, &[("service_name", "grpc-service-name")]);
-                out.insert("grpc-opts".into(), Value::Object(opts));
-            }
-            _ => bail!("unsupported sing-box transport {kind:?}"),
-        }
+        copy(reality, &mut opts, &[("public_key", "public-key"), ("short_id", "short-id")]);
+        out.insert("reality-opts".into(), Value::Object(opts));
     }
-    Ok(serde_norway::to_value(out)?)
+    Ok(())
+}
+
+fn utls(kind: &str, utls: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
+    keys(utls, &["enabled", "fingerprint"], "uTLS")?;
+    if utls.get("enabled").is_some_and(|value| !value.is_boolean()) {
+        bail!("sing-box uTLS enabled must be boolean");
+    }
+    if utls.get("enabled") == Some(&Value::Bool(true)) {
+        let fingerprint = utls.get("fingerprint").and_then(Value::as_str).unwrap_or("chrome");
+        if fingerprint != "chrome" {
+            bail!("only the Chrome-like TLS profile is supported");
+        }
+        if !matches!(kind, "anytls" | "vless" | "vmess" | "trojan") {
+            bail!("uTLS for {kind} is not implemented");
+        }
+        out.insert("client-fingerprint".into(), fingerprint.into());
+    }
+    Ok(())
+}
+
+fn transport(transport: &Map<String, Value>, out: &mut Map<String, Value>) -> Result<()> {
+    let kind = transport.get("type").and_then(Value::as_str).ok_or_else(|| anyhow!("transport needs type"))?;
+    let allowed: &[&str] = match kind {
+        "ws" => &["type", "path", "headers", "max_early_data", "early_data_header_name"],
+        "httpupgrade" => &["type", "path", "headers", "host"],
+        "grpc" => &["type", "service_name"],
+        _ => bail!("unsupported sing-box transport {kind:?}"),
+    };
+    keys(transport, allowed, "transport")?;
+    if transport.get("max_early_data").is_some_and(|value| value.as_u64() != Some(0)) {
+        bail!("sing-box WebSocket early data is not implemented");
+    }
+    if transport.get("early_data_header_name").is_some_and(|value| value.as_str().is_none()) {
+        bail!("early_data_header_name must be text");
+    }
+    out.insert("network".into(), kind.into());
+    let mut opts = Map::new();
+    match kind {
+        "ws" | "httpupgrade" => {
+            copy(transport, &mut opts, &[("path", "path"), ("headers", "headers")]);
+            if let Some(host) = transport.get("host") {
+                let host = host.as_str().ok_or_else(|| anyhow!("HTTPUpgrade host must be text"))?;
+                let headers = opts.entry("headers").or_insert_with(|| Value::Object(Map::new()));
+                let headers = headers.as_object_mut().ok_or_else(|| anyhow!("transport headers must be an object"))?;
+                headers.retain(|key, _| !key.eq_ignore_ascii_case("host"));
+                headers.insert("Host".into(), host.into());
+            }
+            if kind == "httpupgrade" {
+                out.insert("network".into(), "ws".into());
+                opts.insert("v2ray-http-upgrade".into(), true.into());
+            }
+            out.insert("ws-opts".into(), Value::Object(opts));
+        }
+        "grpc" => {
+            copy(transport, &mut opts, &[("service_name", "grpc-service-name")]);
+            out.insert("grpc-opts".into(), Value::Object(opts));
+        }
+        _ => bail!("unsupported sing-box transport {kind:?}"),
+    }
+    Ok(())
 }
 
 pub fn parse_with_metadata(text: &str, local_source: bool) -> Result<(crate::yaml_nodes::Nodes, Vec<crate::subscription::SkippedNode>, Vec<String>)> {

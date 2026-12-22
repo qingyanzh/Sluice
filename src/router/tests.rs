@@ -245,7 +245,7 @@ fn router(text: &str) -> Router {
     Router::new(&Config::parse(text).unwrap()).unwrap()
 }
 
-/// K01-03: a Trojan server that accepts TCP and never answers TLS must not hold a UDP
+/// A Trojan server that accepts TCP and never answers TLS must not hold a UDP
 /// flow's setup forever; the one setup deadline ends it and the peer sees the close.
 #[tokio::test]
 async fn udp_setup_through_a_silent_tls_peer_ends_at_the_setup_deadline() {
@@ -1188,7 +1188,7 @@ async fn retiring_a_router_cancels_inflight_rule_refresh_even_when_the_old_set_i
 }
 
 /// A group or a rule naming a policy the profile lacks is the core's own code, with what names it
-/// and the missing name, so the app can say which (not the generic `failed`; todo 35).
+/// and the missing name, so the app can say which (not the generic `failed`).
 #[test]
 fn an_unknown_policy_says_what_names_it() {
     use crate::problem::{Code, Problem};

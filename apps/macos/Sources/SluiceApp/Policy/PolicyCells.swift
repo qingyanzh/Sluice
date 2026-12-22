@@ -63,8 +63,7 @@ struct PolicyCurrentCell: View {
 /// symbol (`ObjectSymbol`), its name, and after it in secondary text how it chooses, its members and what is wrong
 /// with them ("最低延迟 · 26 个 · 5 个失败"), a group no rule uses saying so last.
 /// Everything it shows is passed in: a table builds the rows it inserts (expanding a group,
-/// searching) outside the window's environment, where reading `Core` from it crashed the app
-/// (12-11 in the VM; `PolicyCurrentCell` met the same in).
+/// searching) outside the window's environment, where reading `Core` from it crashed the app.
 struct PolicyGroupCell: View {
     /// The group's facts (`PolicyGroupFacts`): the row only lays them out.
     let facts: PolicyGroupFacts

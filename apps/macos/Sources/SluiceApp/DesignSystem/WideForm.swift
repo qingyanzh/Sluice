@@ -1,11 +1,9 @@
 import SwiftUI
 
-/// A settings-style page (visual direction): the same `Section`s
-/// as `Form { … }.formStyle(.grouped)` (header, rows, footer), each a white card on the grey
-/// page, in one column, centred and never past a readable width (`DS.formMaxWidth`) in a wide
-/// window; there is no second
-/// column. A section with only a footer is a line of
-/// text on the page (the page's one line at the top). Rows are the system's controls laid out as
+/// A settings-style page: the same `Section`s as `Form { … }.formStyle(.grouped)` (header, rows,
+/// footer), each a white card on the grey page, in one column, centred and never past a readable
+/// width (`DS.formMaxWidth`). A section with only a footer is a line of text on the page (the
+/// page's one line at the top). Rows are the system's controls laid out as
 /// a grouped form's: the title (and its description) at the left, the value or control at the right.
 struct WideForm<Content: View>: View {
     @ViewBuilder var content: Content
@@ -21,7 +19,7 @@ struct WideForm<Content: View>: View {
             .frame(maxWidth: DS.formMaxWidth)
             .frame(maxWidth: .infinity)
         }
-        // A bare ScrollView gets no scroll edge under the toolbar (VM 12-10, the activity page):
+        // A bare ScrollView gets no scroll edge under the toolbar (the activity page):
         // the system's own hard edge, as on the activity page and the grouped forms.
         .scrollEdgeEffectStyle(.hard, for: .top)
         .background(DS.formPage)
@@ -35,7 +33,7 @@ struct WideForm<Content: View>: View {
     }
 }
 
-/// The page's one line at the top (visual direction 3): what is in effect now, then whose
+/// The page's one line at the top: what is in effect now, then whose
 /// settings these are, in the body face and the secondary ink, on the page, not in a card.
 struct PageLead: View {
     let text: String
@@ -171,7 +169,7 @@ private extension View {
     func wideRowDescriptions(enabled: Bool = true) -> some View {
         Group(subviews: self) { parts in
             ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
-                // Two inks, as Duet's rows (12-17, measured #262626 over #6B6B6B): the title's, and
+                // Two inks, as Duet's rows (measured #262626 over #6B6B6B): the title's, and
                 // ink2 under it. The system's secondary label colour (#929292 on the card) blurs at
                 // the footnote size.
                 if index == 0 { part.foregroundStyle(enabled ? DS.ink : DS.ink2) } else {

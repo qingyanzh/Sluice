@@ -16,6 +16,9 @@ path = "src/bin/account.rs"
 name = "sluice-gateway"
 path = "src/bin/gateway.rs"
 
+[lints.clippy]
+too_many_lines = "warn"
+
 [dependencies]
 anyhow = "1"
 argon2 = "0.5"

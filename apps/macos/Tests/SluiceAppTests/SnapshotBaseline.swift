@@ -68,7 +68,7 @@ enum SnapshotBaseline {
         process.standardOutput = output
         process.standardError = output
         try process.run()
-        // Every page in light and dark at two widths took 122 s on 12-17 (the 120 s limit cut a
+        // Every page in light and dark at two widths took 122 s (a 120 s limit cut a
         // passing run): room for the page list to grow, still a stop for a real hang.
         let deadline = Date().addingTimeInterval(240)
         while process.isRunning && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }

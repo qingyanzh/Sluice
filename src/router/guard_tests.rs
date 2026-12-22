@@ -631,10 +631,11 @@ async fn guarded_quic_checks_every_datagram_of_the_real_udp_transport() {
 
 #[test]
 fn local_udp_inbounds_cannot_bypass_the_shared_guarded_transport() {
-    for (file, source) in [("tun", include_str!("../tun.rs")), ("socks", include_str!("../inbound.rs"))] {
-        assert!(!source.contains("router.open_udp("), "{file} must use open_udp_decided, including NE's shared TUN path");
-        assert!(source.contains("router.open_udp_decided("));
+    let [tun, inbound, socks_udp] = [include_str!("../tun.rs"), include_str!("../inbound.rs"), include_str!("../inbound/socks_udp.rs")];
+    for source in [tun, inbound, socks_udp] {
+        assert!(!source.contains("router.open_udp("), "use open_udp_decided, including NE's shared TUN path");
     }
+    assert!(tun.contains("router.open_udp_decided(") && socks_udp.contains("router.open_udp_decided("));
 }
 
 #[tokio::test]
@@ -682,7 +683,7 @@ async fn changing_a_relay_hop_invalidates_its_tcp_udp_and_dns_identity() {
     assert!(router.guard.allows(0, "Good"), "concrete endpoint measurements remain valid");
 }
 
-/// VM round 21: a service check of a guarded service is Sluice's own probe. Its refusal by the
+/// A service check of a guarded service is Sluice's own probe. Its refusal by the
 /// guard says why on the decision, but never enters the guard's count or recent list (those are
 /// the apps'), so the activity page shows no refused app and no “本次拦截” for it.
 #[tokio::test]

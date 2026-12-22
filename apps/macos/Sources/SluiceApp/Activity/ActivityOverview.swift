@@ -66,7 +66,7 @@ enum Verdict: Equatable {
 extension Verdict {
     /// A latency as a judgement, by the shared classes (`LatencyClassification`): its verdict
     /// (the colour a reading is drawn in) and a word only for a timeout, the one latency word the
-    /// interface shows (2026-12-11: speed is said by the colour alone, never "偏慢"/"过慢", not even
+    /// interface shows (speed is said by the colour alone, never "偏慢"/"过慢", not even
     /// in counts); nil when it was never measured.
     static func latency(_ milliseconds: Int?) -> (word: String?, verdict: Verdict)? {
         switch LatencyClassification(milliseconds: milliseconds) {
@@ -143,7 +143,7 @@ struct ActivitySummary: Equatable {
     static func make(_ f: Facts) -> ActivitySummary {
         var summary = conclusion(f)
         // Problems people closed still hold: said once in every conclusion, never “all fine” in
-        // silence (VM round 13: the waiting and problem conclusions returned before the note).
+        // silence (the waiting and problem conclusions returned before the note).
         guard f.hiddenProblems > 0 else { return summary }
         let hidden = String(format: L("另有 %lld 个已隐藏的问题"), f.hiddenProblems)
         summary.basis = summary.basis.isEmpty ? hidden : summary.basis + " · " + hidden
@@ -195,16 +195,16 @@ struct ActivitySummary: Equatable {
             return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
                          next: L("开启侧栏的“系统代理”后，流量经 Sluice 分流"))
         }
-        // 9.4: while the core is still proving the network there is no conclusion to state, so
+        // While the core is still proving the network there is no conclusion to state, so
         // the page says that it is confirming, in grey, instead of “运行正常”.
         if f.network.severity == .confirming {
             return .init(title: f.network.title, basis: f.network.basis, verdict: .checking, action: nil, help: f.network.basisHelp)
         }
         // Targets failing now are said by the conclusion, with what else needs an eye (the
-        // approved design, 12-21: “3 件事需要注意”).
+        // approved design: “3 件事需要注意”).
         if f.failing > 0 { return watch(f) }
         // Only a subscription to watch: the network is fine and the conclusion says so in its own
-        // colour, the subscription is the row under it with its button (12-18: “运行正常，1 项需要
+        // colour, the subscription is the row under it with its button (“运行正常，1 项需要
         // 注意” over “无待处理的问题” said two things at once, so the basis is the network alone).
         // “已联网” only when every layer is fine (a link-only report names its source instead).
         return .init(title: L("运行正常"), basis: f.attention.isEmpty ? f.network.basis : f.network.basisBesideATask, verdict: .ok, action: nil)
@@ -570,7 +570,7 @@ struct ActivityConclusion: View {
             }
             Button("启动 Sluice") { core.restart() }.glassButton(prominent: true)
         case .turnOnProxy:
-            // The page says it and offers it; the switch itself is the sidebar's (12-18: the
+            // The page says it and offers it; the switch itself is the sidebar's (the
             // activity bar no longer repeats the takeover switches).
             Button("开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true).disabled(!core.canRequestTakeover)
         case .addSubscription:
@@ -621,7 +621,7 @@ struct IssueRow<Actions: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
             .help([title, detail].compactMap { $0 }.joined(separator: "\n"))
-            // Buttons keep their words: the title's priority must not squeeze them (VM round 20
+            // Buttons keep their words: the title's priority must not squeeze them (
             // drew empty capsules); the title wraps instead.
             HStack(spacing: 8) { actions }.fixedSize()
         }
@@ -647,7 +647,7 @@ struct ActivityLead<Actions: View>: View {
             // Settings places a pane's one button (four stacked lines and a button row
             // read as cluttered).
             // The verdict with how it stands beside it, then the one thing to know or do: two lines
-            // at any width (both on the second line wrapped to three at 1300 pt, review).
+            // at any width (both on the second line wrapped to three at 1300 pt).
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)

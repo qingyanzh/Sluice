@@ -251,7 +251,7 @@ struct NetworkVerdictPresentation: Equatable {
             }
             // Without the node's name the sentence names the exit's node instead.
             guard let node else { return L(key.replacingOccurrences(of: "节点 %@ ", with: "出口节点").replacingOccurrences(of: "节点 %@", with: "出口节点")) }
-            // The node by its name for people, never the core's reference (VM round 14: “节点
+            // The node by its name for people, never the core's reference (“节点
             // @六十/日本%2001 拒绝连接” as the activity headline).
             return String(format: L(key), subscriptionNodeLabel(node))
         }

@@ -89,7 +89,7 @@ import XCTest
         XCTAssertEqual(hidden.subscription("https://a.b.net/x"), "https://•••.net")
         XCTAssertEqual(hidden.subscriptionHost("a.b.net"), "•••.net")
         XCTAssertEqual(hidden.subscriptionHost("本地文件"), "本地文件")
-        // An address as host keeps nothing (VM round 17 read “订阅 · •••.1”).
+        // An address as host keeps nothing (it read “订阅 · •••.1”).
         XCTAssertEqual(hidden.subscriptionHost("10.0.0.1"), "•••")
         XCTAssertEqual(hidden.subscription("http://203.0.115.1:8080/sub?token=1"), "http://•••")
         XCTAssertEqual(hidden.server("hk.example.com:443"), "•••.com:443")
@@ -148,7 +148,7 @@ import XCTest
         XCTAssertEqual(known.endpoints, ["hk1.example.com:443", "[2400:cb00::1]:8388", "127.0.0.1:1080", "192.168.1.2:1080", "203.0.115.251:8388"])
     }
 
-    /// VM round 17: SOCKS nodes on `127.0.0.1:1088` and `203.0.113.20:1080` stayed in the logs
+    /// SOCKS nodes on `127.0.0.1:1088` and `203.0.113.20:1080` stayed in the logs
     /// (and the log search found them) while the nodes table masked them.
     func testLogsMaskNodeServersWhereverTheyLive() {
         let known = KnownServers.of(["127.0.0.1:1088", "203.0.113.20:1080"])
@@ -248,7 +248,7 @@ import XCTest
         XCTAssertEqual(ClaudeAccountNames.unmasked("default", defaults: defaults), "alice@example.com", "an event keeps the name")
     }
 
-    /// VM round 18: with 订阅地址 hidden, the core's lines kept the subscriptions' addresses
+    /// With 订阅地址 hidden, the core's lines kept the subscriptions' addresses
     /// (“1 nodes from http://127.0.0.1:8096/mid.txt”, “download http://127.0.0.1:1/[REDACTED]”),
     /// and searching “127.0.0.1” found them.
     func testLogsMaskSubscriptionAddresses() {

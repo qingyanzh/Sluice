@@ -15,7 +15,7 @@ import SwiftUI
 struct TableColumnFit: Equatable {
     /// The width a column of a few fixed values needs to show the widest of them whole, in the
     /// language the interface is in ("Warning" is wider than "警告"): each value as drawn, plus
-    /// what the cell adds around it. A fixed width cut "Warning" to "Warnir" (VM round 19).
+    /// what the cell adds around it. A fixed width cut "Warning" to "Warnir".
     static func width(fitting values: [NSAttributedString], extra: CGFloat) -> CGFloat {
         ceil(values.map { $0.size().width }.max() ?? 0) + extra
     }
@@ -138,7 +138,7 @@ extension View {
     /// Keeps `width` at the width a window's page has, in whole points. A change is taken once the
     /// layout that made it is over: what follows the width (toolbar items, columns) lays the window
     /// out again, and taken within the layout the two went round without end (the sidebar shown
-    /// again held the app for five seconds, VM).
+    /// again held the app for five seconds).
     func followsPageWidth(_ width: Binding<CGFloat>) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { now in
             // The first width at once: the page is not on screen yet.

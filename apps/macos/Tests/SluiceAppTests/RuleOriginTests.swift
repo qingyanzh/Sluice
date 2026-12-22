@@ -2,7 +2,7 @@ import XCTest
 @testable import SluiceApp
 
 /// Where a rule came from, as the rules page names it (`RuleOrigin`): the core names a module's
-/// rules since 12-17; only a template's rule can be turned off from the page.
+/// rules; only a template's rule can be turned off from the page.
 final class RuleOriginTests: XCTestCase {
     private func row(source: String? = nil, id: String? = nil, kind: String? = nil) -> RuleRow {
         RuleRow(id: 1, type: "DOMAIN", value: "a.example", policy: "REJECT", options: "", source: source, sourceID: id, sourceKind: kind)

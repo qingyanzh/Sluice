@@ -41,7 +41,7 @@ final class NodeRecordsTests: XCTestCase {
         func group(_ name: String, _ options: [String]) -> PolicyGroup {
             PolicyGroup(group: name, type: "select", selected: options[0], options: options.map { GroupOption(name: $0, latencyMs: nil) })
         }
-        // One word for the group's state on every page (VM round 16): the failing subscription is the detail.
+        // One word for the group's state on every page: the failing subscription is the detail.
         let failing = PolicyGroupContext.problem(group("失效订阅", ["REJECT"]), definition: definitions["失效订阅"], subscriptions: statuses)
         XCTAssertEqual(failing?.title, "无可用节点")
         XCTAssertTrue(failing?.detail.contains("Delta") == true)
@@ -54,8 +54,8 @@ final class NodeRecordsTests: XCTestCase {
     func testTheEditorsHintsAreTheCoresDefaults() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../src/config/group.rs").standardizedFileURL, encoding: .utf8)
-        XCTAssertTrue(source.contains("num(\"interval\", \(StructuredConfig.Group.defaultInterval))"))
-        XCTAssertTrue(source.contains("num(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
+        XCTAssertTrue(source.contains("number(\"interval\", \(StructuredConfig.Group.defaultInterval))"))
+        XCTAssertTrue(source.contains("number(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
         let name = { (metric: String) in metric == "rtt" ? "Rtt" : "FirstResponse" }
         XCTAssertTrue(source.contains("DEFAULT_LATENCY_METRIC: LatencyMetric = LatencyMetric::\(name(StructuredConfig.Group.defaultLatencyMetric))"))
         XCTAssertTrue(source.contains("LEGACY_TOLERANCE_METRIC: LatencyMetric = LatencyMetric::\(name(StructuredConfig.Group.legacyToleranceMetric))"))

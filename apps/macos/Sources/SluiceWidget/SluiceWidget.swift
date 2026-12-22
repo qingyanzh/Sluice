@@ -482,7 +482,7 @@ private struct EmptyWidget: View {
 }
 
 /// The widget gallery's sample, before Sluice has written anything: in the system's language, as
-/// the gallery's names are (the words were Chinese beside English names, VM).
+/// the gallery's names are (the words were Chinese beside English names).
 enum WidgetPreview {
     private static func w(_ key: String) -> String { Bundle.main.localizedString(forKey: key, value: key, table: nil) }
     static var snapshot: WidgetSnapshot {

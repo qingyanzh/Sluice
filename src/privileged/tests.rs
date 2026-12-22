@@ -256,7 +256,7 @@ fn netops_hands_out_plain_unbound_sockets_of_the_kind_asked() {
     server.join().unwrap();
 }
 
-/// A call whose read failed before its reply began (2026-12-05: `recvmsg` gave EBADF) left
+/// A call whose read failed before its reply began (`recvmsg` gave EBADF) left
 /// that reply in the channel, and every later call took the reply before its own and
 /// failed, so the core had no sockets until it was restarted. Later calls read past it.
 #[test]

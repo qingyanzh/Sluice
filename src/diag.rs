@@ -363,12 +363,12 @@ fn private_host(host: &str) -> String {
     if MASKED.get_or_init(|| Regex::new(r"^host-[0-9a-f]{8}\.[a-z]+$").unwrap()).is_match(host) {
         return host.to_string();
     }
-    // One host, one placeholder (VM round 14: a subscription's error showed two for one host):
+    // One host, one placeholder (a subscription's error showed two for one host):
     // the same name written as a URL's host (lower case, IDNA) or as the error text writes it
     // (any case, a trailing dot, Unicode) hashes the same.
     let host = host.trim_matches(['[', ']']).trim_end_matches('.').to_lowercase();
     // This Mac's own addresses are no one's secret and stay readable, in a URL and in the error
-    // text alike, so the two always agree (VM round 15: “http://host-12ca17b4.invalid:1/…
+    // text alike, so the two always agree (“http://host-12ca17b4.invalid:1/…
     // to 127.0.0.1:1”).
     if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
         return host;
@@ -387,7 +387,7 @@ fn private_host(host: &str) -> String {
 
 /// A `server:` field counts only as a key: at a line's start (YAML), after `{` or `,` (JSON, flow
 /// maps). The core's own words “download server: tcp connect error …” once made “tcp” a server
-/// and gave it a placeholder of its own (VM round 15: two placeholders for one host).
+/// and gave it a placeholder of its own (two placeholders for one host).
 fn proxy_servers(text: &str) -> Vec<String> {
     static RE: OnceLock<Regex> = OnceLock::new();
     // INI lines and YAML/JSON server fields, even in incomplete configs.
@@ -490,7 +490,7 @@ fn redact_bundle(root: &Path, servers: &[String]) -> Result<()> {
 /// Masks secrets in config text, logs and command output.
 pub fn redact(text: &str) -> String {
     // Every host a URL names is masked wherever else the text names it too, with the URL's
-    // placeholder: one host, one placeholder (VM round 15: an error chain repeats the server
+    // placeholder: one host, one placeholder (an error chain repeats the server
     // bare, “… to 203.0.113.9:1”, after the URL).
     let mut url_hosts: Vec<String> = Vec::new();
     for c in url_re().captures_iter(text) {

@@ -239,121 +239,112 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         .filter(|p| !p.is_empty());
     let kind = parts.next().ok_or_else(|| anyhow!("empty group"))?.to_ascii_lowercase();
     if kind == "subnet" {
-        let mut default = None;
-        let mut entries = Vec::new();
-        for part in parts {
-            let (condition, policy) = part.split_once('=').ok_or_else(|| anyhow!("subnet entries require condition=policy"))?;
-            let (condition, policy) = (condition.trim(), unquote(policy.trim()));
-            if policy.is_empty() {
-                bail!("empty subnet policy");
-            }
-            if condition.eq_ignore_ascii_case("default") {
-                if default.replace(policy.to_string()).is_some() {
-                    bail!("duplicate subnet default");
-                }
-            } else {
-                crate::policy::validate_condition(condition)?;
-                entries.push((condition.to_string(), policy.to_string()));
-            }
-        }
-        let default = default.ok_or_else(|| anyhow!("subnet requires default=policy"))?;
-        let mut group = parse_group(&format!("{name} = select, {default}"))?;
-        for (_, policy) in &entries {
-            if !group.options.contains(policy) {
-                group.options.push(policy.clone());
-            }
-        }
-        group.kind = GroupKind::Subnet { default, entries };
-        return Ok(group);
+        return parse_subnet(name, parts);
     }
-    let (mut options, mut params) = (Vec::new(), HashMap::new());
-    for p in parts {
-        match p.split_once('=') {
+    let (mut options, mut params) = (Vec::new(), Params(HashMap::new()));
+    for part in parts {
+        match part.split_once('=') {
             Some((k, v)) => {
-                params.insert(k.trim().to_ascii_lowercase(), unquote(v.trim()).to_string());
+                params.0.insert(k.trim().to_ascii_lowercase(), unquote(v.trim()).to_string());
             }
-            None => options.push(p.to_string()),
+            None => options.push(part.to_string()),
         }
     }
-    let num = |k: &str, default: u64| -> Result<u64> { params.get(k).map_or(Ok(default), |v| v.parse().map_err(|_| anyhow!("bad {k} {v:?}"))) };
-    let kind = match kind.as_str() {
-        "select" => GroupKind::Select,
-        "url-test" => GroupKind::UrlTest {
-            tolerance_ms: num("tolerance", 100)?,
-            metric: match params.get("latency-metric") {
-                Some(value) => LatencyMetric::parse(value)?,
-                None if params.contains_key("tolerance") => LEGACY_TOLERANCE_METRIC,
-                None => DEFAULT_LATENCY_METRIC,
-            },
-        },
-        "fallback" => GroupKind::Fallback,
-        "load-balance" => GroupKind::LoadBalance,
-        "relay" => GroupKind::Relay,
-        "smart" => {
-            let mut priorities = Vec::new();
-            if let Some(value) = params.get("policy-priority") {
-                for part in value.split(';') {
-                    let (pattern, factor) = part.rsplit_once(':').ok_or_else(|| anyhow!("policy-priority requires regex:factor pairs"))?;
-                    crate::policy::priority_regex(pattern).context("bad policy-priority regex")?;
-                    let factor: f64 = factor.parse().context("bad policy-priority factor")?;
-                    if !factor.is_finite() || factor <= 0.0 {
-                        bail!("policy-priority factor must be positive and finite");
-                    }
-                    priorities.push((pattern.to_string(), factor));
-                }
-            }
-            GroupKind::Smart { priorities }
-        }
-        other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance, relay, smart, subnet)"),
-    };
-    let policy_path = params.get("policy-path").cloned();
-    let list = |key: &str| -> Vec<String> {
-        params.get(key).map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default()
-    };
-    let sources = list("use");
-    // Only a source the group uses; one an editor removed from `use=` but left here is ignored.
-    let sources_by_name: Vec<String> = list("use-by-name").into_iter().filter(|s| sources.contains(s)).collect();
-    let node_filter = params.get("node-filter").cloned();
-    if let Some(filter) = &node_filter {
-        crate::util::NameFilter::new(filter).context("bad node-filter")?;
-    }
-    let node_exclude_filter = params.get("node-exclude-filter").cloned();
-    if let Some(filter) = &node_exclude_filter {
-        crate::util::NameFilter::new(filter).context("bad node-exclude-filter")?;
-    }
-    let node_region = params.get("node-region").map(|r| r.trim().to_ascii_uppercase());
-    if node_region.as_ref().is_some_and(|r| r != "OTHER" && !(r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic()))) {
-        bail!("node-region must be a two-letter region code or OTHER");
-    }
-    let node_exclude_regions: Vec<_> = list("node-exclude-regions").into_iter().map(|r| r.to_ascii_uppercase()).collect();
-    if node_exclude_regions.iter().any(|r| r.len() != 2 || !r.bytes().all(|b| b.is_ascii_alphabetic())) {
-        bail!("node-exclude-regions must contain two-letter region codes");
-    }
-    let node_exclude_region_filter = params.get("node-exclude-region-filter").cloned();
-    if node_exclude_regions.is_empty() != node_exclude_region_filter.is_none() {
-        bail!("node-exclude-regions and node-exclude-region-filter must be configured together");
-    }
-    if let Some(filter) = &node_exclude_region_filter {
-        crate::util::NameFilter::new(filter).context("bad node-exclude-region-filter")?;
-    }
-    let node_exclude_type: Vec<String> = params
-        .get("node-exclude-type")
-        .map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase).collect())
-        .unwrap_or_default();
-    let user_agent = params.get("user-agent").cloned();
+    let kind = params.kind(&kind)?;
+    let nodes = params.node_choice()?;
+    let policy_path = params.text("policy-path");
+    let user_agent = params.text("user-agent");
     if let Some(value) = &user_agent {
         http::HeaderValue::from_str(value).context("bad user-agent")?;
     }
-    if options.is_empty() && policy_path.is_none() && sources.is_empty() {
+    if options.is_empty() && policy_path.is_none() && nodes.sources.is_empty() {
         bail!("group {name:?} has no options");
     }
-    if let Some(re) = params.get("policy-regex-filter") {
-        crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-filter: {e}"))?;
+    let policy_filter = params.text("policy-regex-filter");
+    let policy_exclude = params.text("policy-regex-exclude");
+    for (key, filter) in [("policy-regex-filter", &policy_filter), ("policy-regex-exclude", &policy_exclude)] {
+        if let Some(re) = filter {
+            crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad {key}: {e}"))?;
+        }
     }
-    if let Some(re) = params.get("policy-regex-exclude") {
-        crate::util::NameFilter::new(re).map_err(|e| anyhow!("bad policy-regex-exclude: {e}"))?;
+    params.refuse_unknown()?;
+    let (persistent, strategy) = params.balancing(&kind)?;
+    Ok(GroupDef {
+        name: name.to_string(),
+        kind,
+        options,
+        persistent,
+        strategy,
+        url: params.text("url").unwrap_or_else(|| DEFAULT_TEST_URL.to_string()),
+        interval_secs: params.number("interval", 600)?.max(10),
+        policy_path,
+        user_agent,
+        policy_filter,
+        policy_exclude,
+        update_interval_secs: params.number("update-interval", 86400)?.max(60),
+        sources: nodes.sources,
+        sources_by_name: nodes.sources_by_name,
+        node_filter: nodes.filter,
+        node_exclude_filter: nodes.exclude_filter,
+        node_exclude_type: nodes.exclude_type,
+        node_region: nodes.region,
+        node_exclude_regions: nodes.exclude_regions,
+        node_exclude_region_filter: nodes.exclude_region_filter,
+        import_groups: params.switch("import-groups")?,
+        import_rules: params.switch("import-rules")?,
+        template: params.switch("template")?,
+        note: None,
+        empty: false,
+    })
+}
+
+/// `subnet, default=policy, <network condition>=policy…`: the options are the policies it names.
+fn parse_subnet<'a>(name: &str, parts: impl Iterator<Item = &'a str>) -> Result<GroupDef> {
+    let mut default = None;
+    let mut entries = Vec::new();
+    for part in parts {
+        let (condition, policy) = part.split_once('=').ok_or_else(|| anyhow!("subnet entries require condition=policy"))?;
+        let (condition, policy) = (condition.trim(), unquote(policy.trim()));
+        if policy.is_empty() {
+            bail!("empty subnet policy");
+        }
+        if condition.eq_ignore_ascii_case("default") {
+            if default.replace(policy.to_string()).is_some() {
+                bail!("duplicate subnet default");
+            }
+        } else {
+            crate::policy::validate_condition(condition)?;
+            entries.push((condition.to_string(), policy.to_string()));
+        }
     }
-    let supported = [
+    let default = default.ok_or_else(|| anyhow!("subnet requires default=policy"))?;
+    let mut group = parse_group(&format!("{name} = select, {default}"))?;
+    for (_, policy) in &entries {
+        if !group.options.contains(policy) {
+            group.options.push(policy.clone());
+        }
+    }
+    group.kind = GroupKind::Subnet { default, entries };
+    Ok(group)
+}
+
+/// Which nodes a group takes from its sources (`GroupDef`'s fields of the same names).
+struct NodeChoice {
+    sources: Vec<String>,
+    sources_by_name: Vec<String>,
+    filter: Option<String>,
+    exclude_filter: Option<String>,
+    exclude_type: Vec<String>,
+    region: Option<String>,
+    exclude_regions: Vec<String>,
+    exclude_region_filter: Option<String>,
+}
+
+/// A group line's `key=value` parameters.
+struct Params(HashMap<String, String>);
+
+impl Params {
+    const KNOWN: [&'static str; 23] = [
         "policy-path",
         "policy-regex-exclude",
         "use",
@@ -378,68 +369,132 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
         "policy-priority",
         "strategy",
     ];
-    let mut unknown: Vec<_> = params.keys().filter(|key| !supported.contains(&key.as_str())).map(String::as_str).collect();
-    unknown.sort_unstable();
-    if !unknown.is_empty() {
-        bail!("unsupported group parameter(s): {}", unknown.join(", "));
+
+    fn text(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
     }
-    let persistent = match params.get("persistent").map(String::as_str) {
-        None | Some("false" | "0") => false,
-        Some("true" | "1") => true,
-        _ => bail!("persistent must be true or false"),
-    };
-    if params.contains_key("policy-priority") && !matches!(kind, GroupKind::Smart { .. }) {
-        bail!("policy-priority requires a smart group");
+
+    fn number(&self, key: &str, default: u64) -> Result<u64> {
+        self.0.get(key).map_or(Ok(default), |v| v.parse().map_err(|_| anyhow!("bad {key} {v:?}")))
     }
-    // Only url-test compares test readings: fallback takes the first option that passes, load-balance
-    // only whether one passes, smart its own model of real first responses.
-    if params.contains_key("latency-metric") && !matches!(kind, GroupKind::UrlTest { .. }) {
-        bail!("latency-metric requires a url-test group (fallback, load-balance and smart do not compare test readings)");
+
+    /// `a|b|c`
+    fn list(&self, key: &str) -> Vec<String> {
+        self.0.get(key).map(|v| v.split('|').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default()
     }
-    if persistent && kind != GroupKind::LoadBalance {
-        bail!("persistent requires a load-balance group");
+
+    fn switch(&self, key: &str) -> Result<bool> {
+        match self.0.get(key).map(String::as_str) {
+            None | Some("false") => Ok(false),
+            Some("true") => Ok(true),
+            _ => bail!("{key} must be true or false"),
+        }
     }
-    let strategy = params.get("strategy").map(|value| BalanceStrategy::parse(value)).transpose()?;
-    if strategy.is_some() && (kind != GroupKind::LoadBalance || persistent) {
-        bail!("strategy requires a load-balance group without persistent=true");
+
+    /// A pattern over node names, checked here so a bad one is refused with its key.
+    fn filter(&self, key: &str) -> Result<Option<String>> {
+        let filter = self.text(key);
+        if let Some(filter) = &filter {
+            crate::util::NameFilter::new(filter).with_context(|| format!("bad {key}"))?;
+        }
+        Ok(filter)
     }
-    Ok(GroupDef {
-        name: name.to_string(),
-        kind,
-        options,
-        persistent,
-        strategy,
-        url: params.get("url").cloned().unwrap_or_else(|| DEFAULT_TEST_URL.to_string()),
-        interval_secs: num("interval", 600)?.max(10),
-        policy_path,
-        user_agent,
-        policy_filter: params.get("policy-regex-filter").cloned(),
-        policy_exclude: params.get("policy-regex-exclude").cloned(),
-        update_interval_secs: num("update-interval", 86400)?.max(60),
-        sources,
-        sources_by_name,
-        node_filter,
-        node_exclude_filter,
-        node_exclude_type,
-        node_region,
-        node_exclude_regions,
-        node_exclude_region_filter,
-        import_groups: match params.get("import-groups").map(String::as_str) {
-            None | Some("false") => false,
-            Some("true") => true,
-            _ => bail!("import-groups must be true or false"),
-        },
-        import_rules: match params.get("import-rules").map(String::as_str) {
-            None | Some("false") => false,
-            Some("true") => true,
-            _ => bail!("import-rules must be true or false"),
-        },
-        template: match params.get("template").map(String::as_str) {
-            None | Some("false") => false,
-            Some("true") => true,
-            _ => bail!("template must be true or false"),
-        },
-        note: None,
-        empty: false,
-    })
+
+    fn kind(&self, kind: &str) -> Result<GroupKind> {
+        Ok(match kind {
+            "select" => GroupKind::Select,
+            "url-test" => GroupKind::UrlTest {
+                tolerance_ms: self.number("tolerance", 100)?,
+                metric: match self.0.get("latency-metric") {
+                    Some(value) => LatencyMetric::parse(value)?,
+                    None if self.0.contains_key("tolerance") => LEGACY_TOLERANCE_METRIC,
+                    None => DEFAULT_LATENCY_METRIC,
+                },
+            },
+            "fallback" => GroupKind::Fallback,
+            "load-balance" => GroupKind::LoadBalance,
+            "relay" => GroupKind::Relay,
+            "smart" => GroupKind::Smart { priorities: self.priorities()? },
+            other => bail!("unsupported group type {other:?} (supported: select, url-test, fallback, load-balance, relay, smart, subnet)"),
+        })
+    }
+
+    /// `policy-priority=regex:factor;regex:factor`
+    fn priorities(&self) -> Result<Vec<(String, f64)>> {
+        let Some(value) = self.0.get("policy-priority") else { return Ok(Vec::new()) };
+        let pair = |part: &str| -> Result<(String, f64)> {
+            let (pattern, factor) = part.rsplit_once(':').ok_or_else(|| anyhow!("policy-priority requires regex:factor pairs"))?;
+            crate::policy::priority_regex(pattern).context("bad policy-priority regex")?;
+            let factor: f64 = factor.parse().context("bad policy-priority factor")?;
+            if !factor.is_finite() || factor <= 0.0 {
+                bail!("policy-priority factor must be positive and finite");
+            }
+            Ok((pattern.to_string(), factor))
+        };
+        value.split(';').map(pair).collect()
+    }
+
+    fn node_choice(&self) -> Result<NodeChoice> {
+        let region_code = |r: &str| r.len() == 2 && r.bytes().all(|b| b.is_ascii_alphabetic());
+        let sources = self.list("use");
+        // Only a source the group uses; one an editor removed from `use=` but left here is ignored.
+        let sources_by_name: Vec<String> = self.list("use-by-name").into_iter().filter(|s| sources.contains(s)).collect();
+        let node_filter = self.filter("node-filter")?;
+        let node_exclude_filter = self.filter("node-exclude-filter")?;
+        let node_region = self.0.get("node-region").map(|r| r.trim().to_ascii_uppercase());
+        if node_region.as_ref().is_some_and(|r| r != "OTHER" && !region_code(r)) {
+            bail!("node-region must be a two-letter region code or OTHER");
+        }
+        let node_exclude_regions: Vec<_> = self.list("node-exclude-regions").into_iter().map(|r| r.to_ascii_uppercase()).collect();
+        if !node_exclude_regions.iter().all(|r| region_code(r)) {
+            bail!("node-exclude-regions must contain two-letter region codes");
+        }
+        if node_exclude_regions.is_empty() == self.0.contains_key("node-exclude-region-filter") {
+            bail!("node-exclude-regions and node-exclude-region-filter must be configured together");
+        }
+        Ok(NodeChoice {
+            sources,
+            sources_by_name,
+            filter: node_filter,
+            exclude_filter: node_exclude_filter,
+            exclude_type: self.list("node-exclude-type").into_iter().map(|t| t.to_ascii_lowercase()).collect(),
+            region: node_region,
+            exclude_regions: node_exclude_regions,
+            exclude_region_filter: self.filter("node-exclude-region-filter")?,
+        })
+    }
+
+    fn refuse_unknown(&self) -> Result<()> {
+        let mut unknown: Vec<_> = self.0.keys().filter(|key| !Self::KNOWN.contains(&key.as_str())).map(String::as_str).collect();
+        unknown.sort_unstable();
+        if !unknown.is_empty() {
+            bail!("unsupported group parameter(s): {}", unknown.join(", "));
+        }
+        Ok(())
+    }
+
+    /// `persistent` and `strategy`, and that no parameter is given to a kind that ignores it.
+    fn balancing(&self, kind: &GroupKind) -> Result<(bool, Option<BalanceStrategy>)> {
+        let persistent = match self.0.get("persistent").map(String::as_str) {
+            None | Some("false" | "0") => false,
+            Some("true" | "1") => true,
+            _ => bail!("persistent must be true or false"),
+        };
+        if self.0.contains_key("policy-priority") && !matches!(kind, GroupKind::Smart { .. }) {
+            bail!("policy-priority requires a smart group");
+        }
+        // Only url-test compares test readings: fallback takes the first option that passes,
+        // load-balance only whether one passes, smart its own model of real first responses.
+        if self.0.contains_key("latency-metric") && !matches!(kind, GroupKind::UrlTest { .. }) {
+            bail!("latency-metric requires a url-test group (fallback, load-balance and smart do not compare test readings)");
+        }
+        if persistent && *kind != GroupKind::LoadBalance {
+            bail!("persistent requires a load-balance group");
+        }
+        let strategy = self.0.get("strategy").map(|value| BalanceStrategy::parse(value)).transpose()?;
+        if strategy.is_some() && (*kind != GroupKind::LoadBalance || persistent) {
+            bail!("strategy requires a load-balance group without persistent=true");
+        }
+        Ok((persistent, strategy))
+    }
 }

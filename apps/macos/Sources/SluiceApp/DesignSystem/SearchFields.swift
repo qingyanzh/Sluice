@@ -12,7 +12,7 @@ struct SearchField: View {
     var width: CGFloat? = 240
     var onSubmit: (() -> Void)?
     @State private var focusRequest = 0
-    /// The system's search field (2026-12-09: no longer a drawn magnifier beside a plain field):
+    /// The system's search field (no longer a drawn magnifier beside a plain field):
     /// its clear button and Escape are the system's; ⌘F puts the caret in it.
     var body: some View {
         SystemSearchField(prompt: prompt, text: $text, onSubmit: onSubmit, focusRequest: focusRequest)

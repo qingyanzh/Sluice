@@ -78,6 +78,10 @@ fast_steps() {
   # Code too: a removed test, file or symbol must not stay described in a document.
   fast docs-check '\.md$|^(src|apps|server|website)/|^scripts/ci/docs_check\.py$' \
     python3 -I scripts/ci/docs_check.py
+  fast comments '^(src|server/src|benches|fuzz|apps/macos)/.*\.(rs|swift)$|^scripts/ci/(test_)?comments_check\.py$' \
+    python3 -I scripts/ci/comments_check.py
+  fast comments-tests '^scripts/ci/(test_)?comments_check\.py$' \
+    python3 -I -m unittest discover -s scripts/ci -p test_comments_check.py
   fast icon-buttons '^apps/macos/Sources/SluiceApp/.*\.swift$|^scripts/ci/icon_buttons\.py$' \
     python3 -I scripts/ci/icon_buttons.py
   # A Chinese literal given to L() with no English shows in Chinese in the English interface.

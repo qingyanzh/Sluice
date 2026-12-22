@@ -372,7 +372,7 @@ struct RuleConfigSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 12)
             // One column: the type is one grouped pop-up (a category list beside a type list chose
-            // twice and left half the sheet blank, review).
+            // twice and left half the sheet blank).
             ScrollView {
                 form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 12)
             }.scrollBarRoom()
@@ -410,7 +410,7 @@ struct RuleConfigSheet: View {
     private var finalTaken: Bool { hasFinal && !startedFinal }
 
     /// The second level: the types of the chosen category, as the system's radio group above the
-    /// form (2026-12-09: no longer drawn tiles).
+    /// form (no longer drawn tiles).
     @ViewBuilder private var typeTiles: some View {
         section("类型") {
             Menu {

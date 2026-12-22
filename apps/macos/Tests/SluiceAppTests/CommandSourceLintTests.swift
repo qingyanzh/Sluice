@@ -43,12 +43,15 @@ import XCTest
     /// `AppCommand` too: a row that spells a command's name or a shortcut itself fails here, so
     /// the status menu can never show "⌘S" where the main menu says ⌥⌘S.
     func testStatusMenuTakesItsCommandsFromTheDefinitions() throws {
-        let file = try XCTUnwrap(sources().first { $0.name == "MenuBar.swift" }?.text)
-        let text = try XCTUnwrap(blocks(in: file, after: "func menuNeedsUpdate(").first)
+        // The whole folder, so a part of the menu moved to another file there stays checked.
+        let files = SourceTree.files().filter { $0.deletingLastPathComponent().lastPathComponent == "MenuBar" }
+        let text = try files.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+        XCTAssertFalse(blocks(in: text, after: "func menuNeedsUpdate(").isEmpty, "the menu is built outside the MenuBar folder")
         // Row titles: `add(to: menu, "…")`, `submenu(in: menu, title: "…")`, `NSMenuItem(title: L("…"))`.
         let titles = try NSRegularExpression(pattern: #"(?:add\(to: \w+, |title: (?:L\()?)"([^"]+)""#)
         let named = titles.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
-        XCTAssertFalse(named.isEmpty, "the title pattern no longer matches the menu code")
+        XCTAssertTrue(Set(["出站模式", "全局出口", "订阅", "网络质量", "功能", "检查更新…", "退出"]).isSubset(of: named),
+                      "the title pattern no longer matches the menu code")
         XCTAssertEqual(named.filter { commandNames.contains($0) }, [], "status menu titles come from `AppCommand`")
         let keys = try NSRegularExpression(pattern: #"key: "[^"]+""#)
         let own = keys.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text).map { String(text[$0]) } }

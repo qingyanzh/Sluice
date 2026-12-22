@@ -194,7 +194,7 @@ final class DesignTokenLintTests: XCTestCase {
     }
 
     /// The system draws the sidebar switch of every split view: the theme's button style, set at
-    /// the window's root, drew it as a capsule with words (“隐藏边栏”, VM).
+    /// the window's root, drew it as a capsule with words (“隐藏边栏”).
     func testSplitViewsKeepTheSystemsButtons() throws {
         for name in ["Views.swift", "PanelView.swift", "SettingsViews.swift"] {
             let lines = try String(contentsOf: SourceTree.file(name), encoding: .utf8).components(separatedBy: "\n")
@@ -529,7 +529,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// The verdict colours (green, orange, red) say only how a check came out, and come only
     /// from `Verdict.color`: a view maps what an owner decided to a `Verdict`. Written anywhere
     /// else they drift into policy actions (REJECT red, DIRECT green), counts and settings, where
-    /// a red dot reads as "this rule is broken" (review).
+    /// a red dot reads as "this rule is broken".
     func testVerdictColorsComeFromVerdict() throws {
         try assertOnlyRegistered(
             check: "判定色", pattern: #"DS\.(ok|warn|warnFill|fail)\b"#,
@@ -603,7 +603,7 @@ final class DesignTokenLintTests: XCTestCase {
 
     /// A control that works is never drawn in the faint ink (`inkFaint`): a
     /// text button in it, a style that rests in it until hovered, or the faint link once
-    /// drawn in it read as disabled (the panel review). The faint ink is for
+    /// drawn in it read as disabled. The faint ink is for
     /// placeholders, empty states and a disabled control.
     func testWorkingControlsAreNotHintGrey() throws {
         try assertOnlyRegistered(

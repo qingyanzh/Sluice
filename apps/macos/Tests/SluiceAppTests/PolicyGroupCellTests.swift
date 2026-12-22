@@ -128,8 +128,8 @@ final class PolicyGroupCellTests: XCTestCase {
         XCTAssertEqual(offenders, [], "a group's fact worked out beside `PolicyGroupFacts`")
     }
 
-    /// Two groups that would read the same say where the imported one comes from (VM round 17:
-    /// 所属策略组 listed “AI” twice), in the one owner every page reads.
+    /// Two groups that would read the same say where the imported one comes from (所属策略组
+    /// listed “AI” twice), in the one owner every page reads.
     func testCollidingGroupNamesSayTheirSource() {
         let labels = PolicyGroupContext.labels(["AI", "@Sluice%20Smart/group/AI", "@Air/group/HK", "Proxy"], templates: ["Sluice Smart"])
         XCTAssertEqual(labels["AI"], "AI")
@@ -140,7 +140,7 @@ final class PolicyGroupCellTests: XCTestCase {
         XCTAssertEqual(other["@Air/group/HK"], "HK · Air")
     }
 
-    /// A group listed as a choice reads its title too (VM round 18: ⌘K read “AI · Proxy” without
+    /// A group listed as a choice reads its title too (⌘K read “AI · Proxy” without
     /// “· Sluice 模板”): the menus, pickers and ⌘K all go through `optionLabel`.
     func testAGroupAsAChoiceReadsItsTitle() {
         let labels = PolicyGroupContext.labels(["AI", "@Sluice%20Smart/group/AI"], templates: ["Sluice Smart"])

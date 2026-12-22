@@ -86,7 +86,7 @@ struct LatencyCell: View {
             if let verdict { Circle().fill(verdict.latencyFill).frame(width: 7, height: 7) }
             // Passed without a round trip: a neutral dot, apart from "—" before any test.
             // In the selection-aware ink: on a selected row it turns white with the words (it
-            // nearly vanished on the blue, VM).
+            // nearly vanished on the blue).
             else if reading.state == .noRoundTrip { Circle().fill(SelectionInk(base: DS.ink2)).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
                 .cellForeground(timeout ? DS.latencyPoor : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
@@ -101,7 +101,7 @@ struct LatencyCell: View {
     /// The narrowest a latency column may be: its widest reading ("正在测试…", "• 失败", "• 9999 ms")
     /// in the table's font, the dot and the cell's own room, and the column title with its sort
     /// arrow. A table that shrinks its columns (the inspector opened) must never cut it below this
-    /// (VM round 16: the policy page at 1180 pt read "●失" under a cut header).
+    /// (the policy page at 1180 pt read "●失" under a cut header).
     static var minimumColumnWidth: CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let digits = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
@@ -123,7 +123,7 @@ struct LatencyCell: View {
 
 extension View {
     /// A reading being measured again: kept, dimmed. One place for every reading shown
-    /// (table, node and group inspectors): the group inspector drew it without, 12-11.
+    /// (table, node and group inspectors).
     func latencyRefreshing(_ reading: LatencyReading) -> some View {
         opacity(reading.refreshing ? 0.55 : 1).animation(.easeOut(duration: 0.2), value: reading.refreshing)
     }

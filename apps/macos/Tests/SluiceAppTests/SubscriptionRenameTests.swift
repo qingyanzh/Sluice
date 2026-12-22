@@ -79,7 +79,7 @@ final class SubscriptionRenameTests: XCTestCase {
         XCTAssertTrue(core.readConfig().contains("import-groups=false, update-interval=3600"))
         XCTAssertEqual(try JSONDecoder().decode([String: String].self, from: Data(contentsOf: selections)), ["Main": "@工作/HK"])
         // The rename returns before the background catalog refresh, which it leaves running:
-        // awaited here, not polled against a clock (todo 20: the 4-second poll failed when
+        // awaited here, not polled against a clock (the 4-second poll failed when
         // other tools held the threads the refresh needed).
         let refresh = try XCTUnwrap(core.subscriptionEditRefresh)
         await refresh.value
@@ -89,7 +89,7 @@ final class SubscriptionRenameTests: XCTestCase {
 
     /// Tools still running (one per processor, as earlier tests or slow downloads leave them)
     /// do not hold the threads another tool needs: the refresh after a rename waited for them
-    /// (todo 20), when `runTool` blocked a thread of Swift's cooperative pool for each child.
+    ///, when `runTool` blocked a thread of Swift's cooperative pool for each child.
     func testRunningToolsDoNotHoldBackAnotherTool() async throws {
         actor Order { var finished: [String] = []; func add(_ name: String) { finished.append(name) } }
         let order = Order()

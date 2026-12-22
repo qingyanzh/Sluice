@@ -1,0 +1,550 @@
+//! One client connection's HTTP requests: each is rewritten, scripted, routed on its own and
+//! sent upstream, and its response takes the same way back.
+
+use super::*;
+use crate::conns::HttpExchange;
+use crate::map_local::MapLocal;
+use crate::rewrite::Rejection;
+
+/// Largest body buffered for a `[Body Rewrite]`; a bigger one fails the request.
+const MAX_REWRITE_BODY: usize = 8 * 1024 * 1024;
+const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(super) enum Sender {
+    H1(hyper::client::conn::http1::SendRequest<Body>),
+    H2(hyper::client::conn::http2::SendRequest<Body>),
+}
+
+/// One client connection's state: where its requests default to, and reusable upstreams.
+pub(super) struct Session {
+    router: Arc<Router>,
+    base: ConnInfo,
+    scheme: &'static str,
+    default: Target,
+    pool: Mutex<HashMap<String, Vec<Sender>>>,
+}
+
+/// Where a request goes, read from its final URL.
+struct Origin {
+    uri: Uri,
+    https: bool,
+    target: Target,
+}
+
+impl Origin {
+    fn of(url: &str) -> Result<Self> {
+        let uri: Uri = url.parse().with_context(|| format!("bad URL {url:?}"))?;
+        let https = uri.scheme_str() == Some("https");
+        let host = uri.host().ok_or_else(|| anyhow!("no host in {url}"))?.trim_start_matches('[').trim_end_matches(']');
+        let target = Target::new(host, uri.port_u16().unwrap_or(if https { 443 } else { 80 }));
+        Ok(Origin { uri, https, target })
+    }
+}
+
+/// One routed request, and what the request inspector keeps of it.
+struct Flow {
+    rewrites: Arc<Rewrites>,
+    origin: Origin,
+    ctx: ConnInfo,
+    decision: crate::router::Decision,
+    upgrade: bool,
+    /// The request as a response script sees it.
+    script_request: serde_json::Value,
+    exchange: HttpExchange,
+}
+
+impl Flow {
+    fn save(&self) {
+        crate::conns::attach_http(self.decision.record, self.exchange.clone());
+    }
+
+    fn answered(&mut self, status: StatusCode, headers: &HeaderMap) {
+        self.exchange.status = Some(status.as_u16());
+        self.exchange.response_headers = crate::conns::header_pairs(headers);
+        self.save();
+    }
+
+    fn fail(&mut self, error: String) {
+        self.exchange.error = Some(error);
+        self.save();
+    }
+}
+
+/// Copies the start of `body` into `capture` as its frames are forwarded. Nothing is
+/// buffered or delayed: the inspector sees what has passed so far.
+fn observed<B>(body: B, capture: crate::conns::BodyCapture) -> Body
+where
+    B: hyper::body::Body<Data = Bytes, Error = hyper::Error> + Send + Sync + 'static,
+{
+    body.map_frame(move |frame| {
+        if let Some(data) = frame.data_ref() {
+            capture.push(data);
+        }
+        frame
+    })
+    .boxed()
+}
+
+/// Signal when Hyper has consumed the upload. A slow streaming upload must not
+/// spend the response-header budget, and an early response need not wait for EOF.
+struct UploadBody {
+    inner: Body,
+    complete: Option<oneshot::Sender<Instant>>,
+}
+
+impl UploadBody {
+    fn finish(&mut self) {
+        if let Some(complete) = self.complete.take() {
+            let _ = complete.send(Instant::now());
+        }
+    }
+}
+
+impl hyper::body::Body for UploadBody {
+    type Data = Bytes;
+    type Error = hyper::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut TaskCx<'_>) -> Poll<Option<Result<hyper::body::Frame<Bytes>, hyper::Error>>> {
+        let frame = Pin::new(&mut self.inner).poll_frame(cx);
+        if matches!(frame, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) || self.inner.is_end_stream() {
+            self.finish();
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+impl Drop for UploadBody {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+fn upload_body(body: Body) -> (Body, oneshot::Receiver<Instant>) {
+    let (complete, receiver) = oneshot::channel();
+    let mut upload = UploadBody { inner: body, complete: Some(complete) };
+    if upload.inner.is_end_stream() {
+        upload.finish();
+    }
+    (upload.boxed(), receiver)
+}
+
+async fn response_headers<T>(
+    response: impl std::future::Future<Output = Result<T, hyper::Error>>,
+    uploaded: oneshot::Receiver<Instant>,
+    timeout: Duration,
+) -> Result<T> {
+    tokio::pin!(response);
+    tokio::select! {
+        // An origin can respond before the upload ends (e.g. a 413 or an upgrade).
+        biased;
+        result = &mut response => Ok(result?),
+        completed = uploaded => {
+            let deadline = completed.unwrap_or_else(|_| Instant::now()) + timeout;
+            Ok(tokio::time::timeout_at(deadline, response).await.context("MITM response headers timed out")??)
+        }
+    }
+}
+
+fn simple(status: StatusCode, location: Option<&str>) -> Response<Body> {
+    let mut r = Response::new(Empty::new().map_err(|n| match n {}).boxed());
+    *r.status_mut() = status;
+    if let Some(l) = location.and_then(|l| HeaderValue::from_str(l).ok()) {
+        r.headers_mut().insert(header::LOCATION, l);
+    }
+    r
+}
+
+/// The answer a `reject` rewrite gives; `HEAD` gets its headers alone.
+fn rejected(rejection: Rejection, head: bool) -> Result<Response<Body>> {
+    let (status, kind, body) = rejection.response();
+    let mut response = Response::new(full(if head { Vec::new() } else { body.to_vec() }));
+    *response.status_mut() = StatusCode::from_u16(status)?;
+    if let Some(kind) = kind {
+        response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    }
+    response.headers_mut().insert(header::CONTENT_LENGTH, body.len().into());
+    Ok(response)
+}
+
+/// A `[Map Local]` answer.
+fn local_file(map: &MapLocal, rewrites: &Rewrites, url: &str, head: bool) -> Response<Body> {
+    let empty = map.status == StatusCode::NO_CONTENT || map.status == StatusCode::NOT_MODIFIED;
+    let mut response = Response::new(full(if head || empty { Vec::new() } else { map.body.clone() }));
+    *response.status_mut() = map.status;
+    *response.headers_mut() = map.headers.clone();
+    rewrites.rewrite_headers(true, url, response.headers_mut());
+    response.headers_mut().remove(header::TRANSFER_ENCODING);
+    response.headers_mut().remove(header::CONTENT_LENGTH);
+    if !empty {
+        response.headers_mut().insert(header::CONTENT_LENGTH, map.body.len().into());
+    }
+    response
+}
+
+/// Passes on a `101` and relays the two upgraded connections from then on.
+fn switch_protocols(client: Option<hyper::upgrade::OnUpgrade>, mut response: Response<Incoming>) -> Response<Body> {
+    if let Some(client) = client {
+        let origin = hyper::upgrade::on(&mut response);
+        tokio::spawn(async move {
+            if let (Ok(client), Ok(origin)) = (client.await, origin.await) {
+                let _ = crate::util::relay(&mut TokioIo::new(client), &mut TokioIo::new(origin)).await;
+            }
+        });
+    }
+    response.map(|_| Empty::new().map_err(|n| match n {}).boxed())
+}
+
+pub(super) fn full(b: Vec<u8>) -> Body {
+    Full::new(Bytes::from(b)).map_err(|n| match n {}).boxed()
+}
+
+const HOP: [&str; 7] = ["connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "transfer-encoding", "upgrade"];
+
+fn strip_hop(h: &mut HeaderMap, upgrade: bool) {
+    for n in HOP {
+        if !(upgrade && matches!(n, "connection" | "upgrade")) {
+            h.remove(n);
+        }
+    }
+}
+
+fn is_upgrade(h: &HeaderMap) -> bool {
+    h.contains_key(header::UPGRADE)
+}
+
+/// Buffers a body for rewriting; an error if it is larger than `MAX_REWRITE_BODY`.
+async fn collect(body: Body) -> Result<Vec<u8>> {
+    let limited = http_body_util::Limited::new(body, MAX_REWRITE_BODY);
+    Ok(limited.collect().await.map_err(|e| anyhow!("body: {e}"))?.to_bytes().to_vec())
+}
+
+impl Session {
+    pub(super) fn new(router: Arc<Router>, base: ConnInfo, scheme: &'static str, default: Target) -> Self {
+        router.scripts.bind(&router);
+        Session { router, base, scheme, default, pool: Mutex::new(HashMap::new()) }
+    }
+
+    pub(super) async fn handle(&self, req: Request<Body>) -> Result<Response<Body>> {
+        match self.forward(req).await {
+            Ok(r) => Ok(r),
+            Err(e) if e.is::<scripts::ScriptAbort>() => Err(e),
+            Err(e) => {
+                debug!("MITM {}: {e:#}", self.default);
+                Ok(simple(StatusCode::BAD_GATEWAY, None))
+            }
+        }
+    }
+
+    /// The full URL a request names: absolute-form, `:authority`, `Host`, or the flow's target.
+    fn url_of(&self, req: &Request<Body>) -> String {
+        let authority = req
+            .uri()
+            .authority()
+            .map(|a| a.to_string())
+            .or_else(|| req.headers().get(header::HOST).and_then(|h| h.to_str().ok()).map(String::from))
+            .unwrap_or_else(|| self.default.to_string());
+        let scheme = req.uri().scheme_str().unwrap_or(self.scheme);
+        let default_port = if scheme == "https" { ":443" } else { ":80" };
+        let authority = authority.strip_suffix(default_port).unwrap_or(&authority);
+        let path = req.uri().path_and_query().map_or("/", |p| p.as_str());
+        format!("{scheme}://{authority}{path}")
+    }
+
+    async fn forward(&self, req: Request<Body>) -> Result<Response<Body>> {
+        let rewrites = self.router.rewrites().clone();
+        let mut url = self.url_of(&req);
+        let head = req.method() == http::Method::HEAD;
+        match rewrites.rewrite_url(&url) {
+            UrlOutcome::Pass => {}
+            UrlOutcome::Redirect(code, to) => {
+                debug!("URL rewrite {url} -> {code} {to}");
+                return Ok(simple(StatusCode::from_u16(code)?, Some(&to)));
+            }
+            UrlOutcome::Reject(rejection) => {
+                debug!("URL rewrite {url} -> {rejection:?}");
+                return rejected(rejection, head);
+            }
+            UrlOutcome::Rewritten(to) => url = to,
+        }
+        if let Some(map) = rewrites.local.iter().find(|map| map.matches(&url)) {
+            return Ok(local_file(map, &rewrites, &url, head));
+        }
+        let asked = HttpExchange { method: req.method().to_string(), request_headers: crate::conns::header_pairs(req.headers()), ..Default::default() };
+        let (mut req, mock, scripts) = match scripts::request(&self.router, req, &mut url, self.internal()).await {
+            Ok(result) => result,
+            Err(error) => {
+                self.record_abort(&error, HttpExchange { url, ..asked }).await;
+                return Err(error);
+            }
+        };
+        let origin = Origin::of(&url)?;
+        let upgraded = is_upgrade(req.headers()).then(|| hyper::upgrade::on(&mut req));
+        let (parts, body) = self.upstream_request(&rewrites, &url, req, upgraded.is_some()).await?;
+        let mut ctx = self.base.child(if origin.https { Proto::Https } else { Proto::Http }).with_url(url.clone());
+        ctx.mitm = origin.https;
+        let decision = self.router.decide_logged(&origin.target, &ctx).await?;
+        let mut flow = Flow {
+            rewrites,
+            origin,
+            ctx,
+            decision,
+            upgrade: upgraded.is_some(),
+            script_request: serde_json::json!({"url":url,"method":parts.method.as_str(),"headers":crate::script::http::headers_value(&parts.headers,false)}),
+            exchange: HttpExchange {
+                scripts,
+                method: parts.method.as_str().to_string(),
+                url,
+                request_headers: crate::conns::header_pairs(&parts.headers),
+                ..Default::default()
+            },
+        };
+        if let Some(response) = mock {
+            return self.deliver_mock(flow, response).await;
+        }
+        flow.save();
+        // As sent upstream, after any body rewrite.
+        let body = observed(body, flow.exchange.request_body.clone());
+        let Some(response) = self.send(&mut flow, parts, body).await? else { return Ok(simple(StatusCode::FORBIDDEN, None)) };
+        if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+            return Ok(switch_protocols(upgraded, response));
+        }
+        self.deliver(flow, response).await
+    }
+
+    /// Requests a script makes itself are not scripted again.
+    fn internal(&self) -> bool {
+        self.base.internal || crate::script::internal()
+    }
+
+    /// Keeps a request its script stopped, which no upstream connection will record.
+    async fn record_abort(&self, error: &anyhow::Error, exchange: HttpExchange) {
+        let Some(abort) = error.downcast_ref::<scripts::ScriptAbort>() else { return };
+        let ctx = self.base.child(Proto::Http).with_url(exchange.url.clone());
+        if let Ok(decision) = self.router.decide_logged(&self.default, &ctx).await {
+            decision.traffic.end();
+            let exchange = HttpExchange { scripts: vec![abort.run.clone()], error: Some(error.to_string()), ..exchange };
+            crate::conns::attach_http(decision.record, exchange);
+        }
+    }
+
+    /// The request with its rewrites applied and without what concerns only this connection.
+    async fn upstream_request(&self, rewrites: &Rewrites, url: &str, req: Request<Body>, upgrade: bool) -> Result<(http::request::Parts, Body)> {
+        let (mut parts, mut body) = req.into_parts();
+        rewrites.rewrite_headers(false, url, &mut parts.headers);
+        strip_hop(&mut parts.headers, upgrade);
+        if rewrites.has_body(true, url) || scripts::needs_response_body(&self.router, url) {
+            // So the response arrives uncompressed and can be rewritten.
+            parts.headers.remove(header::ACCEPT_ENCODING);
+        }
+        if rewrites.has_body(false, url) {
+            body = full(rewrites.rewrite_body(false, url, &collect(body).await?));
+            parts.headers.remove(header::CONTENT_LENGTH);
+        }
+        Ok((parts, body))
+    }
+
+    /// Sends the request over a pooled or new connection and waits for the response's headers.
+    /// `None` when the policy rejects it.
+    async fn send(&self, flow: &mut Flow, mut parts: http::request::Parts, body: Body) -> Result<Option<Response<Incoming>>> {
+        let started = std::time::Instant::now();
+        let Origin { uri, target, https } = &flow.origin;
+        // The guard's exit family is part of the key: a pooled connection opened for one
+        // family must not carry a request that the guard restricts to the other.
+        let family = self.router.exit_family(&flow.decision).name();
+        let key = format!("{}|{}|{target}|{family}", flow.decision.outbound, uri.scheme_str().unwrap_or("http"));
+        let mut sender = match (!flow.upgrade).then(|| self.take(&key)).flatten() {
+            Some(sender) => sender,
+            None => match self.connect(&flow.decision, target, &flow.ctx, *https, flow.upgrade).await {
+                Ok(Some(sender)) => sender,
+                Ok(None) => {
+                    flow.exchange.status = Some(StatusCode::FORBIDDEN.as_u16());
+                    flow.fail("rejected by policy".into());
+                    return Ok(None);
+                }
+                Err(error) => {
+                    flow.fail(crate::connection_failure::chain_text(&error));
+                    return Err(error);
+                }
+            },
+        };
+        let (body, uploaded) = upload_body(body);
+        match &sender {
+            Sender::H1(_) => {
+                let authority = uri.authority().map_or_else(|| target.host_str(), |a| a.as_str().to_string());
+                parts.headers.insert(header::HOST, HeaderValue::from_str(&authority)?);
+                parts.version = Version::HTTP_11;
+                parts.uri = uri.path_and_query().map_or("/", |p| p.as_str()).parse()?;
+            }
+            Sender::H2(_) => {
+                parts.headers.remove(header::HOST);
+                parts.version = Version::HTTP_2;
+                parts.uri = uri.clone();
+            }
+        }
+        let request = Request::from_parts(parts, body);
+        let sending = async {
+            match &mut sender {
+                Sender::H1(s) => s.send_request(request).await,
+                Sender::H2(s) => s.send_request(request).await,
+            }
+        };
+        let response = match response_headers(sending, uploaded, RESPONSE_HEADER_TIMEOUT).await {
+            Ok(response) => response,
+            Err(error) => {
+                flow.decision.traffic.fail(&error, crate::connection_failure::Code::Failed);
+                flow.fail(error.to_string());
+                return Err(error);
+            }
+        };
+        flow.exchange.duration_ms = Some(started.elapsed().as_millis() as u64);
+        flow.answered(response.status(), response.headers());
+        if !flow.upgrade {
+            self.pool.lock().entry(key).or_default().push(sender);
+        }
+        Ok(Some(response))
+    }
+
+    /// The origin's response as the client gets it: scripted, rewritten, and copied for the
+    /// inspector while it streams.
+    async fn deliver(&self, mut flow: Flow, response: Response<Incoming>) -> Result<Response<Body>> {
+        let (mut parts, mut body) = self.script_response(&mut flow, response.map(|body| body.boxed())).await?.into_parts();
+        let (rewrites, url) = (flow.rewrites.clone(), flow.exchange.url.clone());
+        rewrites.rewrite_headers(true, &url, &mut parts.headers);
+        flow.answered(parts.status, &parts.headers);
+        strip_hop(&mut parts.headers, false);
+        parts.version = Version::HTTP_11;
+        let encoded = parts.headers.get(header::CONTENT_ENCODING).is_some_and(|e| e != "identity");
+        if rewrites.has_body(true, &url) && !encoded {
+            body = full(rewrites.rewrite_body(true, &url, &collect(body).await?));
+            parts.headers.remove(header::CONTENT_LENGTH);
+        }
+        Ok(Response::from_parts(parts, observed(body, flow.exchange.response_body)))
+    }
+
+    /// As `deliver`, for the response a request script gave instead of asking the origin.
+    async fn deliver_mock(&self, mut flow: Flow, response: Response<Body>) -> Result<Response<Body>> {
+        let (mut parts, mut body) = self.script_response(&mut flow, response).await?.into_parts();
+        let (rewrites, url) = (flow.rewrites.clone(), flow.exchange.url.clone());
+        if rewrites.has_body(true, &url) {
+            body = full(rewrites.rewrite_body(true, &url, &collect(body).await?));
+            parts.headers.remove(header::CONTENT_LENGTH);
+        }
+        rewrites.rewrite_headers(true, &url, &mut parts.headers);
+        flow.answered(parts.status, &parts.headers);
+        Ok(Response::from_parts(parts, observed(body, flow.exchange.response_body)))
+    }
+
+    async fn script_response(&self, flow: &mut Flow, response: Response<Body>) -> Result<Response<Body>> {
+        match scripts::response(&self.router, response, &flow.exchange.url, flow.script_request.clone(), self.internal()).await {
+            Ok((response, run)) => {
+                flow.exchange.scripts.extend(run);
+                Ok(response)
+            }
+            // Recorded, so that an aborted request still shows its HTTP details and its error.
+            Err(error) => {
+                if let Some(abort) = error.downcast_ref::<scripts::ScriptAbort>() {
+                    flow.exchange.scripts.push(abort.run.clone());
+                }
+                flow.fail(crate::connection_failure::chain_text(&error));
+                Err(error)
+            }
+        }
+    }
+
+    /// A pooled upstream for `key` that can take a request now.
+    fn take(&self, key: &str) -> Option<Sender> {
+        let mut pool = self.pool.lock();
+        let list = pool.get_mut(key)?;
+        list.retain(|s| match s {
+            Sender::H1(s) => !s.is_closed(),
+            Sender::H2(s) => !s.is_closed(),
+        });
+        let i = list.iter().position(|s| match s {
+            Sender::H1(s) => s.is_ready(),
+            Sender::H2(s) => s.is_ready(),
+        })?;
+        Some(list.swap_remove(i))
+    }
+
+    async fn connect(&self, d: &crate::router::Decision, target: &Target, ctx: &crate::rule::ConnInfo, https: bool, upgrade: bool) -> Result<Option<Sender>> {
+        let result = self.setup_upstream(self.router.connect_decided(d, target, ctx), target, https, upgrade, crate::router::OPEN_TIMEOUT).await;
+        if let Err(error) = &result {
+            d.traffic.fail(error, crate::connection_failure::Code::Handshake);
+        }
+        result
+    }
+
+    async fn setup_upstream(
+        &self,
+        opening: impl std::future::Future<Output = Result<Option<BoxStream>>>,
+        target: &Target,
+        https: bool,
+        upgrade: bool,
+        timeout: Duration,
+    ) -> Result<Option<Sender>> {
+        // One absolute budget covers the proxy's own handshake, destination TLS,
+        // and the HTTP handshake; no stage gets to restart the clock.
+        let stage = std::sync::atomic::AtomicBool::new(false);
+        let opening = async {
+            let result = opening.await;
+            if matches!(result, Ok(Some(_))) {
+                stage.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            result
+        };
+        tokio::time::timeout(timeout, self.connect_upstream(opening, target, https, upgrade)).await.map_err(|elapsed| {
+            let error = anyhow::Error::new(elapsed).context("MITM upstream setup timed out");
+            if stage.load(std::sync::atomic::Ordering::Relaxed) {
+                crate::connection_failure::Failure::new(crate::connection_failure::Code::Timeout, crate::connection_failure::Stage::Target).wrap(error)
+            } else {
+                error
+            }
+        })?
+    }
+
+    async fn connect_upstream(
+        &self,
+        opening: impl std::future::Future<Output = Result<Option<BoxStream>>>,
+        target: &Target,
+        https: bool,
+        upgrade: bool,
+    ) -> Result<Option<Sender>> {
+        let Some(stream) = opening.await? else { return Ok(None) };
+        let (stream, h2): (BoxStream, bool) = if https {
+            let skip = self.router.mitm().is_some_and(|m| m.skip_verify);
+            // Upgrades (WebSocket) need HTTP/1.1 end to end.
+            let alpn: &[&[u8]] = if upgrade { &[b"http/1.1"] } else { &[b"h2", b"http/1.1"] };
+            let sni = match &target.host {
+                Host::Domain(d) => Some(d.clone()),
+                Host::Ip(_) => None,
+            };
+            let tls_failure = crate::connection_failure::Failure::new(crate::connection_failure::Code::Tls, crate::connection_failure::Stage::Target);
+            let (conn, name) = crate::proxy::trojan::tls_client_alpn(&target.host_str(), sni, skip, alpn).map_err(|e| tls_failure.wrap(e))?;
+            let tls = conn.connect(name, stream).await.map_err(|e| tls_failure.wrap(e)).with_context(|| format!("TLS to {target}"))?;
+            let h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2");
+            (Box::new(tls), h2)
+        } else {
+            (stream, false)
+        };
+        let io = TokioIo::new(stream);
+        Ok(Some(if h2 {
+            let (s, conn) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io).await?;
+            tokio::spawn(conn);
+            Sender::H2(s)
+        } else {
+            let (s, conn) = hyper::client::conn::http1::handshake(io).await?;
+            tokio::spawn(conn.with_upgrades());
+            Sender::H1(s)
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

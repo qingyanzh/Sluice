@@ -2484,34 +2484,6 @@
       "sites": [
         [
           "async",
-          "menuNeedsUpdate",
-          "Task {",
-          1,
-          "633e1aa77a93a6b688cd7ff2e44449f6ad0a39380315afb00cdeebb103ab7e5d"
-        ],
-        [
-          "async",
-          "menuNeedsUpdate",
-          "Task {",
-          1,
-          "cdc2258e40f99283ae204c37a3c1d528adc88b2154fda9d93cbdf6a3793c4fa4"
-        ],
-        [
-          "async",
-          "menuNeedsUpdate",
-          "Task { if let error = await core.updateSubscriptions() { core.fail(L(\"更新订阅\"), message: error) } }",
-          1,
-          "ea713d88fb62d1dd0e956fdcb5ff89cbd55c312bfb2d94c94317939cc041caa9"
-        ],
-        [
-          "async",
-          "menuNeedsUpdate",
-          "if HelperPrompt.handle(error, retry: { Task { try? await core.switchProfile(to: name) } }) { return }",
-          1,
-          "c33eaa1d02920ae1cc5259b600163927d5cbc11c8bb1abe9565f3e7393b9a25e"
-        ],
-        [
-          "async",
           "update",
           "Task { @MainActor in appearanceChanged() }",
           1,
@@ -2537,13 +2509,6 @@
           "DispatchQueue.main.async { [weak self] in",
           1,
           "472fc7330699c2177f7d51a097844b381436b8aae99d8d84b4945a12faecd335"
-        ],
-        [
-          "system-write",
-          "menuNeedsUpdate",
-          "checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }",
-          1,
-          "b2672ebfc6fd84cdf1cb0be280642535ef68cf90a808900c3db7eb0b434eaa63"
         ]
       ]
     },
@@ -2598,6 +2563,47 @@
           "DispatchQueue.main.async { [weak self] in self?.refresh() }",
           1,
           "e45dbe6627d1991d3c4609bd7d6070c9c9083388f590dac62697b338d00e27ed"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/MenuBar/MenuBarSections.swift": {
+      "owner": "MenuBarSections",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "addDiagnosticsRow",
+          "Task {",
+          1,
+          "cdc2258e40f99283ae204c37a3c1d528adc88b2154fda9d93cbdf6a3793c4fa4"
+        ],
+        [
+          "async",
+          "addProfileRows",
+          "Task {",
+          1,
+          "633e1aa77a93a6b688cd7ff2e44449f6ad0a39380315afb00cdeebb103ab7e5d"
+        ],
+        [
+          "async",
+          "addProfileRows",
+          "if HelperPrompt.handle(error, retry: { Task { try? await core.switchProfile(to: name) } }) { return }",
+          1,
+          "c33eaa1d02920ae1cc5259b600163927d5cbc11c8bb1abe9565f3e7393b9a25e"
+        ],
+        [
+          "async",
+          "addSubscriptionMenu",
+          "Task { if let error = await core.updateSubscriptions() { core.fail(L(\"更新订阅\"), message: error) } }",
+          1,
+          "ea713d88fb62d1dd0e956fdcb5ff89cbd55c312bfb2d94c94317939cc041caa9"
+        ],
+        [
+          "system-write",
+          "addTakeoverRows",
+          "checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }",
+          1,
+          "b2672ebfc6fd84cdf1cb0be280642535ef68cf90a808900c3db7eb0b434eaa63"
         ]
       ]
     },
@@ -4681,24 +4687,24 @@
       "sites": [
         [
           "async",
-          "answer",
+          "export_diagnostics",
+          "Ok(match tokio::task::spawn_blocking(move || crate::diag::export(&out, Some(&config))).await? {",
+          1,
+          "51b2a8300fdf05e3973e0648fa06a1f045855a4b2eb9048914148b7d004e5a18"
+        ],
+        [
+          "async",
+          "refresh_network",
           "let verdict = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await.ok().flatten();",
           1,
           "60bd6bf73901f8dfea82c840af52adc54e44ab48bd342b17fff7fe5f80f953ce"
         ],
         [
           "async",
-          "answer",
-          "match tokio::task::spawn_blocking(move || crate::diag::export(&out, Some(&config))).await? {",
-          1,
-          "51b2a8300fdf05e3973e0648fa06a1f045855a4b2eb9048914148b7d004e5a18"
-        ],
-        [
-          "async",
-          "answer",
+          "shutdown",
           "tokio::spawn(async {",
           1,
-          "e55649d7cd8af50938360a2d21034993c88f929b18bf12859c86bd35b928ce98"
+          "0f20d453b9b63c63222f03f5c44ebacbe5d7cbcdbfbbce6596ce532517ea35c2"
         ]
       ]
     },
@@ -4726,6 +4732,26 @@
           "let mut keepalive = tokio::time::interval(std::time::Duration::from_secs(15));",
           1,
           "52c82e7effcbe248b29d5791f943d13d1ff84e0882b10447d2f9226456a3d5e4"
+        ]
+      ]
+    },
+    "src/cli.rs": {
+      "owner": "cli",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "netops",
+          "tokio::task::spawn_blocking(move || privileged::serve(stream, privileged::Host::system())).await?",
+          1,
+          "1e26009877d5578b21e69301de01f896ec1777032656cfbac9db4ec77816f25b"
+        ],
+        [
+          "async",
+          "save_history",
+          "Ok(tokio::task::spawn_blocking(move || history.flush()).await?)",
+          1,
+          "5127f4cf0cbc9a6366ed3b0676aff0dc5f71635c0dcef1b25f1cb6523753918a"
         ]
       ]
     },
@@ -4829,6 +4855,33 @@
         ]
       ]
     },
+    "src/inbound/socks_udp.rs": {
+      "owner": "socks_udp",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "send",
+          "let reply = self.replies.spawn(deliver(rx, self.socket.clone(), client, alias, self.table.markers.clone(), activity.clone()));",
+          1,
+          "3cd3e678c669a149c3b636ea2984690aa08acbc448a02743dc29f1e0053446ee"
+        ],
+        [
+          "socket-create",
+          "associate",
+          "let socket = UdpSocket::bind((local.ip(), 0)).await?;",
+          1,
+          "4e7e14780aadeff2bb702d17e8f8585b7aad8a566541dc6241034a1e947982dc"
+        ],
+        [
+          "timer",
+          "run",
+          "let mut cleanup = tokio::time::interval(Duration::from_millis(250));",
+          1,
+          "9bc555883f72fe40a5738a52cdeb329e027ffa54162c7d1b6e9de3028f149516"
+        ]
+      ]
+    },
     "src/inbound.rs": {
       "owner": "inbound",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -4839,27 +4892,6 @@
           "tokio::spawn(async move {",
           1,
           "9d7ffa93a26d9d61705679cd08e78f7b16f0c616527243b9222806d8d6f27172"
-        ],
-        [
-          "async",
-          "socks5_udp_associate",
-          "let reply = replies.spawn(async move {",
-          1,
-          "e8070370e9044a45d5c3e0c09e1c0c147b6d475ee973d61c696510263bdb3b9d"
-        ],
-        [
-          "socket-create",
-          "socks5_udp_associate",
-          "let relay = Arc::new(UdpSocket::bind((sock.local_addr()?.ip(), 0)).await?);",
-          1,
-          "4220bef5fa470082310ae221ab12fdd1f30843236b991f767fb8741dfff5b268"
-        ],
-        [
-          "timer",
-          "socks5_udp_associate",
-          "let mut cleanup = tokio::time::interval(std::time::Duration::from_millis(250));",
-          1,
-          "956dae1e62224190403180365f127e9523e909cb5ac1f13313476c0ff4d9e954"
         ]
       ]
     },
@@ -4922,38 +4954,24 @@
         ],
         [
           "async",
-          "run",
+          "serve",
           "tasks.spawn(api::serve(addr, reloader.clone()));",
           1,
           "72cdad297fd5b8a12da6d79af0aab9bac8c08d29b655b76b8b37270d8f24a382"
         ],
         [
           "async",
-          "run",
+          "serve",
           "tasks.spawn(inbound::serve(\"HTTP\", addr, handle.clone(), inbound::Protocol::Http));",
           1,
           "6cb926ef17ae03e5a11316c8b341508511605644c0cb829fdafdd91b2f4a37b7"
         ],
         [
           "async",
-          "run",
+          "serve",
           "tasks.spawn(inbound::serve(\"SOCKS5\", addr, handle.clone(), inbound::Protocol::Socks5));",
           1,
           "93044083d821209cd434e0067fa9558883014aa27f00a1a0f12ddfac364c0825"
-        ],
-        [
-          "async",
-          "run",
-          "tokio::task::spawn_blocking(move || history.flush()).await?;",
-          3,
-          "5127f4cf0cbc9a6366ed3b0676aff0dc5f71635c0dcef1b25f1cb6523753918a"
-        ],
-        [
-          "async",
-          "run",
-          "tokio::task::spawn_blocking(move || privileged::serve(stream, privileged::Host::system())).await??;",
-          1,
-          "1e26009877d5578b21e69301de01f896ec1777032656cfbac9db4ec77816f25b"
         ],
         [
           "async",
@@ -4978,8 +4996,21 @@
         ]
       ]
     },
-    "src/mitm.rs": {
-      "owner": "mitm",
+    "src/mitm/http3.rs": {
+      "owner": "http3",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "serve",
+          "tokio::spawn(async move {",
+          1,
+          "5706e23172ab5088e24ced2bd6c44636866fca969b6ee20c2138f77b74112550"
+        ]
+      ]
+    },
+    "src/mitm/session.rs": {
+      "owner": "session",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
@@ -4998,23 +5029,10 @@
         ],
         [
           "async",
-          "forward",
+          "switch_protocols",
           "tokio::spawn(async move {",
           1,
-          "d11c4015726c20bf3db6a0f644f4e8affffe91b8ffb668ac26ace23fb2a9a553"
-        ]
-      ]
-    },
-    "src/mitm_h3.rs": {
-      "owner": "mitm_h3",
-      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "serve",
-          "tokio::spawn(async move {",
-          1,
-          "5706e23172ab5088e24ced2bd6c44636866fca969b6ee20c2138f77b74112550"
+          "dc8e5b4b47ecd8cb654cf707ecbb7f89d5d6a429d0d4aaa1bfa4dcbb069e5f8c"
         ]
       ]
     },

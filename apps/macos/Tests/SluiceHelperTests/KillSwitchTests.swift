@@ -18,7 +18,7 @@ final class KillSwitchTests: XCTestCase {
         for net in ["127.0.0.0/8", "192.168.0.0/16", "fe80::/10"] { XCTAssertTrue(lines[0].contains(net), net) }
     }
 
-    /// 2026-11-25: Surge held utun6 on 198.18.0.1 while Sluice's core was down; the old
+    /// Surge held utun6 on 198.18.0.1 while Sluice's core was down; the old
     /// address rule let user traffic out through it. With no Sluice core nothing passes.
     func testWithoutARunningCoreNoTunnelPasses() {
         let lines = KillSwitch.rules(tunnel: nil, captiveAgent: nil).split(separator: "\n").map(String.init).filter { !$0.hasPrefix("#") && !$0.isEmpty }
@@ -28,7 +28,7 @@ final class KillSwitchTests: XCTestCase {
         XCTAssertEqual(KillSwitch.rules(tunnel: "utun7; pass out all"), KillSwitch.rules(tunnel: nil), "an invalid name is no tunnel")
     }
 
-    /// 12-21: with the kill switch on, the Wi-Fi login window never came and every join asked
+    /// With the kill switch on, the Wi-Fi login window never came and every join asked
     /// for the login again: the system's check was let out only while the core's verdict said
     /// "web login", so it was refused as macOS checked on joining and right after the login.
     /// It now passes at all times, on 80 and 443 only, and by that account only.

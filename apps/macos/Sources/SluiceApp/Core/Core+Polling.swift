@@ -226,7 +226,7 @@ extension Core {
     var realSubscriptions: [SubscriptionStatus] { subscriptions.filter { !$0.isTemplate } }
 
     /// A reference into a template (`@<template>/group/香港`, `@<template>/node`): the template's
-    /// own groups and nodes, never listed as the profile's (VM round 13: ⌘K offered “Sluice 模板 /
+    /// own groups and nodes, never listed as the profile's (⌘K offered “Sluice 模板 /
     /// 香港 · 策略组” as a node and the status menu showed two groups named AI).
     func isTemplateReference(_ name: String) -> Bool {
         Self.isTemplateReference(name, templates: Set(subscriptions.filter(\.isTemplate).map(\.group)))
@@ -452,7 +452,7 @@ extension Core {
             }
             // An attached core (no process of ours to watch) is gone when its API stops answering:
             // three missed reads in a row end it as an owned core's exit does, so nothing reads
-            // “运行中” or records failed tests against nodes afterwards (todo 29).
+            // “运行中” or records failed tests against nodes afterwards.
             if attachment != nil, let api, state == .running, tick % 2 == 0 {
                 if (try? await api.status()) == nil { attachedMisses += 1 } else { attachedMisses = 0 }
                 guard monitoringID == generation else { return }

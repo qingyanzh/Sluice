@@ -144,7 +144,7 @@ final class EgressGuardTests: XCTestCase {
         }
         XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "the exit of Node is not checked yet"), running: true, now: now).0, "已核实",
                        "waiting for the first check after a launch is not a block once the exit is verified")
-        // The word is the check's state, never an event (VM round 13): refusals are the count.
+        // The word is the check's state, never an event: refusals are the count.
         XCTAssertEqual(EgressGuardPresentation.badge(try status(reason: "exit 198.51.100.4 of Node is outside 203.0.113.7/32"), running: true, now: now).0, "已核实")
     }
 
@@ -188,7 +188,7 @@ final class EgressGuardTests: XCTestCase {
         XCTAssertEqual(offs(), before)
     }
 
-    /// 2026-11-24: enhanced mode failed to start (the root core could not read the MITM CA),
+    /// Enhanced mode failed to start (the root core could not read the MITM CA),
     /// the switch rolled the profile back, and the kill switch was lifted with it: guarded
     /// apps went out directly with the Mac's own address. A failure never lifts it.
     func testAFailedEnhancedStartHoldsTrafficBackInsteadOfLiftingTheKillSwitch() {

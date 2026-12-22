@@ -81,10 +81,10 @@ private struct SystemGlassButton: View {
         .buttonBorderShape(circle ? .circle : .automatic)
         if circle {
             // A symbol alone in content: borderless, neutral ink;
-            // as a washed capsule it read as an action (VM 12-15, the group editor's “−”).
+            // as a washed capsule it read as an action (the group editor's “−”).
             button.buttonStyle(.borderless).foregroundStyle(DS.ink2)
         } else {
-            // The theme's buttons in content (12-12, user: the grey bezels read as unfinished):
+            // The theme's buttons in content (grey bezels read as unfinished):
             // the main action solid theme blue, the others theme-blue words on a faint wash. In a
             // page's or the settings' rows there is no main action: each row's button is the
             // wash (“设置里面还存在多种样式的按钮”, solid, washed and bare symbols in
@@ -237,7 +237,7 @@ struct ThemeCapsule: View {
         // Disabled: the same capsule, faded (a grey capsule read as another kind of
         // button beside the washed ones).
         // A disabled main action is the washed one faded too: a faded solid blue with white words
-        // still read as usable in dark mode (review).
+        // still read as usable in dark mode.
         // Every action but the page's main one on the neutral fill, words in ink: the blue wash on
         // every button made each page a field of blue pills; blue is
         // the main action's alone, as in the system's dialogs.
@@ -311,8 +311,8 @@ enum AccentRole {
     case unread
     /// The filled part of a share or progress bar (`ThemeBar`).
     case progress
-    /// The one data colour on a chart: the chosen mark, the rest neutral (visual direction 5,
-    /// 12-17: per-series hues read as lilac, pink and teal that meant nothing).
+    /// The one data colour on a chart: the chosen mark, the rest neutral (per-series hues read as
+    /// lilac, pink and teal that meant nothing).
     case data
 
     var color: Color { DS.accent }

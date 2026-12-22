@@ -13,8 +13,8 @@ struct FormSaveRow: View {
     let running: Bool
     let revert: () -> Void
     let save: () -> Void
-    /// Only the page on screen answers ⌘S: a page kept alive out of sight must not (VM 12-12,
-    /// a kept page's section saved its own stale copy of the profile).
+    /// Only the page on screen answers ⌘S: a page kept alive out of sight must not (a kept page's
+    /// section saved its own stale copy of the profile).
     @Environment(\.pageActive) private var pageActive
 
     var body: some View {
@@ -64,7 +64,7 @@ extension Core {
 /// `@AppStorage` keeps it, same key, so what people chose stays). Not `@AppStorage`: a `Data` value
 /// there reads as changed on every write to the store under any key, so each page switch (which
 /// stores the page) re-evaluated every page holding one, kept pages behind the current one
-/// included, with their rows, sort and tables (12-20, measured in the panel). This reads its key
+/// included, with their rows, sort and tables (measured in the panel). This reads its key
 /// once and changes only when its own value does. For keys only the view itself writes.
 @MainActor @propertyWrapper struct StoredData: DynamicProperty {
     @Environment(Core.self) private var core

@@ -468,7 +468,7 @@ fn k3_contract_file_matches_the_core() {
     assert_eq!(&serde_json::to_value(&result).unwrap(), expected);
 }
 
-/// VM round 21: a check the egress guard refuses is skipped with the guard's reason, never sent
+/// A check the egress guard refuses is skipped with the guard's reason, never sent
 /// to REJECT (it read “无法访问 · 节点拒绝转发 · 经 REJECT”); a check whose decided node is the
 /// failed exit is skipped too, by the route the core decided (the guard's included).
 #[tokio::test]
@@ -490,14 +490,14 @@ async fn k3_guard_refusal_and_failed_exit_skip_the_check() {
     assert_eq!(skip_reason(Some(&decision), "DIRECT", None, Some("Bad")), None, "another node than the failed one");
     assert_eq!(skip_reason(Some(&decision), "Bad", None, Some("Bad")), Some(("exit_failed", None)));
     assert_eq!(skip_reason(Some(&decision), "Bad", None, None), None, "exit checks pass no failed exit");
-    // VM round 22: the failed exit comes before the guard's refusal of the same node.
+    // The failed exit comes before the guard's refusal of the same node.
     let refused = crate::router::preview_route(router.decide_with(&Target::new("chatgpt.com", 443), &crate::rule::ConnInfo::default())).await.unwrap();
     assert_eq!(refused.outbound, "REJECT");
     assert_eq!(skip_reason(Some(&refused), "REJECT", router.preview_leaf(&refused.policy).as_deref(), Some("Bad")), Some(("exit_failed", None)));
     assert_eq!(skip_reason(Some(&refused), "REJECT", router.preview_leaf(&refused.policy).as_deref(), Some("Other")).map(|s| s.0), Some("guard_refused"));
 }
 
-/// VM round 22: the skips come before the cache. A cached timeout through the node that is now
+/// The skips come before the cache. A cached timeout through the node that is now
 /// the failed exit is not served as current, a guard's refusal is reported even with an older
 /// answer cached, and offline nothing cached is served.
 #[tokio::test]

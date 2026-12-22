@@ -146,7 +146,7 @@ struct TokenUsageSection: View {
         let buckets = report.buckets(scale)
         let current = buckets.first { $0.start == chosen } ?? buckets.last
         // The page's one line first (what is counted), then the period's readings over the
-        // chart, then one list per breakdown, all in one column (visual direction).
+        // chart, then one list per breakdown, all in one column.
         Section {} footer: { Text(origin).font(DS.body) }
         Section {
             summary(current)
@@ -242,7 +242,7 @@ struct TokenUsageSection: View {
             AxisMarks { value in
                 if let label = value.as(String.self), shownLabels.contains(label) {
                     // At its own width: a bar's band is narrower than "Today", which the system
-                    // label cut to "Tod…" (English, VM).
+                    // label cut to "Tod…" (English).
                     AxisValueLabel(collisionResolution: .disabled) { Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize() }
                 }
             }

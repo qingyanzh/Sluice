@@ -177,7 +177,7 @@ final class CodexExtensionTests: XCTestCase {
         return CodexExtensionManager.preview(CodexSnapshot(accounts: [account, other], currentID: account.id, desktopRunning: true, credentialWarning: nil))
     }
 
-    /// The accounts page's one line (12-18, after Claude's usage page): how many accounts and the
+    /// The accounts page's one line (after Claude's usage page): how many accounts and the
     /// one open now; while the open one is past the alert line, the alert's sentence alone.
     @MainActor func testTheAccountsLineSaysWhatIsInEffect() {
         func header(_ count: Int, _ summary: String?, alerting: Bool = false) -> SavedAccountsHeader {

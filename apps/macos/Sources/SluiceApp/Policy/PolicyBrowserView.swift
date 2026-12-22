@@ -85,7 +85,7 @@ struct PolicyView: View {
     @State private var document = StructuredConfig("")
     /// The one sheet the page shows, if any: the editor or a group's references. One `.sheet` for
     /// both (two sheet modifiers on one view are a known SwiftUI conflict: a sheet left marked
-    /// shown blocked every other, and nothing opened until the app restarted, 12-10 in the VM).
+    /// shown blocked every other, and nothing opened until the app restarted).
     @State private var sheet: PolicySheet?
     private var editing: PolicyEditRequest? {
         get { if case .edit(let request) = sheet { request } else { nil } }
@@ -97,7 +97,7 @@ struct PolicyView: View {
     }
     /// Groups opened in the table (their members shown).
     /// The groups people expanded, kept across visits as the nodes page keeps its sources
-    /// (todo 26: a page switch collapsed them all).
+    /// (a page switch collapsed them all).
     @AppStorage("policy.expandedGroups") private var expandedStore = ""
     private var expandedGroups: Set<String> {
         get { Set(expandedStore.split(separator: "\n").map(String.init)) }
@@ -435,7 +435,7 @@ struct PolicyView: View {
                 }
                 if !unused.isEmpty {
                     // The system's collapsible section. Its rows sit one outline level in, as
-                    // in any macOS outline table with sections: kept (12-11: a hand-made header
+                    // in any macOS outline table with sections: kept (a hand-made header
                     // to avoid it still indented, and left an empty row under it).
                     Section(isExpanded: Binding(get: { showUnused || !filter.isEmpty }, set: { showUnused = $0 })) {
                         ForEach(unused) { row in
@@ -445,7 +445,7 @@ struct PolicyView: View {
                         }
                     } header: {
                         // The system toggles a section only from its hover chevron; a click on the
-                        // title did nothing (VM round 25), so the title toggles it too.
+                        // title did nothing, so the title toggles it too.
                         Text(verbatim: L("未被规则引用的组 · \(DisplayFormat.count(unused.count))"))
                             .contentShape(Rectangle())
                             .onTapGesture { if filter.isEmpty { showUnused.toggle() } }

@@ -6,7 +6,7 @@ import SwiftUI
         let title: String
         let verdict: Verdict
         /// The verdict's colour, protecting in green (all in black and white the page
-        /// did not say at a glance that it protects; the quiet ink of 12-18 is gone).
+        /// did not say at a glance that it protects).
         var tone: Color { verdict.color }
         let icon: String
         let subline: String
@@ -40,7 +40,7 @@ import SwiftUI
             : waiting != nil ? (waiting ?? "", .attention, "wifi.exclamationmark")
             : unverified.map { ($0.word, .attention, "exclamationmark.shield.fill") }
             // A check in progress says the guards' own word (`state`, “检测中”), as the guard rows,
-            // the activity card and its inspector do (VM round 16: the desktop card read
+            // the activity card and its inspector do (the desktop card read
             // 正在检测出口 beside the activity card's 检测中 for one state).
             ?? (checking ? (guards.first(where: \.checking)?.word ?? L("检测中"), .neutral, "arrow.clockwise")
             : core.guardCoverageGap != nil ? ("部分生效", .attention, "checkmark.shield.fill")
@@ -69,7 +69,7 @@ import SwiftUI
 
     /// A guard's state in one word, the one owner every page reads (the guard page's
     /// header and service table, the desktop card, the activity exit card's tag and its
-    /// inspector; VM round 13 saw 外网不可达, 正在检测, 正在拦截 and 请求已拦截 for one guard while
+    /// inspector; separate wordings once gave 外网不可达, 正在检测, 正在拦截 and 请求已拦截 for one guard while
     /// the activity page said 检测失败). It is the state of the exit check, never an event: how
     /// many requests were refused is the count beside it (`GuardStatus.Guard.refusals`).
     /// The word is the node's (`GuardNodeVerdict.short`) for the node the guard's group uses now

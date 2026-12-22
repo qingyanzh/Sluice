@@ -163,6 +163,122 @@ impl NodeScope {
     }
 }
 
+const SECTIONS: [&str; 18] = [
+    "General",
+    "Proxy",
+    "Proxy Group",
+    "Subscription",
+    "Host",
+    "Network DNS",
+    "DNS Rule",
+    "DNS Fallback",
+    "Rule",
+    "MITM",
+    "URL Rewrite",
+    "Header Rewrite",
+    "Body Rewrite",
+    "Map Local",
+    "Egress Guard",
+    "Node Scope",
+    "Module",
+    "Script",
+];
+
+const MITM_OPTIONS: [&str; 9] = ["hostname", "ca-p12", "ca-passphrase", "ca-cert", "ca-key", "skip-server-cert-verify", "h2", "enable", "http-capture"];
+
+/// One line of a profile. It prints as where it stands, never as its text: a line may hold a
+/// node's credentials, and what is wrong with it goes to logs and reports.
+struct Line<'a> {
+    number: usize,
+    text: &'a str,
+}
+
+impl std::fmt::Display for Line<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "line {}", self.number)
+    }
+}
+
+impl<'a> Line<'a> {
+    fn pair(&self) -> Result<(&'a str, &'a str)> {
+        split_kv(self.text).with_context(|| self.to_string())
+    }
+}
+
+impl General {
+    /// One `key = value` of `[General]`.
+    fn set(&mut self, line: &Line, key: &str, v: &str) -> Result<()> {
+        let on = || matches!(v, "true" | "1");
+        // Only true, 1, false and 0; `None` for anything else.
+        let switch = || match v {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
+        };
+        match key {
+            "scripting" => match v {
+                "true" => self.scripting = Some(true),
+                "false" => self.scripting = Some(false),
+                _ => bail!("scripting must be true or false"),
+            },
+            "http-listen" => self.http_listen = Some(listen_addr(v)),
+            "socks5-listen" => self.socks5_listen = Some(listen_addr(v)),
+            "api-listen" => self.api_listen = Some(listen_addr(v)),
+            "geoip-db" => self.geoip_db = Some(v.to_string()),
+            "geosite-db" => self.geosite_db = Some(v.to_string()),
+            "asn-db" => self.asn_db = Some(v.to_string()),
+            "loglevel" => self.loglevel = Some(v.to_string()),
+            "ipv6" => self.ipv6 = Some(switch().ok_or_else(|| anyhow!("invalid ipv6 value {v:?}"))?),
+            "dns-ipv6" => self.dns_ipv6 = Some(switch().ok_or_else(|| anyhow!("invalid dns-ipv6 value"))?),
+            "sniff-tls" | "sniff-http" | "sniff-quic" => {
+                let ranges = list(v).iter().map(|port| crate::rule::PortRange::parse(port)).collect::<Result<_>>()?;
+                match key {
+                    "sniff-tls" => self.sniff_tls = ranges,
+                    "sniff-http" => self.sniff_http = ranges,
+                    _ => self.sniff_quic = ranges,
+                }
+            }
+            "enhanced-mode" => self.enhanced_mode = on(),
+            "enhanced-backend" => {
+                if !matches!(v, "helper" | "network-extension") {
+                    bail!("invalid enhanced-backend");
+                }
+                self.enhanced_backend = Some(v.into());
+            }
+            "tun-mtu" => self.tun_mtu = Some(v.parse().map_err(|_| anyhow!("bad tun-mtu")).with_context(|| line.to_string())?),
+            "fake-ip-range" => self.fake_ip_range = Some(v.to_string()),
+            "rule-set-update-interval" => {
+                self.rule_set_update_interval = Some(v.parse().map_err(|_| anyhow!("bad rule-set-update-interval")).with_context(|| line.to_string())?)
+            }
+            "dns-server" => self.dns_server = list(v).into_iter().filter(|s| s != "system").collect(),
+            "dns-bootstrap-server" => self.dns_bootstrap = list(v),
+            "dns-bootstrap-system-fallback" => self.dns_bootstrap_system_fallback = on(),
+            "encrypted-dns-server" => self.encrypted_dns_server = list(v),
+            "encrypted-dns-follow-outbound-mode" => self.encrypted_dns_follow_outbound_mode = on(),
+            "hijack-dns" => self.hijack_dns = list(v),
+            "always-real-ip" => self.always_real_ip = list(v),
+            "allow-lan" => self.allow_lan = switch().ok_or_else(|| anyhow!("{line}: allow-lan must be true or false"))?,
+            "gateway-mode" => self.gateway_mode = switch().ok_or_else(|| anyhow!("{line}: gateway-mode must be true or false"))?,
+            "lan-allowed-ips" => {
+                let ranges = list(v);
+                for range in &ranges {
+                    crate::rule::Cidr::parse(range).with_context(|| format!("{line}: lan-allowed-ips {range:?}"))?;
+                }
+                self.lan_allowed_ips = ranges;
+            }
+            "lan-auth" => {
+                let (user, pass) =
+                    v.split_once(':').filter(|(u, p)| !u.is_empty() && !p.is_empty()).ok_or_else(|| anyhow!("{line}: lan-auth must be user:password"))?;
+                self.lan_auth = Some((user.to_string(), pass.to_string()));
+            }
+            "tun-included-routes" => self.tun_included_routes = list(v),
+            "tun-excluded-routes" => self.tun_excluded_routes = list(v),
+            _ => bail!("{line}: unsupported [General] option {key:?}"),
+        }
+        Ok(())
+    }
+}
+
 fn split_kv(line: &str) -> Result<(&str, &str)> {
     let (k, v) = line.split_once('=').ok_or_else(|| anyhow!("expected `key = value`"))?;
     Ok((k.trim(), v.trim()))
@@ -205,255 +321,24 @@ impl Config {
 
     fn parse_lines(text: &str, at: &std::cell::Cell<usize>) -> Result<Self> {
         let mut cfg = Config { mitm: crate::mitm::MitmConfig::new(), ..Config::default() };
-        let mut section = String::new();
+        let mut section = "";
         for (i, raw) in text.lines().enumerate() {
             at.set(i + 1);
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with("//") {
+            let line = Line { number: i + 1, text: raw.trim() };
+            if line.text.is_empty() || line.text.starts_with('#') || line.text.starts_with(';') || line.text.starts_with("//") {
                 continue;
             }
-            if line.starts_with('[') && line.ends_with(']') {
-                section = line[1..line.len() - 1].trim().to_string();
-                if !matches!(
-                    section.as_str(),
-                    "General"
-                        | "Proxy"
-                        | "Proxy Group"
-                        | "Subscription"
-                        | "Host"
-                        | "Network DNS"
-                        | "DNS Rule"
-                        | "DNS Fallback"
-                        | "Rule"
-                        | "MITM"
-                        | "URL Rewrite"
-                        | "Header Rewrite"
-                        | "Body Rewrite"
-                        | "Map Local"
-                        | "Egress Guard"
-                        | "Node Scope"
-                        | "Module"
-                        | "Script"
-                ) {
-                    bail!("line {}: unsupported section [{}]", i + 1, section);
+            if line.text.starts_with('[') && line.text.ends_with(']') {
+                section = line.text[1..line.text.len() - 1].trim();
+                if !SECTIONS.contains(&section) {
+                    bail!("{line}: unsupported section [{section}]");
                 }
                 if section == "Node Scope" {
                     cfg.node_scope.get_or_insert_with(NodeScope::default);
                 }
                 continue;
             }
-            // Never echo a whole config line: proxy credentials may be present.
-            let ctx = || format!("line {}", i + 1);
-            match section.as_str() {
-                "General" => {
-                    let (k, v) = split_kv(line).with_context(ctx)?;
-                    let g = &mut cfg.general;
-                    match k {
-                        "scripting" => {
-                            g.scripting = Some(match v {
-                                "true" => true,
-                                "false" => false,
-                                _ => bail!("scripting must be true or false"),
-                            })
-                        }
-                        "http-listen" => g.http_listen = Some(listen_addr(v)),
-                        "socks5-listen" => g.socks5_listen = Some(listen_addr(v)),
-                        "api-listen" => g.api_listen = Some(listen_addr(v)),
-                        "geoip-db" => g.geoip_db = Some(v.to_string()),
-                        "geosite-db" => g.geosite_db = Some(v.to_string()),
-                        "asn-db" => g.asn_db = Some(v.to_string()),
-                        "loglevel" => g.loglevel = Some(v.to_string()),
-                        "ipv6" => {
-                            g.ipv6 = Some(match v {
-                                "true" | "1" => true,
-                                "false" | "0" => false,
-                                _ => bail!("invalid ipv6 value {v:?}"),
-                            })
-                        }
-                        "dns-ipv6" => {
-                            g.dns_ipv6 = Some(match v {
-                                "true" | "1" => true,
-                                "false" | "0" => false,
-                                _ => bail!("invalid dns-ipv6 value"),
-                            })
-                        }
-                        "sniff-tls" | "sniff-http" | "sniff-quic" => {
-                            let ranges = list(v).iter().map(|port| crate::rule::PortRange::parse(port)).collect::<Result<_>>()?;
-                            match k {
-                                "sniff-tls" => g.sniff_tls = ranges,
-                                "sniff-http" => g.sniff_http = ranges,
-                                _ => g.sniff_quic = ranges,
-                            }
-                        }
-                        "enhanced-mode" => g.enhanced_mode = matches!(v, "true" | "1"),
-                        "enhanced-backend" => {
-                            if !matches!(v, "helper" | "network-extension") {
-                                bail!("invalid enhanced-backend");
-                            }
-                            g.enhanced_backend = Some(v.into());
-                        }
-                        "tun-mtu" => g.tun_mtu = Some(v.parse().map_err(|_| anyhow!("bad tun-mtu")).with_context(ctx)?),
-                        "fake-ip-range" => g.fake_ip_range = Some(v.to_string()),
-                        "rule-set-update-interval" => {
-                            g.rule_set_update_interval = Some(v.parse().map_err(|_| anyhow!("bad rule-set-update-interval")).with_context(ctx)?)
-                        }
-                        "dns-server" => g.dns_server = v.split(',').map(str::trim).filter(|s| !s.is_empty() && *s != "system").map(String::from).collect(),
-                        "dns-bootstrap-server" => g.dns_bootstrap = list(v),
-                        "dns-bootstrap-system-fallback" => g.dns_bootstrap_system_fallback = matches!(v, "true" | "1"),
-                        "encrypted-dns-server" => g.encrypted_dns_server = list(v),
-                        "encrypted-dns-follow-outbound-mode" => g.encrypted_dns_follow_outbound_mode = matches!(v, "true" | "1"),
-                        "hijack-dns" => g.hijack_dns = list(v),
-                        "always-real-ip" => g.always_real_ip = list(v),
-                        "allow-lan" => {
-                            g.allow_lan = match v {
-                                "true" | "1" => true,
-                                "false" | "0" => false,
-                                _ => bail!("{}: allow-lan must be true or false", ctx()),
-                            }
-                        }
-                        "gateway-mode" => {
-                            g.gateway_mode = match v {
-                                "true" | "1" => true,
-                                "false" | "0" => false,
-                                _ => bail!("{}: gateway-mode must be true or false", ctx()),
-                            }
-                        }
-                        "lan-allowed-ips" => {
-                            let ranges = list(v);
-                            for range in &ranges {
-                                crate::rule::Cidr::parse(range).with_context(|| format!("{}: lan-allowed-ips {range:?}", ctx()))?;
-                            }
-                            g.lan_allowed_ips = ranges;
-                        }
-                        "lan-auth" => {
-                            let (user, pass) = v
-                                .split_once(':')
-                                .filter(|(u, p)| !u.is_empty() && !p.is_empty())
-                                .ok_or_else(|| anyhow!("{}: lan-auth must be user:password", ctx()))?;
-                            g.lan_auth = Some((user.to_string(), pass.to_string()));
-                        }
-                        "tun-included-routes" => g.tun_included_routes = list(v),
-                        "tun-excluded-routes" => g.tun_excluded_routes = list(v),
-                        _ => bail!("line {}: unsupported [General] option {k:?}", i + 1),
-                    }
-                }
-                "Proxy" => cfg.proxies.push(parse_proxy(line).with_context(ctx)?),
-                "Proxy Group" => {
-                    let group = parse_group(line).with_context(ctx)?;
-                    if group.policy_path.is_some() || group.import_groups || group.import_rules || group.template {
-                        bail!("{}: policy-path, import-groups, import-rules and template belong in [Subscription]", ctx());
-                    }
-                    cfg.groups.push(group);
-                }
-                "Subscription" => {
-                    let (name, params) = split_kv(line).with_context(ctx)?;
-                    if name.is_empty() || name.contains(['|', ',', '=', '\r', '\n']) {
-                        bail!("{}: invalid subscription name", ctx());
-                    }
-                    let group = parse_group(&format!("{name} = select, {params}")).with_context(ctx)?;
-                    let path = group.policy_path.ok_or_else(|| anyhow!("{}: subscription needs policy-path", ctx()))?;
-                    if path.is_empty() || !group.options.is_empty() || !group.sources.is_empty() {
-                        bail!("{}: subscription only accepts source parameters", ctx());
-                    }
-                    cfg.providers.push(SubscriptionDef {
-                        name: name.into(),
-                        path,
-                        user_agent: group.user_agent,
-                        filter: group.policy_filter,
-                        exclude: group.policy_exclude,
-                        update_interval_secs: group.update_interval_secs,
-                        template: group.template,
-                    });
-                    // Groups and rules come only from a Sluice template, and a template brings both.
-                    if (group.import_groups || group.import_rules || group.template) && !(group.import_groups && group.import_rules && group.template) {
-                        bail!("{}: template=true, import-groups=true and import-rules=true go together", ctx());
-                    }
-                }
-                "Host" => {
-                    let (k, v) = split_kv(line).with_context(ctx)?;
-                    cfg.hosts.push((k.to_string(), v.to_string()));
-                }
-                "Node Scope" => {
-                    let (k, v) = split_kv(line).with_context(ctx)?;
-                    let value = unquote(v).trim().to_string();
-                    if value.is_empty() {
-                        bail!("{}: [Node Scope] needs a value", ctx());
-                    }
-                    let scope = cfg.node_scope.get_or_insert_with(NodeScope::default);
-                    match k {
-                        "subscription" => scope.subscriptions.push(value),
-                        "node" => scope.nodes.push(value),
-                        other => bail!("{}: [Node Scope] takes subscription = <name> or node = <name or kind|server|port>, not {other:?}", ctx()),
-                    }
-                }
-                "Network DNS" => {
-                    let (k, v) = split_kv(line).with_context(ctx)?;
-                    if !k.contains(':') {
-                        bail!("line {}: [Network DNS] needs a condition such as SSID:Home or TYPE:WIRED", i + 1);
-                    }
-                    crate::policy::validate_condition(k).with_context(ctx)?;
-                    if v.split(',').all(|s| s.trim().is_empty()) {
-                        bail!("line {}: [Network DNS] {k} lists no DNS server", i + 1);
-                    }
-                    cfg.network_dns.push((k.to_string(), v.to_string()));
-                }
-                "DNS Rule" => cfg.dns_rules.push(serde_json::from_str(line).with_context(ctx)?),
-                "DNS Fallback" => {
-                    let fallback = serde_json::from_str(line).with_context(ctx)?;
-                    if cfg.dns_fallback.replace(fallback).is_some() {
-                        bail!("[DNS Fallback] accepts one configuration");
-                    }
-                }
-                "Rule" => match line.split_once(',').filter(|(kind, _)| kind.trim().eq_ignore_ascii_case("SUBSCRIPTION-RULES")) {
-                    // Filled in from the subscription when it is loaded.
-                    Some((_, rest)) => {
-                        let mut parts = rest.split(',').map(str::trim);
-                        let name = parts.next().unwrap_or_default().to_string();
-                        let mut skip = Vec::new();
-                        for part in parts {
-                            match part.split_once('=') {
-                                Some(("skip", ids)) => skip.extend(ids.split('|').map(str::trim).filter(|id| !id.is_empty()).map(String::from)),
-                                _ => bail!("{}: SUBSCRIPTION-RULES only accepts skip=<id>|<id>", ctx()),
-                            }
-                        }
-                        if name.is_empty() {
-                            bail!("{}: SUBSCRIPTION-RULES needs a subscription name", ctx());
-                        }
-                        cfg.rule_imports.push((cfg.rules.len(), name, skip));
-                    }
-                    None => cfg.rules.push(Rule::parse(line).with_context(ctx)?),
-                },
-                "MITM" => {
-                    let (k, v) = split_kv(line).with_context(ctx)?;
-                    if !matches!(
-                        k,
-                        "hostname" | "ca-p12" | "ca-passphrase" | "ca-cert" | "ca-key" | "skip-server-cert-verify" | "h2" | "enable" | "http-capture"
-                    ) {
-                        bail!("line {}: unsupported [MITM] option {k:?}", i + 1);
-                    }
-                    cfg.mitm.set(k, v);
-                }
-                "Egress Guard" => cfg.guard.set(line).with_context(ctx)?,
-                "Script" => {
-                    let script = crate::script::ScriptConfig::parse(line).with_context(ctx)?;
-                    if cfg.scripts.iter().any(|s| s.name == script.name) {
-                        bail!("duplicate script name {:?}", script.name);
-                    }
-                    cfg.scripts.push(script);
-                }
-                "Module" => {
-                    let module = crate::module::ModuleDef::parse(line).with_context(ctx)?;
-                    if cfg.modules.iter().any(|m| m.name == module.name) {
-                        bail!("{}: module {:?} is listed twice", ctx(), module.name);
-                    }
-                    cfg.modules.push(module);
-                }
-                "Map Local" => cfg.rewrites.local.push(crate::map_local::MapLocal::parse(line).with_context(ctx)?),
-                "URL Rewrite" => cfg.rewrites.url.push(crate::rewrite::UrlRewrite::parse(line).with_context(ctx)?),
-                "Header Rewrite" => cfg.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(line).with_context(ctx)?),
-                "Body Rewrite" => cfg.rewrites.body.push(crate::rewrite::BodyRewrite::parse(line).with_context(ctx)?),
-                _ => bail!("line {}: entry outside a section", i + 1),
-            }
+            cfg.add(section, &line)?;
         }
         at.set(0);
         crate::sysnet::RoutePlan::new(
@@ -468,6 +353,145 @@ impl Config {
         }
         cfg.source = text.to_string();
         Ok(cfg)
+    }
+
+    /// Reads one entry of `section`.
+    fn add(&mut self, section: &str, line: &Line) -> Result<()> {
+        let at = || line.to_string();
+        let text = line.text;
+        match section {
+            "General" => {
+                let (key, value) = line.pair()?;
+                self.general.set(line, key, value)?;
+            }
+            "Proxy" => self.proxies.push(parse_proxy(text).with_context(at)?),
+            "Proxy Group" => {
+                let group = parse_group(text).with_context(at)?;
+                if group.policy_path.is_some() || group.import_groups || group.import_rules || group.template {
+                    bail!("{line}: policy-path, import-groups, import-rules and template belong in [Subscription]");
+                }
+                self.groups.push(group);
+            }
+            "Subscription" => self.add_subscription(line)?,
+            "Host" => {
+                let (key, value) = line.pair()?;
+                self.hosts.push((key.to_string(), value.to_string()));
+            }
+            "Node Scope" => self.add_node_scope(line)?,
+            "Network DNS" => self.add_network_dns(line)?,
+            "DNS Rule" => self.dns_rules.push(serde_json::from_str(text).with_context(at)?),
+            "DNS Fallback" => {
+                if self.dns_fallback.replace(serde_json::from_str(text).with_context(at)?).is_some() {
+                    bail!("[DNS Fallback] accepts one configuration");
+                }
+            }
+            "Rule" => self.add_rule(line)?,
+            "MITM" => {
+                let (key, value) = line.pair()?;
+                if !MITM_OPTIONS.contains(&key) {
+                    bail!("{line}: unsupported [MITM] option {key:?}");
+                }
+                self.mitm.set(key, value);
+            }
+            "Egress Guard" => self.guard.set(text).with_context(at)?,
+            "Script" => {
+                let script = crate::script::ScriptConfig::parse(text).with_context(at)?;
+                if self.scripts.iter().any(|s| s.name == script.name) {
+                    bail!("duplicate script name {:?}", script.name);
+                }
+                self.scripts.push(script);
+            }
+            "Module" => {
+                let module = crate::module::ModuleDef::parse(text).with_context(at)?;
+                if self.modules.iter().any(|m| m.name == module.name) {
+                    bail!("{line}: module {:?} is listed twice", module.name);
+                }
+                self.modules.push(module);
+            }
+            "Map Local" => self.rewrites.local.push(crate::map_local::MapLocal::parse(text).with_context(at)?),
+            "URL Rewrite" => self.rewrites.url.push(crate::rewrite::UrlRewrite::parse(text).with_context(at)?),
+            "Header Rewrite" => self.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(text).with_context(at)?),
+            "Body Rewrite" => self.rewrites.body.push(crate::rewrite::BodyRewrite::parse(text).with_context(at)?),
+            _ => bail!("{line}: entry outside a section"),
+        }
+        Ok(())
+    }
+
+    /// `name = policy-path=…`: a group line without options, so it is read as one.
+    fn add_subscription(&mut self, line: &Line) -> Result<()> {
+        let (name, params) = line.pair()?;
+        if name.is_empty() || name.contains(['|', ',', '=', '\r', '\n']) {
+            bail!("{line}: invalid subscription name");
+        }
+        let group = parse_group(&format!("{name} = select, {params}")).with_context(|| line.to_string())?;
+        let path = group.policy_path.ok_or_else(|| anyhow!("{line}: subscription needs policy-path"))?;
+        if path.is_empty() || !group.options.is_empty() || !group.sources.is_empty() {
+            bail!("{line}: subscription only accepts source parameters");
+        }
+        self.providers.push(SubscriptionDef {
+            name: name.into(),
+            path,
+            user_agent: group.user_agent,
+            filter: group.policy_filter,
+            exclude: group.policy_exclude,
+            update_interval_secs: group.update_interval_secs,
+            template: group.template,
+        });
+        // Groups and rules come only from a Sluice template, and a template brings both.
+        if (group.import_groups || group.import_rules || group.template) && !(group.import_groups && group.import_rules && group.template) {
+            bail!("{line}: template=true, import-groups=true and import-rules=true go together");
+        }
+        Ok(())
+    }
+
+    fn add_node_scope(&mut self, line: &Line) -> Result<()> {
+        let (key, value) = line.pair()?;
+        let value = unquote(value).trim().to_string();
+        if value.is_empty() {
+            bail!("{line}: [Node Scope] needs a value");
+        }
+        let scope = self.node_scope.get_or_insert_with(NodeScope::default);
+        match key {
+            "subscription" => scope.subscriptions.push(value),
+            "node" => scope.nodes.push(value),
+            other => bail!("{line}: [Node Scope] takes subscription = <name> or node = <name or kind|server|port>, not {other:?}"),
+        }
+        Ok(())
+    }
+
+    fn add_network_dns(&mut self, line: &Line) -> Result<()> {
+        let (condition, servers) = line.pair()?;
+        if !condition.contains(':') {
+            bail!("{line}: [Network DNS] needs a condition such as SSID:Home or TYPE:WIRED");
+        }
+        crate::policy::validate_condition(condition).with_context(|| line.to_string())?;
+        if servers.split(',').all(|s| s.trim().is_empty()) {
+            bail!("{line}: [Network DNS] {condition} lists no DNS server");
+        }
+        self.network_dns.push((condition.to_string(), servers.to_string()));
+        Ok(())
+    }
+
+    fn add_rule(&mut self, line: &Line) -> Result<()> {
+        let Some((_, rest)) = line.text.split_once(',').filter(|(kind, _)| kind.trim().eq_ignore_ascii_case("SUBSCRIPTION-RULES")) else {
+            self.rules.push(Rule::parse(line.text).with_context(|| line.to_string())?);
+            return Ok(());
+        };
+        // Filled in from the subscription when it is loaded.
+        let mut parts = rest.split(',').map(str::trim);
+        let name = parts.next().unwrap_or_default().to_string();
+        let mut skip = Vec::new();
+        for part in parts {
+            match part.split_once('=') {
+                Some(("skip", ids)) => skip.extend(ids.split('|').map(str::trim).filter(|id| !id.is_empty()).map(String::from)),
+                _ => bail!("{line}: SUBSCRIPTION-RULES only accepts skip=<id>|<id>"),
+            }
+        }
+        if name.is_empty() {
+            bail!("{line}: SUBSCRIPTION-RULES needs a subscription name");
+        }
+        self.rule_imports.push((self.rules.len(), name, skip));
+        Ok(())
     }
 }
 

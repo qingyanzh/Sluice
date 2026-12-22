@@ -507,4 +507,137 @@ import XCTest
             XCTAssertLessThan(m.apps.first { $0.id == "A" }?.rateDown ?? 0, 1_100_000, "no spike")
         }
     }
+
+    // MARK: Which apps have a row
+
+    func testGuardedOnlyFoldsEveryOtherApp() {
+        var t = T()
+        let m = run(&t, from: 0, seconds: 5, [c("ChatGPT", "美国 02", 20_000, policy: "AI"), c("A", "香港 01", 500_000), c("B", "日本 03", 300_000)],
+                    guards: [ai], mode: .guardedOnly)
+        XCTAssertEqual(rows(m), ["ChatGPT"])
+        let others = m.apps.last
+        XCTAssertEqual(others?.folded, 2)
+        XCTAssertEqual(others?.foldedIDs, ["A", "B"], "the busiest first")
+        XCTAssertEqual(others?.rateDown, 800_000, "their traffic together")
+    }
+
+    func testUnknownTrafficHasARowOnlyAmongAllApps() {
+        var t = T()
+        var m = run(&t, from: 0, seconds: 5, [c(nil, "香港 01", 500_000)])
+        XCTAssertEqual(rows(m), [])
+        XCTAssertEqual(m.apps.map(\.foldedIDs), [[M.unknownApp]])
+        m = run(&t, from: 5, seconds: 1, [c(nil, "香港 01", 500_000)], mode: .all)
+        XCTAssertEqual(rows(m), [M.unknownApp])
+    }
+
+    func testAHiddenAppTheGuardCoversKeepsItsRow() {
+        var t = T()
+        var m = run(&t, from: 0, seconds: 5, [c("ChatGPT", "美国 02", 20_000, policy: "AI"), c("A", "香港 01", 500_000)], guards: [ai], hidden: ["ChatGPT", "A"])
+        XCTAssertEqual(rows(m), ["ChatGPT"])
+        m = run(&t, from: 5, seconds: 5, [], guards: [ai], hidden: ["ChatGPT", "A"])
+        XCTAssertEqual(rows(m), ["ChatGPT"], "quiet too: it is not dropped and seated again each second")
+    }
+
+    func testTheBusiestTakeTheFreePlacesAndTheLeastBusyFoldFirst() {
+        let five = (1...5).map { c("App\($0)", "香港 01", UInt64($0) * 150_000) }
+        var t = T()
+        run(&t, from: 0, seconds: 1, [], guards: [ai])
+        var m = run(&t, from: 1, seconds: 1, five, guards: [ai])
+        XCTAssertEqual(rows(m), ["App5", "App4", "App3"], "all five earn a row at once: the busiest get the three places")
+        open = [:]
+        var u = T()
+        run(&u, from: 10, seconds: 5, five, guards: [ai], mode: .all)
+        m = run(&u, from: 15, seconds: 1, five, guards: [ai])
+        XCTAssertEqual(Set(rows(m)), ["App5", "App4", "App3"], "three places instead of twelve: the least busy give theirs up")
+    }
+
+    func testTheSelectedRowIsNotOutpacedAndTheHalfMinuteMustBeUnbroken() {
+        let three = [c("A", "香港 01", 500_000), c("B", "香港 01", 400_000), c("C", "香港 01", 50_000)]
+        var t = T()
+        run(&t, from: 0, seconds: 4, three, guards: [ai])
+        var m = run(&t, from: 4, seconds: 40, three + [c("D", "香港 01", 1_200_000)], guards: [ai], selected: "C")
+        XCTAssertEqual(Set(rows(m)), ["A", "C", "D"], "C is the least busy but selected: B gives way")
+        open = [:]; closedLately = []
+        var u = T()
+        run(&u, from: 100, seconds: 4, three, guards: [ai])
+        run(&u, from: 104, seconds: 20, three + [c("D", "香港 01", 1_200_000)], guards: [ai])
+        run(&u, from: 124, seconds: 12, three + [c("D", "香港 01", 60_000)], guards: [ai])
+        m = run(&u, from: 136, seconds: 25, three + [c("D", "香港 01", 1_200_000)], guards: [ai])
+        XCTAssertFalse(rows(m).contains("D"), "slow in between: the half minute starts again")
+    }
+
+    func testAnAppQuietForAMinuteIsForgottenNotBefore() {
+        var t = T()
+        run(&t, from: 0, seconds: 1, [])
+        run(&t, from: 1, seconds: 1, [c("Blip", "香港 01", 2_000)])
+        XCTAssertNotNil(run(&t, from: 2, seconds: 59, []).rates["Blip"], "its inspector stays for the minute")
+        XCTAssertNil(run(&t, from: 61, seconds: 2, []).rates["Blip"])
+    }
+
+    // MARK: Moving between exits
+
+    func testARowFollowsItsAppOnceItsFirstExitIsUnusedAMinute() {
+        var t = T()
+        run(&t, from: 0, seconds: 5, [c("A", "香港 01", 200_000)])
+        run(&t, from: 5, seconds: 55, [c("A", "日本 03", 200_000)])
+        XCTAssertEqual(t.rows.map(\.exit), ["香港 01"], "used within the minute: still grouped there")
+        run(&t, from: 60, seconds: 10, [c("A", "日本 03", 200_000)])
+        XCTAssertEqual(t.rows.map(\.exit), ["日本 03"])
+    }
+
+    func testFoldedExitsMoveUpWhenACardFrees() {
+        var t = T()
+        let early = [c("A", "日本 03", 200_000)], later = [c("B", "新加坡 01", 200_000), c("C", "台湾 02", 200_000), c("D", "韩国 04", 200_000)]
+        run(&t, from: 0, seconds: 2, early, guards: [ai])
+        for i in 0..<3 { run(&t, from: 2 + Double(i), seconds: 1, early + later.prefix(i + 1), guards: [ai]) }
+        let full = run(&t, from: 5, seconds: 2, early + later, guards: [ai])
+        XCTAssertEqual(full.exits.map(\.id), ["美国 02", "香港 01", "日本 03", "新加坡 01", M.foldedExitsID])
+        XCTAssertEqual(full.exits.last?.foldedIDs, ["台湾 02", "韩国 04"])
+        let freed = run(&t, from: 7, seconds: 130, later, guards: [ai])
+        XCTAssertEqual(freed.exits.map(\.id), ["美国 02", "香港 01", "新加坡 01", "台湾 02", "韩国 04"], "in the order they came")
+    }
+
+    // MARK: What a card says
+
+    func testARefusalIsDrawnForTenMinutesAndCountedOnItsCard() {
+        var g = ai
+        g.recent = [M.Guard.Block(app: "Gemini", node: "美国 02", time: t0, reason: "exit not checked"),
+                    M.Guard.Block(app: "Gemini", node: nil, time: t0, reason: "exit not checked")]
+        var t = T()
+        var m = t.update(.init(now: t0.addingTimeInterval(M.blockWindow), connections: [], guards: [g]))
+        XCTAssertEqual(m.exits.first { $0.id == "美国 02" }?.blocked, 2, "one without a node counts on the node the group uses")
+        XCTAssertTrue(m.flows.contains(where: \.blocked))
+        m = t.update(.init(now: t0.addingTimeInterval(M.blockWindow + 1), connections: [], guards: [g]))
+        XCTAssertEqual(m.exits.first { $0.id == "美国 02" }?.blocked, 0)
+        XCTAssertFalse(m.flows.contains(where: \.blocked))
+    }
+
+    func testAGuardWithNoNodeInUseStillSaysItsRefusals() {
+        var g = ai
+        g.currentNode = nil
+        g.total = 7
+        g.recent = [M.Guard.Block(app: "Gemini", node: "美国 02", time: t0, reason: "exit not checked")]
+        var t = T()
+        let m = t.update(.init(now: t0, connections: [], guards: [g]))
+        XCTAssertEqual(m.exits.map(\.blockedTotal), [7])
+    }
+
+    func testTheExitLayersProblemIsNotDirectsAndHidesTheServices() {
+        let failing = ["香港 01": [ServiceProblem(name: "ChatGPT", restricted: false)]]
+        func exits(defaultNode: String, problem: String?, judged: Bool = true) -> [M.Exit] {
+            var t = T()
+            return t.update(.init(now: t0, connections: [], defaultNode: defaultNode, exitProblem: problem.map { (node: nil, reason: $0) },
+                                  networkJudged: judged, services: failing)).exits
+        }
+        XCTAssertEqual(exits(defaultNode: "DIRECT", problem: "连接超时").map(\.problem), [nil], "direct is no node of the exit layer")
+        XCTAssertEqual(exits(defaultNode: "香港 01", problem: nil).map(\.services.count), [1])
+        XCTAssertEqual(exits(defaultNode: "香港 01", problem: "连接超时").map(\.services.count), [0], "the exit itself failed")
+        XCTAssertEqual(exits(defaultNode: "香港 01", problem: nil, judged: false).map(\.services.count), [0], "the network is not proven")
+    }
+
+    func testAnAttemptOnDirectGivesItNoCard() {
+        var t = T()
+        let m = t.update(.init(now: t0, connections: [], defaultNode: "香港 01", attempts: ["DIRECT": t0, "日本 03": t0]))
+        XCTAssertEqual(m.exits.map(\.id), ["香港 01", "日本 03"])
+    }
 }

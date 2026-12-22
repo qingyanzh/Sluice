@@ -181,7 +181,7 @@ final class CoreLogWriterTests: XCTestCase {
     }
 
     /// A tool the core had started can outlive it and keep the pipe open: the output ends with the
-    /// core all the same, so the next one can start (T-86, 12-22: it never did).
+    /// core all the same, so the next one can start (T-86: it never did).
     func testTheOutputEndsWithTheProcessThoughAnotherHoldsThePipe() throws {
         let pipe = Pipe(), process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
