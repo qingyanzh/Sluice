@@ -310,9 +310,6 @@ enum ActivitySelection: Hashable {
 }
 
 extension ExitFlowTracker.Input {
-    /// What the tracker reads each second: the open connections, the core's per-app counters,
-    /// the guard's status and the routing. The default exit is the configured route's, drawn
-    /// even while the core is stopped.
     /// When each node last had a connection attempt (opened, ended or failed), from the core's
     /// recent connections; DIRECT and REJECT are no node.
     static func attempts(_ connections: [Connection], now: Date) -> [String: Date] {
@@ -325,6 +322,9 @@ extension ExitFlowTracker.Input {
         return out
     }
 
+    /// What the tracker reads each second: the open connections and those closed lately, the guard's
+    /// status and the routing. The default exit is the configured route's, drawn even while the core
+    /// is stopped.
     @MainActor static func live(core: Core, guardStatus: GuardStatus?, mode: ExitFlowModel.Mode,
                                 pinned: Set<String>, hidden: Set<String>, now: Date = Date()) -> Self {
         let lookup = core.latencyLookup
