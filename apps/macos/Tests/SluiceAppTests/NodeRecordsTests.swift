@@ -54,8 +54,8 @@ final class NodeRecordsTests: XCTestCase {
     func testTheEditorsHintsAreTheCoresDefaults() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../src/config/group.rs").standardizedFileURL, encoding: .utf8)
-        XCTAssertTrue(source.contains("num(\"interval\", \(StructuredConfig.Group.defaultInterval))"))
-        XCTAssertTrue(source.contains("num(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
+        XCTAssertTrue(source.contains("number(\"interval\", \(StructuredConfig.Group.defaultInterval))"))
+        XCTAssertTrue(source.contains("number(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
         let name = { (metric: String) in metric == "rtt" ? "Rtt" : "FirstResponse" }
         XCTAssertTrue(source.contains("DEFAULT_LATENCY_METRIC: LatencyMetric = LatencyMetric::\(name(StructuredConfig.Group.defaultLatencyMetric))"))
         XCTAssertTrue(source.contains("LEGACY_TOLERANCE_METRIC: LatencyMetric = LatencyMetric::\(name(StructuredConfig.Group.legacyToleranceMetric))"))
