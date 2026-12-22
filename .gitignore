@@ -1,5 +1,6 @@
 /target
 /vendor/quinn-proto/target/
+/vendor/quinn-udp/target/
 .DS_Store
 ci-logs/
 dist/

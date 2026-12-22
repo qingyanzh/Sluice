@@ -781,7 +781,6 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
     let received = records.clone();
     let pending = std::sync::Arc::new(tokio::sync::Notify::new());
     let wake_writer = pending.clone();
-    const HALF_CLOSED_IDLE: std::time::Duration = std::time::Duration::from_secs(120);
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (app, inner) = tokio::io::duplex(64 * 1024);
     let (mut ird, mut iwr) = tokio::io::split(inner);
@@ -844,17 +843,8 @@ fn protected_stream(stream: BoxStream, records: RealityRecords) -> BoxStream {
         let _ = wr.write_all(&close).await; // close_notify
         let _ = wr.shutdown().await;
         // Half-closed: the reader may still have a reply to deliver, but not forever.
-        loop {
-            let before = activity.load(std::sync::atomic::Ordering::Relaxed);
-            tokio::time::sleep(HALF_CLOSED_IDLE).await;
-            if reader_abort.is_finished() {
-                return;
-            }
-            if activity.load(std::sync::atomic::Ordering::Relaxed) == before {
-                reader_abort.abort();
-                return;
-            }
-        }
+        crate::util::quiet(&activity, crate::util::HALF_CLOSED_IDLE).await;
+        reader_abort.abort();
     });
     let _ = writer_tx.send(writer);
     crate::util::keep_stream(Box::new(app), tasks)

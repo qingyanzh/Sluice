@@ -44,7 +44,7 @@ cargo build --release
 | `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。后台逻辑在 `assets/admin.js`，仅 `admin.html` 加载；通过 `window.SluiceSite` 复用站点工具。后台样式独立在 `assets/admin.css`，不加载 `site.css`；不要再往 `site.js` / `site.css` 加后台页面逻辑或规则。 |
 | `deploy/` | 服务器部署（Docker、Caddy、systemd）与升级手册。 |
 | `scripts/` | 打包、发布、本地检查和 CI 脚本（`scripts/ci/`）；界面改动的影响清单与截图比对在 `scripts/ui/`。 |
-| `vendor/h3/`、`vendor/h3-quinn/`、`vendor/ipstack/`、`vendor/quinn-proto/` | 打过补丁的 h3 与 h3-quinn（`finish` 等对端确认上传）、ipstack（先连上游再回 SYN-ACK，丢弃即 RST，UDP 可回 ICMP 不可达）、quinn-proto（H1独立DATAGRAM广告上限，保留大接收队列；其他协议默认不变），补丁说明见各自的 `SLUICE-PATCH.md`。 |
+| `vendor/h3/`、`vendor/h3-quinn/`、`vendor/ipstack/`、`vendor/quinn-proto/`、`vendor/quinn-udp/` | 打过补丁的 h3 与 h3-quinn（`finish` 等对端确认上传）、ipstack（先连上游再回 SYN-ACK，丢弃即 RST，UDP 可回 ICMP 不可达）、quinn-proto（H1独立DATAGRAM广告上限，保留大接收队列；其他协议默认不变），补丁说明见各自的 `SLUICE-PATCH.md`。 |
 | `resources/` | 内置数据：GeoIP 数据库、智能配置模板、服务检测特征、问题与失败代码表、网络归属登记、Sparkle 公钥等；来源和校验值见 `resources/README.md`。 |
 | `docs/` | 全部文档；地图与维护规则见 `docs/README.md`。 |
 

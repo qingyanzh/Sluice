@@ -1,6 +1,6 @@
 # 打过补丁的依赖
 
-根目录 `Cargo.toml` 的 `[patch.crates-io]` 把下面四个 crate 换成这里的副本。每个副本的改动理由在它自己的 `SLUICE-PATCH.md`，改动本身以补丁形式放在 `patches/`，由 `scripts/vendor_patches.py` 从 crates.io 的发布包生成和核对。
+根目录 `Cargo.toml` 的 `[patch.crates-io]` 把下面五个 crate 换成这里的副本。每个副本的改动理由在它自己的 `SLUICE-PATCH.md`，改动本身以补丁形式放在 `patches/`，由 `scripts/vendor_patches.py` 从 crates.io 的发布包生成和核对。
 
 | crate | 副本版本 | 改动 | 上游 |
 | --- | --- | --- | --- |
@@ -8,6 +8,7 @@
 | `h3-quinn` | 0.0.10 | `poll_finish` 等对端确认全部数据后才完成 | hyperium/h3 |
 | `ipstack` | 1.0.1 | SYN-ACK 等代理连上目标再回；放弃的连接回 RST；ICMP 不可达 | narrowlink/ipstack |
 | `quinn-proto` | 0.11.19 | 可单独限制通告的 DATAGRAM 帧大小（Hysteria v1） | quinn-rs/quinn |
+| `quinn-udp` | 0.5.16 | 系统关掉套接字时返回错误，不再 panic 使内核退出 | quinn-rs/quinn |
 
 ## 为什么要核对
 

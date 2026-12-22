@@ -906,7 +906,7 @@ impl Session {
                 let upstream = hyper::upgrade::on(&mut resp);
                 tokio::spawn(async move {
                     if let (Ok(d), Ok(u)) = (down.await, upstream.await) {
-                        let _ = tokio::io::copy_bidirectional(&mut TokioIo::new(d), &mut TokioIo::new(u)).await;
+                        let _ = crate::util::relay(&mut TokioIo::new(d), &mut TokioIo::new(u)).await;
                     }
                 });
             }

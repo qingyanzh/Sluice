@@ -446,6 +446,10 @@ fn egress_socket(dest: &SocketAddr, udp: bool) -> std::io::Result<socket2::Socke
 fn egress_tcp(dest: &SocketAddr) -> std::io::Result<TcpSocket> {
     let socket = egress_socket(dest, false)?;
     socket.set_nonblocking(true).map_err(|e| note_bad_descriptor("make non-blocking", dest, e))?;
+    // A peer that went away without a word (a NAT that forgot the connection, a server that was
+    // cut off) is noticed after four minutes; without this such a connection stayed for ever.
+    let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(120)).with_interval(Duration::from_secs(30)).with_retries(4);
+    let _ = socket.set_tcp_keepalive(&keepalive);
     Ok(TcpSocket::from_std_stream(std::net::TcpStream::from(std::os::fd::OwnedFd::from(socket))))
 }
 
@@ -461,6 +465,77 @@ pub fn udp_socket_std(dest: &SocketAddr) -> std::io::Result<std::net::UdpSocket>
 
 pub fn udp_socket(dest: &SocketAddr) -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(udp_socket_std(dest)?)
+}
+
+/// How long a connection closed in one direction may stay silent in the other before it is
+/// given up: a reply may still come, but a peer that never closes must not hold it for ever.
+pub const HALF_CLOSED_IDLE: Duration = Duration::from_secs(120);
+
+/// Returns once `count` has not changed for `idle`.
+pub async fn quiet(count: &std::sync::atomic::AtomicU64, idle: Duration) {
+    use std::sync::atomic::Ordering::Relaxed;
+    loop {
+        let before = count.load(Relaxed);
+        tokio::time::sleep(idle).await;
+        if count.load(Relaxed) == before {
+            return;
+        }
+    }
+}
+
+/// Copies both ways between a client and its upstream until both are done, as
+/// `copy_bidirectional` does, except that once one side has finished, `HALF_CLOSED_IDLE` of
+/// silence ends the other as well. Without it a server that never closes kept the connection to
+/// the node, and its entry among the active connections, until the core stopped.
+pub async fn relay<A, B>(client: &mut A, upstream: &mut B) -> std::io::Result<()>
+where
+    A: AsyncRead + AsyncWrite + Unpin,
+    B: AsyncRead + AsyncWrite + Unpin,
+{
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::task::{Context, Poll};
+    #[derive(Default)]
+    struct Seen {
+        bytes: AtomicU64,
+        finished: tokio::sync::Notify,
+    }
+    /// Counts what is read and tells when there is no more.
+    struct Watched<'a, T>(&'a mut T, &'a Seen);
+    impl<T: AsyncRead + Unpin> AsyncRead for Watched<'_, T> {
+        fn poll_read(mut self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+            let before = buf.filled().len();
+            let result = std::pin::Pin::new(&mut *self.0).poll_read(cx, buf);
+            if let Poll::Ready(Ok(())) = result {
+                match buf.filled().len() - before {
+                    0 => self.1.finished.notify_one(),
+                    n => {
+                        self.1.bytes.fetch_add(n as u64, Relaxed);
+                    }
+                }
+            }
+            result
+        }
+    }
+    impl<T: AsyncWrite + Unpin> AsyncWrite for Watched<'_, T> {
+        fn poll_write(mut self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+            std::pin::Pin::new(&mut *self.0).poll_write(cx, buf)
+        }
+        fn poll_flush(mut self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut *self.0).poll_flush(cx)
+        }
+        fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+            std::pin::Pin::new(&mut *self.0).poll_shutdown(cx)
+        }
+    }
+    let seen = Seen::default();
+    let (mut a, mut b) = (Watched(client, &seen), Watched(upstream, &seen));
+    tokio::select! {
+        result = tokio::io::copy_bidirectional(&mut a, &mut b) => result.map(|_| ()),
+        () = async {
+            seen.finished.notified().await;
+            quiet(&seen.bytes, HALF_CLOSED_IDLE).await;
+        } => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "closed in one direction and silent in the other")),
+    }
 }
 
 /// Retain a transport/session while a derived byte stream remains open.
@@ -556,6 +631,43 @@ impl Drop for TestPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Data still flows after one side finished; silence then ends the relay, though the server
+    /// never closes.
+    #[tokio::test(start_paused = true)]
+    async fn a_half_closed_relay_delivers_the_reply_and_ends_on_silence() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut app, mut client) = tokio::io::duplex(64);
+        let (mut upstream, mut server) = tokio::io::duplex(64);
+        let task = tokio::spawn(async move { relay(&mut client, &mut upstream).await });
+        app.write_all(b"ask").await.unwrap();
+        app.shutdown().await.unwrap();
+        let mut asked = Vec::new();
+        server.read_to_end(&mut asked).await.unwrap();
+        assert_eq!(asked, b"ask");
+        for _ in 0..4 {
+            tokio::time::sleep(HALF_CLOSED_IDLE * 2 / 3).await;
+            server.write_all(b"part").await.unwrap();
+            let mut part = [0; 4];
+            app.read_exact(&mut part).await.unwrap();
+        }
+        assert!(!task.is_finished(), "a reply that keeps coming keeps the relay");
+        let ended = tokio::time::timeout(HALF_CLOSED_IDLE * 3, task).await.expect("silence ends it").unwrap();
+        assert_eq!(ended.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+        drop(server);
+    }
+
+    /// An open relay is not touched by silence, and one both sides close ends without error.
+    #[tokio::test(start_paused = true)]
+    async fn an_open_relay_may_stay_silent() {
+        let (app, mut client) = tokio::io::duplex(64);
+        let (mut upstream, server) = tokio::io::duplex(64);
+        let task = tokio::spawn(async move { relay(&mut client, &mut upstream).await });
+        tokio::time::sleep(HALF_CLOSED_IDLE * 100).await;
+        assert!(!task.is_finished());
+        drop((app, server));
+        task.await.unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn listener_reuses_address_after_server_closes_connection() {

@@ -355,67 +355,36 @@ impl Unpadder {
 pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header: Vec<u8>) -> BoxStream {
     let tls = Arc::new(Mutex::new(tls));
     let sniff = Arc::new(Mutex::new(Sniff::default()));
-    let (mut rd, mut wr) = tokio::io::split(raw);
+    let (mut rd, wr) = tokio::io::split(raw);
     let (app, inner) = tokio::io::duplex(64 * 1024);
-    let (mut ird, mut iwr) = tokio::io::split(inner);
+    let (ird, mut iwr) = tokio::io::split(inner);
     let mut tasks = tokio::task::JoinSet::new();
 
     let pending = Arc::new(tokio::sync::Notify::new());
     let wake_writer = pending.clone();
     let (tls_up, sniff_up) = (tls.clone(), sniff.clone());
+    let received = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seen = received.clone();
+    let (reader_tx, reader_rx) = tokio::sync::oneshot::channel::<tokio::task::AbortHandle>();
     tasks.spawn(async move {
-        let mut padder = Padder { uuid: Some(uuid), padding: true, direct: false };
-        let mut buf = vec![0u8; MAX_CONTENT];
-        // Like Xray, give the first packet a moment to join the header.
-        let first = match tokio::time::timeout(Duration::from_millis(100), ird.read(&mut buf)).await {
-            Ok(Ok(0)) | Ok(Err(_)) => return,
-            Ok(Ok(n)) => Some(n),
-            Err(_) => None,
-        };
-        let mut plain = header;
-        plain.extend(padder.wrap(first.map(|n| &buf[..n]), &mut sniff_up.lock()));
-        let mut direct = false;
-        loop {
-            if !plain.is_empty() {
-                let out = if direct { Ok(plain) } else { tls_up.lock().seal(&plain) };
-                let Ok(out) = out else { return };
-                if wr.write_all(&out).await.is_err() {
-                    return;
-                }
-            }
-            if padder.direct && !direct {
-                debug!("vision: uplink switched to direct copy");
-                direct = true;
-            }
-            let n = tokio::select! {
-                result = ird.read(&mut buf) => match result {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => n,
-                },
-                _ = pending.notified(), if !direct => {
-                    let out = tls_up.lock().seal(&[]);
-                    let Ok(out) = out else { return };
-                    if wr.write_all(&out).await.is_err() { return; }
-                    plain = Vec::new();
-                    continue;
-                },
-            };
-            plain = padder.wrap(Some(&buf[..n]), &mut sniff_up.lock());
+        // However the sending side ends, the receiving one must not wait on a silent server for
+        // ever: it holds the connection to the node, and the relay waits for it.
+        let half_closed = send(ird, wr, tls_up, sniff_up, uuid, header, pending).await;
+        let Ok(reader) = reader_rx.await else { return };
+        if half_closed {
+            crate::util::quiet(&received, crate::util::HALF_CLOSED_IDLE).await;
         }
-        if !direct {
-            let close = tls_up.lock().close();
-            let _ = wr.write_all(&close).await;
-        }
-        let _ = wr.shutdown().await;
+        reader.abort();
     });
 
-    tasks.spawn(async move {
+    let reader = tasks.spawn(async move {
         let mut unpad = Unpadder { uuid, state: UnpadState::Start, direct: false };
         // VLESS response header: version, addons length, addons.
         let mut head = Vec::new();
         let mut head_done = false;
         loop {
             let Ok(rec) = read_record(&mut rd).await else { break };
+            seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let plain = match tls.lock().open(&rec) {
                 Ok(Some(p)) => p,
                 _ => break,
@@ -458,13 +427,78 @@ pub fn connect(raw: BoxStream, tls: Box<dyn RecordLayer>, uuid: [u8; 16], header
             }
             if unpad.direct {
                 debug!("vision: downlink switched to direct copy");
-                let _ = tokio::io::copy(&mut rd, &mut iwr).await;
+                let mut buf = vec![0u8; 16 * 1024];
+                while let Ok(n @ 1..) = rd.read(&mut buf).await {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if iwr.write_all(&buf[..n]).await.is_err() {
+                        return;
+                    }
+                }
                 break;
             }
         }
         let _ = iwr.shutdown().await;
     });
+    let _ = reader_tx.send(reader);
     crate::util::keep_stream(Box::new(app), tasks)
+}
+
+/// Sends what the client writes, padded and then direct. True when a reply may still come (the
+/// client finished sending, or the connection stopped taking data); false when none can: the
+/// client left before its first byte, so the server never got a request.
+async fn send(
+    mut ird: tokio::io::ReadHalf<tokio::io::DuplexStream>,
+    mut wr: tokio::io::WriteHalf<BoxStream>,
+    tls_up: Arc<Mutex<Box<dyn RecordLayer>>>,
+    sniff_up: Arc<Mutex<Sniff>>,
+    uuid: [u8; 16],
+    header: Vec<u8>,
+    pending: Arc<tokio::sync::Notify>,
+) -> bool {
+    let mut padder = Padder { uuid: Some(uuid), padding: true, direct: false };
+    let mut buf = vec![0u8; MAX_CONTENT];
+    // Like Xray, give the first packet a moment to join the header.
+    let first = match tokio::time::timeout(Duration::from_millis(100), ird.read(&mut buf)).await {
+        Ok(Ok(0)) | Ok(Err(_)) => return false,
+        Ok(Ok(n)) => Some(n),
+        Err(_) => None,
+    };
+    let mut plain = header;
+    plain.extend(padder.wrap(first.map(|n| &buf[..n]), &mut sniff_up.lock()));
+    let mut direct = false;
+    loop {
+        if !plain.is_empty() {
+            let out = if direct { Ok(plain) } else { tls_up.lock().seal(&plain) };
+            let Ok(out) = out else { return false };
+            if wr.write_all(&out).await.is_err() {
+                return true;
+            }
+        }
+        if padder.direct && !direct {
+            debug!("vision: uplink switched to direct copy");
+            direct = true;
+        }
+        let n = tokio::select! {
+            result = ird.read(&mut buf) => match result {
+                Ok(0) | Err(_) => break,
+                Ok(n) => n,
+            },
+            _ = pending.notified(), if !direct => {
+                let out = tls_up.lock().seal(&[]);
+                let Ok(out) = out else { return false };
+                if wr.write_all(&out).await.is_err() { return true; }
+                plain = Vec::new();
+                continue;
+            },
+        };
+        plain = padder.wrap(Some(&buf[..n]), &mut sniff_up.lock());
+    }
+    if !direct {
+        let close = tls_up.lock().close();
+        let _ = wr.write_all(&close).await;
+    }
+    let _ = wr.shutdown().await;
+    true
 }
 
 #[cfg(test)]
@@ -510,6 +544,40 @@ mod tests {
         tokio::task::yield_now().await;
         drop(app);
         tokio::time::timeout(Duration::from_secs(1), released).await.unwrap().unwrap_err();
+    }
+
+    /// Records as they are, for tests.
+    struct Open;
+    impl RecordLayer for Open {
+        fn seal(&mut self, data: &[u8]) -> io::Result<Vec<u8>> {
+            Ok(data.to_vec())
+        }
+        fn open(&mut self, record: &[u8]) -> io::Result<Option<Vec<u8>>> {
+            Ok(Some(record.to_vec()))
+        }
+        fn close(&mut self) -> Vec<u8> {
+            Vec::new()
+        }
+    }
+
+    /// A client that connects and leaves without a word, its server silent: the relay between
+    /// them must end. It never did (every such connection stayed open to the node: 6,968 of them
+    /// in two hours on a user's Mac, 12-21).
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_leaves_without_a_word_ends_the_relay() {
+        for wait in [0, 200] {
+            let (raw, _silent) = tokio::io::duplex(64 * 1024);
+            let mut up = connect(Box::new(raw), Box::new(Open), UUID, vec![0; 20]);
+            let (client, mut relayed) = tokio::io::duplex(64);
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                drop(client);
+            });
+            tokio::time::timeout(Duration::from_secs(600), tokio::io::copy_bidirectional(&mut relayed, &mut up))
+                .await
+                .unwrap_or_else(|_| panic!("the relay never ended (client left after {wait} ms)"))
+                .ok();
+        }
     }
 
     #[test]

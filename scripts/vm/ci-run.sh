@@ -90,6 +90,7 @@ cargo_home=$CI_HOME/cargo
   cd "$run/src"
   CARGO_HOME=$cargo_home cargo fetch --locked
   CARGO_HOME=$cargo_home cargo fetch --locked --manifest-path vendor/quinn-proto/Cargo.toml
+  CARGO_HOME=$cargo_home cargo fetch --locked --manifest-path vendor/quinn-udp/Cargo.toml
   CARGO_HOME=$cargo_home cargo fetch --locked --manifest-path server/Cargo.toml
   CARGO_HOME=$cargo_home cargo deny fetch db
   swift package resolve --package-path apps/macos

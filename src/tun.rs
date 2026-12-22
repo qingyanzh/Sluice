@@ -141,7 +141,7 @@ async fn handle_tcp(mut tcp: IpStackTcpStream, router: Arc<Router>, fake: Arc<Fa
         Ok(Some(mut up)) => {
             tcp.accept();
             let mut tcp = crate::mitm::Prefixed::new(prefix, tcp);
-            if let Err(e) = tokio::io::copy_bidirectional(&mut tcp, &mut up).await {
+            if let Err(e) = crate::util::relay(&mut tcp, &mut up).await {
                 debug!("{target}: {e}");
             }
         }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The local changes in vendor/, as patches against each crate's crates.io release.
 
-Sluice carries four patched crates (see each vendor/<crate>/SLUICE-PATCH.md). Upstream
+Sluice carries five patched crates (see each vendor/<crate>/SLUICE-PATCH.md). Upstream
 security fixes do not reach them on their own, and an edit to vendor/ is easy to miss in
 review. This script makes both visible:
 

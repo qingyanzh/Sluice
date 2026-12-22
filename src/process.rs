@@ -229,11 +229,20 @@ pub fn sees_all_processes() -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Query {
     Scan,
-    ScanPid { pid: i32 },
-    Flows,
+    ScanPid {
+        pid: i32,
+    },
+    /// Connected sockets of every process but `except` (the core that asks).
+    Flows {
+        except: i32,
+    },
     UtunHolders,
-    Path { pid: i32 },
-    Name { pid: i32 },
+    Path {
+        pid: i32,
+    },
+    Name {
+        pid: i32,
+    },
 }
 
 /// Sockets as (udp, local port, local address, remote port, pid).
@@ -256,7 +265,7 @@ pub(crate) fn answer(query: Query) -> anyhow::Result<String> {
     Ok(match query {
         Query::Scan => serde_json::to_string(&to_wire(local::scan()))?,
         Query::ScanPid { pid } => serde_json::to_string(&to_wire(local::scan_pid(pid)))?,
-        Query::Flows => serde_json::to_string(&local::flows())?,
+        Query::Flows { except } => serde_json::to_string(&local::flows(except))?,
         Query::UtunHolders => serde_json::to_string(&local::utun_holders())?,
         Query::Path { pid } => serde_json::to_string(&local::path(pid))?,
         Query::Name { pid } => serde_json::to_string(&local::name(pid))?,
@@ -282,8 +291,8 @@ mod sys {
     pub fn scan_pid(pid: i32) -> Sockets {
         remote(Query::ScanPid { pid }).map(from_wire).unwrap_or_else(|| local::scan_pid(pid))
     }
-    pub fn flows() -> Vec<Flow> {
-        remote(Query::Flows).unwrap_or_else(local::flows)
+    pub fn flows(except: i32) -> Vec<Flow> {
+        remote(Query::Flows { except }).unwrap_or_else(|| local::flows(except))
     }
     pub fn utun_holders() -> Vec<(i32, u32)> {
         remote(Query::UtunHolders).unwrap_or_else(local::utun_holders)
@@ -305,9 +314,11 @@ pub struct Flow {
     pub pid: i32,
 }
 
-/// Every connected socket of every process this core can see (all of them as root).
+/// Every connected socket of every other process this core can see (all of them as root). Its
+/// own are left out: the guard never judges them, and reading them, one system call each, cost a
+/// whole CPU core once there were thousands.
 pub fn flows() -> Vec<Flow> {
-    sys::flows()
+    sys::flows(std::process::id() as i32)
 }
 
 /// A TCP state (`netinet/tcp_fsm.h`) that proves the peer answered: ESTABLISHED. Only such a
@@ -463,10 +474,10 @@ mod local {
     }
 
     /// Every connected TCP and UDP socket, with both ends.
-    pub fn flows() -> Vec<super::Flow> {
+    pub fn flows(except: i32) -> Vec<super::Flow> {
         let mut out = Vec::new();
         let mut buf = [0u64; FDINFO_SIZE / 8];
-        for pid in pids() {
+        for pid in pids().into_iter().filter(|pid| *pid != except) {
             for fd in socket_fds(pid) {
                 let n = unsafe { libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr() as *mut c_void, FDINFO_SIZE as i32) };
                 if n != FDINFO_SIZE as i32 {
@@ -577,7 +588,7 @@ mod local {
 
 #[cfg(not(target_os = "macos"))]
 mod local {
-    pub fn flows() -> Vec<super::Flow> {
+    pub fn flows(_except: i32) -> Vec<super::Flow> {
         Vec::new()
     }
 
@@ -605,6 +616,16 @@ mod local {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    /// The guard's sweep sees other programs' connections, not the core's own.
+    #[test]
+    fn the_sweep_leaves_out_the_core_that_asks() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let own = std::process::id() as i32;
+        assert!(local::flows(-1).iter().any(|f| f.pid == own), "asked for everything");
+        assert!(flows().iter().all(|f| f.pid != own));
+    }
 
     /// What netops answers for a core that runs as a user reads back as the same sockets.
     #[test]
@@ -722,8 +743,8 @@ mod tests {
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let _accepted = listener.accept().unwrap();
         let flow = Flow { udp: false, local: client.local_addr().unwrap(), remote: listener.local_addr().unwrap(), pid: std::process::id() as i32 };
-        assert!(flows().contains(&flow), "this process's own connection is listed");
-        assert!(!flows().iter().any(|f| f.remote.port() == 0), "listening sockets have no peer");
+        assert!(local::flows(-1).contains(&flow), "a connection is listed with both ends");
+        assert!(!local::flows(-1).iter().any(|f| f.remote.port() == 0), "listening sockets have no peer");
     }
 
     #[test]

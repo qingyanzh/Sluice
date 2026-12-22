@@ -25,6 +25,7 @@
 | `vendor/h3-quinn/SLUICE-PATCH.md` | 现行 | h3-quinn 的本地补丁范围与来源 |
 | `vendor/ipstack/SLUICE-PATCH.md` | 现行 | ipstack 的本地补丁范围与来源 |
 | `vendor/quinn-proto/SLUICE-PATCH.md` | 现行 | quinn-proto 的本地补丁与回归入口 |
+| `vendor/quinn-udp/SLUICE-PATCH.md` | 现行 | quinn-udp 的本地补丁与回归入口 |
 
 第三方 README 保留上游原文，本地差异只写在对应的补丁说明里。
 

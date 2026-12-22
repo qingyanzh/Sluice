@@ -146,7 +146,7 @@ pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, 
 }
 
 async fn relay(mut client: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin, mut upstream: BoxStream) {
-    if let Err(e) = tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
+    if let Err(e) = crate::util::relay(&mut client, &mut upstream).await {
         debug!("relay ended: {e}");
     }
 }

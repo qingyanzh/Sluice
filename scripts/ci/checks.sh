@@ -131,6 +131,7 @@ build_checks() {
   step network-lab-tests python3 -I -m unittest discover -s scripts/network-lab -p test_lab.py
   fast_steps
   step quinn-proto cargo test --manifest-path vendor/quinn-proto/Cargo.toml --locked --lib
+  step quinn-udp cargo test --manifest-path vendor/quinn-udp/Cargo.toml --locked --lib
   step cargo-test cargo test --locked
   step clippy cargo clippy --locked --all-targets -- -D warnings
   step release-build cargo build --locked --release

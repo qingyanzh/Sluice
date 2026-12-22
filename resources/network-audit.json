@@ -4960,7 +4960,7 @@
           "forward",
           "tokio::spawn(async move {",
           1,
-          "fb5ff1bceb0a2b5b4182fecc30f3d5b7c32a0d9432662255fd2ed69b65ce993b"
+          "d11c4015726c20bf3db6a0f644f4e8affffe91b8ffb668ac26ace23fb2a9a553"
         ]
       ]
     },
@@ -5372,7 +5372,7 @@
           "protected_stream",
           "let writer = tasks.spawn(async move {",
           1,
-          "b340228bc457d6e0ad56a3904723c7e243167333015ce6dc2cc6327fb390f22a"
+          "94f16897637e1d2dd1f5bf42fd1ee17a8e9c2a33a8748d7b6344173a38b19f3c"
         ]
       ]
     },
@@ -5627,16 +5627,16 @@
         [
           "async",
           "connect",
-          "tasks.spawn(async move {",
+          "let reader = tasks.spawn(async move {",
           1,
-          "035bcf52bdc6f8b7b0d02ee7c464b018cb83067873bb139cefc56148376c604f"
+          "9d8c2abd01759f5ba96f096e4e823844031193ced8c2330f520d8ac8b9457fad"
         ],
         [
           "async",
           "connect",
           "tasks.spawn(async move {",
           1,
-          "7e4be1f7bdbdff5bb8836a02a112bd227095eea966183f49521ee104bc2b6270"
+          "83d3b3ac83fd920e86bf9b24019fa4631c20f814a043072b9f073f1c92660473"
         ]
       ]
     },
@@ -5813,6 +5813,13 @@
           "spawn_health_checks",
           "self.maintenance.spawn(async move {",
           1,
+          "0a906da0accdcf128261c5b2e5357283393c00b3067a3d01aefe20a4ec4c7840"
+        ],
+        [
+          "async",
+          "spawn_health_checks",
+          "self.maintenance.spawn(async move {",
+          1,
           "1ec721f8cff98b6c8ec530cd7585e24854238c98b8cd70bae5ad067ee80ebae3"
         ],
         [
@@ -5821,13 +5828,6 @@
           "self.maintenance.spawn(async move {",
           1,
           "32ac371101656ace8c19f0b9cacc96e667fefe8426529421680e4eb1eebadd61"
-        ],
-        [
-          "async",
-          "spawn_health_checks",
-          "self.maintenance.spawn(async move {",
-          1,
-          "cd450524e103f16727bd2c5edb80a248f78b65439641693844189c0abd0cb167"
         ],
         [
           "async",
