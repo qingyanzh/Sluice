@@ -183,19 +183,18 @@ use rand::RngCore;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+use crate::live::json_str;
 use crate::reload::Reloader;
+use crate::rule::{ConnInfo, Proto};
+use crate::util::Target;
+
+mod routes;
 
 /// An error answer: the text, and the classified problem the app names it by.
 fn error_json(error: &anyhow::Error) -> serde_json::Value {
     let failure = crate::problem::Failure::of(error);
     serde_json::json!({ "error": failure.raw, "problem": failure })
 }
-use crate::rule::{ConnInfo, Proto};
-use crate::util::Target;
-
-use crate::live::json_str;
-
-mod routes;
 
 /// Form decoding (`application/x-www-form-urlencoded`): `%XX` and `+` as a space.
 pub fn percent_decode(s: &str) -> String {
