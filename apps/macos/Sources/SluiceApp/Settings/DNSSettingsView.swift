@@ -76,7 +76,7 @@ struct DNSSettingsView: View {
                 LabeledContent {
                     // The prompt is words (“系统 DNS”) in the body face; the address typed is code. Both start
                     // at the leading edge, so the prompt never reads as a value.
-                    TextField(L(label), text: binding(key), prompt: Text(L(placeholder)).foregroundStyle(DS.inkFaint)).accessibilityLabel(L(label))
+                    TextField(L(label), text: binding(key), prompt: Text(L(placeholder)).foregroundStyle(DS.ink2)).accessibilityLabel(L(label))
                         .labelsHidden().codeInput(binding(key).wrappedValue)
                         // One width for every address field, at the row's trailing edge: the
                         // fields grew to the column (about 540 pt) and started wherever their

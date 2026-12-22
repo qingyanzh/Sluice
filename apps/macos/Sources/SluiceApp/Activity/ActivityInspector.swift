@@ -255,7 +255,7 @@ struct InspectorFigure: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2)
             HStack(spacing: 4) {
-                if let verdict { Circle().fill(verdict.latencyFill).frame(width: 6, height: 6) }
+                if let verdict { Circle().fill(verdict.fill).frame(width: 6, height: 6) }
                 Text(verbatim: value).font(DS.bodyStrong.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
             }
         }

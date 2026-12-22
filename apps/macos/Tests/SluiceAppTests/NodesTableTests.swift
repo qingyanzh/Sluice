@@ -167,6 +167,11 @@ import XCTest
             let room = try XCTUnwrap(page.table.enclosingScrollView).contentSize.width
             XCTAssertLessThanOrEqual(page.table.frame.width, room + 1, "\(Int(width)): the table scrolls sideways")
             XCTAssertTrue(page.table.owner?.rowsAreWhole == true, "\(Int(width)): a column came back without its cells")
+            // The drawn columns, not only their widths: narrowed past its limit, the latency column
+            // was still drawn at its wide form's width, half of it outside the page.
+            let latency = page.table.column(withIdentifier: NSUserInterfaceItemIdentifier("latency"))
+            XCTAssertLessThanOrEqual(page.table.rect(ofColumn: latency).maxX, room + 1, "\(Int(width)): the latency column is cut")
+            XCTAssertEqual(page.table.rect(ofColumn: latency).width, page.table.tableColumns[latency].width, accuracy: 0.5)
         }
         // Away: the page is kept, but hidden for good, and lets the keyboard go; a key pressed on
         // another page must not reach a node nobody sees.

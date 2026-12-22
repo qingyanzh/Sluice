@@ -9,8 +9,8 @@ import SwiftUI
 @MainActor enum RowInk {
     static let ink = NSColor(DS.ink), quiet = NSColor(DS.ink2), faint = NSColor(DS.inkFaint)
     static let track = NSColor(DS.barTrack), mark = NSColor(DS.mark), line = NSColor(DS.hairline)
-    static let slow = NSColor(Verdict.attention.latencyFill), failed = NSColor(Verdict.problem.latencyFill)
-    static let passed = NSColor(DS.hourPassed)
+    static let slow = NSColor(Verdict.attention.fill), failed = NSColor(Verdict.problem.fill)
+    static let passed = NSColor(DS.okFill)
     static let current = NSColor(AccentRole.current.color)
     static let stripe = NSColor(DS.rowStripe), hover = NSColor(DS.rowHover)
     static let selected = NSColor(DS.rowSelected), selectedIdle = NSColor(DS.rowSelectedIdle)
@@ -202,7 +202,7 @@ final class NodesUptimeCell: NodesCell {
         if let availability = day.total.availability {
             // Down, so a day with a failure never reads 100%.
             value.set(DisplayFormat.percent(availability, rounding: .down))
-            value.textColor = day.total.verdict == .ok ? RowInk.quiet : NSColor(day.total.verdict.latencyColor)
+            value.textColor = day.total.verdict == .ok ? RowInk.quiet : NSColor(day.total.verdict.color)
         } else { value.set(DisplayFormat.none); value.textColor = RowInk.faint }
         let words = NodeHourlyBars.words(day, coreRunning: coreRunning)
         setHelp("", words)

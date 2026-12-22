@@ -416,9 +416,19 @@ struct NodesTable: NSViewRepresentable {
             let others = table.tableColumns.filter { !$0.isHidden && $0 !== name && $0 !== latency }.reduce(0) { $0 + $1.width }
             let bars = width - others - NodesLatencyCell.wide >= min(parent.nameWidth, 220)
             let wanted = bars ? NodesLatencyCell.wide : NodesLatencyCell.narrow
-            if latency.width != wanted { latency.minWidth = wanted; latency.maxWidth = wanted; latency.width = wanted }
+            let changed = latency.width != wanted
+            if changed {
+                // The width between the two limits: a limit tightened past the present width changes
+                // it without a word to the table, which went on drawing the wide column and pushed
+                // it out of the page as the inspector opened.
+                latency.minWidth = min(latency.minWidth, wanted); latency.maxWidth = max(latency.maxWidth, wanted)
+                latency.width = wanted
+                latency.minWidth = wanted; latency.maxWidth = wanted
+            }
             let rest = max(name.minWidth, (width - others - wanted).rounded(.down))
-            if abs(name.width - rest) > 0.5 { name.width = rest; table.tile() }
+            let moved = abs(name.width - rest) > 0.5
+            if moved { name.width = rest }
+            if changed || moved { table.tile() }
             // Rows built while the column was hidden have no cell in it.
             if shownAgain, !items.isEmpty {
                 let rows = table.selectedRowIndexes

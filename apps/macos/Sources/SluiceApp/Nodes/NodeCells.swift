@@ -37,8 +37,8 @@ struct NodeSourceCell: View {
             if !compact, let status = section.status, let used = status.usedFraction, let left = Self.left(status) {
                 let low = SubscriptionHealth.isLow(remaining: 1 - used)
                 HStack(spacing: DS.inline) {
-                    ThemeBar(fraction: used, fill: low ? Verdict.attention.latencyFill : DS.mark, height: DS.meterHeight).frame(width: 72)
-                    Text(verbatim: String(format: L("剩余 %@"), left)).foregroundStyle(low ? Verdict.attention.latencyColor : DS.ink2)
+                    ThemeBar(fraction: used, fill: low ? Verdict.attention.fill : DS.mark, height: DS.meterHeight).frame(width: 72)
+                    Text(verbatim: String(format: L("剩余 %@"), left)).foregroundStyle(low ? Verdict.attention.color : DS.ink2)
                         .lineLimit(1).fixedSize()
                 }
             }
@@ -136,7 +136,7 @@ struct NodeCountRow: View {
             Text(verbatim: L("\(DisplayFormat.count(count)) 个")).monospacedDigit()
         } label: {
             HStack(spacing: DS.inline) {
-                if let verdict { Circle().fill(verdict.latencyFill).frame(width: 8, height: 8) }
+                if let verdict { Circle().fill(verdict.fill).frame(width: 8, height: 8) }
                 Text(LocalizedStringKey(title))
             }
         }
@@ -152,12 +152,12 @@ struct LatencyReadingRow: View {
         LabeledContent("最近一次") {
             HStack(spacing: DS.inline) {
                 if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
-                    Circle().fill(verdict.latencyFill).frame(width: 8, height: 8)
+                    Circle().fill(verdict.fill).frame(width: 8, height: 8)
                 } else if reading.state == .noRoundTrip {
                     // Passed without a round trip: a neutral dot, so it reads apart from "never tested".
                     Circle().fill(DS.ink2).frame(width: 8, height: 8)
                 }
-                Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.latencyColor ?? (reading.state == .noRoundTrip ? DS.ink2 : DS.ink))
+                Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? (reading.state == .noRoundTrip ? DS.ink2 : DS.ink))
             }
             // Testing again: the last reading stays, dimmed, as in the table.
             .latencyRefreshing(reading)

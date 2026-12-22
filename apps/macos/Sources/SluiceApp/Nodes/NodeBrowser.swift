@@ -584,11 +584,11 @@ struct NodesView: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
                         Text(verbatim: count)
-                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.latencyColor) }
+                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
                         if let untested { Text(verbatim: untested) }
                     }
                     HStack(spacing: 12) {
-                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.latencyColor) }
+                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
                         if let untested { Text(verbatim: untested) }
                     }
                 }

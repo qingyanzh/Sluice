@@ -646,7 +646,7 @@ import SluiceMenuKit
                 VStack(spacing: 0) {
                     Button {} label: {
                         HStack(spacing: 12) {
-                            ThemedGlyph(symbol: "globe.asia.australia", tint: DS.teal, size: 24)
+                            ThemedGlyph(symbol: "globe.asia.australia", tint: DS.iconRest, size: 24)
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("默认出口").font(DS.footnote).foregroundStyle(DS.ink2)
                                 Text("HK").font(DS.bodyStrong)

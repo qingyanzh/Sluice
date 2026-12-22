@@ -105,7 +105,7 @@ struct ThisMacInspector: View {
                 LabeledContent(L("策略组"), value: [subscriptionNodeLabel(policy), kind].compactMap { $0 }.joined(separator: " · "))
                 LabeledContent(Localization.isEnglish ? "Node" : "节点") {
                     HStack(spacing: 4) {
-                        if let verdict = Verdict.latency(latency)?.verdict { Circle().fill(verdict.latencyFill).frame(width: 6, height: 6) }
+                        if let verdict = Verdict.latency(latency)?.verdict { Circle().fill(verdict.fill).frame(width: 6, height: 6) }
                         // The reading as everywhere (`LatencyReading`): "香港 01 · 82 ms", "香港 01 · 失败".
                         Text(verbatim: core.activityExit + (latency.map { " · " + LatencyReading(milliseconds: $0).text } ?? ""))
                             .lineLimit(1).truncationMode(.middle)

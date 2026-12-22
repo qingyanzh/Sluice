@@ -168,7 +168,7 @@ struct ExitInspector: View {
         Section {
             LabeledContent(L("延迟")) {
                 HStack(spacing: 4) {
-                    if let verdict = Verdict.latency(latency)?.verdict { Circle().fill(verdict.latencyFill).frame(width: 6, height: 6) }
+                    if let verdict = Verdict.latency(latency)?.verdict { Circle().fill(verdict.fill).frame(width: 6, height: 6) }
                     Text(verbatim: LatencyReading(milliseconds: latency).text).monospacedDigit()
                 }
             }

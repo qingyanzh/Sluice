@@ -205,7 +205,7 @@ struct NodeInspector: View {
             }
             Section {
                 HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
-                    Text(verbatim: reading.text).font(DS.cardFigure).foregroundStyle(reading.state == .none ? DS.inkFaint : reading.verdict == .problem ? Verdict.problem.latencyColor : DS.ink)
+                    Text(verbatim: reading.text).font(DS.cardFigure).foregroundStyle(reading.state == .none ? DS.inkFaint : reading.verdict == .problem ? Verdict.problem.color : DS.ink)
                         .lineLimit(1).latencyRefreshing(reading).accessibilityLabel(reading.spoken)
                     Spacer(minLength: DS.inline)
                     if let mean = day.total.averageMs {
@@ -366,7 +366,7 @@ struct NodeHourlyBars: View {
                 Text(verbatim: pointed.map(Self.when) ?? L("24 小时可用率")).foregroundStyle(DS.ink)
                 Spacer(minLength: DS.inline)
                 Text(verbatim: pointed.map { Self.reading(day.hours[$0]) } ?? figure).monospacedDigit()
-                    .foregroundStyle(pointed != nil || day.total.verdict == .ok || day.total.verdict == .neutral ? DS.ink2 : day.total.verdict.latencyColor)
+                    .foregroundStyle(pointed != nil || day.total.verdict == .ok || day.total.verdict == .neutral ? DS.ink2 : day.total.verdict.color)
             }
             .lineLimit(1)
             GeometryReader { geometry in
@@ -403,10 +403,10 @@ struct NodeHourlyBars: View {
 
     @ViewBuilder private func cell(_ hour: NodeQualityLedger.Summary) -> some View {
         let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-        shape.fill(hour.samples == 0 ? DS.barTrack : Self.failed(hour) ? Verdict.problem.latencyFill : DS.hourPassed)
+        shape.fill(hour.samples == 0 ? DS.barTrack : Self.failed(hour) ? Verdict.problem.fill : DS.okFill)
             .overlay(alignment: .bottom) {
                 if hour.failures > 0, !Self.failed(hour) {
-                    Rectangle().fill(Verdict.problem.latencyFill)
+                    Rectangle().fill(Verdict.problem.fill)
                         .frame(height: max(5, Self.height * CGFloat(hour.failures) / CGFloat(max(1, hour.samples))))
                 }
             }

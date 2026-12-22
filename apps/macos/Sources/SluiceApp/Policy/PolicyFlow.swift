@@ -55,7 +55,7 @@ struct PolicyFlowWindow: View {
                 // policy actions, which take no colour.
                 HStack(spacing: 12) {
                     legend("signpost.right", PolicyGroupKind.tint("select"), "策略组")
-                    legend("server.rack", DS.teal, "节点")
+                    legend("server.rack", DS.iconRest, "节点")
                     legend("arrow.left.and.right", DS.ink2, "直连")
                     legend("nosign", DS.ink2, "拒绝")
                     HStack(spacing: 4) {
@@ -343,8 +343,8 @@ struct PolicyFlowCanvas: View {
     private func style(_ kind: PolicyFlowLayout.Kind) -> (String, Color) {
         switch kind {
         case .group(let type): (PolicyGroupKind.icon(type), PolicyGroupKind.tint(type))
-        case .node: ("server.rack", DS.teal)
-        case .nodes: ("square.stack.3d.up", DS.teal)
+        case .node: ("server.rack", DS.iconRest)
+        case .nodes: ("square.stack.3d.up", DS.iconRest)
         case .direct: ("arrow.left.and.right", DS.ink2)
         case .reject: ("nosign", DS.ink2)
         }

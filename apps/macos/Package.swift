@@ -10,7 +10,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "SluiceMenuIPC"),
-        .target(name: "SluiceMenuKit", dependencies: ["SluiceMenuIPC"], path: "Sources/SluiceMenuKit"),
+        .target(name: "SluicePalette"),
+        .target(name: "SluiceMenuKit", dependencies: ["SluiceMenuIPC", "SluicePalette"], path: "Sources/SluiceMenuKit"),
         .target(name: "SluiceHelperShared", path: "Sources/SluiceHelperShared"),
         .target(name: "SluiceCoreHash", path: "Sources/SluiceCoreHash"),
         .target(name: "SluiceCodexShared"),
@@ -18,7 +19,7 @@ let package = Package(
         // The desktop widgets (WidgetKit extension, packaged as Contents/PlugIns/SluiceWidget.appex
         // by build-app.sh) and the snapshot the app writes for them.
         .target(name: "SluiceWidgetShared"),
-        .executableTarget(name: "SluiceWidget", dependencies: ["SluiceWidgetShared"],
+        .executableTarget(name: "SluiceWidget", dependencies: ["SluiceWidgetShared", "SluicePalette"],
                           swiftSettings: [.unsafeFlags(["-application-extension"])],
                           // The extension's entry is NSExtensionMain, as Xcode links an app extension:
                           // without it `_EXExtension.bootstrap` traps and the gallery stays empty
@@ -33,7 +34,7 @@ let package = Package(
         .testTarget(name: "SluiceCodexExtensionTests", dependencies: ["SluiceCodexExtension", "SluiceCodexShared", "SluiceTestSupport"]),
         .executableTarget(
             name: "SluiceApp",
-            dependencies: ["SluiceMenuKit", "SluiceHelperShared", "SluiceCodexShared", "SluiceClaudeShared", "SluiceWidgetShared", .product(name: "Sparkle", package: "Sparkle")],
+            dependencies: ["SluiceMenuKit", "SluicePalette", "SluiceHelperShared", "SluiceCodexShared", "SluiceClaudeShared", "SluiceWidgetShared", .product(name: "Sparkle", package: "Sparkle")],
             path: "Sources/SluiceApp",
             // build-app.sh embeds Sparkle.framework in Contents/Frameworks.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
@@ -41,7 +42,7 @@ let package = Package(
         // Privileged launchd daemon that runs the core as root for enhanced mode (docs/architecture.md section 8).
         .executableTarget(name: "SluiceHelper", dependencies: ["SluiceHelperShared", "SluiceCoreHash"], path: "Sources/SluiceHelper"),
         .testTarget(name: "SluiceHelperTests", dependencies: ["SluiceHelper"]),
-        .testTarget(name: "SluiceAppTests", dependencies: ["SluiceApp", "SluiceMenuKit", "SluiceClaudeExtension", "SluiceClaudeShared", "SluiceTestSupport"], exclude: ["Fixtures", "Snapshots"]),
+        .testTarget(name: "SluiceAppTests", dependencies: ["SluiceApp", "SluiceMenuKit", "SluicePalette", "SluiceClaudeExtension", "SluiceClaudeShared", "SluiceTestSupport"], exclude: ["Fixtures", "Snapshots"]),
     ] + (ProcessInfo.processInfo.environment["SLUICE_BUILD_EXTENSION"] == "1" ? [
         .executableTarget(name: "SluiceTunnel", dependencies: ["SluiceHelperShared"], path: "Sources/SluiceTunnel",
             linkerSettings: [.unsafeFlags(["-L", ProcessInfo.processInfo.environment["SLUICE_CORE_LIB_DIR"] ?? "../../target/release", "-lsluice", "-framework", "Security", "-framework", "SystemConfiguration", "-framework", "CoreFoundation", "-framework", "NetworkExtension"])])

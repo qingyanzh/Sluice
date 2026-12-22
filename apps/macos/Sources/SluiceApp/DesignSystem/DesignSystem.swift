@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import SluiceMenuKit
+import SluicePalette
 
 // Sluice's design system: colour levels, type, surfaces, buttons, alerts and empty states.
 // Every view in the app draws from these; nothing else defines colours or surfaces.
@@ -73,37 +74,15 @@ enum DS {
     /// along a list or a row of buttons feels immediate (`rowHighlight`, every button style).
     static let highlight = Animation.easeOut(duration: 0.15)
 
-    // MARK: Slate & Sapphire palette
+    // MARK: Colours
     //
-    // Every colour is defined in OKLCH and converted once (lightness, chroma, hue). One cool
-    // slate hue (H 258) runs through every neutral, the backgrounds and the inks alike, in even
-    // lightness steps, so layers read as one family; sapphire is the single action colour;
-    // state colours share one lightness and chroma band per mode, so none shouts. Text colours
-    // hold 4.5:1 on every surface they sit on; chart series were checked for colour-blind
-    // separation.
-    //
-    //   layer        light      dark       OKLCH L light / dark
-    //   page         #ECEFF3    #0E1114    0.950 / 0.175   window background
-    //   sheet        #F0F2F5    #131519    0.960 / 0.195   dialogs and popovers
-    //   surface      #F6F8FA    #171A1E    0.978 / 0.215   cards and lists
-    //   field        #F9FAFC    #1B1E22    0.985 / 0.235   dialog inputs and choices
-    //   well         #E8EBEF    #202328    0.938 / 0.255   grouped content inside a card
-    //   wellStrong   #DFE3E9    #282C31    0.915 / 0.290   hover, pressed
-    //   ink          #1D232C    #E9EBEF    titles, labels, every number
-    //   ink2         #5A5F66    #9AA2B3    descriptions, details, units, hints
-    //   inkFaint     #8C9096    #6E7480    empty and unavailable
-    //   accent       #3464C1    #84ACF5    action, selection, current page, proxied traffic
-    //   ok           #1E7B22    #62D860    a check passed, health
-    //   warn         #9C5E07    #EFB05C    needs attention
-    //   fail         #C93B36    #F47A75    failure, blocked
-    //   info         #526C85    #A1BBD3    information, distinct from the accent
-    //   teal / violet / magenta            categories: direct, identity, requests
-    //
-    // State colours colour text and dots, and fill a surface only for a real alert.
+    // Two inks for words and a third for what is empty or unavailable; one theme blue; green, orange
+    // and red for how something is doing (`StatusPalette`); neutral greys for every ground. The
+    // values are written once, at the tokens below.
 
     /// Sluice's sapphire, the released 2.1.8's: the theme blue
     /// whatever accent the system has, applied to every window with `.tint(DS.accent)`.
-    static let accent = tone(light: 0x3464C1, dark: 0x7DA2FF)
+    static let accent = Color(nsColor: StatusPalette.accent.color)
     /// The theme blue as a fill under white text (2.1.8's): deeper in dark mode, where the text
     /// blue is too light to carry white.
     static let accentSolid = tone(light: 0x3262BF, dark: 0x4A72DE)
@@ -136,26 +115,21 @@ enum DS {
     /// which measures two: #262626 and #6B6B6B): descriptions, details under a name, other
     /// columns, units, read-only values, hints. Still above 4.5:1. The 2.1.8 ink between this
     /// and the title's (#454A52) is gone: with three near-black inks every line read alike.
-    static let ink2 = tone(light: 0x646464, dark: 0x9E9E9E, contrast: (0x404040, 0xC8C8C8))
+    static let ink2 = tone(light: 0x646464, dark: 0xAAAAAA, contrast: (0x404040, 0xC8C8C8))
     /// Empty and unavailable: a "—" with nothing behind it, a step not reached, a switch that is
     /// off (Duet's disabled rows measure #939393). Never for words that must be read.
     static let inkFaint = tone(light: 0x9B9B9B, dark: 0x6E6E6E, contrast: (0x6E6E6E, 0x9E9E9E))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
-    /// Verdict colours: the desktop card's (`WidgetTone`), in words and in fills alike, one value
-    /// per appearance (the system's bright red, orange and green read too loud; the
-    /// card's quota ring red, amber and guard green are the ones to keep). Views take them
-    /// through `Verdict.color` and `.fill`; a latency's red is the menu bar's (`latencyPoor`).
-    static let ok = tone(light: 0x1E7B22, dark: 0x62D860)
-    static let okFill = ok
-    static let warn = tone(light: 0xD08A1E, dark: 0xF1B866)
-    static let warnFill = warn
-    static let fail = tone(light: 0xC93B36, dark: 0xF47A75)
-    static let failFill = fail
-    static let latencyGood = tone(light: 0x34A05A, dark: 0x5CC884)
-    static let latencySlow = tone(light: 0xD08A1E, dark: 0xF1B866)
-    static let latencyFailed = tone(light: 0xC93B36, dark: 0xF47A75)
+    /// How something is doing, in words and in fills (`StatusPalette`). Views take them through
+    /// `Verdict.color` and `.fill`; a latency is judged in the same colours.
+    static let ok = Color(nsColor: StatusPalette.okText.color)
+    static let okFill = Color(nsColor: StatusPalette.okFill.color)
+    static let warn = Color(nsColor: StatusPalette.warnText.color)
+    static let warnFill = Color(nsColor: StatusPalette.warnFill.color)
+    static let fail = Color(nsColor: StatusPalette.failText.color)
+    static let failFill = Color(nsColor: StatusPalette.failFill.color)
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
@@ -176,14 +150,12 @@ enum DS {
         }
         // The verdict red (the card's ring), a little deeper as the quota runs out.
         return Color(nsColor: NSColor(name: nil) { appearance in
-            let v: UInt32 = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0xF47A75 : 0xC93B36
+            let tone = StatusPalette.failFill
+            let v = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? tone.dark : tone.light
             func c(_ shift: UInt32) -> CGFloat { shade(CGFloat((v >> shift) & 0xFF) / 255) }
             return NSColor(srgbRed: c(16), green: c(8), blue: c(0), alpha: 1)
         })
     }
-
-    /// Category hue: the system teal.
-    static let teal = Color(nsColor: .systemTeal)
 
     /// Chart series in a fixed order: system colours.
     static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
@@ -280,7 +252,6 @@ enum DS {
 
     /// A chart's or bar's ordinary mark: neutral, readable on a card and on a selected row.
     static let mark = tone(light: 0xB4B4BA, dark: 0x74747C)
-    static let hourPassed = tone(light: 0x43A364, dark: 0x52B57A)
 
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in

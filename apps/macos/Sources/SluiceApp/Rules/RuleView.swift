@@ -504,7 +504,7 @@ struct RuleView: View {
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
                 // The system's text field (no longer a plain field on drawn glass).
-                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.inkFaint))
+                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.ink2))
                     .textFieldStyle(FormCardFieldStyle()).onSubmit(check)
                     .accessibilityLabel("测试主机")
                     .frame(minWidth: 180, maxWidth: .infinity)
