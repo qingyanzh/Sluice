@@ -265,7 +265,8 @@ sudo kill -9 "${child:-1}"
 check "netops exits after the core" "gone 30"
 sleep 1
 log_since "$mark" | grep 'sluice netops' || true
-check "netops restored DNS" "log_since $mark | grep -q 'sluice netops: the core ended without restoring DNS'"
+# The tunnel's own DNS is removed (since protocol 10); a changed system DNS is put back.
+check "netops restored DNS" "log_since $mark | grep -qE 'sluice netops: the core ended without (removing its|restoring) DNS' && ! scutil --dns | grep -q 'nameserver\[[0-9]*\] : 100.100.0.2\$'"
 check "netops removed the routes the core left" "log_since $mark | grep -q 'sluice netops: removing [0-9]* routes'"
 ./tun-check.sh after || fails=$((fails + 1))
 
