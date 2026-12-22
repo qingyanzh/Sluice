@@ -381,6 +381,7 @@ enum NodesIntent: Equatable { case node, subscription, chain }
 private struct PageFollowsSelection: ViewModifier {
     @Binding var selection: Pane?
     @Binding var pane: Pane?
+    let windowInspector: WindowInspector
     @Environment(Core.self) private var core
     @Environment(\.openWindow) private var openWindow
     func body(content: Content) -> some View {
@@ -406,7 +407,7 @@ private struct PageFollowsSelection: ViewModifier {
             // After the run loop has committed this frame (it does so before it waits, and a
             // timer not yet due makes it wait): the row turns blue under the pointer at once.
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(4)) {
-                if selection == new { pane = new }
+                if selection == new { windowInspector.prepare(for: new.flatMap(MainView.inspectorOwner)); pane = new }
             }
         }
     }
@@ -620,7 +621,7 @@ struct MainView: View {
         .frame(minWidth: DS.windowMinWidth, maxWidth: .infinity, minHeight: 640, maxHeight: .infinity)
         // Settings are a window of their own: asking for the settings page opens it and
         // leaves the page shown where it was (E2E screenshots still show the page).
-        .modifier(PageFollowsSelection(selection: $selection, pane: $pane))
+        .modifier(PageFollowsSelection(selection: $selection, pane: $pane, windowInspector: windowInspector))
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenSettings)) { _ in openWindow(id: "settings") }
         .onReceive(NotificationCenter.default.publisher(for: .sluiceOpenFlow)) { _ in openWindow(id: "policy-flow") }
         .onAppear {

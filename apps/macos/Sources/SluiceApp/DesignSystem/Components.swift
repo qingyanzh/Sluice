@@ -638,11 +638,33 @@ struct SystemSearchField: NSViewRepresentable {
         if self.owner != owner {
             if shown { keepWindowWidth() }
             Self.atOnce { self.owner = owner; isPresented = shown }
+            showed[owner] = shown
             setColumnCollapsed(!shown)
         }
         // Unchanged values are not set again: each set tells the window to update.
         if self.help != help { self.help = help }
         self.remember = remember
+    }
+    /// Whether each page's inspector showed when the page was last on screen.
+    @ObservationIgnored private var showed: [String: Bool] = [:]
+
+    /// Called just before the window changes to the page `next` belongs to (nil: a page without
+    /// an inspector): the column opens or closes now, beside the page being left. AppKit lays the
+    /// whole window out as a column opens or closes; done once the new page was there, that page
+    /// was laid out twice, and a switch between a page with an inspector and one without held the
+    /// app for 341 ms instead of 250 (VM release build, 12-22). Nothing is drawn in between.
+    func prepare(for next: String?) {
+        guard let next else {
+            if owner != nil { setColumnCollapsed(true) }
+            return
+        }
+        guard owner == nil, showed[next] == true else { return }
+        keepWindowWidth()
+        setColumnCollapsed(false)
+        // A page that turns out to have nothing to inspect now (its last guard was removed).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            if let self, self.owner == nil { self.setColumnCollapsed(true) }
+        }
     }
     func show(_ owner: String, _ view: some View) {
         guard self.owner == owner else { return }
@@ -718,6 +740,7 @@ struct SystemSearchField: NSViewRepresentable {
     func set(_ shown: Bool) {
         if shown { keepWindowWidth(for: 0.6) }
         isPresented = shown; remember?(shown)
+        if let owner { showed[owner] = shown }
     }
 }
 

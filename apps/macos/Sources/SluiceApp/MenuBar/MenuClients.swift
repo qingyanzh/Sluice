@@ -21,13 +21,19 @@ struct MenuClients: Equatable {
     let count: Int
 
     init(active: [ActiveConnection], totals: [AppTrafficTotal], limit: Int = Self.limit) {
-        struct Sum { var up = 0.0, down = 0.0, open: UInt64 = 0, total: UInt64 = 0 }
+        struct Sum {
+            var up = 0.0, down = 0.0, open: UInt64 = 0, total: UInt64 = 0
+            mutating func add(_ connection: ActiveConnection) {
+                up += Double(connection.rateUp)
+                down += Double(connection.rateDown)
+                open = ByteCount.adding(open, ByteCount.adding(connection.up, connection.down))
+            }
+        }
         var apps: [String?: Sum] = [:]
         // Refused traffic moved nothing (6.4).
         for connection in active where !Outbound.isReject(connection.outbound) {
-            apps[connection.process, default: Sum()].up += Double(connection.rateUp)
-            apps[connection.process, default: Sum()].down += Double(connection.rateDown)
-            apps[connection.process, default: Sum()].open = ByteCount.adding(apps[connection.process]?.open ?? 0, ByteCount.adding(connection.up, connection.down))
+            // One look-up a connection: there can be thousands.
+            apps[connection.process, default: Sum()].add(connection)
         }
         for total in totals where !Outbound.isReject(total.outbound) {
             let app = total.process.flatMap { AppNames.client(name: $0, path: nil, ownRequest: false) }

@@ -400,16 +400,20 @@ extension Core {
     /// The status menu's connections and totals. With no window on screen the event stream is
     /// closed and nothing else reads them, so the menu listed what was open when the last window
     /// was (12-19). At most every `menuReadingAge` seconds.
-    func refreshForMenu() {
+    /// `then` runs once new readings are in; false: none were taken, and it does not run.
+    @discardableResult
+    func refreshForMenu(then done: (@MainActor () -> Void)? = nil) -> Bool {
         guard state == .running, !(windowVisible && eventsConnected && observingActiveConnections), let api,
-              Date().timeIntervalSince(menuReadAt) >= Self.menuReadingAge else { return }
+              Date().timeIntervalSince(menuReadAt) >= Self.menuReadingAge - 0.5 else { return false }
         menuReadAt = Date()
         Task {
             await refreshActiveConnections(api)
             await sampleStats(api)
+            done?()
         }
+        return true
     }
-    private static let menuReadingAge: TimeInterval = 6
+    nonisolated static let menuReadingAge: TimeInterval = 6
 
     func setWindowVisible(_ visible: Bool, source: String = "main") {
         if visible { visibleWindows.insert(source) } else { visibleWindows.remove(source) }

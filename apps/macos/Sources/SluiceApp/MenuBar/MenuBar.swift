@@ -115,7 +115,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             // so the copy the helper opens with is never more than this old; a copy that did not
             // change is not sent.
             let timer = Timer(timeInterval: Self.prefetchInterval, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.refreshPrefetch() }
+                MainActor.assumeIsolated { self?.prefetchTick() }
             }
             prefetchTimer = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -154,7 +154,16 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
 
-    nonisolated static let prefetchInterval: TimeInterval = 2
+    /// As often as the closed menu's readings are taken (`Core.menuReadingAge`): every 2 s it was
+    /// built three times from the same readings, on the main thread each time.
+    nonisolated static let prefetchInterval: TimeInterval = Core.menuReadingAge
+
+    /// Takes the readings and builds the menu from them; at once when they are kept fresh by a
+    /// window on screen.
+    private func prefetchTick() {
+        guard sentDocument == nil else { return }
+        if !core.refreshForMenu(then: { [weak self] in self?.refreshPrefetch() }) { refreshPrefetch() }
+    }
 
     /// Rebuilds the closed menu and sends it ahead when it changed.
     private func refreshPrefetch() {
