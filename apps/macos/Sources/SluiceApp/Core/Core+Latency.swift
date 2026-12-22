@@ -72,6 +72,7 @@ extension Core {
         groupPendingOptions[group] = Set(options)
         groupTestCounts[group] = nil
         lastActionError = nil
+        unfinishedGroupTests.remove(group)
         testingGroups.insert(group)
         let binary = coreBinary
         groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in
@@ -128,6 +129,7 @@ extension Core {
                         }
                         self.updateGroups(self.groups, preferTestResults: true)
                         self.updateCatalogMeasurements()
+                        self.unfinishedGroupTests.insert(group)
                     }
                     self.finishGroupTest(group, token: token)
                 }
@@ -395,6 +397,13 @@ extension Core {
         batchQueue = []
         batchPendingNodes = []
         batchTotal = 0
+        batchTestUnfinished = false
+    }
+
+    /// Another profile, or a test that was carried out: nothing is left to try again.
+    func forgetUnfinishedTests() {
+        unfinishedGroupTests = []
+        batchTestUnfinished = false
     }
 
     /// How far a test the person started has come ("正在测试 9/24"): a batch of nodes, or 测试全部
@@ -437,6 +446,8 @@ extension Core {
         batchQueue = names.reversed()
         batchPendingNodes = Set(names)
         batchTotal = names.count
+        batchAnswered = false
+        batchTestUnfinished = false
         startQueuedNodeTests()
     }
 
@@ -502,7 +513,12 @@ extension Core {
             updateGroups(groups, preferTestResults: true)
             updateCatalogMeasurements()
         }
-        if succeeded { lastActionError = nil }
+        if succeeded {
+            lastActionError = nil
+            forgetUnfinishedTests()
+        }
+        let batch = entries.filter { batchPendingNodes.contains($0.node) }
+        if batch.contains(where: { $0.result != nil && $0.warning == nil }) { batchAnswered = true }
         var testing = testingNodes, pending = batchPendingNodes
         for entry in entries {
             nodeTestTokens.removeValue(forKey: entry.node)
@@ -511,5 +527,6 @@ extension Core {
         testingNodes = testing
         if batchPendingNodes != pending { batchPendingNodes = pending }
         startQueuedNodeTests()
+        if batchPendingNodes.isEmpty, !batchAnswered, batch.contains(where: { $0.warning != nil }) { batchTestUnfinished = true }
     }
 }

@@ -26,7 +26,6 @@ final class LiveFeed: ObservableObject {
 @Observable
 final class Core {
     var updatingProxyChain = false
-    var exportingDiagnostics = false
     enum State: Equatable {
         case stopped, starting, running
         case failed(String)
@@ -180,6 +179,12 @@ final class Core {
     var batchPendingNodes: Set<String> = []
     /// How many nodes the running batch started with, for "正在测试 9/24".
     var batchTotal = 0
+    /// Whether any node of the batch gave a reading, a failed one included.
+    var batchAnswered = false
+    /// Tests people started that could not be carried out (no core, or it stopped answering), until
+    /// one is: a node that fails its test is a reading, not this. Groups by name.
+    var unfinishedGroupTests: Set<String> = []
+    var batchTestUnfinished = false
     /// Node test results waiting to be applied together (see `flushNodeResults`).
     var pendingNodeResults: [NodeResultEntry] = []
     var nodeResultFlush: Task<Void, Never>?

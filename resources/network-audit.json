@@ -271,13 +271,6 @@
         [
           "async",
           "revealNode",
-          "Task {",
-          1,
-          "d508fda6bba0031f4877b7d316918b7136a96ad22bf80773b76524c45f66004d"
-        ],
-        [
-          "async",
-          "revealNode",
           "Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L(\"导出配置包\"), message: error) } }",
           1,
           "6fd09e5605f69ae87a69d841a2bb6b7d44e4ac5632f1a2ab9abefc94a73e3d75"
@@ -288,6 +281,13 @@
           "Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L(\"从配置包恢复\"), message: error) } }",
           1,
           "b591e525d5e94050cd503c80bda4e7faa03c37105abdf4117c41b0ae560d2a21"
+        ],
+        [
+          "async",
+          "revealNode",
+          "Task { if let error = await exportDiagnostics() { fail(L(\"导出诊断信息\"), message: error) } }",
+          1,
+          "bf29026eb1e7123b409676cbbe6dff154f06c79c35e4dfbcffc1b89e8138da0e"
         ],
         [
           "async",
@@ -935,7 +935,7 @@
           "test",
           "groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in",
           1,
-          "05414808996be459eadfefc184b6bd5d060ba5a907501d1bee53ad91073f1c14"
+          "1a4c0e8a89d95368f07ee200b2b43d2b95c877be3a06e78c2bb72a25ec14856a"
         ]
       ]
     },
@@ -1311,13 +1311,6 @@
       "sites": [
         [
           "async",
-          "exportDiagnostics",
-          "Task.detached {",
-          1,
-          "6d68cde52b730acacc6d58dbf68ca566e5a955401a777a710e7677cdb2557d8d"
-        ],
-        [
-          "async",
           "recoverTakeover",
           "let attempt = Task { () -> String? in",
           1,
@@ -1343,13 +1336,6 @@
           "Task { [self] in",
           1,
           "5aa8a60c93b0c207ff79810e659fd5edf55ca2a6823abb4b7ff0daf27a85f3aa"
-        ],
-        [
-          "process",
-          "exportDiagnostics",
-          "let p = Process()",
-          1,
-          "81241010fd13c16c312714fcef35a9c0329dba16e7a49855b7238c5f4d154ce6"
         ]
       ]
     },
@@ -2575,7 +2561,7 @@
           "addDiagnosticsRow",
           "Task {",
           1,
-          "cdc2258e40f99283ae204c37a3c1d528adc88b2154fda9d93cbdf6a3793c4fa4"
+          "5aee03f101a4dfa40b6d5662649307692444e4ed71a2e8ba39469d4616c5e725"
         ],
         [
           "async",
@@ -3884,9 +3870,9 @@
         [
           "async",
           "file",
-          "Task {",
+          "Task { _ = await core.exportDiagnostics(with: exporter) }",
           1,
-          "c4ff2518f95e9c7b2781e3ac16cd1012aaf23ede1776a189dcf5532d7384a8a0"
+          "b767b2ab37e01159953af50ada1a422d126afc621e2b71674a93dddd7a830bb1"
         ],
         [
           "async",

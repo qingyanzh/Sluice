@@ -190,3 +190,15 @@ enum AppDiagnosticsReport {
         return out
     }
 }
+
+extension Core {
+    /// Saves a diagnostics bundle. Returns why it failed, for the caller to show; the notice of an
+    /// earlier failure goes, since this export says afresh how things are.
+    func exportDiagnostics(with exporter: DiagnosticsExporter = .shared, reportFolder: URL = Core.logDir) async -> String? {
+        events.remove([.actionFailed], subject: L("导出诊断信息"))
+        await exporter.export(api: state == .running ? api : nil, binary: coreBinary, configPath: configPath,
+                              report: AppDiagnosticsReport.text(core: self), reportFolder: reportFolder)
+        guard case .failed(let message) = exporter.state else { return nil }
+        return message
+    }
+}

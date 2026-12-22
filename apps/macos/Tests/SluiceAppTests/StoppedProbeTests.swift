@@ -167,6 +167,10 @@ final class StoppedProbeTests: XCTestCase {
         XCTAssertNil(core.lastActionError)
         XCTAssertNil(core.problemNotice)
         XCTAssertTrue(core.logs.contains { $0.message.contains("Missing") && $0.message.contains("未完成") })
+        XCTAssertEqual(core.unfinishedGroupTests, ["Missing"], "the menu's test row offers to try again")
+        core.test(group: "Missing")
+        XCTAssertEqual(core.unfinishedGroupTests, [], "trying again starts afresh")
+        try await wait { core.testingGroups.isEmpty }
     }
 
     @MainActor private func waitInMenuTracking(_ condition: () -> Bool) {

@@ -161,7 +161,7 @@ extension MenuBarStatusItem {
         let facts = context.facts(group)
         let test = MenuLatencyTestView(
             isTesting: { [core] in core.testingGroups.contains(groupName) },
-            failure: { [core] in core.lastActionError?.hasPrefix("测试 \(groupName) 失败：") == true },
+            failure: { [core] in core.unfinishedGroupTests.contains(groupName) },
             progress: { [core] in core.groupTestProgress(groupName) },
             action: { [core] in core.test(group: groupName) })
         let nodes = group.options.map { option in
@@ -179,7 +179,7 @@ extension MenuBarStatusItem {
     private func addGlobalExitMenu(_ route: GlobalRoute, to menu: NSMenu) {
         let test = MenuLatencyTestView(
             isTesting: { [core] in core.testingGlobalNodes },
-            failure: { [core] in core.lastActionError?.hasPrefix("测试 ") == true },
+            failure: { [core] in core.batchTestUnfinished },
             progress: { [core] in core.batchTestProgress },
             action: { [core] in core.testNodes([route.selected] + route.options) })
         let nodes = route.options.map { name in
@@ -273,18 +273,12 @@ extension MenuBarStatusItem {
     }
 
     private func addDiagnosticsRow(to menu: NSMenu, isExporting: Bool) {
-        let diagnostics = DiagnosticsExporter.shared
         add(to: menu, .exportDiagnostics, enabled: !isExporting) { [core, showWindow] in
-            if core.lastActionError?.hasPrefix("导出诊断信息失败：") == true { core.lastActionError = nil }
             Task {
-                await diagnostics.export(api: core.state == .running ? core.api : nil,
-                                         binary: core.coreBinary, configPath: core.configPath,
-                                         report: AppDiagnosticsReport.text(core: core))
-                if case .failed(let message) = diagnostics.state {
-                    core.fail(L("导出诊断信息"), message: message)
-                    SettingsWindowPane.diagnostics.select()
-                    showWindow(.overview)
-                }
+                guard let error = await core.exportDiagnostics() else { return }
+                core.fail(L("导出诊断信息"), message: error)
+                SettingsWindowPane.diagnostics.select()
+                showWindow(.overview)
             }
         }
     }
