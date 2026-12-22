@@ -225,7 +225,7 @@ extension AppEvent {
         items.removeAll(where: matches)
     }
 
-    /// The list's order (VM round 13: an error sat fourth, under newer records): warnings and
+    /// The list's order (an error sat fourth, under newer records): warnings and
     /// errors that still hold first, the most severe first and then the newest; then everything
     /// else, newest first.
     static func ordered(_ items: [AppEvent]) -> [AppEvent] {
@@ -256,14 +256,14 @@ struct AppEventsView: View {
     @State private var contentHeight: CGFloat = 340
     /// Events whose details are open (the word opens them too, not only the arrow).
     @State private var expanded: Set<UUID> = []
-    /// The control with the keyboard focus. Tab follows reading order (VM round 16: the first Tab
+    /// The control with the keyboard focus. Tab follows reading order (the first Tab
     /// landed on the first ×, 全部清除 and 详情 were never reached, and the list did not scroll to
     /// events below the fold): 全部清除, the standing conditions' buttons, each event's 详情, its
     /// action and its ×, then 查看日志. SwiftUI's own order on macOS follows the layout's rows (the
     /// × sits in an event's top row) and skipped the 详情 button, which was `.focusable(false)`.
     @FocusState private var focus: Stop?
     /// Whether the keyboard has moved the focus since the list opened. Opened with the mouse,
-    /// nothing has the focus or its ring (VM round 17: SwiftUI handed the first `.focused`
+    /// nothing has the focus or its ring (SwiftUI handed the first `.focused`
     /// control, 全部清除, the focus as the popover appeared, and drew its ring at once, whatever
     /// `InitialFocusNone` did for AppKit); the first Tab goes to 全部清除 and shows it.
     @State private var keyboard = false
@@ -311,7 +311,7 @@ struct AppEventsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                // Named as the toolbar item that opens it (通知; it said 事件, VM).
+                // Named as the toolbar item that opens it (通知).
                 Text("通知").font(DS.bodyStrong).foregroundStyle(DS.ink)
                 Spacer()
                 // An action as every link beside a list's header: theme blue.
@@ -384,7 +384,7 @@ struct AppEventsView: View {
                                 }
                                 if let detail = event.detail(privacy) {
                                     // One button, the arrow and the word: a DisclosureGroup's label
-                                    // swallowed the tap on the word (VM round 13).
+                                    // swallowed the tap on the word.
                                     let open = expanded.contains(event.id)
                                     Button { expanded.formSymmetricDifference([event.id]) } label: {
                                         HStack(spacing: 4) {
@@ -417,10 +417,10 @@ struct AppEventsView: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }.frame(height: min(contentHeight, 340))
                 // Overflow shows: a scroller is always drawn when the list is taller than the popover
-                // (not `nestedScroll`, which hides it: VM round 14 saw none).
+                // (not `nestedScroll`, which hides it).
                 .scrollIndicators(contentHeight > 340 ? .visible : .automatic)
                 // The focused control's event scrolled into view (the scroll view did not follow
-                // the focus into its content, VM round 16).
+                // the focus into its content).
                 .onChange(of: focus) { _, stop in
                     guard let id = stop?.event else { return }
                     withAnimation(reduceMotion ? nil : DS.spring) { proxy.scrollTo(id) }
@@ -452,7 +452,7 @@ struct AppEventsView: View {
         .onAppear { keyboard = false; focus = nil }
         .focusEffectDisabled(!keyboard)
         // The content is 448 wide inside the padding, so nothing runs past the popover's edge
-        // (VM round 14: 全部清除 was clipped on the right).
+        // (全部清除 was clipped on the right).
         .frame(width: 448, alignment: .leading).padding(16)
         // Opened by the mouse, nothing has the focus or its ring; Tab still moves to the first
         // control and shows it (`InitialFocusNone`).
@@ -694,9 +694,9 @@ private struct OwnCapsuleBefore26: ViewModifier {
 
 /// Leaves a popover or window with no focused control when it opens: AppKit gives the first
 /// key view the focus, and SwiftUI draws its ring even when the popover was opened with the mouse
-/// (VM rounds 13–14: 全部清除, then 重新检测 and the first ×). The SwiftUI host itself becomes
+/// (全部清除, then 重新检测 and the first ×). The SwiftUI host itself becomes
 /// first responder, not the window: with the window as responder Tab never reached SwiftUI's
-/// focus system and showed no ring (VM round 15); from the host, Tab moves to the first
+/// focus system and showed no ring; from the host, Tab moves to the first
 /// focusable control, which the scroll view brings into view.
 struct InitialFocusNone: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Probe() }

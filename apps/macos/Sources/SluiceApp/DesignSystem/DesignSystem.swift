@@ -23,8 +23,8 @@ enum DS {
     /// shorter than a row height makes the row that high.
     static let tableRowPadding: CGFloat = 8
     /// The narrowest a page gets beside the sidebar and the inspector (`MainView`'s detail column).
-    /// 568 since 12-21 (480 before): a window no narrower than 1120, so names keep their tags and
-    /// readings beside an open inspector (user: “最小宽度是否限制的大一些”).
+    /// It makes the window no narrower than 1120, so names keep their tags and readings beside an
+    /// open inspector.
     static let pageMinWidth: CGFloat = 568
     /// What the page's column asks of the split view. macOS 26 adds an open inspector to it twice,
     /// once for the page and once for the window: the columns came out 348 pt wider than the window
@@ -34,7 +34,7 @@ enum DS {
     static var pageColumnMinWidth: CGFloat {
         if #available(macOS 27, *) { pageMinWidth } else { 0 }
     }
-    /// The widest column of a form page. The window has no widest since 12-21 (user; 1280 from
+    /// The widest column of a form page. The window has no widest (it was 1280 from
     ///), so tables use a large screen; a form's rows would part from their controls.
     static let formMaxWidth: CGFloat = 1068
     /// The main window's narrowest: the sidebar, the page's minimum and the inspector, so the
@@ -125,7 +125,7 @@ enum DS {
     // Neutral greys, as the Claude settings measure (#181818 / #646464 at the glyphs' darkest pixels): the blue-tinted
     // inks before (#1D232C / #5A5F66) read colder and harder beside the white cards.
     static let ink = tone(light: 0x1A1A1A, dark: 0xE8E8E8, contrast: (0x000000, 0xFFFFFF))
-    /// The second ink, the only other one for text that works (user 12-17, after Claude Duet,
+    /// The second ink, the only other one for text that works (after Claude Duet,
     /// which measures two: #262626 and #6B6B6B): descriptions, details under a name, other
     /// columns, units, read-only values, hints. Still above 4.5:1. The 2.1.8 ink between this
     /// and the title's (#454A52) is gone: with three near-black inks every line read alike.
@@ -214,7 +214,7 @@ enum DS {
 
     /// The window's background: the system's.
     static let page = Color(nsColor: .windowBackgroundColor)
-    /// A settings-style page (`WideForm`, user 12-17 after Claude Duet's settings): a light grey
+    /// A settings-style page (`WideForm`): a light grey
     /// page so the groups stand out as white cards; in dark mode the page is the window's dark
     /// and the cards one step lighter, as in System Settings.
     static let formPage = Color(nsColor: NSColor(name: nil) { a in
@@ -264,7 +264,7 @@ enum DS {
     static let bodyStrong = Font.body.weight(.medium)           // 13 medium: selection, named objects
     static let callout = Font.callout                           // 12: a second line under a name
     static let groupTitle = Font.title3.weight(.semibold)       // 15 semibold: a group's own row in a table
-    /// 12 since 12-19: at 11 the descriptions under every title were the first thing hard to read.
+    /// 12: at 11 the descriptions under every title were the first thing hard to read.
     static let footnote = Font.callout                          // 12: descriptions, status lines, notes, counts
     static let code = Font.system(.callout, design: .monospaced)                          // 12
     static let codeStrong = Font.system(.callout, design: .monospaced).weight(.medium)    // 12 medium
@@ -525,7 +525,7 @@ struct EmptyState: View {
             if let secondary { Button(secondary.0, action: secondary.1) }
         }
         // The theme's washed button, as everywhere in content: the system drew its grey bezel
-        // here on table pages, which set no button style (review).
+        // here on table pages, which set no button style.
         .buttonStyle(ThemeButtonStyle())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

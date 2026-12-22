@@ -59,8 +59,7 @@ enum NoticeCode: String, CaseIterable {
 /// stop and no 请; the reason is one sentence, what was done first and then why, at most 40
 /// characters; the action is a 2–4 character verb; the raw error is only a detail field.
 enum NoticeCatalog {
-    /// Whether a notice may light the bell, decided with the notice's wording (12-12, user: “不重要
-    /// 的通知提示不要轻易打扰用户”): warnings and errors that still need a person, an update to
+    /// Whether a notice may light the bell, decided with the notice's wording: warnings and errors that still need a person, an update to
     /// install, a script's own notification. Records go in the list quietly, among them warnings
     /// that report what already happened or fixed itself (the proxy reclaimed, a background update
     /// check, apps added to a guard, a connection the guard refused).
@@ -80,7 +79,7 @@ enum NoticeCatalog {
         let name = problem.subject?.name ?? ""
         let thing = subjectPhrase(problem.subject)
         let kept = cachePhrase(problem.cacheAt)
-        // A download that names no subject (a profile's check, VM) still says what failed:
+        // A download that names no subject (a profile's check) still says what failed:
         // never a sentence that starts with “的”. Only downloads; other codes word their own.
         let fetched = thing.isEmpty ? L("所需的远程文件") : thing
         var fields: [AppNotice.Field] = []
@@ -142,7 +141,7 @@ enum NoticeCatalog {
             notice.set(.warning, L("订阅「\(name)」已过期"), L("其节点可能无法连接"), .showSubscriptions)
         case .groupEmpty:
             // A problem, as the policy page judges the same group (`PolicyGroupFacts.problem`):
-            // its connections are refused (12-11: red there, amber here).
+            // its connections are refused (red there, amber here).
             notice.set(.error, L("策略组「\(name)」无可用节点"), L("经该组的连接将被拒绝"), .editGroup(name))
         case .scopeMissing:
             notice.set(.warning, L("节点范围中 \(problem.count ?? 0) 个节点已不存在"), L("已从订阅中移除，不再参与分流"), .editNodeScope)
@@ -151,8 +150,7 @@ enum NoticeCatalog {
         case .configLine:
             notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), L("内核未载入此配置"), .openProfile)
         case .configUnknownPolicy:
-            // Which group or rule, and the name it gives that the profile does not have (todo 35:
-            // it came as the generic “配置无法读取”).
+            // Which group or rule, and the name it gives that the profile does not have.
             let missing = problem.other ?? "?"
             switch problem.subject?.kind {
             case "group":
@@ -583,9 +581,9 @@ enum NoticeCatalog {
 private extension AppNotice {
     mutating func set(_ level: AppEventLevel, _ title: String, _ reason: String?, _ action: NoticeAction?) {
         // A headline: English starts with a capital even when it starts with its subject
-        // (“Subscription “Gamma”…”; VM round 14 saw footers and the event list start lowercase).
+        // (“Subscription “Gamma”…”), in footers and the event list too.
         // Node references read as names (`readableNodeReferences`) in every notice the catalog
-        // words, the core's problems included (VM round 14: “@六十/日本%2001” in a problem line).
+        // words, the core's problems included (“@六十/日本%2001” in a problem line).
         self.level = level; self.title = Localization.sentence(readableNodeReferences(in: title))
         self.reason = reason.map { readableNodeReferences(in: $0) }; self.action = action
     }

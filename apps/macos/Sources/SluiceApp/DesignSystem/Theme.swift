@@ -45,7 +45,7 @@ struct ThemeRoot: ViewModifier {
     private func apply() {
         // On every window, never on the application: an appearance set on `NSApplication` makes
         // the system's progress bars drop their tint for the system accent (checked in a front
-        // window, 2026-12-09: a quota running out stayed blue with 浅色 chosen). The window
+        // window: a quota running out stayed blue with 浅色 chosen). The window
         // keeps it; `preferredColorScheme` sets it on windows opened later.
         let appearance = (chosen.scheme == .dark ? NSAppearance.Name.darkAqua : chosen.scheme == .light ? .aqua : nil).flatMap(NSAppearance.init(named:))
         NSApplication.shared.appearance = nil

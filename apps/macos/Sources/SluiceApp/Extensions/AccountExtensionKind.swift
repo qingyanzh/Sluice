@@ -11,7 +11,7 @@ enum AccountExtensionKind {
     var consentKey: String { "extensions.\(identifier).credentialConsent" }
 
     /// Asked before the first install: the extension reads another app's sign-in, which
-    /// security tools can flag and the user should choose knowingly (review).
+    /// security tools can flag and the user should choose knowingly.
     var consentTitle: String { self == .codex ? "安装 ChatGPT 账号管理扩展？" : "安装 Claude 账号管理扩展？" }
     var consentDetail: String {
         switch self {

@@ -135,7 +135,7 @@ struct DNSPrivacyReading: Equatable {
     }
 
     /// Names the core gives itself (`Cause::new("purpose" | "entry", "…")` with a fixed name), as
-    /// words; `DNSPrivacyTests` collects them from `src/` (VM round 21 read “用途 network_check”).
+    /// words; `DNSPrivacyTests` collects them from `src/` (it read “用途 network_check”).
     static let nameWords: [String: [String: String]] = [
         "purpose": ["network_check": "联网检测", "proxy_endpoint": "代理与 DNS 服务器名称"],
         "entry": ["fake_dns": "Fake IP 的 DNS"],

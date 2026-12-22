@@ -27,8 +27,8 @@ final class AppPerformanceTests: XCTestCase {
         core.clearLogs(); publications = 0
         for i in 0..<500 { core.appendLog(level: "INFO", message: "Event \(i)", coalesce: true) }
         XCTAssertEqual(publications, 0)
-        // Until the batch is out, not a fixed 180 ms: a loaded machine published it later (VM CI
-        // 12-16, run beside the test VM). Then a moment more, in which no second one may come.
+        // Until the batch is out, not a fixed 180 ms: a loaded machine published it later (run
+        // beside the test VM). Then a moment more, in which no second one may come.
         let deadline = Date().addingTimeInterval(5)
         while publications == 0, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try await Task.sleep(for: .milliseconds(200))

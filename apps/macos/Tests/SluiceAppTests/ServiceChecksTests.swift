@@ -199,7 +199,7 @@ import SluiceMenuKit
         XCTAssertEqual(sent.last, ["claude"], "the network works again: the next look checks it")
     }
 
-    /// VM round 21 #4: services added in an earlier session have no result after a relaunch; the
+    /// Services added in an earlier session have no result after a relaunch; the
     /// page appearing while the network is still confirming sends nothing, and the next look
     /// once it works checks them.
     func testServicesFromAnEarlierSessionAreCheckedAfterARelaunch() async {
@@ -213,7 +213,7 @@ import SluiceMenuKit
         XCTAssertEqual(sent, [["claude"]])
     }
 
-    /// VM round 21 #1 and #2: the core skips a check the guard refuses (with its reason) or whose
+    /// The core skips a check the guard refuses (with its reason) or whose
     /// decided node is the failed exit. Both are answers about now: they replace an older result,
     /// read the guard's words or “节点不可达，未检测”, show the route by its words, never count
     /// as a service problem.
@@ -238,7 +238,7 @@ import SluiceMenuKit
         XCTAssertNil(ServiceRow.detail(ServiceCheckReading(result: checks.results["chatgpt"])))
     }
 
-    /// VM round 22: a skip the core answered (a guard's refusal, the failed exit) is asked again
+    /// A skip the core answered (a guard's refusal, the failed exit) is asked again
     /// at the next look once the verdict, the exit or the guard's node states change, not only
     /// when the route moves or the page appears.
     func testASkipIsAskedAgainWhenTheExitStateChanges() async {
@@ -256,7 +256,7 @@ import SluiceMenuKit
         XCTAssertEqual(checks.due(services, look: at(120, "exitFailed|failed/HK 01"), trigger: .look).count, 1, "the exit failed since")
     }
 
-    /// VM round 22: the sheet says why the core would refuse an address, one reason each.
+    /// The sheet says why the core would refuse an address, one reason each.
     func testEachRefusedAddressSaysWhy() {
         typealias P = ServiceChecks.URLProblem
         let cases: [(String, P)] = [
@@ -270,7 +270,7 @@ import SluiceMenuKit
         XCTAssertEqual(ServiceChecks.checkURL("a.test"), .success("https://a.test"))
     }
 
-    /// VM round 22: a result from the day before is written with its day, so one left on screen
+    /// A result from the day before is written with its day, so one left on screen
     /// overnight reads as old (no timer: no new check).
     func testAnOldResultIsWrittenWithItsDay() {
         let morning = Calendar.current.startOfDay(for: t0).addingTimeInterval(9 * 3600)

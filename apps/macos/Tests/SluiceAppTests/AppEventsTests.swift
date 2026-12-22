@@ -151,7 +151,7 @@ extension AppEventsTests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("events.1.log").path))
     }
 
-    /// Tab walks the event list in reading order (VM round 16: the first Tab landed on the first
+    /// Tab walks the event list in reading order (the first Tab landed on the first
     /// ×; 全部清除 and 详情 were never reached): 全部清除, the standing conditions, each event's
     /// 详情, action and ×, then 查看日志.
     func testTabFollowsReadingOrder() {

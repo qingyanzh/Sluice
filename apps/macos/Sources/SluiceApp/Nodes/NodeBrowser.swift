@@ -176,7 +176,7 @@ struct NodesView: View {
         }
         // Three actions at most; refreshing and the smart profile's regions go into 更多.
         // A smart profile's regions make it a menu; otherwise the one item is a button (a menu
-        // holding only 刷新列表, VM). Two identifiers: an item that changes kind in place
+        // holding only 刷新列表). Two identifiers: an item that changes kind in place
         // is not laid out again by the toolbar.
         // Every page's order: view options, actions, add, then more.
         if !smart {
@@ -839,7 +839,7 @@ struct NodesView: View {
             else { set.set(.addNode) { sheet = .addNode } }
             return set
         }
-        // This subscription alone (`POST /v1/subscriptions/update?name=`; VM round 16: the
+        // This subscription alone (`POST /v1/subscriptions/update?name=`: the
         // inspector offered 更新全部订阅 on one subscription).
         set.set(.updateSubscription, enabled: core.state == .running && !core.updatingSubscriptions) {
             Task { if let error = await core.updateSubscriptions(only: name) { core.fail(L("更新订阅"), message: error) }; refresh() }

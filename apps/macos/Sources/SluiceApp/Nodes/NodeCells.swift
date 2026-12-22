@@ -29,7 +29,7 @@ struct NodeSourceCell: View {
         let flagged = section.subscription != nil && (health.verdict == .attention || health.verdict == .problem)
         let figures = SubscriptionHealth.summaryParts(section.status, nodes: section.rows.count, expiry: false)
         let expiry = SubscriptionHealth.expiryPart(section.status)
-        // What stays, in order (VM rounds 13–15, long English at 1180 pt and Chinese at 992 pt):
+        // What stays, in order (long English at 1180 pt and Chinese at 992 pt):
         // the name (cut in the middle, never below `PriorityRow.nameMinimum`), the health word, the
         // expiry, then the plan's figures from the first; a piece that does not fit is left out
         // whole, never cut (“2” for “2 nodes”, a lone “·”).

@@ -105,7 +105,7 @@ enum ExitApp {
 /// "↑ 384 KB/s" for an app that only uploads), "无流量" when there is none either way.
 func flowReading(_ down: UInt64, _ up: UInt64) -> String {
     // No reading is “—”: “无流量” on every quiet row said the same words seven times on one
-    // page (review).
+    // page.
     if down == 0 && up == 0 { return DisplayFormat.none }
     return unbroken(down >= up ? "↓ " + DisplayFormat.rate(Double(down)) : "↑ " + DisplayFormat.rate(Double(up)))
 }
@@ -196,7 +196,7 @@ enum ExitReading {
         case .guarded: exit.isDefault
         case .policy, .folded: false
         }
-        // An exit already named 默认 does not say 默认 again (“默认 （默认）”, review).
+        // An exit already named 默认 does not say 默认 again (“默认 （默认）”).
         // A display decision on purpose: the same word is not shown twice in one line.
         let defaultWord = L("默认")
         let words = [isDefault && title(exit) != defaultWord ? defaultWord : nil, guarded ? L("守护") : nil].compactMap { $0 }
@@ -266,8 +266,8 @@ enum ExitReading {
         var out: [(short: String, text: String, verdict: Verdict)] = []
         if let problem = exit.problem { out.append((problem, problem, .problem)) }
         // The guard's state whenever it is not verified, neutral words in grey (“守护 · 检测中”
-        // before the first check): VM round 15 saw 本次拦截 4 次 alone while the desktop card
-        // read 正在检测出口 from the same `Core.guardState`.
+        // before the first check), so it agrees with the desktop card, which reads the same
+        // `Core.guardState`.
         if let state = exit.guardWord, state.verdict != .ok {
             out.append((state.word, state.word, state.verdict))
         }
@@ -425,8 +425,8 @@ extension View {
 }
 
 /// What the exit list shows, beside the list's title: it acts on the list alone, so it is not one
-/// of the window's toolbar items. The list writes no address
-/// since the 12-21 design, so the eye that hides them is the inspector's, beside the addresses.
+/// of the window's toolbar items. The list writes no address,
+/// so the eye that hides them is the inspector's, beside the addresses.
 struct ExitListOptions: View {
     @AppStorage("activity.flow.mode") private var modeRaw = ExitFlowModel.Mode.automatic.rawValue
     @AppStorage("activity.flow.pinned") private var pinnedRaw = ""

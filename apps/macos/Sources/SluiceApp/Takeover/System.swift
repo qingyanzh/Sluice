@@ -12,7 +12,7 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
     // The wait blocks a thread for the child's whole run, so it runs on a dispatch queue, not in
     // a task: Swift's cooperative pool is one pool about as wide as the core count, shared by
     // every priority, and tools holding its threads (a slow download, a check near its timeout)
-    // stalled other tasks, a catalog refresh included (todo 20: `SubscriptionRenameTests`
+    // stalled other tasks, a catalog refresh included (`SubscriptionRenameTests`
     // waited past its deadline).
     @Sendable func work() -> (Int32, String) {
         let p = Process()

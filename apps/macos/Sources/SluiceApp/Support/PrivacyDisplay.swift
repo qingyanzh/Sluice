@@ -2,9 +2,8 @@ import Darwin
 import Foundation
 import SwiftUI
 
-/// What the person chose to keep off the screen (2026-12-13, user: “都可以加个隐藏按钮 包括账号切换的账号等等
-/// 选择权交给用户”): the one owner of which sensitive kinds are hidden, and of how each is masked. Every view, menu and notification that shows an account email, an
-/// exit IP, a subscription address or a node server writes it through here; the eye buttons and
+/// What the person chose to keep off the screen: the one owner of which sensitive kinds are
+/// hidden, and of how each is masked. Every view, menu and notification that shows an account email, an exit IP, a subscription address or a node server writes it through here; the eye buttons and
 /// the settings' 隐私 group write the same stored set. Nothing hidden by default.
 ///
 /// Masks are partial and stable (the same input always reads the same), so the person can still
@@ -108,7 +107,7 @@ struct PrivacyDisplay: Equatable, Sendable {
     func subscriptionHost(_ host: String) -> String {
         guard isHidden(.subscription), host.contains(".") || host.contains(":") else { return host }
         // An address as host keeps nothing (`maskURL`'s shape): its last octet is no domain
-        // (VM round 17 read “订阅 · •••.1”).
+        // (it read “订阅 · •••.1”).
         return Self.isAddress(host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))) ? Self.dots : Self.maskHost(host)
     }
     /// A subscription's name: one that is its address's host (older subscriptions were named
@@ -240,7 +239,7 @@ struct PrivacyDisplay: Equatable, Sendable {
         #"(?<![\w.:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?<=:)(?:\d{1,3}\.){3}\d{1,3})?(?![\w:]|\.\d)"#)
 
     /// The profile's subscription addresses as the core writes them in its logs and errors
-    /// (VM round 18: “1 nodes from http://127.0.0.1:8096/mid.txt”, “download
+    /// (“1 nodes from http://127.0.0.1:8096/mid.txt”, “download
     /// http://127.0.0.1:1/[REDACTED]”): every URL whose host and port are a subscription's, its
     /// path redacted or not, reads as the card does (`maskURL`); a bare `host:port` of one reads
     /// as its host does (`subscriptionHost`). Another URL on the same host but another port
@@ -261,7 +260,7 @@ struct PrivacyDisplay: Equatable, Sendable {
     private static let urlPattern = try! NSRegularExpression(pattern: #"\bhttps?://(?:[^\s"'<>(){}\[\]，。、；]|\[REDACTED\])*(?:[^\s"'<>(){}\[\]，。、；.,:;!?]|\[REDACTED\])"#)
 
     /// `host:port`, `[v6]:port` and the known servers' bare hosts, masked. A node server is
-    /// sensitive wherever it lives (VM round 17: a SOCKS node on `127.0.0.1:1088` and one on
+    /// sensitive wherever it lives (a SOCKS node on `127.0.0.1:1088` and one on
     /// `203.0.113.20:1080` stayed in the logs while the nodes table masked them): a known
     /// server's endpoint is masked whatever its address; any other loopback or private
     /// endpoint (the core's own listeners) is no node server and stays.

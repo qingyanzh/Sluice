@@ -22,7 +22,7 @@ enum ActivityFacts {
     /// the last `window` (the count shown), a failure in the last `live` seconds, and no success
     /// after its last failure. A target that answered since is recovered and one that has not
     /// failed for `live` seconds has gone quiet: neither is listed, so the band's row turns grey
-    /// and leaves after `FailingHold.hold` (VM round 20: rows of recovered hosts stayed live for
+    /// and leaves after `FailingHold.hold` (rows of recovered hosts stayed live for
     /// the whole ten minutes, since their failures were still in the window).
     /// A failure is a connection the core classified as failed (K4 `failure`, decided by the key
     /// the core sends, `ConnectionOutcome`); from a core older than K4 a connection it noted as

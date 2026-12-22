@@ -88,7 +88,7 @@ final class DNSPrivacyTests: XCTestCase {
         XCTAssertEqual(kinds, Set(DNSPrivacyReading.kindWords.keys))
     }
 
-    /// VM round 21: the core's own names for a purpose or an entry read as words, and every
+    /// The core's own names for a purpose or an entry read as words, and every
     /// such name in `src/` has its words.
     func testTheCoresOwnNamesHaveWords() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

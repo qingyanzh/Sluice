@@ -99,7 +99,7 @@ struct RuleReading: Equatable {
     let tag: String?
     /// Where the rule lives: the profile's [Rule] list, or the core's own routing that no profile
     /// line holds (the egress guard's `GUARD,<service>`). Only a profile rule can be missing from
-    /// the profile (12-12, user: a guarded app's rule read “已不在当前配置中”).
+    /// the profile (a guarded app's rule read “已不在当前配置中”).
     enum Origin: Equatable { case profile, guarded(String) }
     let origin: Origin
     /// Whether the profile's rule list should hold it (the final rule is always there, as its

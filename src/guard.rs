@@ -428,7 +428,7 @@ const RECENT_BLOCKS: usize = 40;
 
 /// One guard's refusals since the core started. Shared, not copied, across a reload: a request
 /// that waited for an exit check on the router being replaced finishes there and records its
-/// refusal after the new router took over (VM round 14: 3 refusals, the core reported 1).
+/// refusal after the new router took over (3 refusals, the core reported 1).
 #[derive(Default)]
 pub(crate) struct Tally {
     blocked: std::sync::atomic::AtomicU64,
@@ -943,7 +943,7 @@ impl Guard {
         }
         self.teams.lock().extend(old.teams.lock().iter().map(|(k, v)| (k.clone(), v.clone())));
         // The refusal counts and the latest refusals are "since the core started", not since the
-        // last reload (VM round 13), and shared rather than copied (VM round 14): a request still
+        // last reload, and shared rather than copied: a request still
         // deciding on the old router records into the same tally the new one reports.
         {
             let old_tallies = old.tallies.read();
@@ -960,7 +960,7 @@ impl Guard {
         monitor.violation_total = old_monitor.violation_total;
         monitor.sweeps = old_monitor.sweeps;
         // What the last sweep could see stands until the next one: reset, the app read “cannot
-        // see other programs” after every reload (VM round 14).
+        // see other programs” after every reload.
         monitor.sees_all = old_monitor.sees_all;
         monitor.processes = old_monitor.processes;
         monitor.carried = old_monitor.carried;

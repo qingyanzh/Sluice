@@ -3,7 +3,7 @@ import SluiceMenuKit
 import SwiftUI
 
 // The panel's sidebar: whose requests to show, the apps (or hosts) of 最近 and 活动 with their
-// counts, as before 12-18. The six
+// counts. The six
 // views are the toolbar's segments, as Activity Monitor's; a view with no such list folds the
 // sidebar.
 

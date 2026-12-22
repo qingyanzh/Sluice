@@ -77,7 +77,7 @@ import XCTest
         XCTAssertEqual(targets.first?.outbound, "Dead SG")
     }
 
-    // MARK: Live, recovered, quiet (VM round 20)
+    // MARK: Live, recovered, quiet
 
     /// A host that answered after its last failure is recovered: not listed, though its failures
     /// are still in the ten-minute window; one that is still failing stays.

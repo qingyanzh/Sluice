@@ -67,8 +67,8 @@ struct AppTraffic: Identifiable, Equatable {
             byApp[app, default: [:]][total.outbound] = sum
         }
         // One app is one row: the core's totals name it by its process name and the requests by
-        // their client key (its path for an app bundle), which listed the same app twice (user
-        // 12-19: two “Claude” rows). Merged under the requests' key, which carries the icon.
+        // their client key (its path for an app bundle), which listed the same app twice (two
+        // “Claude” rows). Merged under the requests' key, which carries the icon.
         var named: [String: String] = [:]
         for key in byApp.keys { if let key { let name = ApplicationRequestFilter.name(key); if named[name] == nil || key.contains("/") { named[name] = key } } }
         var merged: [String?: [String: Sum]] = [:]

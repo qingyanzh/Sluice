@@ -267,7 +267,7 @@ struct ExitFlowTracker {
         var selected: String?
     }
 
-    // Settled 2026-12-10 (user): a row after 3 s running or 100 KB in 10 s; gone after 60 s
+    // A row after 3 s running or 100 KB in 10 s; gone after 60 s
     // without traffic; readings smoothed over 3 s.
     static let enterRun: TimeInterval = 3
     static let enterBytes: Double = 100_000

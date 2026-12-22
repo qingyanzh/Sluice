@@ -62,7 +62,7 @@ struct AppNotice: Equatable {
     }
 
     /// The core's error chain with each address written once: every layer of a download names
-    /// the same (redacted) URL again, so the masked host read three times in a row (VM round 13).
+    /// the same (redacted) URL again, so the masked host read three times in a row.
     /// A later mention of an address already given reads “…”; a line that only repeats one is
     /// dropped.
     static func collapsed(_ raw: String) -> String {

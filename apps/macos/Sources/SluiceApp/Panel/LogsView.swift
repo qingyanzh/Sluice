@@ -18,7 +18,7 @@ struct LogsView: View {
 
     /// Which lines are routing decisions, read once a line (`RoutingLog` is a regular
     /// expression): the sidebar's counts and the list's filter asked it of all 2,000 kept lines
-    /// four times on every evaluation of this view (12-20, the largest part of a panel switch).
+    /// four times on every evaluation of this view (the largest part of a panel switch).
     @State private var routing = LogRouting()
 
     /// The sidebar's list: routing, system and problem lines, with how many of each.
@@ -56,7 +56,7 @@ struct LogsView: View {
 
     /// Lines as shown, copied and searched: what the person hid stays hidden (emails, node
     /// servers, exit IPs the core writes, `PrivacyDisplay.redact`), and the search reads the
-    /// masked words, so it never finds a hidden value (VM round 17: 89 hits for a hidden server).
+    /// masked words, so it never finds a hidden value (89 hits for a hidden server).
     static func shown(_ logs: [LogLine], privacy: PrivacyDisplay, filter: String) -> [LogLine] {
         let all = privacy.hidden.isEmpty ? logs
             : logs.map { LogLine(id: $0.id, time: $0.time, level: $0.level, message: privacy.redact($0.message)) }
@@ -93,7 +93,7 @@ struct LogsView: View {
                 .panelSources(.logs, model: kindList, state: Self.kinds(core.logs, selected: kind, routing: routing)) { id in
                     kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
                 }
-                // The chosen line whole, as the other five views show their row (review).
+                // The chosen line whole, as the other five views show their row.
                 .panelInspector(.logs, help: "在右侧显示选中日志的完整内容", shownKey: "panel.logs.inspector") {
                     LogInspectorPane(model: inspected, lines: lines)
                 }

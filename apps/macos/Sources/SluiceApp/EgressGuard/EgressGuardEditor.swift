@@ -34,7 +34,7 @@ struct EgressGuardEditor: View {
     @State private var customName = ""
     @State private var saving = false
     @State private var saveError: String?
-    /// The form was changed: only then is what is missing said (a new guard opened in red, VM).
+    /// The form was changed: only then is what is missing said (a new guard opened in red).
     @State private var touched = false
     @State private var formHeight: CGFloat = 0
     /// Whether the exit family was picked by hand; until then a new guard follows its allowed exits.

@@ -456,10 +456,10 @@ struct AccountSettingsCard: View {
 
     @MainActor init(license: LicenseManager? = nil) { self.license = license ?? .shared }
 
-    /// The account as rows of the settings form (visual direction 4): the account and its
+    /// The account as rows of the settings form: the account and its
     /// licence, this Mac and its last sync (or why it could not sync), and taking this Mac off the
     /// licence as a red line of its own at the end. Each a row of its own, so the form draws the
-    /// separators; until 12-17 the rows sat in one row with an error indented under them.
+    /// separators.
     var body: some View {
         switch license.status {
         case .unchecked:
@@ -730,7 +730,7 @@ enum AccountWindow {
     }
 }
 
-/// A button's words when it opens a web page: the title, then ↗ (visual direction 9).
+/// A button's words when it opens a web page: the title, then ↗.
 struct LeavesApp: View {
     let title: String
     var body: some View {

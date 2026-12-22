@@ -206,7 +206,7 @@ extension View {
         // its words black or white (批量选择, 添加条件).
         // Disabled, both take the system's disabled text colour (`LinkWords`): a colour set on
         // the button replaces the link's own disabled grey, and without one the neutral tint drew
-        // 全部添加 with every candidate already added in dark ink, as an action (VM round 20).
+        // 全部添加 with every candidate already added in dark ink, as an action.
         if faint { buttonStyle(.borderless).modifier(LinkWords(ink: DS.ink2)).font(DS.footnote) } else { buttonStyle(.link).modifier(LinkWords(ink: AccentRole.link.color)).font(DS.footnote) }
     }
 

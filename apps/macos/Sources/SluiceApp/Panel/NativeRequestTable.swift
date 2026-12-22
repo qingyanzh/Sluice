@@ -7,7 +7,7 @@ import SwiftUI
 /// Why not SwiftUI's `Table`: on every update it compares the whole row list with the last and
 /// measures each changed row, so 2,000 requests arriving or a re-sort held every window
 /// (`TableBatch` then rebuilt the table instead), and a view coming back after a few seconds behind
-/// another paid that at once (12-20, 350 ms with a live feed). Here rows have one fixed height, the
+/// another paid that at once (350 ms with a live feed). Here rows have one fixed height, the
 /// table asks only for the rows in view, and an update reloads what is on screen: its cost does
 /// not grow with the number of requests.
 struct NativeRequestTable: NSViewRepresentable {

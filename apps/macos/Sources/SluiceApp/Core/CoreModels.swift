@@ -104,7 +104,7 @@ struct NetworkRecoveryGate {
     /// Whether recovery acts at all: a core that runs enhanced mode follows the network; a
     /// stopped one is started again while the system proxy still names Sluice, or when enhanced
     /// mode ended without being asked to, since the kill switch keeps the Mac offline until it
-    /// is back. Before 2026-12-05 only the system proxy counted, so enhanced mode on its own
+    /// is back. Counting only the system proxy, enhanced mode on its own
     /// stayed down after its core ended.
     static func recovers(sluiceProxy: Bool, enhancedRunning: Bool, enhancedEndedUnexpectedly: Bool) -> Bool {
         sluiceProxy || enhancedRunning || enhancedEndedUnexpectedly
@@ -177,7 +177,7 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         if let m = match("(.+) rotates its exit \\((.+)\\)") { return L("出口守护拦截：\(node(m[0])) 的出口不固定（\(m[1])）") }
         if let m = match("(.+) exits from this machine's own address") { return L("出口守护拦截：\(node(m[0])) 的出口为本机公网 IP") }
         // The check's own error classified as the activity page does (`CoreErrorSummary`): the raw
-        // English is the step's help, never the line (VM round 13: “received corrupt message…”).
+        // English is the step's help, never the line (“received corrupt message…”).
         if let m = match("could not check the exit of ([^:]+): (.*)") { return L("出口守护拦截：无法检测 \(node(m[0])) 的出口：\(CoreErrorSummary.text(m[1]))") }
         if let m = match("the exit of (.+) is not checked yet") { return L("出口守护拦截：\(node(m[0])) 的出口未检测") }
         if let m = match("the check of (.+) expired") { return L("出口守护拦截：\(node(m[0])) 的检测已过期") }
@@ -185,10 +185,10 @@ struct ConnectionNote: Decodable, Equatable, Hashable {
         if detail.hasPrefix("guarded ICMP is blocked") { return L("出口守护已拦截 ICMP") }
         if detail.hasPrefix("guarded IPv6 is blocked") { return L("出口守护已拦截 IPv6：无允许的 IPv6 出口") }
         if let m = match("policy (.+) has no node") { return L("出口守护拦截：策略 \(m[0]) 无节点") }
-        // The rules send a guarded service directly: no exit to verify (VM round 22 showed the raw English).
-        // A non-breaking space keeps "规则 FINAL" on one line (VM round 23 wrapped FINAL alone).
+        // The rules send a guarded service directly: no exit to verify (it showed the raw English).
+        // A non-breaking space keeps "规则 FINAL" on one line.
         if let m = match("(.+) sends it directly \\(rule (.+)\\)") {
-            // Chinese also breaks between any two characters: a word joiner keeps 规则 whole (round 24).
+            // Chinese also breaks between any two characters: a word joiner keeps 规则 whole.
             return L("出口守护拦截：\(node(m[0])) 直连发出（规则 \(m[1])）")
                 .replacingOccurrences(of: "规则\u{00A0}", with: "规\u{2060}则\u{00A0}") }
         if let m = match("UDP transport (.+); use TCP") {

@@ -64,7 +64,7 @@ struct SavedAccountsHeader: View {
                     }
                 }
                 if count == 0 {
-                    // Nothing saved: what to do, and both ways to do it (removed 12-18 for a grey
+                    // Nothing saved: what to do, and both ways to do it (a grey
                     // line alone;).
                     Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
                     HStack(spacing: DS.inline) {
@@ -212,8 +212,7 @@ struct SavedAccountCard: View {
 
     var body: some View {
         // One row of the list (`SavedAccountsGrid`): the account, each quota in its column, then
-        // the switch. Before 12-20 each account was a group of full-width quota lines with large
-        // red figures; a reading a day old showed as current.
+        // the switch.
         HStack(alignment: .center, spacing: SavedAccountsGrid<EmptyView>.columnGap) {
             account.frame(maxWidth: .infinity, alignment: .leading)
             if let usageNote {

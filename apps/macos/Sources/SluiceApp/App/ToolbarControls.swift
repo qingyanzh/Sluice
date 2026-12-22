@@ -23,7 +23,7 @@ struct PageStateButton: View {
 }
 
 /// The window's own items at the end of a page's bar (`PageBar`): on 活动 the panel, then the
-/// notices. The takeover switches are the sidebar's on every page (12-18: the activity bar repeated
+/// notices. The takeover switches are the sidebar's on every page (the activity bar repeated
 /// them, and the page said the takeover state four times).
 struct WindowBarItems: View {
     let core: Core
@@ -57,7 +57,7 @@ struct SidebarTakeover: View {
                 Spacer(minLength: 0)
                 // 设置 in the sidebar, on the takeover group's title
                 // row: a row of its own left the list without room at the window's lowest height
-                // (review 12-18: half rows at 760 pt).
+                // (half rows at 760 pt).
                 SidebarSettingsButton()
             }
             .padding(.leading, 2).padding(.top, 4)
@@ -88,14 +88,14 @@ struct SidebarTakeover: View {
                 .foregroundStyle(!enabled ? AnyShapeStyle(.tertiary) : appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)).lineLimit(1)
             Spacer(minLength: 0)
             // A closure literal, not `set` itself: converting the @MainActor function value to
-            // the Binding setter crashed Swift 6.3.3 in IR generation (Xcode 26.6, CI).
+            // the Binding setter crashed Swift 6.3.3 in IR generation (Xcode 26.6).
             Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: { set($0) }))
                 .sluiceSwitch().labelsHidden()
                 .tint(DS.accent)
                 .disabled(!enabled)
                 // Unavailable reads as unavailable, as its label beside it does: on the dark
                 // sidebar glass the system's disabled switch kept a full white knob and read as
-                // on (VM 12-17, todo 33).
+                // on.
                 .opacity(enabled ? 1 : 0.45)
         }
         .padding(.leading, 4).frame(height: DS.navigationRowHeight)

@@ -76,7 +76,7 @@ private struct SheetTextInput: ViewModifier {
     }
 }
 
-/// A field on a form's white card (visual direction 7): the system's rounded field drew
+/// A field on a form's white card: the system's rounded field drew
 /// the text background, near black in dark mode, a hole in the lighter card. Drawn here instead:
 /// the card's tone one step up, the separator's edge, the system's focus colour as the ring.
 struct FormCardField: ViewModifier {

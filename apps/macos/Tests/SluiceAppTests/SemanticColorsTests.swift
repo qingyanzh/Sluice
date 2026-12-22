@@ -39,7 +39,7 @@ final class SemanticColorsTests: XCTestCase {
         XCTAssertEqual(Semantic.outbound("DIRECT"), DS.ink, "policy actions are neutral")
         XCTAssertEqual(Semantic.outbound("reject"), DS.ink)
         XCTAssertEqual(Semantic.outbound("HK 01"), DS.ink)
-        // No category hues since 12-19 (the owner: state is the only colour): every kind is neutral.
+        // No category hues (the owner: state is the only colour): every kind is neutral.
         for type in ["domain-suffix", "GEOIP", "PROCESS-NAME", "RULE-SET", "FINAL"] {
             XCTAssertEqual(Semantic.ruleType(type), DS.ink2, type)
         }

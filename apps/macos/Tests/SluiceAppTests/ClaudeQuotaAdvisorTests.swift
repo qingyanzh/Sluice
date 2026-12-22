@@ -140,7 +140,7 @@ final class QuotaAlertLineTests: XCTestCase {
 }
 
 /// The default Claude account's note is a note or nothing, never the words shown for nothing
-/// (review 12-14: saved unedited in English, "Default Account" became a remark).
+/// (saved unedited in English, "Default Account" became a remark).
 final class ClaudeDefaultAccountTests: XCTestCase {
     private func store(_ name: String) throws -> UserDefaults {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

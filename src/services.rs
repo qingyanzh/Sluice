@@ -336,8 +336,8 @@ impl Checker {
             .filter(|e| e.started.elapsed() < INTERVAL || e.result.try_lock().is_err())
             .map(|e| (e.started, e.result.clone()));
         // A service check's skips come before a finished cached answer: offline, a guard's refusal
-        // or the failed exit are how things stand now, whatever an earlier check answered (VM
-        // round 22: a timeout through the dead fallback was served from the cache after a
+        // or the failed exit are how things stand now, whatever an earlier check answered (a
+        // timeout through the dead fallback was served from the cache after a
         // relaunch). A check still in flight is shared as it is: its owner decides readiness.
         let in_flight = entry.as_ref().is_some_and(|(_, e)| e.try_lock().is_err());
         if via.is_none() && !in_flight {
@@ -506,7 +506,7 @@ fn skip_reason(
 }
 
 /// A cached answer that went through the node now failed is no current answer: it is served as
-/// skipped (`exit_failed`) with its route, never as the old timeout (VM round 22).
+/// skipped (`exit_failed`) with its route, never as the old timeout.
 fn stale_through_failed_exit(cached: &CheckResult, failed_exit: Option<&str>) -> Option<CheckResult> {
     let node = cached.route.as_ref().map(|r| r.outbound.as_str())?;
     if failed_exit != Some(node) {

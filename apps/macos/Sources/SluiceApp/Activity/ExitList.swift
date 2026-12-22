@@ -103,7 +103,7 @@ struct ExitList: View {
     }
 
     /// An exit nothing goes through and nothing is wrong with: kept in its place, faded, so the
-    /// list does not jump as traffic comes and goes (review 12-19; leaving it out moved the rest).
+    /// list does not jump as traffic comes and goes (leaving it out moved the rest).
     private func idle(_ exit: ExitFlowModel.Exit) -> Bool {
         let apps = leaving(exit)
         return exit.rate == 0 && apps.named.isEmpty && apps.folded == 0 && exit.blocked == 0

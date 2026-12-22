@@ -42,7 +42,7 @@ final class TakeoverKeeperTests: XCTestCase {
         XCTAssertTrue(stuck.notice(name: name, killSwitchOn: false).hint.contains("将经 utun9 发出"), "without the kill switch it says traffic leaves there")
     }
 
-    /// 2026-11-25: easygpt-locale-helper had a PAC file enabled on top of the manual proxies.
+    /// easygpt-locale-helper had a PAC file enabled on top of the manual proxies.
     /// A PAC file wins for apps that read it, so the proxy is not Sluice's.
     func testAnEnabledPACFileOrAutoDiscoveryIsAnotherProgramsProxy() {
         let sluice = """
@@ -66,7 +66,7 @@ final class TakeoverKeeperTests: XCTestCase {
         XCTAssertTrue(SystemProxy.parseStatus(sluice + "\nProxyAutoConfigEnable : 0\nProxyAutoDiscoveryEnable : 0", http: "127.0.0.1:6252", socks: "127.0.0.1:6253").isSluice)
     }
 
-    /// 2026-11-25: lsof printed EasyGPT.app's easygpt-locale-helper as "easygpt-l".
+    /// lsof printed EasyGPT.app's easygpt-locale-helper as "easygpt-l".
     func testAProxyListenerIsNamedByItsAppNotLsofsShortName() {
         let owner = ListenConflict.Owner(process: "easygpt-l", pid: 93691)
         XCTAssertEqual(ProxyIntruder.name(owner: owner, path: "/Applications/EasyGPT.app/Contents/MacOS/easygpt-locale-helper", running: []), "EasyGPT")

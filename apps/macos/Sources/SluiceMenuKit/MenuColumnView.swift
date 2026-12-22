@@ -265,7 +265,7 @@ public struct MenuSystemRowMetrics: Equatable {
         return NSRect(x: bounds.maxX - 21, y: bounds.midY - 6, width: 9, height: 12)
     }
     /// The arrow's ink: its image box keeps transparent margins, so a badge ending at the box's
-    /// right edge stood past the chevron's tip (VM round 13, 2×: badge edge at 3527 px, tip at
+    /// right edge stood past the chevron's tip (2×: badge edge at 3527 px, tip at
     /// 3523 px, so 2 pt). Read from the arrow image's opaque pixels; without the system image
     /// (the drawn fallback) the measured 2 pt inset stands in.
     public var arrowInkRect: NSRect {
@@ -276,7 +276,7 @@ public struct MenuSystemRowMetrics: Equatable {
         return NSRect(x: box.minX + ink.lowerBound * box.width, y: box.minY,
                       width: (ink.upperBound - ink.lowerBound) * box.width, height: box.height)
     }
-    /// The 2 pt between the arrow's box and its ink measured in the VM (round 13).
+    /// The 2 pt between the arrow's box and its ink measured in the VM.
     public static let measuredArrowInset: CGFloat = 2
 
     /// The horizontal span of an image's opaque pixels as fractions of its width (0…1); nil for an
@@ -321,7 +321,7 @@ public struct MenuSystemRowMetrics: Equatable {
         guard let latency else { return nil }
         let size = MenuLatencyBadge.size(latency.text)
         // A filled pill ends where the ink of the arrows above ends (`arrowInkRect`), not where a
-        // shortcut's text box or the arrow's image box does (VM rounds 12 and 13).
+        // shortcut's text box or the arrow's image box does.
         let right = item?.submenu == nil ? min(valueMaxX, arrowInkRect.maxX) : valueMaxX
         return NSRect(x: right - size.width, y: floor(bounds.midY - size.height / 2), width: size.width, height: size.height)
     }

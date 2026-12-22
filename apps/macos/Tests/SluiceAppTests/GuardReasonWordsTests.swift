@@ -3,7 +3,7 @@ import XCTest
 
 /// Every reason the core's egress guard writes on a decision (`src/router/guard.rs`; `src/guard.rs`
 /// only matches fragments of them) has Chinese words in `ConnectionNote.guardText`, the one owner.
-/// VM round 22 showed “出口守护: Proxy sends it directly (rule FINAL)”, the core's English.
+/// The interface once showed “出口守护: Proxy sends it directly (rule FINAL)”, the core's English.
 final class GuardReasonWordsTests: XCTestCase {
     /// Sample values for the placeholders the core fills in.
     private let samples: [String: String] = [

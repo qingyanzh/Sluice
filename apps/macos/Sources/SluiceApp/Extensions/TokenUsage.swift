@@ -661,7 +661,7 @@ struct TokenReport: Equatable, Sendable {
     }
 
     /// The full name of a bucket, above its total: "11月17日", "11/10 – 11/16", "2026年11月"; days
-    /// and months as every page writes them (`DisplayFormat`; VM round 16 saw "12 月 13 日").
+    /// and months as every page writes them (`DisplayFormat`).
     static func title(_ start: Date, scale: Scale, calendar base: Calendar = .current) -> String {
         let calendar = calendar(base)
         let parts = calendar.dateComponents([.year, .month, .day], from: start)

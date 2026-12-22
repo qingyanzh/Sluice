@@ -254,7 +254,7 @@ struct RuleSetsView: View {
 
     /// “12 个规则集 · 1 个更新未完成”; while searching “显示 3 / 12 个规则集”.
     /// The current profile's sets are the count; those only other profiles name are counted apart
-    /// (VM round 13: “4 个规则集” for a profile with one).
+    /// (“4 个规则集” for a profile with one).
     static func statusLine(shown: Int, all: [RuleSetRowModel], searching: Bool) -> String {
         let mine = all.filter { !$0.otherProfiles }
         let others = all.count - mine.count
@@ -293,7 +293,7 @@ struct RuleSetsView: View {
         .init(id: "hits", ideal: 64),
         .init(id: "updated", ideal: 112),
         .init(id: "uses", ideal: 160, hide: 3),
-        // Profile names whole (cut at 1792 beside a wide column of “—”, VM).
+        // Profile names whole (cut at 1792 beside a wide column of “—”).
         .init(id: "profiles", ideal: 180, hide: 1),
     ])
     private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
@@ -342,9 +342,9 @@ struct RuleSetsView: View {
                     RuleTypeTag(type: row.kind)
                     Text(RuleSetLabel.file(row.source)).cellForeground(row.otherProfiles ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
                     // A set only other profiles use says whose it is in the column that never
-                    // hides (VM round 13: it read “—” with no label once 配置 gave way).
+                    // hides (it read “—” with no label once 配置 gave way).
                     // Words, not a rule type: the small grey label without the code face and capitals
-                    // (“OTHER PROFILES” in English, VM).
+                    // (“OTHER PROFILES” in English).
                     if row.otherProfiles {
                         Text(L("其他配置")).font(DS.footnote).cellForeground(DS.ink2, soft: true).lineLimit(1).fixedSize()
                     }
@@ -383,7 +383,7 @@ struct RuleSetsView: View {
                     Text(row.updated ?? DisplayFormat.none).cellForeground(row.updated == nil ? DS.inkFaint : DS.ink2, soft: true).lineLimit(1).padding(.leading, 12)
                 }
             }
-            // A gap after the right-aligned 命中 figures (they touched the update word, VM).
+            // A gap after the right-aligned 命中 figures (they touched the update word).
             .width(min: 108, ideal: Self.ideal("updated") + 12, max: 172).customizationID("updated")
             TableColumn("规则与策略") { row in
                 Text(row.uses ?? DisplayFormat.none).cellForeground(row.uses == nil ? DS.inkFaint : DS.ink).lineLimit(1).truncationMode(.tail)

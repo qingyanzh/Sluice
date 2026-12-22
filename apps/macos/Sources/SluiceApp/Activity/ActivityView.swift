@@ -123,7 +123,7 @@ struct ActivityColumns: View {
             .frame(maxWidth: .infinity)
         }
         // The cards pass under the toolbar behind the same hard edge the Form pages get on their
-        // own (a bare ScrollView here got none: cards and the title overlapped, 12-10 in the VM).
+        // own (a bare ScrollView here got none: cards and the title overlapped).
         .scrollEdgeEffectStyle(.hard, for: .top)
         .pageScroll()
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }

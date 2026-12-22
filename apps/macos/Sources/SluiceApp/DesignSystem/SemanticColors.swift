@@ -55,7 +55,7 @@ enum LogLevel: Equatable, CaseIterable {
 /// draws a grey selection and the row keeps its own inks. Nothing is
 /// written as white: the system colour follows increased contrast and the selection's look.
 /// (The hierarchical `.primary` stays dark on the blue selection inside a SwiftUI `Table` cell,
-/// seen in the test VM 2026-12-06.)
+/// seen in the test VM.)
 struct OnSelection {
     @MainActor static func ink(_ color: Color, _ prominence: BackgroundProminence) -> Color {
         prominence == .increased ? Color(nsColor: .alternateSelectedControlTextColor) : color

@@ -279,7 +279,7 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
 
 /// The window's first key focus is not the sidebar: AppKit gave the list the keyboard when the
 /// window first came forward, and its selection drew in the focused blue until a click turned it
-/// grey (user 12-17, the main and settings windows). The focus goes where a click puts it.
+/// grey (the main and settings windows). The focus goes where a click puts it.
 private struct SidebarStartsUnfocused: NSViewRepresentable {
     func makeNSView(context: Context) -> Probe { Probe() }
     func updateNSView(_ view: Probe, context: Context) {}
@@ -295,7 +295,7 @@ private struct SidebarStartsUnfocused: NSViewRepresentable {
             if window.firstResponder is NSTableView { window.makeFirstResponder(self) }
             // The search field over the list is the next key view: the window handed it the keyboard
             // as it first came forward, so the page opened with a focused filter and Esc was the
-            // field's (activity page, VM). Once, the first time; a click or ⌘F focuses it.
+            // field's (activity page). Once, the first time; a click or ⌘F focuses it.
             guard firstKey == nil else { return }
             firstKey = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.becameKey() }
@@ -526,8 +526,8 @@ struct MainView: View {
                 .themeButtons()
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
                 // One width: with a range the split view squeezed the sidebar under its minimum
-                // when the window was made narrow and never gave it back ("Egress Gu…", "Syst…",
-                // VM). The page takes every change of the window's width.
+                // when the window was made narrow and never gave it back ("Egress Gu…", "Syst…").
+                // The page takes every change of the window's width.
         } detail: {
             VStack(spacing: 0) {
                 // The heaviest, most visited pages stay alive once opened and are only shown or

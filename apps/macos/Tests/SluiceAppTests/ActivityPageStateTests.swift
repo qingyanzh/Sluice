@@ -2,7 +2,7 @@ import XCTest
 import SwiftUI
 @testable import SluiceApp
 
-/// The activity page's leftovers (todo 25): the status band's failing rows change slowly, Esc
+/// The activity page's leftovers: the status band's failing rows change slowly, Esc
 /// is the shared rule, and the page's state can be given instead of read live.
 @MainActor final class ActivityPageStateTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
@@ -47,7 +47,7 @@ import SwiftUI
     }
 
     /// A busy host waiting behind three quieter rows is counted on the line under them, not
-    /// hidden (review 12-14: 50 failures behind three hosts with two). The line is held like a
+    /// hidden (50 failures behind three hosts with two). The line is held like a
     /// row, so it does not come and go each second either.
     func testTargetsWaitingBehindTheRowsAreCountedOnOneLine() {
         var hold = ActivityFacts.FailingHold()

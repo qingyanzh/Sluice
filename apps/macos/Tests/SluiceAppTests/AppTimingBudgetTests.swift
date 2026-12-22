@@ -50,7 +50,7 @@ final class AppTimingBudgetTests: XCTestCase {
 
     /// 2000 request rows made from scratch (the request page's first load): each row's app
     /// (`ApplicationRequestFilter.owner`) is worked out once per client and cached, so keying
-    /// by app costs no more than keying by display name did (review item 4).
+    /// by app costs no more than keying by display name did.
     func testLoadingRequestRows() {
         let connections = (1...2000).map { connection($0, start: Int64($0)) }
         var rows: [DashboardRequest] = []

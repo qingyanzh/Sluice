@@ -202,7 +202,7 @@ struct CoreCapabilitiesCard: View {
                     .appHelp("读取内核报告的实际状态").disabled(core.state != .running)
             }
             // A grid: the states line up in one column whatever the titles' lengths (fixed 96 pt
-            // wrapped “Enhanced / Mode”; titles at their own width broke the column, VM).
+            // wrapped “Enhanced / Mode”; titles at their own width broke the column).
             if !capabilities.isEmpty {
                 // Name on the left, state on the right, as every other settings row reads; the
                 // detail, when there is one, under the name (a grid of three left-aligned columns

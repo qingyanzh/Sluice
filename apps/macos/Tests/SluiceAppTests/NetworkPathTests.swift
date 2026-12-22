@@ -122,7 +122,7 @@ final class NetworkPathTests: XCTestCase {
         XCTAssertNotEqual(internet.basis, "已联网，无待处理的问题", "“已联网” only when every layer is fine")
     }
 
-    /// 9.4 “依据用语”: every code the core sends (resources/network-path.txt) has its sentence for
+    /// Every code the core sends (resources/network-path.txt) has its sentence for
     /// the layer that sends it; none falls through to the layer's catch-all or shows a code.
     func testEveryFailureCodeHasItsSentence() {
         typealias P = NetworkVerdictPresentation

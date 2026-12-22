@@ -2,7 +2,7 @@ import AppKit
 
 /// SwiftUI's `Table` on macOS 26 clears a multi-selection when one of its selected rows is
 /// clicked, where every AppKit table (Activity Monitor, Finder) selects just the clicked row
-/// (VM 12-12, todo 30: a bare `Table` with no modifiers does it; `List` does not). One monitor
+/// (a bare `Table` with no modifiers does it; `List` does not). One monitor
 /// for the whole app restores the system behaviour: a plain click (no modifier, no drag) on a
 /// row inside a selection of several selects that row through the `NSTableView` itself, whose
 /// change SwiftUI reads like any click, so no page handles it and every table gets it.

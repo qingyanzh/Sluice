@@ -9,7 +9,7 @@ public enum LatencyValue {
 /// The one judgement of a latency, which is the round trip of a second request on a connection
 /// the test already opened (the core's `rtt_ms`).
 ///
-/// Bands, 2026-12-11: under 100 ms good, under 200 ms ok, slower is slow. Before, the reading
+/// Bands: under 100 ms good, under 200 ms ok, slower is slow. Before, the reading
 /// was the first response (DNS, TCP, the proxy's handshake, the test site's TLS and one
 /// request), banded 300/500. That figure is about three end-to-end round trips (the site's TLS
 /// 1.3 handshake, the request, and the node reaching the site), so 300/500 corresponds to about

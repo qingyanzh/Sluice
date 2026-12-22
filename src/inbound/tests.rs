@@ -631,7 +631,7 @@ async fn connect_to(client: &mut TcpStream, socks: bool, addr: SocketAddr) -> bo
     }
 }
 
-/// 2026-11-26: the Gemini app resolved its names through the system DNS (Sluice's, in
+/// The Gemini app resolved its names through the system DNS (Sluice's, in
 /// enhanced mode), then asked the system proxy to CONNECT to the fake address it got. The
 /// proxy sent that address to the node, which never answered. Now the proxy listeners go
 /// by the name the address stands for, exactly as the tunnel does.

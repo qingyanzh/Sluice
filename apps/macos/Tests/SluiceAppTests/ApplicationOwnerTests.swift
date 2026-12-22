@@ -2,7 +2,7 @@ import XCTest
 @testable import SluiceApp
 
 /// Requests are grouped by the app that owns them (`ApplicationRequestFilter.owner`), not by
-/// the words of its name (todo 27). The apps are bundles written to
+/// the words of its name. The apps are bundles written to
 /// a temporary folder, so nothing depends on what this Mac has installed.
 @MainActor
 final class ApplicationOwnerTests: XCTestCase {

@@ -910,8 +910,8 @@ pub fn raw_icmp(v6: bool) -> Result<Option<OwnedFd>> {
 /// privacy charges them to SluiceHelper, which cannot ask for that permission, and fails
 /// them with EHOSTUNREACH. Sockets root created are exempt wherever they are used, as they
 /// were before the core gave up root. Accepting from and answering LAN clients is not
-/// affected, so listeners stay the core's. (Measured in the test VM on
-/// 2026-11-28.) Every egress socket comes from here rather than only those for
+/// affected, so listeners stay the core's. (Measured in the test VM.) Every egress socket comes
+/// from here rather than only those for
 /// "local" addresses: which addresses macOS counts as local is not something to guess.
 pub fn egress_socket(v6: bool, udp: bool) -> Result<Option<OwnedFd>> {
     let Some(remote) = SOCKETS.get() else { return Ok(None) };

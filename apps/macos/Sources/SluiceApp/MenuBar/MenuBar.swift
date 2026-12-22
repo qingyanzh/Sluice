@@ -437,7 +437,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         if real.isEmpty {
             subscriptions.addItem(info("暂无订阅"))
         }
-        // The card's and the nodes page's owners (VM round 13: the menu wrote its own words): the
+        // The card's and the nodes page's owners (the menu wrote its own words): the
         // summary line, then the health word in its colour with the failure's cause, which does
         // not repeat the name the heading already gives.
         for status in real {

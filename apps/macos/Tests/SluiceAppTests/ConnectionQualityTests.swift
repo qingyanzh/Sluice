@@ -81,7 +81,7 @@ import XCTest
         XCTAssertEqual(cards(judged: true, problem: (node: nil, reason: "连接超时"))["HK"], ["连接超时"], "the exit layer already says it")
     }
 
-    /// VM round 21: a node that refuses every connection carries no traffic, yet it is the one
+    /// A node that refuses every connection carries no traffic, yet it is the one
     /// K1 flags. Its attempts (failed ones only here) give it a card at 0 B/s with the K1 line,
     /// which leaves after the usual hold once the attempts stop.
     func testANodeWithOnlyFailedAttemptsGetsACardWithK1() {

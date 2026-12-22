@@ -6,7 +6,7 @@ import SwiftUI
 
 /// Where a rule comes from, in one place for the table and the inspector: a source (template or
 /// subscription), the profile itself (本地), or neither: a module's, applied by the core and not
-/// in the profile (VM 12-12 read those as 本地).
+/// in the profile.
 struct RuleOrigin {
     let rule: RuleRow
     let local: Bool

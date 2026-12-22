@@ -233,7 +233,7 @@ struct RuleCell: View {
     let reading: RuleReading
     /// The column width from which every row shows its type tag. Decided by the column, never
     /// by the row: a ViewThatFits showed “IP-CIDR” on short rows and hid “DOMAIN-SUFFIX” on long
-    /// ones in the same column (VM round 14).
+    /// ones in the same column.
     static let tagColumnWidth: CGFloat = 220
     @State private var width: CGFloat = 0
 

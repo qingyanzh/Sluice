@@ -682,7 +682,7 @@ async fn changing_a_relay_hop_invalidates_its_tcp_udp_and_dns_identity() {
     assert!(router.guard.allows(0, "Good"), "concrete endpoint measurements remain valid");
 }
 
-/// VM round 21: a service check of a guarded service is Sluice's own probe. Its refusal by the
+/// A service check of a guarded service is Sluice's own probe. Its refusal by the
 /// guard says why on the decision, but never enters the guard's count or recent list (those are
 /// the apps'), so the activity page shows no refused app and no “本次拦截” for it.
 #[tokio::test]

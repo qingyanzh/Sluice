@@ -89,7 +89,7 @@ struct ServicesGroup: View {
             HStack {
                 Text(L("服务"))
                 Spacer()
-                // Only an action that can be taken now (review 12-17: a greyed capsule beside the
+                // Only an action that can be taken now (a greyed capsule beside the
                 // live ones read as a third button style). Waiting for the network or the core's
                 // minute, the wait in words; with no core to ask, nothing.
                 if let recheck, !recheck.ready, !recheck.waiting.isEmpty {
@@ -125,7 +125,7 @@ struct ServiceRow: View {
     /// “经 HK 01 · 检测于 09:41”: a result from an earlier day is written with its day
     /// (`DisplayFormat.moment` against `now`), so one left on screen overnight reads as old.
     static func detail(_ reading: ServiceCheckReading, now: Date = Date()) -> String? {
-        // Only a check that ran has a route and a time: a skip routed nothing (VM round 22 read “拒绝”).
+        // Only a check that ran has a route and a time: a skip routed nothing (it read “拒绝”).
         guard let result = reading.result, result.attempted, !reading.checking else { return nil }
         let via = result.route.map { route in
             // DIRECT and REJECT by their words (“直连”, “拒绝”), never the core's name.
@@ -190,7 +190,7 @@ struct ServiceURLSheet: View {
     }
 
     private func save() {
-        // The core's own reason in words (VM round 22: port 0 read “网址须为 HTTPS”).
+        // The core's own reason in words (port 0 read “网址须为 HTTPS”).
         switch ServiceChecks.checkURL(address) {
         case .success(let url): add(url); dismiss()
         case .failure(let problem): error = problem.text

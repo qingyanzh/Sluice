@@ -240,7 +240,7 @@ struct RuleView: View {
     private var hasSources: Bool { rules.contains { $0.source != nil || localLines[$0.id] == nil } }
 
     /// The columns and the order they give way: the source first, then
-    /// the hits (narrow, and the one reading the core adds: VM 12-17 hid it first and kept the
+    /// the hits (narrow, and the one reading the core adds; hidden first, it kept the
     /// source), then the type; the number, the target and the policy never hide. The four that stay at the
     /// narrowest window (900 pt less the sidebar, about 680 pt of table) fit there with the
     /// table's spacing; the target takes what the window adds (the other columns stop at a
@@ -503,7 +503,7 @@ struct RuleView: View {
                 Image(systemName: "scope").font(DS.bodyStrong).foregroundStyle(DS.ink2)
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
-                // The system's text field (2026-12-09: no longer a plain field on drawn glass).
+                // The system's text field (no longer a plain field on drawn glass).
                 QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.inkFaint))
                     .textFieldStyle(FormCardFieldStyle()).onSubmit(check)
                     .accessibilityLabel("测试主机")

@@ -302,7 +302,7 @@ fn template_headers_give_the_version_and_renamed_groups() {
     assert!(template_renames(builtin_template("sluice:template/smart-global").unwrap()).contains(&("Telegram".into(), "社交".into())));
 }
 
-/// K02-07: the website's signature already belongs to the next template, whose body this
+/// The website's signature already belongs to the next template, whose body this
 /// install cannot take (its rollout excludes it, or the download fails). The previous signed
 /// copy stays in use, verified by the signature it was accepted with.
 #[tokio::test]
@@ -337,7 +337,7 @@ async fn a_new_signature_never_invalidates_the_previous_signed_template() {
     assert_eq!(requests.iter().filter(|r| r.starts_with("GET /smart-cn.yaml.sig ")).count(), 3);
 }
 
-/// K02-08: a first start uses the built-in template without asking the website; the first
+/// A first start uses the built-in template without asking the website; the first
 /// scheduled update downloads the signed one, with no manual update needed.
 #[tokio::test]
 async fn a_scheduled_refresh_makes_the_first_template_download() {

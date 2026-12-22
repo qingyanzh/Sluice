@@ -2,7 +2,7 @@ import XCTest
 
 /// Table cells get what they show passed in: a `Table` builds the rows it inserts (expanding a
 /// group, searching) outside the window's environment, and a cell that read `Core` from it
-/// crashed the app ("No Observable object of type Core found": policy page 12-11, its current
+/// crashed the app ("No Observable object of type Core found": the policy page's current
 /// cell).
 final class TableCellEnvironmentTests: XCTestCase {
     func testNoCellReadsCoreFromTheEnvironment() throws {

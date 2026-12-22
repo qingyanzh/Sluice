@@ -32,7 +32,7 @@ final class RuleCatalogTests: XCTestCase {
         XCTAssertNil(check("PROTOCOL", "quic"))
         XCTAssertNotNil(check("URL-REGEX", "(unclosed"))
         XCTAssertNil(check("FINAL", ""))
-        // The core reads a path relative to the profile (VM round 25); only other schemes fail.
+        // The core reads a path relative to the profile; only other schemes fail.
         XCTAssertNil(check("RULE-SET", "rules/custom.list"))
         XCTAssertNotNil(check("RULE-SET", "ftp://a.test/rules.list"))
         XCTAssertNotNil(check("RULE-SET", ""))

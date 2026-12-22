@@ -94,7 +94,7 @@ final class MenuColumnLayoutTests: XCTestCase {
     }
 
     /// 网络质量's badge ends at the chevron's tip, not at the right edge of the arrow's image box,
-    /// which keeps transparent margins (VM round 13: 2 pt past the tip at 2×).
+    /// which keeps transparent margins (2 pt past the tip at 2×).
     @MainActor func testTheLatencyBadgeEndsAtTheArrowsInk() throws {
         // A 9 pt box whose ink stops 2 pt short of its right edge, like the system chevron.
         let image = NSImage(size: NSSize(width: 9, height: 12), flipped: false) { _ in
@@ -166,7 +166,7 @@ final class MenuColumnLayoutTests: XCTestCase {
         leaf.run(); XCTAssertEqual(calls, 1)
     }
 
-    /// The menu's left-right jump (user, 12-17, after many patches): a value row placed its text
+    /// The menu's left-right jump: a value row placed its text
     /// at a guessed or remembered edge and moved it once the system rows were read. It now draws
     /// no text until it has read them, reads them before the frame is drawn (`viewWillDraw`, after
     /// AppKit's layout), and never carries an edge over from another opening.

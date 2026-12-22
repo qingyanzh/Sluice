@@ -1,6 +1,6 @@
 //! Descriptors no code may close: the split core's channels to netops.
 //!
-//! On 2026-12-05 a read on the egress-socket channel failed with EBADF and the core lost its
+//! A read on the egress-socket channel failed with EBADF and the core lost its
 //! sockets until a restart; nothing in the core was found to close the channel, and the test VM
 //! did not reproduce it. macOS can guard a descriptor: closing or replacing
 //! it raises EXC_GUARD and the kernel ends the process. This Mac keeps no crash report of that,

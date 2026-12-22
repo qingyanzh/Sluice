@@ -131,7 +131,7 @@ import XCTest
             let f = view.convert(view.bounds, to: nil)
             // A search field too: the main window's sidebar once drew the page's search on some
             // pages and the command button on others, so it changed under every click while its
-            // rows stayed put (user 12-19, after three fixes that checked the rows alone).
+            // rows stayed put (after three fixes that checked the rows alone).
             if f.minX < edge, f.width > 0, f.width < edge, view is NSSwitch || view is NSSegmentedControl || view is NSSearchField {
                 out.append(place("\(type(of: view))", view))
             }
@@ -147,7 +147,7 @@ import XCTest
         }
     }
 
-    /// The panel since 12-19: its six views are the toolbar's segments, the sidebar lists each
+    /// The panel: its six views are the toolbar's segments, the sidebar lists each
     /// view's sources and stays on every view, each view's search is in the toolbar, and every view
     /// has an inspector.
     func testThePanelKeepsOneToolbarSearchAndSidebarThroughEveryView() throws {
@@ -450,7 +450,7 @@ import XCTest
 
     /// The inspector column is opened and closed in AppKit first (`WindowInspector`): after a run
     /// of switches with no pause between them it matches the page on screen, and a column people
-    /// closed stays closed through a visit elsewhere (review 12-19: two owners of one state).
+    /// closed stays closed through a visit elsewhere (two owners of one state).
     func testTheInspectorFollowsQuickSwitchesAndPeoplesChoice() throws {
         let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1180, height: 820))
         defer { tour.cleanup() }
@@ -486,7 +486,7 @@ import XCTest
     /// The activity page with traffic shows its inspector as the window opens, on the way back from
     /// another page, and after its window was made narrower: a page column that asked for the width
     /// it last had left the inspector no room, and it stayed shut behind a switch that said open
-    /// (VM 12-21; without traffic the page was narrow enough to hide it).
+    /// (without traffic the page was narrow enough to hide it).
     func testTheActivityPageKeepsItsInspectorWithTraffic() throws {
         for (width, late) in [(DS.windowMinWidth, false), (1180.0, true), (1700.0, true)] {
             let tour = try open({ core in
@@ -526,7 +526,7 @@ import XCTest
 
     /// Hidden and shown again, the sidebar takes its room from the page: the columns together are
     /// as wide as the window. (The freeze on its first return shows only in a window on screen:
-    /// `perf.sh`, VM 12-19.)
+    /// `perf.sh`.)
     func testTheSidebarComesBackWithinTheWindow() throws {
         let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1120, height: 800))
         defer { tour.cleanup() }

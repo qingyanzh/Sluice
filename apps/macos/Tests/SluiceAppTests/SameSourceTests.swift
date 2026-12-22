@@ -249,7 +249,7 @@ final class SameSourceTests: XCTestCase {
         XCTAssertFalse(row.matches(L("拒绝")))
     }
 
-    // MARK: VM round 13
+    // MARK: One word for one state
 
     private func guardJSON(_ nodes: String, blocked: Int = 0) throws -> GuardStatus.Guard {
         try JSONDecoder().decode(GuardStatus.Guard.self, from: Data(#"{"name":"claude","policy":"AI","expect":["203.0.113.7/32"],"blocked":\#(blocked),"nodes":[\#(nodes)]}"#.utf8))
@@ -388,7 +388,7 @@ final class SameSourceTests: XCTestCase {
         XCTAssertEqual(percent.spokenValue, String(format: L("剩余 %@"), DisplayFormat.percent(0.15, rounding: .down)))
     }
 
-    /// The nodes page's source row (VM rounds 13–15): the name never vanishes, then the health
+    /// The nodes page's source row: the name never vanishes, then the health
     /// word, then the expiry, then the figures from the first; pieces are dropped whole.
     func testASourceRowKeepsItsPiecesByRank() {
         // icon · name · word · count · usage · left · expiry, as written.

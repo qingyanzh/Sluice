@@ -241,7 +241,7 @@ struct ConfigView: View {
     }
 
     /// The check's answer in one line: its first line, then the core's own reason (the first line
-    /// alone said only “配置检查未通过”, VM); a check that did not save says nothing of saving.
+    /// alone said only “配置检查未通过”); a check that did not save says nothing of saving.
     static func statusSummary(_ message: String, saved: Bool) -> String {
         let lines = message.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard var first = lines.first else { return message }

@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             NSApp.activate(ignoringOtherApps: true)
             // An open panel is brought forward directly: `openWindow` on an existing window
             // reorders it later, after this call, and the first ⌥⌘R lost to the window that
-            // had the key (todo 21). Only a panel not open yet is created.
+            // had the key. Only a panel not open yet is created.
             let panel = { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix(PanelWindow.id) == true && $0.isVisible } }
             if let window = panel() {
                 window.makeKeyAndOrderFront(nil)
@@ -365,7 +365,7 @@ struct SluiceApp: App {
         }
         .defaultSize(width: 1180, height: 720)
         .defaultWindowPlacement { _, context in
-            // Centred on the screen, at most two thirds of its width (todo 26).
+            // Centred on the screen, at most two thirds of its width.
             let screen = context.defaultDisplay.visibleRect
             return WindowPlacement(.center, size: CGSize(width: min(1180, screen.width * 2 / 3), height: min(720, screen.height * 0.8)))
         }

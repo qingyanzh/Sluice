@@ -39,7 +39,7 @@ struct PolicyFlowWindow: View {
                 .overlay { if loading { ProgressView() } }
             }
         }
-        // Esc first clears a highlighted group, then closes the window (todo 26).
+        // Esc first clears a highlighted group, then closes the window.
         .background(EscapeKey(active: true) {
             if focus != nil { focus = nil } else { dismissWindow(id: "policy-flow") }
         })

@@ -88,7 +88,7 @@ import SluiceMenuKit
         }
         let hiddenStore = try accountDefaults(hidden: true)
         let shownStore = try accountDefaults(hidden: false)
-        // Before 12-14 an English save stored "Default Account" as the default account's words;
+        // Older versions stored "Default Account" as the default account's words;
         // moved at launch, it is no note, so the card has no remark.
         let defaultStore = try accountDefaults(hidden: false, defaultEmail: false, legacyDefaultLabel: "Default Account")
         ClaudeDefaultAccount.migrate(defaultStore)

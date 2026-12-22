@@ -140,7 +140,7 @@ impl Error for Cause {
 /// An error's causes as `{:#}` joins them, each said once: a link whose text is the previous
 /// link's is left out. A `Cause` repeats the top message of the error it wraps (so `to_string`
 /// reads as before), and `Failure::error("X")` wraps a message "X"; joined plainly they read
-/// "connect to 127.0.0.1:1: connect to 127.0.0.1:1: Connection refused" (VM round 16). Every
+/// "connect to 127.0.0.1:1: connect to 127.0.0.1:1: Connection refused". Every
 /// link stays in the chain for whoever looks for its type; only the words are deduplicated.
 pub fn chain_text(error: &anyhow::Error) -> String {
     let mut out = String::new();
