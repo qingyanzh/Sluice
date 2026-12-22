@@ -155,8 +155,8 @@ linux_checks() {
   step linux-cargo-test cargo test --locked
   step linux-clippy cargo clippy --locked --all-targets -- -D warnings
   # The fuzz targets are a workspace of their own (with a copy of the core's patches), so nothing
-  # else notices when they stop building.
-  step fuzz-check env RUSTFLAGS="--cfg fuzzing" cargo check --locked --manifest-path fuzz/Cargo.toml
+  # else notices when they stop building. Not --locked: its lockfile names the core's version.
+  step fuzz-check env RUSTFLAGS="--cfg fuzzing" cargo check --manifest-path fuzz/Cargo.toml
   # Downloads the crates.io releases, so not in the offline groups.
   step vendor-patches python3 -I scripts/vendor_patches.py --latest
 }
