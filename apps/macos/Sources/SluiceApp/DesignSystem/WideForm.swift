@@ -22,7 +22,7 @@ struct WideForm<Content: View>: View {
         // A bare ScrollView gets no scroll edge under the toolbar (the activity page):
         // the system's own hard edge, as on the activity page and the grouped forms.
         .scrollEdgeEffectStyle(.hard, for: .top)
-        .background(DS.formPage)
+        .background(PageSurface())
         .pageScroll()
         .environment(\.onFormCard, true)
         .environment(\.formRows, true)
@@ -109,11 +109,23 @@ struct CardFormStyle: FormStyle {
             .padding(12)
         }
         .scrollEdgeEffectStyle(.hard, for: .top)
-        .background(DS.formPage)
+        .background(CardFormBackground())
         .environment(\.onFormCard, true)
         .textFieldStyle(FormCardFieldStyle())
         .toggleStyle(WideRowToggle())
     }
+}
+
+extension EnvironmentValues {
+    /// The form is in the window's inspector column, which draws its own background.
+    @Entry var inInspectorColumn = false
+}
+
+/// Under a card form: the sheet's grey, or nothing in the inspector column, whose own background
+/// (`InspectorSurface`) a grey here would cover.
+private struct CardFormBackground: View {
+    @Environment(\.inInspectorColumn) private var inColumn
+    var body: some View { if !inColumn { DS.formPage } }
 }
 
 extension FormStyle where Self == CardFormStyle {

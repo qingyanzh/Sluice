@@ -331,6 +331,37 @@ import XCTest
         }
     }
 
+    /// `SLUICE_MAIN_PERF=1`: how long the main thread is held from a request for each page until its
+    /// window has settled, the pages people switch between most, off screen. Prints, asserts nothing.
+    func testMainPageSwitchTimes() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SLUICE_MAIN_PERF"] == "1")
+        let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1280, height: 820))
+        defer { tour.cleanup() }
+        let window = tour.window
+        settle(window) { toolbar(window) }
+        var turnStarted = 0.0, longest = 0.0, total = 0.0
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, activity in
+            let now = CFAbsoluteTimeGetCurrent()
+            if activity == .afterWaiting { turnStarted = now; return }
+            if turnStarted > 0 { let ms = (now - turnStarted) * 1000; longest = max(longest, ms); total += ms; turnStarted = 0 }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        var taken: [Pane: [(Double, Double)]] = [:]
+        for round in 1...6 {
+            for pane in [Pane.policy, .nodes, .rule, .nodes, .activity, .nodes] {
+                longest = 0; total = 0
+                tour.core.requestedPane = pane
+                settle(window, limit: 2) { toolbar(window) }
+                if round > 1 { taken[pane, default: []].append((longest, total)) }
+            }
+        }
+        func middle(_ values: [Double]) -> Int { Int(values.sorted()[values.count / 2]) }
+        for (pane, times) in taken.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            print("main-perf page=\(pane.rawValue) longestTurn=\(middle(times.map(\.0))) busy=\(middle(times.map(\.1))) n=\(times.count)")
+        }
+    }
+
     /// A panel as in daily use: the 2,000 recent requests the core keeps, 300 open connections,
     /// 2,000 log lines (half of them routing lines). The DNS view reads the core's API, which a
     /// test has not: it stays empty.

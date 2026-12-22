@@ -248,12 +248,6 @@ struct ThemeCapsule: View {
     }
 }
 
-/// The theme's push button in content: the user found the
-/// system's grey bezel heavy and unfinished beside the theme blue. A capsule of the system's
-/// height: a page's main action is solid theme blue with white words; every other action is
-/// theme-blue words on a faint theme wash; a destructive one the same in the error red; a
-/// disabled one grey words on the faintest fill. Pressed darkens the wash. Glass stays on the
-/// control layer (toolbar, floating cards).
 struct ThemeButtonStyle: ButtonStyle {
     var prominent = false
     var size: GlassButtonSize = .regular
@@ -311,8 +305,7 @@ enum AccentRole {
     case unread
     /// The filled part of a share or progress bar (`ThemeBar`).
     case progress
-    /// The one data colour on a chart: the chosen mark, the rest neutral (per-series hues read as
-    /// lilac, pink and teal that meant nothing).
+    case current
     case data
 
     var color: Color { DS.accent }

@@ -378,6 +378,24 @@ impl History {
         hours.sort_by(|a, b| a.hour_ms.cmp(&b.hour_ms).then_with(|| a.node.cmp(&b.node)));
         Span { records, hours }
     }
+
+    /// `query` with every test folded into its node's hour, the detailed day too: a list of every
+    /// node shows a day in 24 hours each, and a day's tests one by one can be tens of megabytes.
+    pub fn query_hours(&self, nodes: &[String], since_ms: u64) -> Vec<Hour> {
+        let span = self.query(nodes, since_ms);
+        let mut folded: BTreeMap<(u64, String), Hour> = BTreeMap::new();
+        for hour in span.hours {
+            folded
+                .entry((hour.hour_ms, hour.node.clone()))
+                .or_insert_with(|| Hour { hour_ms: hour.hour_ms, node: hour.node.clone(), ..Hour::default() })
+                .merge(&hour);
+        }
+        for record in span.records {
+            let hour_ms = record.time_ms / HOUR_MS * HOUR_MS;
+            folded.entry((hour_ms, record.node.clone())).or_insert_with(|| Hour { hour_ms, node: record.node.clone(), ..Hour::default() }).add(&record);
+        }
+        folded.into_values().collect()
+    }
 }
 
 impl Reader {

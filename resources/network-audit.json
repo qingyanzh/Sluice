@@ -2612,6 +2612,20 @@
       "sites": [
         [
           "async",
+          "current",
+          ".task(id: HistoryKey(active: pageActive, running: core.state == .running, revision: core.latencyRevision)) {",
+          1,
+          "75b8a6bc964362f604dc9db3a66ffd9d83c82d479d4a50b8328f0c2899691153"
+        ],
+        [
+          "async",
+          "current",
+          "Button(\"经每个节点查询\") { Task { regionResult = await core.confirmNodeRegions() } }",
+          1,
+          "2da38c98de5dd7f77996b91668233e7dfcc3820625a3e61b9da0add060237aad"
+        ],
+        [
+          "async",
           "delete",
           "Task {",
           1,
@@ -2651,48 +2665,6 @@
           "Task { removeError = await core.removeEntry(name, isSubscription: true); refresh() }",
           1,
           "273e2d6b86dbe369920a0627f9c0dd4fb0fb88eec57a8e0113589e297e26e0d5"
-        ],
-        [
-          "async",
-          "toolbarItems",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
-        ],
-        [
-          "async",
-          "toolbarItems",
-          "Button(\"经每个节点查询\") { Task { regionResult = await core.confirmNodeRegions() } }",
-          1,
-          "2da38c98de5dd7f77996b91668233e7dfcc3820625a3e61b9da0add060237aad"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "toolbarItems",
-          "DispatchQueue.main.async { nameWidth = widths.name; latencyWidth = widths.latency; regionWidth = widths.region; refit() }",
-          1,
-          "ec3c730838884b2e1f1d7cebea4d8076c16fdb04bf6e7bad23413174d36288ec"
-        ],
-        [
-          "callback",
-          "toolbarItems",
-          "DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }",
-          1,
-          "f08c874df9a93c8b64d086ee059034f3fc21ef3e18c935139565d70c60db3933"
         ]
       ]
     },
@@ -2780,6 +2752,88 @@
           "Task {",
           1,
           "a2441e60eb286fc14abcd732dcd9082042023aedd9d1a1b1b780a79f56afd461"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Nodes/NodesGauge.swift": {
+      "owner": "NodesGauge",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "updateNSView",
+          "if active { view.isHidden = false } else if !view.isHidden { DispatchQueue.main.async { [weak view] in if view?.wanted == false { view?.isHidden = true } } }",
+          1,
+          "501534735727e3c154b29896afb79a0f580f00b07e4b57e210ecd29443efd08b"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Nodes/NodesTable.swift": {
+      "owner": "NodesTable",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "followHover",
+          "Task { @MainActor in",
+          1,
+          "9edac5d538f7166b23235c1d3facdcd518a0e47159b9cda1cbea48547b683a43"
+        ],
+        [
+          "callback",
+          "tableView",
+          "DispatchQueue.main.async { [weak self] in self?.parent.sortKey = first.ascending ? key : key + \"-desc\" }",
+          1,
+          "428709cc39b5fa2cdc6875f29a95f1989eb2e46ebd7595aa8a704b682a560350"
+        ],
+        [
+          "callback",
+          "tableViewColumnDidResize",
+          "DispatchQueue.main.async { [weak self] in self?.fitColumns() }",
+          1,
+          "45bac19579515696d296d3b334f6effdd37f818a7409799d94a37acb859a8242"
+        ],
+        [
+          "callback",
+          "tableViewSelectionDidChange",
+          "DispatchQueue.main.async { [weak self] in if let self, self.parent.selection != ids { self.parent.selection = ids } }",
+          1,
+          "53e4c9bd5a3b960b80fb91bdc43bf1e47ec7d47a4d90177b0c3f871d0a2d9564"
+        ],
+        [
+          "callback",
+          "update",
+          "else if !scroll.isHidden { DispatchQueue.main.async { [weak self] in self?.leave() } }",
+          1,
+          "37f232991d0f818277c89ffa92926a564d341193be291702c397604df55deb6b"
+        ],
+        [
+          "callback",
+          "update",
+          "if let target = parent.scrollTarget, reveal(target) { DispatchQueue.main.async { parent.scrollTarget = nil } }",
+          1,
+          "51ebdb7f1a948302a3bfa54f49e2e40f8d095484d4c48f80b719694f1e9febf0"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
+          1,
+          "39609c64b4fa435e350b96a3523c045b9ee35310e35e1aa1b3f2aff7f0f26799"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
+          1,
+          "6bcb18efcf6d42e44348b175043a7ee85f6811f2f35bb7ec827ddac78a88ad1c"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "else { DispatchQueue.main.async { self?.owner?.fitColumns() } }",
+          1,
+          "4428cad05725a4b0c6fa47a6b3a54a008a50195fe71a611d0970893dd2106f45"
         ]
       ]
     },
@@ -4701,9 +4755,9 @@
         [
           "async",
           "node_history_json",
-          "let span = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;",
+          "let span = tokio::task::spawn_blocking(move || {",
           1,
-          "65974b58da36350c8cfd6adaf447832bff1036cef94af5701891ae818e7881b5"
+          "6c17c14e283dab2fedd4a0ed14dc0870b200f445493bed992d24620b72687f40"
         ],
         [
           "async",

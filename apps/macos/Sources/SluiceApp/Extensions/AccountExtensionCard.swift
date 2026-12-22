@@ -165,6 +165,6 @@ struct AccountExtensionSettingsSheet: View {
             .padding(.horizontal, 20).padding(.bottom, 16)
         }
         .frame(width: 560)
-        .background(DS.formPage)
+        .background(PageSurface())
     }
 }

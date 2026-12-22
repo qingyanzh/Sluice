@@ -76,7 +76,7 @@ struct NodeQualityLedger: Codable, Equatable {
         }
     }
 
-    struct Summary: Equatable {
+    struct Summary: Equatable, Sendable {
         var samples = 0
         var failures = 0
         var averageMs: Int?
@@ -123,8 +123,11 @@ struct NodeQualityLedger: Codable, Equatable {
     }
 }
 
-/// One node's tests in one hour older than a day, as the core folded them (`/v1/nodes/history`).
+/// One node's tests in one hour, as the core folded them (`/v1/nodes/history`): older than a day,
+/// or with `by=hour` the last day too.
 struct NodeTestHour: Decodable, Equatable {
+    /// The node, when several were asked for.
+    var node: String? = nil
     let hourMs: UInt64
     let tests: UInt64
     let failures: UInt64
@@ -132,7 +135,7 @@ struct NodeTestHour: Decodable, Equatable {
     let rttTotalMs: UInt64
 
     enum CodingKeys: String, CodingKey {
-        case tests, failures
+        case node, tests, failures
         case hourMs = "hour_ms", rttCount = "rtt_count", rttTotalMs = "rtt_total_ms"
     }
 }
@@ -187,6 +190,58 @@ struct NodeTestRecord: Decodable, Equatable {
     /// What the inspectors write when a node has no record in the last day.
     nonisolated static func noRecordHelp(coreRunning: Bool) -> String {
         coreRunning ? L("近 24 小时没有延迟测试记录") : L("Sluice 未运行，读不到测试记录")
+    }
+}
+
+/// A node's last day as the nodes table shows it: its 24 hours, oldest first, and their sum.
+struct NodeDay: Equatable, Sendable {
+    static let hours = 24
+    var hours = [NodeQualityLedger.Summary](repeating: .init(), count: NodeDay.hours)
+    var total = NodeQualityLedger.Summary()
+
+    init() {}
+    /// The day of one node's ledger (the inspector's, which reaches two weeks back).
+    init(_ ledger: NodeQualityLedger, node: String, now: Date) {
+        hours = ledger.hourly(node, hours: Self.hours, now: now)
+        total = ledger.summary(node, hours: Self.hours, now: now)
+    }
+
+    /// Every node's last day, from the hours the core counted. A core that does not count the last
+    /// day by the hour lists its tests one by one; they are counted here.
+    static func fold(hours: [NodeTestHour], records: [NodeTestRecord] = [], now: Date) -> [String: NodeDay] {
+        var ledger = NodeQualityLedger()
+        let nodes = Set(hours.compactMap(\.node)).union(records.map(\.node))
+        let byNode = Dictionary(grouping: hours) { $0.node ?? "" }, testsByNode = Dictionary(grouping: records, by: \.node)
+        var out: [String: NodeDay] = [:]
+        for node in nodes {
+            ledger.replace(node, with: testsByNode[node] ?? [], hours: byNode[node] ?? [])
+            let day = NodeDay(ledger, node: node, now: now)
+            if day.total.samples > 0 { out[node] = day }
+        }
+        return out
+    }
+}
+
+/// Every node's last day, for the nodes table: read from the core as the page shows, again after
+/// new results and once a minute (the hours move on). While the core does not run what was read
+/// stays; nothing is recorded here.
+@Observable @MainActor final class NodeDayHistory {
+    static let shared = NodeDayHistory()
+    var days: [String: NodeDay] = [:]
+
+    func load(core: Core) async {
+        guard core.state == .running, let api = core.api, let next = try? await api.nodeDays(now: Date()) else { return }
+        if next != days { days = next }
+    }
+
+    /// Reads now and then every minute until cancelled.
+    func follow(core: Core) async {
+        // Results of a test of many nodes arrive one by one: read once they pause.
+        try? await Task.sleep(for: .milliseconds(300))
+        while !Task.isCancelled {
+            await load(core: core)
+            try? await Task.sleep(for: .seconds(60))
+        }
     }
 }
 

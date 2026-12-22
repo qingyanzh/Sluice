@@ -1,4 +1,7 @@
 /* English. Keys are the Chinese source strings; see apps/macos/Localization/README. */
+"%@ 个节点，%@ 个来源" = "%@ nodes from %@ sources";
+"%@ 次中失败 %@ 次" = "%2$@ of %1$@ failed";
+"%@ 次都通过" = "All %@ passed";
 "\n恢复未完成：" = "\nRecovery incomplete:";
 "\n每 " = "\nEvery";
 "\n节点过滤：" = "\nNode filter:";
@@ -69,6 +72,7 @@
 "不能删除当前使用的配置，先切换到其他配置" = "The profile in use cannot be deleted; switch to another profile first";
 "不过滤" = "No filter";
 "个连接" = " connections";
+"中位延迟" = "Median";
 "事件流不可用 (HTTP %@)" = "Event stream unavailable (HTTP %@)";
 "事件流已结束" = "Event stream ended";
 "事件流帧过大" = "Event stream frame too large";
@@ -103,6 +107,17 @@
 "修改订阅名称" = "Rename Subscription";
 "值" = "Value";
 "停止未完成的模式" = "Stop the unfinished mode";
+"各节点的延迟分布" = "Latency of every node";
+"失败 %@ 次" = "%@ failed";
+"平均 %@" = "Average %@";
+"延迟 ms" = "Latency ms";
+"改用此节点" = "Use This Node";
+"最快" = "Fastest";
+"正在使用" = "In Use";
+"正在使用：%@" = "In use by %@";
+"没有测试" = "No tests";
+"没有策略组在使用这些节点" = "No policy group uses these nodes";
+"较慢" = "Slow";
 "输入要测试的主机" = "Enter a host to test first";
 "全局代理" = "Global";
 "全局出口" = "Global Outbound";
@@ -156,6 +171,8 @@
 "已刷新" = "Refreshed";
 "已检查" = "Checked";
 "刷新失败" = "Refresh failed";
+"近 24 小时测试 %@ 次，失败 %@ 次" = "%@ tests in the last 24 hours, %@ failed";
+"这一小时" = "This hour";
 "部分成功" = "Partial success";
 "刷新状态失败，可重试" = "Could not refresh the status. Try again";
 "检查登录并刷新已保存账号的额度和重置卡" = "Check sign-in and refresh quotas and reset credits for saved accounts";
@@ -3976,6 +3993,8 @@
 "%lld 个应用在联网" = "%lld apps online";
 "1 个应用在联网" = "1 app online";
 "%lld 秒前" = "%lld s ago";
+"%lld 小时前" = "%lld hours ago";
+"1 小时前" = "1 hour ago";
 "1 秒前" = "1 s ago";
 "其他 %lld 个应用" = "%lld other apps";
 "其他 1 个应用" = "1 other app";

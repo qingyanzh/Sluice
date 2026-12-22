@@ -145,10 +145,14 @@ struct PageSearch: View {
 /// of the page's section. Only the page on screen declares any: pages kept alive behind it add none.
 struct PageToolbar<Items: View>: ViewModifier {
     let items: Items
+    /// The page writes its own name (`PageTitleRow`): without the toolbar's title nothing would hold
+    /// the page's items at its trailing edge.
+    var untitled = false
     @Environment(\.pageActive) private var active
     func body(content: Content) -> some View {
         content.toolbar {
             if active {
+                if untitled { ToolbarSpacer(.flexible) }
                 ToolbarItemGroup(placement: .primaryAction) { items.modifier(BandControls()) }
             }
         }

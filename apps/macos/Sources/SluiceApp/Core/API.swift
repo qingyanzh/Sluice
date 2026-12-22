@@ -364,6 +364,13 @@ struct APIClient {
         }
     }
 
+    /// Every node's last 24 hours, counted by the core (`by=hour`): the nodes table's availability.
+    func nodeDays(now: Date) async throws -> [String: NodeDay] {
+        let first = (Int(now.timeIntervalSince1970 / 3600) - NodeDay.hours + 1) * 3_600_000
+        let span = try JSONDecoder().decode(NodeHistorySpan.self, from: await request("GET", "/v1/nodes/history?by=hour&since=\(max(0, first))"))
+        return NodeDay.fold(hours: span.hours, records: span.records, now: now)
+    }
+
     func nodeHistory(node: String, sinceMs: UInt64) async throws -> NodeHistorySpan {
         try JSONDecoder().decode(NodeHistorySpan.self, from: await request("GET", "/v1/nodes/history?node=\(Self.escape(node))&since=\(sinceMs)"))
     }

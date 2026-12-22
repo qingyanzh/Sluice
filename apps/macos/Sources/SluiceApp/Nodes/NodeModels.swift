@@ -145,6 +145,16 @@ struct NodeRow: Identifiable {
         record.isSubscription ? nil : lookup.latency(record.reference)
     }
 
+    /// The region's code, "" when the name points to none.
+    var regionCode = ""
+    /// Its last day of tests; nil without any.
+    var day: NodeDay? = nil
+    /// The policy groups that use it now, by the names the pages write.
+    var users: [String] = []
+
+    /// The availability order: the least available first, untested last.
+    var uptimeKey: Double { day?.total.availability ?? 2 }
+
     /// The latency order: measured fastest first, then not measured, then failed.
     var latencyKey: Int {
         guard let latency else { return 1_000_000 }
@@ -154,6 +164,21 @@ struct NodeRow: Identifiable {
 }
 
 extension NodeRow {
+    /// The name as the table writes it: without the flag a provider put before it (the row has a
+    /// flag of its own, and macOS draws some of theirs as a crossed box), and the traffic
+    /// multiplier at its end apart, so it can be written in the secondary ink.
+    static func parts(of name: String) -> (name: String, multiplier: String) {
+        var text = name
+        let scalars = Array(name.unicodeScalars.prefix(2))
+        if scalars.count == 2, scalars.allSatisfy({ (0x1F1E6...0x1F1FF).contains($0.value) }) {
+            let rest = String(name.unicodeScalars.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            if !rest.isEmpty { text = rest }
+        }
+        guard let range = text.range(of: #"(?<=[\s|·_-])([xX×]\s?\d+(\.\d+)?|\d+(\.\d+)?\s?[xX×])$"#, options: .regularExpression) else { return (text, "") }
+        let head = text[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
+        return head.isEmpty ? (text, "") : (head, String(text[range]))
+    }
+
     /// A source's own row, the parent of its nodes.
     init(heading section: NodeTableSection) {
         self.init(record: NodeRecord(heading: section.id, title: section.title), latency: nil, testing: false, region: "")
@@ -217,6 +242,16 @@ struct NodeVerdicts: Equatable {
     }
 }
 
+/// Where a round trip falls on the page's one scale, 0–1: logarithmic, 20 to 600 ms, so 30 and 60
+/// are as far apart as 150 and 300. The table's bars and the chart of every node share it.
+enum LatencyScale {
+    static let low = 20.0, high = 600.0
+    static func position(_ milliseconds: Int) -> CGFloat {
+        let value = min(high, max(low, Double(milliseconds)))
+        return CGFloat(log(value / low) / log(high / low))
+    }
+}
+
 /// The order of the nodes in each source: the 筛选 menu offers the default order, by latency and
 /// by name; the table's headers sort by any column, either way.
 enum NodeSort: String, CaseIterable {
@@ -244,6 +279,7 @@ enum NodeSort: String, CaseIterable {
         case "kind": return [KeyPathComparator(\NodeRow.kind, order: order)]
         case "region": return [KeyPathComparator(\NodeRow.region, order: order)]
         case "server": return [KeyPathComparator(\NodeRow.server, order: order)]
+        case "uptime": return [KeyPathComparator(\NodeRow.uptimeKey, order: order)]
         default: return []
         }
     }
@@ -263,7 +299,7 @@ enum NodeSort: String, CaseIterable {
     static func key(for comparators: [KeyPathComparator<NodeRow>]) -> String {
         guard let first = comparators.first else { return NodeSort.original.rawValue }
         let columns: [(PartialKeyPath<NodeRow>, String)] = [(\NodeRow.latencyKey, "latency"), (\NodeRow.name, "name"), (\NodeRow.kind, "kind"),
-                                                            (\NodeRow.region, "region"), (\NodeRow.server, "server")]
+                                                            (\NodeRow.region, "region"), (\NodeRow.server, "server"), (\NodeRow.uptimeKey, "uptime")]
         guard let column = columns.first(where: { $0.0 == first.keyPath })?.1 else { return NodeSort.original.rawValue }
         return first.order == .reverse ? column + "-desc" : column
     }

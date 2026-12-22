@@ -11,5 +11,7 @@
 | `scrollEdgeEffectStyle(` | `WideForm.swift` | 设置类页面（DNS、重写与解密、代理服务、模块、出口守护、扩展页、配置概况）改用全宽的 `WideForm`（12-12：系统分组表单把内容限在约 630 pt，宽窗口两侧大片空白，用户要求取消限宽）。它是 `ScrollView`，与活动页一样默认没有滚动边缘，显式写系统的 `.hard`。退出条件：系统分组表单可以铺满宽度，或裸 `ScrollView` 默认得到边缘效果 |
 | `scrollContentBackground(.hidden)` | `WindowInspector.swift` | 窗口检查器栏（`WindowInspectorColumn`）：系统检查器材质在浅色下是一条比页面更暗的灰带，里面的分组又比它更暗（12-15 用户：“右侧边栏背景能否和主窗口的一致”）。隐藏检查器里表单自带的底色，改铺页面同一种窗口背景。退出条件：系统检查器栏默认与内容区同底色 |
 | `ignoresSafeArea(` | `PanelView.swift` | 面板六个视图各放在自己的 AppKit 承载视图里，切换时用 `isHidden` 隐藏（`PanelKeptHost`；SwiftUI 的透明度、位移、层级都会让视图里的表格离开窗口再装回，真实数据实时变化下每次切换数百毫秒，12-20）。承载视图铺到玻璃侧栏、工具栏和检查器下面，再把外层的安全区域交给它（`additionalSafeAreaInsets`），表格的宽度和内边距与原来在 SwiftUI 树里时一致。不是改样式，是恢复系统给内容的几何。退出条件：SwiftUI 提供不影响内部 AppKit 视图的隐藏方式，或面板改为系统 `TabView` 且切换同样不重挂表格 |
-| `ignoresSafeArea(` | `WindowInspector.swift` | 同上：检查器栏的窗口背景要铺到它那段工具栏下面，否则顶部露出一条系统材质。退出条件同上 |
+| `ignoresSafeArea(` | `Components.swift` | 页面与检查器栏共用的背景（`PageSurface`）要铺到工具栏下面，否则顶部露出一条系统材质。退出条件：系统的页面和检查器栏默认同底色 |
 | `ignoresSafeArea(` | `Views.swift` | 只在 macOS 26：侧栏不画上面那条 `.hard` 边缘，窗口较矮时“DNS”“代理服务”透到“接管”开关里，两个名字叠在一行（GitHub 的 macOS 26 运行机，12-21）。用遮罩把列表在栏上沿裁掉，遮罩要铺满列表伸到栏下的部分才裁得到位，不自绘材质。退出条件：最低系统升到 macOS 27 |
+| `drawSelection(in` | `NodesTableCells.swift` | 节点表的选中行是主题蓝的浅底，斑马、悬停、选中同一个圆角形状、三档深浅（用户 12-22 选定的样张 C）：系统的实心蓝会盖住旗帜、可用率的绿与失败的红。窗口不在前台时仍变灰。退出条件：系统提供浅色选中 |
+| `toolbarBackgroundVisibility(` | `NodeBrowser.swift` | 节点页的标题写在内容里，与卡片左缘对齐，内容不从工具栏下滚过；工具栏自己的底会在页面上方画出另一条色带（用户 12-22 选定的样张 C）。退出条件：页面改回随工具栏滚动 |

@@ -99,7 +99,7 @@ struct ActivityColumns: View {
     /// The page's own width: the scroll view's, which its content cannot widen.
     @State private var width: CGFloat = 0
     /// The page's narrowest (beside the inspector) takes the tighter margin.
-    private var margin: CGFloat { width < 700 ? 16 : 24 }
+    private var margin: CGFloat { DS.pageMargin(width) }
     @AppStorage("activity.chart.span") private var spanRaw = TrafficSpan.minute.rawValue
 
     var body: some View {
@@ -127,8 +127,7 @@ struct ActivityColumns: View {
         .scrollEdgeEffectStyle(.hard, for: .top)
         .pageScroll()
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
-        // The settings pages' grey under white cards.
-        .background(DS.formPage)
+        .background(PageSurface())
     }
 
     private static let widest: CGFloat = 1320

@@ -466,10 +466,13 @@ struct MainView: View {
     /// The search at the top of the sidebar: the page on screen's (`PageSearch`).
     @State private var search = WindowSearch()
 
+    /// The nodes page: with its native table, coming back to it took a quarter less time
+    /// kept than built again (debug build, `WindowTourTests.testMainPageSwitchTimes`); most of what
+    /// is left is the system changing the toolbar's items.
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
     /// time (built from scratch); kept alive, switching back to them takes about 100 ms. Other
     /// pages rebuild in 50–110 ms and are not worth the memory.
-    static let keptAlive: Set<Pane> = [.activity]
+    static let keptAlive: Set<Pane> = [.activity, .nodes]
 
     @ViewBuilder private func page(_ shown: Pane) -> some View {
                 switch shown {

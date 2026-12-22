@@ -200,14 +200,19 @@ import XCTest
         defer { window.close() }
         core.catalogNodes = nodes(2000)
         let arriving = longestTurn(window)
-        let outline = try XCTUnwrap(table(in: window.contentView) as? NSOutlineView)
-        XCTAssertGreaterThan(outline.numberOfRows, 2000)
-        outline.sortDescriptors = [try XCTUnwrap(outline.tableColumns[3].sortDescriptorPrototype)]
+        let table = try XCTUnwrap(table(in: window.contentView) as? NodesTableView)
+        XCTAssertGreaterThan(table.numberOfRows, 2000)
+        table.sortDescriptors = [NSSortDescriptor(key: "server", ascending: false)]
         let sorted = longestTurn(window)
-        let parent = (0..<outline.numberOfRows).compactMap { outline.item(atRow: $0) }.filter { outline.isExpandable($0) }.last
-        outline.collapseItem(parent)
+        // The source of the last of them, folded and opened from the keyboard.
+        table.selectRowIndexes([table.numberOfRows - 10], byExtendingSelection: false)
+        _ = longestTurn(window, 0.3)
+        XCTAssertTrue(table.owner?.arrow(opens: false) == true)
+        _ = longestTurn(window, 0.3)
+        XCTAssertTrue(table.owner?.arrow(opens: false) == true)
         let closed = longestTurn(window)
-        outline.expandItem(parent)
+        XCTAssertLessThan(table.numberOfRows, 100)
+        XCTAssertTrue(table.owner?.arrow(opens: true) == true)
         check(["arriving": arriving, "sorted": sorted, "closed": closed, "opened": longestTurn(window)])
     }
 

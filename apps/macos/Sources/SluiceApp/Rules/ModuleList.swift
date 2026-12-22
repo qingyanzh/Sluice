@@ -248,7 +248,7 @@ struct ModulesView: View {
                 // In the middle of the page, as every other page's empty state (it sat at the top),
                 // on the grey the page has once it lists modules (it was white while empty).
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(DS.formPage)
+                .background(PageSurface())
             } else {
                 // One list across the window (`WideForm`), the order is its meaning; what modules
                 // are and how their order counts is the page's one line.

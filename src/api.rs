@@ -58,7 +58,7 @@
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
 //!   POST /v1/nodes/<name>/test              latency of one node (or group) right now
-//!   GET  /v1/nodes/history                  every node test the core ran or recorded (`since=`, `node=`)
+//!   GET  /v1/nodes/history                  every node test the core ran or recorded (`since=`, `node=`, `by=hour`)
 //!   GET  /v1/events                         Server-Sent Events: traffic, conn_open, conn_close, log, problems,
 //!                                           policies (selections, latencies, mode or global exit changed; read them again)
 //!                                           connectivity ({state: unknown|offline|connected|online, generation, path}; `netstate`,
@@ -151,7 +151,8 @@
 //! test over the last day (`detail_ms`), failures and equal readings included, `source` one of
 //! `manual`, `background`, `script`, `api`, `cli`; before that, one hour per node and hour with its
 //! tests, failures and round trips (count and sum), back to 14 days. `since=` (Unix ms) and
-//! repeated `node=` narrow both. `identity` (protocol|server|port, null for groups and built-ins)
+//! repeated `node=` narrow both; `by=hour` lists no `records` and counts the last day's tests in
+//! `hours` too, for a view of every node at once. `identity` (protocol|server|port, null for groups and built-ins)
 //! tells apart different nodes of one name in different profiles; `test_url` is the site actually
 //! tested. At most 2048 records per node and 200000 in all are kept test by test; past that the
 //! oldest fold into hours early. Kept in `node-tests.jsonl` beside the profiles, so the CLI's tests
@@ -311,13 +312,22 @@ fn test_source(query: &str) -> crate::stats::node_tests::Source {
 }
 
 /// `/v1/nodes/history`: every recorded test since `since=` (Unix ms), of each `node=` given or of
-/// all nodes. Reading the file blocks, so it runs off the async workers.
+/// all nodes; with `by=hour` no test is listed on its own, each is counted in its hour. Reading the
+/// file blocks, so it runs off the async workers.
 async fn node_history_json(router: &crate::router::Router, query: &str) -> Result<String> {
     use crate::stats::node_tests::{DETAIL_MS, PER_NODE_LIMIT, RETENTION_MS, TOTAL_LIMIT};
     let nodes: Vec<String> = query.split('&').filter_map(|kv| kv.split_once('=')).filter(|(k, _)| *k == "node").map(|(_, v)| percent_decode(v)).collect();
     let since = query_param(query, "since").and_then(|v| v.parse().ok()).unwrap_or(0);
     let history = router.test_history();
-    let span = tokio::task::spawn_blocking(move || history.query(&nodes, since)).await?;
+    let by_hour = query_param(query, "by").as_deref() == Some("hour");
+    let span = tokio::task::spawn_blocking(move || {
+        if by_hour {
+            crate::stats::node_tests::Span { records: Vec::new(), hours: history.query_hours(&nodes, since) }
+        } else {
+            history.query(&nodes, since)
+        }
+    })
+    .await?;
     Ok(serde_json::json!({"retention_ms": RETENTION_MS, "detail_ms": DETAIL_MS, "per_node_limit": PER_NODE_LIMIT, "total_limit": TOTAL_LIMIT,
         "records": span.records, "hours": span.hours})
     .to_string())

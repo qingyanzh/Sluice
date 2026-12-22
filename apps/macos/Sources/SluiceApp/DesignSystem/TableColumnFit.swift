@@ -29,6 +29,9 @@ struct TableColumnFit: Equatable {
     }
 
     var columns: [Column]
+    /// The table's own room between columns and at its ends; SwiftUI's `Table` by default.
+    var between = Self.spacing
+    var ends = Self.margins
 
     /// What the table adds to each column (its intercell spacing, 17) and once around the rows
     /// (a 10 pt inset each side, read from the table on macOS 27, plus room for a legacy scroller).
@@ -37,11 +40,11 @@ struct TableColumnFit: Equatable {
 
     /// The columns to hide at `width`, given each column's visibility as people left it.
     func hidden(width: CGFloat, visibility: (String) -> Visibility) -> Set<String> {
-        var total = columns.filter { visibility($0.id) != .hidden }.reduce(Self.margins) { $0 + $1.ideal + Self.spacing }
+        var total = columns.filter { visibility($0.id) != .hidden }.reduce(ends) { $0 + $1.ideal + between }
         var out: Set<String> = []
         let order = columns.filter { $0.hide != nil && visibility($0.id) == .automatic }.sorted { $0.hide! < $1.hide! }
         for column in order where total > width {
-            total -= column.ideal + Self.spacing
+            total -= column.ideal + between
             out.insert(column.id)
         }
         return out

@@ -11,9 +11,10 @@ import SluiceMenuKit
         XCTAssertEqual(LatencyReading(milliseconds: 42).text, "42 ms")
         XCTAssertEqual(LatencyReading(milliseconds: 42).state, .normal)
         XCTAssertEqual(LatencyReading(milliseconds: 142).text, "142 ms")
-        XCTAssertEqual(LatencyReading(milliseconds: 142).verdict, .attention)
+        XCTAssertNil(LatencyReading(milliseconds: 142).verdict)
         XCTAssertEqual(LatencyReading(milliseconds: 260).text, "260 ms")
-        XCTAssertEqual(LatencyReading(milliseconds: 260).verdict, .problem)
+        XCTAssertEqual(LatencyReading(milliseconds: 260).verdict, .attention)
+        XCTAssertEqual(LatencyReading(milliseconds: -1).verdict, .problem)
         // Passed without a round trip: a dash, not a failure and not untested.
         XCTAssertEqual(LatencyReading(milliseconds: LatencyValue.noRoundTrip).text, "—")
         XCTAssertEqual(LatencyReading(milliseconds: LatencyValue.noRoundTrip).state, .noRoundTrip)

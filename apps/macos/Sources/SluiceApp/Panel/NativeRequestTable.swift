@@ -539,7 +539,7 @@ final class RequestCell: NSTableCellView {
 }
 
 /// A menu item that runs a closure.
-private final class ClosureMenuItem: NSMenuItem {
+final class ClosureMenuItem: NSMenuItem {
     private let handler: () -> Void
     init(title: String, handler: @escaping () -> Void) {
         self.handler = handler

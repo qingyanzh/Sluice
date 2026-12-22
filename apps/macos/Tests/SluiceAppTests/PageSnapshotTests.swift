@@ -107,7 +107,18 @@ import SluiceMenuKit
         // A Mac with more than the pages list, beside the empty one above.
         let (busy, busyCleanup) = try BusyPagesTests.core()
         defer { busyCleanup() }
+        // A list as long as people's (118 nodes, a day of tests): the pictures of two nodes passed for
+        // a month while the page in use looked nothing like them.
+        let (many, manyDefaults, manyCleanup) = try RichPageSnapshotTests.fixture()
+        defer { NodeDayHistory.shared.days = [:]; manyCleanup() }
+        try NodesTableTests.fill(many)
+        let manyRows = many.catalogNodes.map(NodeRecord.init(subscription:)).map { record in
+            NodeRow(record: record, latency: many.nodeLatencies[record.reference], testing: false, region: "", regionCode: NodeRegion.code(for: record.displayName) ?? "",
+                    day: NodeDayHistory.shared.days[record.reference], users: many.groups.filter { $0.selected == record.reference }.map(\.group))
+        }
         let pages: [(String, AnyView)] = [
+            ("nodes-many", AnyView(NodesView(intent: .constant(nil)).environment(many).defaultAppStorage(manyDefaults).frame(height: 760))),
+            ("nodes-overview", AnyView(NodesOverviewInspector(overview: NodesOverview(rows: manyRows, sources: 4)) { _ in }.frame(width: DS.inspectorWidth, height: 620))),
             ("activity-busy", AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false, events: BusyPagesTests.problems(5))
                                         .environment(busy).frame(height: 1000))),
             ("guard-busy", AnyView(EgressGuardPage().environment(busy).frame(height: 1100))),
@@ -324,6 +335,8 @@ import SluiceMenuKit
             ("en-accounts-chatgpt-hidden", true, pageWidth, { AnyView(ExtensionsView(manager: CodexExtensionManager.preview(Self.codexNearLimit()), part: .accounts, tool: .chatGPT).frame(height: 640).defaultAppStorage(hiddenStore)) }),
             ("en-accounts-claude-hidden", true, pageWidth, { AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(hiddenStore)) }),
             ("en-accounts-claude-default", true, 1180, { AnyView(ClaudeAccountsView(extensionManager: .claudePreview()).frame(height: 640).defaultAppStorage(defaultStore).environment(\.quotaClock, accountsNow)) }),
+            ("en-nodes-many", true, 820, { AnyView(NodesView(intent: .constant(nil)).environment(many).defaultAppStorage(manyDefaults).frame(height: 760)) }),
+            ("en-nodes-overview", true, DS.inspectorWidth, { AnyView(NodesOverviewInspector(overview: NodesOverview(rows: manyRows, sources: 4)) { _ in }.frame(height: 620)) }),
             ("en-activity-k1-k4", true, 1180, { AnyView(ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: ActivityFixture.k1k4(), live: false, events: AppEvents(journal: nil))) }),
             ("en-activity-services", true, 820, { AnyView(Form {
                 ServicesGroup(services: ActivityFixture.services, results: ActivityFixture.serviceResults,
@@ -599,7 +612,7 @@ import SluiceMenuKit
                 ledger.record("HK", latency: failed ? nil : 80, at: now.addingTimeInterval(Double(-hour * 3600 - test * 300)))
             }
         }
-        return NodeHourlyBars(hours: ledger.hourly("HK", hours: 24, now: now))
+        return NodeHourlyBars(day: NodeDay(ledger, node: "HK", now: now))
     }
 
     static func interactionStates() -> some View {

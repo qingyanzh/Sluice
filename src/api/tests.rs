@@ -183,6 +183,13 @@ async fn node_history_lists_every_test_with_who_asked() {
     assert_eq!(records.iter().map(|r| r["source"].as_str().unwrap()).collect::<Vec<_>>(), ["manual", "api"]);
     assert!(records.iter().all(|r| r["ok"] == false && r["error"].as_str().is_some_and(|e| e.contains("rejected"))));
     assert_eq!(history["retention_ms"], crate::stats::node_tests::RETENTION_MS);
+    // By the hour: the same two tests, counted. (Two hours only if the clock turned between them.)
+    let folded = ask("GET /v1/nodes/history?by=hour").await;
+    let hours = folded["hours"].as_array().unwrap();
+    assert!(folded["records"].as_array().unwrap().is_empty());
+    assert!(hours.iter().all(|h| h["node"] == "REJECT" && h["hour_ms"].as_u64().unwrap() % 3_600_000 == 0));
+    let sum = |key: &str| hours.iter().map(|h| h[key].as_u64().unwrap()).sum::<u64>();
+    assert_eq!((sum("tests"), sum("failures"), sum("rtt_count")), (2, 2, 0));
     assert!(ask("GET /v1/nodes/history?node=other").await["records"].as_array().unwrap().is_empty());
 }
 

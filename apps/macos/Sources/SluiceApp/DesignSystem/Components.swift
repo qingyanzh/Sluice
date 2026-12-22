@@ -594,6 +594,49 @@ struct LinkWords: ViewModifier {
     }
 }
 
+/// A page's background: `DS.formPage`, and in dark mode the window's own material over it, which
+/// takes the desktop's tint as the sidebar beside it does. A colour drawn there, the system's
+/// `windowBackgroundColor` included, stays a neutral grey, beside the sidebar's tint.
+struct PageSurface: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        ZStack {
+            DS.formPage
+            if scheme == .dark { WindowMaterial() }
+        }
+        .ignoresSafeArea()
+    }
+}
+
+private struct WindowMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView { Self.make() }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    static func make() -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .windowBackground
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+}
+
+/// A page's name over its content, and what is going on at the right. A page that has it leaves its
+/// title out of the toolbar.
+struct PageTitleRow<Status: View>: View {
+    let title: String
+    @ViewBuilder var status: Status
+    static var height: CGFloat { 52 }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(LocalizedStringKey(title)).font(DS.pageTitle).foregroundStyle(DS.ink).lineLimit(1).fixedSize()
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 12)
+            status
+        }
+        .frame(height: Self.height)
+    }
+}
+
 extension View {
     /// A field for a machine value: the code face once something is typed, the body face while it
     /// shows its prompt, which is words (“系统 DNS”, “IP 或网段”); the field's font is the prompt's

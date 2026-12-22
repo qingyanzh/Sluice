@@ -124,11 +124,7 @@ struct NodesInspectorPane: View {
         } else if !model.nodes.isEmpty, let commands = model.nodeCommands {
             NodesSelectionInspector(nodes: model.nodes, latencies: model.nodes.map(latency), commands: commands)
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("未选择节点"), "sidebar.right")
-            } description: {
-                Text(L("选择订阅或节点以查看详情")).foregroundStyle(DS.ink2)
-            }
+            NodesOverviewInspector(overview: model.overview) { model.open($0) }
         }
     }
 
@@ -196,44 +192,35 @@ struct NodeInspector: View {
 
     var body: some View {
         let reading = LatencyReading(milliseconds: latency, testing: core.isTesting(node: node.reference))
-        let region = NodeRegion.code(for: node.displayName).map(NodeRegionFilter.name)
         let now = Date()
-        let day = history.ledger.summary(node.reference, hours: 24, now: now)
+        // Until this node's two weeks are read, the day the table already has.
+        let own = NodeDay(history.ledger, node: node.reference, now: now)
+        let day = own.total.samples > 0 ? own : NodeDayHistory.shared.days[node.reference] ?? own
         let result = core.nodeTests[node.reference]
         Form {
-            Section {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: node.displayName).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
-                    Text(verbatim: [NodeProtocolName.display(node.kind), region].compactMap { $0 }.joined(separator: " · "))
-                        .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
-                }
-                .padding(.vertical, 4)
+            Section {} header: {
+                InspectorTitle(title: NodeRow.parts(of: node.displayName).name,
+                               detail: [NodeProtocolName.display(node.kind), Self.source(of: node)].joined(separator: " · "), flag: node.displayName)
+                    .appHelp(node.displayName)
             }
-            Section("延迟") {
-                LatencyReadingRow(reading: reading)
-                // A failed reading says only 失败; why is this row, right under it.
+            Section {
+                HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
+                    Text(verbatim: reading.text).font(DS.cardFigure).foregroundStyle(reading.state == .none ? DS.inkFaint : reading.verdict == .problem ? Verdict.problem.latencyColor : DS.ink)
+                        .lineLimit(1).latencyRefreshing(reading).accessibilityLabel(reading.spoken)
+                    Spacer(minLength: DS.inline)
+                    if let mean = day.total.averageMs {
+                        Text(verbatim: String(format: L("平均 %@"), DisplayFormat.latency(milliseconds: mean))).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
+                    }
+                }
+                // A failed reading says only 失败; why is this row, right under it (6.4).
                 NodeFailureReasonRow(reference: node.reference)
                 NodeRoundTripReasonRow(reference: node.reference)
-                // From the first test in the last 24 hours (untested hours are faint cells); with
-                // no test in that time the row reads "—" and no cells; the last two weeks day by day
-                // on hover, as the badge showed them.
-                if day.availability == nil {
-                    LabeledContent("24 小时可用率") { Text(verbatim: DisplayFormat.none).foregroundStyle(DS.inkFaint) }
-                        .appHelp(NodeTestHistory.noRecordHelp(coreRunning: core.state == .running))
-                }
-                if let availability = day.availability {
-                    VStack(alignment: .leading, spacing: DS.inline) {
-                        // With how many tests it rests on: one test reads "100% · 1 次", not a bare 100%.
-                        LabeledContent("24 小时可用率") {
-                            Text(verbatim: DisplayFormat.percent(availability, rounding: .down) + " · " + Self.tests(day.samples))
-                                .monospacedDigit().foregroundStyle(day.verdict.color)
-                        }
-                        NodeHourlyBars(hours: history.ledger.hourly(node.reference, hours: 24, now: now))
-                    }
+                // The last two weeks day by day, on a click of the hours (the pointer reads one hour).
+                NodeHourlyBars(day: day, coreRunning: core.state == .running)
                     .contentShape(Rectangle())
-                    .onHover { showingDays = $0 }
+                    .onTapGesture { showingDays = true }
+                    .accessibilityAddTraits(.isButton)
                     .solidPopover(isPresented: $showingDays, arrowEdge: .leading) { NodeQualityDetail(node: node.reference, ledger: history.ledger) }
-                }
             }
             // The app's own last test of this node: when, the test's other two readings, where it
             // really went out and how the test site answered. The latency above is the round trip;
@@ -344,9 +331,16 @@ struct NodePolicyGroupsSection: View {
             }
             ForEach(groups, id: \.group) { use in
                 LabeledContent {
-                    if use.current { Text(L("当前")).foregroundStyle(DS.ink2) }
+                    if use.current {
+                        Label { Text(L("正在使用")).foregroundStyle(DS.ink2) } icon: { Image(systemName: "checkmark").foregroundStyle(AccentRole.current.color).fontWeight(.semibold) }
+                            .labelStyle(.titleAndIcon)
+                    } else if core.groups.first(where: { $0.group == use.group })?.isSelectable == true {
+                        // The row menu's 用于策略组, a click away.
+                        Button(L("改用此节点")) { core.select(group: use.group, option: reference) }
+                            .inlineLink().disabled(!core.canChangeRouting)
+                    }
                 } label: {
-                    InspectorLink(title: labels[use.group] ?? subscriptionShortLabel(use.group), help: L("在策略页查看")) {
+                    InspectorLink(title: labels[use.group] ?? subscriptionShortLabel(use.group), help: L("在策略页查看"), quiet: true) {
                         core.reveal(policyGroup: use.group)
                     }
                 }
@@ -361,21 +355,32 @@ struct NodePolicyGroupsSection: View {
 /// outline only, so untested and answered never look alike. Only pass or fail is drawn, never a
 /// value by height; system colours and the one verdict colour only.
 struct NodeHourlyBars: View {
-    let hours: [NodeQualityLedger.Summary]
+    let day: NodeDay
+    var coreRunning = true
+    @State private var pointed: Int?
+    static let height: CGFloat = 22
 
     var body: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 2) {
-                ForEach(Array(hours.enumerated()), id: \.offset) { _, hour in
-                    let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    if hour.samples == 0 {
-                        shape.strokeBorder(Color(nsColor: .tertiaryLabelColor), lineWidth: 1).frame(maxWidth: .infinity)
-                    } else {
-                        shape.fill(hour.verdict.fill).frame(maxWidth: .infinity)
-                    }
+        VStack(alignment: .leading, spacing: DS.inline) {
+            HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
+                Text(verbatim: pointed.map(Self.when) ?? L("24 小时可用率")).foregroundStyle(DS.ink)
+                Spacer(minLength: DS.inline)
+                Text(verbatim: pointed.map { Self.reading(day.hours[$0]) } ?? figure).monospacedDigit()
+                    .foregroundStyle(pointed != nil || day.total.verdict == .ok || day.total.verdict == .neutral ? DS.ink2 : day.total.verdict.latencyColor)
+            }
+            .lineLimit(1)
+            GeometryReader { geometry in
+                HStack(spacing: 2) {
+                    ForEach(day.hours.indices, id: \.self) { cell(day.hours[$0]).opacity(pointed == nil || pointed == $0 ? 1 : 0.4) }
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let point) = phase {
+                        pointed = min(day.hours.count - 1, max(0, Int(point.x / (geometry.size.width + 2) * CGFloat(day.hours.count))))
+                    } else { pointed = nil }
                 }
             }
-            .frame(height: 12)
+            .frame(height: Self.height)
             HStack {
                 Text(L("24 小时前"))
                 Spacer()
@@ -383,10 +388,46 @@ struct NodeHourlyBars: View {
             }
             .font(DS.footnote).foregroundStyle(DS.ink2)
         }
+        .animation(DS.highlight, value: pointed)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("近 24 小时每小时的测试结果"))
+        .accessibilityLabel(L("24 小时可用率"))
+        .accessibilityValue(figure + L("，") + Self.words(day, coreRunning: coreRunning))
     }
 
-    static func failed(_ hour: NodeQualityLedger.Summary) -> Bool { hour.verdict == .problem }
+    private var figure: String {
+        guard let availability = day.total.availability else { return DisplayFormat.none }
+        // Down, so a day with a failure never reads 100%; with how many tests it rests on.
+        return DisplayFormat.percent(availability, rounding: .down) + L("，")
+            + (day.total.failures == 0 ? NodeInspector.tests(day.total.samples) : String(format: L("失败 %@ 次"), DisplayFormat.count(day.total.failures)))
+    }
 
+    @ViewBuilder private func cell(_ hour: NodeQualityLedger.Summary) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+        shape.fill(hour.samples == 0 ? DS.barTrack : Self.failed(hour) ? Verdict.problem.latencyFill : DS.hourPassed)
+            .overlay(alignment: .bottom) {
+                if hour.failures > 0, !Self.failed(hour) {
+                    Rectangle().fill(Verdict.problem.latencyFill)
+                        .frame(height: max(5, Self.height * CGFloat(hour.failures) / CGFloat(max(1, hour.samples))))
+                }
+            }
+            .clipShape(shape)
+    }
+
+    /// Every test of the hour failed.
+    static func failed(_ hour: NodeQualityLedger.Summary) -> Bool { hour.samples > 0 && hour.failures == hour.samples }
+    static func when(_ index: Int) -> String {
+        let back = NodeDay.hours - 1 - index
+        return back == 0 ? L("这一小时") : Localization.count("%lld 小时前", back)
+    }
+    static func reading(_ hour: NodeQualityLedger.Summary) -> String {
+        if hour.samples == 0 { return L("没有测试") }
+        let tests = hour.failures == 0 ? String(format: L("%@ 次都通过"), DisplayFormat.count(hour.samples))
+            : String(format: L("%@ 次中失败 %@ 次"), DisplayFormat.count(hour.samples), DisplayFormat.count(hour.failures))
+        return tests + (hour.averageMs.map { L("，") + DisplayFormat.latency(milliseconds: $0) } ?? "")
+    }
+    /// The day in words, for a help.
+    static func words(_ day: NodeDay, coreRunning: Bool) -> String {
+        guard day.total.samples > 0 else { return NodeTestHistory.noRecordHelp(coreRunning: coreRunning) }
+        return String(format: L("近 24 小时测试 %@ 次，失败 %@ 次"), DisplayFormat.count(day.total.samples), DisplayFormat.count(day.total.failures))
+    }
 }

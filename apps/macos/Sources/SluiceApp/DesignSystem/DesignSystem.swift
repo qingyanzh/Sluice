@@ -19,6 +19,13 @@ enum DS {
     /// (measured). A parent row (subscription, policy group) and the rows under it alike.
     static let tableGroupRowHeight: CGFloat = 36
     static let tableRowHeight: CGFloat = 36
+    /// The native tables on a card (the nodes page): a node's row, and its source's above it.
+    static let cardRowHeight: CGFloat = 32
+    static let cardGroupHeight: CGFloat = 40
+    /// How far a row's stripe, hover and selection stay from the card's edge.
+    static let cardRowInset: CGFloat = 8
+    /// A page's margin beside its cards, tighter where the inspector leaves it little room.
+    static func pageMargin(_ width: CGFloat) -> CGFloat { width < 700 ? 16 : 24 }
     /// What a table row adds around its cells (SwiftUI's `Table`, measured): a cell this much
     /// shorter than a row height makes the row that high.
     static let tableRowPadding: CGFloat = 8
@@ -146,12 +153,9 @@ enum DS {
     static let warnFill = warn
     static let fail = tone(light: 0xC93B36, dark: 0xF47A75)
     static let failFill = fail
-    /// Latency has its own scale, the menu bar's badges (`MenuPalette.latencyGood/Medium/Poor`),
-    /// not the verdict colours: a reading is the same green, amber or red in the menu and the
-    /// window (latency and state are different roles and must not share one colour).
-    static let latencyGood = Color(nsColor: MenuPalette.latencyGood)
-    static let latencyMedium = Color(nsColor: MenuPalette.latencyMedium)
-    static let latencyPoor = Color(nsColor: MenuPalette.latencyPoor)
+    static let latencyGood = tone(light: 0x34A05A, dark: 0x5CC884)
+    static let latencySlow = tone(light: 0xD08A1E, dark: 0xF1B866)
+    static let latencyFailed = tone(light: 0xC93B36, dark: 0xF47A75)
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
@@ -218,17 +222,26 @@ enum DS {
     /// page so the groups stand out as white cards; in dark mode the page is the window's dark
     /// and the cards one step lighter, as in System Settings.
     static let formPage = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.11, alpha: 1) : NSColor(white: 0xF7 / 255.0, alpha: 1)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.11, alpha: 1)
+            : NSColor(srgbRed: 0xF2 / 255, green: 0xF2 / 255, blue: 0xF4 / 255, alpha: 1)
     })
     /// A text field on a form card: white on the white card (its edge marks it); one step above
     /// the card in dark mode, never the near-black text background.
     static let formField = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.235, alpha: 1) : .white
     })
-    /// A group's card on `formPage`: white, with the hairline edge.
+    /// A group's card on `formPage`: white; in dark mode a sheet of light over the page, so the
+    /// card has the page's own tint (a grey of its own beside the blue-tinted sidebar read as
+    /// another app's window).
     static let formCard = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 0.185, alpha: 1) : .white
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.055) : .white
     })
+    /// The light along a dark card's top edge; light mode sets cards off by their shadow instead.
+    static let cardShine = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.10) : .clear
+    })
+    /// Words on an ink-filled label (a chart's reading under the pointer).
+    static let onInk = tone(light: 0xFFFFFF, dark: 0x1E1E20)
     static let surface = Color(nsColor: .controlBackgroundColor)
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
@@ -246,9 +259,29 @@ enum DS {
     /// The card edge: a hairline, darker on light, lighter on dark. With Increase Contrast it is
     /// a clear line, so cards stay apart from the page (at 6% they all but vanish).
     static let hairline = Color(nsColor: NSColor(name: nil) { a in
-        let alpha: CGFloat = DS.increasedContrast(a) ? 0.35 : 0.06
+        let alpha: CGFloat = DS.increasedContrast(a) ? 0.35 : 0.075
         return a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(alpha) : NSColor.black.withAlphaComponent(alpha)
     })
+    // MARK: Rows of a table on a card
+    static let rowStripe = Color(nsColor: rowTone(light: 0.038, dark: 0.042))
+    static let rowHover = Color(nsColor: rowTone(light: 0.075, dark: 0.09))
+    /// The selected row: a wash of the theme blue, so the row's own colours (a flag, a failure)
+    /// stay readable; grey while the window is not in front, as the system's.
+    static let rowSelected = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x7D / 255, green: 0xA2 / 255, blue: 1, alpha: 0.17)
+            : NSColor(srgbRed: 0x34 / 255, green: 0x64 / 255, blue: 0xC1 / 255, alpha: 0.11)
+    })
+    static let rowSelectedIdle = Color(nsColor: rowTone(light: 0.085, dark: 0.10))
+    private static func rowTone(light: CGFloat, dark: CGFloat) -> NSColor {
+        NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: dark) : NSColor(white: 0, alpha: light)
+        }
+    }
+
+    /// A chart's or bar's ordinary mark: neutral, readable on a card and on a selected row.
+    static let mark = tone(light: 0xB4B4BA, dark: 0x74747C)
+    static let hourPassed = tone(light: 0x43A364, dark: 0x52B57A)
+
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.09) : NSColor(srgbRed: 0xF6 / 255, green: 0xF8 / 255, blue: 0xFA / 255, alpha: 1)
@@ -258,7 +291,8 @@ enum DS {
     /// Roles map to `Font.TextStyle`; the old names below are aliases until every call site
     /// uses a role name. No view writes a point size.
     static let display = Font.title2.weight(.semibold)          // 17: the one headline reading per screen
-    static let toolbarTitle = Font.title3.weight(.semibold)     // 15: page, sheet and window titles
+    static let toolbarTitle = Font.title3.weight(.semibold)     // 15: sheet and window titles, a table's groups
+    static let pageTitle = Font.title.weight(.semibold)         // 22: a page's name over its content (`PageTitleRow`)
     static let heading = Font.headline                          // 13 bold: section titles
     static let body = Font.body                                 // 13: tables, lists, buttons, forms
     static let bodyStrong = Font.body.weight(.medium)           // 13 medium: selection, named objects
@@ -284,6 +318,10 @@ enum DS {
     /// The activity page's one lead figure, the download rate over its chart. A size of its own, one
     /// step over the readings beside it: the design's 42 pt outweighed the page in a real window.
     static let leadFigure = Font.system(size: 30, weight: .semibold).monospacedDigit()
+    /// A card's one reading (nodes that answer, a node's latency): the system's large title.
+    static let cardFigure = Font.largeTitle.weight(.semibold).monospacedDigit()                             // 26
+    /// The lesser readings under it.
+    static let cardReading = Font.title3.weight(.semibold).monospacedDigit()                                // 15
     static let accountLabel = Font.caption
     static let meterHeight: CGFloat = 4
     static let statFigure = Font.system(.title2, design: .rounded).weight(.semibold).monospacedDigit()       // 17
@@ -553,10 +591,9 @@ struct StatusBadge: View {
 // badges, alerts, bars in their hue).
 extension View {
     /// A group, code block or chip inside a card: the card's white with a hairline edge.
-    /// The one card of forms, sheets and pages: white on the light grey, a hairline edge.
+    /// The one card of forms, sheets and pages (`FormCardSurface`).
     func formCardSurface(_ radius: CGFloat = DS.radius) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return background(DS.formCard, in: shape).overlay(shape.strokeBorder(DS.hairline))
+        modifier(FormCardSurface(radius: radius))
     }
 
     func quietPanel<S: InsettableShape>(in shape: S) -> some View {
@@ -568,6 +605,29 @@ extension View {
     /// Nothing at rest. The row itself never changes identity, so its state survives hovering.
     func rowHighlight<S: InsettableShape>(selected: Bool, hovering: Bool = false, in shape: S) -> some View {
         modifier(RowHighlight(selected: selected, hovering: hovering, shape: shape))
+    }
+}
+
+struct FormCardSurface: ViewModifier {
+    var radius: CGFloat = DS.radius
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                if scheme == .dark { shape.fill(DS.formCard) } else {
+                    shape.fill(DS.formCard)
+                        .shadow(color: .black.opacity(0.05), radius: 1, y: 0.5)
+                        .shadow(color: .black.opacity(0.045), radius: 9, y: 3)
+                }
+            }
+            .overlay { shape.strokeBorder(DS.hairline, lineWidth: 0.5).allowsHitTesting(false) }
+            .overlay {
+                if scheme == .dark {
+                    shape.strokeBorder(LinearGradient(colors: [DS.cardShine, .clear], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.12)), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+            }
     }
 }
 

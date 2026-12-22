@@ -89,7 +89,7 @@ struct LatencyCell: View {
             // nearly vanished on the blue).
             else if reading.state == .noRoundTrip { Circle().fill(SelectionInk(base: DS.ink2)).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
-                .cellForeground(timeout ? DS.latencyPoor : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
+                .cellForeground(timeout ? DS.latencyFailed : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
         }
         .latencyRefreshing(reading)
         .animation(.easeOut(duration: 0.2), value: testing)

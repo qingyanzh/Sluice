@@ -28,8 +28,8 @@ enum Verdict: Equatable {
     var latencyColor: Color {
         switch self {
         case .ok: DS.latencyGood
-        case .attention: DS.latencyMedium
-        case .problem: DS.latencyPoor
+        case .attention: DS.latencySlow
+        case .problem: DS.latencyFailed
         case .neutral, .checking: DS.ink2
         }
     }
@@ -73,9 +73,8 @@ extension Verdict {
         case .untested: nil
         // Passed without a figure: nothing to judge, no dot or colour.
         case .noRoundTrip: nil
-        case .good: (nil, .ok)
-        case .ok: (nil, .attention)
-        case .slow: (nil, .problem)
+        case .good, .ok: (nil, .ok)
+        case .slow: (nil, .attention)
         case .timeout: (L("失败"), .problem)
         }
     }

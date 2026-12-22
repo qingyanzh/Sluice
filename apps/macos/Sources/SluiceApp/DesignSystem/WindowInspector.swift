@@ -185,7 +185,8 @@ struct WindowInspectorColumn: ViewModifier {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // The page's own background under the column, its groups drawn as the page's.
         .scrollContentBackground(.hidden)
-        .background { InspectorSurface().ignoresSafeArea() }
+        .environment(\.inInspectorColumn, true)
+        .background { InspectorSurface() }
     }
 }
 
@@ -202,15 +203,9 @@ struct HostWindow: NSViewRepresentable {
 
 struct WindowInspectorKey: EnvironmentKey { static let defaultValue: WindowInspector? = nil }
 
-/// The inspector column's background: the colour the page beside it renders in. The split view's
-/// content column is the window background in light mode and a step lighter in dark mode (both
-/// sampled in the test VM, macOS 27.2: #FFFFFF and #2F2F2F against #282828 for the plain window
-/// background); no system colour drawn in the inspector renders as that step (the window, control
-/// and text backgrounds all came out #282828, the inspector's own material #363636), so the step
-/// is laid over the window background here.
+/// The inspector column's background: the page's beside it, its groups white cards on it.
 struct InspectorSurface: View {
-    // The settings pages' light grey: the inspector's groups are white cards on it (`CardFormStyle`).
-    var body: some View { DS.formPage }
+    var body: some View { PageSurface() }
 }
 
 extension EnvironmentValues {

@@ -41,23 +41,13 @@ struct NodesView: View {
     /// What the window's inspector shows for this page (`NodesInspectorPane` reads it).
     @State private var inspection = NodesInspection()
     @Environment(\.pageActive) private var pageActive
+    @Environment(\.pageWidth) private var pageWidth
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("nodes.columns") private var savedColumns
-    @AppStorage("nodes.columns.width") private var savedColumnsWidth = 0.0
-    @State private var fitted: Set<String> = []
-    @State private var tableWidth: CGFloat = 0
-    @State private var settling = false
-    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
-    @State private var tableGeneration = 0
-    /// The name column's ideal width: the longest name shown, so the other columns give way
-    /// before a name is cut.
-    @State private var nameWidth: CGFloat = 200
-    /// The latency column's ideal: its widest text (a source's "59 / 120 可用"), so it is never cut.
-    @State private var latencyWidth: CGFloat = 88
-    /// The region column's ideal: its widest region name in the interface language.
-    @State private var regionWidth: CGFloat = 64
-
-    private var finderStyle: Bool { true }
+    /// The row under the pointer, the table's and the gauge's.
+    @State private var hover = NodesHover()
+    private let history = NodeDayHistory.shared
+    @State private var kept = Kept()
 
     private var smart: Bool { if case .smart = core.profileKinds[core.activeProfileName ?? ""] ?? .custom { true } else { false } }
 
@@ -202,68 +192,80 @@ struct NodesView: View {
 
     // MARK: page
 
-    var body: some View {
+    /// What the page shows, worked out once for each redraw.
+    private struct Content {
+        var records: [NodeRecord], everything: [NodeRow], rows: [NodeRow], sections: [NodeTableSection]
+        var regions: [NodeRegionFilter.Region], activeRegion: String?
+    }
+    /// The last of them; not observed, so keeping it redraws nothing.
+    @MainActor private final class Kept { var content: Content? }
+
+    private func current() -> Content {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let allRecords = records.filter { !$0.isSubscription } + core.catalogNodes.map(NodeRecord.init(subscription:))
         let source = NodeSource(key: sourceKey)
-        let inSource = allRecords.filter { $0.matches(query, privacy: privacy) && source.contains($0) }
-        let regions = NodeRegionFilter.regions(of: inSource)
+        // Every node's row once: the table's, the gauge's and the inspector's overview are parts of it.
+        let lookup = core.latencyLookup, users = Self.users(core.strategyGroups, labels: core.groupLabels)
+        let everything = allRecords.map { row($0, lookup: lookup, users: users) }
+        let inSource = everything.filter { $0.record.matches(query, privacy: privacy) && source.contains($0.record) }
+        let regions = NodeRegionFilter.regions(of: inSource.map(\.record))
         // A region that is no longer among the nodes shown stops narrowing the list.
         let activeRegion = regions.contains { $0.code == region } ? region : nil
-        let visible = inSource.filter { activeRegion == nil || NodeRegion.code(for: $0.displayName) == activeRegion }
         // In the chosen order within each source (the sort is stable: ties keep the default order).
-        let lookup = core.latencyLookup
-        let rows = NodeSort.ordered(visible.map { row($0, lookup: lookup) }, key: sortKey, held: heldOrder)
+        let rows = NodeSort.ordered(inSource.filter { activeRegion == nil || $0.regionCode == activeRegion }, key: sortKey, held: heldOrder)
         let sections = tableSections(rows, source: source, filtered: !query.isEmpty || activeRegion != nil)
+        let content = Content(records: allRecords, everything: everything, rows: rows, sections: sections, regions: regions, activeRegion: activeRegion)
+        kept.content = content
+        return content
+    }
+
+    var body: some View {
+        // Kept alive behind another page (`MainView.keptAlive`) it shows what it last worked out:
+        // every new reading would otherwise sort a list nobody sees.
+        let content = pageActive ? current() : kept.content ?? current()
+        let (allRecords, everything, rows, sections) = (content.records, content.everything, content.rows, content.sections)
+        let (regions, activeRegion) = (content.regions, content.activeRegion)
         let testingByHand = core.canStopNodeTests || !core.testingNodes.isEmpty
-        VStack(spacing: 0) {
+        let margin = DS.pageMargin(pageWidth)
+        VStack(alignment: .leading, spacing: 0) {
+            PageTitleRow(title: "节点") { status(rows: rows, total: allRecords.count) }
             if core.scopeMissing > 0, let profile = core.activeProfileName {
                 GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围中有 %lld 个节点已不在订阅中"), profile, core.scopeMissing),
                            action: ("调整范围", { sheet = .scope(profile) }))
-                    .padding(.horizontal, DS.gutter).padding(.vertical, 8)
+                    .padding(.bottom, DS.gap)
             }
-            VStack(spacing: 0) {
-                // Built once its width is known, with only the columns that fit.
-                Group {
-                    if tableWidth > 0 {
-                        ScrollViewReader { proxy in
-                            nodesTable(sections, rows: rows, total: allRecords.count)
-                                .onChange(of: scrollTarget, initial: true) { _, id in
-                                    guard let id else { return }
-                                    DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center); scrollTarget = nil }
-                                }
-                        }
-                    } else { Color.clear }
+            if !rows.isEmpty {
+                NodesGauge(facts: NodesGaugeFacts(rows), active: pageActive, selection: selection, hover: hover) { id in
+                    selection = id.map { [$0] } ?? []
+                    if let id, let row = rows.first(where: { $0.id == id }) { show(row, in: sections) }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onTableWidthChange { width in
-                    // Widths saved at another width are dropped with the first width, before the
-                    // table is built, not 400 ms after it showed (a second build moved the columns
-                    // once the page had opened).
-                    let first = tableWidth == 0
-                    tableWidth = width
-                    if first { dropStaleWidths() }
-                    refit()
-                }
-                // Once the width has settled: widths the table recorded at another width are rebuilt.
-                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-                .onChange(of: savedColumns) { refit() }
-                // After the table's own update: refitting rebuilds the table, which must not happen
-                // while it is laying out its rows (AppKit warns of a reentrant delegate).
-                // Widths from every node of the source, not only those a search leaves: typing
-                // must not add and remove columns (nodes page).
-                .onChange(of: Self.widths(allRecords.filter { source.contains($0) }.map { row($0, lookup: lookup) }, sections: sections), initial: true) { _, widths in
-                    DispatchQueue.main.async { nameWidth = widths.name; latencyWidth = widths.latency; regionWidth = widths.region; refit() }
-                }
-                Divider()
-                footer(rows: rows, total: allRecords.count)
+                .padding(.bottom, DS.cardPadding)
             }
+            NodesTable(sections: sections, active: pageActive, absence: core.coreAbsence, coreRunning: core.state == .running, canTest: canTest, privacy: privacy,
+                       nameWidth: Self.longestName(rows), hover: hover, collapsed: folded, selection: $selection, sortKey: $sortKey,
+                       savedColumns: $savedColumns, scrollTarget: $scrollTarget,
+                       menu: { menu(for: $0, sections: sections, rows: rows) }, open: { openRows($0, sections: sections, rows: rows) },
+                       delete: { deleteSelected(rows) }, copy: { copied(rows) }, test: { core.testNodes([$0.reference]) })
+                .overlay { if sections.isEmpty { emptyState(total: allRecords.count).transition(.opacity) } }
+                .animation(DS.highlight, value: loaded)
+                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+                .formCardSurface()
+        }
+        .padding(.horizontal, margin).padding(.bottom, margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(PageSurface())
+        // The page writes its own name (`PageTitleRow`); the window keeps it for the Window menu.
+        .toolbar(removing: pageActive ? .title : nil)
+        .toolbarBackgroundVisibility(pageActive ? .hidden : .automatic, for: .windowToolbar)
+        // The core's record of every node's last day: as the page shows, and after new results.
+        .task(id: HistoryKey(active: pageActive, running: core.state == .running, revision: core.latencyRevision)) {
+            if pageActive { await history.follow(core: core) }
         }
         .paneHeader {
-            // The title alone; source, filter, actions and search are the window's toolbar
+            // The window's title; source, filter, actions and search are the window's toolbar
             // items, as Finder's.
             PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
-                .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
+                .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion), untitled: true))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search))
         }
@@ -277,6 +279,7 @@ struct NodesView: View {
             // One content for as long as the page shows, its view never swapped: a new view would
             // reset the column to its ideal width, and the table beside it would change width (the
             // selected row's highlight jumped at its right end). What it shows comes from the model.
+            inspection.open = { reveal($0) }
             if inspector.owner != "nodes" {
                 inspector.attach("nodes", shown: showInspector, help: "在右侧显示选中订阅或节点的详情") { showInspector = $0 }
                 inspector.show("nodes", NodesInspectorPane(model: inspection))
@@ -307,6 +310,9 @@ struct NodesView: View {
         .alert(removeError ?? "", isPresented: Binding(get: { removeError != nil }, set: { if !$0 { removeError = nil } })) {
             Button("好") { removeError = nil }
         }
+        .onChange(of: NodesOverview(rows: everything, sources: Self.sourceCount(allRecords)), initial: true) { _, overview in
+            inspection.overview = overview
+        }
         // A selection a search or filter hides is dropped: the inspector and the main menu never
         // act on a row that is not shown.
         .onChange(of: Set(rows.map(\.id)).union(sections.map(\.id))) { _, shown in
@@ -314,8 +320,8 @@ struct NodesView: View {
             if kept != selection { selection = kept }
         }
         .escapeClearsSelection(!selection.isEmpty) { selection = [] }
-        // 文件 → 新建 adds a node here; the main menu acts on the selected nodes.
-        .focusedSceneValue(\.pageCommands, pageCommands(rows))
+        // 文件 → 新建 adds a node here; the main menu acts on the selected nodes (3.4).
+        .focusedSceneValue(\.pageCommands, pageActive ? pageCommands(rows) : nil)
         // One sheet for every kind (two sheet modifiers on one view can leave one stuck, 6.9 弹框).
         .sheet(item: $sheet, onDismiss: refresh) { sheet in
             switch sheet {
@@ -342,6 +348,8 @@ struct NodesView: View {
             open(intent)
         }
         .onChange(of: intent) { _, wanted in open(wanted) }
+        // Kept alive between visits: what was edited elsewhere is read as the page comes back.
+        .onChange(of: pageActive) { _, active in if active { refresh() } }
         // “在节点页查看” from the policy page: this node selected, its details in the inspector.
         .onChange(of: core.requestedNodeReveal, initial: true) { _, id in
             guard let id else { return }
@@ -373,183 +381,78 @@ struct NodesView: View {
         intent = nil
     }
 
-    private func row(_ record: NodeRecord, lookup: PolicyLatencyLookup) -> NodeRow {
-        NodeRow(record: record, latency: NodeRow.latency(of: record, lookup: lookup),
+    private func row(_ record: NodeRecord, lookup: PolicyLatencyLookup, users: [String: [String]] = [:]) -> NodeRow {
+        let region = NodeRegion.code(for: record.displayName)
+        return NodeRow(record: record, latency: NodeRow.latency(of: record, lookup: lookup),
                 testing: core.isTesting(node: record.reference),
-                region: NodeRegion.code(for: record.displayName).map(NodeRegionFilter.name) ?? "")
+                region: region.map(NodeRegionFilter.name) ?? "", regionCode: region ?? "",
+                day: history.days[record.reference], users: users[record.reference] ?? [])
+    }
+
+    /// The groups that use each node now, by the names the pages write.
+    static func users(_ groups: [PolicyGroup], labels: [String: String]) -> [String: [String]] {
+        groups.reduce(into: [:]) { out, group in
+            out[group.selected, default: []].append(labels[group.group] ?? subscriptionShortLabel(group.group))
+        }
+    }
+    /// How many places the nodes come from: subscriptions, the hand-added, the chains.
+    static func sourceCount(_ records: [NodeRecord]) -> Int {
+        Set(records.map { $0.source.map { "sub:" + $0 } ?? ($0.isChain ? "chains" : $0.inLibrary ? "manual" : "own") }).count
     }
 
     // MARK: table
 
-    /// The columns and the order they give way: the region first, then
-    /// the protocol; the name and the latency never hide. The name's ideal is the longest name
-    /// shown, so a long name sends the other columns away before it is cut.
-    private var columns: TableColumnFit {
-        TableColumnFit(columns: [
-            .init(id: "name", ideal: nameWidth),
-            .init(id: "kind", ideal: 84, hide: 3),
-            .init(id: "region", ideal: regionWidth, hide: 2),
-            .init(id: "server", ideal: 220, hide: 1),
-            .init(id: "latency", ideal: latencyWidth),
-        ])
-    }
-
-    /// The ideal widths of the columns whose text varies: name, latency (a source's availability)
-    /// and region, each its widest text in the table's font plus the cell's own room.
-    struct ColumnWidths: Equatable { var name: CGFloat; var latency: CGFloat; var region: CGFloat }
-    static func widths(_ rows: [NodeRow], sections: [NodeTableSection]) -> ColumnWidths {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        func widest(_ texts: [String]) -> CGFloat { texts.lazy.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0 }
-        let availability = sections.map(NodeSourceAvailability.text).compactMap { $0 }
-        return ColumnWidths(name: longestName(rows),
-                            latency: max(88, LatencyCell.minimumColumnWidth, (widest(availability + [L("正在测试…")]) + 16).rounded(.up)),
-                            region: min(200, max(64, (widest(rows.map(\.region)) + 16).rounded(.up))))
-    }
-
-    /// The widest name among `rows` in the table's font, plus the cell's own room.
+    /// What the longest name among `rows` takes in its cell: the flag before it, the groups that use
+    /// it after it.
     static func longestName(_ rows: [NodeRow]) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let widest = rows.lazy.map { ($0.name as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        // Capped as the policy page's: one very long name must not send protocol,
+        let tag: [NSAttributedString.Key: Any] = [.font: RowInk.tag], name: [NSAttributedString.Key: Any] = [.font: RowInk.name]
+        let widest = rows.lazy.map { row in
+            (row.name as NSString).size(withAttributes: name).width
+                + (row.users.isEmpty ? 0 : (UseTag.words(row.users) as NSString).size(withAttributes: tag).width + 24)
+        }.max() ?? 0
+        // Capped as the policy page's (6.9 列宽): one very long name must not send protocol,
         // region and server away in a wide window; a longer name is cut at its end, whole on hover.
-        return min(320, max(160, (widest + 12).rounded(.up)))
+        return min(320, max(160, (widest + NodesNameCell.lead + RegionMark.width + 16).rounded(.up)))
     }
 
-    private var fittedColumns: FittedColumns<NodeRow> {
-        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
-    }
-    private var columnCustomization: Binding<TableColumnCustomization<NodeRow>> {
-        Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
-    }
-    /// Widths recorded at another table width (another window size, the sidebar shown or not)
-    /// no longer fill it: the table is built from the ideal widths instead (`FittedColumns.isStale`).
-    private func dropStaleWidths() {
-        guard tableWidth > 0, FittedColumns<NodeRow>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<NodeRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
-        savedColumnsWidth = tableWidth
-        tableGeneration += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-    private func refit() {
-        guard tableWidth > 0 else { return }
-        let stored = FittedColumns<NodeRow>.decode(savedColumns)
-        let next = columns.hidden(width: tableWidth) { stored[visibility: $0] }
-        guard next != fitted else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: columns.columns.map(\.id)))
-        fitted = next
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
+    /// The rows' menu: a source's commands, the nodes', or adding on blank space (3.4).
+    private func menu(for ids: Set<String>, sections: [NodeTableSection], rows: [NodeRow]) -> (entries: [CommandEntry], actions: CommandSet)? {
+        if ids.count == 1, let source = sections.first(where: { ids.contains($0.id) }) { return (Self.sourceMenu, sourceCommands(source)) }
+        let targets = rows.filter { ids.contains($0.id) }.map(\.record)
+        if !targets.isEmpty { return (Self.rowMenu, rowCommands(targets)) }
+        return ids.isEmpty ? (Self.addMenu, addCommands) : nil
     }
 
-    private var sortOrder: Binding<[KeyPathComparator<NodeRow>]> {
-        Binding(get: { NodeSort.comparators(sortKey) }, set: { sortKey = NodeSort.key(for: $0) })
+    /// Double-click and Return (9.1): a subscription's or chain's editor, an external program's; any
+    /// other node shows the inspector. A source with nothing to edit opens or closes, as a folder in
+    /// Finder does.
+    private func openRows(_ ids: Set<String>, sections: [NodeTableSection], rows: [NodeRow]) {
+        guard ids.count == 1 else { return }
+        if let source = sections.first(where: { ids.contains($0.id) }) {
+            if let edit = sourceCommands(source)[.edit], edit.enabled { edit.perform() }
+            else if !source.rows.isEmpty { expanded(source.id).wrappedValue.toggle() }
+            return
+        }
+        if let node = rows.first(where: { ids.contains($0.id) })?.record { open(node) }
     }
 
-    private func nodesTable(_ sections: [NodeTableSection], rows: [NodeRow], total: Int) -> some View {
-        // Read here, not in a cell: the table builds cells outside the window's environment.
-        let absence = core.coreAbsence
-        return Table(of: NodeRow.self, selection: $selection, sortOrder: sortOrder, columnCustomization: columnCustomization) {
-            TableColumn("名称", value: \.name, comparator: .localizedStandard) { (node: NodeRow) in
-                if let source = node.heading { NodeSourceCell(section: source) } else { NodeNameCell(node: node) }
-            }
-            .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
-            TableColumn("协议", value: \.kind) { (node: NodeRow) in
-                if node.heading == nil { Text(verbatim: NodeProtocolName.display(node.kind)).cellForeground(DS.ink2).lineLimit(1) }
-            }
-            .width(min: 60, ideal: 84, max: 120).customizationID("kind")
-            TableColumn("地区", value: \.region) { (node: NodeRow) in
-                if node.heading == nil {
-                    Text(verbatim: node.region.isEmpty ? DisplayFormat.none : node.region)
-                        .cellForeground(node.region.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1)
-                }
-            }
-            // Never narrower than its widest region name: the table gave the room to the name column and
-            // cut "Hong Kong" in the English window; if it cannot fit, it is hidden.
-            .width(min: regionWidth, ideal: regionWidth, max: max(regionWidth, 200)).customizationID("region")
-            TableColumn("服务器", value: \.server) { (node: NodeRow) in
-                // A host keeps its domain (the end); a node without a server of its own (a chain,
-                // a direct node) reads "—": its hops or interface are in the inspector.
-                if node.heading == nil {
-                    let shown = node.record.shownEndpoint(privacy)
-                    Text(verbatim: node.server.isEmpty ? DisplayFormat.none : shown).cellForeground(node.server.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1)
-                        .truncationMode(.head).appHelp(shown)
-                }
-            }
-            .width(min: 120, ideal: 220, max: 320).customizationID("server")
-            TableColumn("延迟", value: \.latencyKey) { (node: NodeRow) in
-                if let source = node.heading { NodeSourceAvailability(section: source) }
-                else { LatencyCell(milliseconds: node.latency, testing: node.testing, absence: absence) }
-            }
-            .width(min: latencyWidth, ideal: latencyWidth, max: max(latencyWidth, 200)).alignment(.trailing)
-            .customizationID("latency").disabledCustomizationBehavior(.visibility)
-        } rows: {
-            ForEach(sections) { section in
-                if section.title.isEmpty {
-                    ForEach(section.rows) { TableRow($0) }
-                } else if section.rows.isEmpty {
-                    // A source with no nodes (a failed or filtered-out subscription) is a plain
-                    // row: an arrow that opens on nothing says there is something inside.
-                    TableRow(NodeRow(heading: section))
-                } else {
-                    // A source is an ordinary parent row (as Finder's folders): the system centres
-                    // it in its row and indents its nodes.
-                    DisclosureTableRow(NodeRow(heading: section), isExpanded: expanded(section.id)) {
-                        ForEach(section.rows) { TableRow($0) }
-                    }
-                }
-            }
-        }
-        // The system's alternating rows. The base row height is a source's, so its disclosure
-        // triangle stays centred; node rows are taller (`DS.tableRowHeight`).
-        .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
-        .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-        // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
-        .contextMenu(forSelectionType: String.self) { ids in
-            let targets = rows.filter { ids.contains($0.id) }.map(\.record)
-            // A source's row: that source's commands. Nothing for the empty space (adding is in
-            // the toolbar and the main menu).
-            if ids.count == 1, let source = sections.first(where: { ids.contains($0.id) }) {
-                ContextCommands(Self.sourceMenu, sourceCommands(source))
-            } else if !targets.isEmpty {
-                ContextCommands(Self.rowMenu, rowCommands(targets))
-            } else if ids.isEmpty {
-                // Blank space: adding, as on the rules page.
-                ContextCommands(Self.addMenu, addCommands)
-            }
-        } primaryAction: { ids in
-            // Double-click and Return: a subscription's or chain's editor, an external
-            // program's; any other node shows the inspector. A source with nothing to edit opens or
-            // closes, as a folder in Finder does.
-            if ids.count == 1, let source = sections.first(where: { ids.contains($0.id) }) {
-                if let edit = sourceCommands(source)[.edit], edit.enabled { edit.perform() }
-                else if !source.rows.isEmpty { expanded(source.id).wrappedValue.toggle() }
-                return
-            }
-            guard ids.count == 1, let node = rows.first(where: { ids.contains($0.id) })?.record else { return }
-            open(node)
-        }
-        .onDeleteCommand {
-            let targets = rows.filter { selection.contains($0.id) }.map(\.record)
-            // ⌫ runs the menu's delete, with its confirmation.
-            if targets.count == 1 { rowCommands(targets)[.delete].map { if $0.enabled { $0.perform() } } }
-        }
-        // 编辑 → 拷贝: each selected node's share link, one a line; a node
-        // without one (a subscription's, or one a link cannot fully say) by its name.
-        .onCopyCommand {
-            let records = rows.filter { selection.contains($0.id) }.map(\.record)
-            guard !records.isEmpty else { return [] }
-            let text = records.map { record in record.line.flatMap(core.shareLink) ?? record.name }.joined(separator: "\n")
-            return [NSItemProvider(object: text as NSString)]
-        }
-        // Only over rows, as the policy table's.
-        .appHelp(rows.isEmpty ? "" : "双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口")
-        .overlay {
-            if rows.isEmpty { emptyState(total: total).transition(.opacity) }
-        }
-        .animation(DS.highlight, value: loaded)
+    /// ⌫ runs the menu's delete, with its confirmation (3.4).
+    private func deleteSelected(_ rows: [NodeRow]) {
+        let targets = rows.filter { selection.contains($0.id) }.map(\.record)
+        if targets.count == 1, let delete = rowCommands(targets)[.delete], delete.enabled { delete.perform() }
+    }
+
+    /// 编辑 → 拷贝: each selected node's share link, one a line; a node without one (a
+    /// subscription's, or one a link cannot fully say) by its name.
+    private func copied(_ rows: [NodeRow]) -> String? {
+        let records = rows.filter { selection.contains($0.id) }.map(\.record)
+        return records.isEmpty ? nil : records.map { record in record.line.flatMap(core.shareLink) ?? record.name }.joined(separator: "\n")
+    }
+
+    /// Opens the row's source if it is folded, then scrolls to the row.
+    private func show(_ row: NodeRow, in sections: [NodeTableSection]) {
+        if let section = sections.first(where: { $0.rows.contains { $0.id == row.id } }) { expanded(section.id).wrappedValue = true }
+        scrollTarget = row.id
     }
 
     /// The subscription whose row is the one row selected; nil otherwise.
@@ -581,6 +484,10 @@ struct NodesView: View {
         expanded(section.id).wrappedValue = true
         selection = [id]
         scrollTarget = id
+    }
+
+    private var folded: Binding<Set<String>> {
+        Binding(get: { Set(collapsed.split(separator: "\n").map(String.init)) }, set: { collapsed = $0.sorted().joined(separator: "\n") })
     }
 
     private func expanded(_ id: String) -> Binding<Bool> {
@@ -643,44 +550,54 @@ struct NodesView: View {
         }
     }
 
-    /// The status line, as Activity Monitor's: the count and the exceptions on the right, what is
-    /// going on (testing, reading, a failed read) on the left.
-    private func footer(rows: [NodeRow], total: Int) -> some View {
-        let counts = NodeVerdicts(rows.filter { $0.heading == nil && !$0.record.isSubscription && PolicyRows.isMeasurable($0.record.reference) }.map(\.latency))
+    /// Beside the page's title: what is going on (testing, reading, a failed read, the core not
+    /// running), and the count with its exceptions, which a test of many replaces by its progress.
+    private func status(rows: [NodeRow], total: Int) -> some View {
+        let counts = NodeVerdicts(rows.filter { !$0.record.isSubscription && PolicyRows.isMeasurable($0.record.reference) }.map(\.latency))
         let count = rows.count == total ? L("\(DisplayFormat.count(total)) 个节点")
             : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个节点")
-        // Only the exceptions, each a whole phrase for translation.
-        var exceptions: [String] = []
-        if counts.failed > 0 { exceptions.append(L("\(DisplayFormat.count(counts.failed)) 个失败")) }
-        if counts.untested > 0 { exceptions.append(L("\(DisplayFormat.count(counts.untested)) 个未测试")) }
-        let shown = ([count] + exceptions).joined(separator: " · ")
-        return HStack(spacing: 8) {
-            if let progress = core.nodeTestProgress {
-                ProgressView().controlSize(.mini)
-                Text(verbatim: L("正在测试延迟 \(DisplayFormat.count(progress.done))/\(DisplayFormat.count(progress.total))")).monospacedDigit()
-            } else if !core.testingNodes.isEmpty {
-                ProgressView().controlSize(.mini)
-                Text(L("正在测试延迟"))
-            } else if core.loadingCatalog || core.updatingSubscriptions {
-                ProgressView().controlSize(.mini)
-                Text(L("正在读取订阅节点"))
-            } else if let failure = loadError ?? core.catalogError {
-                // Always visible here, also when the empty view leads with adding nodes.
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.fill)
-                Text(verbatim: privacy.redact(core.catalogFailureText(failure))).lineLimit(1).appHelp(failure)
-            } else if let absence = core.coreAbsence {
-                CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
+        // Only the exceptions, each a whole phrase for translation (9.2 5).
+        let failed = counts.failed > 0 ? L("\(DisplayFormat.count(counts.failed)) 个失败") : nil
+        let untested = counts.untested > 0 ? L("\(DisplayFormat.count(counts.untested)) 个未测试") : nil
+        return HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                if let progress = core.nodeTestProgress {
+                    ThemeBar(fraction: Double(progress.done) / Double(max(1, progress.total)), fill: AccentRole.progress.color).frame(width: 96)
+                    Text(verbatim: L("正在测试延迟 \(DisplayFormat.count(progress.done))/\(DisplayFormat.count(progress.total))"))
+                } else if !core.testingNodes.isEmpty {
+                    ProgressView().controlSize(.mini)
+                    Text(L("正在测试延迟"))
+                } else if core.loadingCatalog || core.updatingSubscriptions {
+                    ProgressView().controlSize(.mini)
+                    Text(L("正在读取订阅节点"))
+                } else if let failure = loadError ?? core.catalogError {
+                    // Always visible here, also when the empty view leads with adding nodes.
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.fill)
+                    Text(verbatim: privacy.redact(core.catalogFailureText(failure))).appHelp(failure)
+                } else if let absence = core.coreAbsence {
+                    CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
+                }
             }
-            Spacer(minLength: 8)
-            // Narrow: the status on the left gives way first, then the total; the exceptions stay.
-            ViewThatFits(in: .horizontal) {
-                Text(verbatim: shown)
-                Text(verbatim: exceptions.isEmpty ? count : exceptions.joined(separator: " · "))
+            .lineLimit(1)
+            if core.nodeTestProgress == nil, total > 0 {
+                // Narrow: what is going on gives way first, then the total; the exceptions stay.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Text(verbatim: count)
+                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.latencyColor) }
+                        if let untested { Text(verbatim: untested) }
+                    }
+                    HStack(spacing: 12) {
+                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.latencyColor) }
+                        if let untested { Text(verbatim: untested) }
+                    }
+                }
+                .lineLimit(1).layoutPriority(1)
+                .appHelp(L("双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口"))
             }
-            .monospacedDigit().lineLimit(1).layoutPriority(1).appHelp(shown)
         }
-        .font(DS.footnote).foregroundStyle(DS.ink2)
-        .padding(.horizontal, finderStyle ? DS.gutter : 12).frame(height: DashboardRequestsView.edgeHeight)
+        .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
+        .accessibilityElement(children: .combine)
     }
 
     /// Every subscription a section is made for, also one with no node: the library's in its
@@ -970,6 +887,12 @@ struct NodesPageSwitch: View {
     }
 }
 
+/// When the page reads the nodes' last day again (`NodeDayHistory`).
+private struct HistoryKey: Equatable {
+    let active: Bool, running: Bool
+    let revision: Int
+}
+
 /// What the nodes page's inspector content depends on, beyond the live data its view reads itself.
 private struct InspectorKey: Equatable {
     let active: Bool
@@ -987,4 +910,8 @@ private struct InspectorKey: Equatable {
     /// Several nodes selected (Finder's Get Info for several items: how many, how they answer).
     var nodes: [NodeRecord] = []
     var nodeCommands: CommandSet?
+    /// With nothing selected: every node in short.
+    var overview = NodesOverview()
+    /// Shows a node of the overview in the table.
+    @ObservationIgnored var open: (String) -> Void = { _ in }
 }

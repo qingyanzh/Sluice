@@ -140,7 +140,7 @@ struct TrafficChart: View {
     @ViewBuilder private func reading(plot: CGFloat) -> some View {
         if let hovered, let bar = model.bars.first(where: { $0.slot == hovered }) {
             let middle = (CGFloat(hovered) + 0.5) * plot / CGFloat(model.slots)
-            Text(verbatim: words(bar)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.formCard)
+            Text(verbatim: words(bar)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.onInk)
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(DS.ink, in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
                 .fixedSize()

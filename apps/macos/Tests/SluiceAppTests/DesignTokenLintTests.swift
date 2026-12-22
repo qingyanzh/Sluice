@@ -157,7 +157,7 @@ final class DesignTokenLintTests: XCTestCase {
                          "ignoresSafeArea(", "effect.isHidden", "scrollContentBackground(.hidden)",
                          "isEmphasized: Bool { get { true }",
                          // The sidebar table's own selection turned off.
-                         "selectionHighlightStyle = .none", "method_exchangeImplementations("]
+                         "selectionHighlightStyle = .none", "drawSelection(in", "method_exchangeImplementations("]
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
         let section = try String(contentsOf: root.appendingPathComponent("apps/macos/Tests/system-overrides.md"), encoding: .utf8)
         let row = try NSRegularExpression(pattern: #"^\| `([^`]+)` \| `([^`]+)` \| [^|]*\S[^|]* \|"#, options: .anchorsMatchLines)
@@ -558,13 +558,15 @@ final class DesignTokenLintTests: XCTestCase {
         let reviewed: [String: [String: Int]] = [
             // Words that open something.
             "link": ["ActivityInspector.swift": 1, "Components.swift": 1, "ProxyChainView.swift": 1, "NodeCells.swift": 1],
+            // What is in use now among many: the node a group uses (its tag, its dot, the check).
+            "current": ["NodeInspector.swift": 1, "NodesTableCells.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
             "on": ["EgressGuardEditor.swift": 3,
                    "NodePicker.swift": 1, "PanelCommands.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
             // The filled part of a share or progress bar.
-            "progress": ["AccountManagementComponents.swift": 2, "ExitList.swift": 1, "RunCard.swift": 1, "UpdateWindow.swift": 1],
+            "progress": ["AccountManagementComponents.swift": 2, "ExitList.swift": 1, "NodeBrowser.swift": 1, "RunCard.swift": 1, "UpdateWindow.swift": 1],
             // A chart's chosen mark, the one data colour.
             "data": ["TokenUsageView.swift": 1, "TrafficHero.swift": 3],
         ]

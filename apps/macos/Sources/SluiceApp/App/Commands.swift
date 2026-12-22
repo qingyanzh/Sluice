@@ -399,6 +399,32 @@ struct ContextCommands: View {
     }
 }
 
+extension ContextCommands {
+    /// The same menu for an AppKit view (a native table's rows).
+    @MainActor static func fill(_ menu: NSMenu, _ entries: [CommandEntry], _ actions: CommandSet) {
+        for entry in shown(entries, actions) {
+            guard case .command(let command) = entry, let action = actions[command] else { menu.addItem(.separator()); continue }
+            let title = L(action.title ?? command.title)
+            let item: NSMenuItem
+            if let choices = action.choices {
+                item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                let submenu = NSMenu(title: title)
+                submenu.autoenablesItems = false
+                for choice in choices {
+                    let one = ClosureMenuItem(title: choice.title) { if !choice.checked { choice.perform() } }
+                    one.state = choice.checked ? .on : .off
+                    submenu.addItem(one)
+                }
+                item.submenu = submenu
+            } else {
+                item = ClosureMenuItem(title: title) { action.perform() }
+            }
+            item.isEnabled = action.enabled
+            menu.addItem(item)
+        }
+    }
+}
+
 /// A command's submenu: its choices, the current one checked.
 struct CommandChoices: View {
     let choices: [CommandChoice]
