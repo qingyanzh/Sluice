@@ -21,89 +21,6 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Activity/ActivityInspector.swift": {
-      "owner": "ActivityInspector",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "addRule",
-          "Task {",
-          1,
-          "00bb7c8f977c6fb4b10e2afac616a2aaa13fca397bf08bd8cbff6d284df127c3"
-        ],
-        [
-          "async",
-          "bytes",
-          ".task(id: \"\\(core.ipInfoRouteKey)\\(core.summary.ipv6Enabled)\") {",
-          1,
-          "4afaff3c49c6af714c12a689e3d22724f7d26c2d3092839299c6755955264a55"
-        ],
-        [
-          "async",
-          "bytes",
-          ".task(id: \"\\(core.state == .running)\\(core.controlGeneration)\") {",
-          1,
-          "0a0a0900644a20636dfc88cd721771e8e27c5455950b0de1992e13bc199403dc"
-        ],
-        [
-          "async",
-          "bytes",
-          "Task { await core.refreshIPInfo(force: true) }",
-          1,
-          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
-        ],
-        [
-          "async",
-          "groupSection",
-          ".task(id: group.group) {",
-          1,
-          "780e1d1791be74b71fb579832cf0b984c6f6e4bc570323b7ed075b4581ec08ae"
-        ],
-        [
-          "async",
-          "mine",
-          ".task(id: \"\\(exit.node)\\u{1F}\\(core.latencyRevision)\\u{1F}\\(core.state == .running)\") { await quality.load(exit.node, core: core) }",
-          1,
-          "d00534b067f2a273d930724f6aff2e557e8034356017ca6045d6764d6c47b0b2"
-        ],
-        [
-          "async",
-          "port",
-          ".task {",
-          1,
-          "18293b06cd6b1af67d90b8942262a16cf71ed062871638f7169846b676a0ecf5"
-        ],
-        [
-          "async",
-          "port",
-          ".task(id: core.state) {",
-          1,
-          "e72fd62c0534b9681adc03c8540a5076f1398db79396e2a094dc340b734b5dfb"
-        ],
-        [
-          "async",
-          "withoutFlag",
-          ".task(id: lookupPolicy) { await lookups.load(lookupPolicy, core: core) }",
-          1,
-          "3955c1dc825a02f9b31680eab45aec1df33dbbc9d89071af18ff93a6583c1071"
-        ],
-        [
-          "async",
-          "withoutFlag",
-          "Task { await core.refreshIPInfo(force: true) }",
-          1,
-          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
-        ],
-        [
-          "async",
-          "withoutFlag",
-          "Task { await lookups.load(lookupPolicy, core: core, force: true) }",
-          1,
-          "b1b34b33aefc0228e7d9e87301cea728d2bc12d9c95a7eb21f8bb06d4a3c31f5"
-        ]
-      ]
-    },
     "apps/macos/Sources/SluiceApp/Activity/ActivityOverview.swift": {
       "owner": "ActivityOverview",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -141,6 +58,60 @@
           ".task(id: pageActive) {",
           1,
           "62d63c45d898f3e1e172d711732ffd942381b32964531196341bc3fa44af7ea6"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Activity/AppInspector.swift": {
+      "owner": "AppInspector",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "addRule",
+          "Task {",
+          1,
+          "00bb7c8f977c6fb4b10e2afac616a2aaa13fca397bf08bd8cbff6d284df127c3"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Activity/ExitInspector.swift": {
+      "owner": "ExitInspector",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "groupSection",
+          ".task(id: group.group) {",
+          1,
+          "780e1d1791be74b71fb579832cf0b984c6f6e4bc570323b7ed075b4581ec08ae"
+        ],
+        [
+          "async",
+          "mine",
+          ".task(id: \"\\(exit.node)\\u{1F}\\(core.latencyRevision)\\u{1F}\\(core.state == .running)\") { await quality.load(exit.node, core: core) }",
+          1,
+          "d00534b067f2a273d930724f6aff2e557e8034356017ca6045d6764d6c47b0b2"
+        ],
+        [
+          "async",
+          "withoutFlag",
+          ".task(id: lookupPolicy) { await lookups.load(lookupPolicy, core: core) }",
+          1,
+          "3955c1dc825a02f9b31680eab45aec1df33dbbc9d89071af18ff93a6583c1071"
+        ],
+        [
+          "async",
+          "withoutFlag",
+          "Task { await core.refreshIPInfo(force: true) }",
+          1,
+          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
+        ],
+        [
+          "async",
+          "withoutFlag",
+          "Task { await lookups.load(lookupPolicy, core: core, force: true) }",
+          1,
+          "b1b34b33aefc0228e7d9e87301cea728d2bc12d9c95a7eb21f8bb06d4a3c31f5"
         ]
       ]
     },
@@ -194,6 +165,47 @@
           "action: { Task { await core.checkServices(.manual) } }),",
           1,
           "63c54ef0b0b901fd54e1cbb6282af9f9d07bbb8fa3b6488cc114baa9b0da7929"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Activity/ThisMacInspector.swift": {
+      "owner": "ThisMacInspector",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: \"\\(core.ipInfoRouteKey)\\(core.summary.ipv6Enabled)\") {",
+          1,
+          "4afaff3c49c6af714c12a689e3d22724f7d26c2d3092839299c6755955264a55"
+        ],
+        [
+          "async",
+          "file",
+          ".task(id: \"\\(core.state == .running)\\(core.controlGeneration)\") {",
+          1,
+          "0a0a0900644a20636dfc88cd721771e8e27c5455950b0de1992e13bc199403dc"
+        ],
+        [
+          "async",
+          "file",
+          "Task { await core.refreshIPInfo(force: true) }",
+          1,
+          "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
+        ],
+        [
+          "async",
+          "port",
+          ".task {",
+          1,
+          "18293b06cd6b1af67d90b8942262a16cf71ed062871638f7169846b676a0ecf5"
+        ],
+        [
+          "async",
+          "port",
+          ".task(id: core.state) {",
+          1,
+          "e72fd62c0534b9681adc03c8540a5076f1398db79396e2a094dc340b734b5dfb"
         ]
       ]
     },
@@ -653,22 +665,8 @@
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
-          "callback",
-          "viewDidMoveToWindow",
-          "DispatchQueue.main.async { self?.watch() }",
-          1,
-          "301f1da860b3229d1a8375f965558d9be4dd07a2cac86a998d02cc9d79e32817"
-        ],
-        [
-          "callback",
-          "watch",
-          "DispatchQueue.main.async {",
-          1,
-          "a3c6120384fb63e6ea87683df499b5ec4babb50eeffc3d1b9605aeb7f13cc44c"
-        ],
-        [
           "system-write",
-          "watch",
+          "file",
           "core.setSystemProxy($0)",
           1,
           "317d6705af4c5b992451cc350765faab2ad87c4b585ac4a8e4445854c568d195"
@@ -1234,7 +1232,7 @@
           "requestTakeover",
           "let worker = Task {",
           1,
-          "6c3d0af29508f7568363644f83fd0ccb13d999497bb691f71eff4eccbac93dc0"
+          "b3db87859695cca94cddb01cd1c80de16ed9c06ebcd599df9c9c5c73ea29b78b"
         ],
         [
           "async",
@@ -1270,13 +1268,6 @@
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
-        [
-          "async",
-          "closeAllConnections",
-          "Task {",
-          1,
-          "4fa941fde88b928a314d5f6533792f3aa809fc3ebbc2d00fb623c3e774c7f46c"
-        ],
         [
           "async",
           "closeConnection",
@@ -1351,7 +1342,7 @@
           "systemDidWake",
           "Task { [self] in",
           1,
-          "f6b19519f980a347fa9f36c1a70376ba279e0dab36f628a6fe31da300e0550e9"
+          "5aa8a60c93b0c207ff79810e659fd5edf55ca2a6823abb4b7ff0daf27a85f3aa"
         ],
         [
           "process",
@@ -1421,13 +1412,6 @@
           "ipRegionTranslationTasks[family] = Task { [weak self] in",
           1,
           "ff7b379b8686a95833ae9a6e7fa3b98bb9059bb51562f6ba3ae7f19dbb8c5697"
-        ],
-        [
-          "callback",
-          "request",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in",
-          1,
-          "3f1222a8469c3bbcc50ab2242f2e5db34889cf718cef3b7f38d481462d41ab53"
         ]
       ]
     },
@@ -1441,6 +1425,19 @@
           "let (bytes, response) = try await session.bytes(for: request)",
           1,
           "e06b119a94e89f01f6a5093f0b3b70867d5ff85c2eab019479ebdca2830f434d"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Core/LiveUpdates.swift": {
+      "owner": "LiveUpdates",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "request",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in",
+          1,
+          "3f1222a8469c3bbcc50ab2242f2e5db34889cf718cef3b7f38d481462d41ab53"
         ]
       ]
     },
@@ -1531,47 +1528,6 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/DesignSystem/Components.swift": {
-      "owner": "Components",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "callback",
-          "detach",
-          "DispatchQueue.main.async { [weak self] in",
-          1,
-          "f86df6bcd7cc7bc63de078b2e669d938295f6a8cf0cde31e1bb71e81b57de36d"
-        ],
-        [
-          "callback",
-          "keepWindowWidth",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in",
-          1,
-          "7bda149b0689c1f09d3e5790ad5740432525833289d047ffa09d6f55235424e9"
-        ],
-        [
-          "callback",
-          "prepare",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in",
-          1,
-          "ec791baabc60aaaf5e1be1a2fa1ab3e62978960b586e85cfe737ed418de3b3ae"
-        ],
-        [
-          "callback",
-          "updateNSView",
-          "DispatchQueue.main.async { field.window?.makeFirstResponder(field) }",
-          1,
-          "ae482c8fdc8a98833dfb518d1a12e53fe70bb554dd3aa1c93c1dfcd67347c29d"
-        ],
-        [
-          "callback",
-          "updateNSView",
-          "DispatchQueue.main.async { if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) } }",
-          1,
-          "8106b9448c4e4b6e59b2fbd80fa06a98aa9cee09b7ed46f64b06d79f2949e8f1"
-        ]
-      ]
-    },
     "apps/macos/Sources/SluiceApp/DesignSystem/ListReorder.swift": {
       "owner": "ListReorder",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -1616,6 +1572,26 @@
           "screenObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeScreenNotification, object: window, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.apply() } }",
           1,
           "f52587ba84a7793f49169df1aef74148dfe20b5d59e11420d775197ebe7c06d6"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/DesignSystem/SearchFields.swift": {
+      "owner": "SearchFields",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "updateNSView",
+          "DispatchQueue.main.async { field.window?.makeFirstResponder(field) }",
+          1,
+          "ae482c8fdc8a98833dfb518d1a12e53fe70bb554dd3aa1c93c1dfcd67347c29d"
+        ],
+        [
+          "callback",
+          "updateNSView",
+          "DispatchQueue.main.async { if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) } }",
+          1,
+          "8106b9448c4e4b6e59b2fbd80fa06a98aa9cee09b7ed46f64b06d79f2949e8f1"
         ]
       ]
     },
@@ -1713,6 +1689,33 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/DesignSystem/WindowInspector.swift": {
+      "owner": "WindowInspector",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "detach",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "f86df6bcd7cc7bc63de078b2e669d938295f6a8cf0cde31e1bb71e81b57de36d"
+        ],
+        [
+          "callback",
+          "keepWindowWidth",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in",
+          1,
+          "7bda149b0689c1f09d3e5790ad5740432525833289d047ffa09d6f55235424e9"
+        ],
+        [
+          "callback",
+          "prepare",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in",
+          1,
+          "ec791baabc60aaaf5e1be1a2fa1ab3e62978960b586e85cfe737ed418de3b3ae"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardApps.swift": {
       "owner": "Core.Guard",
       "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
@@ -1771,6 +1774,19 @@
           "try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0)",
           1,
           "bc38d8ffef89f373f07eea46ffa706b4629664b5448be35131466794d5a48791"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/EgressGuard/EgressGuardEditor.swift": {
+      "owner": "Core.Guard",
+      "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
+      "sites": [
+        [
+          "async",
+          "addDomain",
+          "Button(saving ? L(\"正在保存…\") : L(isNew ? \"添加\" : \"保存\")) { Task { await commit() } }",
+          1,
+          "f19ff5e3b9809a3b5d18bb4cba75229ebfa0869d568d72d3d1b0fb458fb7b1bd"
         ]
       ]
     },
@@ -1867,13 +1883,6 @@
       "owner": "Core.Guard",
       "lifecycle": "config/control generation; network readiness; strict mode via KillSwitchPolicy",
       "sites": [
-        [
-          "async",
-          "addDomain",
-          "Button(saving ? L(\"正在保存…\") : L(isNew ? \"添加\" : \"保存\")) { Task { await commit() } }",
-          1,
-          "f19ff5e3b9809a3b5d18bb4cba75229ebfa0869d568d72d3d1b0fb458fb7b1bd"
-        ],
         [
           "async",
           "conclusion",
@@ -2782,6 +2791,33 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Nodes/SubscriptionSheets.swift": {
+      "owner": "SubscriptionSheets",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          "Task {",
+          1,
+          "289ca3a29e0874b84456d3a34f1f993934d264cb56cbf71500b5e8c5615bce08"
+        ],
+        [
+          "async",
+          "file",
+          "Task {",
+          1,
+          "5027856f5f0a67cf981fe3f6caa4eb721c174ae8a54c474e91764d9be0e43a55"
+        ],
+        [
+          "async",
+          "file",
+          "Task {",
+          1,
+          "cbae67ce4c103add978619a826968265f14d0eced05ed00079f36fa7d0907962"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Nodes/Subscriptions.swift": {
       "owner": "Subscriptions",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -2792,13 +2828,6 @@
           "subscriptionEditRefresh = Task { await loadNodeCatalog() }",
           1,
           "399935a7a5ee1422b2ef377e34fd7404167107f8de2e808c13eefeb9168d6324"
-        ],
-        [
-          "async",
-          "reasons",
-          "Task {",
-          1,
-          "289ca3a29e0874b84456d3a34f1f993934d264cb56cbf71500b5e8c5615bce08"
         ],
         [
           "async",
@@ -2813,20 +2842,6 @@
           "Task { error = await core.removeEntry(source.name, isSubscription: true); refresh() }",
           1,
           "25544e1e73eb836fb3a9241b184aa59b8746969c29417d2f29a2ce85a2a2da88"
-        ],
-        [
-          "async",
-          "tile",
-          "Task {",
-          1,
-          "5027856f5f0a67cf981fe3f6caa4eb721c174ae8a54c474e91764d9be0e43a55"
-        ],
-        [
-          "async",
-          "tile",
-          "Task {",
-          1,
-          "cbae67ce4c103add978619a826968265f14d0eced05ed00079f36fa7d0907962"
         ],
         [
           "async",
@@ -3688,7 +3703,7 @@
           "deliverUpdate",
           "Task {",
           1,
-          "d7fd51f729ebd826f58cea24ede0cd9e02291f489ff908e1bf4e5102cd2a966a"
+          "d3168da4b9c2cf138bfffd771c8a8fdaba9c2e221c94a852b1789b0f4562628c"
         ],
         [
           "async",
@@ -3892,7 +3907,7 @@
           "save",
           "Task {",
           1,
-          "0771cffff39da7c4b67aa6d9f7da46ab753326f3107a07a2ce4c9d6a5e0cd925"
+          "7d47cca124ad88fd7b7d81fb8cc7719002b17a968788cef22f802fdc95ab549c"
         ],
         [
           "async",
@@ -4748,17 +4763,30 @@
         ]
       ]
     },
-    "src/dns.rs": {
-      "owner": "dns",
+    "src/dns/upstream.rs": {
+      "owner": "upstream",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "async",
+          "doh3_exchange",
+          "let driver = tokio::spawn(async move {",
+          1,
+          "6282ac50ac6a5fd336defddabceca47f88af45d72afe93b478d9a881fd780de0"
+        ],
         [
           "async",
           "doh_connect",
           "tokio::spawn(async move {",
           1,
           "4c0875ce7ad34b0bc9e3b99a8351e41d732cfa41cdd765c388b5d21f4fb8ffeb"
-        ],
+        ]
+      ]
+    },
+    "src/dns.rs": {
+      "owner": "dns",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
         [
           "async",
           "query_upstreams",
@@ -6107,6 +6135,39 @@
         ]
       ]
     },
+    "src/sysnet/dns_journal.rs": {
+      "owner": "sysnet",
+      "lifecycle": "enhanced mode owns routes/DNS/forwarding; periodic repair; SystemGuard and netops restore",
+      "sites": [
+        [
+          "async",
+          "restore_dns_services",
+          "scope.spawn(move || {",
+          1,
+          "d0bc08dc0a86e46c6a89dd0f116484e3f61dd4b9d4ef9eac338b3fca5a3a8b5c"
+        ]
+      ]
+    },
+    "src/sysnet/ipv6.rs": {
+      "owner": "sysnet",
+      "lifecycle": "enhanced mode owns routes/DNS/forwarding; periodic repair; SystemGuard and netops restore",
+      "sites": [
+        [
+          "network-read",
+          "reconcile_ipv6",
+          "let physical = crate::policy::physical_network();",
+          1,
+          "1800275b6aa21b87c66c983eaefb44f4f2fc09498bb2f93bd100b1f8d724dcae"
+        ],
+        [
+          "network-read",
+          "start_ipv6",
+          "let physical = crate::policy::physical_network();",
+          1,
+          "1800275b6aa21b87c66c983eaefb44f4f2fc09498bb2f93bd100b1f8d724dcae"
+        ]
+      ]
+    },
     "src/sysnet.rs": {
       "owner": "sysnet",
       "lifecycle": "enhanced mode owns routes/DNS/forwarding; periodic repair; SystemGuard and netops restore",
@@ -6124,13 +6185,6 @@
           "std::thread::spawn(move || {",
           1,
           "87e33c6ad2ea192eda0dd60f0b3f6a35446db898529f0ea8d69c5f4cf966ef78"
-        ],
-        [
-          "async",
-          "restore_dns_services",
-          "scope.spawn(move || {",
-          1,
-          "d0bc08dc0a86e46c6a89dd0f116484e3f61dd4b9d4ef9eac338b3fca5a3a8b5c"
         ],
         [
           "network-read",
@@ -6155,21 +6209,7 @@
         ],
         [
           "network-read",
-          "reconcile_ipv6",
-          "let physical = crate::policy::physical_network();",
-          1,
-          "1800275b6aa21b87c66c983eaefb44f4f2fc09498bb2f93bd100b1f8d724dcae"
-        ],
-        [
-          "network-read",
           "refresh_pinned",
-          "let physical = crate::policy::physical_network();",
-          1,
-          "1800275b6aa21b87c66c983eaefb44f4f2fc09498bb2f93bd100b1f8d724dcae"
-        ],
-        [
-          "network-read",
-          "start_ipv6",
           "let physical = crate::policy::physical_network();",
           1,
           "1800275b6aa21b87c66c983eaefb44f4f2fc09498bb2f93bd100b1f8d724dcae"

@@ -105,7 +105,7 @@ async fn failed_source_without_cache_keeps_live_router_and_explicit_empty_can_re
 }
 
 /// A source that never yielded a node (a dead link) has nothing to lose: it must not hold
-/// back every other source's update and status (VM 12-12: one dead subscription made every
+/// back every other source's update and status (one dead subscription made every
 /// “更新全部订阅” keep the old config and the old statuses).
 #[tokio::test]
 async fn a_dead_source_without_nodes_does_not_block_other_updates() {

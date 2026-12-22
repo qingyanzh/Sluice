@@ -223,7 +223,7 @@ async fn k3_loopback_https_available_and_unfollowed_redirect() {
         }
         // The fixture ends 100 ms after its answer, having seen no second connection (a followed
         // redirect would make it panic). Waited for, not slept on: a fixed 120 ms sleep left
-        // 20 ms for the TLS close and the timer, and a busy macOS runner missed it (12-21).
+        // 20 ms for the TLS close and the timer, and a busy macOS runner missed it.
         let task = std::mem::replace(&mut f.task, tokio::spawn(async {}));
         tokio::time::timeout(Duration::from_secs(5), task).await.expect("the fixture finishes").unwrap();
     }

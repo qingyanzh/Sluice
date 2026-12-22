@@ -12,6 +12,18 @@ use anyhow::{anyhow, bail, Context, Result};
 use ipnet::IpNet;
 use log::{info, warn};
 
+mod dns_journal;
+mod follow_dns;
+mod forwarding;
+mod ipv6;
+mod routes;
+
+pub use dns_journal::*;
+pub use follow_dns::*;
+pub use forwarding::*;
+pub use ipv6::*;
+pub use routes::*;
+
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn request_shutdown() {
@@ -26,124 +38,6 @@ fn check_startup() -> Result<()> {
         bail!("shutdown during TUN setup");
     }
     Ok(())
-}
-
-/// Survives a crash so the next start can put the user's DNS settings back.
-const DNS_BACKUP: &str = "/var/tmp/sluice-dns-backup";
-
-const DNS_JOURNAL_LIMIT: u64 = 1024 * 1024;
-
-fn validate_dns_file(file: &std::fs::File) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata()?;
-    anyhow::ensure!(
-        metadata.is_file() && metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o022 == 0 && metadata.nlink() == 1,
-        "unsafe DNS journal ownership, permissions or file type"
-    );
-    Ok(())
-}
-
-/// /var/tmp is public: never follow links, read devices/FIFOs, or trust user-owned files.
-fn read_dns_journal(path: &str) -> Result<Option<String>> {
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    validate_dns_file(&file)?;
-    anyhow::ensure!(file.metadata()?.len() <= DNS_JOURNAL_LIMIT, "DNS journal exceeds size limit");
-    let mut text = String::new();
-    file.take(DNS_JOURNAL_LIMIT + 1).read_to_string(&mut text)?;
-    anyhow::ensure!(text.len() as u64 <= DNS_JOURNAL_LIMIT, "DNS journal exceeds size limit");
-    Ok(Some(text))
-}
-
-/// Publish a complete private journal without overwriting anything at the public name.
-fn write_dns_journal(path: &str, text: &str) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    anyhow::ensure!(text.len() as u64 <= DNS_JOURNAL_LIMIT, "DNS journal exceeds size limit");
-    let temporary = format!("{path}.{:032x}.tmp", rand::random::<u128>());
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&temporary)?;
-    let result: std::io::Result<()> = (|| {
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        // link(2), unlike rename, fails if a file or symlink appeared at path.
-        std::fs::hard_link(&temporary, path)?;
-        Ok(())
-    })();
-    let cleanup = std::fs::remove_file(&temporary);
-    result?;
-    cleanup?;
-    Ok(())
-}
-
-/// Shared with SluiceHelper. Never unlink the lock file: the inode is the lock.
-/// SystemGuard retains it until DNS restoration and teardown have completed.
-fn dns_journal_lock(path: &str) -> Result<std::fs::File> {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-        .open(path)?;
-    validate_dns_file(&file)?;
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(std::io::Error::last_os_error()).context("DNS journal is owned by a running core or recovery");
-    }
-    Ok(file)
-}
-
-fn owns_dns_journal(path: &str, generation: &str) -> bool {
-    read_dns_journal(path).is_ok_and(|text| text.as_deref() == Some(generation))
-}
-
-/// The DNS journal file and its lock. Whoever holds the lock owns tunnel DNS: the core for
-/// its lifetime, netops for a core that runs as a user, or SluiceHelper's recovery.
-pub struct DnsJournal {
-    path: String,
-}
-
-impl DnsJournal {
-    pub fn system() -> Self {
-        DnsJournal { path: DNS_BACKUP.to_string() }
-    }
-    pub fn at(path: impl Into<String>) -> Self {
-        DnsJournal { path: path.into() }
-    }
-    pub(crate) fn lock(&self) -> Result<std::fs::File> {
-        dns_journal_lock(&format!("{}.lock", self.path))
-    }
-    pub(crate) fn read(&self) -> Result<Option<String>> {
-        read_dns_journal(&self.path)
-    }
-    pub(crate) fn write(&self, text: &str) -> Result<()> {
-        write_dns_journal(&self.path, text)
-    }
-    /// Removes the journal if it is still `generation`; whether it is gone.
-    pub(crate) fn clear(&self, generation: &str) -> bool {
-        if !owns_dns_journal(&self.path, generation) {
-            return false;
-        }
-        std::fs::remove_file(&self.path).is_ok()
-    }
-}
-
-/// One journal line per network service: its name, then its manual DNS servers (none means
-/// automatic).
-pub(crate) fn parse_dns_journal(text: &str) -> Vec<(String, Vec<String>)> {
-    text.lines()
-        .filter_map(|l| {
-            let mut parts = l.split('\t');
-            Some((parts.next()?.to_string(), parts.filter(|s| !s.is_empty()).map(String::from).collect()))
-        })
-        .collect()
 }
 
 /// The journal as this core reaches it: the file itself when root, else netops, so the file
@@ -301,69 +195,6 @@ fn nameserver_address(line: &str) -> Option<IpAddr> {
     value.trim().parse().ok()
 }
 
-/// Restoring a backup older versions left (they pointed every network service at the
-/// fake-IP resolver); this version never changes a physical service's DNS.
-fn set_dns(service: &str, servers: &[String]) -> Result<()> {
-    let mut args = vec!["-setdnsservers", service];
-    if servers.is_empty() {
-        args.push("Empty");
-    } else {
-        args.extend(servers.iter().map(String::as_str));
-    }
-    sh("networksetup", &args).map(|_| ())
-}
-
-/// Restores DNS, retrying briefly; the backup file is kept unless every service was
-/// restored, so the next start can finish the job.
-fn restore_dns(backup: &[(String, Vec<String>)], generation: &str) {
-    if !journal::owns(generation) {
-        return;
-    }
-    // Restore services together before the shutdown watchdog can terminate us.
-    // Each command is bounded to 2 s; one retry stays within the 8 s exit budget.
-    if restore_dns_services(backup, &set_dns, std::time::Duration::from_millis(300)) {
-        journal::clear(generation);
-    }
-}
-
-fn restore_dns_services(backup: &[(String, Vec<String>)], set: &(impl Fn(&str, &[String]) -> Result<()> + Sync), retry_delay: std::time::Duration) -> bool {
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = backup
-            .iter()
-            .map(|(service, servers)| {
-                scope.spawn(move || {
-                    let mut result = set(service, servers);
-                    if result.is_err() {
-                        std::thread::sleep(retry_delay);
-                        result = set(service, servers);
-                    }
-                    if let Err(error) = result {
-                        warn!("restore DNS for {service}: {error:#}; backup kept in {DNS_BACKUP}");
-                        crate::problem::set(
-                            "restore",
-                            Some(
-                                crate::problem::Problem::new(crate::problem::Code::NetworkRestoreFailed)
-                                    .about("interface", service.as_str())
-                                    .raw(format!("{error:#}")),
-                            ),
-                        );
-                        false
-                    } else {
-                        true
-                    }
-                })
-            })
-            .collect();
-        let mut all_ok = true;
-        for worker in workers {
-            if !worker.join().unwrap_or(false) {
-                all_ok = false;
-            }
-        }
-        all_ok
-    })
-}
-
 /// Raises the open-file limit toward the hard limit: busy machines (or a routing loop)
 /// can open thousands of sockets, and running out would also break cleanup.
 pub fn raise_fd_limit() {
@@ -380,19 +211,6 @@ pub fn raise_fd_limit() {
             }
         }
     }
-}
-
-/// Puts DNS back if a previous run died without cleaning up.
-pub fn restore_stale_backup() {
-    let Ok(_lock) = journal::lock() else { return };
-    restore_stale_backup_locked();
-}
-
-fn restore_stale_backup_locked() {
-    let Ok(Some(text)) = journal::read() else { return };
-    let backup = parse_dns_journal(&text);
-    warn!("restoring DNS settings left over from a previous run");
-    restore_dns(&backup, &text);
 }
 
 /// Routes and DNS pointing the system at the TUN, reverted when dropped.
@@ -472,6 +290,7 @@ impl RoutePlan {
 
 /// Address given to the TUN for IPv6 (unique local, never routed off the machine).
 pub const TUN_ADDR6: &str = "fdfe:dcba:9876::1";
+
 /// The tunnel's address while IPv6 is held back: link-local, so it claims no IPv6 network.
 pub const TUN_LINK6: &str = "fe80::1";
 
@@ -574,314 +393,8 @@ fn delete_routes(commands: &[Vec<String>]) {
 
 /// The physical interface and gateway enhanced mode pinned its own connections to.
 static PINNED: parking_lot::Mutex<Option<(String, Option<std::net::IpAddr>)>> = parking_lot::Mutex::new(None);
-/// The two halves of the IPv6 space: routed into the tunnel while the network has IPv6, held
-/// back as blackholes on it while it has none.
-pub const HELD_IPV6: [&str; 2] = ["::/1", "8000::/1"];
-/// More specific than the normal halves: stay in place throughout a replacement or failure.
-pub const IPV6_BARRIER: [&str; 4] = ["::/2", "4000::/2", "8000::/2", "c000::/2"];
-
-/// What enhanced mode does with IPv6. It follows the physical network (`ipv6net`) for as long
-/// as enhanced mode runs, both ways and in place: the Mac must never look more IPv6-capable
-/// than the network it is on, or apps try IPv6, read the tunnel's refusals as "that server is
-/// down" and keep cycling through IPv6 servers (WeChat images that never load).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ipv6Mode {
-    /// The network has IPv6: routed into the tunnel, which holds a unique-local address.
-    Captured,
-    /// The network has none and `block-ipv6-bypass` is on: blackhole routes on the tunnel,
-    /// which holds only a link-local address. Apps get "no route to host" at once, as on the
-    /// network itself, and IPv6 that turns up later cannot leave around the tunnel before it
-    /// is captured. Bound to the tunnel, the routes go with it even when the core and netops
-    /// are killed. Measured in the test VM: EHOSTUNREACH in 0 ms for TCP and UDP, getaddrinfo
-    /// IPv4 only.
-    Held,
-    /// The network has none and bypass blocking is off: nothing of Sluice's.
-    Off,
-}
-
-impl Ipv6Mode {
-    /// The mode for the network's settled reach. While a new IPv6 settles, the mode stays.
-    /// IPv6 Sluice does not carry (none on the network, or `ipv6 = false`) is held back or left
-    /// alone, never routed in to be refused.
-    pub fn for_reach(current: Ipv6Mode, reach: crate::ipv6net::Reach, hold: bool, refuse: bool) -> Ipv6Mode {
-        match reach {
-            crate::ipv6net::Reach::Usable if !refuse => Ipv6Mode::Captured,
-            crate::ipv6net::Reach::Settling if !refuse => current,
-            _ if hold => Ipv6Mode::Held,
-            _ => Ipv6Mode::Off,
-        }
-    }
-    fn name(self) -> &'static str {
-        match self {
-            Ipv6Mode::Captured => "captured",
-            Ipv6Mode::Held => "held",
-            Ipv6Mode::Off => "off",
-        }
-    }
-}
-
-/// Enhanced mode's IPv6: the mode and everything that mode put in place, to undo it.
-struct Ipv6Routes {
-    tun: String,
-    egress: String,
-    hold_when_absent: bool,
-    refuse: bool,
-    included: Vec<String>,
-    excluded: Vec<String>,
-    mode: Ipv6Mode,
-    tracker: crate::ipv6net::Tracker,
-    /// The IPv6 router the captured routes went through.
-    gateway: Option<String>,
-    captured: Vec<String>,
-    excluded_added: Vec<String>,
-    /// The egress interface whose scoped IPv6 default route we added (for Sluice's own IPv6).
-    scoped: Option<String>,
-    held: Vec<String>,
-    barrier: Vec<String>,
-    link_address: bool,
-    address: Option<&'static str>,
-}
-
-static IPV6: parking_lot::Mutex<Option<Ipv6Routes>> = parking_lot::Mutex::new(None);
 
 type Run<'a> = dyn FnMut(&str, &[&str]) -> Result<String> + 'a;
-
-impl Ipv6Routes {
-    fn new(tun: &str, egress: &str, plan: &RoutePlan) -> Self {
-        Ipv6Routes {
-            tun: tun.to_string(),
-            egress: egress.to_string(),
-            hold_when_absent: plan.capture_ipv6,
-            refuse: plan.refuse_ipv6,
-            included: plan.included6.clone(),
-            excluded: plan.excluded6.clone(),
-            mode: Ipv6Mode::Off,
-            tracker: Default::default(),
-            gateway: None,
-            captured: Vec::new(),
-            excluded_added: Vec::new(),
-            scoped: None,
-            held: Vec::new(),
-            barrier: Vec::new(),
-            link_address: false,
-            address: None,
-        }
-    }
-
-    /// Takes in a reading of the physical network and moves to the mode it calls for. Returns
-    /// the new mode when it changed (or the IPv6 router moved under a captured network).
-    fn follow(&mut self, physical: &crate::policy::PhysicalNetwork, usable: bool, now: std::time::Instant, run: &mut Run) -> Result<Option<Ipv6Mode>> {
-        let on_egress = physical.interface == self.egress;
-        let reach = self.tracker.observe(on_egress && usable, now);
-        let target = Ipv6Mode::for_reach(self.mode, reach, self.hold_when_absent, self.refuse);
-        let gateway = if on_egress { physical.router6.clone() } else { None };
-        if target == self.mode
-            && self.barrier.is_empty()
-            && !(target == Ipv6Mode::Off && self.link_address)
-            && (target != Ipv6Mode::Captured || gateway.is_none() || gateway == self.gateway)
-        {
-            return Ok(None);
-        }
-        if target != self.mode {
-            info!(
-                "IPv6 {} -> {}: the network on {} {}",
-                self.mode.name(),
-                target.name(),
-                self.egress,
-                if target == Ipv6Mode::Captured {
-                    "has IPv6"
-                } else if self.refuse && reach != crate::ipv6net::Reach::Absent {
-                    "has IPv6, but the profile turns it off"
-                } else {
-                    "has no usable IPv6 (no router, or no address beyond link-local)"
-                }
-            );
-        } else {
-            info!("IPv6 router on {} is now {}", self.egress, gateway.as_deref().unwrap_or("-"));
-        }
-        self.enter(target, gateway, run)?;
-        Ok(Some(target))
-    }
-
-    /// Change only under a complete barrier. If any operation fails, keep the barrier and
-    /// the unfinished ownership records: the next maintenance round retries safely.
-    fn enter(&mut self, mode: Ipv6Mode, gateway: Option<String>, run: &mut Run) -> Result<()> {
-        let result = (|| -> Result<()> {
-            let unfinished_off = mode == Ipv6Mode::Off
-                && (!self.captured.is_empty() || !self.held.is_empty() || !self.excluded_added.is_empty() || self.scoped.is_some() || self.address.is_some());
-            let same = !unfinished_off && mode == self.mode && (mode != Ipv6Mode::Captured || gateway == self.gateway);
-            if !same {
-                if mode != Ipv6Mode::Off {
-                    if !self.link_address {
-                        run("ifconfig", &[&self.tun, "inet6", TUN_LINK6, "prefixlen", "64"])?;
-                        self.link_address = true;
-                    }
-                    for net in IPV6_BARRIER {
-                        if !self.barrier.iter().any(|n| n == net) {
-                            run("route", &["-n", "add", "-inet6", "-net", net, "-interface", &self.tun, "-blackhole"])?;
-                            self.barrier.push(net.to_string());
-                        }
-                    }
-                }
-                self.mode = Ipv6Mode::Off;
-                self.clear_mode(run)?;
-                match mode {
-                    Ipv6Mode::Captured => {
-                        let gateway = gateway.as_ref().ok_or_else(|| anyhow!("IPv6 is usable but has no router"))?;
-                        run("ifconfig", &[&self.tun, "inet6", TUN_ADDR6, "prefixlen", "64"])?;
-                        self.address = Some(TUN_ADDR6);
-                        if scoped_default6(&self.egress, gateway, &mut *run)? == ScopedRouteChange::Added {
-                            self.scoped = Some(self.egress.clone());
-                        }
-                        for net in HELD_IPV6.iter().map(|n| n.to_string()).chain(self.included.clone()) {
-                            run("route", &["-n", "add", "-inet6", "-net", &net, "-interface", &self.tun])?;
-                            self.captured.push(net);
-                        }
-                        for net in self.excluded.clone() {
-                            run("route", &["-n", "add", "-inet6", "-net", &net, gateway])?;
-                            self.excluded_added.push(net);
-                        }
-                    }
-                    Ipv6Mode::Held => {
-                        for net in HELD_IPV6 {
-                            run("route", &["-n", "add", "-inet6", "-net", net, "-interface", &self.tun, "-blackhole"])?;
-                            self.held.push(net.to_string());
-                        }
-                    }
-                    Ipv6Mode::Off => {}
-                }
-                self.mode = mode;
-                self.gateway = if mode == Ipv6Mode::Captured { gateway } else { None };
-            }
-            while let Some(net) = self.barrier.last() {
-                run("route", &["-n", "delete", "-inet6", "-net", net, "-interface", &self.tun])?;
-                self.barrier.pop();
-            }
-            if mode == Ipv6Mode::Off && self.link_address {
-                run("ifconfig", &[&self.tun, "inet6", TUN_LINK6, "delete"])?;
-                self.link_address = false;
-            }
-            Ok(())
-        })();
-        match result {
-            Ok(()) => {
-                crate::capability::set(
-                    "ipv6",
-                    mode.name(),
-                    match mode {
-                        Ipv6Mode::Captured => format!("{} via {}", self.egress, self.gateway.as_deref().unwrap_or("-")),
-                        Ipv6Mode::Held if self.refuse => "the profile turns IPv6 off; held back so apps use IPv4".to_string(),
-                        Ipv6Mode::Held => format!("{} has no usable IPv6; held back so apps use IPv4", self.egress),
-                        Ipv6Mode::Off => format!("{} has no usable IPv6", self.egress),
-                    },
-                );
-                Ok(())
-            }
-            Err(error) => {
-                crate::capability::set("ipv6", "error", format!("IPv6 replacement failed; existing protection retained: {error:#}"));
-                Err(error.context(format!("IPv6 {}", mode.name())))
-            }
-        }
-    }
-
-    /// Unlike shutdown, a replacement must retain every failed deletion for the next retry.
-    fn clear_mode(&mut self, run: &mut Run) -> Result<()> {
-        for routes in [&mut self.captured, &mut self.held] {
-            while let Some(net) = routes.last() {
-                run("route", &["-n", "delete", "-inet6", "-net", net, "-interface", &self.tun])?;
-                routes.pop();
-            }
-        }
-        while let Some(net) = self.excluded_added.last() {
-            run("route", &["-n", "delete", "-inet6", "-net", net])?;
-            self.excluded_added.pop();
-        }
-        if let Some(iface) = &self.scoped {
-            run("route", &["-n", "delete", "-inet6", "-ifscope", iface, "-net", "default"])?;
-            self.scoped = None;
-        }
-        if let Some(address) = self.address {
-            run("ifconfig", &[&self.tun, "inet6", address, "delete"])?;
-            self.address = None;
-        }
-        Ok(())
-    }
-
-    /// The `route` arguments that remove every route the current mode added.
-    fn route_deletes(&mut self) -> Vec<Vec<String>> {
-        let mut commands = Vec::new();
-        let own = |net: String, tun: &str| vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net, "-interface".into(), tun.to_string()];
-        for net in self.captured.drain(..).chain(self.held.drain(..)).chain(self.barrier.drain(..)) {
-            commands.push(own(net, &self.tun));
-        }
-        for net in self.excluded_added.drain(..) {
-            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-net".into(), net]);
-        }
-        if let Some(iface) = self.scoped.take() {
-            commands.push(vec!["-n".into(), "delete".into(), "-inet6".into(), "-ifscope".into(), iface, "-net".into(), "default".into()]);
-        }
-        commands
-    }
-}
-
-/// Puts enhanced mode's IPv6 in the mode the network calls for now (the first reading counts at
-/// once), then keeps it there (`reconcile_ipv6`).
-fn start_ipv6(tun: &str, egress: &str, plan: &RoutePlan) -> Result<()> {
-    let mut state = Ipv6Routes::new(tun, egress, plan);
-    let physical = crate::policy::physical_network();
-    let usable = crate::ipv6net::usable(&physical);
-    let mut run = |program: &str, args: &[&str]| -> Result<String> {
-        check_startup()?;
-        sh(program, args)
-    };
-    let outcome = state.follow(&physical, usable, std::time::Instant::now(), &mut run);
-    if outcome.is_ok() && state.mode == Ipv6Mode::Off {
-        crate::capability::set("ipv6", "off", format!("{egress} has no usable IPv6"));
-    }
-    // Keep what was done even on a failure: `SystemGuard`'s drop undoes it.
-    *IPV6.lock() = Some(state);
-    outcome.map(|_| ())
-}
-
-/// Moves enhanced mode's IPv6 to what the physical network calls for now. Called after every
-/// network change and every few seconds (`health`), so a network that gains or loses IPv6 is
-/// followed within seconds, in place. Nothing outside enhanced mode.
-pub fn reconcile_ipv6() -> Option<Ipv6Mode> {
-    if IPV6.lock().is_none() {
-        return None;
-    }
-    let physical = crate::policy::physical_network();
-    let usable = crate::ipv6net::usable(&physical);
-    let mut guard = IPV6.lock();
-    let state = guard.as_mut()?;
-    match state.follow(&physical, usable, std::time::Instant::now(), &mut sh) {
-        Ok(changed) => changed,
-        Err(error) => {
-            warn!("could not follow the network's IPv6: {error:#}");
-            None
-        }
-    }
-}
-
-/// A reloaded profile's IPv6 settings (`block-ipv6-bypass`, `ipv6 = false`). Stored only: the
-/// next `reconcile_ipv6` (every two seconds) moves IPv6 to what they now call for, so a change
-/// takes effect while enhanced mode runs, never by a restart.
-pub fn set_ipv6_policy(hold_when_absent: bool, refuse: bool) {
-    if let Some(state) = IPV6.lock().as_mut() {
-        if (state.hold_when_absent, state.refuse) != (hold_when_absent, refuse) {
-            info!("IPv6 settings changed: hold back when not carried {hold_when_absent}, profile turns IPv6 off {refuse}");
-            state.hold_when_absent = hold_when_absent;
-            state.refuse = refuse;
-        }
-    }
-}
-
-/// The IPv6 routes enhanced mode has routed into its tunnel now (for `reclaim_routes`).
-fn owned_ipv6(state: Option<&Ipv6Routes>) -> Vec<(String, bool)> {
-    state
-        .map(|s| s.captured.iter().cloned().map(|net| (net, false)).chain(s.held.iter().chain(&s.barrier).cloned().map(|net| (net, true))).collect())
-        .unwrap_or_default()
-}
 
 /// What a network change means for a running enhanced mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -909,90 +422,6 @@ pub fn network_verdict(pinned: (&str, Option<std::net::IpAddr>), current: (&str,
         NetworkVerdict::Repaired
     } else {
         NetworkVerdict::Unchanged
-    }
-}
-
-/// Checks the network enhanced mode pinned against the current one, and re-points the scoped
-/// default route at the new gateway when only the gateway moved. None outside enhanced mode.
-/// The fake-IP range (network, mask) while Sluice's own DNS upstream follows the network's
-/// DHCP-provided servers. Set only when, at startup, the system's servers were exactly those
-/// (no `dns-server`, no manual DNS, no VPN-pushed DNS): a manual choice is never replaced.
-static FOLLOWED_DNS: parking_lot::Mutex<Option<(u32, u32)>> = parking_lot::Mutex::new(None);
-
-/// The DNS servers `ipconfig getpacket` shows for the interface's DHCP lease, in order.
-pub(crate) fn parse_dhcp_dns(packet: &str) -> Vec<IpAddr> {
-    packet
-        .lines()
-        .find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            (key.trim_start().starts_with("domain_name_server"))
-                .then(|| value.trim().trim_start_matches('{').trim_end_matches('}').split(',').filter_map(|ip| ip.trim().parse().ok()).collect())
-        })
-        .unwrap_or_default()
-}
-
-/// The interface's DHCP DNS servers (port 53). Readable while Sluice has replaced the
-/// system's DNS with its own fake DNS, which hides them from the dynamic store.
-pub fn dhcp_dns(iface: &str) -> Vec<SocketAddr> {
-    sh("ipconfig", &["getpacket", iface])
-        .map(|t| parse_dhcp_dns(&t))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|ip| !ip.is_loopback())
-        .map(|ip| SocketAddr::new(ip, 53))
-        .collect()
-}
-
-/// Whether the upstream chosen at startup is the network's own DHCP DNS (same servers, any order).
-pub(crate) fn same_servers(a: &[SocketAddr], b: &[SocketAddr]) -> bool {
-    !a.is_empty() && a.len() == b.len() && a.iter().all(|s| b.contains(s))
-}
-
-/// Called once enhanced mode picked its upstream from the system (no `dns-server`): from then
-/// on a same-interface network change (another Wi-Fi, a new DHCP lease) re-reads it.
-pub fn follow_dhcp_dns(iface: &str, upstream: &[SocketAddr], net: std::net::Ipv4Addr, prefix: u8) {
-    let follows = same_servers(upstream, &dhcp_dns(iface));
-    let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix as u32) };
-    *FOLLOWED_DNS.lock() = follows.then_some((u32::from(net) & mask, mask));
-    if follows {
-        info!("upstream DNS follows the DHCP servers of {iface}");
-    }
-    crate::capability::set(
-        "dns-upstream",
-        if follows { "follows-dhcp" } else { "fixed" },
-        format!("{iface}: {}", upstream.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")),
-    );
-}
-
-/// The servers to use after a same-interface change: the dynamic store's (when it is not our
-/// fake DNS), else the new DHCP lease's. None keeps the current ones.
-pub(crate) fn followed_dns(store: &[IpAddr], dhcp: &[SocketAddr], fake: (u32, u32)) -> Option<Vec<SocketAddr>> {
-    let ours = |ip: &IpAddr| matches!(ip, IpAddr::V4(v4) if u32::from(*v4) & fake.1 == fake.0);
-    let mut servers: Vec<SocketAddr> = Vec::new();
-    for ip in store.iter().filter(|ip| !ours(ip) && !ip.is_loopback()) {
-        let addr = SocketAddr::new(*ip, 53);
-        if !servers.contains(&addr) {
-            servers.push(addr);
-        }
-    }
-    if servers.is_empty() {
-        servers = dhcp.to_vec();
-    }
-    (!servers.is_empty()).then_some(servers)
-}
-
-fn refresh_followed_dns(iface: &str, store: &[IpAddr]) {
-    let Some(fake) = *FOLLOWED_DNS.lock() else { return };
-    let Some(servers) = followed_dns(store, &dhcp_dns(iface), fake) else { return };
-    if servers != crate::util::egress_dns() {
-        info!("network changed on {iface}: upstream DNS now {servers:?}");
-        crate::capability::set(
-            "dns-upstream",
-            "follows-dhcp",
-            format!("{iface}: {}", servers.iter().map(|a| a.ip().to_string()).collect::<Vec<_>>().join(", ")),
-        );
-        crate::util::set_egress_dns(servers);
-        crate::dns::flush_cache();
     }
 }
 
@@ -1029,162 +458,6 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
     // IPv6 follows the network on the same interface, both ways, without a restart.
     reconcile_ipv6();
     Some(verdict)
-}
-
-/// The tunnel routes enhanced mode installed, while it runs.
-struct OwnedRoutes {
-    tun: String,
-    v4: Vec<String>,
-    reclaim_cancelled: Arc<AtomicBool>,
-}
-static ROUTE_RECLAIM: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-static OWNED_ROUTES: parking_lot::Mutex<Option<OwnedRoutes>> = parking_lot::Mutex::new(None);
-
-/// One of enhanced mode's tunnel routes found pointing at another interface.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RouteTakeover {
-    pub net: String,
-    /// Where it pointed: another program's tunnel, usually.
-    pub interface: String,
-    /// Whether it points at Sluice's tunnel again. Not when the other program's route is more
-    /// specific than Sluice's (it wins whatever Sluice's own route says).
-    pub restored: bool,
-}
-
-/// The utun of the running enhanced mode, if any.
-pub fn own_tunnel() -> Option<String> {
-    OWNED_ROUTES.lock().as_ref().map(|o| o.tun.clone())
-}
-
-/// An address inside `net` away from its edges, to ask the routing table which interface the
-/// range uses now: the middle of the range plus one.
-fn route_probe(net: &str) -> Option<IpAddr> {
-    let net: IpNet = net.parse().ok()?;
-    let bits = if net.addr().is_ipv4() { 32 } else { 128 };
-    let host_bits = bits - u32::from(net.prefix_len());
-    let offset: u128 = if host_bits >= 2 { (1u128 << (host_bits - 1)) + 1 } else { 0 };
-    Some(match net.network() {
-        IpAddr::V4(a) => IpAddr::V4(std::net::Ipv4Addr::from(u32::from(a).wrapping_add(offset as u32))),
-        IpAddr::V6(a) => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(a).wrapping_add(offset))),
-    })
-}
-
-fn parse_route_interface(out: &str) -> Option<String> {
-    out.lines().find_map(|l| l.trim().strip_prefix("interface:").map(|s| s.trim().to_string()))
-}
-
-/// Puts enhanced mode's tunnel routes back where another program moved them (another VPN
-/// adding the same /1 routes over Sluice's), and lists what it found. Nothing outside
-/// enhanced mode. The kill switch keeps traffic in meanwhile; this keeps Sluice working.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct RouteObservation {
-    interface: String,
-    blackhole: bool,
-    reject: bool,
-}
-impl RouteObservation {
-    fn matches(&self, tun: &str, blackhole: bool) -> bool {
-        self.interface == tun && self.blackhole == blackhole && !self.reject
-    }
-}
-fn observe_route(output: &str) -> Option<RouteObservation> {
-    let interface = parse_route_interface(output)?;
-    let flags = output.lines().find_map(|line| line.trim().strip_prefix("flags:"))?;
-    let has = |wanted: &str| flags.split(|c: char| !c.is_ascii_alphabetic()).any(|flag| flag == wanted);
-    Some(RouteObservation { interface, blackhole: has("BLACKHOLE"), reject: has("REJECT") })
-}
-
-/// The route owner supplies expectations; this routine only compares, repairs and
-/// confirms. A failed query is unknown, never successful evidence.
-fn audit_routes(tun: &str, nets: &[(String, bool)], cancelled: &AtomicBool, commands: &mut Run) -> (Vec<RouteTakeover>, usize, usize, usize) {
-    // Stop may arrive while one external command is running. Every subsequent
-    // query and mutation is refused, so cleanup waits at most that one command,
-    // not a whole N-routes round. The existing tool runner bounds it to two seconds.
-    let mut guarded = |program: &str, args: &[&str]| -> Result<String> {
-        if cancelled.load(Ordering::Acquire) {
-            bail!("route audit cancelled");
-        }
-        commands(program, args)
-    };
-    let run: &mut Run<'_> = &mut guarded;
-    let mut found = Vec::new();
-    let (mut failed, mut unknown, mut repaired) = (0, 0, 0);
-    for (net, blackhole) in nets {
-        if cancelled.load(Ordering::Acquire) {
-            break;
-        }
-        let Some(probe) = route_probe(net) else {
-            unknown += 1;
-            continue;
-        };
-        let family = if probe.is_ipv6() { "-inet6" } else { "-inet" };
-        let read = |run: &mut Run| run("route", &["-n", "get", family, &probe.to_string()]).ok().and_then(|out| observe_route(&out));
-        let Some(before) = read(run) else {
-            // An absent route may have no fallback to query. Reassert only the
-            // exact already-owned route, without deleting unknown system state.
-            let mut add = vec!["-n", "add", family, "-net", net.as_str(), "-interface", tun];
-            if *blackhole {
-                add.push("-blackhole");
-            }
-            let _ = run("route", &add);
-            match read(run) {
-                Some(after) if after.matches(tun, *blackhole) => repaired += 1,
-                Some(_) => failed += 1,
-                None => unknown += 1,
-            }
-            continue;
-        };
-        if before.matches(tun, *blackhole) {
-            continue;
-        }
-        // Add first: `route change` can otherwise match the fallback default
-        // when the exact route vanished, and mutate a route we never owned.
-        let mut args = vec!["-n", "add", family, "-net", net.as_str(), "-interface", tun];
-        if *blackhole {
-            args.push("-blackhole");
-        }
-        if run("route", &args).is_err() {
-            args[1] = "change";
-            let _ = run("route", &args);
-        }
-        let restored = match read(run) {
-            Some(after) => after.matches(tun, *blackhole),
-            None => {
-                unknown += 1;
-                false
-            }
-        };
-        if restored {
-            repaired += 1;
-        } else {
-            failed += 1;
-        }
-        if before.interface != tun {
-            found.push(RouteTakeover { net: net.clone(), interface: before.interface, restored });
-        }
-    }
-    (found, failed, unknown, repaired)
-}
-
-pub fn reclaim_routes() -> Vec<RouteTakeover> {
-    let _turn = ROUTE_RECLAIM.lock();
-    // Keep the expected IPv6 mode fixed through confirmation. A concurrent
-    // Held/Captured switch must not be repaired back to an obsolete snapshot.
-    let ipv6 = IPV6.lock();
-    let Some((tun, nets, cancelled)) = OWNED_ROUTES
-        .lock()
-        .as_ref()
-        .map(|o| (o.tun.clone(), o.v4.iter().cloned().map(|n| (n, false)).chain(owned_ipv6(ipv6.as_ref())).collect::<Vec<_>>(), o.reclaim_cancelled.clone()))
-    else {
-        crate::capability::record_check("tunnel-routes", 0, 0, 0, 0);
-        return Vec::new();
-    };
-    let (found, failed, unknown, repaired) = audit_routes(&tun, &nets, &cancelled, &mut sh);
-    if cancelled.load(Ordering::Acquire) {
-        return Vec::new();
-    }
-    crate::capability::record_check("tunnel-routes", nets.len(), failed, unknown, repaired);
-    found
 }
 
 /// Fake-range addresses held by interfaces other than enhanced mode's own tunnel: another
@@ -1283,12 +556,15 @@ fn read_tunnel_dns() -> Result<(Vec<String>, Option<String>)> {
     let dict = store.get(TUNNEL_DNS_KEY);
     Ok((crate::sysconfig::list(dict.as_ref(), "ServerAddresses"), crate::sysconfig::text(dict.as_ref(), "InterfaceName")))
 }
+
 /// configd exists only on macOS; the audit counts this as an unreadable moment.
 #[cfg(not(target_os = "macos"))]
 fn read_tunnel_dns() -> Result<(Vec<String>, Option<String>)> {
     anyhow::bail!("configd is macOS only")
 }
+
 static OWNED_DNS: parking_lot::Mutex<Option<OwnedDns>> = parking_lot::Mutex::new(None);
+
 static FORWARDING_AUDIT: parking_lot::Mutex<bool> = parking_lot::Mutex::new(false);
 
 fn audit_value<T: PartialEq>(expected: &T, mut read: impl FnMut() -> Result<T>, mut write: impl FnMut() -> Result<()>) -> (usize, usize, usize) {
@@ -1368,65 +644,6 @@ pub fn reconcile_owned_settings() {
             crate::capability::record_check("gateway-forwarding", 2, failed, unknown, repaired);
         }
     }
-}
-
-/// Gateway mode: IP forwarding on (IPv4 and IPv6) while enhanced mode runs, so devices
-/// that use this Mac as their router reach the tunnel. Dropping it puts back what was there.
-pub struct ForwardingGuard {
-    previous: Vec<(&'static str, String)>,
-}
-
-impl ForwardingGuard {
-    pub fn enable() -> Result<Self> {
-        let previous = enable_forwarding(|key| Ok(sh("/usr/sbin/sysctl", &["-n", key])?.trim().to_string()), &set_forwarding)?;
-        log::info!("gateway mode: IP forwarding on");
-        crate::capability::set("gateway", "forwarding", "IP forwarding on");
-        *FORWARDING_AUDIT.lock() = true;
-        Ok(ForwardingGuard { previous })
-    }
-}
-
-impl Drop for ForwardingGuard {
-    fn drop(&mut self) {
-        let mut active = FORWARDING_AUDIT.lock();
-        *active = false;
-        restore_forwarding(&self.previous, &set_forwarding);
-        crate::capability::record_check("gateway-forwarding", 0, 0, 0, 0);
-        crate::capability::set("gateway", "off", "");
-    }
-}
-
-fn set_forwarding(key: &str, value: &str) -> Result<()> {
-    sh("/usr/sbin/sysctl", &["-w", &format!("{key}={value}")]).map(|_| ())
-}
-
-fn restore_forwarding(previous: &[(&str, String)], set: &impl Fn(&str, &str) -> Result<()>) {
-    for (key, old) in previous.iter().rev() {
-        if old != "1" {
-            if let Err(e) = set(key, old) {
-                log::warn!("gateway mode: could not restore {key}: {e:#}");
-            }
-        }
-    }
-}
-
-fn enable_forwarding(mut read: impl FnMut(&str) -> Result<String>, set: &impl Fn(&str, &str) -> Result<()>) -> Result<Vec<(&'static str, String)>> {
-    let mut previous = Vec::new();
-    for key in ["net.inet.ip.forwarding", "net.inet6.ip6.forwarding"] {
-        let result = (|| {
-            let old = read(key)?;
-            previous.push((key, old.clone()));
-            if old != "1" {
-                set(key, "1").with_context(|| format!("turn on {key}"))?;
-            }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            restore_forwarding(&previous, set);
-            return Err(error);
-        }
-    }
-    Ok(previous)
 }
 
 impl SystemGuard {

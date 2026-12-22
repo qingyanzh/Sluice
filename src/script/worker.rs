@@ -440,7 +440,7 @@ fn confine() -> Result<()> {
         // The pure-computation sandbox written out: nothing is allowed beyond the descriptors
         // already open (the pipes and stderr). Not the built-in named profile: on macOS 27 the
         // kernel kills any process that applies a named profile, inside `sandbox_init` itself
-        // (VM 12-12: every worker died with SIGKILL, namespace SANDBOX, and scripts fell back to
+        // (every worker died with SIGKILL, namespace SANDBOX, and scripts fell back to
         // running in the kernel), while the same rules given as profile text apply.
         let mut error: *mut libc::c_char = std::ptr::null_mut();
         if sandbox_init(c"(version 1)(deny default)".as_ptr(), 0, &mut error) != 0 {

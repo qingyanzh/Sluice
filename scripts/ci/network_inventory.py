@@ -183,8 +183,10 @@ def capture(root=ROOT):
         if path.name=='tests.rs' or path.stem.endswith('_tests') or '/tests/' in name:continue
         found=sites(path.read_text())
         if not found:continue
-        owner=next((v for k,v in OWNERS.items() if name==k or not k.endswith(('.rs','.swift')) and name.startswith(k)),None)
-        # Core/EgressGuard prefixes intentionally include their split implementation files.
+        # A folder prefix covers what is under it; a Rust module's entry covers its submodules
+        # (src/sysnet.rs and src/sysnet/*.rs).
+        owner=next((v for k,v in OWNERS.items() if name==k or not k.endswith(('.rs','.swift')) and name.startswith(k)
+                    or k.endswith('.rs') and name.startswith(k[:-3]+'/')),None)
         if owner is None:owner=('unclassified','requires review')
         elif owner[0] in ('app command or feature owner','core protocol/resource owner','helper/extension lifecycle owner'):
             owner=(path.stem,owner[1]+'; lexical inventory only, detailed semantic review is not asserted')

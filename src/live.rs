@@ -288,7 +288,7 @@ pub fn close_all() -> usize {
 /// One walk over the Mac's processes answers a whole round, and a connection is looked up in
 /// rounds 1, 2, 4 … 64 only (two minutes): one whose client is gone is never found. Each was
 /// walked for on its own, every round for as long as it stayed open, and with 7,000 of them
-/// netops, which does the walking, used a whole CPU core for hours (12-22).
+/// netops, which does the walking, used a whole CPU core for hours.
 pub fn identify_open() -> usize {
     let mut found = 0;
     let unnamed: Vec<_> = active()

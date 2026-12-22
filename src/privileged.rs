@@ -813,7 +813,7 @@ fn call(op: Op) -> Result<(String, Option<OwnedFd>)> {
 /// A call whose read failed before its reply began leaves that reply in the channel. The next
 /// call reads past it (closing any descriptor it carried) to its own, so one failed read stays
 /// one failed call; once taking each reply as the next call's own made every later call fail
-/// until the core was restarted (2026-12-05). A reply to a request not yet
+/// until the core was restarted. A reply to a request not yet
 /// made, or a frame read only in part, means the framing is gone: see `Remote::lose`.
 fn exchange<R: Serialize>(remote: &Remote, request: impl FnOnce(u64) -> R) -> Result<(String, Option<OwnedFd>)> {
     let stream = remote.stream.lock();
