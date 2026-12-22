@@ -195,7 +195,7 @@ struct ProxyChainEditor: View {
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .disabled(hops.count >= 16)
                     }.padding(.vertical, 4)
-                        .animation(DS.spring, value: hops.map(\.id))
+                        .motion(DS.spring, value: hops.map(\.id))
                 }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
                     // As tall as its rows, scrolling past eight hops: a fixed 240 pt card left a
                     // blank half under two hops.

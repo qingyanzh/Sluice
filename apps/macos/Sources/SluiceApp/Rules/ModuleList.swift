@@ -229,7 +229,6 @@ struct ModulesView: View {
     @State private var busy = false
     /// A drag reordering the modules (`ListReorder`).
     @State private var drag = ReorderState()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
 
@@ -291,7 +290,7 @@ struct ModulesView: View {
                                     perform: { ids, gap in
                                         guard let order = ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) else { return false }
                                         let current = entries
-                                        withAnimation(reduceMotion ? nil : DS.spring) { entries = order.map { current[$0] } }
+                                        withMotion(DS.spring) { entries = order.map { current[$0] } }
                                         save(entries)
                                         return true
                                     },
@@ -338,7 +337,7 @@ struct ModulesView: View {
                 busy = false
             }
         }
-        set.set(.delete, enabled: editable, title: L("移除模块…"),
+        set.set(.delete, enabled: editable, title: L("移除模块"),
                 confirm: .alert(.init(title: String(format: L("移除模块「%@」"), entry.name),
                                       message: L("模块添加的规则和重写将从此配置中移除，模块文件不会删除"), button: L("移除")))) {
             save(entries.enumerated().filter { $0.offset != index }.map(\.element))
@@ -404,7 +403,7 @@ private struct ModuleCard: View {
                     .appHelp(entry.enabled ? "停用此模块" : "启用此模块")
                 Menu {
                     ContextCommands(ModulesView.rowMenu, commands)
-                } label: { Label(L("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                } label: { Label(L("更多"), systemImage: "ellipsis").labelStyle(.iconOnly) }
                     .roundMenu()
                     .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
             }
@@ -427,7 +426,7 @@ private struct ModuleCard: View {
             }
             if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
+                    Button { withMotion(DS.spring) { showingIgnored.toggle() } } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "info.circle").foregroundStyle(DS.ink2)
                             Text(String(format: L("已忽略 %lld 行，其余正常生效"), ignored.count)).font(DS.body).foregroundStyle(DS.ink2)

@@ -123,7 +123,7 @@ extension AppCommand {
     /// The activity page's service row: stop checking it (K3; a choice of what to show).
     static let stopCheckingService = AppCommand(id: "activity.stopService", title: "不再检测", icon: "minus.circle")
     static let copyAllowedExits = AppCommand(id: "guard.copyExits", title: "拷贝允许的出口", icon: "doc.on.doc")
-    static let removeGuard = AppCommand(id: "guard.remove", title: "移除…", icon: "trash")
+    static let removeGuard = AppCommand(id: "guard.remove", title: "移除", icon: "trash")
     static let copyCurl = AppCommand(id: "request.curl", title: "拷贝为 cURL", icon: "terminal")
     static let replay = AppCommand(id: "request.replay", title: "重放", icon: "arrow.clockwise")
     static let revealApp = AppCommand(id: "request.revealApp", title: "在访达中显示应用", icon: "folder")
@@ -145,7 +145,7 @@ extension AppCommand {
     static let copyLocation = AppCommand(id: "object.copyLocation", title: "拷贝地址", icon: "doc.on.doc")
     static let copyPath = AppCommand(id: "object.copyPath", title: "拷贝路径", icon: "doc.on.doc")
     static let runScript = AppCommand(id: "proxy.runScript", title: "运行脚本", icon: "play.circle")
-    static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "立即检测出口", icon: "checkmark.shield")
+    static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "重新检测出口", icon: "checkmark.shield")
     static let events = AppCommand(id: "window.events", title: "查看事件", icon: "bell")
 
     // 菜单栏状态菜单：只在那里有的两项（主窗口在“窗口”菜单里由系统列出；⌘M 是系统的“最小化”，

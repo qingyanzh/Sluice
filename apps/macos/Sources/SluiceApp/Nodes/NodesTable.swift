@@ -196,7 +196,7 @@ struct NodesTable: NSViewRepresentable {
             setItems(next)
             let still = RowInk.fade == 0
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = still ? 0 : 0.26
+                context.duration = DS.moveTime
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
                 if opening { table.insertRows(at: IndexSet(integersIn: range), withAnimation: still ? [] : [.effectFade, .slideDown]) }
                 else { table.removeRows(at: IndexSet(integersIn: range), withAnimation: still ? [] : [.effectFade, .slideUp]) }
@@ -489,7 +489,7 @@ struct NodesTable: NSViewRepresentable {
             if rect.minY >= view.minY + header + DS.cardGroupHeight, rect.maxY <= view.maxY { return true }
             let top = max(-header, min(rect.midY - view.height / 2, table.frame.height - view.height))
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = RowInk.fade == 0 || clip.window == nil ? 0 : 0.3
+                context.duration = clip.window == nil ? 0 : DS.moveTime
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 clip.animator().setBoundsOrigin(NSPoint(x: 0, y: top))
             }

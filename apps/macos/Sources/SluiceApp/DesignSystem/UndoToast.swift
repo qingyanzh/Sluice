@@ -114,11 +114,11 @@ struct UndoToast: View {
                 .transition(.float)
                 .task(id: offer.id) {
                     try? await Task.sleep(for: .seconds(8))
-                    if core.undoOffer?.id == offer.id { withAnimation(DS.spring) { core.undoOffer = nil } }
+                    if core.undoOffer?.id == offer.id { withMotion(DS.spring) { core.undoOffer = nil } }
                 }
             }
         }
-        .animation(DS.spring, value: core.undoOffer?.id)
+        .motion(DS.spring, value: core.undoOffer?.id)
         .allowsHitTesting(core.undoOffer != nil)
     }
 }

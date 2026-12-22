@@ -410,7 +410,6 @@ struct ActivityConclusion: View {
     var failing = ActivityFacts.FailingHold.Shown()
     /// How traffic is taken over, when it is.
     var takeover: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @PrivacySetting private var privacy
 
     /// At most this many problems, and as many subscriptions, are listed; the rest are counted.
@@ -445,7 +444,7 @@ struct ActivityConclusion: View {
             }
         }
         .themeButtons()
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: problems.count)
+        .motion(DS.highlight, value: problems.count)
     }
 
     private func verdict(_ summary: ActivitySummary, problems: [AppEvent]) -> some View {
@@ -505,7 +504,7 @@ struct ActivityConclusion: View {
 
     /// Closes a problem: it leaves the page and the list until it clears (`AppEvents.remove`).
     private func closeButton(_ problem: AppEvent) -> some View {
-        Button { withAnimation(reduceMotion ? nil : DS.spring) { events.remove(problem.id) } } label: {
+        Button { withMotion(DS.spring) { events.remove(problem.id) } } label: {
             Image(systemName: "xmark").font(DS.footnote).fontWeight(.semibold)
         }
         .buttonStyle(.borderless).foregroundStyle(DS.ink2)
@@ -640,7 +639,7 @@ struct ActivityLead<Actions: View>: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
                         .lineLimit(1).fixedSize().help(summary.help ?? "")
-                        .contentTransition(.opacity).animation(DS.spring, value: summary.title)
+                        .contentTransition(.opacity).motion(DS.spring, value: summary.title)
                     if !rests.isEmpty, summary.next != nil {
                         Text(verbatim: rests).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
                     }

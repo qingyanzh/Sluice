@@ -49,7 +49,7 @@ struct PolicyFlowWindow: View {
                     .frame(width: 240)
                     .onChange(of: query) { _, text in
                         let match = layout.first(matching: text)
-                        withAnimation(DS.spring) { focus = match }
+                        withMotion(DS.spring) { focus = match }
                     }
                 // Category colours only: groups and nodes by their hue; DIRECT and REJECT are
                 // policy actions, which take no colour.
@@ -70,7 +70,7 @@ struct PolicyFlowWindow: View {
                 // How to use the graph, in the row rather than floating over it; once a path is
                 // pinned, the way back.
                 if focus != nil {
-                    Button(L("显示全部")) { withAnimation(DS.spring) { focus = nil; query = "" } }
+                    Button(L("显示全部")) { withMotion(DS.spring) { focus = nil; query = "" } }
                         .transition(.opacity)
                 }
             }
@@ -316,7 +316,7 @@ struct PolicyFlowCanvas: View {
                 }
             }
         }
-        .animation(.easeOut(duration: 0.18), value: shown)
+        .motion(DS.highlight, value: shown)
     }
 
     private func on(_ link: PolicyFlowLayout.Link, _ lit: Set<String>?) -> Bool {
@@ -355,7 +355,7 @@ struct PolicyFlowCanvas: View {
         let selected = focus == box.id
         let dimmed = lit.map { !$0.contains(box.id) } ?? false
         let (icon, tint) = style(box.kind)
-        return Button { withAnimation(DS.spring) { focus = selected ? nil : box.id } } label: {
+        return Button { withMotion(DS.spring) { focus = selected ? nil : box.id } } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon).font(DS.body).fontWeight(.semibold).foregroundStyle(tint)
                     .frame(width: 20)

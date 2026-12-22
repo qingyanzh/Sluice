@@ -447,7 +447,7 @@ struct PrivacyCopyControl<Label: View>: View {
         HStack(spacing: 4) {
             Button {
                 copyText(value)
-                withAnimation(.easeOut(duration: 0.15)) { copied = true }
+                withMotion(DS.highlight) { copied = true }
             } label: {
                 if copied { Image(systemName: "checkmark").font(DS.footnote.weight(.semibold)).foregroundStyle(Verdict.ok.color) } else { label }
             }
@@ -455,7 +455,7 @@ struct PrivacyCopyControl<Label: View>: View {
             .task(id: copied) {
                 guard copied else { return }
                 try? await Task.sleep(for: .seconds(1.5))
-                withAnimation(.easeOut(duration: 0.15)) { copied = false }
+                withMotion(DS.highlight) { copied = false }
             }
             if hidden { Text(L(kind.hiddenNote)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
         }

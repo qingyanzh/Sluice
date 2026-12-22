@@ -511,9 +511,9 @@ struct AccountSettingsCard: View {
             // The destructive action as System Settings' "Sign Out…": a plain button beside the
             // device's other action, red only in the confirmation (a line of red
             // words read badly).
-            Button("取消授权…") { confirmDeactivate = true }
+            Button("取消授权") { confirmDeactivate = true }
                 .glassButton().disabled(working).appHelp(L("取消这台 Mac 的授权"))
-                .confirmationDialog("取消这台 Mac 的授权", isPresented: $confirmDeactivate, titleVisibility: .visible) {
+                .alert("取消这台 Mac 的授权", isPresented: $confirmDeactivate) {
             Button("取消授权", role: .destructive) { deactivate() }
             Button("取消", role: .cancel) {}
         } message: {
@@ -650,7 +650,7 @@ struct AccountSignInView: View {
         .padding(.horizontal, 24)
         .frame(width: 440)
         .background(DS.page)
-        .animation(DS.spring, value: error)
+        .motion(DS.spring, value: error)
         .onAppear { focus = .email }
         .onDisappear { LicenseManager.shared.abandonSignIn() }
     }

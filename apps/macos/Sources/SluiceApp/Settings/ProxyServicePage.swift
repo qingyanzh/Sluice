@@ -271,7 +271,7 @@ struct CopyValueButton: View {
     var body: some View {
         Button {
             copyText(value)
-            withAnimation(.easeOut(duration: 0.15)) { copied = true }
+            withMotion(DS.highlight) { copied = true }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc").font(DS.footnote.weight(copied ? .semibold : .regular))
                 .foregroundStyle(copied ? Verdict.ok.color : hover ? DS.ink : DS.ink2)
@@ -282,7 +282,7 @@ struct CopyValueButton: View {
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .seconds(1.5))
-            withAnimation(.easeOut(duration: 0.15)) { copied = false }
+            withMotion(DS.highlight) { copied = false }
         }
     }
 }

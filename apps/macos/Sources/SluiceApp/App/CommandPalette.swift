@@ -321,14 +321,14 @@ struct CommandPalette: View {
         highlighted = (highlighted + step + results.count) % results.count
     }
 
-    private func close() { withAnimation(.easeOut(duration: 0.12)) { shown = false } }
+    private func close() { withMotion(DS.highlight) { shown = false } }
 
     private func run(_ results: [PaletteCommand]) {
         guard results.indices.contains(highlighted) else { return }
         let command = results[highlighted]
         close()
         switch command.action {
-        case .pane(let target): withAnimation(DS.spring) { pane = NodesPage.open(target) }
+        case .pane(let target): withMotion(DS.spring) { pane = NodesPage.open(target) }
         case .newProfile: core.requestedProfileSheet = .create
         case .page(let action): core.requestPageAction(action)
         case .mode(let mode): core.setMode(mode)

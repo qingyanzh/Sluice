@@ -183,7 +183,7 @@ final class SluiceUpdateDriver: NSObject, @preconcurrency SPUUserDriver, Observa
     // MARK: window
 
     private func present(_ next: Phase) {
-        withAnimation(DS.spring) { phase = next }
+        withMotion(DS.spring) { phase = next }
         if window == nil {
             let host = NSHostingController(rootView: UpdateView(driver: self).foregroundStyle(DS.ink))
             let w = NSWindow(contentViewController: host)
@@ -251,7 +251,7 @@ struct UpdateView: View {
         .frame(width: 480)
         // The app's form surface: light grey, the notes a white card on it.
         .background(DS.formPage)
-        .animation(DS.spring, value: driver.phase)
+        .motion(DS.spring, value: driver.phase)
     }
 
     private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }

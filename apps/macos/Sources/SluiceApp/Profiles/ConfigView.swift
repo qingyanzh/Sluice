@@ -146,7 +146,7 @@ struct ConfigView: View {
         }
         // Validation feedback belongs to the submitted version of the text.
         .onChange(of: draft.text) { if !draft.busy { draft.message = nil } }
-        .confirmationDialog("放弃未保存的修改", isPresented: $confirmRestore) {
+        .alert("放弃未保存的修改", isPresented: $confirmRestore) {
             // The toolbar's word when it is the toolbar's 还原; the notice's when the disk changed.
             Button(draft.changedOnDisk ? L("载入磁盘版本") : L("还原"), role: .destructive) {
                 do { draft.restore(try String(contentsOfFile: core.configPath, encoding: .utf8)) }
@@ -154,17 +154,17 @@ struct ConfigView: View {
             }
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("切换配置会放弃当前未保存的修改", isPresented: Binding(
+        .alert(String(format: L("切换到「%@」"), pendingSwitch ?? ""), isPresented: Binding(
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } })) {
             if let name = pendingSwitch {
-                Button("放弃修改并切换到「\(name)」", role: .destructive) { draft.restore(draft.saved); switchProfile(name) }
-                Button("复制草稿并切换到「\(name)」") { switchProfile(name, copyingDraft: true) }
+                Button("放弃修改并切换", role: .destructive) { draft.restore(draft.saved); switchProfile(name) }
+                Button("复制草稿并切换") { switchProfile(name, copyingDraft: true) }
             }
             Button("取消", role: .cancel) { pendingSwitch = nil }
         } message: {
-            Text("复制草稿会覆盖目标配置，原配置文件保持不变")
+            Text("当前配置有未保存的修改。复制草稿会用它覆盖目标配置，当前配置文件保持不变")
         }
-        .confirmationDialog(pendingDetachIsSmart ? String(format: L("取消「%@」的托管"), pendingDetach ?? "") : "「\(pendingDetach ?? "")」停止跟随来源", isPresented: Binding(
+        .alert(pendingDetachIsSmart ? String(format: L("取消「%@」的托管"), pendingDetach ?? "") : "「\(pendingDetach ?? "")」停止跟随来源", isPresented: Binding(
             get: { pendingDetach != nil }, set: { if !$0 { pendingDetach = nil } })) {
             if let name = pendingDetach {
                 Button(pendingDetachIsSmart ? L("取消托管") : L("停止跟随")) {
@@ -178,7 +178,7 @@ struct ConfigView: View {
                  ? L("策略组和规则将写入此配置，转为自定义配置后可自由编辑，但不再随模板更新。节点和节点选择保持不变。此操作无法撤销")
                  : L("策略组和规则将转为本地条目，可自由编辑，但不再随来源更新。节点仍随订阅更新，节点选择保持不变。此操作无法撤销"))
         }
-        .confirmationDialog("删除「\(pendingDelete ?? "")」", isPresented: Binding(
+        .alert("删除「\(pendingDelete ?? "")」", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
             if let name = pendingDelete {
                 Button("删除配置", role: .destructive) {
@@ -379,6 +379,8 @@ struct ConfigEditor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
+        // The ruler draws its edge past its own bounds, over the page's title and status lines.
+        scroll.clipsToBounds = true
         scroll.drawsBackground = false
         let tv = scroll.documentView as! NSTextView
         tv.delegate = context.coordinator
@@ -523,7 +525,7 @@ private struct ConfigPageProfileList: View {
                             }
                             Menu { actions(name, active: active) } label: {
                                 // The selection-aware ink: white on the selected row.
-                                Label(L("配置操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly).foregroundStyle(DS.ink2)
+                                Label(L("配置操作"), systemImage: "ellipsis").labelStyle(.iconOnly).foregroundStyle(DS.ink2)
                             }
                             .roundMenu()
                             .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
@@ -564,7 +566,7 @@ private struct ConfigPageProfileList: View {
         }
         Divider()
         // The reason in the title, as every disabled menu item says it (a menu shows no help).
-        Button(active ? "删除（正在使用）" : "删除…", role: .destructive) { delete(name) }.disabled(active)
+        Button(active ? "删除（正在使用）" : "删除", role: .destructive) { delete(name) }.disabled(active)
             .appHelp(active ? L("正在使用的配置不能删除") : "")
     }
 }
@@ -665,6 +667,6 @@ private struct ProfileCommands: View {
         }
         Divider()
         // The reason in the title, as every disabled menu item says it (a menu shows no help).
-        Button(active ? "删除（正在使用）" : "删除…", role: .destructive) { delete(name) }.disabled(active)
+        Button(active ? "删除（正在使用）" : "删除", role: .destructive) { delete(name) }.disabled(active)
     }
 }

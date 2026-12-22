@@ -123,7 +123,6 @@ struct ReorderRow: ViewModifier {
     /// Moves `ids` to `gap`; false when it could not.
     let perform: (_ ids: Set<Int>, _ gap: Int) -> Bool
     let preview: (Set<Int>) -> ReorderPreview
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var height: CGFloat = 0
 
     private var opensAbove: Bool { state.gap == index }
@@ -136,8 +135,8 @@ struct ReorderRow: ViewModifier {
             .padding(.bottom, opensBelow ? ReorderSlot.height : 0)
             .overlay(alignment: .top) { if opensAbove { InsertionMarker().transition(.opacity) } }
             .overlay(alignment: .bottom) { if opensBelow { InsertionMarker().transition(.opacity) } }
-            .animation(reduceMotion ? nil : DS.spring, value: state.gap)
-            .animation(reduceMotion ? nil : DS.highlight, value: state.dragging)
+            .motion(DS.spring, value: state.gap)
+            .motion(DS.highlight, value: state.dragging)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         if accepts {
             if let moving {

@@ -42,7 +42,7 @@ struct BandOrBorderless: ViewModifier {
     /// The window has a sidebar now, as the panel does.
     var available = true
     var folded: Bool { visibility == .detailOnly }
-    func toggle() { withAnimation(DS.spring) { visibility = folded ? .all : .detailOnly } }
+    func toggle() { withMotion(DS.spring) { visibility = folded ? .all : .detailOnly } }
 }
 
 extension EnvironmentValues {
@@ -213,7 +213,7 @@ struct PageChoice<Value: Hashable>: View {
 struct InspectorSwitchButton: View {
     let inspector: WindowInspector
     var body: some View {
-        Button { withAnimation(DS.spring) { inspector.toggle() } } label: {
+        Button { withMotion(DS.spring) { inspector.toggle() } } label: {
             Label(L(inspector.isPresented ? "隐藏检查器" : "显示检查器"), systemImage: "sidebar.right")
         }
         .labelStyle(.iconOnly)

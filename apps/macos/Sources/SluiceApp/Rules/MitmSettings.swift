@@ -326,7 +326,7 @@ struct MitmPopover: View {
                 case .untrusted:
                     Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
                         .appHelp(L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”"))
-                    Button(L("重新检查")) { reload() }.inlineLink()
+                    Button(L("重新检测")) { reload() }.inlineLink()
                 case .trusted: EmptyView()
                 }
             }

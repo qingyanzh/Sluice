@@ -162,7 +162,6 @@ struct PolicyView: View {
     /// Visual review only: the groups shown open and the row shown selected.
     var previewExpanded: Set<String> = []
     var previewSelection: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Built once per profile text and set of groups, not on every redraw: it indexes every rule
     /// by its policy, and a profile of thousands of rules redrawn with each latency reading kept
@@ -185,7 +184,7 @@ struct PolicyView: View {
             route(organization)
             policyTable(lines, organization: organization)
                 .overlay { if lines.isEmpty { emptyState.transition(.opacity) } }
-                .animation(DS.highlight, value: core.strategyGroups.isEmpty)
+                .motion(DS.highlight, value: core.strategyGroups.isEmpty)
                 .onTableCard(width: pageWidth)
         }
         .background(PageSurface())

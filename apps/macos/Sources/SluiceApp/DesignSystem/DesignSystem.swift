@@ -73,6 +73,13 @@ enum DS {
     /// Hover and selection: a tint fading in or out. Short and without overshoot, so moving
     /// along a list or a row of buttons feels immediate (`rowHighlight`, every button style).
     static let highlight = Animation.easeOut(duration: 0.15)
+    /// The same two in AppKit's terms, in seconds: a tint fading, and rows or a view moving.
+    @MainActor static var fadeTime: TimeInterval { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.15 }
+    @MainActor static var moveTime: TimeInterval { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.3 }
+    /// The animation, or none with Reduce Motion (System Settings › Accessibility › Display).
+    @MainActor static func motion(_ animation: Animation) -> Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : animation
+    }
 
     // MARK: Colours
     //
@@ -551,7 +558,7 @@ struct StatusBadge: View {
             .foregroundStyle(tone)
             .lineLimit(1).truncationMode(.middle)
             .contentTransition(.opacity)
-            .animation(.easeOut(duration: 0.2), value: text)
+            .motion(DS.highlight, value: text)
     }
 }
 
@@ -631,6 +638,24 @@ private struct RowHighlight<S: InsettableShape>: ViewModifier {
                 .allowsHitTesting(false)
         }
     }
+}
+
+/// `withAnimation`, still with Reduce Motion. The two animations are `DS.spring` (things that move or
+/// open) and `DS.highlight` (things that fade); `DesignTokenLintTests` keeps it to them.
+@MainActor func withMotion<Result>(_ animation: Animation, _ change: () throws -> Result) rethrows -> Result {
+    try withAnimation(DS.motion(animation), change)
+}
+
+private struct Motion<Value: Equatable>: ViewModifier {
+    let animation: Animation
+    let value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View { content.animation(reduceMotion ? nil : animation, value: value) }
+}
+
+extension View {
+    /// `animation(_:value:)`, still with Reduce Motion.
+    func motion<Value: Equatable>(_ animation: Animation, value: Value) -> some View { modifier(Motion(animation: animation, value: value)) }
 }
 
 extension AnyTransition {

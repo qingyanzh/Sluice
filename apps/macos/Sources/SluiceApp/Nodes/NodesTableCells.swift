@@ -22,7 +22,7 @@ import SwiftUI
     static let note = DS.appKitFont(.callout), tag = DS.appKitFont(.subheadline, weight: .medium)
 
     /// How long hover, selection and a new reading take to fade; at once with Reduce Motion.
-    static var fade: TimeInterval { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12 }
+    static var fade: TimeInterval { DS.fadeTime }
 }
 
 /// One line of text in a cell.

@@ -75,7 +75,7 @@ struct EgressGuardEditor: View {
         }
         .frame(width: 620)
         .background(DS.sheet).environment(\.onCard, true)
-        .animation(DS.spring, value: entry.expect.isEmpty)
+        .motion(DS.spring, value: entry.expect.isEmpty)
         // A new guard whose allowed exits are all of one family leaves over that family, until
         // the choice is made by hand.
         .onChange(of: entry.expect) { _, _ in
@@ -109,7 +109,7 @@ struct EgressGuardEditor: View {
 
     private func pickFamily(_ family: String) {
         familyPicked = true
-        withAnimation(DS.spring) { entry.exitFamily = family }
+        withMotion(DS.spring) { entry.exitFamily = family }
     }
 
     // MARK: Header
@@ -176,7 +176,7 @@ struct EgressGuardEditor: View {
                                        domain: entry.domains.first, allowed: entry.expect,
                                        guardName: isNew ? nil : entry.name, family: entry.exitFamily) { ranges in
                                 findingExits = false
-                                withAnimation(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
+                                withMotion(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
                             }
                             .environment(core)
                         }
@@ -262,7 +262,7 @@ struct EgressGuardEditor: View {
                     .transition(.reveal)
             }
         }
-        .animation(DS.spring, value: entry.route)
+        .motion(DS.spring, value: entry.route)
         .onAppear { deriveExitChoice() }
     }
 
@@ -275,7 +275,7 @@ struct EgressGuardEditor: View {
             VStack(spacing: 0) {
                 exitOption(selected: currentExit == .custom, icon: "rectangle.stack.badge.plus", title: L("自定义节点组"),
                            detail: customNodes.isEmpty ? L("选择节点与调度方式") : L("\(customNodes.count) 项 · \(PolicyGroupKind.label(customType))")) {
-                    withAnimation(DS.spring) { exitChoice = .custom }
+                    withMotion(DS.spring) { exitChoice = .custom }
                 }
                 ForEach(groups) { g in
                     Divider().padding(.leading, 32).opacity(0.6)
@@ -283,7 +283,7 @@ struct EgressGuardEditor: View {
                                detail: [L(PolicyGroupKind.label(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \($0)") }]
                                 .compactMap { $0 }.joined(separator: " · "),
                                badge: g.hasDirect ? L("含直连") : nil) {
-                        withAnimation(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }
+                        withMotion(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }
                     }
                 }
             }
@@ -331,7 +331,7 @@ struct EgressGuardEditor: View {
                     .solidPopover(isPresented: $pickingNodes, arrowEdge: .bottom) {
                         RouteNodePicker(catalog: catalog, taken: Set(customNodes)) { names in
                             pickingNodes = false
-                            withAnimation(DS.spring) { for name in names where !customNodes.contains(name) { customNodes.append(name) } }
+                            withMotion(DS.spring) { for name in names where !customNodes.contains(name) { customNodes.append(name) } }
                         }
                     }
             }
@@ -533,7 +533,7 @@ struct EgressGuardEditor: View {
                         .solidPopover(isPresented: $pickingApps, arrowEdge: .bottom) {
                             AppPicker(title: "添加要守护的应用", multiple: true, taken: Set(entry.apps)) { apps in
                                 pickingApps = false
-                                withAnimation(DS.spring) { for app in apps where !entry.apps.contains(app.bundleID) { entry.apps.append(app.bundleID) } }
+                                withMotion(DS.spring) { for app in apps where !entry.apps.contains(app.bundleID) { entry.apps.append(app.bundleID) } }
                             }
                         }
                     Spacer()
@@ -569,7 +569,7 @@ struct EgressGuardEditor: View {
                         }.joined(separator: "、"))
                             .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 6)
-                        Button(L("全部加入")) { withAnimation(DS.spring) { entry.apps += missing } }
+                        Button(L("全部加入")) { withMotion(DS.spring) { entry.apps += missing } }
                             .inlineLink()
                     }
                 }
@@ -578,7 +578,7 @@ struct EgressGuardEditor: View {
                         Text(L("建议同时守护 \(missing.count) 个域名：") + missing.joined(separator: "、"))
                             .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 6)
-                        Button(L("全部加入")) { withAnimation(DS.spring) { entry.domains += missing } }
+                        Button(L("全部加入")) { withMotion(DS.spring) { entry.domains += missing } }
                             .inlineLink()
                     }
                 }

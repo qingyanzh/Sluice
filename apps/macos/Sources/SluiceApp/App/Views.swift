@@ -514,10 +514,10 @@ struct MainView: View {
         for target in Pane.numbered + Pane.extensions + Pane.advanced where target.isAvailable() {
             set.set(.page(target)) { selection = target }
         }
-        set.set(.commandPalette) { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
+        set.set(.commandPalette) { withMotion(DS.highlight) { paletteShown.toggle() } }
         set.set(.inspector, enabled: windowInspector.owner != nil,
                 title: windowInspector.owner != nil && windowInspector.isPresented ? "隐藏检查器" : "显示检查器") {
-            withAnimation(DS.spring) { windowInspector.toggle() }
+            withMotion(DS.spring) { windowInspector.toggle() }
         }
         return set
     }
@@ -525,7 +525,7 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
             Sidebar(pane: $selection, draft: configDraft,
-                    openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } })
+                    openCommands: { withMotion(DS.highlight) { paletteShown = true } })
                 .themeButtons()
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
                 // One width: with a range the split view squeezed the sidebar under its minimum
@@ -602,7 +602,7 @@ struct MainView: View {
         .onChange(of: core.requestedPalette, initial: true) { _, asked in
             guard asked else { return }
             core.requestedPalette = false
-            withAnimation(.easeOut(duration: 0.12)) { paletteShown = true }
+            withMotion(DS.highlight) { paletteShown = true }
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .background(SplitColumnsKeepWindow(generation: AnyHashable(pane)) { windowInspector.matchColumn() })

@@ -92,7 +92,7 @@ struct LatencyCell: View {
                 .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
         }
         .latencyRefreshing(reading)
-        .animation(.easeOut(duration: 0.2), value: testing)
+        .motion(DS.highlight, value: testing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(reading.spoken)
         .appHelp(Self.help(reading, absence: absence))
@@ -125,7 +125,7 @@ extension View {
     /// A reading being measured again: kept, dimmed. One place for every reading shown
     /// (table, node and group inspectors).
     func latencyRefreshing(_ reading: LatencyReading) -> some View {
-        opacity(reading.refreshing ? 0.55 : 1).animation(.easeOut(duration: 0.2), value: reading.refreshing)
+        opacity(reading.refreshing ? 0.55 : 1).motion(DS.highlight, value: reading.refreshing)
     }
 }
 

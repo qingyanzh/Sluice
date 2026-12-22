@@ -108,20 +108,20 @@ struct ExtensionsView: View {
         // The token logs, kept current while the token page is open.
         .task(id: part) { if part == .tokens { await tokens.keepFresh() } }
         .alert(String(format: L("切换到 %@"), privacy.account(switching?.label ?? "")), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
-            Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
                 if let account = switching { Task { await manager.perform(CodexExtensionRequest(.activate, accountID: account.id)) } }
                 switching = nil
             }
+            Button("取消", role: .cancel) { switching = nil }
         } message: {
             Text("先保存工作并结束独立的 Codex CLI 任务\nSluice 将重新打开 ChatGPT 并保留本地对话文件")
         }
-        .alert("移除已保存账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("取消", role: .cancel) { removing = nil }
+        .alert("移除账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("移除账号", role: .destructive) {
                 if let account = removing { Task { await manager.perform(CodexExtensionRequest(.remove, accountID: account.id)) } }
                 removing = nil
             }
+            Button("取消", role: .cancel) { removing = nil }
         } message: { Text("仅移除 Sluice 保存的账号\n保留 ChatGPT 登录与对话") }
         .sheet(item: $renaming) { account in renameSheet(account) }
     }

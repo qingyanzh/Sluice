@@ -207,7 +207,7 @@ struct ExitFinder: View {
                     .transition(.opacity)
             }
         }
-        .animation(DS.spring, value: selection.note)
+        .motion(DS.spring, value: selection.note)
     }
 
     private var resultList: some View {
@@ -378,7 +378,7 @@ struct ExitFinderResults: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(DS.highlight, value: on)
+        .motion(DS.highlight, value: on)
     }
 
 }

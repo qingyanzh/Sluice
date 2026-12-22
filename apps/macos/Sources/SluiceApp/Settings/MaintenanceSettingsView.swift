@@ -26,7 +26,7 @@ struct UpdateSettingsCard: View {
                     .disabled(!updater.isAvailable)
             }
         }
-        .animation(DS.spring, value: updater.availableVersion)
+        .motion(DS.spring, value: updater.availableVersion)
     }
 
     private var checkButton: some View {

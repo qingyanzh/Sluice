@@ -388,7 +388,7 @@ struct NodeHourlyBars: View {
             }
             .font(DS.footnote).foregroundStyle(DS.ink2)
         }
-        .animation(DS.highlight, value: pointed)
+        .motion(DS.highlight, value: pointed)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("24 小时可用率"))
         .accessibilityValue(figure + L("，") + Self.words(day, coreRunning: coreRunning))

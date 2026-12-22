@@ -59,7 +59,6 @@ struct ExitList: View {
     /// Only what matches is listed (the page's search); empty lists everything.
     var filter = ""
     let showConnections: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Core.self) private var core
     @PrivacySetting private var privacy
     @AppStorage("activity.flow.pinned") private var pinnedRaw = ""
@@ -313,7 +312,7 @@ struct ExitList: View {
     }
 
     private func pick(_ item: ActivitySelection) {
-        withAnimation(reduceMotion ? nil : DS.spring) { selection = selection == item ? nil : item }
+        withMotion(DS.spring) { selection = selection == item ? nil : item }
     }
 }
 

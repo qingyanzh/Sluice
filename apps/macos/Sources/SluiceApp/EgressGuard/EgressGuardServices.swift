@@ -222,7 +222,7 @@ struct GuardServiceDetail: View {
             ForEach(shown) { node in nodeRow(node) }
             if nodes.count > Self.collapsed {
                 Button(allNodes ? L("收起") : L("显示其余 \(nodes.count - Self.collapsed) 个节点")) {
-                    withAnimation(DS.spring) { allNodes.toggle() }
+                    withMotion(DS.spring) { allNodes.toggle() }
                 }
             }
         } header: {
@@ -242,7 +242,7 @@ struct GuardServiceDetail: View {
             ForEach(shown, id: \.self) { range in exitRow(range, nodes: status?.nodes ?? []) }
             if entry.expect.count > Self.collapsed {
                 Button(allExits ? L("收起") : L("显示其余 \(entry.expect.count - Self.collapsed) 个出口")) {
-                    withAnimation(DS.spring) { allExits.toggle() }
+                    withMotion(DS.spring) { allExits.toggle() }
                 }
             }
         } header: {
@@ -283,7 +283,7 @@ struct GuardServiceDetail: View {
                     .disabled(core.state != .running || state.checking)
                 Button("编辑…") { edit(entry) }.disabled(!core.canChangeProfile)
                 Spacer()
-                Button("移除…", role: .destructive) { remove(entry) }.disabled(!core.canChangeProfile)
+                Button("移除", role: .destructive) { remove(entry) }.disabled(!core.canChangeProfile)
             }
         }
     }

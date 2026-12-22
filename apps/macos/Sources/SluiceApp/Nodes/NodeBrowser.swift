@@ -247,7 +247,7 @@ struct NodesView: View {
                        menu: { menu(for: $0, sections: sections, rows: rows) }, open: { openRows($0, sections: sections, rows: rows) },
                        delete: { deleteSelected(rows) }, copy: { copied(rows) }, test: { core.testNodes([$0.reference]) })
                 .overlay { if sections.isEmpty { emptyState(total: allRecords.count).transition(.opacity) } }
-                .animation(DS.highlight, value: loaded)
+                .motion(DS.highlight, value: loaded)
                 .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
                 .formCardSurface()
         }
@@ -295,7 +295,7 @@ struct NodesView: View {
             inspection.nodes = nodes.count > 1 ? nodes : []
             inspection.nodeCommands = nodes.isEmpty ? nil : rowCommands(nodes)
         }
-        .confirmationDialog("确认出口地区", isPresented: $confirmingRegions) {
+        .alert("确认出口地区", isPresented: $confirmingRegions) {
             Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
             Button("取消", role: .cancel) {}
         } message: {

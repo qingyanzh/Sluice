@@ -72,7 +72,7 @@ struct ProblemNoticeView: View {
                 Spacer()
                 Button {
                     copyText(detail)
-                    withAnimation(DS.spring) { copied = true }
+                    withMotion(DS.spring) { copied = true }
                 } label: {
                     Label(copied ? L("已拷贝") : L("拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(DS.footnote)

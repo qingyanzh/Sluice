@@ -115,7 +115,7 @@ struct DNSSettingsView: View {
             Text(L("加密 DNS 被规则拒绝时可能无法解析；DoQ 仅支持直连，需经代理时使用 DoH 或 DoT"))
         }
         .disabled(!core.canChangeProfile && !saving)
-        .animation(DS.spring, value: changes > 0)
+        .motion(DS.spring, value: changes > 0)
     }
 
     private func save() {

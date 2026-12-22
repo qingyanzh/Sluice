@@ -22,14 +22,13 @@ struct PolicyDisclosure: View {
     let open: Bool?
     let member: Bool
     let toggle: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let open {
             Button(action: toggle) {
                 Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
                     .rotationEffect(.degrees(open ? 90 : 0))
-                    .animation(reduceMotion ? nil : DS.highlight, value: open)
+                    .motion(DS.highlight, value: open)
                     .frame(width: 16, height: 24).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)

@@ -114,7 +114,7 @@ private struct RewriteMitmSection: View {
             Text(L("HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。主机前加 - 表示排除，非 443 端口写作 host:port"))
         }
         .disabled(!core.canChangeProfile && !saving)
-        .animation(DS.spring, value: changes > 0)
+        .motion(DS.spring, value: changes > 0)
         .task(id: core.configPath) { certificate = certificateState() }
     }
 
@@ -133,7 +133,7 @@ private struct RewriteMitmSection: View {
                     case .untrusted:
                         Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
                             .appHelp(L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”"))
-                        Button(L("重新检查")) { certificate = certificateState() }.disabled(busy)
+                        Button(L("重新检测")) { certificate = certificateState() }.disabled(busy)
                     case .trusted:
                         EmptyView()
                     }

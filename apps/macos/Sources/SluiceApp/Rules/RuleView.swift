@@ -54,7 +54,6 @@ struct RuleView: View {
     @Environment(\.pageActive) private var pageActive
     /// The connections each rule decided, by row id, while the core runs and the page shows.
     @State private var hits: [Int: UInt64] = [:]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pageWidth) private var pageWidth
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
@@ -94,7 +93,7 @@ struct RuleView: View {
             }
             table(rows)
                 .overlay { if rows.isEmpty { emptyState.transition(.opacity) } }
-                .animation(DS.highlight, value: rulesLoaded)
+                .motion(DS.highlight, value: rulesLoaded)
                 .onTableCard(width: pageWidth)
         }
         .background(PageSurface())
@@ -377,7 +376,7 @@ struct RuleView: View {
                 }
             if let error, result == nil { ErrorText(raw: error) }
         }
-        .animation(DS.spring, value: result?.rule)
+        .motion(DS.spring, value: result?.rule)
     }
 
     private func load() async {
@@ -486,7 +485,7 @@ struct RuleView: View {
               let snapshot = localLines[ids.first ?? -1]?.snapshot,
               let order = ListReorder.reordered(rules.map(\.id), moving: ids, gap: gap) else { return false }
         let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
-        withAnimation(reduceMotion ? nil : DS.spring) {
+        withMotion(DS.spring) {
             rules = order.compactMap { byID[$0] }
             selection = ids
         }
@@ -542,7 +541,7 @@ struct RuleView: View {
                     if let left = wanted[key], left > 0 { wanted[key] = left - 1; found.append(row.id) }
                 }
                 guard let first = found.first else { return }
-                withAnimation(reduceMotion ? nil : DS.highlight) { selection = Set(found) }
+                withMotion(DS.highlight) { selection = Set(found) }
                 scrollTarget = first
             }
         }
@@ -552,7 +551,7 @@ struct RuleView: View {
     /// a failed write reloads them.
     private func collapse(_ ids: Set<Int>) {
         guard !ids.isEmpty else { return }
-        withAnimation(reduceMotion ? nil : DS.spring) {
+        withMotion(DS.spring) {
             rules.removeAll { ids.contains($0.id) }
             selection.subtract(ids)
         }

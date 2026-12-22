@@ -425,6 +425,40 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use pressFeedback for presses and DS.highlight for hover and selection")
     }
 
+    /// One word and one symbol for one thing:
+    /// - 刷新 reads a list or a figure again; 重新检测 tests again (an exit, the network, a certificate).
+    /// - 删除 ends the thing itself; 移除 takes it out of a list or a group that goes on.
+    /// - A question over a window is the system alert (`.alert`, `Confirmation.ask`): the title says the
+    ///   action and its object, the button repeats the verb, 取消 comes last. `NSAlert` by hand only
+    ///   where no window may be there: quitting, a link, the Helper, the status menu, a restore.
+    /// - “…” means a window or a sheet to fill in follows, not that a question does.
+    /// - 更多 is `ellipsis`; the circled one read as another control.
+    func testOneWordAndOneSymbolForOneThing() throws {
+        let forbidden = ["立即检测", "重新检查", ".confirmationDialog(", "ellipsis.circle", "\"移除…\"", "\"取消授权…\"", "\"移除账号…\"", "\"移除模块…\"", "\"删除…\""]
+        let ownAlerts: Set<String> = ["Commands.swift", "URLCommand.swift", "SluiceApp.swift", "Helper.swift", "ProfileBundle.swift", "ClaudeQuotaAlert.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if forbidden.contains(where: line.contains) || (line.contains("NSAlert()") && !ownAlerts.contains(name)) { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "see the rules above")
+    }
+
+    /// Everything moves with `DS.spring` or fades with `DS.highlight`, through `withMotion` and
+    /// `.motion`, which stay still with Reduce Motion: six durations were written by hand and most
+    /// calls ignored the setting.
+    func testMotionGoesThroughTheTwoTokens() throws {
+        let forbidden = try NSRegularExpression(pattern: #"withAnimation\(|\.animation\((?!DS\.motion|group\.members\.count)|\.ease(In|Out|InOut)\(duration|\.linear\(duration|context\.duration = [^\n]*0?\.\d"#)
+        var found: [String] = []
+        for (name, text) in try sources() where name != "DesignSystem.swift" {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if forbidden.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "use withMotion(DS.spring or DS.highlight) or .motion(_:value:)")
+    }
+
     /// Reorderable lists all drag the same way, and live figures all move the same way
     /// (`liveFigure`). A system `Table` reorders with the system's row drag
     /// (12.1: `TableRow(…).draggable` and the rows' insertion drop, `{ index, … in`), so its

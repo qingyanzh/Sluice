@@ -447,7 +447,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         if rect.minY >= view.minY + header, rect.maxY <= view.maxY { return }
         let top = max(-header, min(rect.midY - view.height / 2, table.frame.height - view.height))
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = RowInk.fade == 0 || clip.window == nil ? 0 : 0.3
+            context.duration = clip.window == nil ? 0 : DS.moveTime
             context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             clip.animator().setBoundsOrigin(NSPoint(x: 0, y: top))
         }

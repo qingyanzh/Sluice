@@ -90,7 +90,7 @@ struct SubscriptionsView: View {
                 VStack(alignment: .leading, spacing: DS.gap) {
                     if let error { ErrorText(raw: error).transition(.reveal) }
                     ForEach(core.subscriptionNotices) { notice in
-                        SubscriptionNoticeBanner(notice: notice) { withAnimation(DS.spring) { core.dismissSubscriptionNotice(notice) } }
+                        SubscriptionNoticeBanner(notice: notice) { withMotion(DS.spring) { core.dismissSubscriptionNotice(notice) } }
                             .transition(.reveal)
                     }
                     ForEach(sources) { source in
@@ -106,8 +106,8 @@ struct SubscriptionsView: View {
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-                .animation(DS.spring, value: core.subscriptionNotices)
-                .animation(DS.spring, value: sources.count)
+                .motion(DS.spring, value: core.subscriptionNotices)
+                .motion(DS.spring, value: sources.count)
             }
             .overlay {
                 if sources.isEmpty {
@@ -149,9 +149,9 @@ struct SubscriptionsView: View {
 
     private func update() {
         Task {
-            withAnimation(DS.spring) { error = nil }
+            withMotion(DS.spring) { error = nil }
             let failure = await core.updateSubscriptions()
-            withAnimation(DS.spring) { error = failure }
+            withMotion(DS.spring) { error = failure }
             refresh()
         }
     }
@@ -170,7 +170,7 @@ private struct SubscriptionNoticeBanner: View {
                 Text(SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(notice.change.at))))
                     .font(DS.footnote).foregroundStyle(DS.ink2)
                 Spacer(minLength: 8)
-                Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
+                Button(expanded ? "收起" : "查看变动") { withMotion(DS.spring) { expanded.toggle() } }
                     .inlineLink()
                 Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
@@ -271,7 +271,7 @@ private struct SubscriptionCard: View {
         .padding(DS.cardPadding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .glass(highlighted: hovering)
-        .animation(DS.highlight, value: hovering)
+        .motion(DS.highlight, value: hovering)
         .onHover { hovering = $0 }
         .contextMenu { ContextCommands(Self.menuEntries, commands) }
     }
@@ -481,7 +481,7 @@ private struct SkippedNodesRow: View {
                     }
                 }
                 Spacer()
-                Button(expanded ? "收起" : "查看节点") { withAnimation(DS.spring) { expanded.toggle() } }.inlineLink()
+                Button(expanded ? "收起" : "查看节点") { withMotion(DS.spring) { expanded.toggle() } }.inlineLink()
                 Button("拷贝详情") { copyText(skipped.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")) }.inlineLink()
             }
             if expanded {

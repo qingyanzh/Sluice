@@ -339,7 +339,7 @@ struct SavedAccountCard: View {
                 Button("切换", action: activate).fixedSize().disabled(!canSwitch).appHelp("退出并切换账号")
             }
             Menu { commands } label: {
-                Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly)
             }
             .roundMenu()
             .actionHelp("更多", detail: "刷新用量、修改备注或移除账号")
@@ -356,7 +356,7 @@ struct SavedAccountCard: View {
         }
         Button("修改备注…", action: rename)
         Divider()
-        Button("移除账号…", role: .destructive, action: remove)
+        Button("移除账号", role: .destructive, action: remove)
     }
 
     private func runRefresh() {
@@ -572,7 +572,7 @@ struct ThemeBar: View {
         }
         // Thin, as a measure beside its figure rather than a block of colour.
         .frame(height: height)
-        .animation(.easeOut(duration: 0.2), value: fraction)
+        .motion(DS.highlight, value: fraction)
     }
 }
 

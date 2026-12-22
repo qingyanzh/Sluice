@@ -54,7 +54,7 @@ import SwiftUI
         guard tracker.hasReadings || model.structure.isEmpty else { return }
         guard next != model else { return }
         if animated, next.structure != model.structure, !model.structure.isEmpty {
-            withAnimation(.easeOut(duration: 0.25)) { model = next }
+            withMotion(DS.highlight) { model = next }
         } else {
             model = next
         }

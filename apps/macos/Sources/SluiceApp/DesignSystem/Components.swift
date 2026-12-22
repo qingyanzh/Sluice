@@ -48,7 +48,7 @@ struct IconTile: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: size, height: size)
-            .animation(DS.highlight, value: on)
+            .motion(DS.highlight, value: on)
             // Decorative: the label next to it already says what it is.
             .accessibilityHidden(true)
     }
@@ -474,7 +474,7 @@ struct ResizablePane<Content: View>: View {
                         resize.end()
                         if hovering { NSCursor.pop(); hovering = false }
                     }
-                    .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
+                    .onTapGesture(count: 2) { withMotion(DS.spring) { stored = Double(defaultWidth) } }
                     .appHelp(L("拖动调整宽度，双击恢复默认"))
             }
     }

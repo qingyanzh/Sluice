@@ -213,7 +213,7 @@ struct QuotaAlertEditor: View {
             .padding(.top, 16)
             // Off: the controls dim themselves; the words go to `inkFaint`, no opacity on text.
             .disabled(!on)
-            .animation(DS.highlight, value: on)
+            .motion(DS.highlight, value: on)
         }
         .padding(16)
         .frame(width: 360)
@@ -231,7 +231,7 @@ struct QuotaAlertEditor: View {
         draft = nil
         let value = QuotaAlertLine.clamped(value)
         guard on, value != threshold else { return }
-        withAnimation(DS.spring) { threshold = value }
+        withMotion(DS.spring) { threshold = value }
         changed()
     }
 }

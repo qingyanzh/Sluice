@@ -79,9 +79,8 @@ struct AccountExtensionCard: View {
             }
         }
         .sheet(isPresented: $uninstalling) { uninstallSheet }
-        .confirmationDialog(Text(L(manager.kind.consentTitle)),
-                            isPresented: Binding(get: { pendingInstall != nil }, set: { if !$0 { pendingInstall = nil } }),
-                            titleVisibility: .visible) {
+        .alert(Text(L(manager.kind.consentTitle)),
+                            isPresented: Binding(get: { pendingInstall != nil }, set: { if !$0 { pendingInstall = nil } })) {
             Button("继续安装") {
                 manager.recordCredentialConsent()
                 if let action = pendingInstall { pendingInstall = nil; Task { await action() } }

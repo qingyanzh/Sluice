@@ -127,7 +127,7 @@ struct NewProfileSheet: View {
         // the content's height (a long subscription list scrolls instead of leaving the screen).
         .fittedSheet(width: 620)
         .disabled(busy).interactiveDismissDisabled(busy)
-        .animation(DS.spring, value: mode)
+        .motion(DS.spring, value: mode)
         .onAppear { mode = initialMode }
         .task { if core.catalogNodes.isEmpty { await core.loadNodeCatalog() } }
     }
@@ -375,7 +375,7 @@ struct CompactSegmented<T: Hashable>: View {
 
     var body: some View {
         // The system's segmented control, as every other switch between views.
-        Picker("", selection: $selection.animation(DS.spring)) {
+        Picker("", selection: $selection.animation(DS.motion(DS.spring))) {
             ForEach(options, id: \.0) { value, title in Text(title).tag(value) }
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()

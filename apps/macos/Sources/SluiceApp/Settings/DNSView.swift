@@ -97,7 +97,7 @@ struct DNSCacheView: View {
             .alternatingRowBackgrounds(TableStripes.shown(rows.count))
             .id(batch.number(for: rows.map(\.id)))
             .opacity(rows.isEmpty ? 0 : 1)
-            .animation(DS.highlight, value: rows.isEmpty)
+            .motion(DS.highlight, value: rows.isEmpty)
             .overlay {
                 if core.state != .running {
                     if core.state == .starting {

@@ -158,11 +158,11 @@ struct EgressGuardView: View {
             .environment(core)
         }
         .alert(String(format: L("移除 %@ 的出口守护"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("取消", role: .cancel) { removing = nil }
             Button("移除", role: .destructive) {
                 if let entry = removing { Task { error = await core.updateGuard { $0.entries.removeAll { $0.name == entry.name } } } }
                 removing = nil
             }
+            Button("取消", role: .cancel) { removing = nil }
         } message: { Text("移除后按普通规则转发，可能直连") }
     }
 
@@ -218,7 +218,7 @@ struct EgressGuardView: View {
             // The activity page's lead: the same mark and title size (`LeadMark`, `DS.display`).
             LeadMark(symbol: overall.icon, verdict: overall.verdict)
             VStack(alignment: .leading, spacing: 4) {
-                Text(L(overall.title)).font(DS.display).contentTransition(.opacity).animation(DS.spring, value: overall.title)
+                Text(L(overall.title)).font(DS.display).contentTransition(.opacity).motion(DS.spring, value: overall.title)
                 // Two lines, as the activity card: what stands, then what falls short in a word in
                 // the attention colour, its whole reason on hover and in the 拦截 options' notes.
                 (Text(verbatim: overall.subline).foregroundStyle(DS.ink2)
@@ -264,14 +264,14 @@ struct EgressGuardView: View {
         }
     }
 
-    /// 立即检测 and 添加守护, as Finder's toolbar items.
+    /// 重新检测 and 添加守护, as Finder's toolbar items.
     @ViewBuilder fileprivate func toolbarItems(_ settings: EgressGuardSettings) -> some View {
         PageItem("guard.check") {
             Button { Task { await core.refreshGuardFully() } } label: {
-                Label("立即检测", systemImage: state.checking ? "hourglass" : "arrow.clockwise")
+                Label("重新检测", systemImage: state.checking ? "hourglass" : "arrow.clockwise")
             }
             .disabled(settings.entries.isEmpty || core.state != .running || state.checking)
-            .actionHelp("立即检测", detail: core.state == .running ? "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" : "仅在 Sluice 运行时可检测")
+            .actionHelp("重新检测", detail: core.state == .running ? "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" : "仅在 Sluice 运行时可检测")
         }
         PageItem("guard.add") {
             let open = EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }
@@ -482,7 +482,7 @@ private struct AddGuardList: View, @MainActor Equatable {
                     Divider().padding(.vertical, 4)
                     ListRow(title: L("更多服务"), trailing: showsMore ? "chevron.up" : "chevron.down", secondary: true) {
                         Image(systemName: "square.grid.2x2").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2).frame(width: 20, height: 20)
-                    } action: { withAnimation(DS.spring) { showsMore.toggle() } }
+                    } action: { withMotion(DS.spring) { showsMore.toggle() } }
                     if showsMore {
                         ForEach(more) { preset in
                             ListRow(title: L(preset.title)) { GuardIcon(entry: preset.entry(policy: "", expect: []), size: 20) } action: { choose(preset) }

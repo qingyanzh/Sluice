@@ -121,8 +121,8 @@ struct PickerRow<Leading: View>: View {
         }
         .buttonStyle(.plain)
         .disabled(takenNote != nil)
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
-        .animation(DS.spring, value: ticked)
+        .onHover { inside in withMotion(DS.highlight) { hovering = inside } }
+        .motion(DS.spring, value: ticked)
     }
 }
 

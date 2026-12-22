@@ -204,7 +204,7 @@ extension Core {
         }
     }
 
-    /// “立即检测” on the guard page: everything the page shows is read again, not only the
+    /// “重新检测” on the guard page: everything the page shows is read again, not only the
     /// exits. The kill switch state, a conflict with another proxy app (gone once it quits:
     /// the kill switch is tried again), leaks and notices about situations that no longer
     /// hold are cleared; whatever still holds is reported afresh.
@@ -275,7 +275,7 @@ extension Core {
         guard settings.strict, !settings.entries.isEmpty else { return nil }
         if !summary.enhancedMode { return L("严格模式需开启增强模式，否则部分应用将绕过 Sluice") }
         if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive {
-            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出后点按“立即检测”") }
+            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出后点按“重新检测”") }
             return L("断网保护未开启")
         }
         return nil

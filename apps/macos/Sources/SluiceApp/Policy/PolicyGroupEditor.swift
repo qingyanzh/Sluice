@@ -71,7 +71,6 @@ struct GroupConfigSheet: View {
     /// Drags reordering the members and the network conditions (`ListReorder`).
     @State private var memberDrag = ReorderState()
     @State private var conditionDrag = ReorderState()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var title: String { isNew ? "新建策略组" : "编辑策略组" }
 
@@ -430,7 +429,7 @@ struct GroupConfigSheet: View {
     private func dynamicToggle(_ name: String) -> some View {
         let on = group.sources.contains(name)
         return Toggle(isOn: Binding(get: { on }, set: { include in
-            withAnimation(DS.spring) {
+            withMotion(DS.spring) {
                 if include { group.sources.append(name) } else { group.sources.removeAll { $0 == name } }
             }
         })) {
@@ -457,7 +456,7 @@ struct GroupConfigSheet: View {
                     .inlineLink().disabled(group.members.isEmpty)
                 if !group.members.isEmpty && !choosingMembers {
                     // The same link as 批量选择 beside it.
-                    Button("清空") { withAnimation(DS.spring) { group.members.removeAll() } }.inlineLink()
+                    Button("清空") { withMotion(DS.spring) { group.members.removeAll() } }.inlineLink()
                 }
             }
             if choosingMembers {
@@ -474,7 +473,7 @@ struct GroupConfigSheet: View {
             if !group.sources.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     FlowChips(items: group.sources) { name in
-                        withAnimation(DS.spring) { group.sources.removeAll { $0 == name } }
+                        withMotion(DS.spring) { group.sources.removeAll { $0 == name } }
                     }
                     HStack(spacing: 8) {
                         Text("节点过滤").font(DS.footnote).foregroundStyle(DS.ink2)
@@ -499,7 +498,7 @@ struct GroupConfigSheet: View {
                                         allows: { ids, gap in ListReorder.reordered(Array(members.indices), moving: ids, gap: gap) != nil },
                                         perform: { ids, gap in
                                             guard let order = ListReorder.reordered(Array(members.indices), moving: ids, gap: gap) else { return false }
-                                            withAnimation(reduceMotion ? nil : DS.spring) { group.members = order.map { members[$0] } }
+                                            withMotion(DS.spring) { group.members = order.map { members[$0] } }
                                             return true
                                         },
                                         preview: { ids in ReorderPreview(title: subscriptionNodeLabel(member), count: ids.count) })
@@ -516,8 +515,8 @@ struct GroupConfigSheet: View {
             }
         }
         .padding(12)
-        .animation(group.members.count < 20 ? DS.spring : nil, value: group.members)
-        .animation(DS.spring, value: group.sources)
+        .animation(group.members.count < 20 ? DS.motion(DS.spring) : nil, value: group.members)
+        .motion(DS.spring, value: group.sources)
     }
 
     /// What a drag started on a member moves: the chosen members when choosing several and it
@@ -575,12 +574,12 @@ struct GroupConfigSheet: View {
     private func add(_ ids: [String]) {
         var seen = Set(group.members)
         let additions = ids.filter { $0 != group.name && seen.insert($0).inserted }
-        if additions.count < 20 { withAnimation(DS.spring) { group.members += additions } }
+        if additions.count < 20 { withMotion(DS.spring) { group.members += additions } }
         else { group.members += additions }
     }
 
     private func remove(_ id: String) {
-        withAnimation(DS.spring) { group.members.removeAll { $0 == id } }
+        withMotion(DS.spring) { group.members.removeAll { $0 == id } }
     }
 
     static func subscriptionSources(in catalog: SubscriptionCatalog) -> [String] {
