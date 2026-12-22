@@ -2546,8 +2546,6 @@
 "已删除 %@" = "Deleted %@";
 "已删除「%@」" = "Deleted “%@”";
 "设备分流" = "Route This Device";
-"已切换到其他配置，无法撤销" = "Switched to another profile; cannot undo";
-"配置在删除后又被修改，无法撤销" = "The profile changed after the deletion; cannot undo";
 "有未读" = "Unread";
 "通知" = "Notifications";
 "历史版本…" = "Version History…";
@@ -4001,3 +3999,14 @@
 "其他 1 个应用" = "1 other app";
 "1 分钟" = "1 min";
 "10 分钟" = "10 min";
+"移动规则" = "Move Rules";
+"修改规则" = "Change Rules";
+"删除条目" = "Delete Entry";
+"添加条目" = "Add Entry";
+"编辑条目" = "Edit Entry";
+"修改 DNS 设置" = "Change DNS Settings";
+"修改 HTTPS 解密" = "Change HTTPS Decryption";
+"恢复历史版本" = "Restore Earlier Version";
+"重做" = "Redo";
+"已切换到其他配置，无法撤销或重做" = "Another profile is in use now, so this cannot be undone or redone";
+"配置之后又被修改，无法撤销或重做" = "The profile was changed since, so this cannot be undone or redone";

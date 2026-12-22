@@ -158,7 +158,7 @@ struct RuleView: View {
                 else if let before = edit.before { updated.insertRule(rule, before: before) }
                 else { updated.setRule(rule, at: edit.line) }
                 // The rule just added or changed is selected and scrolled to once it is in the list.
-                saveRules(updated.serialise(), expected: edit.snapshot,
+                saveRules(updated.serialise(), expected: edit.snapshot, undo: edit.line == nil ? "添加规则" : "编辑规则",
                           select: [Self.key(type: rule.type, value: rule.isFinal ? "" : rule.value, policy: rule.policy)])
                 return nil
             }
@@ -556,7 +556,7 @@ struct RuleView: View {
         let text = core.readConfig()
         guard let updated = ManagedRules.setSkipped(id, source: source, skip, in: text) else { return }
         Task {
-            if let error = await core.saveConfig(updated, expected: text) { rulesLoadError = error } else { await load() }
+            if let error = await core.saveConfig(updated, expected: text, undo: .named("修改规则")) { rulesLoadError = error } else { await load() }
         }
     }
 
@@ -600,7 +600,7 @@ struct RuleView: View {
         let ids = updated.rules.filter { !$0.value.isFinal }.map(\.id)
         guard let index = ids.firstIndex(of: line), ids.indices.contains(index + offset) else { return }
         updated.move(line, by: offset, in: "Rule")
-        saveRules(updated.serialise(), expected: edit.snapshot,
+        saveRules(updated.serialise(), expected: edit.snapshot, undo: "移动规则",
                   select: [Self.key(type: edit.rule.type, value: edit.rule.value, policy: edit.rule.policy)])
     }
 
@@ -669,7 +669,7 @@ struct RuleView: View {
         // After the reload the rows are numbered by place: the moved ones are where they landed.
         let landed = Set(order.enumerated().filter { ids.contains($0.element) }.map { $0.offset + 1 })
         Task {
-            if let error = await core.saveConfig(text, expected: snapshot) {
+            if let error = await core.saveConfig(text, expected: snapshot, undo: .named("移动规则")) {
                 rulesLoadError = error
                 await load()
             } else {
@@ -692,11 +692,11 @@ struct RuleView: View {
         let after = updated.serialise()
         collapse(removing)
         Task {
-            if let error = await core.saveConfig(after, expected: snapshot) { rulesLoadError = error; await load() }
+            if let error = await core.saveConfig(after, expected: snapshot, undo: .named("删除规则")) { rulesLoadError = error; await load() }
             else {
                 rulesLoadError = nil
                 await load()
-                core.offerUndo(String(format: L("已删除 %lld 条规则"), edits.count), before: snapshot, after: after)
+                core.offerUndo(String(format: L("已删除 %lld 条规则"), edits.count))
             }
         }
     }
@@ -704,9 +704,9 @@ struct RuleView: View {
     /// Writes the rules and reloads the list; `select` (rule keys, `RuleView.key`) become the
     /// selection afterwards and the first is scrolled to, so the rules a change touched are the
     /// ones marked, wherever they landed.
-    private func saveRules(_ text: String, expected: String, select keys: [String] = []) {
+    private func saveRules(_ text: String, expected: String, undo: String, select keys: [String] = []) {
         Task {
-            if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error; await load() }
+            if let error = await core.saveConfig(text, expected: expected, undo: .named(undo)) { rulesLoadError = error; await load() }
             else {
                 rulesLoadError = nil
                 await load()
@@ -815,7 +815,7 @@ struct RuleView: View {
         guard let snapshot = moving.first.flatMap({ localLines[$0]?.snapshot }),
               let text = Self.movedToEdge(rows: rules, local: localLines, moving: moving, top: top) else { return }
         let keys = rules.filter { moving.contains($0.id) }.map { Self.key(type: $0.type, value: $0.value, policy: $0.policy) }
-        saveRules(text, expected: snapshot, select: keys)
+        saveRules(text, expected: snapshot, undo: "移动规则", select: keys)
     }
 
     /// The profile with the local rules `moving` put first in [Rule] (ahead of every source's
@@ -847,11 +847,11 @@ struct RuleView: View {
         let after = updated.serialise()
         collapse(Set(localLines.filter { $0.value.line == line }.map(\.key)))
         Task {
-            if let error = await core.saveConfig(after, expected: edit.snapshot) { rulesLoadError = error; await load() }
+            if let error = await core.saveConfig(after, expected: edit.snapshot, undo: .named("删除规则")) { rulesLoadError = error; await load() }
             else {
                 rulesLoadError = nil
                 await load()
-                core.offerUndo("已删除规则 \(edit.rule.type)", before: edit.snapshot, after: after)
+                core.offerUndo("已删除规则 \(edit.rule.type)")
             }
         }
     }
@@ -860,7 +860,7 @@ struct RuleView: View {
         let text = core.readConfig()
         let updated = skipped.keys.reduce(text) { text, source in ManagedRules.clearSkipped(source: source, in: text) }
         Task {
-            if let error = await core.saveConfig(updated, expected: text) { rulesLoadError = error } else { await load() }
+            if let error = await core.saveConfig(updated, expected: text, undo: .named("修改规则")) { rulesLoadError = error } else { await load() }
         }
     }
 
@@ -979,7 +979,7 @@ struct LocalRulesSheet: View {
         saving = true; error = nil
         Task {
             defer { saving = false }
-            if let message = await core.saveConfig(text, expected: original) { error = message } else { dismiss() }
+            if let message = await core.saveConfig(text, expected: original, undo: .named("批量编辑规则")) { error = message } else { dismiss() }
         }
     }
 }

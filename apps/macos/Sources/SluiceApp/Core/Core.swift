@@ -477,6 +477,9 @@ final class Core {
     var undoOffer: UndoOffer?
     /// The last offer taken back, from the toast or 编辑 → 撤销: neither runs it twice.
     var undoneOffer: UUID?
+    @ObservationIgnored var undoneOfferRestores = false
+    /// The last thing the window's undo manager should know (`UndoMenuBridge`).
+    var undoSignal: UndoSignal?
     /// Bumped when an undo writes the profile back, so pages that show it read it again.
     var configRevision = 0
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.

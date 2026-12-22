@@ -125,7 +125,7 @@ struct DNSSettingsView: View {
         if let problem = next.problem { error = problem; return }
         saving = true; error = nil
         Task {
-            error = await core.saveConfig(next.applied(to: snapshot), expected: snapshot)
+            error = await core.saveConfig(next.applied(to: snapshot), expected: snapshot, undo: .named("修改 DNS 设置"))
             saving = false
             if error == nil { core.setFormDraft("dns", nil) }
             reload()

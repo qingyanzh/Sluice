@@ -170,7 +170,7 @@ private struct RewriteMitmSection: View {
         let next = edited
         saving = true; error = nil
         Task {
-            error = await core.saveConfig(RewriteMitmConfig.applying(next, to: snapshot), expected: snapshot)
+            error = await core.saveConfig(RewriteMitmConfig.applying(next, to: snapshot), expected: snapshot, undo: .named("修改 HTTPS 解密"))
             saving = false
             if error == nil { core.setFormDraft("mitm", nil) }
             reloaded()

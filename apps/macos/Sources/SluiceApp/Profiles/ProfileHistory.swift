@@ -325,7 +325,7 @@ struct ProfileHistorySheet: View {
         Task {
             defer { busy = false }
             // A normal checked save: the core validates it, and the current text is kept first.
-            if let failure = await core.saveConfig(text, expected: expected) { error = failure; return }
+            if let failure = await core.saveConfig(text, expected: expected, undo: .named("恢复历史版本")) { error = failure; return }
             dismiss()
         }
     }

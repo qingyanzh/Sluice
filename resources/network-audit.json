@@ -1176,7 +1176,7 @@
           "followTemplateRenames",
           "Task { @MainActor in",
           1,
-          "ccd375d052963da2d8fc7c06a1b3de6df91b1f0494ef9eabd5439a0fa0bcc3b0"
+          "6f05f77cc2554b7e14d668408eb5ba838c1636fed1e40e5fdc5c2940fc756f4a"
         ],
         [
           "async",
@@ -1661,14 +1661,21 @@
         ],
         [
           "async",
-          "undo",
+          "register",
+          "Task { @MainActor in await core.replay(edit, undoing: undoing) }",
+          1,
+          "e4bd31712bea429e161a7fbea47ee58eed1e4418e8125c355b1d4e63be695d4d"
+        ],
+        [
+          "async",
+          "replay",
           ".task(id: offer.id) {",
           1,
           "227d3142de5469a6c8bc5357a49dd2cdcf520f14758de8fce05af64fe34be0e4"
         ],
         [
           "async",
-          "undo",
+          "replay",
           "Button(\"撤销\") { Task { await core.undo(offer) } }",
           1,
           "d4cf4e906d9ece92063400f9ae95909527a06b1debd24f57c7f41c4d0e13483b"
@@ -3285,7 +3292,7 @@
           "run",
           "Task {",
           1,
-          "a35344b534033257831280c24e233affbecc2d0cf9d375ca999c2c74e0e423a1"
+          "cd17d090351c081b1156be0839aa3481f2b550d56b7f437e02e15bd7341e46e3"
         ],
         [
           "async",
@@ -3360,7 +3367,7 @@
           "delete",
           "Task {",
           1,
-          "b2a9d1e87f24468824e088c5454375e96ed31e97c3917debc7eed97a601d19d2"
+          "1cc39e9ca8f144352cb8186f48e78f1a62f2b0ec8807844f4d12a4d804ad1258"
         ],
         [
           "async",
@@ -3414,7 +3421,7 @@
           "restore",
           "Task {",
           1,
-          "ecc412fc58c87cf3e1f75f9b5452d930481229b026370b222a84315e657d9f20"
+          "cb8f322b253248f1ead6c8a3b1c81598a09654edbdf07d2b7fe956f063952271"
         ]
       ]
     },
@@ -3522,7 +3529,7 @@
           "save",
           "Task {",
           1,
-          "2209ed2c8ae557519de1239ebecb9ff9d5788766df018d63cc8edc4055b99d0e"
+          "15591da76321d3b8b26fb42cdd82b345681c141f596727788de1984897258b9f"
         ]
       ]
     },
@@ -3652,49 +3659,49 @@
           "delete",
           "Task {",
           1,
-          "760f49482899c2d2249fe331575ebc8416e70e9a09319065f49aef55b8e8b00d"
+          "314516d84496ba9bc33307e04176304e1cba76478f64fbb266c5a984ce57f428"
         ],
         [
           "async",
           "deleteRules",
           "Task {",
           1,
-          "eb838c2b0b1fb303d95038c2c2d6776edee5fb6a92ea7f155b7ba6585b2d5cbc"
+          "4619e1da86e6cfe09de6507c2a582b314e1f5e539b31be613931ab6b83c68632"
         ],
         [
           "async",
           "dropRules",
           "Task {",
           1,
-          "154f6b091b5e9e24c2544abf8a9725e3acf678e3765ad5ce4c272e76a7a00ba8"
+          "e274904d54f4a3ddd3c2b258d3e08888d1017a261c1e6588cdeb87d04f1f8b32"
         ],
         [
           "async",
           "restoreSkipped",
           "Task {",
           1,
-          "eb172136a9a53b8f8bf61fb3784fc2266b6daf625bbec86a8057e8979024a742"
+          "88a3a4dd71ae5a626b34f5a14a4eb62f530e0ffc7e4ddadac0496766ecd31359"
         ],
         [
           "async",
           "save",
           "Task {",
           1,
-          "950fc703d6386ad2cde01a51aa642a1eef49b146445a9c9a97c8a8d91f7109e7"
+          "b956d66b85322523f217e37dc0f2a3ed85fdf55c16278182dc404ceb0a32dfcb"
         ],
         [
           "async",
           "saveRules",
           "Task {",
           1,
-          "ee086e47f3df4b091ca6391ce2e327047bea29264dcca103c194b7c08164681d"
+          "3ec40c5745a8886abeff6c6d8f7db1242e44d3482ce9ef8d4ee0e13a71227ac9"
         ],
         [
           "async",
           "setSkipped",
           "Task {",
           1,
-          "eb172136a9a53b8f8bf61fb3784fc2266b6daf625bbec86a8057e8979024a742"
+          "88a3a4dd71ae5a626b34f5a14a4eb62f530e0ffc7e4ddadac0496766ecd31359"
         ],
         [
           "callback",
@@ -3866,7 +3873,7 @@
           "save",
           "Task {",
           1,
-          "cc5cf045456212dddf3836c1dc8ceb5ad461905e81e8130105f83b3695c7f6c5"
+          "f318881d104724d924ce1fd892d74b38d7bd1c4bc5972c0aca2d1dc284c72fab"
         ]
       ]
     },

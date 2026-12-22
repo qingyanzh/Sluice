@@ -269,7 +269,7 @@ struct ConfigView: View {
         Task {
             defer { draft.busy = false }
             if save {
-                let error = await core.saveConfig(submitted, expected: expected)
+                let error = await core.saveConfig(submitted, expected: expected, undo: .none)
                 let disk = core.readConfig()
                 if disk == submitted { draft.saved = submitted }
                 draft.changedOnDisk = disk != draft.saved

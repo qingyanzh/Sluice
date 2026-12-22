@@ -61,7 +61,7 @@ struct ProfileConfigSection: View {
         busy = true
         Task {
             error = await save(nil, request: request)
-            if error == nil { core.offerUndo("已删除 \(row.columns.first ?? title)", before: request.snapshot, after: core.readConfig()) }
+            if error == nil { core.offerUndo("已删除 \(row.columns.first ?? title)") }
             busy = false
         }
     }
@@ -69,7 +69,7 @@ struct ProfileConfigSection: View {
     private func save(_ line: String?, request: ProfilePageEdit) async -> String? {
         guard core.configPath == request.path, core.readConfig() == request.snapshot, core.canChangeProfile else { return L("配置已切换、更新或正在应用，关闭后重新编辑") }
         let updated = ProfilePageConfig(text: request.snapshot).setting(line, at: request.line, in: section)
-        let result = await core.saveConfig(updated, expected: request.snapshot)
+        let result = await core.saveConfig(updated, expected: request.snapshot, undo: .named(line == nil ? "删除条目" : request.line == nil ? "添加条目" : "编辑条目"))
         if core.configPath == request.path { reloaded() }
         return result
     }
