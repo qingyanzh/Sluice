@@ -84,9 +84,9 @@ base = 'http://' + address
 
 def request(path, post=False):
     req = urllib.request.Request(base + path, method='POST' if post else 'GET')
-    if post:
-        directory = Path(os.environ.get('SLUICE_API_TOKEN_DIR', Path.home() / 'Library/Application Support/Sluice'))
-        req.add_header('Authorization', 'Bearer ' + (directory / f'api-token-{parsed.port}').read_text())
+    # Reads need the token as well.
+    directory = Path(os.environ.get('SLUICE_API_TOKEN_DIR', Path.home() / 'Library/Application Support/Sluice'))
+    req.add_header('Authorization', 'Bearer ' + (directory / f'api-token-{parsed.port}').read_text().strip())
     with client.open(req, timeout=20) as response:
         return json.load(response)
 

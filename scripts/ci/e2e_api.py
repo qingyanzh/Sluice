@@ -161,6 +161,12 @@ class Download:
         self.stderr.close()
 
 
+def authorization(api):
+    """The header every endpoint but a bare /v1/status needs, for the core at `api` (host:port)."""
+    directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
+    return {"Authorization": "Bearer " + (directory / f"api-token-{api.rsplit(':', 1)[1]}").read_text().strip()}
+
+
 class Checks:
     def __init__(self, api, socks, work):
         self.api, self.socks, self.work = api, socks, work
@@ -177,11 +183,7 @@ class Checks:
             path += "?" + urllib.parse.urlencode(query)
         conn = http.client.HTTPConnection(self.api, timeout=12)
         try:
-            headers = {}
-            # Every endpoint but /v1/status needs the token.
-            directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
-            headers["Authorization"] = "Bearer " + (directory / f"api-token-{self.api.rsplit(':', 1)[1]}").read_text()
-            conn.request(method, path, body=b"" if method == "POST" else None, headers=headers)
+            conn.request(method, path, body=b"" if method == "POST" else None, headers=authorization(self.api))
             response = conn.getresponse()
             data = json.loads(response.read())
             self.transcript.write(json.dumps({"time": time.time(), "method": method,
@@ -394,7 +396,7 @@ def wait_for_traffic(api):
     def sample():
         conn = http.client.HTTPConnection(api, timeout=2)
         try:
-            conn.request("GET", "/v1/connections/active")
+            conn.request("GET", "/v1/connections/active", headers=authorization(api))
             response = conn.getresponse()
             data = json.loads(response.read())
             require(response.status == 200, str(data))
@@ -423,6 +425,7 @@ def main(api, socks, directory):
         try:
             stream = subprocess.Popen(["curl", "--disable", "--fail", "--silent", "--show-error",
                                        "--no-buffer", "--noproxy", "*", "--max-time", "100",
+                                       "--header", f"Authorization: {authorization(api)['Authorization']}",
                                        f"http://{api}/v1/events"], stdout=out, stderr=err, env=CURL_ENV)
             checks.run("SSE subscription", lambda: eventually(
                 lambda: ": sluice events" in (work / "events.sse").read_text(), timeout=5))

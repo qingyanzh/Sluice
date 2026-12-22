@@ -38,12 +38,12 @@ def check(name, ok, detail=""):
 events = subprocess.Popen(["curl", "-sN", "-m", "8", "-H", bearer, f"http://{api}/v1/events"], stdout=subprocess.PIPE)
 call("POST", "/v1/policies/P?select=SS-AES256")
 dl = subprocess.Popen(["curl", "-s", "-m", "60", "--limit-rate", "1M", "-o", "/dev/null", "-w", "%{size_download}",
-                       "--socks5-hostname", f"127.0.0.1:{socks}", "https://speed.cloudflare.com/__down?bytes=50000000"],
+                       "--socks5-hostname", f"127.0.0.1:{socks}", "https://cachefly.cachefly.net/50mb.test"],
                       stdout=subprocess.PIPE)
 time.sleep(4)
 
 _, active = call("GET", "/v1/connections/active")
-mine = [c for c in active if c["target"].startswith("speed.cloudflare.com")]
+mine = [c for c in active if c["target"].startswith("cachefly.cachefly.net")]
 c = mine[0] if mine else {}
 check("connections/active", bool(mine) and c["chain"] == ["P", "SS-AES256"] and c["down"] > 0
       and c["rate_down"] > 0 and c["policy"] == "P" and c["start_ms"] > 0, json.dumps(c))

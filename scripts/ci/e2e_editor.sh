@@ -52,9 +52,9 @@ http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def api(endpoint, method="GET", artifact=None):
     request = urllib.request.Request(base + endpoint, method=method)
-    if method != "GET":
-        directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
-        request.add_header("Authorization", "Bearer " + (directory / f"api-token-{addr.rsplit(':', 1)[1]}").read_text())
+    # Reads need the token as well.
+    directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
+    request.add_header("Authorization", "Bearer " + (directory / f"api-token-{addr.rsplit(':', 1)[1]}").read_text().strip())
     with http.open(request, timeout=30) as response:
         data = response.read()
     if artifact:

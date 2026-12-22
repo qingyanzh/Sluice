@@ -37,12 +37,18 @@ cat > "$work/sluice.conf" <<EOF
 [General]
 socks5-listen = 127.0.0.1:16553
 api-listen = 127.0.0.1:16570
+[Subscription]
+Clash = policy-path=$source_url/clash
+Gzip = policy-path=$source_url/gzip
+Redirect = policy-path=$source_url/redirect
+Surge = policy-path=$source_url/surge
+Denied = policy-path=$source_url/clash, user-agent=curl/8
 [Proxy Group]
-Clash = select, policy-path=$source_url/clash
-Gzip = select, policy-path=$source_url/gzip
-Redirect = select, policy-path=$source_url/redirect
-Surge = select, policy-path=$source_url/surge
-Denied = select, policy-path=$source_url/clash, user-agent=curl/8
+Clash = select, use=Clash
+Gzip = select, use=Gzip
+Redirect = select, use=Redirect
+Surge = select, use=Surge
+Denied = select, use=Denied
 P = select, Clash, Gzip, Redirect, Surge
 [Rule]
 FINAL,P
@@ -79,7 +85,7 @@ for attempt in range(40):
 PY
 kill -0 "$sing_box_pid"
 RUST_LOG=sluice=debug ./target/release/sluice run "$work/sluice.conf" > ci-logs/subscription-sluice.log 2>&1 &
-wait_http "$api/v1/policies" "$!"
+wait_http "$api/v1/status" "$!"
 
 python3 -I - "$api" "$source_url" <<'PY' | tee ci-logs/subscription-checks.log
 import json
@@ -96,10 +102,10 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def call(method, path):
+    # Reads need the token as well.
     req = urllib.request.Request(api + path, method=method)
-    if method != "GET":
-        directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
-        req.add_header("Authorization", "Bearer " + (directory / f"api-token-{api.rsplit(':', 1)[1]}").read_text())
+    directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
+    req.add_header("Authorization", "Bearer " + (directory / f"api-token-{api.rsplit(':', 1)[1]}").read_text().strip())
     with opener.open(req, timeout=10) as response:
         assert response.status == 200, (path, response.status)
         return json.load(response)
@@ -120,13 +126,13 @@ check("all subscription groups reported", set(subs) == {"Clash", "Gzip", "Redire
 
 expected_metadata = {"upload": 1, "download": 2, "total": 1073741824,
                      "expire": 4102444800, "update_interval_hours": 24}
-# The same two YAML node names occur in three independent sources. Expansion
-# disambiguates later imports, and every group's exact options must survive.
+# The same two YAML node names occur in three independent sources. Each node carries its
+# source's name, and every group's exact options must survive.
 expected_nodes = {
-    "Clash": ["AnyTLS-A", "AnyTLS-B"],
-    "Gzip": ["AnyTLS-A 2", "AnyTLS-B 2"],
-    "Redirect": ["AnyTLS-A 3", "AnyTLS-B 3"],
-    "Surge": ["Surge-AnyTLS"],
+    "Clash": ["@Clash/AnyTLS-A", "@Clash/AnyTLS-B"],
+    "Gzip": ["@Gzip/AnyTLS-A", "@Gzip/AnyTLS-B"],
+    "Redirect": ["@Redirect/AnyTLS-A", "@Redirect/AnyTLS-B"],
+    "Surge": ["@Surge/Surge-AnyTLS"],
 }
 paths = {"Clash": "/clash", "Gzip": "/gzip", "Redirect": "/redirect", "Surge": "/surge"}
 for group, nodes in expected_nodes.items():
