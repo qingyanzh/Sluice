@@ -652,7 +652,7 @@ struct SystemSearchField: NSViewRepresentable {
     /// an inspector): the column opens or closes now, beside the page being left. AppKit lays the
     /// whole window out as a column opens or closes; done once the new page was there, that page
     /// was laid out twice, and a switch between a page with an inspector and one without held the
-    /// app for 341 ms instead of 250 (VM release build, 12-22). Nothing is drawn in between.
+    /// app 8 to 18 % longer (模块 and 节点: 300 ms instead of 246; VM release build, 12-22). Nothing is drawn in between.
     func prepare(for next: String?) {
         guard let next else {
             if owner != nil { setColumnCollapsed(true) }

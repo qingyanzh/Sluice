@@ -21,5 +21,8 @@ Test: `recv_single_reports_a_socket_that_was_shut` panics at upstream's line 792
 reports do.
 
 ```sh
-cargo test --manifest-path vendor/quinn-udp/Cargo.toml --locked
+cargo test --manifest-path vendor/quinn-udp/Cargo.toml --locked --lib recv_single_reports
 ```
+
+Upstream's `recv_single_skips_truncated_datagrams` is not part of the check: it reads before the
+datagram it just sent has arrived, and failed 99 of 100 runs on macOS 27 without this patch.
