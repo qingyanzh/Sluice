@@ -55,6 +55,16 @@ import os
         Core(defaults: defaults, profilesDirectory: directory.appendingPathComponent("profiles"))
     }
 
+    /// Tests and previews: this Mac's own profile is neither read nor created.
+    func testAModelWithItsOwnProfilesStartsFromTheStarter() throws {
+        defaults.removeObject(forKey: "configPath")
+        let profiles = directory.appendingPathComponent("own-profiles")
+        let core = Core(defaults: defaults, profilesDirectory: profiles)
+        XCTAssertEqual(core.profileNames, ["Default"])
+        XCTAssertEqual(URL(fileURLWithPath: core.configPath).deletingLastPathComponent().standardizedFileURL, profiles.standardizedFileURL)
+        XCTAssertEqual(try String(contentsOfFile: core.configPath, encoding: .utf8), Core.starterConfig)
+    }
+
     @MainActor
     func testIsolatedModelDoesNotDiscoverProcessesOrReplaceLicenseOwner() async throws {
         let previous = LicenseManager.shared.onLapse

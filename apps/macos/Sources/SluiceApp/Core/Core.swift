@@ -663,9 +663,11 @@ final class Core {
         if discoverExisting { ClaudeDefaultAccount.migrate(defaults) }
         if let data = defaults.data(forKey: "subscriptionTraffic.v1"),
            let ledger = try? JSONDecoder().decode(SubscriptionTrafficLedger.self, from: data) { subscriptionTraffic = ledger }
-        configPath = defaults.string(forKey: "configPath") ?? Core.defaultConfigPath
+        // A model given its own profiles starts from the starter among them, never from this Mac's.
+        let firstConfig = profilesDirectory?.appendingPathComponent("Default.conf").path ?? Core.defaultConfigPath
+        configPath = defaults.string(forKey: "configPath") ?? firstConfig
         autoStart = defaults.bool(forKey: "autoStart")
-        ensureConfigExists()
+        if configPath == firstConfig { writeStarterConfigIfMissing() }
         do {
             let store = try ProfileStore(baseDirectory: attachment?.config.deletingLastPathComponent() ?? profilesDirectory ?? Self.profilesDirectory, defaults: defaults,
                                          seed: URL(fileURLWithPath: configPath))
@@ -844,8 +846,8 @@ final class Core {
             .max { modified($0) < modified($1) }
     }
 
-    private func ensureConfigExists() {
-        guard configPath == Core.defaultConfigPath, !FileManager.default.fileExists(atPath: configPath) else { return }
+    private func writeStarterConfigIfMissing() {
+        guard !FileManager.default.fileExists(atPath: configPath) else { return }
         let url = URL(fileURLWithPath: configPath)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Core.starterConfig.write(to: url, atomically: true, encoding: .utf8)
