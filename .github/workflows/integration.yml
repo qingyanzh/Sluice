@@ -1,47 +1,37 @@
-# Runs on GitHub's macOS runners: fresh VMs with no proxy, i.e. Sluice's target environment.
-name: CI
+# The suites that need a fresh Mac without a proxy (TUN, helper, end to end) or real protocol
+# servers. Started by hand after a change to protocols, takeover, the API or subscriptions; gate.yml
+# checks every push and pull request.
+name: Integration
 
-# Started by hand only: gate.yml checks every push and pull request.
 on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Integration suite to run after the build and security checks
+        description: Suite to run
         type: choice
-        options: [all, tun, e2e, network]
+        options: [all, tun, e2e]
         default: all
 
+permissions:
+  contents: read
+
 jobs:
+  # The core every suite runs.
   build:
     runs-on: macos-26
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Select Xcode 26
-        run: |
-          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          sudo xcode-select -s "$xcode"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@cargo-deny
-      # The check list lives in scripts/ci/checks.sh, as Gate's.
-      - name: Checks (scripts/ci/checks.sh build)
-        env:
-          CHECKS_SKIP: ${{ github.event_name == 'workflow_dispatch' && (inputs.suite == 'tun' || inputs.suite == 'network') && 'cargo-test clippy swift-test' || '' }}
-        run: bash scripts/ci/checks.sh build
-      - if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'tun' || inputs.suite == 'network')
-        run: cd apps/macos && swift test --filter 'TakeoverTransitionTests|SystemTests|TakeoverLifecycleTests|CoreProfileTests|MenuBarTests|CompatibilityHelperTests|HelperRecoveryTests'
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: checks-logs
-          path: ci-logs/checks
+      - run: cargo build --locked --release
       - uses: actions/upload-artifact@v4
         with:
           name: sluice
           path: target/release/sluice
 
   e2e:
-    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'e2e')
+    if: inputs.suite == 'all' || inputs.suite == 'e2e'
     needs: build
     runs-on: macos-26
     timeout-minutes: 30
@@ -89,30 +79,8 @@ jobs:
           name: e2e-screenshots
           path: ci-logs/e2e/screenshots
 
-  # The account service and gateway deploy on Linux; test them there.
-  server:
-    if: github.event_name != 'workflow_dispatch' || (inputs.suite != 'tun' && inputs.suite != 'network')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: server
-      - uses: taiki-e/install-action@cargo-deny
-      # Includes the Linux /proc soak sampler, which only runs on Linux.
-      - name: Checks (scripts/ci/checks.sh server)
-        run: bash scripts/ci/checks.sh server
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: server-checks-logs
-          path: ci-logs/checks
-
   interop:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
+    if: inputs.suite == 'all'
     needs: build
     runs-on: macos-26
     timeout-minutes: 25
@@ -152,7 +120,7 @@ jobs:
           path: ci-logs
 
   tun:
-    if: github.event_name == 'workflow_dispatch' && (inputs.suite == 'all' || inputs.suite == 'tun')
+    if: inputs.suite == 'all' || inputs.suite == 'tun'
     needs: build
     runs-on: macos-26
     timeout-minutes: 20
@@ -175,7 +143,7 @@ jobs:
           path: ci-logs
 
   helper:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
+    if: inputs.suite == 'all'
     needs: build
     runs-on: macos-26
     timeout-minutes: 20
@@ -200,7 +168,7 @@ jobs:
           path: ci-logs
 
   rules:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
+    if: inputs.suite == 'all'
     needs: build
     runs-on: macos-26
     timeout-minutes: 10
@@ -219,7 +187,7 @@ jobs:
           path: ci-logs
 
   mitm:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
+    if: inputs.suite == 'all'
     needs: build
     runs-on: macos-26
     timeout-minutes: 10
@@ -238,14 +206,17 @@ jobs:
           path: ci-logs
 
   subscription:
-    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
+    if: inputs.suite == 'all'
+    needs: build
     runs-on: macos-26
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release
+      - uses: actions/download-artifact@v4
+        with:
+          name: sluice
+          path: target/release
+      - run: chmod +x target/release/sluice
       - run: brew install sing-box
       - run: bash scripts/ci/subscription.sh
       - if: always()

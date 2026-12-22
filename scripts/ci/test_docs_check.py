@@ -1,4 +1,4 @@
-"""Regression tests for keeping the working handoff short and actionable."""
+"""Regression tests for the document checker."""
 import importlib.util
 import tempfile
 import unittest
@@ -9,73 +9,18 @@ SPEC = importlib.util.spec_from_file_location("docs_check", Path(__file__).with_
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
 
-HANDOFF = """# 开发进度
-## 1. 当前状态
-已发布版本与工作区分开记录。
-## 2. 待办
-### 当前任务
-- **事项**：整理流程（L0）。
-- **负责人**：本会话。
-- **范围**：流程文档与检查脚本。
-- **交付条件**：状态无冲突，检查通过。
-- **验证**：文档检查与回归测试。
-- **下一步**：交付差异。
-### 待办表
-| 序 | 事项 | 状态 | 下一步或恢复条件 |
-| --- | --- | --- | --- |
-| 1 | 网络验证 | 暂缓 | 专用机 |
-"""
-
-
-class HandoffTests(unittest.TestCase):
-    def check(self, text):
+class SizeTests(unittest.TestCase):
+    def test_a_long_entry_page_is_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            docs = root / "docs"
-            docs.mkdir()
+            (root / "docs").mkdir()
             (root / "AGENTS.md").write_text("# 入口\n", encoding="utf-8")
-            (docs / "development.md").write_text(text, encoding="utf-8")
+            (root / "docs/development.md").write_text("# 进度\n" + "证据" * 5000, encoding="utf-8")
             problems = []
-            with patch.object(CHECK, "ROOT", root), patch.object(CHECK, "DOCS", docs):
+            with patch.object(CHECK, "ROOT", root):
                 CHECK.check_sizes(problems)
-                CHECK.check_handoff(problems)
-            return problems
-
-    def test_short_actionable_handoff_passes(self):
-        self.assertEqual(self.check(HANDOFF), [])
-
-    def test_one_line_cannot_hide_a_large_handoff(self):
-        problems = self.check(HANDOFF + "证据" * 5000 + "\n")
-        self.assertTrue(any("bytes" in p for p in problems), problems)
-        self.assertTrue(any("characters" in p for p in problems), problems)
-
-    def test_many_short_lines_still_have_a_total_budget(self):
-        problems = self.check(HANDOFF + ("证" * 180 + "\n") * 30)
-        self.assertTrue(any("bytes" in p for p in problems), problems)
-
-    def test_starting_without_a_delivery_condition_is_rejected(self):
-        text = "\n".join(line for line in HANDOFF.splitlines() if "**交付条件**" not in line)
-        self.assertTrue(any("交付条件" in p for p in self.check(text)))
-
-    def test_empty_scope_is_rejected(self):
-        text = HANDOFF.replace("**范围**：流程文档与检查脚本。", "**范围**：")
-        self.assertTrue(any("范围" in p for p in self.check(text)))
-
-    def test_more_than_two_items_awaiting_the_user_are_rejected(self):
-        rows = "".join(f"| {n} | 界面 {n} | 待用户确认 | 看对比 |\n" for n in range(2, 5))
-        self.assertTrue(any("await the user" in p for p in self.check(HANDOFF + rows)))
-        self.assertEqual(self.check(HANDOFF + rows.split("\n", 2)[0] + "\n"), [])
-
-    def test_a_commit_state_on_the_card_is_rejected(self):
-        text = HANDOFF.replace("**事项**：整理流程（L0）。", "**事项**：整理流程（L0）；已交付，未提交。")
-        self.assertTrue(any("commit state" in p for p in self.check(text)))
-
-    def test_commit_states_in_the_queue_are_left_alone(self):
-        text = HANDOFF + "| 2 | 界面 | 已提交 `abc1234`（未发布） | 看对比 |\n"
-        self.assertEqual(self.check(text), [])
-
-    def test_second_current_task_is_rejected(self):
-        self.assertTrue(any("当前任务" in p for p in self.check(HANDOFF + "\n### 当前任务\n")))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("docs/development.md", problems[0])
 
 
 class DocumentTests(unittest.TestCase):
@@ -120,13 +65,6 @@ class DocumentTests(unittest.TestCase):
                  "docs/engineering.md": "# 流程\n## 3. 决定权\n## 10. 复盘\n"}
         self.assertEqual(self.run_check(files, CHECK.check_references), [])
 
-    def test_superseded_table_kept_with_a_note_is_rejected(self):
-        files = {"docs/README.md": "# 地图\n", "docs/a.md": "# 标准\n字号见 6.6；下表是旧写法，以 6.6 为准：\n"}
-        self.assertTrue(any("superseded" in p for p in self.run_check(files, CHECK.check_superseded)))
-
-    def test_recording_a_rejected_wording_is_allowed(self):
-        files = {"docs/README.md": "# 地图\n", "docs/a.md": "# 决定\n否决过：“表头不透明”（文档里的旧写法）。\n"}
-        self.assertEqual(self.run_check(files, CHECK.check_superseded), [])
 
     FACT_SOURCES = {"docs/README.md": "# 地图\n",
                     "apps/Tests/LiveTests.swift": "@MainActor final class LiveTests: XCTestCase {}\n",

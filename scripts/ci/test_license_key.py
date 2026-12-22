@@ -158,7 +158,7 @@ class Wiring(unittest.TestCase):
         self.assertLess(check, script.find("generate-appcasts.py \"$version\""))
 
     def test_development_callers_declare_the_skip(self):
-        self.assertIn("ALLOW_UNLICENSED_BUILD=1 bash scripts/build-app.sh", read(".github/workflows/ci.yml"))
+        self.assertIn("ALLOW_UNLICENSED_BUILD=1 bash scripts/build-app.sh", read(".github/workflows/integration.yml"))
         local = read("scripts/local-check.sh")
         self.assertIn("ALLOW_UNLICENSED_BUILD=1 scripts/build-app.sh", local)
         self.assertIn("ALLOW_UNLICENSED_BUILD=1 scripts/build-dmg.sh", local)

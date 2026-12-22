@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guest-only fixture for the latency readings (docs/acceptance.md 1.1.2): the test VM has no
+"""Guest-only fixture for the latency readings (scripts/vm/README.md): the test VM has no
 outside network, so nodes are local HTTP CONNECT proxies that hold traffic for a set time each
 way, in front of a local test site.
 

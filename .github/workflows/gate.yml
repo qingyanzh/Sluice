@@ -1,6 +1,6 @@
-# The project's CI: on every pull request and push to main (the local VM CI ended 12-21).
-# The list of checks stays in scripts/ci/checks.sh; this workflow only picks its groups.
-# ci.yml keeps the suites started by hand (TUN, helper, end to end, interop).
+# The project's CI: on every pull request and push to main. The list of checks stays in
+# scripts/ci/checks.sh; this workflow only picks its groups. integration.yml has the suites
+# started by hand (TUN, helper, end to end, interop).
 name: Gate
 
 on:

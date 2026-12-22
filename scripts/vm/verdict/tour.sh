@@ -1,6 +1,6 @@
 #!/bin/bash
-# Guest-only: one round over the network verdict's states in a real window (docs/acceptance.md
-# 1.1.2). Run detached (`nohup ./tour.sh <name> zh light &`): the offline step takes en0 down,
+# Guest-only: one round over the network verdict's states in a real window (scripts/vm/README.md
+# section 4). Run detached (`nohup ./tour.sh <name> zh light &`): the offline step takes en0 down,
 # and ssh with it. Each state gets the whole screen with the guard page and the desktop card
 # (<state>.png), the notification list opened from the toolbar (<state>-list.png) and the
 # activity page (<state>-activity.png, by a click on the sidebar), in

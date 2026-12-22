@@ -1,6 +1,6 @@
 #!/bin/bash
 # Host: puts this checkout's core and app into the test VM for checking the network verdict's
-# pages in a real window (docs/acceptance.md 1.1.2). Builds both (NO_BUILD=1 skips it),
+# pages in a real window (scripts/vm/README.md). Builds both (NO_BUILD=1 skips it),
 # assembles a bare test bundle so the English interface can be read (en.lproj; this is not
 # the release package: no Helper, no menu bar app, no signing identity), and copies it with
 # scripts/vm/verdict/ and the fake portal to ~/verdict in $SLUICE_VM (default sluice-test).

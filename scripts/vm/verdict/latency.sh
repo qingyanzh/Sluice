@@ -1,5 +1,5 @@
 #!/bin/bash
-# Guest-only: the latency readings in real windows (docs/acceptance.md 1.1.2). Starts the local
+# Guest-only: the latency readings in real windows (scripts/vm/README.md). Starts the local
 # nodes (latency.py), the core and the app on latency.conf, gives the core's history a few tests
 # whoever asked (some failing, so availability is not 100%), and leaves the app on <pane>.
 #   latency.sh start [zh|en] [light|dark] [pane]    then: app.sh shot <name>

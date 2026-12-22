@@ -3,7 +3,7 @@
 # the app does not own the core and takes nothing over: no system proxy, no enhanced mode, no
 # Helper), window at 590,40 1180x820, with the real desktop guard card floating at the top left
 # (`-SluiceE2ECards 1`). An ordinary launch cannot start the core outside an installed
-# Sluice.app (it asks the Helper), so attach mode is the way here. docs/acceptance.md 1.1.2.
+# Sluice.app (it asks the Helper), so attach mode is the way here. scripts/vm/README.md.
 #   app.sh start <profile.conf> [zh|en] [light|dark] [pane]
 #   app.sh shot <name>          whole screen to shots/<name>.png
 #   app.sh stop

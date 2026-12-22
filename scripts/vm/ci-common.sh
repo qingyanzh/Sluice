@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared by the offline CI runs in a VM, started by hand (scripts/vm/ci-*.sh). Process and limits: docs/acceptance.md 1.1.1.
+# Shared by the offline CI runs in a VM, started by hand (scripts/vm/ci-*.sh). Process and limits: scripts/vm/README.md.
 #
 # The CI VM never uses the network. The host fetches dependencies, the guest takes its network
 # down before any check runs, so the result does not depend on this Mac's proxy or Wi-Fi.
@@ -11,16 +11,7 @@ CI_MEMORY_GB=${SLUICE_CI_MEMORY_GB:-8}
 CI_CPUS=${SLUICE_CI_CPUS:-6}
 CI_HOME=${SLUICE_CI_HOME:-$HOME/Library/Caches/dev.sluice.ci}
 CI_TIMEOUT_MIN=${SLUICE_CI_TIMEOUT_MIN:-120}
-# Other VMs a CI run must not start beside (scripts/vm/common.sh), space-separated; "none" waits
-# for none. Both test VMs: macOS allows two macOS guests at a time, and the CI VM would be a third.
-CI_WAIT_FOR=${SLUICE_CI_WAIT_FOR:-sluice-test sluice-test-2}
-[[ $CI_WAIT_FOR == none ]] && CI_WAIT_FOR=
 SHARED="/Volumes/My Shared Files"
-
-ci_vm_running() { tart list --format json 2>/dev/null | python3 -I -c '
-import json, sys
-print("yes" if any(v.get("Name") == sys.argv[1] and v.get("State") == "running" for v in json.load(sys.stdin)) else "")
-' "$1" | grep -q yes; }
 
 ci_vm_exists() { tart list --quiet 2>/dev/null | grep -qx "$1"; }
 

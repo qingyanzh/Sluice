@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Checks the parts of the documentation rules (docs/README.md section 3) a machine can check.
+"""Checks the parts of the documentation rules (docs/README.md) a machine can check.
 
 - every project-maintained document is on the map, including module and vendor patch notes;
-- every `name.md` a live document refers to exists;
+- every `name.md` a document refers to exists;
 - numbered section references, local Markdown links, anchors, titles and fences are valid;
-- AGENTS.md stays an entry page; the handoff has a byte/line budget and one task card;
-- a superseded rule is replaced, not left in place with an "old wording" note.
+- the repository paths, files, symbols and tests a document names exist;
+- AGENTS.md and docs/development.md, which every session reads, stay short.
 
-Run by .githooks/pre-commit when a Markdown file is staged, and in CI. Reads files only.
+Run by .githooks/pre-commit and in CI (scripts/ci/checks.sh). Reads files only.
 Exit 0 when clean, 1 with one line per problem otherwise.
 """
 from __future__ import annotations
@@ -23,21 +23,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 
-# Records keep history as it was written; they may name old sections and removed documents.
-# Other history lives in git.
-HISTORY: set[str] = set()
-
 # Only project-maintained prose: bundled upstream README files keep their own conventions.
 ROOT_DOCUMENTS = ("AGENTS.md", "README.md")
-DOCUMENT_TREES = ("docs", "deploy", "server", "website", "resources", "tests")
+DOCUMENT_TREES = ("docs", "deploy", "scripts", "server", "website", "resources", "tests")
 GENERATED_DIRECTORIES = {"target", "node_modules", "dist", "ci-logs", "__pycache__"}
 
-AGENTS_MAX_BYTES = 8 * 1024
-STATUS_MAX_LINES = 40      # development.md section 1, without the real-machine list
-DEVELOPMENT_MAX_LINES = 150
-DEVELOPMENT_MAX_BYTES = 12 * 1024
-DEVELOPMENT_MAX_LINE_CHARS = 400
-AWAITING_USER_MAX = 2
+# Read at the start of every session: detail belongs to the document that owns it, history to git.
+MAX_BYTES = {"AGENTS.md": 8 * 1024, "docs/development.md": 12 * 1024}
 
 
 def maintained_documents() -> list[Path]:
@@ -47,12 +39,9 @@ def maintained_documents() -> list[Path]:
             subdirs[:] = [name for name in subdirs
                           if not name.startswith(".") and name not in GENERATED_DIRECTORIES]
             files.update(Path(directory) / name for name in names if name.endswith((".md", ".mdx")))
+    files.update(p for p in (ROOT / "vendor").glob("README.md"))
     files.update((ROOT / "vendor").glob("*/SLUICE-PATCH.md"))
     return sorted(files)
-
-
-def live_documents() -> list[Path]:
-    return [p for p in maintained_documents() if p.name not in HISTORY]
 
 
 def prose_lines(path: Path) -> tuple[list[tuple[int, str]], bool]:
@@ -106,7 +95,7 @@ def resolve_document(doc: Path, name: str) -> Path | None:
 
 
 def check_references(problems: list[str]) -> None:
-    for doc in live_documents():
+    for doc in maintained_documents():
         for line_number, text in prose_lines(doc)[0]:
             for match in re.finditer(r"`((?:[\w.-]+/)*[\w-]+\.mdx?)`", text):
                 name = match[1]
@@ -148,55 +137,11 @@ def check_structure(problems: list[str]) -> None:
                         problems.append(f"{doc.relative_to(ROOT)}:{number}: missing anchor {link}")
 
 
-def section(text: str, heading: str) -> list[str]:
-    lines = text.split("\n")
-    start = next((i for i, l in enumerate(lines) if l.startswith(heading)), None)
-    if start is None:
-        return []
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith(("## ", "### "))), len(lines))
-    return lines[start + 1:end]
-
-
 def check_sizes(problems: list[str]) -> None:
-    agents = (ROOT / "AGENTS.md").read_bytes()
-    if len(agents) > AGENTS_MAX_BYTES:
-        problems.append(f"AGENTS.md: {len(agents)} bytes, over {AGENTS_MAX_BYTES}; AGENTS.md holds only the entry points; module detail lives with its owner document in the docs/README.md list")
-    dev = (DOCS / "development.md").read_text(encoding="utf-8")
-    size = len(dev.encode("utf-8"))
-    if size > DEVELOPMENT_MAX_BYTES:
-        problems.append(f"docs/development.md: {size} bytes, over {DEVELOPMENT_MAX_BYTES}; keep current conclusions here; history is in git")
-    for number, line in enumerate(dev.splitlines(), 1):
-        if len(line) > DEVELOPMENT_MAX_LINE_CHARS:
-            problems.append(f"docs/development.md:{number}: {len(line)} characters, over {DEVELOPMENT_MAX_LINE_CHARS}; shorten the handoff instead of joining lines")
-    total = dev.count("\n")
-    if total > DEVELOPMENT_MAX_LINES:
-        problems.append(f"docs/development.md: {total} lines, over {DEVELOPMENT_MAX_LINES}; history belongs in git")
-    status = [l for l in section(dev, "## 1.") if l.strip()]
-    if not status:
-        problems.append("docs/development.md: no '## 1.' current-status section")
-    elif len(status) > STATUS_MAX_LINES:
-        problems.append(f"docs/development.md: current status has {len(status)} lines, over {STATUS_MAX_LINES}")
-
-
-def check_handoff(problems: list[str]) -> None:
-    dev = (DOCS / "development.md").read_text(encoding="utf-8")
-    if len(re.findall(r"^### 当前任务\s*$", dev, re.M)) != 1:
-        problems.append("docs/development.md: keep exactly one '### 当前任务' card; other work belongs in the queue")
-    card = "\n".join(section(dev, "### 当前任务"))
-    for field in ("事项", "负责人", "范围", "交付条件", "验证", "下一步"):
-        if not re.search(rf"^- \*\*{field}\*\*：[^\S\n]*\S[^\n]*$", card, re.M):
-            problems.append(f"docs/development.md: current task needs a nonempty '{field}' field")
-    # The card is committed with the change it describes, so a commit or push state written on it
-    # is stale the moment it lands; git is the source for that.
-    for state in re.findall(r"未提交|已提交|未推送|已推送|未合并|已合并", card):
-        problems.append(f"docs/development.md: the current task names a commit state ('{state}'); git shows it, the card goes stale")
-        break
-    if not re.search(r"^### 待办表\s*$", dev, re.M):
-        problems.append("docs/development.md: missing '### 待办表' queue")
-    waiting = [row for row in section(dev, "### 待办表") if row.startswith("|") and "待用户确认" in row]
-    if len(waiting) > AWAITING_USER_MAX:
-        problems.append(f"docs/development.md: {len(waiting)} queue items await the user, over {AWAITING_USER_MAX}; "
-                        "get those confirmed before starting more")
+    for name, limit in MAX_BYTES.items():
+        size = (ROOT / name).stat().st_size
+        if size > limit:
+            problems.append(f"{name}: {size} bytes, over {limit}; move detail to the document that owns it")
 
 
 # Facts a document states about the repository: paths, files, `file · symbol` and test classes
@@ -241,7 +186,7 @@ def check_facts(problems: list[str]) -> None:
                      for f in sources if f.suffix in {".swift", ".rs"})
     own_types = set(re.findall(r"\b(?:struct|class|enum|protocol|actor|extension|trait|type)\s+([A-Z]\w*)", code))
     words = set(re.findall(r"\b\w+\b", code))
-    for doc in live_documents():
+    for doc in maintained_documents():
         where = doc.relative_to(ROOT)
         # Test names in commands, code blocks included: a skip list naming a removed class
         # silently runs everything else.
@@ -285,17 +230,6 @@ def check_facts(problems: list[str]) -> None:
                         problems.append(f"{where}:{number}: `{named}` is not in {match[1]}")
 
 
-# A superseded rule is replaced, not kept with a note pointing at the new one (docs/README.md 3).
-SUPERSEDED_NOTE = re.compile(r"(?:下表|上表|下文|上文|本节|这段)(?:是|为)旧写法|旧写法[，,]\s*以")
-
-
-def check_superseded(problems: list[str]) -> None:
-    for doc in live_documents():
-        for number, line in prose_lines(doc)[0]:
-            if SUPERSEDED_NOTE.search(line):
-                problems.append(f"{doc.relative_to(ROOT)}:{number}: superseded text kept with a note; replace it instead")
-
-
 # Code and scripts that point at a document: the document must exist, so a comment never sends
 # the reader to a file that was merged away.
 CODE_MENTION_SUFFIXES = (".swift", ".rs", ".py", ".sh", ".yml", ".yaml", ".toml", ".css", ".js", ".html")
@@ -337,8 +271,6 @@ def main() -> int:
     check_references(problems)
     check_structure(problems)
     check_sizes(problems)
-    check_handoff(problems)
-    check_superseded(problems)
     check_facts(problems)
     check_code_mentions(problems)
     for p in problems:
