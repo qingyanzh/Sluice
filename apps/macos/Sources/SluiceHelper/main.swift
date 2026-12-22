@@ -143,9 +143,19 @@ private func setDNSServers(service: String, servers: [String]) -> Bool {
 /// Hands over whatever a pipe holds as soon as it arrives, until EOF. `FileHandle.read(upToCount:)`
 /// waits for the full count on a pipe, which held up to that much of the core's log back from
 /// the file (and from diagnostics bundles) for as long as the core kept running.
-func drainPipe(_ handle: FileHandle, chunk: Int = 64 * 1024, into consume: (Data) throws -> Void) throws {
+///
+/// `ended` tells whether the program that writes has exited. The pipe can outlive it: a tool it had
+/// started holds the other end until it is done, and waiting for that kept the helper from ever
+/// starting another core after one was killed (T-86, 12-22). Once it has ended, a second without
+/// output is the end.
+func drainPipe(_ handle: FileHandle, chunk: Int = 64 * 1024, ended: () -> Bool = { false }, into consume: (Data) throws -> Void) throws {
     var buffer = [UInt8](repeating: 0, count: chunk)
     while true {
+        var ready = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        let polled = poll(&ready, 1, 1000)
+        if polled == 0 { if ended() { return }; continue }
+        if polled < 0, errno != EINTR { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        if polled < 0 { continue }
         let count = buffer.withUnsafeMutableBytes { read(handle.fileDescriptor, $0.baseAddress, chunk) }
         if count > 0 { try consume(Data(buffer[0..<count])); continue }
         if count == 0 { return }
@@ -286,7 +296,7 @@ final class CoreRunner: NSObject, @unchecked Sendable {
             // A termination callback may still be queued after isRunning turned false.
             // Finish the old output and recovery here before launching a replacement;
             // that callback must check identity before touching the next generation.
-            self.outputDrain?.wait()
+            if self.outputDrain?.wait(timeout: .now() + 5) == .timedOut { log("the last core's output did not end; starting anyway") }
             guard self.attemptDNSRecovery() else { return reply(0, "", "DNS recovery is incomplete; retry after recovery") }
             self.process = nil
             self.appWatch?.cancel(); self.appWatch = nil
@@ -324,7 +334,7 @@ final class CoreRunner: NSObject, @unchecked Sendable {
                 defer { drained.leave() }
                 defer { try? output.fileHandleForReading.close() }
                 do {
-                    try drainPipe(output.fileHandleForReading) { data in
+                    try drainPipe(output.fileHandleForReading, ended: { !p.isRunning }) { data in
                         do { try writer.write(data) } catch { log("core log write failed: \(error.localizedDescription)") }
                     }
                 } catch { log("core output read failed: \(error.localizedDescription)") }

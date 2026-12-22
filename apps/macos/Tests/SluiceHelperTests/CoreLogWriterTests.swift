@@ -1,3 +1,4 @@
+import Synchronization
 import XCTest
 @testable import SluiceHelper
 
@@ -177,6 +178,25 @@ final class CoreLogWriterTests: XCTestCase {
         try pipe.fileHandleForReading.close()
         XCTAssertEqual(process.terminationStatus, 0)
         XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "stdout\nstderr\n")
+    }
+
+    /// A tool the core had started can outlive it and keep the pipe open: the output ends with the
+    /// core all the same, so the next one can start (T-86, 12-22: it never did).
+    func testTheOutputEndsWithTheProcessThoughAnotherHoldsThePipe() throws {
+        let pipe = Pipe(), process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "sleep 20 & printf \"$!\""]
+        process.standardOutput = pipe; process.standardError = pipe
+        try process.run()
+        try pipe.fileHandleForWriting.close()
+        let text = Mutex(Data()), ended = expectation(description: "the output ended")
+        DispatchQueue.global().async {
+            try? drainPipe(pipe.fileHandleForReading, ended: { !process.isRunning }) { data in text.withLock { $0.append(data) } }
+            ended.fulfill()
+        }
+        wait(for: [ended], timeout: 8)
+        let holder = try XCTUnwrap(Int32(String(decoding: text.withLock { $0 }, as: UTF8.self)))
+        XCTAssertEqual(kill(holder, SIGKILL), 0, "the other process still held the pipe")
     }
 
     /// A running core's output reaches the file at once, not after 64 KB or exit (diagnostics
