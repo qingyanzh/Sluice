@@ -1,26 +1,9 @@
 //! Script hooks run before static header/body rewrites; untouched bodies keep streaming.
+use super::session::bounded;
 use super::*;
 use crate::script::{http::*, ScriptConfig, ScriptExecutor, ScriptRun};
 use serde_json::{json, Value};
 
-async fn bounded(mut body: Body, max: usize) -> Result<(Option<Vec<u8>>, Body)> {
-    let mut frames = Vec::new();
-    let mut bytes = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame?;
-        if let Some(data) = frame.data_ref() {
-            bytes.extend_from_slice(data);
-        }
-        frames.push(Ok::<_, hyper::Error>(frame));
-        if bytes.len() > max {
-            let stream = futures_util::StreamExt::chain(futures_util::stream::iter(frames), http_body_util::BodyStream::new(body));
-            return Ok((None, http_body_util::StreamBody::new(stream).boxed()));
-        }
-    }
-    // The original frames are replayed, trailers included (a gRPC response's `grpc-status`):
-    // a script that leaves the body alone must not change what the client receives.
-    Ok((Some(bytes), http_body_util::StreamBody::new(futures_util::stream::iter(frames)).boxed()))
-}
 #[derive(Debug)]
 pub(super) struct ScriptAbort {
     pub run: ScriptRun,

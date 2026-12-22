@@ -6,7 +6,7 @@ use crate::conns::HttpExchange;
 use crate::map_local::MapLocal;
 use crate::rewrite::Rejection;
 
-/// Largest body buffered for a `[Body Rewrite]`; a bigger one fails the request.
+/// Largest body buffered for a `[Body Rewrite]`; a bigger one passes through unchanged.
 const MAX_REWRITE_BODY: usize = 8 * 1024 * 1024;
 const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -219,10 +219,36 @@ fn is_upgrade(h: &HeaderMap) -> bool {
     h.contains_key(header::UPGRADE)
 }
 
-/// Buffers a body for rewriting; an error if it is larger than `MAX_REWRITE_BODY`.
-async fn collect(body: Body) -> Result<Vec<u8>> {
-    let limited = http_body_util::Limited::new(body, MAX_REWRITE_BODY);
-    Ok(limited.collect().await.map_err(|e| anyhow!("body: {e}"))?.to_bytes().to_vec())
+/// Reads a body of up to `max` bytes. The body comes back whole either way: replayed, or, when
+/// it is larger (`None`), what was read followed by the rest.
+pub(super) async fn bounded(mut body: Body, max: usize) -> Result<(Option<Vec<u8>>, Body)> {
+    let mut frames = Vec::new();
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame?;
+        if let Some(data) = frame.data_ref() {
+            bytes.extend_from_slice(data);
+        }
+        frames.push(Ok::<_, hyper::Error>(frame));
+        if bytes.len() > max {
+            let stream = futures_util::StreamExt::chain(futures_util::stream::iter(frames), http_body_util::BodyStream::new(body));
+            return Ok((None, http_body_util::StreamBody::new(stream).boxed()));
+        }
+    }
+    // The original frames are replayed, trailers included (a gRPC response's `grpc-status`):
+    // a script that leaves the body alone must not change what the client receives.
+    Ok((Some(bytes), http_body_util::StreamBody::new(futures_util::stream::iter(frames)).boxed()))
+}
+
+/// The body with its rewrites applied, or as it came when it is too large to hold.
+async fn rewrite_body(rewrites: &Rewrites, response: bool, url: &str, headers: &mut HeaderMap, body: Body) -> Result<Body> {
+    let (bytes, body) = bounded(body, MAX_REWRITE_BODY).await.context("body")?;
+    let Some(bytes) = bytes else {
+        debug!("{url}: body over {MAX_REWRITE_BODY} bytes, not rewritten");
+        return Ok(body);
+    };
+    headers.remove(header::CONTENT_LENGTH);
+    Ok(full(rewrites.rewrite_body(response, url, &bytes)))
 }
 
 impl Session {
@@ -344,8 +370,7 @@ impl Session {
             parts.headers.remove(header::ACCEPT_ENCODING);
         }
         if rewrites.has_body(false, url) {
-            body = full(rewrites.rewrite_body(false, url, &collect(body).await?));
-            parts.headers.remove(header::CONTENT_LENGTH);
+            body = rewrite_body(rewrites, false, url, &mut parts.headers, body).await?;
         }
         Ok((parts, body))
     }
@@ -422,8 +447,7 @@ impl Session {
         parts.version = Version::HTTP_11;
         let encoded = parts.headers.get(header::CONTENT_ENCODING).is_some_and(|e| e != "identity");
         if rewrites.has_body(true, &url) && !encoded {
-            body = full(rewrites.rewrite_body(true, &url, &collect(body).await?));
-            parts.headers.remove(header::CONTENT_LENGTH);
+            body = rewrite_body(&rewrites, true, &url, &mut parts.headers, body).await?;
         }
         Ok(Response::from_parts(parts, observed(body, flow.exchange.response_body)))
     }
@@ -433,8 +457,7 @@ impl Session {
         let (mut parts, mut body) = self.script_response(&mut flow, response).await?.into_parts();
         let (rewrites, url) = (flow.rewrites.clone(), flow.exchange.url.clone());
         if rewrites.has_body(true, &url) {
-            body = full(rewrites.rewrite_body(true, &url, &collect(body).await?));
-            parts.headers.remove(header::CONTENT_LENGTH);
+            body = rewrite_body(&rewrites, true, &url, &mut parts.headers, body).await?;
         }
         rewrites.rewrite_headers(true, &url, &mut parts.headers);
         flow.answered(parts.status, &parts.headers);
