@@ -260,7 +260,8 @@ Helper 的 pf 协调器独立执行同一模式：意图由状态文件持有，
 - **调用方**：Developer ID 构建对每个连接要求同一团队、指定标识的签名，由系统按 audit token 检查。ad-hoc 构建没有身份可验，改为：调用方可执行文件必须是同一 bundle 里的 `Contents/MacOS/Sluice`，并把磁盘上这个程序的 cdhash 设为签名要求；同时要求它带 hardened runtime（`hardenedCDHash`），防止 `DYLD_INSERT_LIBRARIES` 注入。
 - **内核**：调用方不能指定要执行的程序。Helper 每次启动都把内核复制到受保护的暂存目录（`/Library/Application Support/Sluice/Helper`，只能由 plist 的 `SLUICE_HELPER_STAGE_DIR` 覆盖），只校验并执行这份副本。Developer ID 构建要求同一团队的 `dev.sluice.core` 签名；ad-hoc 构建要求 cdhash 等于构建时写进 Helper 的列表（`SluiceCoreHash`，由 `scripts/record-core-cdhash.sh` 在 Helper 签名前写入）。
 - **菜单栏程序**与主应用之间的 Mach 端口按 audit token 校验发送方在同一个 Sluice.app 内。
-- **已知弱点（ad-hoc 构建）**：能写入 `Sluice.app` 的人可以替换应用本体去驱动 Helper；root 会读取调用方给出的任意配置路径，配置能让内核监听端口、改路由和 DNS。正式发布应使用 Developer ID 签名并公证。整个模型以 launchd 运行的 Helper 本身可信为前提。
+- **配置文件**：内核以配置文件所有者的身份运行（`run --as-owner`，root 所有的配置让整个内核以 root 运行），所以 Helper 只为调用方自己账户的配置启动内核（协议 11，`acceptedProfilePath`）：解析符号链接后必须是只有一个链接的普通文件，所有者是连接的有效 uid（来自 audit token），组和其他人不可写；上级目录只能属于 root 或调用方，别人可写的只允许 root 所有且带粘滞位的目录（如 `/private/tmp`）。只有 root 调用方（命令行测试）能用 root 所有的配置。内核再核对一次（`profile_owner`）：拒绝符号链接和多链接文件，防止 Helper 检查后被换成别人的或 root 的文件。这样另一个账户不能借 Helper 以他人或 root 身份运行内核、读取 root 文件。
+- **已知弱点（ad-hoc 构建）**：能写入 `Sluice.app` 的人可以替换应用本体去驱动 Helper，以自己的身份运行内核，让它监听端口、改路由和 DNS（内核的 netops 部分有 root 权限）。正式发布应使用 Developer ID 签名并公证。整个模型以 launchd 运行的 Helper 本身可信为前提。
 
 ### 8.4 崩溃、退出与断网保护
 

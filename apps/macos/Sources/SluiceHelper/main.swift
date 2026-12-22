@@ -476,7 +476,9 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
     let runner: CoreRunner
     let id = UUID()
     let pid: Int32
-    init(runner: CoreRunner, pid: Int32) { self.runner = runner; self.pid = pid }
+    /// The client's effective uid at connect, from its audit token.
+    let uid: uid_t
+    init(runner: CoreRunner, pid: Int32, uid: uid_t) { self.runner = runner; self.pid = pid; self.uid = uid }
     func hello(reply: @escaping @Sendable (String, Int32) -> Void) { runner.hello(reply: reply) }
     func status(reply: @escaping @Sendable (Int32) -> Void) { runner.status(reply: reply) }
     func stop(reply: @escaping @Sendable (String?) -> Void) { runner.stop(reply: reply) }
@@ -500,8 +502,16 @@ final class ClientSession: NSObject, SluiceHelperProtocol {
                                    owner: id, pid: pid, reply: reply)
     }
     func start(config: String, appPID: Int32, reply: @escaping @Sendable (Int32, String, String?) -> Void) {
+        // The core runs as the profile's owner, so a client may only name its own profile.
+        let profile: String
+        do {
+            profile = try acceptedProfilePath(config, clientUID: uid)
+        } catch {
+            log("refused profile from pid \(pid) (uid \(uid)): \(error.localizedDescription)")
+            return reply(0, "", "refused profile: \(error.localizedDescription)")
+        }
         // CLI can explicitly watch a separate test process; normal apps own the XPC lease.
-        runner.startOwned(config: config, appPID: appPID, owner: appPID == pid ? id : nil, reply: reply)
+        runner.startOwned(config: profile, appPID: appPID, owner: appPID == pid ? id : nil, reply: reply)
     }
 }
 
@@ -537,7 +547,7 @@ final class Listener: NSObject, NSXPCListenerDelegate {
             c.setCodeSigningRequirement(requirement)
         }
         c.exportedInterface = SluiceHelperInfo.interface()
-        let session = ClientSession(runner: runner, pid: c.processIdentifier)
+        let session = ClientSession(runner: runner, pid: c.processIdentifier, uid: c.effectiveUserIdentifier)
         c.exportedObject = session
         c.invalidationHandler = { [runner] in runner.connectionEnded(session.id) }
         c.interruptionHandler = { [runner] in runner.connectionEnded(session.id) }

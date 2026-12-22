@@ -287,7 +287,9 @@ section "a root-owned profile runs as root"
 sudo mkdir -p "/Library/Application Support/SluiceT86"
 sudo cp t86.conf "/Library/Application Support/SluiceT86/root.conf"
 sudo chown root:wheel "/Library/Application Support/SluiceT86/root.conf"
-check "enhanced mode starts" "'$helper' client start '/Library/Application Support/SluiceT86/root.conf' && (for _ in \$(seq 60); do curl -s -m 2 http://127.0.0.1:$port/v1/status | grep -q '\"ready\":true' && exit 0; sleep 0.5; done; exit 1)"
+# A root-owned profile runs the whole core as root, so only a root client may name one (protocol 11).
+check "a user's client cannot start a root-owned profile" "! '$helper' client start '/Library/Application Support/SluiceT86/root.conf' && [ -z \"\$(pgrep -x sluice)\" ]"
+check "enhanced mode starts" "sudo '$helper' client start '/Library/Application Support/SluiceT86/root.conf' && (for _ in \$(seq 60); do curl -s -m 2 http://127.0.0.1:$port/v1/status | grep -q '\"ready\":true' && exit 0; sleep 0.5; done; exit 1)"
 check "one process, no netops child" "[ \$(pgrep -x sluice | wc -l | tr -d ' ') = 1 ] && [ -z \"\$(child_pid)\" ]"
 check "it runs as root" "[ \"\$(ps -o user= -p \$(pgrep -x sluice | head -1) | tr -d ' ')\" = root ]"
 stop

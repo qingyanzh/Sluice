@@ -74,5 +74,5 @@ PLIST
   sudo launchctl bootout "system/$label" 2>/dev/null && sleep 1
   sudo launchctl bootstrap system "$plist" || fail "launchctl bootstrap"
   hello=$("$helper" client hello); echo "$hello"
-  check "helper protocol 10 answers as root" "[[ '$hello' == *'version 10'* && '$hello' == *'uid 0'* ]]"
+  check "helper protocol 11 answers as root" "[[ '$hello' == *'version 11'* && '$hello' == *'uid 0'* ]]"
 }
