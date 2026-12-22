@@ -325,7 +325,9 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
                         } else { Color.clear.frame(height: 0) }
                     }
                     .toolbar(removing: pageActive ? .title : nil)
-                    .toolbarBackgroundVisibility(pageActive ? .hidden : .automatic, for: .windowToolbar)
+                    // The toolbar keeps the system's own background. Hidden, to show the page's ground,
+                    // folding the sidebar held the app for three to six seconds on one page or
+                    // another (test VM, macOS 27.2): AppKit laid the window out again and again.
                 } else {
                     PageHeaderRow(hasLeading: Leading.self != EmptyView.self, hasActions: Trailing.self != EmptyView.self) { leading } actions: { trailing }
                 }

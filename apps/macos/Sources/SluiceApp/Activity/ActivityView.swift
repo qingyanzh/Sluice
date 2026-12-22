@@ -126,7 +126,10 @@ struct ActivityColumns: View {
         // own (a bare ScrollView here got none: cards and the title overlapped).
         .scrollEdgeEffectStyle(.hard, for: .top)
         .pageScroll()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
+        // The first at once, later ones once the layout that made them is over (`onTableWidthChange`):
+        // taken within it, the cards and the split view laid each other out in turn for six seconds
+        // as the sidebar came back.
+        .onTableWidthChange { width = $0 }
         .background(PageSurface())
     }
 

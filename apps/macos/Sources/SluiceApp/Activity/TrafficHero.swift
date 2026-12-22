@@ -69,25 +69,30 @@ struct TrafficChart: View {
     let model: TrafficChartModel
     let span: TrafficSpan
     var chosen: String?
-    @State private var hovered: Int?
+    @State private var pointer: CGFloat?
 
     static let height: CGFloat = 104
     private static let axisWidth: CGFloat = 64
+    private static func plot(_ width: CGFloat) -> CGFloat { max(1, width - axisWidth) }
+    /// The bar at `x` of a plot so wide; nil over the axis.
+    private func slot(at x: CGFloat?, plot: CGFloat) -> Int? {
+        x.flatMap { $0 >= 0 && $0 < plot ? min(model.slots - 1, Int($0 / plot * CGFloat(model.slots))) : nil }
+    }
 
     var body: some View {
         let scale = TrafficChartModel.scale(peak: model.peak)
         VStack(alignment: .leading, spacing: 4) {
-            GeometryReader { geometry in
-                let plot = max(1, geometry.size.width - Self.axisWidth)
-                Canvas { context, size in draw(in: &context, size: size, plot: plot, scale: scale) }
-                    .overlay(alignment: .topLeading) { reading(plot: plot) }
-                    .contentShape(Rectangle())
-                    .onContinuousHover { phase in
-                        if case .active(let point) = phase, point.x >= 0, point.x < plot {
-                            hovered = min(model.slots - 1, Int(point.x / plot * CGFloat(model.slots)))
-                        } else { hovered = nil }
-                    }
-            }
+            // The canvas and the reading work from the size they are given. Measuring the width into a
+            // state made the split view lay the page out again and again as the sidebar came back
+            // (six seconds, with a toolbar that shows the page's ground).
+            Canvas { context, size in draw(in: &context, size: size, scale: scale) }
+                .overlay {
+                    if let pointer { GeometryReader { reading(at: pointer, plot: Self.plot($0.size.width)) } }
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let point) = phase { pointer = point.x } else { pointer = nil }
+                }
             .frame(height: Self.height)
             HStack {
                 Text(verbatim: from)
@@ -111,7 +116,8 @@ struct TrafficChart: View {
         }
     }
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, plot: CGFloat, scale: (top: Double, lines: [Double])) {
+    private func draw(in context: inout GraphicsContext, size: CGSize, scale: (top: Double, lines: [Double])) {
+        let plot = Self.plot(size.width), hovered = slot(at: pointer, plot: plot)
         let height = size.height
         func y(_ value: Double) -> CGFloat { height - height * value / scale.top }
         for line in scale.lines {
@@ -137,8 +143,8 @@ struct TrafficChart: View {
     }
 
     /// The bar under the pointer: when, the rate, the chosen exit's part.
-    @ViewBuilder private func reading(plot: CGFloat) -> some View {
-        if let hovered, let bar = model.bars.first(where: { $0.slot == hovered }) {
+    @ViewBuilder private func reading(at x: CGFloat, plot: CGFloat) -> some View {
+        if let hovered = slot(at: x, plot: plot), let bar = model.bars.first(where: { $0.slot == hovered }) {
             let middle = (CGFloat(hovered) + 0.5) * plot / CGFloat(model.slots)
             Text(verbatim: words(bar)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.onInk)
                 .padding(.horizontal, 8).padding(.vertical, 4)
