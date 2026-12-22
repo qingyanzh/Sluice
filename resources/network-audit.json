@@ -4849,6 +4849,33 @@
         ]
       ]
     },
+    "src/inbound/socks_udp.rs": {
+      "owner": "socks_udp",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "send",
+          "let reply = self.replies.spawn(deliver(rx, self.socket.clone(), client, alias, self.table.markers.clone(), activity.clone()));",
+          1,
+          "3cd3e678c669a149c3b636ea2984690aa08acbc448a02743dc29f1e0053446ee"
+        ],
+        [
+          "socket-create",
+          "associate",
+          "let socket = UdpSocket::bind((local.ip(), 0)).await?;",
+          1,
+          "4e7e14780aadeff2bb702d17e8f8585b7aad8a566541dc6241034a1e947982dc"
+        ],
+        [
+          "timer",
+          "run",
+          "let mut cleanup = tokio::time::interval(Duration::from_millis(250));",
+          1,
+          "9bc555883f72fe40a5738a52cdeb329e027ffa54162c7d1b6e9de3028f149516"
+        ]
+      ]
+    },
     "src/inbound.rs": {
       "owner": "inbound",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -4859,27 +4886,6 @@
           "tokio::spawn(async move {",
           1,
           "9d7ffa93a26d9d61705679cd08e78f7b16f0c616527243b9222806d8d6f27172"
-        ],
-        [
-          "async",
-          "socks5_udp_associate",
-          "let reply = replies.spawn(async move {",
-          1,
-          "e8070370e9044a45d5c3e0c09e1c0c147b6d475ee973d61c696510263bdb3b9d"
-        ],
-        [
-          "socket-create",
-          "socks5_udp_associate",
-          "let relay = Arc::new(UdpSocket::bind((sock.local_addr()?.ip(), 0)).await?);",
-          1,
-          "4220bef5fa470082310ae221ab12fdd1f30843236b991f767fb8741dfff5b268"
-        ],
-        [
-          "timer",
-          "socks5_udp_associate",
-          "let mut cleanup = tokio::time::interval(std::time::Duration::from_millis(250));",
-          1,
-          "956dae1e62224190403180365f127e9523e909cb5ac1f13313476c0ff4d9e954"
         ]
       ]
     },
