@@ -254,9 +254,6 @@ struct NodesView: View {
         .padding(.horizontal, margin).padding(.bottom, margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(PageSurface())
-        // The page writes its own name (`PageTitleRow`); the window keeps it for the Window menu.
-        .toolbar(removing: pageActive ? .title : nil)
-        .toolbarBackgroundVisibility(pageActive ? .hidden : .automatic, for: .windowToolbar)
         // The core's record of every node's last day: as the page shows, and after new results.
         .task(id: HistoryKey(active: pageActive, running: core.state == .running, revision: core.latencyRevision)) {
             if pageActive { await history.follow(core: core) }
@@ -264,8 +261,8 @@ struct NodesView: View {
         .paneHeader {
             // The window's title; source, filter, actions and search are the window's toolbar
             // items, as Finder's.
-            PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
-                .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion), untitled: true))
+            PaneHeader(title: "节点", inToolbar: true, titled: false) {} trailing: {}
+                .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search))
         }

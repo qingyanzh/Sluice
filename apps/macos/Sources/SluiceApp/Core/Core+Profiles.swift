@@ -982,13 +982,13 @@ extension Core {
         }
     }
 
-    /// See `nodeRecords`. A subscription's node wins a name it shares with a local one.
+    /// See `nodeRecords`. A bare name is a local node's, as the core reads it: a subscription's node
+    /// is written with its source (`@source/name`) and has the bare name only where nothing local does.
     static func nodeRecords(subscription: [SubscriptionNode], profile: String, library: String) -> [String: NodeRecord] {
         var out: [String: NodeRecord] = [:]
         for node in subscription {
             let record = NodeRecord(subscription: node)
             if out[node.id] == nil { out[node.id] = record }
-            if out[node.name] == nil { out[node.name] = record }
         }
         for line in ConfigText.lines(of: "Proxy", in: profile) {
             let name = line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? line
@@ -999,6 +999,7 @@ extension Core {
             record.inLibrary = true
             out[node.name] = record
         }
+        for node in subscription where out[node.name] == nil { out[node.name] = out[node.id] }
         return out
     }
 

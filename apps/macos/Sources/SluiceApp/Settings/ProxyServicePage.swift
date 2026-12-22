@@ -105,7 +105,7 @@ struct ProxyServicePage: View {
                 }
         }
         .paneHeader {
-            PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
+            PaneHeader(title: Pane.service.title, inToolbar: true, column: DS.formMaxWidth) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
         }
         .disabled(!core.canChangeProfile && !busy)

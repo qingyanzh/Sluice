@@ -334,7 +334,7 @@ final class NodesSourceCell: NodesCell {
 
 /// A row: its stripe, the pointer on it and its selection are one rounded shape in three depths,
 /// each in place of the other; the change fades and the cells are not drawn again.
-final class NodesRowView: NSTableRowView {
+final class CardRowView: NSTableRowView {
     var striped = false { didSet { if striped != oldValue { paint(animated: false) } } }
     private(set) var hovering = false
     private let band = CALayer(), line = CALayer()

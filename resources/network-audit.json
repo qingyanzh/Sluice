@@ -1514,6 +1514,61 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/DesignSystem/CardTable.swift": {
+      "owner": "CardTable",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "tableView",
+          "DispatchQueue.main.async { [weak self] in self?.parent.sortKey?.wrappedValue = first.ascending ? key : key + \"-desc\" }",
+          1,
+          "125f650a2e80b6feac2d6171ac9f4a6cc960066a369e08a4ed2c4ed47983c2b1"
+        ],
+        [
+          "callback",
+          "tableViewColumnDidResize",
+          "DispatchQueue.main.async { [weak self] in self?.fitColumns() }",
+          1,
+          "45bac19579515696d296d3b334f6effdd37f818a7409799d94a37acb859a8242"
+        ],
+        [
+          "callback",
+          "tableViewSelectionDidChange",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "17fba77b1a64fd4f2313ded28c6f1460a576b2e2b27928ca8fbc32c7fc32789d"
+        ],
+        [
+          "callback",
+          "update",
+          "DispatchQueue.main.async { [weak self] in self?.reveal(row); binding.wrappedValue = nil }",
+          1,
+          "9383177b9e78267d0efcc279f0e597fae6a4e4fb2aba772ef81d1ad61a283a01"
+        ],
+        [
+          "callback",
+          "update",
+          "else if !scroll.isHidden { DispatchQueue.main.async { [weak self] in self?.leave() } }",
+          1,
+          "37f232991d0f818277c89ffa92926a564d341193be291702c397604df55deb6b"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "clipObservers = [NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
+          1,
+          "f0ee5590df936970dcda7d49061b812ecca99e112d190fcfb3f5df78ade401e1"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "else { DispatchQueue.main.async { self?.owner?.fitColumns() } }",
+          1,
+          "4428cad05725a4b0c6fa47a6b3a54a008a50195fe71a611d0970893dd2106f45"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/DesignSystem/ListReorder.swift": {
       "owner": "ListReorder",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -2803,9 +2858,9 @@
         [
           "callback",
           "tableViewSelectionDidChange",
-          "DispatchQueue.main.async { [weak self] in if let self, self.parent.selection != ids { self.parent.selection = ids } }",
+          "DispatchQueue.main.async { [weak self] in",
           1,
-          "53e4c9bd5a3b960b80fb91bdc43bf1e47ec7d47a4d90177b0c3f871d0a2d9564"
+          "d406a966a1ed3929628ca7d855d9c7cee9d2ac8ef996536c40e36e867d422e74"
         ],
         [
           "callback",
@@ -3147,13 +3202,6 @@
         ],
         [
           "async",
-          "matches",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
-        ],
-        [
-          "async",
           "primary",
           "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()",
           1,
@@ -3165,41 +3213,6 @@
           "Task {",
           1,
           "aeb896474b6ea621034ac8fc9547d71d7c6758f575230a92cdf60c6efb213da5"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "matches",
-          "DispatchQueue.main.async { currentWidth = width; refit() }",
-          1,
-          "5e1e924db5e4033fdf6671e946b425b611efcbe87b6f77e1504d22d3fa33d851"
-        ],
-        [
-          "callback",
-          "matches",
-          "DispatchQueue.main.async { nameWidth = width; refit() }",
-          1,
-          "6ae5da255bf25ec728d1ae915f89e36a666d62f25524e15565ab4929b57d1df1"
-        ],
-        [
-          "callback",
-          "policyTable",
-          "DispatchQueue.main.async {",
-          1,
-          "4fbd4539c8ee379796c95530c04cc5cfa640b6e0723f5d33a8968709ee23b3f0"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },
@@ -3580,31 +3593,10 @@
         ],
         [
           "async",
-          "matches",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
-        ],
-        [
-          "async",
           "updateAll",
           "Task {",
           1,
           "aeddc8a7d0a3e0dd3477798fbd572ec1a8f5f0ea47f2fec2196eaa7ca377295c"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },
@@ -3646,13 +3638,6 @@
           ".task(id: \"\\(pageActive)|\\(core.state)|\\(core.configRevision)\") {",
           1,
           "4b6b4c8ea96943aafde54c3cd628b0771036bcb01cb6b08a0e897591dfb43e0a"
-        ],
-        [
-          "async",
-          "decided",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
         ],
         [
           "async",
@@ -3702,34 +3687,6 @@
           "Task {",
           1,
           "88a3a4dd71ae5a626b34f5a14a4eb62f530e0ffc7e4ddadac0496766ecd31359"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "rulesTable",
-          "DispatchQueue.main.async {",
-          1,
-          "a356f5ed14d6eaade81ba1c6573d514fc0442064d6ac4a0caa897bfceff7a6a2"
-        ],
-        [
-          "callback",
-          "table",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },
@@ -3794,38 +3751,31 @@
       "sites": [
         [
           "async",
-          "footer",
+          "count",
           "Button { Task { await refresh() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
         ],
         [
           "async",
-          "footer",
+          "count",
           "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
           1,
           "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
         ],
         [
           "async",
-          "refit",
+          "file",
           ".onPageVisibility { active in if active { Task { await refresh() } } }",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
         ],
         [
           "async",
-          "refit",
+          "file",
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") { guard !core.reloading else { return }; await refresh() }",
           1,
           "befa3fde7bfadf4dcd0ead74873d6f97b9e6e6326b085a5d76494966e37f194c"
-        ],
-        [
-          "async",
-          "refit",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
         ],
         [
           "async",
@@ -3840,20 +3790,6 @@
           "Task {",
           1,
           "b1e59e1f0470d0079c0ea5fdcbb78c79154a3b1ff1e22790c0962dc293ba10e5"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },

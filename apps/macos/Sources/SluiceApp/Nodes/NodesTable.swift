@@ -103,7 +103,7 @@ struct NodesTable: NSViewRepresentable {
             for (id, title) in NodesTable.columns {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
                 let trailing = id == "latency"
-                let header = NodesHeaderCell(textCell: L(title))
+                let header = CardHeaderCell(textCell: L(title))
                 header.lead = id == "name" ? NodesNameCell.lead : 0
                 header.trail = trailing ? NodesLatencyCell.trail : 0
                 let style = NSMutableParagraphStyle()
@@ -225,7 +225,7 @@ struct NodesTable: NSViewRepresentable {
         private func refreshVisible() {
             let range = table.rows(in: table.visibleRect)
             for row in range.location..<(range.location + range.length) where items.indices.contains(row) {
-                (table.rowView(atRow: row, makeIfNecessary: false) as? NodesRowView)?.striped = striped(row)
+                (table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.striped = striped(row)
                 if case .source = items[row] {
                     // A group row's one cell spans the table: it is in no column.
                     (table.rowView(atRow: row, makeIfNecessary: false)?.subviews.first { $0 is NodesSourceCell }).map { fill($0, row, "source") }
@@ -244,7 +244,7 @@ struct NodesTable: NSViewRepresentable {
             if case .source = items[row] { DS.cardGroupHeight } else { DS.cardRowHeight }
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            let view = NodesRowView()
+            let view = CardRowView()
             view.striped = striped(row)
             return view
         }
@@ -308,7 +308,7 @@ struct NodesTable: NSViewRepresentable {
         }
         private func mark(_ id: String?) {
             guard id != hovered else { return }
-            func view(_ id: String?) -> NodesRowView? { id.flatMap { place[$0] }.flatMap { $0 < table.numberOfRows ? table.rowView(atRow: $0, makeIfNecessary: false) as? NodesRowView : nil } }
+            func view(_ id: String?) -> CardRowView? { id.flatMap { place[$0] }.flatMap { $0 < table.numberOfRows ? table.rowView(atRow: $0, makeIfNecessary: false) as? CardRowView : nil } }
             view(hovered)?.hover(false)
             hovered = id
             view(id)?.hover(true)
@@ -326,7 +326,9 @@ struct NodesTable: NSViewRepresentable {
 
         // MARK: selection, keys, commands
 
+        private var chosen: Set<String>?
         private func select(_ ids: Set<String>) {
+            guard chosen == nil else { return }
             let rows = IndexSet(ids.compactMap { place[$0] })
             guard rows != table.selectedRowIndexes else { return }
             applying = true
@@ -337,8 +339,15 @@ struct NodesTable: NSViewRepresentable {
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !applying else { return }
             // (A node folded away with its source stays selected: folding is the table's own change.)
-            let ids = selected
-            DispatchQueue.main.async { [weak self] in if let self, self.parent.selection != ids { self.parent.selection = ids } }
+            // As `CardTable`: an update before the next turn may carry the selection from before this.
+            let first = chosen == nil
+            chosen = selected
+            guard first else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let ids = chosen else { return }
+                chosen = nil
+                if parent.selection != ids { parent.selection = ids }
+            }
         }
         func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
             guard tableColumn?.identifier.rawValue == "name", case .node(let id, _) = items[row] else { return nil }
@@ -572,7 +581,7 @@ final class NodesTableView: NSTableView {
 }
 
 /// The system's column title, level with the cells under it; all else is the system's.
-final class NodesHeaderCell: NSTableHeaderCell {
+final class CardHeaderCell: NSTableHeaderCell {
     var lead: CGFloat = 0, trail: CGFloat = 0
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var rect = super.drawingRect(forBounds: rect)

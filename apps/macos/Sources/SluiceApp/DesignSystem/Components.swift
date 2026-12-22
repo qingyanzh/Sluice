@@ -291,9 +291,14 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     /// window, no row of controls in the page. Pages move here
     /// one by one.
     var inToolbar = false
+    /// The page's own column (a form's, the activity page's): its name starts where the cards do.
+    var column: CGFloat = .infinity
+    /// The page writes its name itself, with more beside it than `trailing` (the nodes page).
+    var titled = true
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
     @Environment(\.pageActive) private var pageActive
+    @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         if compact {
             AdaptiveToolbar(spacing: 12) {
@@ -308,8 +313,19 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
             // page keeps its filters and actions as its first row, or hands them to the toolbar.
             Group {
                 if inToolbar {
-                    // The page declares its items itself (`PageToolbar`).
-                    Color.clear.frame(height: 0)
+                    // The page declares its toolbar items itself (`PageToolbar`); its name and, at the
+                    // right, what it holds are over its content, on every page alike.
+                    Group {
+                        if titled {
+                            PageTitleRow(title: title) { HStack(spacing: DS.gap) { trailing }.font(DS.footnote).foregroundStyle(DS.ink2) }
+                                .padding(.horizontal, DS.pageMargin(pageWidth))
+                                .frame(maxWidth: column)
+                                .frame(maxWidth: .infinity)
+                                .background(PageSurface())
+                        } else { Color.clear.frame(height: 0) }
+                    }
+                    .toolbar(removing: pageActive ? .title : nil)
+                    .toolbarBackgroundVisibility(pageActive ? .hidden : .automatic, for: .windowToolbar)
                 } else {
                     PageHeaderRow(hasLeading: Leading.self != EmptyView.self, hasActions: Trailing.self != EmptyView.self) { leading } actions: { trailing }
                 }

@@ -6,6 +6,7 @@ import XCTest
 final class NodeRecordsTests: XCTestCase {
     @MainActor func testEveryKindOfNodeIsFoundByTheNameItIsWrittenWith() {
         let subscription = SubscriptionNode(id: "@机场/香港%2001", name: "香港 01", source: "机场", kind: "ss", server: "hk.example", port: 443)
+        let other = SubscriptionNode(id: "@机场/日本%2001", name: "日本 01", source: "机场", kind: "ss", server: "jp.example", port: 443)
         let profile = """
         [Proxy]
         Relay X = socks5, 127.0.0.1, 1083
@@ -15,9 +16,12 @@ final class NodeRecordsTests: XCTestCase {
         [Proxy]
         Home = trojan, home.example, 443, password=p
         """
-        let records = Core.nodeRecords(subscription: [subscription], profile: profile, library: library)
-        XCTAssertEqual(records["@机场/香港%2001"]?.endpoint, records["香港 01"]?.endpoint, "a subscription node by its reference and its name")
-        XCTAssertEqual(records["香港 01"]?.endpoint.contains("hk.example"), true, "the subscription's node wins a name it shares with a local one")
+        let records = Core.nodeRecords(subscription: [subscription, other], profile: profile, library: library)
+        XCTAssertEqual(records["@机场/香港%2001"]?.endpoint.contains("hk.example"), true, "a subscription's node by its reference")
+        // A group's member without a source is the local node to the core. Read as the subscription's,
+        // the policy inspector gave a node that answers another one's failure and no groups.
+        XCTAssertEqual(records["香港 01"]?.endpoint.contains("local.example"), true, "the local node keeps its bare name")
+        XCTAssertEqual(records["日本 01"]?.endpoint.contains("jp.example"), true, "with nothing local, a bare name finds the subscription's")
         XCTAssertEqual(records["Relay X"]?.endpoint.contains("127.0.0.1"), true, "the profile's own node, with its server")
         XCTAssertEqual(records["Home"]?.inLibrary, true, "the node library's")
         XCTAssertNil(records["Nothing"])

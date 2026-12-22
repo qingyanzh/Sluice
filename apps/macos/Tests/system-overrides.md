@@ -14,4 +14,4 @@
 | `ignoresSafeArea(` | `Components.swift` | 页面与检查器栏共用的背景（`PageSurface`）要铺到工具栏下面，否则顶部露出一条系统材质。退出条件：系统的页面和检查器栏默认同底色 |
 | `ignoresSafeArea(` | `Views.swift` | 只在 macOS 26：侧栏不画上面那条 `.hard` 边缘，窗口较矮时“DNS”“代理服务”透到“接管”开关里，两个名字叠在一行（GitHub 的 macOS 26 运行机，12-21）。用遮罩把列表在栏上沿裁掉，遮罩要铺满列表伸到栏下的部分才裁得到位，不自绘材质。退出条件：最低系统升到 macOS 27 |
 | `drawSelection(in` | `NodesTableCells.swift` | 节点表的选中行是主题蓝的浅底，斑马、悬停、选中同一个圆角形状、三档深浅（用户 12-22 选定的样张 C）：系统的实心蓝会盖住旗帜、可用率的绿与失败的红。窗口不在前台时仍变灰。退出条件：系统提供浅色选中 |
-| `toolbarBackgroundVisibility(` | `NodeBrowser.swift` | 节点页的标题写在内容里，与卡片左缘对齐，内容不从工具栏下滚过；工具栏自己的底会在页面上方画出另一条色带（用户 12-22 选定的样张 C）。退出条件：页面改回随工具栏滚动 |
+| `toolbarBackgroundVisibility(` | `Components.swift` | 每一页的标题都写在内容里（`PaneHeader` 的 `PageTitleRow`，以用户 12-22 选定的节点页样张 C 为准），与卡片左缘对齐，内容不从工具栏下滚过；工具栏自己的底会在页面上方画出另一条色带。退出条件：页面标题改回工具栏 |

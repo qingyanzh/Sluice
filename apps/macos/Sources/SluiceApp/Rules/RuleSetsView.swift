@@ -126,19 +126,13 @@ struct RuleSetsView: View {
     @State private var inspection = RuleSetsInspection()
     /// A set another page asked to show, until the page has read it.
     @State private var pendingReveal: String?
+    @State private var scrollTarget: RuleSetRowModel.ID?
     @AppStorage("ruleSets.inspector") private var showInspector = true
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("ruleSets.columns") private var savedColumns
-    @AppStorage("ruleSets.columns.width") private var savedColumnsWidth = 0.0
-    /// The columns the window is too narrow for (`TableColumnFit`).
-    @State private var fitted: Set<String> = []
-    @State private var tableWidth: CGFloat = 0
-    /// While the table is rebuilt for a new set of columns (see `DashboardRequestsView`).
-    @State private var settling = false
-    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
-    @State private var tableGeneration = 0
+    @Environment(\.pageWidth) private var pageWidth
 
     /// One flat table: the running profile's sets
     /// with their numbers, the stopped profile's by name, then those only other profiles name.
@@ -184,30 +178,20 @@ struct RuleSetsView: View {
         let all = allRows
         let rows = all.filter(\.shown)
         VStack(spacing: 0) {
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.vertical, 8) }
-            // Built once its width is known, with only the columns that fit.
-            Group {
-                if tableWidth > 0 { table(rows) } else { Color.clear }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onTableWidthChange { width in tableWidth = width; refit() }
-            // Once the width has settled: widths the table recorded at another width are rebuilt.
-            .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-            .onChange(of: savedColumns) { refit() }
-            Divider()
-            HStack {
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap) }
+            table(rows)
+                .overlay { if rows.isEmpty { emptyState } }
+                .onTableCard(width: pageWidth)
+        }
+        .background(PageSurface())
+        .paneHeader {
+            PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {
                 if updating {
                     ProgressView().controlSize(.mini)
                     Text(L("正在更新规则集"))
                 }
-                Spacer()
                 Text(verbatim: Self.statusLine(shown: rows.count, all: all, searching: !filter.isEmpty)).monospacedDigit()
             }
-            .font(DS.footnote).foregroundStyle(DS.ink2)
-            .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
-        }
-        .paneHeader {
-            PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter))
@@ -249,6 +233,7 @@ struct RuleSetsView: View {
     private func revealPending(_ rows: [RuleSetRowModel]) {
         guard let id = pendingReveal, rows.contains(where: { $0.id == id }) else { return }
         selection = [id]
+        scrollTarget = id
         pendingReveal = nil
     }
 
@@ -282,147 +267,72 @@ struct RuleSetsView: View {
         }
     }
 
-    /// The columns and the order they give way: the profiles first, then the
-    /// origin, the rules that use the set and the entry count; the set, its hits and its update
-    /// (where a failure shows) never hide. The four that stay fit the narrowest window (about
-    /// 680 pt of table); the set's name takes what a wider window adds.
-    static let columns = TableColumnFit(columns: [
-        .init(id: "name", ideal: 280),
-        .init(id: "origin", ideal: 140, hide: 2),
-        .init(id: "entries", ideal: 76, hide: 4),
-        .init(id: "hits", ideal: 64),
-        .init(id: "updated", ideal: 112),
-        .init(id: "uses", ideal: 160, hide: 3),
+    /// The columns; on a narrow page the profiles go first, then the origin, the rules that use the
+    /// set and the entry count; the set, its hits and its update (where a failure shows) never do.
+    private static let columns: [CardColumn<RuleSetRowModel>] = [
+        CardColumn("name", "规则集", width: 260, min: 200, fills: true) { row in
+            HStack(spacing: 8) {
+                RuleTypeTag(type: row.kind)
+                Text(RuleSetLabel.file(row.source)).foregroundStyle(row.otherProfiles ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
+                // A set only other profiles use says whose it is in the column that never hides, in
+                // words, not as a rule type (“OTHER PROFILES” in English).
+                if row.otherProfiles { Text(L("其他配置")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
+            }
+            .appHelp(row.otherProfiles ? [row.source, String(format: L("用于配置：%@"), row.profiles)].joined(separator: "\n") : row.source)
+        },
+        CardColumn("origin", "来源", width: 140, min: 80, max: 240, hide: 2) { row in
+            Text(row.origin).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+        },
+        CardColumn("entries", "条目", width: 84, min: 64, max: 120, trailing: true, hide: 4) { row in
+            Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit().foregroundStyle(row.entries == nil ? DS.inkFaint : DS.ink2)
+        },
+        CardColumn("hits", "命中", width: 72, min: 56, max: 110, trailing: true) { row in
+            Text(row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
+                .foregroundStyle(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2)
+        },
+        CardColumn("updated", "更新", width: 124, min: 112, max: 180) { row in
+            if let word = row.health.word {
+                // The old content still in use is attention; none at all is a problem.
+                HStack(spacing: 4) {
+                    Circle().fill(row.health.verdict.fill).frame(width: 7, height: 7)
+                    Text(word).foregroundStyle(DS.ink).lineLimit(1)
+                }
+                .appHelp(row.health.reason ?? "")
+            } else {
+                Text(row.updated ?? DisplayFormat.none).foregroundStyle(row.updated == nil ? DS.inkFaint : DS.ink2).lineLimit(1)
+            }
+        },
+        CardColumn("uses", "规则与策略", width: 160, min: 120, max: 360, hide: 3) { row in
+            Text(row.uses ?? DisplayFormat.none).foregroundStyle(row.uses == nil ? DS.inkFaint : DS.ink).lineLimit(1).truncationMode(.tail)
+        },
         // Profile names whole (cut at 1792 beside a wide column of “—”).
-        .init(id: "profiles", ideal: 180, hide: 1),
-    ])
-    private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
-
-    private var fittedColumns: FittedColumns<RuleSetRowModel> {
-        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
-    }
-    /// The table's customization: people's, with what does not fit hidden.
-    private var columnCustomization: Binding<TableColumnCustomization<RuleSetRowModel>> {
-        Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
-    }
-    /// Widths recorded at another table width no longer fill it (`FittedColumns.isStale`).
-    private func dropStaleWidths() {
-        guard tableWidth > 0, FittedColumns<RuleSetRowModel>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleSetRowModel>.decode(savedColumns), ids: Self.columns.columns.map(\.id)))
-        savedColumnsWidth = tableWidth
-        tableGeneration += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-    private func refit() {
-        guard tableWidth > 0 else { return }
-        let stored = FittedColumns<RuleSetRowModel>.decode(savedColumns)
-        let next = Self.columns.hidden(width: tableWidth) { stored[visibility: $0] }
-        guard next != fitted else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: Self.columns.columns.map(\.id)))
-        fitted = next
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-
-    private func nameMinimum(_ rows: [RuleSetRowModel]) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let widest = rows.map { row in
-            (RuleSetLabel.file(row.source) as NSString).size(withAttributes: [.font: font]).width + (row.otherProfiles ? 150 : 90)
-        }.max() ?? 180
-        let room = tableWidth - Self.columns.columns.filter { $0.id != "name" && !fitted.contains($0.id) }.reduce(0) { $0 + $1.ideal } - 60
-        return max(180, min(widest.rounded(.up), room))
-    }
+        CardColumn("profiles", "配置", width: 180, min: 72, max: 320, hide: 1) { row in
+            Text(row.profiles).foregroundStyle(DS.ink2).lineLimit(1)
+        },
+    ]
 
     private func table(_ rows: [RuleSetRowModel]) -> some View {
-        Table(rows, selection: $selection, columnCustomization: columnCustomization) {
-            TableColumn("规则集") { row in
-                HStack(spacing: 8) {
-                    RuleTypeTag(type: row.kind)
-                    Text(RuleSetLabel.file(row.source)).cellForeground(row.otherProfiles ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
-                    // A set only other profiles use says whose it is in the column that never
-                    // hides (it read “—” with no label once 配置 gave way).
-                    // Words, not a rule type: the small grey label without the code face and capitals
-                    // (“OTHER PROFILES” in English).
-                    if row.otherProfiles {
-                        Text(L("其他配置")).font(DS.footnote).cellForeground(DS.ink2, soft: true).lineLimit(1).fixedSize()
-                    }
-                }
-                .appHelp(row.otherProfiles ? [row.source, String(format: L("用于配置：%@"), row.profiles)].joined(separator: "\n") : row.source)
+        CardTable(name: "ruleSets", rows: rows, columns: Self.columns, selection: $selection, savedColumns: $savedColumns, active: pageActive, scrollTarget: $scrollTarget,
+                  typeSelect: { RuleSetLabel.file($0.source) },
+                  menu: { ids in ids.isEmpty ? nil : (Self.rowMenu, commands(rows.filter { ids.contains($0.id) })) })
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if filter.isEmpty {
+            ContentUnavailableView {
+                EmptyLabel(L("暂无规则集"), "list.bullet.rectangle")
+            } description: {
+                Text(L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处")).foregroundStyle(DS.ink2)
             }
-            // Its minimum follows the longest name (with its tags) while the other columns keep
-            // theirs: a table reads the ideal width only when built, and kept long names cut at
-            // full width.
-            .width(min: nameMinimum(rows), ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth))
-            .customizationID("name").disabledCustomizationBehavior(.visibility)
-            TableColumn("来源") { row in
-                Text(row.origin).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.middle)
-            }
-            .width(min: 80, ideal: Self.ideal("origin"), max: 240).customizationID("origin")
-            TableColumn("条目") { row in
-                Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
-                    .cellForeground(row.entries == nil ? DS.inkFaint : DS.ink2)
-            }
-            .width(min: 56, ideal: Self.ideal("entries"), max: 110).alignment(.trailing).customizationID("entries")
-            TableColumn("命中") { row in
-                Text(row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
-                    .cellForeground(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2, soft: true)
-            }
-            .width(min: 48, ideal: Self.ideal("hits"), max: 100).alignment(.trailing).customizationID("hits")
-            TableColumn("更新") { row in
-                if let word = row.health.word {
-                    // The old content still in use is attention; none at all is a problem.
-                    HStack(spacing: 4) {
-                        Circle().fill(row.health.verdict.fill).frame(width: 7, height: 7)
-                        Text(word).cellForeground(DS.ink).lineLimit(1)
-                    }
-                    .padding(.leading, 12)
-                    .appHelp(row.health.reason ?? "")
-                } else {
-                    Text(row.updated ?? DisplayFormat.none).cellForeground(row.updated == nil ? DS.inkFaint : DS.ink2, soft: true).lineLimit(1).padding(.leading, 12)
-                }
-            }
-            // A gap after the right-aligned 命中 figures (they touched the update word).
-            .width(min: 108, ideal: Self.ideal("updated") + 12, max: 172).customizationID("updated")
-            TableColumn("规则与策略") { row in
-                Text(row.uses ?? DisplayFormat.none).cellForeground(row.uses == nil ? DS.inkFaint : DS.ink).lineLimit(1).truncationMode(.tail)
-            }
-            .width(min: 120, ideal: Self.ideal("uses"), max: 360).customizationID("uses")
-            TableColumn("配置") { row in
-                Text(row.profiles).cellForeground(DS.ink2, soft: true).lineLimit(1)
-            }
-            .width(min: 72, ideal: Self.ideal("profiles"), max: 320).customizationID("profiles")
-        }
-        .contextMenu(forSelectionType: RuleSetRowModel.ID.self) { ids in
-            if !ids.isEmpty {
-                ContextCommands(Self.rowMenu, commands(rows.filter { ids.contains($0.id) }))
+        } else {
+            ContentUnavailableView {
+                EmptyLabel(L("暂无匹配的规则集"), "magnifyingglass")
+            } description: {
+                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
+            } actions: {
+                Button(L("清除搜索")) { filter = "" }
             }
         }
-        .font(DS.body)
-        .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-        .alternatingRowBackgrounds(TableStripes.shown(rows.count))
-        .overlay {
-            if rows.isEmpty {
-                if filter.isEmpty {
-                    ContentUnavailableView {
-                        EmptyLabel(L("暂无规则集"), "list.bullet.rectangle")
-                    } description: {
-                        Text(L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处")).foregroundStyle(DS.ink2)
-                    }
-                } else {
-                    ContentUnavailableView {
-                        EmptyLabel(L("暂无匹配的规则集"), "magnifyingglass")
-                    } description: {
-                        Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-                    } actions: {
-                        Button(L("清除搜索")) { filter = "" }
-                    }
-                }
-            }
-        }
-        // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
     }
 
     @ViewBuilder private var toolbarItems: some View {

@@ -29,7 +29,7 @@ struct DNSSettingsView: View {
             ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
         }
         .paneHeader {
-            PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
+            PaneHeader(title: Pane.dns.title, inToolbar: true, column: DS.formMaxWidth) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }

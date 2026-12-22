@@ -17,7 +17,7 @@ struct RewriteView: View {
         }
         .paneHeader {
             // ToolbarContentBuilder cannot build an empty set of page items.
-            PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
+            PaneHeader(title: Pane.rewrite.title, inToolbar: true, column: DS.formMaxWidth) {} trailing: {}
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
     }

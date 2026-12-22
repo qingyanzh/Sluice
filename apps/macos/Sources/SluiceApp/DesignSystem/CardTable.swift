@@ -1,0 +1,555 @@
+import AppKit
+import SwiftUI
+
+/// One column of a `CardTable`.
+struct CardColumn<Row> {
+    let id: String
+    let title: String
+    /// The width it is first given; the filling column takes what the others leave, never less.
+    let width: CGFloat
+    var min: CGFloat = 48
+    var max: CGFloat = 400
+    var fills = false
+    var trailing = false
+    /// Gives way when the page is narrow, 1 before 2; nil never does and is not offered in the header menu.
+    var hide: Int?
+    /// Offered in the header menu but not shown until asked for.
+    var optional = false
+    var sorts = false
+    /// Its cells hold controls that take the click; elsewhere a click is the row's.
+    var interactive = false
+    let cell: (Row) -> AnyView
+
+    init<Content: View>(_ id: String, _ title: String, width: CGFloat, min: CGFloat = 48, max: CGFloat = 400, fills: Bool = false, trailing: Bool = false,
+                        hide: Int? = nil, optional: Bool = false, sorts: Bool = false, interactive: Bool = false, @ViewBuilder cell: @escaping (Row) -> Content) {
+        self.id = id; self.title = title; self.width = width; self.min = min; self.max = max; self.fills = fills; self.trailing = trailing
+        self.hide = hide; self.optional = optional; self.sorts = sorts; self.interactive = interactive
+        self.cell = { AnyView(cell($0)) }
+    }
+}
+
+/// Moving rows by dragging. The table shows an insertion line only where `accepts` says the rows can go.
+struct CardRowMove<ID: Hashable> {
+    let canDrag: (ID) -> Bool
+    /// The row as text, for a drop outside the table.
+    let text: (ID) -> String
+    let accepts: (Set<ID>, Int) -> Bool
+    let drop: (Set<ID>, Int) -> Void
+}
+
+/// The app's table: rows on a card with a stripe, hover and a wash of the theme blue for the
+/// selection, as the nodes page's (`NodesTable`), and nothing drawn below the last row. SwiftUI's
+/// `Table` offers none of these: its selection is a solid blue under white words and its stripes run
+/// on to the bottom of an almost empty page.
+///
+/// The cells are the pages' own SwiftUI views; everything a row can do is handed in as closures.
+struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable {
+    /// Its columns' widths are remembered under this name.
+    let name: String
+    let rows: [Row]
+    let columns: [CardColumn<Row>]
+    @Binding var selection: Set<Row.ID>
+    @Binding var savedColumns: Data
+    /// The page is on screen: behind another its table is hidden, so no key or help reaches it.
+    var active = true
+    var multiple = true
+    /// The rows' height; a page with a second line in its rows asks for more.
+    var rowHeight = DS.cardRowHeight
+    /// A column's id, "-desc" after it for the other direction; nil when the order is the rows' meaning.
+    var sortKey: Binding<String>?
+    var scrollTarget: Binding<Row.ID?> = .constant(nil)
+    /// A row that heads others: taller, as a source's on the nodes page.
+    var isGroup: (Row) -> Bool = { _ in false }
+    var move: CardRowMove<Row.ID>?
+    var typeSelect: (Row) -> String = { _ in "" }
+    var menu: (Set<Row.ID>) -> (entries: [CommandEntry], actions: CommandSet)? = { _ in nil }
+    var open: (Set<Row.ID>) -> Void = { _ in }
+    /// ← and →: whether the row took the key (a group closing or opening).
+    var arrow: (Row.ID, Bool) -> Bool = { _, _ in false }
+    var delete: () -> Void = {}
+    var copy: () -> String? = { nil }
+
+    func makeCoordinator() -> CardTableCoordinator<Row> { CardTableCoordinator() }
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.make(self, context.environment) }
+    func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(self, context.environment) }
+}
+
+/// What the AppKit table asks of whoever fills it.
+@MainActor protocol CardTableOwner: AnyObject {
+    var fitted: Bool { get }
+    func fitColumns()
+    func pointer(at row: Int)
+    func openSelected()
+    func deleteSelected()
+    func copySelected()
+    func clearSelection()
+    func arrow(opens: Bool) -> Bool
+}
+
+@MainActor final class CardTableCoordinator<Row: Identifiable>: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, CardTableOwner where Row.ID: Sendable {
+    private var parent: CardTable<Row>!
+    private var environment = EnvironmentValues()
+    let table = CardTableView(), scroll = NSScrollView()
+    private var rows: [Row] = []
+    private var place: [Row.ID: Int] = [:]
+    private var hovered: Row.ID?
+    private var carried: Set<Row.ID> = []
+    /// Set while the table is changed from here: what it then reports is not people's doing.
+    private var applying = false
+    private let pasteboard = NSPasteboard.PasteboardType("dev.sluice.card-row")
+
+    // MARK: building
+
+    func make(_ parent: CardTable<Row>, _ environment: EnvironmentValues) -> NSScrollView {
+        self.parent = parent; self.environment = environment
+        scroll.documentView = table
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.intercellSpacing = .zero
+        table.rowHeight = parent.rowHeight
+        table.focusRingType = .none
+        table.allowsMultipleSelection = parent.multiple
+        table.allowsEmptySelection = true
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.setAccessibilityLabel(L(parent.name))
+        for (index, column) in parent.columns.enumerated() {
+            let made = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
+            let header = CardHeaderCell(textCell: L(column.title))
+            header.lead = index == 0 ? CardCell.edge - 4 : 4
+            header.trail = column.trailing ? CardCell.inset : 0
+            let style = NSMutableParagraphStyle()
+            style.alignment = column.trailing ? .right : .left; style.lineBreakMode = .byTruncatingTail
+            header.attributedStringValue = NSAttributedString(string: L(column.title), attributes: [.font: RowInk.note, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
+            made.headerCell = header
+            made.width = column.width
+            made.minWidth = column.min
+            made.maxWidth = column.fills ? .greatestFiniteMagnitude : column.max
+            made.resizingMask = column.fills ? [] : .userResizingMask
+            if column.sorts, parent.sortKey != nil { made.sortDescriptorPrototype = NSSortDescriptor(key: column.id, ascending: true) }
+            table.addTableColumn(made)
+        }
+        table.autosaveName = "card." + parent.name
+        table.autosaveTableColumns = true
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.doubleAction = #selector(openClicked)
+        table.registerForDraggedTypes([pasteboard])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.draggingDestinationFeedbackStyle = .gap
+        let menu = NSMenu(), chooser = NSMenu()
+        menu.autoenablesItems = false
+        menu.delegate = self; chooser.delegate = self
+        table.menu = menu
+        for column in parent.columns where column.hide != nil {
+            let item = NSMenuItem(title: L(column.title), action: #selector(toggleColumn(_:)), keyEquivalent: "")
+            item.target = self; item.representedObject = column.id
+            chooser.addItem(item)
+        }
+        if !chooser.items.isEmpty { table.headerView?.menu = chooser }
+        table.owner = self
+        return scroll
+    }
+
+    // MARK: rows
+
+    func update(_ parent: CardTable<Row>, _ environment: EnvironmentValues) {
+        self.parent = parent; self.environment = environment
+        if parent.active { if scroll.isHidden { scroll.isHidden = false } }
+        // Never within this update: hiding the view that holds the keyboard asks the graph being
+        // updated for the next one, and the two go round without end (`NodesTable`).
+        else if !scroll.isHidden { DispatchQueue.main.async { [weak self] in self?.leave() } }
+        fitColumns()
+        if parent.rows.map(\.id) == rows.map(\.id) { rows = parent.rows; refreshVisible() } else { reload(parent.rows) }
+        applySort()
+        select(parent.selection)
+        if let target = parent.scrollTarget.wrappedValue, let row = place[target] {
+            let binding = parent.scrollTarget
+            DispatchQueue.main.async { [weak self] in self?.reveal(row); binding.wrappedValue = nil }
+        }
+    }
+
+    private func leave() {
+        guard !parent.active, !scroll.isHidden else { return }
+        mark(nil)
+        if let window = table.window, let held = window.firstResponder as? NSView, held.isDescendant(of: scroll) { window.makeFirstResponder(nil) }
+        scroll.isHidden = true
+    }
+
+    /// Other rows, or another order. The row at the top of the view stays there unless the view is at
+    /// its very top; a few rows added, gone or moved slide.
+    private func reload(_ next: [Row]) {
+        let old = rows.map(\.id), new = next.map(\.id)
+        let visible = table.rows(in: scroll.documentVisibleRect), first = visible.location
+        let anchor = first > 0 && rows.indices.contains(first) ? rows[first].id : nil
+        let offset = anchor == nil ? 0 : scroll.documentVisibleRect.minY - table.rect(ofRow: first).minY
+        let change = new.difference(from: old).inferringMoves()
+        applying = true
+        rows = next
+        place = Dictionary(new.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        if !old.isEmpty, !new.isEmpty, change.count <= 24, table.window != nil, parent.active, RowInk.fade > 0 {
+            table.beginUpdates()
+            for step in change {
+                switch step {
+                case .remove(let offset, _, _): table.removeRows(at: [offset], withAnimation: [.effectFade])
+                case .insert(let offset, _, _): table.insertRows(at: [offset], withAnimation: [.effectFade, .slideDown])
+                }
+            }
+            table.endUpdates()
+            refreshVisible()
+        } else {
+            table.reloadData()
+        }
+        applying = false
+        if let anchor, let row = place[anchor] {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: table.rect(ofRow: row).minY + offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+
+    private func refreshVisible() {
+        let range = table.rows(in: table.visibleRect)
+        for row in range.location..<(range.location + range.length) where rows.indices.contains(row) {
+            (table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.striped = row % 2 == 1
+            for (index, column) in table.tableColumns.enumerated() where !column.isHidden {
+                if let cell = table.view(atColumn: index, row: row, makeIfNecessary: false) as? CardCell { fill(cell, row, column.identifier.rawValue) }
+            }
+        }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        rows.indices.contains(row) && parent.isGroup(rows[row]) ? DS.cardGroupHeight : parent.rowHeight
+    }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let view = CardRowView()
+        view.striped = row % 2 == 1
+        return view
+    }
+    func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        guard rows.indices.contains(row), let id = column?.identifier.rawValue else { return nil }
+        let key = NSUserInterfaceItemIdentifier("cell." + id)
+        let cell = tableView.makeView(withIdentifier: key, owner: nil) as? CardCell ?? CardCell()
+        cell.identifier = key
+        fill(cell, row, id)
+        return cell
+    }
+    private func fill(_ cell: CardCell, _ row: Int, _ id: String) {
+        guard let index = parent.columns.firstIndex(where: { $0.id == id }) else { return }
+        let column = parent.columns[index]
+        cell.interactive = column.interactive
+        cell.show(AnyView(column.cell(rows[row])
+            .font(DS.body)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: column.trailing ? .trailing : .leading)
+            .padding(.leading, index == 0 ? CardCell.edge : CardCell.inset).padding(.trailing, id == last ? CardCell.edge : CardCell.inset)
+            .environment(\.self, environment)))
+    }
+
+    // MARK: the pointer
+
+    func pointer(at row: Int) { mark(rows.indices.contains(row) ? rows[row].id : nil) }
+    private func mark(_ id: Row.ID?) {
+        guard id != hovered else { return }
+        func view(_ id: Row.ID?) -> CardRowView? { id.flatMap { place[$0] }.flatMap { $0 < table.numberOfRows ? table.rowView(atRow: $0, makeIfNecessary: false) as? CardRowView : nil } }
+        view(hovered)?.hover(false)
+        hovered = id
+        view(id)?.hover(true)
+    }
+
+    // MARK: selection, keys, commands
+
+    private var chosen: Set<Row.ID>?
+    private func select(_ ids: Set<Row.ID>) {
+        guard chosen == nil else { return }
+        let wanted = IndexSet(ids.compactMap { place[$0] })
+        guard wanted != table.selectedRowIndexes else { return }
+        applying = true
+        table.selectRowIndexes(wanted, byExtendingSelection: false)
+        applying = false
+    }
+    private var selected: Set<Row.ID> { Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil }) }
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !applying else { return }
+        // Handed over on the next turn; until then an update may still carry the selection before
+        // it, which would undo a second click made right after the first.
+        let first = chosen == nil
+        chosen = selected
+        guard first else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let ids = chosen else { return }
+            chosen = nil
+            if parent.selection != ids { parent.selection = ids }
+        }
+    }
+    func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
+        guard tableColumn === tableView.tableColumns.first, rows.indices.contains(row) else { return nil }
+        let text = parent.typeSelect(rows[row])
+        return text.isEmpty ? nil : text
+    }
+    @objc private func openClicked() {
+        guard rows.indices.contains(table.clickedRow) else { return }
+        parent.open([rows[table.clickedRow].id])
+    }
+    func openSelected() { if !selected.isEmpty { parent.open(selected) } }
+    func deleteSelected() { if parent.active { parent.delete() } }
+    func copySelected() { if let text = parent.copy() { copyText(text) } }
+    func clearSelection() { table.deselectAll(nil) }
+    func arrow(opens: Bool) -> Bool {
+        guard table.selectedRowIndexes.count == 1, let row = table.selectedRowIndexes.first, rows.indices.contains(row) else { return false }
+        return parent.arrow(rows[row].id, opens)
+    }
+
+    // MARK: sorting
+
+    private func applySort() {
+        guard let key = parent.sortKey?.wrappedValue else { return }
+        let descending = key.hasSuffix("-desc"), column = descending ? String(key.dropLast(5)) : key
+        let next = parent.columns.contains { $0.id == column && $0.sorts } ? [NSSortDescriptor(key: column, ascending: !descending)] : []
+        guard table.sortDescriptors.first?.key != next.first?.key || table.sortDescriptors.first?.ascending != next.first?.ascending else { return }
+        applying = true
+        table.sortDescriptors = next
+        applying = false
+    }
+    func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
+        guard !applying, let first = tableView.sortDescriptors.first, let key = first.key else { return }
+        DispatchQueue.main.async { [weak self] in self?.parent.sortKey?.wrappedValue = first.ascending ? key : key + "-desc" }
+    }
+
+    // MARK: columns
+
+    private var choices: TableColumnCustomization<Row> { FittedColumns.decode(parent.savedColumns) }
+    private var fitting = false
+    private(set) var fitted = false
+    /// The column at the card's right edge now: its words keep the same distance from it as the
+    /// first column's from the left.
+    private var last = ""
+    func fitColumns() {
+        let width = scroll.contentSize.width
+        // Not yet in a window, or between two layouts: not a narrow page.
+        guard !fitting, width > 200 else { return }
+        fitting = true
+        defer { fitting = false; fitted = true }
+        let chosen = choices
+        func shown(_ column: CardColumn<Row>) -> Bool { chosen[visibility: column.id] != .hidden && (!column.optional || chosen[visibility: column.id] == .visible) }
+        func made(_ id: String) -> NSTableColumn? { table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(id)) }
+        let offered = parent.columns.filter(shown)
+        let fit = TableColumnFit(columns: offered.map { .init(id: $0.id, ideal: $0.fills ? $0.width : made($0.id)?.width ?? $0.width, hide: $0.hide) }, between: 0, ends: 0)
+        let hidden = fit.hidden(width: width) { chosen[visibility: $0] }
+        var shownAgain = false
+        for column in parent.columns {
+            guard let view = made(column.id) else { continue }
+            let hide = !shown(column) || hidden.contains(column.id)
+            guard view.isHidden != hide else { continue }
+            view.isHidden = hide
+            if !hide { shownAgain = true }
+        }
+        guard let filling = parent.columns.first(where: \.fills), let column = made(filling.id) else { return }
+        // The page may ask for another width than it did (a policy's name grew).
+        for other in parent.columns where !other.fills {
+            guard let view = made(other.id), view.minWidth != other.min else { continue }
+            view.minWidth = other.min
+            if view.width < other.min { view.width = other.min }
+        }
+        let others = table.tableColumns.filter { !$0.isHidden && $0 !== column }
+        var rest = (width - others.reduce(0) { $0 + $1.width }).rounded(.down)
+        // Too narrow for the widths people gave: the others go back towards their minimums.
+        if rest < filling.min {
+            for other in others.reversed() where rest < filling.min {
+                let give = min(other.width - other.minWidth, filling.min - rest)
+                if give > 0 { other.width -= give; rest += give }
+            }
+        }
+        rest = max(filling.min, rest)
+        if abs(column.width - rest) > 0.5 { column.width = rest }
+        let end = table.tableColumns.last { !$0.isHidden }?.identifier.rawValue ?? ""
+        let moved = end != last
+        last = end
+        for column in table.tableColumns {
+            guard let header = column.headerCell as? CardHeaderCell, parent.columns.first(where: { $0.id == column.identifier.rawValue })?.trailing == true else { continue }
+            header.trail = column.identifier.rawValue == end ? CardCell.edge : CardCell.inset
+        }
+        table.tile()
+        // Rows built while a column was hidden have no cell in it.
+        if shownAgain || moved, !rows.isEmpty {
+            let kept = table.selectedRowIndexes
+            applying = true
+            table.reloadData()
+            table.selectRowIndexes(kept, byExtendingSelection: false)
+            applying = false
+        }
+    }
+    func tableViewColumnDidResize(_ notification: Notification) {
+        guard !fitting, fitted else { return }
+        DispatchQueue.main.async { [weak self] in self?.fitColumns() }
+    }
+    @objc private func toggleColumn(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(id)) else { return }
+        var next = choices
+        // Asked for by name, it stays at any width.
+        next[visibility: id] = column.isHidden ? .visible : .hidden
+        parent.savedColumns = FittedColumns.encode(next)
+    }
+
+    // MARK: menus
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === table.headerView?.menu {
+            for item in menu.items {
+                let column = (item.representedObject as? String).flatMap { table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier($0)) }
+                item.state = column?.isHidden == false ? .on : .off
+            }
+            return
+        }
+        menu.removeAllItems()
+        // The selection when the row clicked is in it, else that row alone, as in Finder.
+        let clicked = rows.indices.contains(table.clickedRow) ? rows[table.clickedRow].id : nil
+        let targets = clicked.map { selected.contains($0) ? selected : [$0] } ?? []
+        if let content = parent.menu(targets) { ContextCommands.fill(menu, content.entries, content.actions) }
+    }
+
+    // MARK: dragging
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+        guard let move = parent.move, rows.indices.contains(row), move.canDrag(rows[row].id) else { return nil }
+        let item = NSPasteboardItem()
+        item.setString(String(row), forType: pasteboard)
+        item.setString(move.text(rows[row].id), forType: .string)
+        return item
+    }
+    /// The rows as the drag took them: the list may be read again while they are in the air.
+    private func dragged(_ info: any NSDraggingInfo) -> Set<Row.ID> { info.draggingSource as? NSTableView === table ? carried : [] }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
+        carried = Set(rowIndexes.compactMap { rows.indices.contains($0) && parent.move?.canDrag(rows[$0].id) == true ? rows[$0].id : nil })
+    }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { carried = [] }
+    func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        let ids = dragged(info)
+        guard let move = parent.move, !ids.isEmpty else { return [] }
+        if operation == .on { tableView.setDropRow(row, dropOperation: .above) }
+        return move.accepts(ids, row) ? .move : []
+    }
+    func tableView(_ tableView: NSTableView, acceptDrop info: any NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        let ids = dragged(info)
+        guard let move = parent.move, !ids.isEmpty, move.accepts(ids, row) else { return false }
+        move.drop(ids, row)
+        return true
+    }
+
+    // MARK: scrolling
+
+    private func reveal(_ row: Int) {
+        guard row < table.numberOfRows else { return }
+        let rect = table.rect(ofRow: row), clip = scroll.contentView, view = scroll.documentVisibleRect
+        let header = clip.contentInsets.top
+        if rect.minY >= view.minY + header, rect.maxY <= view.maxY { return }
+        let top = max(-header, min(rect.midY - view.height / 2, table.frame.height - view.height))
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = RowInk.fade == 0 || clip.window == nil ? 0 : 0.3
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            clip.animator().setBoundsOrigin(NSPoint(x: 0, y: top))
+        }
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    /// For tests: every column of every row in view has its cell.
+    var rowsAreWhole: Bool {
+        let range = table.rows(in: table.visibleRect)
+        return (range.location..<(range.location + range.length)).allSatisfy { row in
+            table.tableColumns.enumerated().allSatisfy { $1.isHidden || table.view(atColumn: $0, row: row, makeIfNecessary: false) != nil }
+        }
+    }
+}
+
+/// A cell that shows one of the page's SwiftUI views.
+final class CardCell: NSTableCellView {
+    /// From the card's edge to the first column's words, past the row's own inset; and between columns.
+    static let edge: CGFloat = 20, inset: CGFloat = 8
+    private var host: NSHostingView<AnyView>?
+    var interactive = false
+
+    func show(_ content: AnyView) {
+        if let host { host.rootView = content; return }
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        host.frame = bounds
+        host.autoresizingMask = [.width, .height]
+        addSubview(host)
+        self.host = host
+    }
+    /// A click on words is the row's: the hosted view would otherwise keep it from the table.
+    override func hitTest(_ point: NSPoint) -> NSView? { interactive ? super.hitTest(point) : nil }
+}
+
+/// The AppKit table under `CardTable`: keys, the pointer and the page's width, told to its owner.
+final class CardTableView: NSTableView {
+    weak var owner: (any CardTableOwner)?
+    private var pointerArea: NSTrackingArea?
+    private var clipObservers: [NSObjectProtocol] = []
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+    override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); point(event.locationInWindow) }
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); point(event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); owner?.pointer(at: -1) }
+    private func point(_ location: NSPoint) {
+        let place = convert(location, from: nil)
+        owner?.pointer(at: visibleRect.contains(place) ? row(at: place) : -1)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])
+        switch event.specialKey {
+        case .carriageReturn?, .enter?: if plain { owner?.openSelected(); return }
+        case .delete?, .deleteForward?, .backspace?: if plain { owner?.deleteSelected(); return }
+        case .leftArrow?: if plain, owner?.arrow(opens: false) == true { return }
+        case .rightArrow?: if plain, owner?.arrow(opens: true) == true { return }
+        default: break
+        }
+        super.keyDown(with: event)
+    }
+    override func cancelOperation(_ sender: Any?) {
+        if selectedRowIndexes.isEmpty { super.cancelOperation(sender) } else { owner?.clearSelection() }
+    }
+    @objc func copy(_ sender: Any?) { owner?.copySelected() }
+    @objc func delete(_ sender: Any?) { owner?.deleteSelected() }
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(copy(_:)), #selector(delete(_:)): !selectedRowIndexes.isEmpty
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        clipObservers.forEach(NotificationCenter.default.removeObserver)
+        clipObservers = []
+        guard let clip = superview as? NSClipView else { return }
+        clip.postsFrameChangedNotifications = true
+        // Taken after the layout that changed it (`RequestTableView` says why); the first at once, or
+        // the page would show every column for a moment.
+        clipObservers = [NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                if self?.owner?.fitted == false { self?.owner?.fitColumns() }
+                else { DispatchQueue.main.async { self?.owner?.fitColumns() } }
+            }
+        }]
+    }
+    isolated deinit { clipObservers.forEach(NotificationCenter.default.removeObserver) }
+}
+
+extension View {
+    /// A table's place on its page: a card with the page's margins, on the page's ground.
+    func onTableCard(width: CGFloat) -> some View {
+        clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
+            .formCardSurface()
+            .padding(.horizontal, DS.pageMargin(width)).padding(.bottom, DS.pageMargin(width))
+    }
+}

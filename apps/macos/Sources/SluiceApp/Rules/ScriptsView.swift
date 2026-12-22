@@ -20,12 +20,7 @@ struct ScriptsView: View {
     @AppStorage("scripts.inspector") private var showInspector = true
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("scripts.columns") private var savedColumns
-    @AppStorage("scripts.columns.width") private var savedColumnsWidth = 0.0
-    /// The columns the window is too narrow for (`TableColumnFit`).
-    @State private var fitted: Set<String> = []
-    @State private var tableWidth: CGFloat = 0
-    @State private var settling = false
-    @State private var tableGeneration = 0
+    @Environment(\.pageWidth) private var pageWidth
 
     private var shown: [ScriptStatus] {
         core.scriptStatus.filter { filter.isEmpty || [$0.name, $0.type, $0.typeLabel, $0.condition, $0.path].contains { $0.localizedCaseInsensitiveContains(filter) } }
@@ -33,59 +28,18 @@ struct ScriptsView: View {
     /// Scripts in the configuration file (the others come from modules).
     private var configured: Set<String> { Set(ScriptProfile.entries(in: core.readConfig()).map(\.name)) }
 
-    /// The order columns give way on a narrow window (at 900 pt with the
-    /// inspector open, 上次运行 ran off the table): the file, then the condition; the switch, the
-    /// script and its last run stay.
-    static let columns = TableColumnFit(columns: [
-        .init(id: "enabled", ideal: 52),
-        .init(id: "name", ideal: 200),
-        .init(id: "condition", ideal: 180, hide: 2),
-        .init(id: "file", ideal: 200, hide: 1),
-        .init(id: "lastRun", ideal: 170),
-    ])
-    private var fittedColumns: FittedColumns<ScriptStatus> {
-        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
-    }
-    private var columnCustomization: Binding<TableColumnCustomization<ScriptStatus>> {
-        Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
-    }
-    private func dropStaleWidths() {
-        guard tableWidth > 0, FittedColumns<ScriptStatus>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<ScriptStatus>.decode(savedColumns), ids: Self.columns.columns.map(\.id)))
-        savedColumnsWidth = tableWidth
-        tableGeneration += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-    private func refit() {
-        guard tableWidth > 0 else { return }
-        let stored = FittedColumns<ScriptStatus>.decode(savedColumns)
-        let next = Self.columns.hidden(width: tableWidth) { stored[visibility: $0] }
-        guard next != fitted else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: Self.columns.columns.map(\.id)))
-        fitted = next
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-
     var body: some View {
         let configured = configured
         let rows = shown
         VStack(spacing: 0) {
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.vertical, 8) }
-            Group {
-                if tableWidth > 0 { table(rows, configured: configured) } else { Color.clear }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onTableWidthChange { width in tableWidth = width; refit() }
-            .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-            .onChange(of: savedColumns) { refit() }
-            Divider()
-            footer(shown: rows.count)
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap) }
+            table(rows, configured: configured)
+                .overlay { if rows.isEmpty { emptyState } }
+                .onTableCard(width: pageWidth)
         }
+        .background(PageSurface())
         .paneHeader {
-            PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
+            PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: { count(shown: rows.count) }
                 .modifier(PageToolbar(items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "scripts", prompt: "搜索脚本", text: $filter))
@@ -115,46 +69,38 @@ struct ScriptsView: View {
         .onDisappear { windowInspector?.detach("scripts") }
     }
 
-    private func table(_ rows: [ScriptStatus], configured: Set<String>) -> some View {
-        Table(rows, selection: $selection, columnCustomization: columnCustomization) {
-            TableColumn("启用") { script in
+    /// On a narrow page the file goes first, then the condition; the switch, the script and its last
+    /// run stay (上次运行 ran off the table at 900 pt with the inspector open).
+    private func columns(_ configured: Set<String>) -> [CardColumn<ScriptStatus>] {
+        [
+            CardColumn("enabled", "启用", width: 72, min: 72, max: 72, interactive: true) { script in
                 Toggle(L("启用脚本"), isOn: Binding(get: { switches[script.name] ?? script.enabled }, set: { on in set([script], on: on) }))
                     .sluiceSwitch().labelsHidden().disabled(busy || !core.canChangeProfile)
                     .appHelp(configured.contains(script.name) ? "" : L("来自模块，开关状态在内核重启前有效"))
-            }
-            .width(52).customizationID("enabled")
-            TableColumn("名称") { script in
+            },
+            CardColumn("name", "名称", width: 180, min: 120, fills: true) { script in
                 HStack(spacing: 8) {
-                    Text(verbatim: script.name).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
+                    Text(verbatim: script.name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
                     RuleTypeTag(type: script.typeLabel, compact: true)
                 }
                 .appHelp(script.name)
-            }
-            .width(min: 120, ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
-            TableColumn("条件") { script in
-                Text(verbatim: script.condition.isEmpty ? DisplayFormat.none : script.condition).font(DS.code).cellForeground(script.condition.isEmpty ? DS.inkFaint : DS.ink2)
+            },
+            CardColumn("condition", "条件", width: 180, min: 90, hide: 2) { script in
+                Text(verbatim: script.condition.isEmpty ? DisplayFormat.none : script.condition).font(DS.code).foregroundStyle(script.condition.isEmpty ? DS.inkFaint : DS.ink2)
                     .lineLimit(1).truncationMode(.middle).appHelp(script.condition)
-            }
-            .width(min: 90, ideal: 180).customizationID("condition")
-            TableColumn("文件") { script in
-                Text(verbatim: script.path).cellForeground(DS.ink2).lineLimit(1).truncationMode(.middle).appHelp(script.path)
-            }
-            .width(min: 90, ideal: 200).customizationID("file")
-            TableColumn("上次运行") { script in ScriptLastRunCell(script: script, running: running.contains(script.name)) }
-                .width(min: 110, ideal: 170).customizationID("lastRun").disabledCustomizationBehavior(.visibility)
-        }
-        .font(DS.body)
-        .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-        .alternatingRowBackgrounds(TableStripes.shown(rows.count))
-        .contextMenu(forSelectionType: ScriptStatus.ID.self) { ids in
-            if !ids.isEmpty {
-                ContextCommands(Self.rowMenu, commands(core.scriptStatus.filter { ids.contains($0.id) }))
-            }
-        }
-        .appHelp(L("请求和响应脚本仅执行首个匹配项，出错时保留原请求；规则与 DNS 脚本出错时回退"))
-        .overlay { if rows.isEmpty { emptyState } }
-        // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
+            },
+            CardColumn("file", "文件", width: 200, min: 90, hide: 1) { script in
+                Text(verbatim: script.path).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle).appHelp(script.path)
+            },
+            CardColumn("lastRun", "上次运行", width: 180, min: 120, max: 260) { script in ScriptLastRunCell(script: script, running: running.contains(script.name)) },
+        ]
+    }
+
+    private func table(_ rows: [ScriptStatus], configured: Set<String>) -> some View {
+        CardTable(name: "scripts", rows: rows, columns: columns(configured), selection: $selection, savedColumns: $savedColumns, active: pageActive,
+                  typeSelect: { $0.name },
+                  menu: { ids in ids.isEmpty ? nil : (Self.rowMenu, commands(core.scriptStatus.filter { ids.contains($0.id) })) })
+            .appHelp(L("请求和响应脚本仅执行首个匹配项，出错时保留原请求；规则与 DNS 脚本出错时回退"))
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -179,25 +125,19 @@ struct ScriptsView: View {
     }
 
     /// The status line: what is under way or partial on the left; the count and failures on the right.
-    private func footer(shown: Int) -> some View {
+    @ViewBuilder private func count(shown: Int) -> some View {
         let total = core.scriptStatus.count
         let failed = core.scriptStatus.filter { $0.lastError != nil }.count
-        var count = shown == total || filter.isEmpty
-            ? String(format: L("%@ 个脚本"), DisplayFormat.count(total))
-            : String(format: L("显示 %@ / %@ 个脚本"), DisplayFormat.count(shown), DisplayFormat.count(total))
-        if failed > 0 { count += " · " + String(format: L("%@ 个失败"), DisplayFormat.count(failed)) }
-        return HStack(spacing: 8) {
-            if let name = running.first {
-                ProgressView().controlSize(.mini)
-                Text(verbatim: String(format: L("正在运行「%@」"), name)).lineLimit(1)
-            } else if core.state != .running {
-                Text(L("Sluice 未运行，仅显示配置文件中的脚本"))
-            }
-            Spacer()
-            Text(verbatim: count).monospacedDigit()
+        if let name = running.first {
+            ProgressView().controlSize(.mini)
+            Text(verbatim: String(format: L("正在运行「%@」"), name)).lineLimit(1)
+        } else if core.state != .running {
+            Text(L("Sluice 未运行，仅显示配置文件中的脚本"))
         }
-        .font(DS.footnote).foregroundStyle(DS.ink2)
-        .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
+        Text(verbatim: (shown == total || filter.isEmpty
+            ? String(format: L("%@ 个脚本"), DisplayFormat.count(total))
+            : String(format: L("显示 %@ / %@ 个脚本"), DisplayFormat.count(shown), DisplayFormat.count(total)))
+            + (failed > 0 ? " · " + String(format: L("%@ 个失败"), DisplayFormat.count(failed)) : "")).monospacedDigit()
     }
 
     @ViewBuilder private var toolbarItems: some View {

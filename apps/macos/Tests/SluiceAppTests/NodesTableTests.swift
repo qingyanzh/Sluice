@@ -108,7 +108,7 @@ import XCTest
         func stripes() -> [String: Bool] {
             let range = table.rows(in: table.visibleRect)
             return Dictionary((range.location..<(range.location + range.length)).compactMap { row in
-                guard let view = table.rowView(atRow: row, makeIfNecessary: false) as? NodesRowView, let name = title(page, row), !name.isEmpty else { return nil }
+                guard let view = table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView, let name = title(page, row), !name.isEmpty else { return nil }
                 return (name, view.striped)
             }, uniquingKeysWith: { a, _ in a })
         }
@@ -200,7 +200,7 @@ import XCTest
         XCTAssertEqual(title(page, row), NodeRow.parts(of: last.name).name)
         // The pointer on the chart marks the row, and on a row the chart's reading.
         plot.hover?.id = last.id; wait(0.2)
-        XCTAssertTrue((page.table.rowView(atRow: row, makeIfNecessary: false) as? NodesRowView)?.hovering == true)
+        XCTAssertTrue((page.table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.hovering == true)
         page.table.owner?.pointer(at: -1); wait(0.1)
         XCTAssertNil(plot.hover?.id)
     }
