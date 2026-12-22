@@ -2040,30 +2040,30 @@
         [
           "async",
           "file",
-          "Button(\"从文件安装…\") { Task { await manager.installFromFile() } }",
+          "if let action = pendingInstall { pendingInstall = nil; Task { await action() } }",
           1,
-          "ddc4b6391735829a207957fe6143594dbe11f9a91cd133eb468b3fe2521c0190"
+          "4d27428bbccbf6d7fdfe183a4b2ad699ae781cd32b64143c0d67adba36b2aa40"
         ],
         [
           "async",
-          "file",
+          "install",
           "Button(\"更改…\") { Task { await manager.chooseInstallationDirectory() } }",
           1,
           "f5a74c71f58666dabafaf50ffc25fda612849ff53db5566efe4777443bce281e"
         ],
         [
           "async",
-          "file",
-          "Button(L(manager.installed ? \"检查扩展更新\" : \"下载扩展\")) { Task { await manager.download() } }",
-          1,
-          "0e08c0bc03bd93d16a2638c0417b5d16e3e63d1ed43dfaddb606541eb8455bd1"
-        ],
-        [
-          "async",
-          "file",
+          "install",
           "Task { await manager.uninstall(eraseAccounts: eraseAccounts) }",
           1,
           "4b617289ff8869b3dd1c20a4440144783b5c2df14f327d5df62905490ae3ffe7"
+        ],
+        [
+          "async",
+          "install",
+          "if manager.credentialConsentGiven { Task { await action() } } else { pendingInstall = action }",
+          1,
+          "4d27428bbccbf6d7fdfe183a4b2ad699ae781cd32b64143c0d67adba36b2aa40"
         ]
       ]
     },

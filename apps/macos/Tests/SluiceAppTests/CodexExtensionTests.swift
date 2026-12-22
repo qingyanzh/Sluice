@@ -49,6 +49,31 @@ final class CodexExtensionTests: XCTestCase {
         }
     }
 
+    /// Before the first install the user is told what the extension reads (another app's
+    /// sign-in) and accepts it once, per extension; an existing installation is not asked again.
+    @MainActor func testFirstInstallWaitsForConsentToWhatTheExtensionReads() throws {
+        for kind in [AccountExtensionKind.codex, .claude] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let suite = "ExtensionConsent." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let manager = CodexExtensionManager(root: root, defaults: defaults, kind: kind)
+            XCTAssertFalse(manager.installed)
+            XCTAssertFalse(manager.credentialConsentGiven, "\(kind) asks before its first install")
+            manager.recordCredentialConsent()
+            XCTAssertTrue(manager.credentialConsentGiven)
+            XCTAssertTrue(defaults.bool(forKey: kind.consentKey))
+            XCTAssertFalse(defaults.bool(forKey: (kind == .codex ? AccountExtensionKind.claude : .codex).consentKey),
+                           "accepting one extension says nothing about the other")
+            let english = try EnglishFixture.table().table
+            XCTAssertNotNil(english[kind.consentTitle], "\(kind) title has English")
+            XCTAssertNotNil(english[kind.consentDetail], "\(kind) explanation has English")
+        }
+        XCTAssertTrue(AccountExtensionKind.claude.consentDetail.contains("Claude Safe Storage"))
+        XCTAssertTrue(AccountExtensionKind.claude.consentDetail.contains("api.anthropic.com"))
+    }
+
     func testLegacyWorkerMessagesUseChatGPTDesktopNameAndKeepCodexCLIName() {
         XCTAssertEqual(
             ChatGPTAccountCopy.workerMessage("先退出 Codex 桌面应用和正在运行的 Codex CLI，再切换账号"),

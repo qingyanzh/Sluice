@@ -12,6 +12,8 @@ struct AccountExtensionCard: View {
     @State private var showingExtensionSettings = false
     @State private var uninstalling = false
     @State private var eraseAccounts = false
+    /// The install waiting for the user to accept what the extension reads.
+    @State private var pendingInstall: (@MainActor () async -> Void)?
 
     /// The extension as the first group of its page: what it is and
     /// its switch; under it its state, and its install, update and location rows (folded once it
@@ -77,6 +79,22 @@ struct AccountExtensionCard: View {
             }
         }
         .sheet(isPresented: $uninstalling) { uninstallSheet }
+        .confirmationDialog(Text(L(manager.kind.consentTitle)),
+                            isPresented: Binding(get: { pendingInstall != nil }, set: { if !$0 { pendingInstall = nil } }),
+                            titleVisibility: .visible) {
+            Button("继续安装") {
+                manager.recordCredentialConsent()
+                if let action = pendingInstall { pendingInstall = nil; Task { await action() } }
+            }
+            Button("取消", role: .cancel) { pendingInstall = nil }
+        } message: {
+            Text(L(manager.kind.consentDetail))
+        }
+    }
+
+    /// Installs at once once the user has accepted what the extension reads; asks first otherwise.
+    private func install(_ action: @escaping @MainActor () async -> Void) {
+        if manager.credentialConsentGiven { Task { await action() } } else { pendingInstall = action }
     }
 
     private var subtitleText: String {
@@ -88,8 +106,8 @@ struct AccountExtensionCard: View {
         LabeledContent("权限", value: L("登录文件、钥匙串、官方账号服务"))
         installationLocation
         HStack(spacing: DS.inline) {
-            Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { Task { await manager.download() } }
-            Button("从文件安装…") { Task { await manager.installFromFile() } }
+            Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { install { await manager.download() } }
+            Button("从文件安装…") { install { await manager.installFromFile() } }
             Spacer(minLength: DS.inline)
             if manager.installed {
                 Button("卸载…", role: .destructive) { eraseAccounts = false; uninstalling = true }
