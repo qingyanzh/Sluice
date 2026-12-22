@@ -11,9 +11,10 @@ use log::{info, warn};
 use serde::Serialize;
 
 use crate::api::percent_decode;
-use crate::config::{Config, GroupDef, GroupKind, ProxyDef};
+use crate::config::{Config, GroupDef, GroupKind, ProxyDef, SubscriptionDef};
 use crate::ruleset::fetch_validated;
 use crate::transport::{Layer, WsOpts, XhttpMode, XhttpOpts};
+use crate::util::NameFilter;
 
 mod groups;
 mod links;
@@ -587,142 +588,158 @@ pub(crate) fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &st
     Ok(())
 }
 
+/// Loads the profile's subscriptions: their nodes, a template's groups and rules, and the
+/// options of every group that takes nodes from them. A source that cannot be read counts as
+/// empty, unless `strict`.
 pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let refresh = FORCE_REFRESH.try_with(Clone::clone).ok().flatten();
-    let max_age = |name: &str, secs: u64| if refresh.as_ref().is_some_and(|r| r.covers(name)) { Duration::ZERO } else { Duration::from_secs(secs) };
-    let mut source_names = HashSet::new();
-    for name in cfg.providers.iter().map(|p| &p.name) {
-        if !source_names.insert(name.clone()) {
-            bail!("duplicate subscription source {name:?}");
+    let mut sources = HashSet::new();
+    for provider in &cfg.providers {
+        if !sources.insert(provider.name.clone()) {
+            bail!("duplicate subscription source {:?}", provider.name);
         }
     }
     // Manual nodes (the library's and the profile's own) are the proxies there are before
     // any subscription adds its nodes.
-    let manual: Vec<(String, ProxyDef)> = cfg.proxies.clone();
-    let mut taken: HashSet<String> = cfg.proxies.iter().map(|(n, _)| n.clone()).collect();
-    taken.extend(cfg.groups.iter().map(|g| g.name.clone()));
-    taken.extend(["DIRECT".to_string(), "REJECT".to_string()]);
-    let mut imported_rules: HashMap<String, Vec<(String, crate::rule::Rule)>> = HashMap::new();
+    let manual = cfg.proxies.clone();
     cfg.subscriptions.clear();
     cfg.template_renames.clear();
     cfg.subscription_nodes.clear();
+    let mut imported_rules = HashMap::new();
     for provider in cfg.providers.clone() {
-        // Groups and rules come only from Sluice's own templates; any other source gives nodes.
-        if provider.template && !provider.path.starts_with("sluice:") {
-            bail!("subscription {:?}: a template must be a Sluice template (sluice:template/…)", provider.name);
-        }
-        let interval = if provider.template { provider.update_interval_secs.min(TEMPLATE_CHECK_SECS) } else { provider.update_interval_secs };
-        let fetch = fetch_validated(&provider.path, base, max_age(&provider.name, interval), provider.user_agent.as_deref(), |text| {
-            validate_download(text, &provider.path)
-        });
-        let result = if refresh.as_ref().is_some_and(|r| r.asks_for(&provider.name)) { crate::ruleset::as_requested(fetch).await } else { fetch.await };
-        let mut template = None;
-        let (text, metadata, last_error) = match result {
-            Ok(r) => {
-                if provider.template {
-                    template =
-                        Some(TemplateStatus { version: crate::ruleset::template_version(&r.text), from: r.from.to_string(), renamed_overrides: Vec::new() });
-                }
-                let fetched = !matches!(r.from, "cache" | "startup cache" | "stale cache" | "signed-cache");
-                (r.text, r.metadata, crate::problem::settled_failure(&provider.path, r.last_error, fetched))
-            }
-            Err(e) if strict && !cfg.library_subscriptions.contains(&provider.name) => return Err(e.context(format!("subscription {:?}", provider.name))),
-            Err(e) => {
-                warn!("{}", subscription_failure(&provider.name, &format!("{e:#}")));
-                (String::new(), Default::default(), crate::problem::settled_failure(&provider.path, Some(crate::problem::Failure::of(&e)), false))
-            }
-        };
-        let text = decoded_body(&text).into_owned();
-        let (mut nodes, mut skipped, notices) = parse_with_metadata(&text, &provider.path);
-        resolve_source_paths(&mut nodes, &provider.path, base)?;
-        let mut nodes = usable_nodes(&provider.name, nodes, &mut skipped);
-        let filter = provider.filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        let exclude = provider.exclude.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        nodes.retain(|(name, _)| filter.as_ref().is_none_or(|re| re.is_match(name)) && !exclude.as_ref().is_some_and(|re| re.is_match(name)));
-        info!("{}", expansion_summary(&provider.name, nodes.len(), &provider.path, &summarize(&skipped)));
-        cfg.subscriptions.push(SubscriptionInfo {
-            group: provider.name.clone(),
-            url: provider.path.clone(),
-            metadata,
-            last_error,
-            node_count: nodes.len(),
-            notices,
-            skipped: skipped
-                .iter()
-                .filter(|n| filter.as_ref().is_none_or(|re| re.is_match(&n.name)) && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name)))
-                .cloned()
-                .collect(),
-            nodes: nodes.iter().map(|(n, _)| n.clone()).collect(),
-            groups: Vec::new(),
-            rules: None,
-            change: None,
-            template,
-        });
-        register_nodes(cfg, &provider.name, &nodes)?;
+        let text = load_source(cfg, &provider, base, strict, refresh.as_ref()).await?;
         if provider.template {
-            for (old, new) in crate::ruleset::template_renames(&text) {
-                cfg.template_renames.push((group_reference(&provider.name, &old), group_reference(&provider.name, &new)));
-            }
-        }
-        if !provider.template && crate::yaml_nodes::looks_like(&text) {
-            // A full config is still only nodes here: its providers' nodes count under this
-            // subscription, and `dialer-proxy` becomes a chain inside it.
-            let mut extra = provider_nodes(cfg, &provider, &text, base, &|secs| max_age(&provider.name, secs)).await?;
-            let doc = crate::yaml_nodes::load(&text).ok();
-            if let Some(doc) = &doc {
-                extra.extend(apply_dialers(cfg, &provider.name, doc)?);
-            }
-            if let Some(info) = cfg.subscriptions.last_mut() {
-                for (name, skip) in extra {
-                    match skip {
-                        Some(skip) => {
-                            info.nodes.retain(|n| n != &name);
-                            info.skipped.push(skip);
-                        }
-                        None => {
-                            info.nodes.push(name);
-                        }
-                    }
-                }
-                info.node_count = info.nodes.len();
-            }
-        }
-        if provider.template {
-            let before = cfg.groups.len();
-            let local: HashSet<String> = cfg.groups.iter().map(|g| g.name.clone()).collect();
-            import_source_groups(cfg, &provider, &text)?;
-            let prefix = group_reference(&provider.name, "");
-            let names: Vec<String> =
-                cfg.groups[before..].iter().map(|g| g.name.strip_prefix(&prefix).map_or_else(|| g.name.clone(), crate::profile_import::unescape)).collect();
-            if provider.template {
-                // Overridden groups are not imported, so the template's own names come from its text.
-                let sources = source_groups_context(cfg, &provider, source_yaml(&text).as_ref());
-                let all: Vec<String> = parse_group_defs_report(&provider.name, &text, &sources)
-                    .map(|(groups, _)| groups.into_iter().map(|g| g.name).collect())
-                    .unwrap_or_default();
-                let stale = renamed_overrides(&provider.name, &crate::ruleset::template_renames(&text), &local, &all);
-                for o in &stale {
-                    warn!("template {:?}: local group {:?} overrides a group the template renamed to {:?}", provider.name, o.from, o.to);
-                }
-                if let Some(t) = cfg.subscriptions.last_mut().and_then(|i| i.template.as_mut()) {
-                    t.renamed_overrides = stale;
-                }
-            }
-            if let Some(info) = cfg.subscriptions.last_mut() {
-                info.groups = names;
-            }
-        }
-        if provider.template {
-            let rules = source_rules(cfg, &provider, &text);
-            if let Some(info) = cfg.subscriptions.last_mut() {
-                info.rules = Some(rules.len());
-            }
-            imported_rules.insert(provider.name.clone(), rules);
+            let rules = import_template(cfg, &provider, &text)?;
+            imported_rules.insert(provider.name, rules);
+        } else if crate::yaml_nodes::looks_like(&text) {
+            add_config_nodes(cfg, &provider, &text, base, refresh.as_ref()).await?;
         }
     }
-    // Source rules go where their SUBSCRIPTION-RULES line is; the first source FINAL
-    // replaces the local one, which only serves until the source has loaded once.
-    // A skipped source rule is left out; skipping the source FINAL keeps the local one.
+    place_source_rules(cfg, &imported_rules)?;
+    fill_groups(cfg, &manual, &sources)?;
+    prune_empty_template_groups(cfg);
+    Ok(())
+}
+
+/// How old a cached copy of the source may be: any age asks for a download now.
+fn max_age(refresh: Option<&Refresh>, name: &str, secs: u64) -> Duration {
+    if refresh.is_some_and(|r| r.covers(name)) {
+        Duration::ZERO
+    } else {
+        Duration::from_secs(secs)
+    }
+}
+
+/// Reads one source, records how that went and registers its nodes. Returns its text.
+async fn load_source(cfg: &mut Config, provider: &SubscriptionDef, base: &Path, strict: bool, refresh: Option<&Refresh>) -> Result<String> {
+    // Groups and rules come only from Sluice's own templates; any other source gives nodes.
+    if provider.template && !provider.path.starts_with("sluice:") {
+        bail!("subscription {:?}: a template must be a Sluice template (sluice:template/…)", provider.name);
+    }
+    let interval = if provider.template { provider.update_interval_secs.min(TEMPLATE_CHECK_SECS) } else { provider.update_interval_secs };
+    let fetch = fetch_validated(&provider.path, base, max_age(refresh, &provider.name, interval), provider.user_agent.as_deref(), |text| {
+        validate_download(text, &provider.path)
+    });
+    let result = if refresh.is_some_and(|r| r.asks_for(&provider.name)) { crate::ruleset::as_requested(fetch).await } else { fetch.await };
+    let mut template = None;
+    let (text, metadata, last_error) = match result {
+        Ok(r) => {
+            if provider.template {
+                template = Some(TemplateStatus { version: crate::ruleset::template_version(&r.text), from: r.from.to_string(), renamed_overrides: Vec::new() });
+            }
+            let fetched = !matches!(r.from, "cache" | "startup cache" | "stale cache" | "signed-cache");
+            (r.text, r.metadata, crate::problem::settled_failure(&provider.path, r.last_error, fetched))
+        }
+        Err(e) if strict && !cfg.library_subscriptions.contains(&provider.name) => return Err(e.context(format!("subscription {:?}", provider.name))),
+        Err(e) => {
+            warn!("{}", subscription_failure(&provider.name, &format!("{e:#}")));
+            (String::new(), Default::default(), crate::problem::settled_failure(&provider.path, Some(crate::problem::Failure::of(&e)), false))
+        }
+    };
+    let text = decoded_body(&text).into_owned();
+    let (mut nodes, mut skipped, notices) = parse_with_metadata(&text, &provider.path);
+    resolve_source_paths(&mut nodes, &provider.path, base)?;
+    let mut nodes = usable_nodes(&provider.name, nodes, &mut skipped);
+    let filter = provider.filter.as_deref().map(NameFilter::new).transpose()?;
+    let exclude = provider.exclude.as_deref().map(NameFilter::new).transpose()?;
+    let wanted = |name: &str| filter.as_ref().is_none_or(|re| re.is_match(name)) && !exclude.as_ref().is_some_and(|re| re.is_match(name));
+    nodes.retain(|(name, _)| wanted(name));
+    info!("{}", expansion_summary(&provider.name, nodes.len(), &provider.path, &summarize(&skipped)));
+    skipped.retain(|node| wanted(&node.name));
+    cfg.subscriptions.push(SubscriptionInfo {
+        group: provider.name.clone(),
+        url: provider.path.clone(),
+        metadata,
+        last_error,
+        node_count: nodes.len(),
+        notices,
+        skipped,
+        nodes: nodes.iter().map(|(n, _)| n.clone()).collect(),
+        groups: Vec::new(),
+        rules: None,
+        change: None,
+        template,
+    });
+    register_nodes(cfg, &provider.name, &nodes)?;
+    Ok(text)
+}
+
+/// A full config is still only nodes here: its providers' nodes count under this
+/// subscription, and `dialer-proxy` becomes a chain inside it.
+async fn add_config_nodes(cfg: &mut Config, provider: &SubscriptionDef, text: &str, base: &Path, refresh: Option<&Refresh>) -> Result<()> {
+    let mut extra = provider_nodes(cfg, provider, text, base, &|secs| max_age(refresh, &provider.name, secs)).await?;
+    if let Ok(doc) = crate::yaml_nodes::load(text) {
+        extra.extend(apply_dialers(cfg, &provider.name, &doc)?);
+    }
+    if let Some(info) = cfg.subscriptions.last_mut() {
+        for (name, skip) in extra {
+            match skip {
+                Some(skip) => {
+                    info.nodes.retain(|n| n != &name);
+                    info.skipped.push(skip);
+                }
+                None => info.nodes.push(name),
+            }
+        }
+        info.node_count = info.nodes.len();
+    }
+    Ok(())
+}
+
+/// Adds a template's groups to the profile and returns its rules, each with its id.
+fn import_template(cfg: &mut Config, provider: &SubscriptionDef, text: &str) -> Result<Vec<(String, crate::rule::Rule)>> {
+    let renames = crate::ruleset::template_renames(text);
+    for (old, new) in &renames {
+        cfg.template_renames.push((group_reference(&provider.name, old), group_reference(&provider.name, new)));
+    }
+    let before = cfg.groups.len();
+    let local: HashSet<String> = cfg.groups.iter().map(|g| g.name.clone()).collect();
+    import_source_groups(cfg, provider, text)?;
+    let prefix = group_reference(&provider.name, "");
+    let names = cfg.groups[before..].iter().map(|g| g.name.strip_prefix(&prefix).map_or_else(|| g.name.clone(), crate::profile_import::unescape)).collect();
+    // Overridden groups are not imported, so the template's own names come from its text.
+    let groups = source_groups_context(cfg, provider, source_yaml(text).as_ref());
+    let all: Vec<String> =
+        parse_group_defs_report(&provider.name, text, &groups).map(|(groups, _)| groups.into_iter().map(|g| g.name).collect()).unwrap_or_default();
+    let stale = renamed_overrides(&provider.name, &renames, &local, &all);
+    for o in &stale {
+        warn!("template {:?}: local group {:?} overrides a group the template renamed to {:?}", provider.name, o.from, o.to);
+    }
+    let rules = source_rules(cfg, provider, text);
+    if let Some(info) = cfg.subscriptions.last_mut() {
+        if let Some(template) = &mut info.template {
+            template.renamed_overrides = stale;
+        }
+        info.groups = names;
+        info.rules = Some(rules.len());
+    }
+    Ok(rules)
+}
+
+/// Source rules go where their SUBSCRIPTION-RULES line is; the first source FINAL
+/// replaces the local one, which only serves until the source has loaded once.
+/// A skipped source rule is left out; skipping the source FINAL keeps the local one.
+fn place_source_rules(cfg: &mut Config, imported: &HashMap<String, Vec<(String, crate::rule::Rule)>>) -> Result<()> {
     // The modules' rules already carry theirs (`module::apply`); the profile's own have none.
     let mut origins: Vec<Option<crate::config::RuleOrigin>> = std::mem::take(&mut cfg.rule_origins);
     origins.resize(cfg.rules.len(), None);
@@ -730,7 +747,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let mut offset = 0;
     let mut source_final = None;
     for (index, name, skip) in std::mem::take(&mut cfg.rule_imports) {
-        let rules = imported_rules.get(&name).ok_or_else(|| anyhow!("SUBSCRIPTION-RULES,{name}: no [Subscription] {name:?} with import-rules=true"))?;
+        let rules = imported.get(&name).ok_or_else(|| anyhow!("SUBSCRIPTION-RULES,{name}: no [Subscription] {name:?} with import-rules=true"))?;
         let kept: Vec<_> = rules.iter().filter(|(id, _)| !skip.contains(id)).collect();
         let end = kept.iter().position(|(_, rule)| matches!(rule.matcher, crate::rule::Matcher::Final)).unwrap_or(kept.len());
         let at = (index + offset).min(cfg.rules.len());
@@ -755,119 +772,156 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         }
     }
     cfg.rule_origins = origins;
-    let available: HashSet<_> = cfg.subscription_nodes.iter().map(|n| n.id.as_str()).collect();
-    let prefixes: Vec<_> = source_names.iter().map(|s| node_reference(s, "")).collect();
-    let concrete: HashSet<String> = cfg.proxies.iter().map(|(name, _)| name.clone()).chain(cfg.groups.iter().map(|g| g.name.clone())).collect();
-    // A node reached through a dialer relay is offered as that relay wherever a group
-    // takes all of its source's nodes.
-    // Only the relays an import made for `dialer-proxy`, which carry the name of the node
-    // they lead to; library chains and a profile's own relays are nodes or policies of
-    // their own and never stand in for a node.
-    let dialer_relay = |g: &GroupDef| {
-        let escaped = node_reference("x", &g.name);
-        let tail = &escaped["@x/".len()..];
-        g.kind == GroupKind::Relay
-            && g.options.len() == 2
-            && g.options[1].starts_with('@')
-            && g.options[1].ends_with(&format!("/{tail}"))
-            && !cfg.library_chains.contains(&g.name)
-    };
-    let chained: HashMap<String, String> = cfg.groups.iter().filter(|g| dialer_relay(g)).map(|g| (g.options[1].clone(), g.name.clone())).collect();
-    // The regions some group stands for; a node exiting elsewhere is "other".
-    let regions: HashSet<String> = cfg.groups.iter().filter_map(|g| g.node_region.clone()).filter(|r| r != "OTHER").collect();
-    // Groups the dialer itself goes through cannot offer that node: the chain would
-    // need itself as its first hop.
-    let mut dialer_paths: HashMap<String, HashSet<String>> = HashMap::new();
-    for (node, relay) in &chained {
-        let first = cfg.groups.iter().find(|g| &g.name == relay).map(|g| g.options[0].clone()).unwrap_or_default();
-        let mut seen = HashSet::new();
-        let mut queue = vec![first];
-        while let Some(name) = queue.pop() {
-            if !seen.insert(name.clone()) {
-                continue;
-            }
-            if let Some(group) = cfg.groups.iter().find(|g| g.name == name) {
-                queue.extend(group.options.iter().cloned());
-            }
-        }
-        dialer_paths.insert(node.clone(), seen);
+    Ok(())
+}
+
+/// Gives every group the nodes it takes from its sources, and drops the ones that are gone.
+fn fill_groups(cfg: &mut Config, manual: &[(String, ProxyDef)], sources: &HashSet<String>) -> Result<()> {
+    let all = AllNodes::new(cfg, manual)?;
+    cfg.node_scope_missing = all.missing;
+    cfg.scoped_node_options = cfg.node_scope.as_ref().map(|_| all.nodes.iter().map(|(_, name)| name.clone()).collect());
+    let offer = Offer::new(cfg, all.nodes, sources);
+    let mut groups = cfg.groups.clone();
+    for group in &mut groups {
+        offer.fill(group)?;
     }
-    let all_nodes = AllNodes::new(cfg, &manual)?;
-    cfg.node_scope_missing = all_nodes.missing;
-    cfg.scoped_node_options = cfg.node_scope.as_ref().map(|_| all_nodes.nodes.iter().map(|(_, name)| name.clone()).collect());
-    for g in &mut cfg.groups {
-        let takes_all = g.sources.iter().any(|s| s == ALL_NODES);
-        g.sources.retain(|s| s != ALL_NODES);
-        let filter = g.node_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        let exclude = g.node_exclude_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        let exclude_region = g.node_exclude_region_filter.as_deref().map(crate::util::NameFilter::new).transpose()?;
-        // A region group's name filter only guesses; a confirmed exit region decides.
-        let region_of = |n: &SubscriptionNode| cfg.node_regions.get(&node_identity(n));
-        let in_region = |n: &SubscriptionNode| match (&g.node_region, region_of(n)) {
-            (Some(region), Some(exit)) if region == "OTHER" => Some(!regions.contains(exit.as_str())),
-            (Some(region), Some(exit)) => Some(region == exit),
-            _ => None,
+    cfg.groups = groups;
+    Ok(())
+}
+
+/// What a profile's groups can take from its sources.
+struct Offer<'a> {
+    cfg: &'a Config,
+    sources: &'a HashSet<String>,
+    all: Vec<(SubscriptionNode, String)>,
+    /// Every name an option may have: nodes and groups.
+    known: HashSet<&'a str>,
+    /// A node reached through a dialer relay is offered as that relay wherever a group
+    /// takes all of its source's nodes: node id to relay.
+    relays: HashMap<&'a str, &'a str>,
+    /// By node id, the groups its dialer goes through. They cannot offer that node: the chain
+    /// would need itself as its first hop.
+    dialer_paths: HashMap<&'a str, HashSet<&'a str>>,
+    /// The regions some group stands for; a node exiting elsewhere is "other".
+    regions: HashSet<&'a str>,
+}
+
+impl<'a> Offer<'a> {
+    fn new(cfg: &'a Config, all: Vec<(SubscriptionNode, String)>, sources: &'a HashSet<String>) -> Self {
+        // Only the relays an import made for `dialer-proxy`, which carry the name of the node
+        // they lead to; library chains and a profile's own relays are nodes or policies of
+        // their own and never stand in for a node.
+        let dialer_relay = |g: &GroupDef| {
+            let escaped = node_reference("x", &g.name);
+            let tail = &escaped["@x/".len()..];
+            g.kind == GroupKind::Relay
+                && g.options.len() == 2
+                && g.options[1].starts_with('@')
+                && g.options[1].ends_with(&format!("/{tail}"))
+                && !cfg.library_chains.contains(&g.name)
         };
-        let wanted = |n: &SubscriptionNode| {
-            in_region(n).unwrap_or_else(|| filter.as_ref().is_none_or(|re| re.is_match(&n.name)))
-                && !region_of(n).map_or_else(|| exclude_region.as_ref().is_some_and(|re| re.is_match(&n.name)), |r| g.node_exclude_regions.contains(r))
-                && !exclude.as_ref().is_some_and(|re| re.is_match(&n.name))
-                && !g.node_exclude_type.iter().any(|kind| node_is_type(n, kind))
-        };
-        if takes_all {
-            let picked: Vec<String> = all_nodes
-                .nodes
-                .iter()
-                .filter(|(n, _)| wanted(n))
-                .filter(|(n, _)| !dialer_paths.get(&n.id).is_some_and(|path| path.contains(&g.name)))
-                .map(|(n, option)| chained.get(&n.id).filter(|relay| **relay != g.name).cloned().unwrap_or_else(|| option.clone()))
-                .filter(|option| option != &g.name)
-                .collect();
-            g.options.extend(picked);
+        let mut relays = HashMap::new();
+        let mut dialer_paths = HashMap::new();
+        for relay in cfg.groups.iter().filter(|g| dialer_relay(g)) {
+            relays.insert(relay.options[1].as_str(), relay.name.as_str());
+            dialer_paths.insert(relay.options[1].as_str(), reachable(cfg, &relay.options[0]));
         }
-        for source in &g.sources {
-            if !source_names.contains(source) {
-                bail!("group {:?} refers to unknown subscription {source:?}", g.name);
-            }
-            let mut nodes: Vec<&SubscriptionNode> = cfg.subscription_nodes.iter().filter(|n| &n.source == source).collect();
-            // Byte order, as Go's `slices.Sort` that mihomo uses.
-            if g.sources_by_name.contains(source) {
-                nodes.sort_by(|a, b| a.name.cmp(&b.name));
-            }
-            let picked: Vec<_> = nodes
-                .into_iter()
-                .filter(|n| wanted(n))
-                .filter(|n| !dialer_paths.get(&n.id).is_some_and(|path| path.contains(&g.name)))
-                .map(|n| chained.get(&n.id).filter(|relay| **relay != g.name).cloned().unwrap_or_else(|| n.id.clone()))
-                .collect();
-            g.options.extend(picked);
+        let nodes = cfg.subscription_nodes.iter().map(|n| n.id.as_str());
+        Offer {
+            cfg,
+            sources,
+            all,
+            known: nodes.chain(cfg.proxies.iter().map(|(name, _)| name.as_str())).chain(cfg.groups.iter().map(|g| g.name.as_str())).collect(),
+            relays,
+            dialer_paths,
+            regions: cfg.groups.iter().filter_map(|g| g.node_region.as_deref()).filter(|r| *r != "OTHER").collect(),
         }
-        for option in &g.options {
-            if option.starts_with('@')
-                && option.contains('/')
-                && !available.contains(option.as_str())
-                && !concrete.contains(option.as_str())
-                && !prefixes.iter().any(|prefix| option.starts_with(prefix))
-            {
-                bail!("group {:?} refers to an unknown subscription node source in {option:?}", g.name);
+    }
+
+    fn fill(&self, group: &mut GroupDef) -> Result<()> {
+        let takes_all = group.sources.iter().any(|s| s == ALL_NODES);
+        group.sources.retain(|s| s != ALL_NODES);
+        let picked = self.pick(group, takes_all)?;
+        group.options.extend(picked);
+        let missing = |option: &str| option.starts_with('@') && option.contains('/') && !self.known.contains(option);
+        for option in group.options.iter().filter(|option| missing(option)) {
+            if !self.sources.iter().any(|source| option.starts_with(&node_reference(source, ""))) {
+                bail!("group {:?} refers to an unknown subscription node source in {option:?}", group.name);
             }
         }
         let mut seen = HashSet::new();
-        g.options.retain(|option| {
-            if option.starts_with('@') && option.contains('/') && !available.contains(option.as_str()) && !concrete.contains(option.as_str()) {
-                warn!("group {:?}: subscription node {option:?} is unavailable; skipping it", g.name);
+        group.options.retain(|option| {
+            if missing(option) {
+                warn!("group {:?}: subscription node {option:?} is unavailable; skipping it", group.name);
                 return false;
             }
             seen.insert(option.clone())
         });
-        if g.options.is_empty() {
-            warn!("group {:?} has no usable nodes; it will REJECT", g.name);
-            g.options.push("REJECT".into());
-            g.empty = true;
+        if group.options.is_empty() {
+            warn!("group {:?} has no usable nodes; it will REJECT", group.name);
+            group.options.push("REJECT".into());
+            group.empty = true;
+        }
+        Ok(())
+    }
+
+    /// The nodes `group` takes, as the options it lists them by.
+    fn pick(&self, group: &GroupDef, takes_all: bool) -> Result<Vec<String>> {
+        let wanted = self.wanted(group)?;
+        let through_group = |n: &SubscriptionNode| self.dialer_paths.get(n.id.as_str()).is_some_and(|path| path.contains(group.name.as_str()));
+        let option = |n: &SubscriptionNode, own: &str| self.relays.get(n.id.as_str()).filter(|relay| **relay != group.name).map_or(own, |v| v).to_string();
+        let mut picked = Vec::new();
+        if takes_all {
+            let nodes = self.all.iter().filter(|(n, _)| wanted(n) && !through_group(n));
+            picked.extend(nodes.map(|(n, own)| option(n, own)).filter(|option| *option != group.name));
+        }
+        for source in &group.sources {
+            if !self.sources.contains(source) {
+                bail!("group {:?} refers to unknown subscription {source:?}", group.name);
+            }
+            let mut nodes: Vec<&SubscriptionNode> = self.cfg.subscription_nodes.iter().filter(|n| &n.source == source).collect();
+            // Byte order, as Go's `slices.Sort` that mihomo uses.
+            if group.sources_by_name.contains(source) {
+                nodes.sort_by(|a, b| a.name.cmp(&b.name));
+            }
+            picked.extend(nodes.into_iter().filter(|n| wanted(n) && !through_group(n)).map(|n| option(n, &n.id)));
+        }
+        Ok(picked)
+    }
+
+    /// Whether a node passes the group's own filters.
+    fn wanted<'g>(&'g self, group: &'g GroupDef) -> Result<impl Fn(&SubscriptionNode) -> bool + 'g> {
+        let filter = group.node_filter.as_deref().map(NameFilter::new).transpose()?;
+        let exclude = group.node_exclude_filter.as_deref().map(NameFilter::new).transpose()?;
+        let exclude_region = group.node_exclude_region_filter.as_deref().map(NameFilter::new).transpose()?;
+        let matches = |filter: &Option<NameFilter>, n: &SubscriptionNode| filter.as_ref().is_some_and(|re| re.is_match(&n.name));
+        Ok(move |n: &SubscriptionNode| {
+            let exit = self.cfg.node_regions.get(&node_identity(n));
+            // A region group's name filter only guesses; a confirmed exit region decides.
+            let included = match (&group.node_region, exit) {
+                (Some(region), Some(exit)) if region == "OTHER" => !self.regions.contains(exit.as_str()),
+                (Some(region), Some(exit)) => region == exit,
+                _ => filter.is_none() || matches(&filter, n),
+            };
+            let excluded_region = match exit {
+                Some(exit) => group.node_exclude_regions.contains(exit),
+                None => matches(&exclude_region, n),
+            };
+            included && !excluded_region && !matches(&exclude, n) && !group.node_exclude_type.iter().any(|kind| node_is_type(n, kind))
+        })
+    }
+}
+
+/// `first` and every option reached from it through groups.
+fn reachable<'a>(cfg: &'a Config, first: &'a str) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    let mut queue = vec![first];
+    while let Some(name) = queue.pop() {
+        if seen.insert(name) {
+            queue.extend(cfg.groups.iter().filter(|g| g.name == name).take(1).flat_map(|g| g.options.iter().map(String::as_str)));
         }
     }
-    prune_empty_template_groups(cfg);
-    Ok(())
+    seen
 }
 
 /// Pasted or file text read as manually added nodes: `[Proxy]` lines for the node
@@ -958,7 +1012,7 @@ pub fn manual_nodes(text: &str) -> ManualImport {
 /// not be used. A provider's own providers are not followed.
 async fn provider_nodes(
     cfg: &mut Config,
-    provider: &crate::config::SubscriptionDef,
+    provider: &SubscriptionDef,
     text: &str,
     base: &Path,
     max_age: &impl Fn(u64) -> Duration,
@@ -1260,7 +1314,7 @@ fn prune_empty_template_groups(cfg: &mut Config) {
 
 /// The subscriptions a managed source's `proxy-providers` were imported as. A template's
 /// providers are the profile's own node subscriptions, under their names.
-fn source_groups_context(cfg: &Config, provider: &crate::config::SubscriptionDef, yaml: Option<&serde_norway::Value>) -> GroupSources {
+fn source_groups_context(cfg: &Config, provider: &SubscriptionDef, yaml: Option<&serde_norway::Value>) -> GroupSources {
     if provider.template {
         // A template's "all providers" is every node in the profile's scope.
         return GroupSources { inline: None, providers: vec![(ALL_NODES.to_string(), ALL_NODES.to_string())] };
@@ -1281,7 +1335,7 @@ fn source_yaml(text: &str) -> Option<serde_norway::Value> {
 
 /// A subscription's policy groups, loaded on every update. Groups that cannot be
 /// converted are skipped with a warning so an upstream change never stops a reload.
-fn import_source_groups(cfg: &mut Config, provider: &crate::config::SubscriptionDef, text: &str) -> Result<()> {
+fn import_source_groups(cfg: &mut Config, provider: &SubscriptionDef, text: &str) -> Result<()> {
     let sources = source_groups_context(cfg, provider, source_yaml(text).as_ref());
     let (groups, issues) = parse_group_defs_report(&provider.name, text, &sources)?;
     if !issues.is_empty() {
@@ -1292,7 +1346,7 @@ fn import_source_groups(cfg: &mut Config, provider: &crate::config::Subscription
 
 /// A subscription's rules, converted like a profile import and pointed at the
 /// groups and nodes loaded from it. Unconvertible rules are skipped with a warning.
-fn source_rules(cfg: &Config, provider: &crate::config::SubscriptionDef, text: &str) -> Vec<(String, crate::rule::Rule)> {
+fn source_rules(cfg: &Config, provider: &SubscriptionDef, text: &str) -> Vec<(String, crate::rule::Rule)> {
     let yaml = source_yaml(text);
     let resolve = |name: &str| {
         let group = group_reference(&provider.name, name);
