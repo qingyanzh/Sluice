@@ -55,7 +55,7 @@ struct ReorderState: Equatable {
     fileprivate var probed: Int?
     fileprivate var session: Set<Int> = []
 
-    /// Written out: with fileprivate members, Swift 6.3 (Xcode 26.6, CI 12-20) keeps the
+    /// Written out: with fileprivate members, Swift 6.3 (Xcode 26.6, CI) keeps the
     /// memberwise initialiser fileprivate, and the snapshot tests build a drag in progress.
     init(dragging: Set<Int> = [], gap: Int? = nil) {
         self.dragging = dragging

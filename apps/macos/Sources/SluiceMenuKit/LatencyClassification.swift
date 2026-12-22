@@ -7,7 +7,7 @@ public enum LatencyValue {
 }
 
 /// The one judgement of a latency, which is the round trip of a second request on a connection
-/// the test already opened (the core's `rtt_ms`, 2026-12-11).
+/// the test already opened (the core's `rtt_ms`).
 ///
 /// Bands, 2026-12-11: under 100 ms good, under 200 ms ok, slower is slow. Before, the reading
 /// was the first response (DNS, TCP, the proxy's handshake, the test site's TLS and one

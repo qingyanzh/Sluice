@@ -211,7 +211,7 @@ final class ActionHelpAnchorView: NSView {
         guard let anchor, let window = anchor.window, !anchor.isHiddenOrHasHiddenAncestor else { hide(); return }
         // Not while another window is key: ordering a help panel front orders its parent window
         // with it, so help for a window left behind (the pointer still on the 面板 button that
-        // opened the panel) brought that window back over the panel (test VM, 2026-12-06).
+        // opened the panel) brought that window back over the panel (test VM).
         if let key = NSApp.keyWindow, key !== window, key !== panel { hide(); return }
         pending = nil
         visibleTitle = title.isEmpty ? nil : title

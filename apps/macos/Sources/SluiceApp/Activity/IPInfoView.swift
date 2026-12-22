@@ -132,7 +132,6 @@ struct LocalIPAddress: Identifiable, Equatable {
     let interface: String
     let address: String
     var interfaceName: String? = nil
-    var interfaceSymbol: String = "network"
     var id: String { interface + address }
     var displayName: String { interfaceName ?? L("网络接口") }
     var family: IPFamily { address.contains(":") ? .ipv6 : .ipv4 }
@@ -140,13 +139,13 @@ struct LocalIPAddress: Identifiable, Equatable {
         // BSD identifiers are not a reliable device type: en0 can be either Wi-Fi
         // or Ethernet. Read the actual interface metadata instead of guessing.
         let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
-        var names: [String: (String, String)] = [:]
+        var names: [String: String] = [:]
         for item in interfaces {
             guard let bsd = SCNetworkInterfaceGetBSDName(item) as String? else { continue }
             let type = SCNetworkInterfaceGetInterfaceType(item)
-            if type == kSCNetworkInterfaceTypeIEEE80211 { names[bsd] = ("Wi-Fi", "wifi") }
-            else if type == kSCNetworkInterfaceTypeEthernet { names[bsd] = (L("以太网"), "cable.connector") }
-            else { names[bsd] = (SCNetworkInterfaceGetLocalizedDisplayName(item) as String? ?? L("网络接口"), "network") }
+            if type == kSCNetworkInterfaceTypeIEEE80211 { names[bsd] = "Wi-Fi" }
+            else if type == kSCNetworkInterfaceTypeEthernet { names[bsd] = L("以太网") }
+            else { names[bsd] = SCNetworkInterfaceGetLocalizedDisplayName(item) as String? ?? L("网络接口") }
         }
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return [] }
@@ -163,7 +162,7 @@ struct LocalIPAddress: Identifiable, Equatable {
             guard getnameinfo(pointer, socklen_t(pointer.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
             let address = String(cBuffer: host)
             if address.hasPrefix("fe80:") { continue }
-            result.append(Self(interface: name, address: address, interfaceName: names[name]?.0, interfaceSymbol: names[name]?.1 ?? "network"))
+            result.append(Self(interface: name, address: address, interfaceName: names[name]))
         }
         return ordered(result, primary: primaryAddresses())
     }

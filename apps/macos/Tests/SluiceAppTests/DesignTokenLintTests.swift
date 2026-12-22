@@ -141,7 +141,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// An icon-only button has a spoken name: `actionHelp` (name and tooltip) or an
     /// `accessibilityLabel`. `appHelp` only adds a hint, so VoiceOver would read the symbol's
     /// name ("minus circle fill").
-    /// Files still being reworked by the activity-page session (docs/development.md, 2026-12-04);
+    /// Files still being reworked by the activity-page session (docs/development.md);
     /// it migrates them to the tokens itself. Remove a name once its file passes.
     private static let migrating: Set<String> = []
 
@@ -184,7 +184,7 @@ final class DesignTokenLintTests: XCTestCase {
 
     /// The main window's pages must reach under the toolbar: the system draws its scroll-edge
     /// effect only where content passes beneath it. A clip on the page container cut every page
-    /// off at the toolbar's edge, so no page had the effect (found 2026-12-05).
+    /// off at the toolbar's edge, so no page had the effect (found).
     func testMainWindowPagesAreNotClippedAtTheToolbar() throws {
         let views = try String(contentsOf: SourceTree.file("Views.swift"), encoding: .utf8)
         let clips = views.components(separatedBy: "\n").enumerated()
@@ -194,7 +194,7 @@ final class DesignTokenLintTests: XCTestCase {
     }
 
     /// The system draws the sidebar switch of every split view: the theme's button style, set at
-    /// the window's root, drew it as a capsule with words (“隐藏边栏”, VM 12-19).
+    /// the window's root, drew it as a capsule with words (“隐藏边栏”, VM).
     func testSplitViewsKeepTheSystemsButtons() throws {
         for name in ["Views.swift", "PanelView.swift", "SettingsViews.swift"] {
             let lines = try String(contentsOf: SourceTree.file(name), encoding: .utf8).components(separatedBy: "\n")
@@ -231,7 +231,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// Type tokens are macOS text styles: point sizes appear in `DS` only for the listed exceptions.
     func testTypeTokensAreTextStyles() throws {
         let tokens = try String(contentsOf: SourceTree.file("DesignSystem.swift"), encoding: .utf8)
-        let exceptions = ["navigation", "navigationSelected", "micro", "regionCode", "leadFigure"]
+        let exceptions = ["navigation", "regionCode", "leadFigure"]
         let sized = tokens.components(separatedBy: "\n").filter { $0.contains("Font.system(size:") || $0.contains(".system(size:") }
             .filter { line in !exceptions.contains { line.contains("static let \($0) = ") } }
         XCTAssertEqual(sized, [], "point sizes in DS outside the exceptions")
@@ -375,7 +375,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// A view's body runs on every redraw (a menu choice, a hover, a live tick). Grouping every
     /// token event, decoding account JSON or reading the config file there made the accounts
     /// and requests pages stutter; these go through the caches instead (`TokenUsageStore.report`,
-    /// `weekTotal(_:key:matching:)`, `DecodedJSON`, `ClaudeAccountTimeline.current`).
+    /// `DecodedJSON`, `ClaudeAccountTimeline.current`).
     func testViewsDoNoHeavyWorkWhileTheyRedraw() throws {
         let forbidden = ["TokenReport.make(", "ClaudeAccountTimeline.load()", "decode([ClaudeAccountProfile]",
                          "decode([String: ClaudeAccountUsageEntry]", "decode([Profile]", "decode([String: UsageEntry]",
@@ -456,7 +456,7 @@ final class DesignTokenLintTests: XCTestCase {
                       "知道了", "推荐新手", "开箱即用", "试试", "帮你", "我们", "您", "你",
                       // The user's own rules, groups, nodes and files are 本地; 本机 is this Mac only (8).
                       "本机规则", "在本机修改", "本机策略组", "本机节点", "本机配置",
-                      // Speed is said by a reading's colour alone (2026-12-11): no speed words, not even in counts.
+                      // Speed is said by a reading's colour alone: no speed words, not even in counts.
                       "偏慢", "过慢", "测速", "机场"]
         // "保存中…" is "正在保存…".
         let progressive = try NSRegularExpression(pattern: #"\p{Han}中…"#)
@@ -482,7 +482,7 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "follow the copy glossary")
     }
 
-    /// A test that did not pass reads "失败" in every reading and count (2026-12-11): a refused
+    /// A test that did not pass reads "失败" in every reading and count: a refused
     /// connection written "超时" was not true. What went wrong is a reason ("连接超时", "连接被拒绝"),
     /// written only in an inspector's 原因 row (`NodeTestFailure`), so "超时" stays allowed inside
     /// a reason; as a reading ("超时"), a count ("N 个超时") or a row's title it is not.
@@ -529,7 +529,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// The verdict colours (green, orange, red) say only how a check came out, and come only
     /// from `Verdict.color`: a view maps what an owner decided to a `Verdict`. Written anywhere
     /// else they drift into policy actions (REJECT red, DIRECT green), counts and settings, where
-    /// a red dot reads as "this rule is broken" (review 2026-12-05).
+    /// a red dot reads as "this rule is broken" (review).
     func testVerdictColorsComeFromVerdict() throws {
         try assertOnlyRegistered(
             check: "判定色", pattern: #"DS\.(ok|warn|warnFill|fail)\b"#,
@@ -544,8 +544,8 @@ final class DesignTokenLintTests: XCTestCase {
     /// `.tint(DS.accent)`; the shared styles own the rest.
     func testAccentStaysOnSelectionSwitchesAndLinks() throws {
         try assertOnlyRegistered(
-            check: "强调色", pattern: #"DS\.(accent|accentSolid|accentWash|accentGradient)\b|Color\.accentColor"#,
-            owners: [("SystemGlass.swift", ""), ("DesignSystem.swift", "enum Hue")],
+            check: "强调色", pattern: #"DS\.(accent|accentSolid)\b|Color\.accentColor"#,
+            owners: [("SystemGlass.swift", "")],
             exempt: #"\.tint\(DS\.accent\)"#,
             why: "the accent is for selection, switches and links only")
     }
@@ -559,7 +559,7 @@ final class DesignTokenLintTests: XCTestCase {
             // Words that open something.
             "link": ["ActivityInspector.swift": 1, "Components.swift": 1, "ProxyChainView.swift": 1, "NodeCells.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
-            "on": ["EgressGuardView.swift": 3,
+            "on": ["EgressGuardEditor.swift": 3,
                    "NodePicker.swift": 1, "PanelCommands.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
@@ -603,7 +603,7 @@ final class DesignTokenLintTests: XCTestCase {
 
     /// A control that works is never drawn in the faint ink (`inkFaint`): a
     /// text button in it, a style that rests in it until hovered, or the faint link once
-    /// drawn in it read as disabled (the panel review, 2026-12-06). The faint ink is for
+    /// drawn in it read as disabled (the panel review). The faint ink is for
     /// placeholders, empty states and a disabled control.
     func testWorkingControlsAreNotHintGrey() throws {
         try assertOnlyRegistered(

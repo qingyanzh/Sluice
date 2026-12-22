@@ -34,7 +34,7 @@ struct ThemeRoot: ViewModifier {
         content
             // Every button that names no style of its own is the theme's (`ThemeButtonStyle`):
             // the system's grey bezel only showed where a view forgot `themeButtons()` (the
-            // settings window, popovers, inspectors), one more kind of button (user, 12-15).
+            // settings window, popovers, inspectors), one more kind of button.
             // Toolbar items name `.automatic`, icon buttons `.borderless`, links `.link`.
             .buttonStyle(ThemeButtonStyle())
             .preferredColorScheme(chosen.scheme)
@@ -51,7 +51,7 @@ struct ThemeRoot: ViewModifier {
         NSApplication.shared.appearance = nil
         // Not the menu bar's own windows: the status item draws a template image the menu bar
         // tints for its own look; given the app's Light it drew the speed black on a dark menu
-        // bar (VM 12-15).
+        // bar.
         for window in NSApplication.shared.windows where !Self.belongsToMenuBar(window) { window.appearance = appearance }
     }
 }
@@ -68,69 +68,11 @@ extension View {
     func themeRoot() -> some View { modifier(ThemeRoot()) }
 }
 
-// MARK: Hero cards
-
-/// The colour of a hero card: what the figure on it is about.
-enum HeroTone: Hashable {
-    case violet, blue, green, orange, red, teal, graphite
-
-    /// Top-leading to bottom-trailing, a saturated tone into a deeper one.
-    var colors: [Color] {
-        func c(_ v: UInt32) -> Color { Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255) }
-        switch self {
-        case .violet: return [c(0x7D5BFF), c(0x5A3FD6), c(0x3B2A9E)]
-        case .blue: return [c(0x3F86FF), c(0x2B5CE6), c(0x1D3BAF)]
-        case .green: return [c(0x2ECF86), c(0x17A566), c(0x0E7149)]
-        case .orange: return [c(0xFFAA33), c(0xF5780F), c(0xC4500B)]
-        case .red: return [c(0xFF6B6B), c(0xE5383F), c(0xA61E27)]
-        case .teal: return [c(0x3FD3EA), c(0x1C9FD1), c(0x1567A8)]
-        case .graphite: return [c(0x3B3B46), c(0x2A2A33), c(0x1E1E25)]
-        }
-    }
-    var gradient: LinearGradient { LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing) }
-
-    /// A service's own colour, as its wallet card: the brand where it has one, else a steady pick.
-    static func brand(_ name: String) -> HeroTone {
-        let key = name.lowercased()
-        let known: [(String, HeroTone)] = [("chatgpt", .green), ("openai", .green), ("codex", .green), ("claude", .orange),
-                                           ("anthropic", .orange), ("gemini", .blue), ("google", .blue), ("telegram", .teal),
-                                           ("perplexity", .teal), ("mail", .blue), ("deepseek", .violet), ("grok", .graphite)]
-        if let hit = known.first(where: { key.contains($0.0) }) { return hit.1 }
-        let palette: [HeroTone] = [.violet, .blue, .teal, .green, .orange]
-        return palette[key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % palette.count]
-    }
-    var glow: Color { colors[1] }
-}
-
-private struct OnHeroKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    /// Inside a vivid hero card: controls turn to white glass, text to white.
-    var onHero: Bool {
-        get { self[OnHeroKey.self] }
-        set { self[OnHeroKey.self] = newValue }
-    }
-}
-
-extension View {
-
-    /// Secondary text on a hero card: white at reduced strength in the vivid theme, ink2 otherwise.
-    func heroSecondary(_ fallback: Color = DS.ink2) -> some View { modifier(HeroSecondary(fallback: fallback)) }
-}
-
-private struct HeroSecondary: ViewModifier {
-    let fallback: Color
-    @Environment(\.onHero) private var onHero
-    func body(content: Content) -> some View {
-        content.foregroundStyle(onHero ? AnyShapeStyle(Color.white.opacity(0.74)) : AnyShapeStyle(fallback))
-    }
-}
-
 // MARK: Glyphs
 
 /// A bare SF Symbol beside a title or option, with the same treatment in either appearance.
 /// A supplied tint has semantic meaning; an ordinary symbol follows the surrounding text.
 struct ThemedGlyph: View {
-    @Environment(\.onHero) private var onHero
     let symbol: String
     var tint: Color? = nil
     var size: CGFloat = 26
@@ -142,7 +84,7 @@ struct ThemedGlyph: View {
         Image(systemName: symbol)
             .symbolVariant(filled ? .fill : .none)
             .font(.system(size: max(13, size * 0.56), weight: .semibold))
-            .foregroundStyle(onHero ? Color.white : (tint ?? DS.iconRest))
+            .foregroundStyle(tint ?? DS.iconRest)
             .frame(width: size, height: size)
     }
 }

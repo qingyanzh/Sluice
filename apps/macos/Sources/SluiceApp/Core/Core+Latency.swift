@@ -73,7 +73,6 @@ extension Core {
         groupTestCounts[group] = nil
         lastActionError = nil
         testingGroups.insert(group)
-        testingTotal += 1
         let binary = coreBinary
         groupTestTasks[group] = Task.detached(priority: .userInitiated) { [self] in
             do {
@@ -142,7 +141,6 @@ extension Core {
         testingGroups.remove(group); groupTestTokens.removeValue(forKey: group)
         groupPendingOptions.removeValue(forKey: group)
         groupTestCounts.removeValue(forKey: group)
-        if testingGroups.isEmpty { testingTotal = 0 }
     }
 
     private func receiveGroupProgress(_ option: GroupOption, url: String?, count: LatencyTestProgress?, group: String) {
@@ -211,7 +209,7 @@ extension Core {
         }
     }
 
-    /// Why a latency test did not finish, said plainly (nodes page, 2026-12-11): a timeout is
+    /// Why a latency test did not finish, said plainly (nodes page): a timeout is
     /// "连接超时", not the system's generic "操作未完成"; other errors keep their own text.
     nonisolated static func testFailure(_ error: Error) -> String {
         if let url = error as? URLError, url.code == .timedOut { return L("连接超时") }
@@ -240,7 +238,7 @@ extension Core {
     }
 
     /// A latency command's title while it cannot run, with why: “测试延迟（正在启动内核）”, the same
-    /// in the toolbar's help, a right-click menu and the main menu (3.4). `title`: its own title
+    /// in the toolbar's help, a right-click menu and the main menu. `title`: its own title
     /// when it has one (“测试此来源的节点延迟”).
     func testLatencyTitle(_ title: String? = nil) -> String? {
         guard let reason = testLatencyBlocked else { return title }

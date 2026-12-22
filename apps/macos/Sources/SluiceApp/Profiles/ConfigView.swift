@@ -119,9 +119,9 @@ struct ConfigView: View {
                     } else {
                         // The profile's overview as a grouped form; it does not list the other
                         // pages: they are in the sidebar.
-                        // One column across the page: the overview reads top to bottom (VM 12-12:
+                        // One column across the page: the overview reads top to bottom (
                         // its one group sat in the left column of two).
-                        // One column (user 12-17: “配置界面也是一坨”): the profile in use, then the
+                        // One column: the profile in use, then the
                         // others to switch to. It was a pane of identical badges, each with its own
                         // “…”, beside one small card in a field of grey.
                         WideForm {
@@ -214,7 +214,7 @@ struct ConfigView: View {
     /// The line `sluice check` rejected, if the last message says one.
     private var errorLine: Int? { draft.message.flatMap { $0.1 ? nil : Core.errorLine(in: $0.0) } }
 
-    /// The text's status line (a table page's, 7.2): the check's result on the left (an error
+    /// The text's status line (a table page's): the check's result on the left (an error
     /// names its line; clicking it brings the line into view), the save state on the right.
     private var statusLine: some View {
         HStack(spacing: 8) {
@@ -241,7 +241,7 @@ struct ConfigView: View {
     }
 
     /// The check's answer in one line: its first line, then the core's own reason (the first line
-    /// alone said only “配置检查未通过”, VM 12-12); a check that did not save says nothing of saving.
+    /// alone said only “配置检查未通过”, VM); a check that did not save says nothing of saving.
     static func statusSummary(_ message: String, saved: Bool) -> String {
         let lines = message.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard var first = lines.first else { return message }
@@ -517,12 +517,12 @@ private struct ConfigPageProfileList: View {
                             .accessibilityLabel("\(name)\(active ? "，当前使用" : "，切换配置")")
                             .appHelp(L("选择配置以切换"))
                             if active && unsaved {
-                                // Through the selection-aware ink: white on the selected row (6.9 选中).
+                                // Through the selection-aware ink: white on the selected row.
                                 Circle().frame(width: 7, height: 7).foregroundStyle(DS.ink2).accessibilityLabel(L("有未保存的修改"))
                                     .appHelp(L("有未保存的修改"))
                             }
                             Menu { actions(name, active: active) } label: {
-                                // The selection-aware ink: white on the selected row (6.9 选中).
+                                // The selection-aware ink: white on the selected row.
                                 Label(L("配置操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly).foregroundStyle(DS.ink2)
                             }
                             .roundMenu()
@@ -547,7 +547,7 @@ private struct ConfigPageProfileList: View {
         }
     }
 
-    /// A profile's commands: the row's “…” menu and its right-click alike (3.4).
+    /// A profile's commands: the row's “…” menu and its right-click alike.
     @ViewBuilder private func actions(_ name: String, active: Bool) -> some View {
         Button("复制…") { edit(.duplicate(name)) }
         Button("重命名…") { edit(.rename(name)) }
@@ -642,7 +642,7 @@ private struct OtherProfileRow<Commands: View>: View {
     }
 }
 
-/// A profile's commands, for its row's “…” menu and its right-click alike (3.4).
+/// A profile's commands, for its row's “…” menu and its right-click alike.
 private struct ProfileCommands: View {
     @Environment(Core.self) var core
     let name: String

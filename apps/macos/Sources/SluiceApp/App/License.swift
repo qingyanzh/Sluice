@@ -456,7 +456,7 @@ struct AccountSettingsCard: View {
 
     @MainActor init(license: LicenseManager? = nil) { self.license = license ?? .shared }
 
-    /// The account as rows of the settings form (visual direction 4, 12-17): the account and its
+    /// The account as rows of the settings form (visual direction 4): the account and its
     /// licence, this Mac and its last sync (or why it could not sync), and taking this Mac off the
     /// licence as a red line of its own at the end. Each a row of its own, so the form draws the
     /// separators; until 12-17 the rows sat in one row with an error indented under them.
@@ -509,7 +509,7 @@ struct AccountSettingsCard: View {
             }
             .glassButton().disabled(license.syncing).adaptiveAction("同步授权", help: "立即同步授权")
             // The destructive action as System Settings' "Sign Out…": a plain button beside the
-            // device's other action, red only in the confirmation (user 12-19: a line of red
+            // device's other action, red only in the confirmation (a line of red
             // words read badly).
             Button("取消授权…") { confirmDeactivate = true }
                 .glassButton().disabled(working).appHelp(L("取消这台 Mac 的授权"))

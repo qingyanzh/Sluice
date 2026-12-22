@@ -28,7 +28,7 @@ import XCTest
 
     func testSubscriptionsNearTheirEndAreNotedWithoutBreakingNormal() {
         let s = ActivitySummary.make(facts { $0.attention = ["订阅“机场 B”3 天后到期"] })
-        // The network is fine, so the conclusion is too (12-18): the subscription is a row
+        // The network is fine, so the conclusion is too: the subscription is a row
         // under it with its button, not a warning over the whole page.
         XCTAssertEqual(s.verdict, .ok)
         XCTAssertNil(s.action)
@@ -40,7 +40,7 @@ import XCTest
         XCTAssertNil(withProblem.action)
     }
 
-    /// The approved design (12-21): targets failing while the rest works are counted with whatever
+    /// The approved design: targets failing while the rest works are counted with whatever
     /// else needs an eye, and the line says the rest is fine. A broken thing still says so.
     func testThingsToWatchAreCountedTogether() {
         let failing = ActivitySummary.make(facts { $0.failing = 1 })
@@ -58,7 +58,7 @@ import XCTest
     }
 
     /// One problem is the conclusion itself, its reason the basis; several are counted with the
-    /// worst first; no line says it will check again by itself (12-12).
+    /// worst first; no line says it will check again by itself.
     func testOneProblemIsTheConclusionAndSeveralAreCounted() {
         let one = ActivitySummary.make(facts { $0.problems = [("规则集下载失败", true)]; $0.problemReason = "无法连接 example.com" })
         XCTAssertEqual(one.title, "规则集下载失败")
@@ -147,7 +147,7 @@ import XCTest
         XCTAssertEqual(ActivitySummary.make(facts { $0.network = legacy }).basis, "内核版本较旧，仅报告链路层")
     }
 
-    /// Several problems are counted, each its own row with its own action; one problem is the conclusion itself (12-12) and keeps only its own button.
+    /// Several problems are counted, each its own row with its own action; one problem is the conclusion itself and keeps only its own button.
     func testProblemsAreCountedAndListedBelowNotInTheConclusion() {
         let warnings = ActivitySummary.make(facts { $0.problems = [("订阅即将到期", false)] })
         XCTAssertEqual(warnings.verdict, .attention)
@@ -164,7 +164,7 @@ import XCTest
         XCTAssertEqual(stopped.action, .turnOnProxy)
         let idle = ActivitySummary.make(facts { $0.takingOver = false })
         XCTAssertEqual(idle.action, .turnOnProxy)
-        // The ports are the 本机网络 card's alone (7.4 one fact once, 12-12).
+        // The ports are the 本机网络 card's alone.
         XCTAssertFalse(idle.basis.contains("HTTP 7890"), "the ports are said once, in the 本机网络 card")
         XCTAssertTrue(idle.basis.contains("手动设置代理"))
     }

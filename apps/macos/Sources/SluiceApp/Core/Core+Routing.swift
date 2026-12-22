@@ -20,17 +20,6 @@ extension Core {
         }
     }
 
-    func closeAllConnections() {
-        guard state == .running, let api else { return }
-        Task {
-            do {
-                try await api.closeAllConnections()
-                await refreshActiveConnections(api)
-                lastActionError = nil
-            } catch { fail(L("全部断开"), error) }
-        }
-    }
-
     func testAll() {
         guard canTestNodes, testingNodes.isEmpty, testingGroups.isEmpty else { return }
         cancelAutomaticLatencyTests()

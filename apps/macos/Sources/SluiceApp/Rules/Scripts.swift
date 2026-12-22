@@ -219,7 +219,7 @@ final class ScriptNotificationPresenter: NSObject, UNUserNotificationCenterDeleg
         let center = UNUserNotificationCenter.current(); center.delegate = self
         Task {
             guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
-            // An update can wait: a quiet banner, no sound (12-12).
+            // An update can wait: a quiet banner, no sound.
             let content = UNMutableNotificationContent()
             content.title = downloaded ? L("Sluice \(version) 已下载") : L("Sluice \(version) 可用")
             content.body = downloaded ? L("点按以立即安装，或在退出 Sluice 时自动安装") : L("点按查看更新内容")

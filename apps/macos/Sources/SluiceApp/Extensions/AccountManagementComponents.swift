@@ -24,7 +24,7 @@ struct SavedAccountsHeader: View {
     /// The alert line's control (`QuotaAlertMenu`, as a bell).
     var extra: AnyView? = nil
     /// Downloads the extension's latest release, from the bar's menu: hidden in the settings sheet
-    /// alone it could no longer be found (user 12-19).
+    /// alone it could no longer be found.
     var checkUpdate: (() -> Void)? = nil
     /// Opens the extension's own settings (switch, version, location, update).
     var settings: (() -> Void)? = nil
@@ -42,7 +42,7 @@ struct SavedAccountsHeader: View {
         Section {} footer: {
             VStack(alignment: .leading, spacing: 8) {
                 // The group's title and its one action on one line, as System Settings' lists;
-                // a lone button under the summary read as stray (user 12-19).
+                // a lone button under the summary read as stray.
                 HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
                     Text("已保存账号").font(DS.usageLead).foregroundStyle(DS.ink)
                     if compact { Text(verbatim: String(count)).foregroundStyle(DS.ink2) }
@@ -65,7 +65,7 @@ struct SavedAccountsHeader: View {
                 }
                 if count == 0 {
                     // Nothing saved: what to do, and both ways to do it (removed 12-18 for a grey
-                    // line alone; user 12-19).
+                    // line alone;).
                     Text("保存当前账号，或登录其他账号").font(DS.footnote).foregroundStyle(DS.ink2)
                     HStack(spacing: DS.inline) {
                         Button("保存当前账号", action: capture)
@@ -167,14 +167,6 @@ struct SavedAccountQuota {
     /// never reads 0% or 100% before it is; "—" before it is read.
     var leftText: String { DisplayFormat.percent(remaining.map { $0 / 100 }, rounding: .down) }
 
-    /// `leftText` as the cards' figure: the digits, and the percent sign apart so it can be set
-    /// smaller; no sign before it is read.
-    var leftFigure: (digits: String, sign: String?) {
-        let text = leftText
-        guard remaining != nil, text.hasSuffix("%") else { return (text, nil) }
-        return (String(text.dropLast()), "%")
-    }
-
     /// The spoken value: "剩余 26%", or that it has not been read.
     var leftDescription: String { remaining == nil ? L("未获取") : String(format: L("剩余 %@"), leftText) }
 }
@@ -203,8 +195,6 @@ struct SavedAccountCard: View {
     var refreshUnavailableHelp = "账号登录后可刷新"
     var resetCards: [SavedResetCard]? = nil
     var resetCardCount: Int? = nil
-    var tokenNote: String? = nil
-    var tone: HeroTone = .blue
     let refresh: () async throws -> Void
     let rename: () -> Void
     let remove: () -> Void
@@ -313,42 +303,6 @@ struct SavedAccountCard: View {
         }
     }
 
-    /// Reset cards there are, a refresh in progress or what it came to, a failure: a line under
-    /// the row only then (the reading time is on the account's second line).
-    private var showsFacts: Bool {
-        let cards = resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0
-        return cards > 0 || refreshing || refreshResult != nil
-    }
-
-    private var factsLine: some View {
-        HStack(spacing: 4) {
-            if usageNote == nil && checkedAt == nil && refreshError == nil && resetCardCount == nil && resetCards == nil && !refreshing && refreshResult == nil {
-                // Nothing read yet: one phrase, not “更新于 未获取 · 重置卡 —” (VM 12-15).
-                Text("尚未读取额度").foregroundStyle(DS.ink2)
-            } else {
-                if refreshing || refreshResult != nil { updatedText }
-                if (resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count } ?? 0) > 0 {
-                    Text("重置卡").foregroundStyle(DS.ink2)
-                    resetCardButton
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-        .font(DS.footnote).lineLimit(1)
-    }
-
-    @ViewBuilder private var resetCardCell: some View {
-        let count = resetCardCount ?? resetCards?.reduce(0) { $0 + $1.count }
-        if count == nil {
-            Text(DisplayFormat.none).foregroundStyle(DS.inkFaint).appHelp(L("重置卡信息未获取"))
-        } else if count == 0 && (resetCards ?? []).isEmpty {
-            Text(String(format: L("%d 张"), 0)).monospacedDigit().foregroundStyle(DS.ink2)
-        } else {
-            resetCardButton
-        }
-    }
-
     /// The count of reset cards; the cards themselves (type, how many, when they expire) in a
     /// popover from it.
     private var resetCardButton: some View {
@@ -367,23 +321,6 @@ struct SavedAccountCard: View {
                 resetCardRows
             }
             .padding(16).frame(minWidth: 240, alignment: .leading)
-        }
-    }
-
-    /// When the figures were read, or the refresh in progress and how it went (for a moment).
-    @ViewBuilder private var updatedText: some View {
-        if refreshing {
-            ProgressView().controlSize(.mini).accessibilityLabel(L("正在刷新…"))
-        } else if let refreshResult {
-            Text(L(refreshResult)).foregroundStyle(refreshError == nil ? DS.ink2 : Verdict.attention.color)
-                .appHelp(refreshError ?? "")
-        } else if usageNote != nil {
-            EmptyView()
-        } else if let checkedAt {
-            Text(DisplayFormat.moment(checkedAt)).monospacedDigit().foregroundStyle(DS.ink2)
-                .appHelp(L("更新于：") + DisplayFormat.dateTime(checkedAt))
-        } else {
-            Text("未获取").foregroundStyle(DS.ink2)
         }
     }
 
@@ -464,67 +401,9 @@ struct SavedAccountCard: View {
     nonisolated static func compactDate(_ date: Date) -> String { DisplayFormat.dateTime(date) }
 }
 
-/// One quota as a row of the account's card, in three aligned columns as Claude's usage page lays
-/// them out: the quota's name with when it resets under it, a long thin bar, what is left at the
-/// right. The bar has the room between them, so its length reads at a glance.
-struct SavedAccountQuotaLine: View {
-    let quota: SavedAccountQuota
-    var body: some View {
-        HStack(alignment: .center, spacing: 32) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(quota.title).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
-                // The schedule wakes this view each minute; the countdown is from the real render
-                // time, not the minute's start.
-                // The line's height is held by a hidden line of the same kind of words: an empty
-                // line took the Latin font's height, 2 pt under the Chinese one on some Macs (VM CI
-                // 12-18), and the row grew when the quota was read.
-                ZStack(alignment: .leading) {
-                    Text(verbatim: String(format: L("%lld 小时 %lld 分钟后重置"), 1, 1)).hidden()
-                    if quota.remaining == nil && quota.resetsAt == nil {
-                        Text("未获取")
-                    } else {
-                        TimelineView(.everyMinute) { _ in
-                            QuotaResetText(quota: quota, now: Date())
-                                .lineLimit(1)
-                                .appHelp(quota.resetsAt.map { DisplayFormat.dateTime($0) } ?? "")
-                        }
-                    }
-                }
-                .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
-            }
-            .frame(width: 210, alignment: .leading)
-            Group {
-                if quota.remaining == nil {
-                    Capsule().fill(DS.barTrack).frame(height: 6).accessibilityHidden(true)
-                } else {
-                    QuotaBar(remainingPercent: quota.remaining, label: quota.title)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            figure.frame(width: 96, alignment: .trailing)
-        }
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(L(quota.title))
-    }
-
-    @ViewBuilder private var figure: some View {
-        if let left = quota.remaining, left <= 0 {
-            Text("已用完").font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
-        } else if let left = quota.remaining {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("剩余").font(DS.statLabel).foregroundStyle(DS.ink2)
-                FigureWithUnit(value: quota.leftText, tone: SubscriptionHealth.isLow(remaining: left / 100) ? Verdict.problem.color : DS.ink)
-            }
-        } else {
-            FigureWithUnit(value: DisplayFormat.none)
-        }
-    }
-}
-
 /// One quota in its column of the accounts list: what is left with when it resets beside it,
 /// over a short bar in the quota scale (`DS.quotaTint`), the figure in the text colour (the bar
-/// carries the state; red figures read as alarm, user 12-19). A window whose reset time has
+/// carries the state; red figures read as alarm). A window whose reset time has
 /// passed since the reading says so (已重置 · 待刷新) instead of showing the old figure.
 struct SavedAccountQuotaCell: View {
     @Environment(\.quotaClock) private var clock
@@ -624,16 +503,11 @@ struct SavedResetCard {
 }
 
 /// One quota: name and what is left, a bar in the quota's colour, and when it resets.
-/// The one quota bar: account quotas and subscription traffic alike. The system's linear progress
-/// bar, tinted in the quota scale (`DS.quotaTint`: the theme blue from 20% left, the released
-/// 2.1.8's muted red below), so the same share left looks the same everywhere. A tint on a
-/// `ProgressView` holds on macOS 26 (checked in a front window, 2026-12-09) unless the application
-/// itself is given an appearance (`ThemeRoot` sets it per window for that reason) or the colour
-/// scheme changes after the bar is drawn (hence `.id(scheme)`).
+/// The one quota bar, for account quotas and subscription traffic alike, in the quota scale
+/// (`DS.quotaTint`: the theme blue from 20% left, a muted red below), so the same share left looks
+/// the same everywhere.
 /// A quota used up is an empty bar: nothing left to show, and no alarm colour.
 struct QuotaBar: View {
-    @Environment(\.onHero) private var onHero
-    @Environment(\.colorScheme) private var scheme
     /// The share left, 0–1; nil draws an empty bar (not fetched yet).
     let remaining: Double?
     var label = ""
@@ -662,8 +536,8 @@ struct QuotaBar: View {
     var body: some View {
         let shown = left.map { $0 <= 0 ? 0 : fillsUsed ? 1 - $0 : $0 } ?? 0
         // Drawn here in the theme's colours: the system's linear bar fell back to the system
-        // accent in places (user, 12-12: “订阅条的蓝色也不是主题蓝”).
-        ThemeBar(fraction: shown, fill: onHero ? Color.white : tint, height: height)
+        // accent in places.
+        ThemeBar(fraction: shown, fill: tint, height: height)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(label)
             .accessibilityValue(spokenValue)
@@ -674,7 +548,6 @@ struct QuotaBar: View {
 /// source, an app's exits.
 struct ShareBar: View {
     let fraction: Double
-    @Environment(\.colorScheme) private var scheme
     var body: some View {
         ThemeBar(fraction: fraction, fill: AccentRole.progress.color)
     }
@@ -706,17 +579,8 @@ struct ThemeBar: View {
 
 extension EnvironmentValues {
     /// The time a quota countdown is read at; nil is now. Snapshots pin it, so the text does not
-    /// drift with how long a run takes (12-14).
+    /// drift with how long a run takes.
     @Entry var compactAccounts = false
     @Entry var quotaClock: Date? = nil
 }
 
-/// "1 小时 30 分钟后重置": the countdown from the real render time, or the pinned one.
-struct QuotaResetText: View {
-    let quota: SavedAccountQuota
-    /// The minute's render time, passed in so each tick is a new value: read inside the body,
-    /// SwiftUI skipped the unchanged view and the countdown stood still (review, 12-14).
-    let now: Date
-    @Environment(\.quotaClock) private var clock
-    var body: some View { Text(quota.resetText(at: clock ?? now) ?? "") }
-}

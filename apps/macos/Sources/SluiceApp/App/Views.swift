@@ -161,7 +161,7 @@ struct Sidebar: View {
                 } else if title.isEmpty {
                     Section { rows(panes) }
                 } else if panes.contains(.policy) {
-                    // The profile page heads the proxy's pages, an ordinary row (3.1, user 12-17).
+                    // The profile page heads the proxy's pages, an ordinary row.
                     Section {
                         if draft != nil {
                             SidebarRow(icon: Pane.profile.icon, title: Pane.profile.title, selected: pane == .profile)
@@ -186,12 +186,12 @@ struct Sidebar: View {
         // the same place on every page, the list scrolling under them with the system's scroll
         // edge (no divider of our own). Settings are in the app menu (⌘,), not a row here.
         // The list can scroll its last row clear of the bar: the bar did not inset the list, and
-        // at 692 pt tall 代理服务 stayed under 接管 even when selected (VM 12-15).
+        // at 692 pt tall 代理服务 stayed under 接管 even when selected.
         .contentMargins(.bottom, takeoverHeight, for: .scrollContent)
         .modifier(ListCutAtBar(height: takeoverHeight))
         // The system's hard edge at the bar: rows that pass under it are cut there. With the soft
         // edge, 代理服务 showed blurred through behind 接管 at the shortest height, reading as two
-        // labels on one line (VM 12-17).
+        // labels on one line.
         .scrollEdgeEffectStyle(.hard, for: .bottom)
         .scrollEdgeEffectStyle(.hard, for: .top)
         .safeAreaBar(edge: .bottom) {
@@ -227,7 +227,7 @@ struct Sidebar: View {
 }
 
 /// macOS 26 draws no hard edge in a sidebar: the last rows showed through the takeover switches,
-/// two names on one line (GitHub's macOS 26 runner, 12-21). There the list itself is cut at the bar.
+/// two names on one line (GitHub's macOS 26 runner). There the list itself is cut at the bar.
 private struct ListCutAtBar: ViewModifier {
     let height: CGFloat
 
@@ -250,7 +250,7 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
     /// The row the list itself chose (a click, the arrow keys): it is in view already. Known from
     /// the list's own write, not guessed from `NSApp.currentEvent` when the change arrives, which
     /// by then was often another event, so a clicked row was scrolled to the middle and the
-    /// sidebar moved under the pointer (user 12-17: “侧边栏还会自己动”).
+    /// sidebar moved under the pointer.
     @State private var chosenInList: Selection?
 
     var body: some View {
@@ -259,7 +259,7 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
                 .listStyle(.sidebar)
                 .background(SidebarStartsUnfocused())
                 // A sidebar is a short list that just overruns the window: its bar ran nearly the
-                // window's height (user, 12-15: “侧边滑动条还是太长”), as the page bars did before
+                // window's height, as the page bars did before
                 // `pageScroll`. Scrolling still works; selection keeps the chosen row in view.
                 .pageScroll()
                 // A page chosen from a menu, ⌘K or a link may be out of view or in a group
@@ -268,7 +268,7 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
                     guard let new else { return }
                     // A row the list chose is in view already: leave the list still. Any other way
                     // there (launch, ⌘K, a menu, a link) brings the row to the middle, clear of the
-                    // 接管 bar at the foot, where "into view" left 代理服务 at 692 pt tall (VM 12-15).
+                    // 接管 bar at the foot, where "into view" left 代理服务 at 692 pt tall.
                     if new == chosenInList { return }
                     proxy.scrollTo(new, anchor: .center)
                     DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }
@@ -295,7 +295,7 @@ private struct SidebarStartsUnfocused: NSViewRepresentable {
             if window.firstResponder is NSTableView { window.makeFirstResponder(self) }
             // The search field over the list is the next key view: the window handed it the keyboard
             // as it first came forward, so the page opened with a focused filter and Esc was the
-            // field's (activity page, VM 12-21). Once, the first time; a click or ⌘F focuses it.
+            // field's (activity page, VM). Once, the first time; a click or ⌘F focuses it.
             guard firstKey == nil else { return }
             firstKey = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.becameKey() }
@@ -449,14 +449,13 @@ struct MainView: View {
     /// The page on screen. It follows `selection` once the frame with the new row has been drawn:
     /// building a page and its toolbar items takes 150–350 ms (the toolbar's share is the
     /// system's, about 18 ms an item, whether the items are new, reused or hidden; measured
-    /// 2026-12-09), and in one update the click showed nothing until all of it was done.
+    ///), and in one update the click showed nothing until all of it was done.
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var chromeInset: CGFloat = 0
     @State private var pageWidth: CGFloat = .infinity
     /// The toolbar shows names under the icons (the user's right-click choice).
-    @State private var toolbarShowsText = false
     @State private var nodesIntent: NodesIntent?
     @State private var paletteShown = false
     /// The window's inspector column, filled by the page on screen (`WindowInspector`).
@@ -466,7 +465,6 @@ struct MainView: View {
     @State private var sidebar = SidebarState()
     /// The search at the top of the sidebar: the page on screen's (`PageSearch`).
     @State private var search = WindowSearch()
-    @AppStorage("appearance") private var appearance = Appearance.system
 
     /// Measured on a release build: opening activity took about 230 ms and requests 215 ms each
     /// time (built from scratch); kept alive, switching back to them takes about 100 ms. Other
@@ -529,7 +527,7 @@ struct MainView: View {
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
                 // One width: with a range the split view squeezed the sidebar under its minimum
                 // when the window was made narrow and never gave it back ("Egress Gu…", "Syst…",
-                // VM 12-18). The page takes every change of the window's width.
+                // VM). The page takes every change of the window's width.
         } detail: {
             VStack(spacing: 0) {
                 // The heaviest, most visited pages stay alive once opened and are only shown or
@@ -555,7 +553,7 @@ struct MainView: View {
                             // No transition and no fade: the page is swapped at once, as the
                             // system's split views (System Settings, Finder) do and as the page
                             // kept alive above already was; one page fading and another not read
-                            // as two kinds of switch (user, 2026-12-09).
+                            // as two kinds of switch.
                     }
                 }
                 .onChange(of: current, initial: true) {
@@ -578,12 +576,10 @@ struct MainView: View {
             .followsPageWidth($pageWidth)
             .environment(\.pageWidth, pageWidth)
             .environment(\.overlayShown, paletteShown)
-            .environment(\.toolbarShowsText, toolbarShowsText)
-            .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
             .themeButtons()
         }
         // The split view's own buttons are the system's: with the theme's style (`themeRoot`) its
-        // sidebar switch was a capsule with words, “隐藏边栏” (VM 12-19).
+        // sidebar switch was a capsule with words, “隐藏边栏”.
         .buttonStyle(.automatic)
         // The inspector on the split view itself: a trailing column the full height of the window,
         // its own section of the toolbar above it, where its switch sits (Apple's inspector
@@ -610,11 +606,11 @@ struct MainView: View {
         .themeRoot()
         .tint(DS.accent)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
-        // The window's least width is fixed (user 12-17; no widest since 12-21) and the
+        // The window's least width is fixed and the
         // window keeps it itself (`.windowResizability(.contentSize)` on the scene). They never
         // follow the inspector: limits that changed with it made AppKit resize the window as a
         // page with an inspector was left, and the split view gave the sidebar a new width
-        // (user 12-17: “侧边栏还会自己动”); limits the window did not keep left the content
+        //; limits the window did not keep left the content
         // centred in a wider window with blank sides (“宽窗口时两边怎么是空白”). The minimum
         // has room for the sidebar, the page's minimum and the inspector, so opening it never
         // widens the window; it takes its width from the page.

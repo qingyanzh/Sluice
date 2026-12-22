@@ -165,7 +165,7 @@ struct ProxyChainEditor: View {
                                             _ = ProxyChainReorder.move(hop.id, onto: target, in: &hops)
                                         })
                                 // A hop's place on one line, as a list's label column (the number over
-                                // the word doubled every row's height, user 12-19).
+                                // the word doubled every row's height).
                                 Text(index == 0 ? "入口" : index == hops.count - 1 ? "出口" : "中转 \(index)")
                                     .font(DS.body).foregroundStyle(DS.ink2).frame(width: 56, alignment: .leading)
                                 SheetPicker(selection: $hop.node, choices:
@@ -198,7 +198,7 @@ struct ProxyChainEditor: View {
                         .animation(DS.spring, value: hops.map(\.id))
                 }.scrollBarRoom().coordinateSpace(name: "proxyChainHops")
                     // As tall as its rows, scrolling past eight hops: a fixed 240 pt card left a
-                    // blank half under two hops (user 12-19).
+                    // blank half under two hops.
                     .frame(height: min(CGFloat(hops.count) * 42 + 52, 380))
                     .onPreferenceChange(ProxyChainHopFrames.self) { hopFrames = $0 }
                     .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
@@ -220,7 +220,7 @@ struct ProxyChainEditor: View {
                     }
                     Spacer()
                     Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)
-                    // Saving needs a name and a node at every hop (VM 12-12: it was enabled empty).
+                    // Saving needs a name and a node at every hop (it was enabled empty).
                     Button("保存") { save() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
                         .disabled(!canSave)
                 }

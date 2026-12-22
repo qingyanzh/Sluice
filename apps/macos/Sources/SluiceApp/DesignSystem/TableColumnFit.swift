@@ -138,7 +138,7 @@ extension View {
     /// Keeps `width` at the width a window's page has, in whole points. A change is taken once the
     /// layout that made it is over: what follows the width (toolbar items, columns) lays the window
     /// out again, and taken within the layout the two went round without end (the sidebar shown
-    /// again held the app for five seconds, VM 12-19).
+    /// again held the app for five seconds, VM).
     func followsPageWidth(_ width: Binding<CGFloat>) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { now in
             // The first width at once: the page is not on screen yet.
@@ -159,7 +159,7 @@ struct TableIdentity: Hashable {
 /// When many of a table's rows come, go or move at once, a new table is built instead of updating
 /// the one on screen. The system's table applies such a change row by row and measures each,
 /// holding every window meanwhile (2,000 requests arriving, or sorted from a header, took over a
-/// minute, 12-19); a new one builds only the rows in view. A few rows changing still update in
+/// minute); a new one builds only the rows in view. A few rows changing still update in
 /// place, keeping the scroll position.
 ///
 /// Read while the view is built, so the new identity arrives with the new rows; kept in `@State`

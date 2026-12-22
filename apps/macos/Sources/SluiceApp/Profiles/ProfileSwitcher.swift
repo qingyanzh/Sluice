@@ -32,7 +32,7 @@ struct ProfileBadge: View {
     let kind: ProfileKind
     var size: CGFloat = 28
     var body: some View {
-        IconPlate(tone: kind == .custom ? .blue : .indigo, size: size) {
+        IconPlate(size: size) {
             ZStack {
                 FlowGlyph().stroke(style: StrokeStyle(lineWidth: max(1.25, size * 0.075), lineCap: .round, lineJoin: .round))
                     .frame(width: size * 0.5, height: size * 0.3)

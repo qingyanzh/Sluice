@@ -5,7 +5,7 @@ import XCTest
 
 /// What pages do with more than fits, and with edits not saved yet. The page fixtures were nearly
 /// all a stopped core with nothing to list, so a fourth problem dropped without a word and a port
-/// lost by visiting another page were never drawn (12-19).
+/// lost by visiting another page were never drawn.
 @MainActor final class BusyPagesTests: XCTestCase {
     /// A running Mac with more of everything than the activity page lists: six subscriptions, six
     /// sources of traffic, two guarded services. Also the `activity-busy` and `guard-busy` pages.

@@ -94,7 +94,7 @@ struct RuleReading: Equatable {
     /// The rule as the core reported it.
     let raw: String
     /// The rule's type keyword where the title is only its value (“DOMAIN-SUFFIX” beside
-    /// “chatgpt.com”), as the rules page's type column writes it (7.2); nil where the title
+    /// “chatgpt.com”), as the rules page's type column writes it; nil where the title
     /// already says what it is (“GEOIP CN”, “规则集 geoip.dat”, “最终规则”).
     let tag: String?
     /// Where the rule lives: the profile's [Rule] list, or the core's own routing that no profile
@@ -312,7 +312,7 @@ struct RequestInspector: View {
         let decision = RequestDecision.make(row, groups: core.policyGroups)
         var steps: [RouteStep] = []
         // The rule: what it matches, then its kind and place; the raw text in the help. A rule
-        // the profile no longer has is a state to notice, not a footnote (attention, 6.4).
+        // the profile no longer has is a state to notice, not a footnote (attention).
         let position = profileRules.flatMap { RuleReading.position(of: row.rule, in: $0) }
         let reading = RuleReading(rule: row.rule, position: position, guardTitles: RuleReading.guardTitles(core))
         // Only a rule the profile should hold can be gone from it (`RuleReading.inProfileList`).
@@ -336,7 +336,7 @@ struct RequestInspector: View {
             // The group's name as the policy page and the activity page write it (`facts.title`).
             var step = RouteStep(label: L("策略组"), value: facts?.title ?? subscriptionShortLabel(group.name), detail: detail,
                                  icon: gone ? "square.stack" : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
-            // A group the profile no longer has: noticed, not greyed out (attention, 6.4).
+            // A group the profile no longer has: noticed, not greyed out (attention).
             if gone { step.verdict = .attention }
             if !group.choices.isEmpty, core.state == .running {
                 step.choices = group.choices
@@ -540,7 +540,7 @@ struct RequestInspector: View {
     }
 
     /// A note's mark: a failed attempt is a problem, a retry needs attention; the policy's
-    /// refusal is an action, not a failure (6.4), so it stays neutral.
+    /// refusal is an action, not a failure, so it stays neutral.
     static func noteVerdict(_ note: ConnectionNote) -> Verdict {
         if note.kind == "rejected" { return .neutral }
         switch note.tone {

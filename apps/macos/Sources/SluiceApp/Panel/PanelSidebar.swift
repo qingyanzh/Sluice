@@ -3,7 +3,7 @@ import SluiceMenuKit
 import SwiftUI
 
 // The panel's sidebar: whose requests to show, the apps (or hosts) of 最近 and 活动 with their
-// counts, as before 12-18 (user 12-19: “面板侧边栏不如原来放在顶部 应用放在侧边栏的设计”). The six
+// counts, as before 12-18. The six
 // views are the toolbar's segments, as Activity Monitor's; a view with no such list folds the
 // sidebar.
 
@@ -94,11 +94,6 @@ extension RequestsViewKind {
     }
 }
 
-/// Gives a SwiftUI view its window (to widen it), without keeping it alive.
-final class WindowHandle {
-    weak var window: NSWindow?
-}
-
 /// What a request view can be narrowed to, kept by the view and read by its filter bar
 /// (`RequestFilterBar`): the view's filters stay the view's; the bar only shows them and asks for
 /// changes.
@@ -110,7 +105,7 @@ final class WindowHandle {
         /// The app's process, for its icon (by application); nil by host.
         let process: String?
         let count: Int
-        /// Some of its requests failed to connect (6.4: refusing is an action, not an exception).
+        /// Some of its requests failed to connect (refusing is an action, not an exception).
         let failing: Bool
         /// A symbol for an entry that is no app (a record type, a log kind, a kind of client).
         var symbol: String? = nil

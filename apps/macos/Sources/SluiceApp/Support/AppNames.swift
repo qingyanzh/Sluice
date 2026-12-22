@@ -153,7 +153,7 @@ enum AppNames {
     /// the system System Settings', and command-line tools Terminal's.
     /// What an app with no icon of its own wears: nothing, its name alone in the icon's place
     /// (the system's blank tile read as a missing image, a dashed square or a window symbol as an
-    /// empty checkbox beside the name; 12-19). Clear, so the names still line up.
+    /// empty checkbox beside the name;). Clear, so the names still line up.
     static let unknownIcon = NSImage(size: NSSize(width: 32, height: 32))
 
     static func standInIcon(process: String, path: String) -> NSImage? {

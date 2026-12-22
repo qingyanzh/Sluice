@@ -81,7 +81,7 @@ struct SettingsRow<Controls: View>: View {
 
     var body: some View {
         // The controls keep their whole width and the words wrap beside them: a narrow window cut
-        // the buttons to “De…” and the description to one line (VM 12-15).
+        // the buttons to “De…” and the description to one line.
         LabeledContent {
             controls.fixedSize()
         } label: {
@@ -351,7 +351,7 @@ struct SettingsWindow: View {
                 // The main window's sidebar part (`SidebarList`): arrows, Tab and VoiceOver as in
                 // any Mac sidebar, with system rows and selection.
                 // A click hands the keyboard on, as the main sidebar does: the focused selection
-                // was the system blue beside the theme-blue switches (VM 12-15).
+                // was the system blue beside the theme-blue switches.
                 SidebarList(selection: Binding(get: { pane }, set: { if let new = $0 { stored = new.rawValue } })) {
                     ForEach(listed, id: \.self) { item in
                         SidebarRow(icon: item.icon, title: item.title)
@@ -365,7 +365,7 @@ struct SettingsWindow: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
             // After the click has been handled, as the main sidebar does (in the binding's setter
-            // the list was not yet the first responder, and kept the focused blue; VM 12-15).
+            // the list was not yet the first responder, and kept the focused blue; VM).
             .onChange(of: stored) { Sidebar.handKeyboardOnAfterClick() }
             .themeButtons()
             .navigationSplitViewColumnWidth(min: 216, ideal: 216, max: 216)
@@ -467,7 +467,7 @@ enum SettingsWindowPane: String, CaseIterable {
 struct SettingsPaneContent: View {
     let pane: SettingsWindowPane
     var body: some View {
-        // One column at the window's width for every category (VM 12-12: the grouped form's cap
+        // One column at the window's width for every category (the grouped form's cap
         // left some categories narrow and others full), the same container as the main window.
         WideForm {
             if pane == .appearance {

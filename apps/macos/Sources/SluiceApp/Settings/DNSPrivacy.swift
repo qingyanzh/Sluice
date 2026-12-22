@@ -214,7 +214,7 @@ struct DNSPrivacyRead: Equatable {
     let privacy: DNSPrivacy
 }
 
-/// The “这台 Mac” DNS group (7.4): while the core runs and reports K2, the account's rows in
+/// The “这台 Mac” DNS group: while the core runs and reports K2, the account's rows in
 /// neutral ink; otherwise only the Fake IP range, as before.
 struct DNSPrivacySection: View {
     @Environment(Core.self) private var core

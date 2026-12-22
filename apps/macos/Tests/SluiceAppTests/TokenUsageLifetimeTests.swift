@@ -36,7 +36,7 @@ final class TokenUsageLifetimeTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let ledger = folder.appendingPathComponent("ledger.json")
-        let scanner = TokenLogScanner(roots: [], ledgerURL: ledger, logins: {
+        let scanner = TokenLogScanner(roots: [], ledgerURL: ledger, timeline: {
             XCTFail("cancelled scanner must not read account evidence")
             return .init()
         })

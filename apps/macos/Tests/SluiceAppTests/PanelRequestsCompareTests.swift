@@ -298,15 +298,12 @@ final class PanelRequestsCompareTests: XCTestCase {
     }
 }
 
-/// The panel window's width and toolbar text mode, as `PanelWindow` passes them down.
+/// The panel window's width, as `PanelWindow` passes it down.
 private struct PanelWidthReader: ViewModifier {
     @State private var pageWidth: CGFloat = .infinity
-    @State private var showsText = false
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
-            .environment(\.toolbarShowsText, showsText)
-            .background(ToolbarShowsTextReader(showsText: $showsText))
     }
 }

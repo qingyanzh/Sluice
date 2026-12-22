@@ -140,7 +140,7 @@ public enum DisplayFormat {
         guard count > 0 else { return "0" }
         guard count >= 1024 else {
             // “824 B”, the same unit set as KB and MB beside it (“824字节” over “12 MB” read as two
-            // kinds of figure in one column, user 12-17).
+            // kinds of figure in one column).
             return count.formatted(.number.grouping(.never).locale(locale)) + " B"
         }
         var value = Double(count) / 1024, unit = 0
@@ -174,7 +174,7 @@ public enum DisplayFormat {
         if share == 0 { return 0.0.formatted(.percent.locale(locale)) }
         if share < 0.01 { return "<" + 0.01.formatted(.percent.locale(locale)) }
         // Rounded to a millionth first: a share computed as 1 - 0.92 is 0.0799…, which must floor to
-        // 8%, not 7% (nodes page, 2026-12-11).
+        // 8%, not 7% (nodes page).
         let percent = (share * 100 * 1_000_000).rounded() / 1_000_000
         var whole = percent.rounded(rounding == .down ? .down : .up)
         if share < 1 { whole = min(whole, 99) }

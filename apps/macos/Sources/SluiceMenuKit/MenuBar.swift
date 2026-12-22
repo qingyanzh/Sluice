@@ -34,7 +34,7 @@ public struct MenuBarLayout {
 
     /// The two-line rate's font, for the app's own item and the helper alike. Semibold:
     /// two 9 pt lines in regular weight read hair-thin beside the menu bar's other items
-    /// (user, 12-15); the numbers stay monospaced so the width never moves.
+    ///; the numbers stay monospaced so the width never moves.
     public static func speedFont(size: Double) -> NSFont {
         .monospacedDigitSystemFont(ofSize: size.isFinite && size > 0 ? size : 9, weight: .semibold)
     }
@@ -140,7 +140,7 @@ public enum MenuBarLabel {
                 let attributes: [NSAttributedString.Key: Any] = [
                     .font: layout.font,
                     // The readings at full ink: “停用时变灰” marks the icon only. Dimmed to 55%
-                    // with it, two 9 pt lines read faint and thin (user, 12-15).
+                    // with it, two 9 pt lines read faint and thin.
                     .foregroundColor: ink.withAlphaComponent(1),
                     .paragraphStyle: aligned,
                 ]
@@ -188,7 +188,7 @@ public struct MenuBarImageCache {
 
 /// The value at a row's right edge. `text` and `newItems` are the system
 /// badge, uncoloured; `latency` is a node's reading on a soft verdict tint (`MenuLatencyBadge`,
-/// 2026-12-09), set in the row's title at a right tab stop so the row stays the system's own.
+///), set in the row's title at a right tab stop so the row stays the system's own.
 public enum MenuRowBadge: Codable, Equatable, Sendable {
     case text(String)
     case newItems(Int)
@@ -236,7 +236,7 @@ public class MenuRowItem: NSMenuItem {
 
     /// The badge column for one submenu: its longest name whole, then the widest badge, between
     /// 212 and 440 pt. At a fixed 212 pt “日本 东京 IPLC 专线 03 x1.5” was cut to “日本 东京…3 x1.5”
-    /// with room to spare beside the menu (user, 12-15: “节点名称会被压缩”).
+    /// with room to spare beside the menu.
     public static func latencyRightEdge(fitting names: some Sequence<String>) -> CGFloat {
         let font = NSFont.menuFont(ofSize: 0)
         let widest = names.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0

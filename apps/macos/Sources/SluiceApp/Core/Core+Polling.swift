@@ -73,7 +73,6 @@ extension Core {
     func sampleStats(_ api: APIClient) async {
         guard !statsFallback else { return }
         let generation = monitoringID
-        let trafficRevision = subscriptionTrafficRevision
         // Stats polls supply policy/node totals. They must never rewind live
         // counters or overwrite the history assembled from accepted traffic ticks.
         let lease = rateSource.lease(for: .poll)
@@ -95,16 +94,12 @@ extension Core {
                                      active: traffic?.active ?? 0,
                                      policies: fresh.policies, nodes: fresh.nodes, apps: fresh.apps, history: policyRateHistory,
                                      quality: fresh.quality, qualityTotal: fresh.qualityTotal, run: fresh.run)
-                if !resettingSubscriptionTraffic, trafficRevision == subscriptionTrafficRevision {
-                    var ledger = subscriptionTraffic
-                    ledger.record(nodes: fresh.nodes, run: subscriptionTrafficRun)
-                    if ledger != subscriptionTraffic { subscriptionTraffic = ledger; saveSubscriptionTraffic() }
-                }
+                var ledger = subscriptionTraffic
+                ledger.record(nodes: fresh.nodes, run: subscriptionTrafficRun)
+                if ledger != subscriptionTraffic { subscriptionTraffic = ledger; saveSubscriptionTraffic() }
             }
-            statsError = nil
         } catch {
-            guard !Task.isCancelled, monitoringID == generation else { return }
-            statsError = "统计刷新失败：\(error.localizedDescription)"
+            // The next poll tries again; a core that stopped answering is reported by the status poll.
         }
     }
 
@@ -157,11 +152,8 @@ extension Core {
                 })
                 connectionRatesSampleAt = now
             }
-            activeConnectionsError = nil
         } catch {
-            guard !Task.isCancelled, state == .running, monitoringID == generation else { return }
-            guard activeRefreshID == refreshID else { return }
-            activeConnectionsError = "活动连接刷新失败：\(error.localizedDescription)"
+            // The next poll tries again.
         }
     }
 
@@ -183,7 +175,7 @@ extension Core {
     /// status line): the catalog read's own problem for the subscription its warning names, as the
     /// core classified it (“订阅「机场 Alpha」的服务器无法连接”). Not the running core's problems:
     /// another source and another moment. Without such a problem (no core binary, the page's own
-    /// read, an unclassified warning) the warning is explained as it is (test VM, 2026-12-07).
+    /// read, an unclassified warning) the warning is explained as it is (test VM).
     func catalogFailureText(_ failure: String) -> String { catalogFailureNotice(failure).title }
 
     /// The same, as a notice: its `code` says whether the failure was classified at all
@@ -212,7 +204,7 @@ extension Core {
         return mine.first { $0.code.hasPrefix("fetch.") || $0.code.hasPrefix("file.") } ?? mine.first
     }
 
-    /// Why a subscription's last update failed, worded once for every page (6.9 失败, 同源): the
+    /// Why a subscription's last update failed, worded once for every page: the
     /// core's classified problem for it, else the catalog's reading of the raw error. Nil when its
     /// last update did not fail. The subscription card, the status menu, the nodes page's row and
     /// inspector and the policy group that lost its nodes all read it.
@@ -399,7 +391,7 @@ extension Core {
 
     /// The status menu's connections and totals. With no window on screen the event stream is
     /// closed and nothing else reads them, so the menu listed what was open when the last window
-    /// was (12-19). At most every `menuReadingAge` seconds.
+    /// was. At most every `menuReadingAge` seconds.
     /// `then` runs once new readings are in; false: none were taken, and it does not run.
     @discardableResult
     func refreshForMenu(then done: (@MainActor () -> Void)? = nil) -> Bool {

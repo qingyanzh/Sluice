@@ -116,7 +116,7 @@ struct StructuredConfigEditors: View {
 
     private var ruleTable: some View {
         // The policy as the page names it (直连, not DIRECT) and with the room the mostly empty
-        // options column had (VM 12-15: names wrapped beside an empty column).
+        // options column had (names wrapped beside an empty column).
         editorTable(headers: ["类型", "值", "策略", "选项"], weights: [0.24, 0.34, 0.30, 0.12],
                     rows: document.rules.map { ($0.id, [$0.value.type, $0.value.value, Outbound.title($0.value.policy), $0.value.options]) })
             .overlay { if document.rules.isEmpty { empty("暂无规则", detail: "添加规则后，流量将按从上到下的顺序匹配") } }
@@ -319,7 +319,7 @@ struct RuleConfigSheet: View {
     let policies: [String]
     /// Names in `policies` that are policy groups (the rest past DIRECT/REJECT are nodes).
     var groups: [String] = []
-    /// The profile already ends with a final rule: a new rule cannot be another (VM 12-12).
+    /// The profile already ends with a final rule: a new rule cannot be another.
     var hasFinal = false
     let apply: (StructuredConfig.Rule, Bool) -> String?
     /// The rule being edited is the profile's final rule (it may stay one).
@@ -372,12 +372,12 @@ struct RuleConfigSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 12)
             // One column: the type is one grouped pop-up (a category list beside a type list chose
-            // twice and left half the sheet blank, review 12-19).
+            // twice and left half the sheet blank, review).
             ScrollView {
                 form.padding(.leading, DS.sheetInset).padding(.trailing, DS.sheetInset - 12).padding(.bottom, 12)
             }.scrollBarRoom()
             // The line it writes, always in sight above the buttons (it sat at the scroll's foot and
-            // was cut off, user 12-19).
+            // was cut off).
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("将写入配置").font(DS.footnote).foregroundStyle(DS.ink2).fixedSize()
                 Text(verbatim: preview).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
@@ -406,7 +406,7 @@ struct RuleConfigSheet: View {
     // MARK: Types
 
     /// A profile keeps one final rule: another rule cannot become one (new, or edited from
-    /// another kind). Offered disabled with the reason, not hidden (6.1 第 6 条).
+    /// another kind). Offered disabled with the reason, not hidden.
     private var finalTaken: Bool { hasFinal && !startedFinal }
 
     /// The second level: the types of the chosen category, as the system's radio group above the
@@ -491,7 +491,7 @@ struct RuleConfigSheet: View {
             if isNew && kind?.id != "FINAL" {
                 section("位置") {
                     GlassSegmented(options: [(false, L("最终规则之前"), nil), (true, L("规则开头"), nil)], selection: $atTop)
-                        // At the column's start, under its title (VM 12-12: it sat centred).
+                        // At the column's start, under its title (it sat centred).
                         .frame(width: 300, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(atTop ? "位于规则开头，先于所有已有规则" : "位于已有规则之后、最终规则之前")

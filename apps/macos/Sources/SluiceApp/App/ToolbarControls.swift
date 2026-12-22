@@ -22,44 +22,6 @@ struct PageStateButton: View {
     }
 }
 
-/// Whether the window's toolbar shows the items' names under their icons (`NSToolbar.displayMode`,
-/// the user's right-click choice), for a page that fits its items to the toolbar's width.
-struct ToolbarShowsTextReader: NSViewRepresentable {
-    @Binding var showsText: Bool
-    func makeNSView(context: Context) -> Probe { Probe(showsText: $showsText) }
-    func updateNSView(_ probe: Probe, context: Context) { probe.showsText = $showsText; probe.watch() }
-
-    final class Probe: NSView {
-        var showsText: Binding<Bool>
-        private weak var watched: NSToolbar?
-        private var observation: NSKeyValueObservation?
-        private var windowObservation: NSKeyValueObservation?
-        init(showsText: Binding<Bool>) { self.showsText = showsText; super.init(frame: .zero) }
-        required init?(coder: NSCoder) { nil }
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            // The window gets its toolbar after this view, and SwiftUI may replace it later.
-            windowObservation = window?.observe(\.toolbar, options: [.initial, .new]) { [weak self] _, _ in
-                DispatchQueue.main.async { self?.watch() }
-            }
-            watch()
-        }
-        /// Follows the window's current toolbar (the system may hand the window a new one).
-        func watch() {
-            guard let toolbar = window?.toolbar, toolbar !== watched else { return }
-            watched = toolbar
-            observation = toolbar.observe(\.displayMode, options: [.initial, .new]) { [weak self, weak toolbar] _, _ in
-                DispatchQueue.main.async {
-                    guard let self, let toolbar else { return }
-                    let text = toolbar.displayMode != .iconOnly
-                    guard self.showsText.wrappedValue != text else { return }
-                    self.showsText.wrappedValue = text
-                }
-            }
-        }
-    }
-}
-
 /// The window's own items at the end of a page's bar (`PageBar`): on 活动 the panel, then the
 /// notices. The takeover switches are the sidebar's on every page (12-18: the activity bar repeated
 /// them, and the page said the takeover state four times).
@@ -69,7 +31,7 @@ struct WindowBarItems: View {
     var takeover = false
     var body: some View {
         if takeover {
-            // The activity page opens the panel, where the traffic is watched (3.3).
+            // The activity page opens the panel, where the traffic is watched.
             Button { core.showPanel() } label: { Label("面板", systemImage: "rectangle.split.3x1") }
                 .actionHelp("面板", detail: "在单独的窗口中查看请求、DNS、客户端、流量与日志  ⌥⌘R")
         }
@@ -93,7 +55,7 @@ struct SidebarTakeover: View {
                 Text("接管").font(DS.captionStrong).foregroundStyle(.tertiary).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                // 设置 in the sidebar (user 12-18: “设置加在任务栏上”), on the takeover group's title
+                // 设置 in the sidebar, on the takeover group's title
                 // row: a row of its own left the list without room at the window's lowest height
                 // (review 12-18: half rows at 760 pt).
                 SidebarSettingsButton()
@@ -126,7 +88,7 @@ struct SidebarTakeover: View {
                 .foregroundStyle(!enabled ? AnyShapeStyle(.tertiary) : appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)).lineLimit(1)
             Spacer(minLength: 0)
             // A closure literal, not `set` itself: converting the @MainActor function value to
-            // the Binding setter crashed Swift 6.3.3 in IR generation (Xcode 26.6, CI 12-20).
+            // the Binding setter crashed Swift 6.3.3 in IR generation (Xcode 26.6, CI).
             Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: { set($0) }))
                 .sluiceSwitch().labelsHidden()
                 .tint(DS.accent)

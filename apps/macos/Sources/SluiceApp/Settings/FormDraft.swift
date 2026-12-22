@@ -55,7 +55,7 @@ enum EditedForm {
 
 extension Core {
     /// A page's unsaved settings for the current profile, kept while people visit other pages
-    /// (9.2: a page left and come back to keeps what was typed). Nil when nothing is changed.
+    /// (a page left and come back to keeps what was typed). Nil when nothing is changed.
     func formDraft(_ page: String) -> [String: String]? { formDrafts["\(page)|\(configPath)"] }
     func setFormDraft(_ page: String, _ values: [String: String]?) { formDrafts["\(page)|\(configPath)"] = values }
 }
@@ -108,7 +108,7 @@ enum StoredColumns {
     static func binding<Row: Sendable>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
         Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },
                 // Only a change: a table writes its customization back on its updates, and an equal
-                // write still changed the stored value and re-evaluated the view holding it (12-20).
+                // write still changed the stored value and re-evaluated the view holding it.
                 set: { let next = (try? JSONEncoder().encode($0)) ?? Data(); if next != data.wrappedValue { data.wrappedValue = next } })
     }
 }

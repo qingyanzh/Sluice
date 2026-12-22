@@ -40,7 +40,7 @@ struct GroupConfigSheet: View {
         return group
     }
 
-    /// What is wrong with the name as typed, said under the field while typing (9.3), not after
+    /// What is wrong with the name as typed, said under the field while typing, not after
     /// 保存. The save checks the whole profile again; this is what the editor already knows.
     private var nameProblem: String? {
         let name = StructuredConfig.trim(group.name)
@@ -135,7 +135,7 @@ struct GroupConfigSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             // What the chosen type does, and when to pick it, under the title.
             // What a group is; how this type chooses is said once, under 类型 (it was said three
-            // times: here, under the type and over the members, VM 12-15).
+            // times: here, under the type and over the members, VM).
             SheetHeader(icon: "square.stack.3d.up", title: title,
                         detail: "从成员中选出流量的出口，保存后写入当前配置", trailing: summary)
             // Aligned by their labels (by their bottoms, the name's label sat 22 pt lower).
@@ -348,7 +348,7 @@ struct GroupConfigSheet: View {
             if loadingNodes { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
             if let nodesError {
                 HStack(alignment: .firstTextBaseline) {
-                    // In the catalog's own words (8.1); the core's text on hover.
+                    // In the catalog's own words; the core's text on hover.
                     Text(verbatim: Localization.sentence(failureText(nodesError))).font(DS.body).foregroundStyle(Verdict.attention.color).lineLimit(2)
                         .appHelp(nodesError)
                     Spacer()
@@ -391,7 +391,7 @@ struct GroupConfigSheet: View {
                         } else { added ? remove(candidate.id) : add([candidate.id]) }
                     } label: {
                       HStack(spacing: 12) {
-                        // A name that starts with its flag shows it once, in the name (VM 12-15: twice).
+                        // A name that starts with its flag shows it once, in the name (twice).
                         if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title),
                            !candidate.title.hasPrefix(flag) {
                             Text(flag).font(DS.body).frame(width: 16)
@@ -404,7 +404,7 @@ struct GroupConfigSheet: View {
                         }
                         Spacer(minLength: 6)
                         // Whether the candidate is in the group: the "on" state of the row's
-                        // add/remove toggle, the accent's own use (6.4).
+                        // add/remove toggle, the accent's own use.
                         Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
                             .foregroundStyle(added ? AccentRole.on.color : DS.ink2)
                             .contentTransition(.symbolEffect(.replace))
@@ -414,7 +414,7 @@ struct GroupConfigSheet: View {
                 }
                 .listRowSeparator(.hidden)
             }.scrollBarRoom()
-            // The list's own surface: the same system colour as the pane around it (6.8).
+            // The list's own surface: the same system colour as the pane around it.
             .listStyle(.plain)
             .overlay {
                 if visible.isEmpty && !loadingNodes {
@@ -655,7 +655,7 @@ private struct FlowChips: View {
                             .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除订阅", detail: "从当前策略组中移除此订阅来源")
                     }
                     .padding(.horizontal, 8).frame(height: 22)
-                    // A chip names what is included: text colour, not the accent (6.4).
+                    // A chip names what is included: text colour, not the accent.
                     .foregroundStyle(DS.ink)
                     .quietPanel(in: Capsule())
                 }

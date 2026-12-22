@@ -34,19 +34,19 @@ struct AppTraffic: Identifiable, Equatable {
     static func source(exit: String, sources: [String: String], chains: Set<String>) -> String {
         if Outbound.isDirect(exit) { return Outbound.title(exit) }
         if let source = sources[exit] { return subscriptionShortLabel(source) }
-        // The core names a subscription's node “@source/name” (VM 12-12: read as 手动添加).
+        // The core names a subscription's node “@source/name” (read as 手动添加).
         if exit.hasPrefix("@"), let slash = exit.firstIndex(of: "/") {
             let source = String(exit[exit.index(after: exit.startIndex)..<slash])
             return source.removingPercentEncoding ?? source
         }
         // The kind of source for a node of no subscription: the 出口 column beside it names the
-        // node (naming it here too said one thing twice in a row, 12-19).
+        // node (naming it here too said one thing twice in a row).
         return chains.contains(exit) ? L("链路") : L("手动添加")
     }
 
     /// The rows: since the core started when it keeps per-app totals (`totals`), otherwise summed
     /// from the requests it keeps. Connection counts and rates are always the requests'. Refused
-    /// traffic (REJECT) moved nothing and is a policy action, not traffic (6.4): left out.
+    /// traffic (REJECT) moved nothing and is a policy action, not traffic: left out.
     static func make(totals: [AppTrafficTotal]?, requests: [Connection], sources: [String: String], chains: Set<String> = []) -> [AppTraffic] {
         struct Sum { var policy: [String: Int] = [:]; var up: UInt64 = 0; var down: UInt64 = 0; var connections = 0; var rateUp: UInt64 = 0; var rateDown: UInt64 = 0 }
         var byApp: [String?: [String: Sum]] = [:]
@@ -146,7 +146,7 @@ struct AppTrafficView: View {
         }
     }
 
-    /// The columns people chose from the header menu (7.2 第 2 条).
+    /// The columns people chose from the header menu.
     @StoredData("panel.traffic.columns") private var savedColumns
     @ViewBuilder private var liveBody: some View {
         let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })

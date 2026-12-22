@@ -10,8 +10,8 @@ final class StructuredConfigTests: XCTestCase {
 
     func testExampleConfigurationsRoundTripAndNoOpEditsAreLossless() throws {
         for name in ["sluice", "tun-test"] {
-            let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "conf", subdirectory: "Fixtures"))
-            let text = try String(contentsOf: url, encoding: .utf8)
+            let examples = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../../examples").standardizedFileURL
+            let text = try String(contentsOf: examples.appendingPathComponent("\(name).conf"), encoding: .utf8)
             var document = StructuredConfig(text)
             XCTAssertFalse(document.rules.isEmpty)
             XCTAssertEqual(document.unparsedCount(in: "Rule"), 0)
@@ -20,9 +20,10 @@ final class StructuredConfigTests: XCTestCase {
             for entry in document.groups { document.setGroup(entry.value, at: entry.id) }
             XCTAssertEqual(document.serialise(), text)
             if name == "sluice" {
-                XCTAssertEqual(document.groups.count, 4)
-                XCTAssertEqual(document.rules.count, 10)
-                XCTAssertEqual(document.groups[1].value.interval, "300")
+                let groups = Dictionary(uniqueKeysWithValues: document.groups.map { ($0.value.name, $0.value) })
+                XCTAssertEqual(groups["Auto"]?.interval, "300")
+                XCTAssertEqual(groups["Adaptive"]?.type, "smart")
+                XCTAssertEqual(groups["Network"]?.type, "subnet")
                 XCTAssertTrue(document.policies.contains("HK-SS"))
             }
         }

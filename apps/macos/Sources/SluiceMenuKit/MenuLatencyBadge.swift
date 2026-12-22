@@ -1,6 +1,6 @@
 import AppKit
 
-/// A node's latency in the status menu, as the released 2.1.8 drew it (2026-12-11, user decision):
+/// A node's latency in the status menu, as the released 2.1.8 drew it:
 /// a saturated fill of its verdict (green, orange, red) under a white figure, grey with dark text
 /// before any reading. Drawn at draw time, so it follows light and dark.
 public enum MenuLatencyBadge {

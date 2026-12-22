@@ -21,105 +21,6 @@ final class LiveFeed: ObservableObject {
     @Published fileprivate(set) var statsHistory: [TrafficRatePoint] = []
 }
 
-/// Redraws its content when the live feed changes, as well as when `Core` does.
-struct LiveScope<Content: View>: View {
-    private let live: LiveFeed
-    private let content: () -> Content
-    @StateObject private var gate = LiveGate()
-    init(_ live: LiveFeed, @ViewBuilder content: @escaping () -> Content) { self.live = live; self.content = content }
-    var body: some View {
-        let _ = gate.attach(live)
-        // Visibility is read by a small view beside the page, never by this body: hiding or
-        // showing a kept page must not rebuild the whole page.
-        content().background(PageActiveReader(gate: gate))
-    }
-}
-
-private struct PageActiveReader: View {
-    let gate: LiveGate
-    @Environment(\.pageActive) private var active
-    var body: some View {
-        Color.clear.allowsHitTesting(false).accessibilityHidden(true)
-            .onAppear { gate.setActive(active) }
-            .onChange(of: active) { _, now in gate.setActive(now) }
-    }
-}
-
-/// Forwards `LiveFeed` changes to a page only while the page is shown (`pageActive`); a page
-/// kept alive behind another one stays still, and catches up once when it is shown again.
-@MainActor final class LiveGate: ObservableObject {
-    private var subscription: AnyCancellable?
-    private var active = true
-    private var missed = false
-    /// At most one redraw per `interval`: the feed changes on every connection that opens or
-    /// closes, dozens of times a second under traffic, and each change made the requests table
-    /// and the activity page diff and lay out again — a window kept busy laying out (56% CPU for
-    /// minutes on 3.0.3-test1, user's Mac 12-17). The first change shows at once; changes within
-    /// the interval are folded into one redraw at its end, so the last state is never lost.
-    static let interval: TimeInterval = 0.5
-    private var lastSent = Date.distantPast
-    private var pending = false
-    func attach(_ live: LiveFeed) {
-        guard subscription == nil else { return }
-        subscription = live.objectWillChange.sink { [weak self] _ in
-            guard let self else { return }
-            if self.active { self.request() } else { self.missed = true }
-        }
-    }
-    private func request() {
-        guard !pending else { return }
-        let wait = Self.interval - Date().timeIntervalSince(lastSent)
-        if wait <= 0 { send(); return }
-        pending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-            guard let self else { return }
-            self.pending = false
-            if self.active { self.send() } else { self.missed = true }
-        }
-    }
-    private func send() {
-        lastSent = Date()
-        objectWillChange.send()
-    }
-    func setActive(_ now: Bool) {
-        guard now != active else { return }
-        active = now
-        if now && missed { missed = false; send() }
-    }
-}
-
-private struct PageActiveKey: EnvironmentKey { static let defaultValue = true }
-private struct OverlayShownKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    /// False for a page kept alive while another page is shown.
-    var pageActive: Bool {
-        get { self[PageActiveKey.self] }
-        set { self[PageActiveKey.self] = newValue }
-    }
-    /// An overlay over the page (the command palette) is open: Esc and the like are its.
-    var overlayShown: Bool {
-        get { self[OverlayShownKey.self] }
-        set { self[OverlayShownKey.self] = newValue }
-    }
-}
-
-/// Calls `change(true)` when a page is shown and `change(false)` when it is hidden, whether it
-/// is shown by appearing or by becoming the active page of those kept alive.
-private struct PageVisibility: ViewModifier {
-    @Environment(\.pageActive) private var active
-    @State private var appeared = false
-    let change: (Bool) -> Void
-    func body(content: Content) -> some View {
-        content
-            .onAppear { appeared = true; if active { change(true) } }
-            .onDisappear { appeared = false; if active { change(false) } }
-            .onChange(of: active) { _, now in if appeared { change(now) } }
-    }
-}
-extension View {
-    func onPageVisibility(_ change: @escaping (Bool) -> Void) -> some View { modifier(PageVisibility(change: change)) }
-}
-
 /// Runs the Sluice core as a child process and mirrors its state for the UI.
 @MainActor
 @Observable
@@ -212,7 +113,6 @@ final class Core {
     /// one (`ActivityVerdictCompareTests` renders the activity page in each network verdict).
     func previewState(_ state: State) { self.state = state }
     #endif
-    var activeConnectionsError: String?
     /// When the status menu last asked for its readings (`refreshForMenu`).
     @ObservationIgnored var menuReadAt = Date.distantPast
     var activeConnectionsLoaded = false
@@ -260,8 +160,6 @@ final class Core {
     var updatingSubscriptions = false
     /// Bytes per subscription per day, from the core's per-node totals.
     var subscriptionTraffic = SubscriptionTrafficLedger()
-    var resettingSubscriptionTraffic = false
-    var subscriptionTrafficRevision = UUID()
     var subscriptionTrafficRun: String {
         (process?.processIdentifier ?? rootPID).map { "pid:\($0)" } ?? "\(monitoringID)"
     }
@@ -488,7 +386,6 @@ final class Core {
     var systemProxyOn = false
     var settingSystemProxy = false
     var settingEnhancedMode = false
-    var takeoverProgress: String?
     var pendingTakeover: PendingTakeover?
     var takeoverWorker: Task<Void, Never>?
     var requestedTakeoverActions: TakeoverActions?
@@ -520,7 +417,6 @@ final class Core {
     var stats: TrafficStats? { get { live.stats } set { live.stats = newValue } }
     var statsFallback = false
     var statsHistory: [TrafficRatePoint] { get { live.statsHistory } set { live.statsHistory = newValue } }
-    var statsError: String?
     /// Connections that closed lately, as their close events gave them (final byte totals), oldest
     /// first. Read by the activity page's exit flow; not observed (nothing is drawn from it directly).
     @ObservationIgnored var closedConnections: [ActiveConnection] = []
@@ -560,7 +456,6 @@ final class Core {
     }
     var presentations: [String: Presentation] = [:]
     var testingGroups: Set<String> = []
-    var testingTotal = 0
     var reloading = false
     var restarting = false
     /// Enhanced mode's core ended without being asked to (a crash, or the core stopping itself
@@ -657,8 +552,6 @@ final class Core {
     /// Whether macOS pointed at Sluice when the Mac went to sleep: only then is a missing
     /// system proxy after wake something to put back.
     var proxyBeforeSleep = false
-    /// Remains set across retry backoff until recovery succeeds or the user acts.
-    var wakeRecoveryPending = false
     /// Automatic (silent) takeover failures must not raise the problem sheet.
     var suppressProblemPopup = false
     var eventTask: Task<Void, Never>?

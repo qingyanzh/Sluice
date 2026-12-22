@@ -27,7 +27,7 @@ struct ProxyServicePage: View {
     }
 
     var body: some View {
-        // Duet's row rules in one column (user 12-17): the page says what is in effect in one
+        // Duet's row rules in one column: the page says what is in effect in one
         // line under the title, each group is rows of title + description at the left and one
         // value or control at the right, and each fact is said once (the old summary card
         // repeated the ports and the address shown below it).
@@ -39,7 +39,7 @@ struct ProxyServicePage: View {
                     listenRow(title: "SOCKS5 代理", scheme: "socks5", listen: core.summary.socksListen,
                               detail: "支持 TCP 与 UDP，适合游戏和终端", port: $socksPort)
                     SettingsRow(title: L("控制 API"), detail: L("供 Sluice 应用控制内核，仅限本机")) {
-                        // One unbroken address (it wrapped into fragments at 1180, VM 12-15).
+                        // One unbroken address (it wrapped into fragments at 1180, VM).
                         if let port = core.summary.apiPort {
                             HStack(spacing: 8) {
                                 AddressText(text: "127.0.0.1:\(port)")
@@ -130,7 +130,7 @@ struct ProxyServicePage: View {
     /// The page's one line under the title: who can connect now, and whose settings these are.
     private var lead: String {
         let on = running && (core.summary.httpListen != nil || core.summary.socksListen != nil)
-        // What is in effect: the saved settings, not the unsaved edits below (VM 12-12).
+        // What is in effect: the saved settings, not the unsaved edits below.
         let state = !on ? L("代理服务未运行，开启系统代理或增强模式后开始监听。")
             : saved.allowLan ? L("本机和局域网设备可以连接。") : L("只有本机可以连接。")
         return state + core.profileScope
@@ -252,7 +252,7 @@ extension Core {
 
 /// An address as a value: the body face with even digits (not the code face, whose wide letter
 /// spacing broke "127.0.0.1" into loose characters), selectable, never wrapped. The value the
-/// row is about, so the title ink (6.2, the approved 12-17 sample); a prefix before a field passes ink2.
+/// row is about, so the title ink; a prefix before a field passes ink2.
 private struct AddressText: View {
     let text: String
     var tone: Color = DS.ink
@@ -266,7 +266,7 @@ struct CopyValueButton: View {
     let help: String
     let value: String
     @State private var hover = false
-    /// A tick for a moment after a click: a copy that says nothing looked broken (user 12-19).
+    /// A tick for a moment after a click: a copy that says nothing looked broken.
     @State private var copied = false
     var body: some View {
         Button {

@@ -45,7 +45,7 @@ struct RuleView: View {
     @State private var scrollTarget: Int?
     /// Visual review only: rows shown as selected once the rules load.
     var previewSelection: Set<Int> = []
-    /// The columns people chose from the header menu, their order and widths (9.2).
+    /// The columns people chose from the header menu, their order and widths.
     @StoredData("rules.columns") private var savedColumns
     @AppStorage("rules.columns.width") private var savedColumnsWidth = 0.0
     /// The columns the window is too narrow for (`TableColumnFit`).
@@ -56,7 +56,7 @@ struct RuleView: View {
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
     /// The policy column's width for the rules now (`policyWidth`); the table is built again when
-    /// it changes, as a table keeps the widths it was first built with (VM 12-15: it stayed at
+    /// it changes, as a table keeps the widths it was first built with (it stayed at
     /// 100 pt, measured before the rules were read).
     @State private var policyColumn: CGFloat = 140
     /// The table takes the keyboard back when the test popover closes, so the rule it hit shows
@@ -109,7 +109,7 @@ struct RuleView: View {
                 ErrorText(raw: rulesLoadError).padding(.horizontal, DS.gutter).padding(.vertical, 8)
             }
             VStack(spacing: 0) {
-                // Built once its width is known, with only the columns that fit (9.2 table pages).
+                // Built once its width is known, with only the columns that fit.
                 Group {
                     if tableWidth > 0 { rulesTable(rows) } else { Color.clear }
                 }
@@ -117,7 +117,7 @@ struct RuleView: View {
                 .onTableWidthChange { width in
                     // Widths saved at another width are dropped with the first width, before the
                     // table is built, not 400 ms after it showed (a second build moved the columns
-                    // once the page had opened, user 12-19).
+                    // once the page had opened).
                     let first = tableWidth == 0
                     tableWidth = width
                     if first { dropStaleWidths() }
@@ -235,7 +235,7 @@ struct RuleView: View {
     // MARK: table
 
     /// Whether the profile follows a template or source: only then do rules have a 来源.
-    /// A module's rules come from outside the profile too (VM 12-12: with no subscription the
+    /// A module's rules come from outside the profile too (with no subscription the
     /// column was hidden and a module's rule read as local).
     private var hasSources: Bool { rules.contains { $0.source != nil || localLines[$0.id] == nil } }
 
@@ -246,13 +246,13 @@ struct RuleView: View {
     /// table's spacing; the target takes what the window adds (the other columns stop at a
     /// maximum, so a wide window lengthens the target, not the empty end of the policy).
     /// The policy column is as wide as the longest policy these rules use (100–280 pt): at a fixed
-    /// 140 pt “🚀 节点选择” was cut while the target column had 800 pt to spare (VM 12-15).
+    /// 140 pt “🚀 节点选择” was cut while the target column had 800 pt to spare.
     static func columns(policy: CGFloat = 140) -> TableColumnFit {
         TableColumnFit(columns: [
             .init(id: "number", ideal: 44),
             .init(id: "type", ideal: 112, hide: 3),
             // Leaves room for the type in a 1180 pt window with the inspector open: without it `cn` and
-            // `CN` read alike (VM 12-19).
+            // `CN` read alike.
             .init(id: "target", ideal: 240),
             .init(id: "policy", ideal: policy),
             .init(id: "source", ideal: 120, hide: 1),
@@ -320,7 +320,7 @@ struct RuleView: View {
         }
     }
 
-    /// Rules match top to bottom, so their order is their meaning: no column sorts (9.3).
+    /// Rules match top to bottom, so their order is their meaning: no column sorts.
     private func table(_ rows: [RuleRow]) -> some View {
         // Numbered by place in the whole list, so a search keeps each rule's number and a rule
         // moved by dragging is numbered for its new place at once.
@@ -341,7 +341,7 @@ struct RuleView: View {
             TableColumn("匹配目标") { (rule: RuleRow) in RuleTargetCell(rule: rule) }
                 .width(min: 160, ideal: fittedColumns.filling("target", in: columns, width: tableWidth)).customizationID("target").disabledCustomizationBehavior(.visibility)
             // Its minimum follows the longest policy (capped), as 策略's 当前 column: a table reads
-            // the ideal width only when it is built, but keeps to the minimum (VM 12-15).
+            // the ideal width only when it is built, but keeps to the minimum.
             TableColumn("出站策略") { (rule: RuleRow) in OutboundTag(name: rule.policy) }
                 .width(min: policyMinimum, ideal: ideal("policy"), max: 320).customizationID("policy").disabledCustomizationBehavior(.visibility)
             // Not offered for a profile written here, whose every rule is this Mac's.
@@ -397,7 +397,7 @@ struct RuleView: View {
             ruleEdit = local
         }
         .onDeleteCommand {
-            // ⌫ runs the menu's delete, with its confirmation (3.4).
+            // ⌫ runs the menu's delete, with its confirmation.
             guard let first = rows.first(where: { selection.contains($0.id) }) else { return }
             rowCommands(first, targets: selection)[.delete].map { if $0.enabled { $0.perform() } }
         }
@@ -413,7 +413,7 @@ struct RuleView: View {
         .animation(DS.highlight, value: rulesLoaded)
     }
 
-    /// Why the table is empty, in the system's empty view (9.2 table pages, 11).
+    /// Why the table is empty, in the system's empty view.
     @ViewBuilder private var emptyState: some View {
         if !rulesLoaded && rulesLoadError == nil {
             ContentUnavailableView {
@@ -439,7 +439,7 @@ struct RuleView: View {
         }
     }
 
-    /// The status line: the count, and the count the search leaves (9.2).
+    /// The status line: the count, and the count the search leaves.
     private func footer(shown: Int) -> some View {
         HStack {
             Spacer()
@@ -454,10 +454,6 @@ struct RuleView: View {
 
     private var finderStyle: Bool { true }
     @State private var testShown = false
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// The search field shortens on a narrow page (measured in the running window, macOS 27).
-    static let searchFits = ToolbarFit(iconsOnly: 530, withText: 630)
 
     /// Mail's grouping: testing on its own; editing, adding and the
     /// occasional restore in one capsule; then the search.
@@ -515,13 +511,13 @@ struct RuleView: View {
                 Button(testing ? "正在测试…" : "测试", action: check).glassButton().disabled(target.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || testing)
                     .appHelp(target.isEmpty ? "输入要测试的主机" : "查看目标匹配的规则，不建立连接")
                 Spacer(minLength: 8)
-                // How the answer is reached: a plain fact, not a verdict (6.4); what offline
+                // How the answer is reached: a plain fact, not a verdict; what offline
                 // matching leaves out is in its tooltip.
                 Text(L(running ? "内核判定" : "离线匹配")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                     .appHelp(running ? "由运行中的内核判定" : "Sluice 未运行：按配置自上而下离线匹配，跳过 GEOSITE、GEOIP、规则集和需要 DNS 解析的规则，策略组的实际选择以运行时为准")
             }
                 if let result {
-                    // One run of words that wraps: rule · group → exit, whole (VM 12-15: the rule and the
+                    // One run of words that wraps: rule · group → exit, whole (the rule and the
                     // group were cut on one line, and nothing stood between the group and the node).
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Image(systemName: "arrow.right").font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
@@ -915,30 +911,7 @@ private struct RulesInspectorKey: Equatable {
     let editable: Bool
 }
 
-/// Where a rule comes from, in one place for the table and the inspector: a source (template or
-/// subscription), the profile itself (本地), or neither: a module's, applied by the core and not
-/// in the profile (VM 12-12 read those as 本地).
-struct RuleOrigin {
-    let rule: RuleRow
-    let local: Bool
-    /// A module's: the core names it (12-17); one without a name is from an older core.
-    var isModule: Bool { rule.sourceKind == "module" || (rule.source == nil && !local) }
-    var short: String {
-        if isModule { return rule.source ?? L("来自模块") }
-        return rule.source ?? (local ? L("本地") : L("来自模块"))
-    }
-    var long: String {
-        if isModule { return rule.source.map { L("来自模块「\($0)」") } ?? L("来自模块") }
-        return rule.source.map { L("来自「\($0)」") } ?? (local ? L("本地") : L("来自模块"))
-    }
-    var help: String {
-        if isModule { return L("由启用的模块加入，在模块页管理") }
-        if rule.source != nil { return L("来源规则随来源更新，在本地只能停用") }
-        return local ? L("写入此配置的规则") : L("由启用的模块加入，在模块页管理")
-    }
-}
-
-/// A rule's target in the rules table: the value from its start (`.tail`, 6.7), its options
+/// A rule's target in the rules table: the value from its start (`.tail`), its options
 /// (no-resolve…) after it in the same face, quieter, giving way first. A whole app reads as the
 /// app, its icon and name, the identifier in the tooltip; FINAL is 最终规则.
 struct RuleTargetCell: View {
@@ -962,51 +935,6 @@ struct RuleTargetCell: View {
         }
     }
 }
-
-/// Offline rule matching for the common rule types, used while the core is stopped.
-/// Types it can't judge without the core (GEOIP, PROCESS-NAME, …) are skipped.
-enum RuleMatcher {
-    static func match(_ target: String, in rules: [RuleRow]) -> RuleRow? {
-        let host = hostPart(target).lowercased()
-        for r in rules {
-            let v = r.value.lowercased()
-            switch r.type.uppercased() {
-            case "DOMAIN": if host == v { return r }
-            case "DOMAIN-SUFFIX": if host == v || host.hasSuffix("." + v) { return r }
-            case "DOMAIN-KEYWORD": if host.contains(v) { return r }
-            case "IP-CIDR": if let ip = ipv4(host), let (net, bits) = cidr(v), bits <= 32, bits == 0 || (ip ^ net) >> (32 - bits) == 0 { return r }
-            case "FINAL": return r
-            default: continue
-            }
-        }
-        return nil
-    }
-
-    private static func hostPart(_ s: String) -> String {
-        let t = s.trimmingCharacters(in: .whitespaces)
-        if t.hasPrefix("["), let end = t.firstIndex(of: "]") { return String(t[t.index(after: t.startIndex)..<end]) }
-        if t.filter({ $0 == ":" }).count == 1, let c = t.lastIndex(of: ":"), Int(t[t.index(after: c)...]) != nil {
-            return String(t[..<c]).trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        }
-        return t.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-    }
-
-    private static func ipv4(_ s: String) -> UInt32? {
-        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        let p = parts.compactMap { UInt32($0) }
-        guard p.count == 4, p.allSatisfy({ $0 < 256 }) else { return nil }
-        return p.reduce(0) { $0 << 8 | $1 }
-    }
-
-    private static func cidr(_ s: String) -> (UInt32, UInt32)? {
-        let parts = s.split(separator: "/")
-        guard parts.count == 2, let ip = ipv4(String(parts[0])), let bits = UInt32(parts[1]) else { return nil }
-        return (ip, bits)
-    }
-}
-
-// MARK: logs
 
 /// The local rules of the current profile, edited as a whole and saved together.
 /// A local rule opened from the rules list: the profile text it was read from and its line,
@@ -1036,7 +964,7 @@ struct LocalRulesSheet: View {
     var body: some View {
         let managed = ProfileKind.of(original) != .custom
         VStack(alignment: .leading, spacing: 12) {
-            // Named as the command that opens it: the single rule's sheet is 编辑规则 (VM 12-15).
+            // Named as the command that opens it: the single rule's sheet is 编辑规则.
             SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "批量编辑规则",
                         detail: managed ? L("来源规则在原位置载入。此处编辑本地规则：位于来源规则之前的优先匹配，之后的在来源规则均未匹配时匹配") : L("自上而下匹配，命中第一条即停止"),
                         trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))
@@ -1053,44 +981,6 @@ struct LocalRulesSheet: View {
             defer { saving = false }
             if let message = await core.saveConfig(text, expected: original) { error = message } else { dismiss() }
         }
-    }
-}
-
-/// `SUBSCRIPTION-RULES,<source>,skip=<id>|<id>`: the source rules a managed profile leaves out.
-enum ManagedRules {
-    private static func fields(_ line: String) -> (String, [String])? {
-        let trimmed = StructuredConfig.trim(line)
-        let parts = trimmed.split(separator: ",", omittingEmptySubsequences: false).map { StructuredConfig.trim(String($0)) }
-        guard parts.count >= 2, parts[0].uppercased() == "SUBSCRIPTION-RULES" else { return nil }
-        let ids = parts.dropFirst(2).first { $0.hasPrefix("skip=") }.map { $0.dropFirst(5).split(separator: "|").map(String.init) } ?? []
-        return (parts[1], ids)
-    }
-
-    static func skipped(source: String, in text: String) -> [String] {
-        ConfigText.lines(of: "Rule", in: text).compactMap(fields).first { $0.0 == source }?.1 ?? []
-    }
-
-    private static func rewrite(source: String, in text: String, _ change: ([String]) -> [String]) -> String? {
-        var section = ""
-        var changed = false
-        let lines = text.components(separatedBy: "\n").map { line -> String in
-            let trimmed = StructuredConfig.trim(line)
-            if trimmed.hasPrefix("["), trimmed.hasSuffix("]") { section = trimmed; return line }
-            guard section == "[Rule]", let (name, ids) = fields(line), name == source else { return line }
-            changed = true
-            let kept = change(ids)
-            return "SUBSCRIPTION-RULES,\(name)" + (kept.isEmpty ? "" : ",skip=" + kept.joined(separator: "|"))
-        }
-        return changed ? lines.joined(separator: "\n") : nil
-    }
-
-    /// The profile with one source rule skipped or restored; nil when the source has no rule line.
-    static func setSkipped(_ id: String, source: String, _ skip: Bool, in text: String) -> String? {
-        rewrite(source: source, in: text) { ids in skip ? (ids.contains(id) ? ids : ids + [id]) : ids.filter { $0 != id } }
-    }
-
-    static func clearSkipped(source: String, in text: String) -> String {
-        rewrite(source: source, in: text) { _ in [] } ?? text
     }
 }
 

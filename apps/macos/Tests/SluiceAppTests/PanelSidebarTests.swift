@@ -5,7 +5,7 @@ import XCTest
 /// The panel's sidebar column (`PanelSidebar.swift`).
 final class PanelSidebarTests: XCTestCase {
     func testTheSidebarListsEveryViewOnce() {
-        // The six views are the sidebar's rows (12-18), each with its own symbol.
+        // The six views are the sidebar's rows, each with its own symbol.
         XCTAssertEqual(RequestsViewKind.allCases.count, 6)
         XCTAssertEqual(Set(RequestsViewKind.allCases.map(\.icon)).count, 6)
     }

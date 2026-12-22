@@ -261,7 +261,7 @@ struct UpdateView: View {
     private var header: some View {
         VStack(spacing: 12) {
             ZStack {
-                // No coloured glow behind the icon: “up to date” is the quiet state (user 12-18).
+                // No coloured glow behind the icon: “up to date” is the quiet state.
                 Image(nsImage: NSApplication.shared.applicationIconImage ?? NSImage(named: NSImage.applicationIconName)!)
                     .resizable().frame(width: 72, height: 72)
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
@@ -385,7 +385,7 @@ struct UpdateView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("更新内容").font(DS.bodyStrong).foregroundStyle(DS.ink)
                 // Short notes as they are; a scroll view has no height of its own, and the window,
-                // which takes its content's, left none for it (VM 12-19: the notes were blank).
+                // which takes its content's, left none for it (the notes were blank).
                 if Self.scrolls(notes) {
                     ScrollView { noteList(notes) }.scrollBarRoom().frame(height: 200)
                 } else {

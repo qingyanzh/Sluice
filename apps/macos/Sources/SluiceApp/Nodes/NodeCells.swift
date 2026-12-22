@@ -3,13 +3,13 @@ import SwiftUI
 import SluiceMenuKit
 
 /// A node's name cell: the name in the text colour (whole; cut at its end, with the full name in
-/// the help, only when the column cannot hold it, 6.7 item 1) and its server under it in
+/// the help, only when the column cannot hold it) and its server under it in
 /// secondary monospaced text, so the row is two lines high as a list of things to choose from.
 struct NodeNameCell: View {
     let node: NodeRow
 
     var body: some View {
-        // The name alone, whole; cut at its end only when the column cannot hold it (6.7 1).
+        // The name alone, whole; cut at its end only when the column cannot hold it.
         Text(verbatim: node.name).cellForeground(DS.ink).lineLimit(1).truncationMode(.tail)
             .appHelp(node.name)
     }
@@ -83,15 +83,15 @@ struct NodeSourceIcon: View {
 
     var body: some View {
         // One kind of icon for every source, the sidebar's: a subscription's letter tile beside
-        // the others' symbols made two icon languages in one list (user 12-19: “图标要统一”).
+        // the others' symbols made two icon languages in one list.
         ObjectSymbol(symbol: NodeSourceCell.symbol(section), header: header)
     }
 }
 
 /// The symbol of a row's object (a node source, a policy group) and of its inspector's header,
-/// as the sidebar draws its own (3.1, 6.5): a system symbol in the secondary ink, hierarchical,
+/// as the sidebar draws its own: a system symbol in the secondary ink, hierarchical,
 /// no coloured tile. Its size follows the text (a row's body text; the header's title style); in
-/// a row it turns with the text on the selection (`cellForeground`, 6.4). State is never the
+/// a row it turns with the text on the selection (`cellForeground`). State is never the
 /// icon's: a source's problem is the word and warning symbol after its name.
 struct ObjectSymbol: View {
     let symbol: String
@@ -164,7 +164,7 @@ struct LatencyReadingRow: View {
                 }
                 Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.latencyColor ?? (reading.state == .noRoundTrip ? DS.ink2 : DS.ink))
             }
-            // Testing again: the last reading stays, dimmed, as in the table (6.4).
+            // Testing again: the last reading stays, dimmed, as in the table.
             .latencyRefreshing(reading)
             .accessibilityElement(children: .ignore).accessibilityLabel(reading.spoken)
         }
@@ -172,8 +172,8 @@ struct LatencyReadingRow: View {
 }
 
 /// A link in an inspector that opens another page at an object (a group, a rule, a rule set): in
-/// the theme blue (6.4 links), the pointer a hand. A grouped form's label styling would otherwise
-/// draw the system link button in the text colour (VM, 2026-12-11). Every inspector's link is this one.
+/// the theme blue, the pointer a hand. A grouped form's label styling would otherwise
+/// draw the system link button in the text colour. Every inspector's link is this one.
 struct InspectorLink: View {
     let title: String
     var help: String = ""

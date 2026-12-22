@@ -83,7 +83,7 @@ struct NewProfileSheet: View {
                         }
                     }
                     .pickerStyle(.radioGroup).labelsHidden().padding(12)
-                    // The choices start at the card's left edge, not in its middle (VM 12-12).
+                    // The choices start at the card's left edge, not in its middle.
                     .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Picker(L("规则起点"), selection: $copyRules) {
@@ -99,7 +99,7 @@ struct NewProfileSheet: View {
                         }.tag(true)
                     }
                     .pickerStyle(.radioGroup).labelsHidden().padding(12)
-                    // The choices start at the card's left edge, not in its middle (VM 12-12).
+                    // The choices start at the card's left edge, not in its middle.
                     .frame(maxWidth: .infinity, alignment: .leading)
                     HStack {
                         Text(L("分流方式"))
@@ -228,7 +228,7 @@ struct ProfileNodeScopeSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L("全部节点"))
                     // Says where the count is from: the profile's own [Proxy] nodes are not in
-                    // it (“0 个订阅 · 1 个节点” read as this profile's total, VM 12-15).
+                    // it (“0 个订阅 · 1 个节点” read as this profile's total, VM).
                     Text(String(format: L("订阅与节点库：%lld 个订阅 · %lld 个节点"), sources.count,
                                 catalog.count + library.nodes.count + library.chains.count))
                         .font(DS.footnote).foregroundStyle(DS.ink2)
@@ -241,7 +241,7 @@ struct ProfileNodeScopeSection: View {
                 }.tag(false)
             }
             .pickerStyle(.radioGroup).labelsHidden().padding(12)
-                    // The choices start at the card's left edge, not in its middle (VM 12-12).
+                    // The choices start at the card's left edge, not in its middle.
                     .frame(maxWidth: .infinity, alignment: .leading)
             HStack {
                 Button(extras > 0 ? String(format: L("单个节点（%lld）"), extras) : L("选择单个节点…")) {
@@ -288,7 +288,6 @@ private struct SingleNodePicker: View {
     @Binding var choice: ProfileNodeChoice
     let library: NodeLibrary.Contents
     @State private var picked: Set<String> = []
-    @State private var whole: [String] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -347,7 +346,7 @@ struct FormDivider: View {
 }
 
 /// A tickable row nested under a choice (a subscription in "指定订阅"): the system's checkbox,
-/// so focus, the keyboard, the disabled look and the inactive window are the system's (6.8).
+/// so focus, the keyboard, the disabled look and the inactive window are the system's.
 struct CheckRow: View {
     let title: String
     let detail: String

@@ -4,7 +4,7 @@ import XCTest
 
 /// The nodes page's status line reads the one latency judgement every page uses (`Verdict.latency`).
 @MainActor final class NodeVerdictsTests: XCTestCase {
-    /// Counts say only whether nodes answer (2026-12-11): a slow node is available; its speed
+    /// Counts say only whether nodes answer: a slow node is available; its speed
     /// is the reading's colour, never a counted word.
     func testCountsSayOnlyWhetherNodesAnswer() {
         let counts = NodeVerdicts([120, 299, 300, 499, 500, 720, -1, nil, nil])

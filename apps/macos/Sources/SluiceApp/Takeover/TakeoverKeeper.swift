@@ -170,7 +170,7 @@ extension Core {
     /// A change that arrives while an attempt runs is remembered and checked once it ends, and
     /// a failed attempt is tried again: EasyGPT's helper ran `networksetup` on each service in
     /// turn, the attempt in the middle of that failed, and with no later change to react to
-    /// the PAC file stayed (2026-11-25).
+    /// the PAC file stayed.
     func systemProxySettingsChanged() {
         guard proxyClaimed == true, !attachedToOtherCore else { return }
         guard proxyReclaimTask == nil else { proxyReclaimAgain = true; return }

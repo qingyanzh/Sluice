@@ -3,7 +3,7 @@ import SluiceMenuKit
 
 /// Why a latency test did not answer, from the core's error: the step that failed ("连接被拒绝",
 /// "连接超时", "无法解析服务器地址", "TLS 握手未完成"), else the catalog's sentence; never the
-/// generic "操作未完成" when the cause is known (6.9 事实).
+/// generic "操作未完成" when the cause is known.
 enum NodeTestFailure {
     static func reason(_ raw: String) -> String {
         // A chain's failure names the hop it failed at: `relay hop "X": …`.
@@ -27,7 +27,7 @@ enum NodeTestFailure {
         // Unclassified: a short sentence here, the core's words on hover.
         let notice = NoticeCatalog.explain(raw)
         let explained = notice.title
-        // The catalog's generic “操作未完成” (code `.failed`) says nothing a test row can use (VM 12-15).
+        // The catalog's generic “操作未完成” (code `.failed`) says nothing a test row can use.
         return explained == raw || explained.isEmpty || notice.code == .failed ? L("测试未完成") : explained
     }
 }
@@ -71,7 +71,7 @@ struct NodeRoundTripReasonRow: View {
 }
 
 /// The 原因 row of a node whose test did not pass: what went wrong in the test's own terms
-/// (`NodeTestFailure`), the core's words on hover. The reading itself says only "失败" (6.4);
+/// (`NodeTestFailure`), the core's words on hover. The reading itself says only "失败";
 /// the nodes and policy inspectors show this one row.
 struct NodeFailureReasonRow: View {
     @Environment(Core.self) private var core

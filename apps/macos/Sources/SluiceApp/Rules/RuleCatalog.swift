@@ -5,7 +5,7 @@ import Foundation
 /// The rule editor, its sub-conditions and the type help all read from here.
 struct RuleKind: Identifiable, Equatable {
     /// The kind's name in the interface's language. Two Chinese names are also page names
-    /// (规则集, 脚本), which are plural in English; a rule kind is one of them (VM 12-12).
+    /// (规则集, 脚本), which are plural in English; a rule kind is one of them.
     var localizedTitle: String {
         guard Localization.isEnglish else { return title }
         switch id {

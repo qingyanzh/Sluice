@@ -41,7 +41,7 @@ struct ConnectionQualityReading: Equatable {
         return setup.map { String(format: L("成功率 %@ · 建立耗时 %@"), rate, $0) } ?? String(format: L("成功率 %@"), rate)
     }
 
-    /// The card's exception (7.4 ③): only when the core judged attention or problem, the network
+    /// The card's exception: only when the core judged attention or problem, the network
     /// is proven and the exit layer has not already failed on this node; never for DIRECT.
     func exception(isDirect: Bool, exitFailed: Bool) -> (String, Verdict)? {
         guard judged, !isDirect, !exitFailed, let verdict = coreVerdict, verdict == .attention || verdict == .problem else { return nil }
@@ -57,7 +57,7 @@ struct ConnectionQualityReading: Equatable {
 }
 
 /// The inspector's row “近 5 分钟真实连接” (exit inspector's node group, this Mac's default route):
-/// the reading coloured by the core's verdict (one object: no dot, 4.2), the counts on hover.
+/// the reading coloured by the core's verdict (one object: no dot), the counts on hover.
 struct ConnectionQualityRow: View {
     let reading: ConnectionQualityReading
     var body: some View {

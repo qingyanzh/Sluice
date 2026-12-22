@@ -15,7 +15,7 @@ struct PolicyGroupFacts: Equatable {
         let detail: String
         let verdict: Verdict
     }
-    /// One exception in the row, in the colour its word always has (6.4 一个词一种颜色).
+    /// One exception in the row, in the colour its word always has.
     struct Exception: Equatable {
         let text: String
         let verdict: Verdict

@@ -270,7 +270,6 @@ extension CoreProfileTests {
         XCTAssertTrue(error?.contains("helper unavailable") == true)
         XCTAssertEqual(writes, 0)
         XCTAssertFalse(core.takeoverBusy)
-        XCTAssertNil(core.takeoverProgress)
         XCTAssertFalse(core.systemProxyOn)
     }
 

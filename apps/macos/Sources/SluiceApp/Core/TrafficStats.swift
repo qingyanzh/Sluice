@@ -20,10 +20,6 @@ struct TrafficStats: Decodable {
     /// a core before it.
     var run: [TrafficRunSpan] = []
 
-    var policyNames: [String] {
-        Set(policies.map(\.name) + history.flatMap { $0.policies.map(\.policy) }).sorted()
-    }
-
     func rates(for policy: String?) -> [TrafficRatePoint] {
         history.map { sample in
             let rates = policy.flatMap { name in sample.policies.first { $0.policy == name } }

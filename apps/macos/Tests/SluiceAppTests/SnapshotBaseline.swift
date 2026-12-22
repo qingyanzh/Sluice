@@ -59,7 +59,7 @@ enum SnapshotBaseline {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         // The Mac's own clock setting is not the picture's: read once as the process starts, so
         // given at launch (with 24-hour time forced in System Settings, times read “09:31:00”
-        // instead of the baselines' “9:31:00 AM”, 12-17).
+        // instead of the baselines' “9:31:00 AM”).
         process.arguments = ["xctest", "-AppleShowScrollBars", scrollbars, "-AppleICUForce24HourTime", "NO", "-XCTest", "SluiceAppTests.\(test)",
                              Bundle(for: testCase).bundleURL.path]
         var environment = ProcessInfo.processInfo.environment

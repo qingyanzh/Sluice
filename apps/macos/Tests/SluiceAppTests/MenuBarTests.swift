@@ -262,7 +262,7 @@ extension MenuBarTests {
     }
 
     /// The app's chosen appearance stays off the menu bar's windows: the status item's template
-    /// image is tinted by the menu bar, not by Light or Dark chosen in the app (VM 12-15).
+    /// image is tinted by the menu bar, not by Light or Dark chosen in the app.
     @MainActor func testTheAppAppearanceLeavesTheMenuBarAlone() {
         let status = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
         status.level = .statusBar
@@ -272,7 +272,7 @@ extension MenuBarTests {
     }
 
     /// A node submenu is at least as wide as its badge column: a column past the menu's edge
-    /// drew no badges at all (VM 12-15).
+    /// drew no badges at all.
     @MainActor func testNodeSubmenusHaveRoomForTheirBadgeColumn() {
         let names = ["🇯🇵 日本 东京 IPLC 专线 03 x1.5", "🇭🇰 香港 HKT 家宽 原生 IP 解锁 Netflix 01 x2", "DIRECT"]
         let edge = MenuRowItem.latencyRightEdge(fitting: names)

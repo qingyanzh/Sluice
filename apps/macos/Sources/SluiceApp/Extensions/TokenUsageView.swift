@@ -66,11 +66,6 @@ final class TokenUsageStore: ObservableObject {
         derived("report|\(tool)|\(key)") { TokenReport.make(events[tool] ?? [], tool: tool, now: now(), account: account) }
     }
 
-    /// `weekTotal`, made once per change of the events or `key` (which must name what `matches` picks).
-    func weekTotal(_ tool: TokenTool, key: String, matching matches: (TokenEvent) -> Bool) -> Int {
-        derived("week|\(tool)|\(key)") { weekTotal(tool, matching: matches) }
-    }
-
     /// Re-reads every minute while a page shows the numbers (`every` longer for the
     /// background record).
     func keepFresh(every interval: Duration = .seconds(60)) async {
@@ -92,13 +87,6 @@ final class TokenUsageStore: ObservableObject {
         recorder?.cancel(); recorder = nil
     }
 
-    /// Tokens of the last 7 days (today included) that `matches` picks out.
-    func weekTotal(_ tool: TokenTool, matching matches: (TokenEvent) -> Bool) -> Int {
-        let now = now()
-        let since = Calendar.current.date(byAdding: .day, value: -6, to: Calendar.current.startOfDay(for: now)) ?? now
-        return (events[tool] ?? []).filter { $0.date >= since && matches($0) }.reduce(0) { $0.addingReportingOverflow($1.counts.total).overflow ? Int.max : $0 + $1.counts.total }
-    }
-
     // MARK: accounts
 
     /// The saved ChatGPT account an event belongs to. The login Sluice noted when it read the
@@ -115,18 +103,6 @@ final class TokenUsageStore: ObservableObject {
         let matches = accounts.filter { !$0.usesAPIKey && $0.workspace == id }
         if matches.count == 1 { return matches[0].label }
         return matches.isEmpty ? L("未保存的账号") : nil
-    }
-
-    /// Whether an event is this saved ChatGPT account's.
-    static func isCodexAccount(_ event: TokenEvent, _ account: CodexAccount, among accounts: [CodexAccount]) -> Bool {
-        guard !account.usesAPIKey else { return false }
-        if let email = TokenLogins.email(event.login),
-           let saved = accounts.first(where: { !$0.usesAPIKey && $0.email.lowercased() == email }),
-           event.account == nil || event.account == saved.workspace {
-            return account.id == saved.id
-        }
-        return !account.workspace.isEmpty && event.account == account.workspace
-            && accounts.filter({ !$0.usesAPIKey && $0.workspace == account.workspace }).count == 1
     }
 
     /// Who a Claude event belongs to: a saved account's key (the Claude app's Code runs under
@@ -170,7 +146,7 @@ struct TokenUsageSection: View {
         let buckets = report.buckets(scale)
         let current = buckets.first { $0.start == chosen } ?? buckets.last
         // The page's one line first (what is counted), then the period's readings over the
-        // chart, then one list per breakdown, all in one column (visual direction, 12-17).
+        // chart, then one list per breakdown, all in one column (visual direction).
         Section {} footer: { Text(origin).font(DS.body) }
         Section {
             summary(current)
@@ -199,8 +175,7 @@ struct TokenUsageSection: View {
                 }
             }
         } else {
-            // Under the chart at its width: alone in a half column it left the other half empty
-            // (VM 12-15).
+            // Under the chart at its width: alone in a half column it left the other half empty.
             Section {
                 Text(L(loaded ? "此期间无用量" : "正在读取会话记录…")).foregroundStyle(DS.ink2)
             }
@@ -246,7 +221,7 @@ struct TokenUsageSection: View {
 
     /// One bar per day, week or month, stacked by model (the largest four, the rest as one), in
     /// Swift Charts with the system's axes; a click makes a bar the period shown above.
-    /// One colour for the data (user 12-17: the per-model hues, faded on unchosen bars, read as
+    /// One colour for the data (the per-model hues, faded on unchosen bars, read as
     /// lilac, pink and teal that meant nothing): every bar the period's total in a quiet grey,
     /// the chosen bar in the accent. Models are told apart by name in the 模型 list, not by hue.
     private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?) -> some View {
@@ -267,7 +242,7 @@ struct TokenUsageSection: View {
             AxisMarks { value in
                 if let label = value.as(String.self), shownLabels.contains(label) {
                     // At its own width: a bar's band is narrower than "Today", which the system
-                    // label cut to "Tod…" (English, VM 12-18).
+                    // label cut to "Tod…" (English, VM).
                     AxisValueLabel(collisionResolution: .disabled) { Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize() }
                 }
             }
@@ -328,10 +303,9 @@ struct TokenUsageSection: View {
 struct TokenAmount: View {
     let text: String
     var font: Font = DS.bodyStrong
-    @Environment(\.onHero) private var onHero
     var body: some View {
         if let unit = text.last, "KMBT".contains(unit) {
-            Text("\(Text(verbatim: String(text.dropLast())).font(font).monospacedDigit())\(Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(onHero ? Color.white.opacity(0.6) : DS.ink2))" as LocalizedStringKey)
+            Text("\(Text(verbatim: String(text.dropLast())).font(font).monospacedDigit())\(Text(verbatim: " " + String(unit)).font(DS.footnote.weight(.medium)).foregroundStyle(DS.ink2))" as LocalizedStringKey)
         } else {
             Text(verbatim: text).font(font).monospacedDigit()
         }

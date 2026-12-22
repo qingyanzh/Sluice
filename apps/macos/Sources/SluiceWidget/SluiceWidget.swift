@@ -49,7 +49,7 @@ enum Freshness {
     static func stale(_ snapshot: WidgetSnapshot, at date: Date) -> Bool { date.timeIntervalSince(snapshot.written) > limit }
 }
 
-// Widgets are system glass with desktop tinting (9.4): text keeps the hierarchical system styles
+// Widgets are system glass with desktop tinting: text keeps the hierarchical system styles
 // (`.secondary`), which the system redraws in its vibrant and accented modes; DS inks would not follow.
 extension WidgetTone {
     private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
@@ -59,7 +59,7 @@ extension WidgetTone {
         })
     }
     /// The app's verdict colours and theme blue, light and dark (`DS.ok`, `warn`, `fail`, `accent`).
-    /// Fine is green again (user 12-19: a card all in black and white did not say it protects).
+    /// Fine is green again (a card all in black and white did not say it protects).
     var color: Color {
         switch self {
         case .ok: Self.pair(0x1E7B22, 0x62D860)
@@ -68,16 +68,6 @@ extension WidgetTone {
         case .neutral: .secondary
         case .accent: Self.pair(0x3464C1, 0x7DA2FF)
         }
-    }
-    /// The colour as a plate under white (`PlateTone`): the app's two shades, light from above.
-    var plate: LinearGradient {
-        let shades: (UInt32, UInt32) = switch self {
-        case .ok: (0x46C248, 0x249A31)
-        case .attention: (0xF3AE43, 0xD6841A)
-        case .problem: (0xF06C66, 0xD4423E)
-        case .neutral, .accent: (0xA2A8B1, 0x7A828D)
-        }
-        return LinearGradient(colors: [Self.pair(shades.0, shades.0), Self.pair(shades.1, shades.1)], startPoint: .top, endPoint: .bottom)
     }
     var mark: String {
         switch self {
@@ -116,7 +106,7 @@ struct GuardWidgetView: View {
             let words = snapshot.words
             let stale = Freshness.stale(snapshot, at: entry.date)
             // The refusals are the card's one figure; the state and the services read around it
-            // (user 12-17: the large card was a short list over an empty field, the count a
+            // (the large card was a short list over an empty field, the count a
             // corner label).
             switch family {
             case .systemSmall:
@@ -178,7 +168,7 @@ struct GuardWidgetView: View {
         }
     }
 
-    /// The state as the app's lead mark: its symbol alone in its colour, no tile (user 12-19:
+    /// The state as the app's lead mark: its symbol alone in its colour, no tile (
     /// “彩色图标很难看”, then “图标为什么背景留个灰色框”).
     private func shield(_ state: GuardWidgetSnapshot, stale: Bool, size: CGFloat) -> some View {
         Image(systemName: stale ? "shield.slash.fill" : state.symbol)
@@ -298,7 +288,7 @@ struct AccountsWidgetView: View {
             default:
                 let notes = withReadings.isEmpty ? [] : withoutReadings
                 // The largest rings that fit, tried rather than worked out: line heights differ by
-                // language, and on the desktop the last line was cut at the card's edge (VM 12-19).
+                // language, and on the desktop the last line was cut at the card's edge.
                 ViewThatFits(in: .vertical) {
                     ForEach(Array(stride(from: 132, through: 44, by: -4)), id: \.self) { ring in
                         large(services, notes: notes, ring: CGFloat(ring), words: snapshot.words)
@@ -307,7 +297,7 @@ struct AccountsWidgetView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if let snapshot = entry.snapshot, snapshot.accounts != nil {
-            // The extension is on but nothing is saved yet: say that, not “not enabled” (VM 12-15).
+            // The extension is on but nothing is saved yet: say that, not “not enabled”.
             EmptyWidget(symbol: "person.2", title: snapshot.words.noSavedAccounts, detail: snapshot.words.noSavedAccountsDetail)
         } else {
             EmptyWidget(symbol: "person.2", title: entry.snapshot?.words.noAccounts ?? "未开启账号扩展",
@@ -422,7 +412,7 @@ private struct ServiceBlock: View {
     }
 }
 
-/// What is left of a quota: a ring and the figure large inside it (user 12-19: a little thinner
+/// What is left of a quota: a ring and the figure large inside it (a little thinner
 /// than 11.5 % of its width).
 private struct QuotaRing: View {
     let quota: AccountsWidgetSnapshot.Quota
@@ -439,7 +429,7 @@ private struct QuotaRing: View {
         let share = min(1, max(0, (quota.remaining ?? 0) / 100))
         ZStack {
             // One neutral grey under every colour: a colour faded into the track read as a second
-            // one (user 12-18).
+            // one.
             Circle().stroke(Color.primary.opacity(0.1), lineWidth: line)
             Circle().trim(from: 0, to: share)
                 .stroke(quota.remaining == nil ? Color.secondary : quota.tone.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
@@ -492,7 +482,7 @@ private struct EmptyWidget: View {
 }
 
 /// The widget gallery's sample, before Sluice has written anything: in the system's language, as
-/// the gallery's names are (the words were Chinese beside English names, VM 12-15).
+/// the gallery's names are (the words were Chinese beside English names, VM).
 enum WidgetPreview {
     private static func w(_ key: String) -> String { Bundle.main.localizedString(forKey: key, value: key, table: nil) }
     static var snapshot: WidgetSnapshot {

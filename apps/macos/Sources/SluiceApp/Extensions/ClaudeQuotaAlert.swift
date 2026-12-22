@@ -144,7 +144,7 @@ enum ClaudeAccountNames {
             try? JSONDecoder().decode([ClaudeAccountProfile].self, from: $0)
         } ?? []
         let label = profiles.first { $0.id.uuidString == key }?.label ?? ""
-        // A name, not a state: “切换到 未获取邮箱” read as if that were the account (VM 12-15).
+        // A name, not a state: “切换到 未获取邮箱” read as if that were the account.
         return label.isEmpty ? L("未命名账号") : label
     }
 }
@@ -196,13 +196,3 @@ enum ClaudeAccountNames {
     }
 }
 
-/// The Claude accounts page's quota alert (`QuotaAlertNotice`).
-struct ClaudeQuotaNotice: View {
-    let advice: ClaudeQuotaAdvice
-    let label: (String) -> String
-    var now = Date()
-
-    var body: some View {
-        QuotaAlertNotice(advice: advice.general, label: label, now: now)
-    }
-}

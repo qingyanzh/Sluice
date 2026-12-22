@@ -33,7 +33,7 @@ enum AccountTool: Hashable {
             } else {
                 // An ordinary icon in secondary ink (white on a hero card): the accent is for
                 // selection, switches and links.
-                Image(systemName: "person.crop.rectangle.stack").font(.system(size: size * 0.65)).heroSecondary()
+                Image(systemName: "person.crop.rectangle.stack").font(.system(size: size * 0.65)).foregroundStyle(DS.ink2)
             }
         }
         .frame(width: size, height: size)
@@ -290,7 +290,6 @@ struct ExtensionsView: View {
                                     .init(type: $0.type == "codexRateLimits" ? "Codex 额度重置" : "其他重置卡",
                                           expiresAt: $0.expiresAt, noExpiry: $0.noExpiry == true)
                                 }, resetCardCount: account.resetCredits?.availableCount,
-                                tone: .green,
                                 refresh: { try await manager.refreshUsage(for: account.id) },
                                 rename: { noteDraft = AccountNoteDraft(note: account.label, privacy: privacy); newLabel = noteDraft.text; renaming = account },
                                 remove: { removing = account },

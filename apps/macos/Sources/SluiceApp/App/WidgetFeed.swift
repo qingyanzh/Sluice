@@ -35,7 +35,7 @@ import WidgetKit
         if Date().timeIntervalSince(checkedAt) > 60 {
             checkedAt = Date()
             WidgetCenter.shared.getCurrentConfigurations { result in
-                // A failed query is not “no widgets”: keep writing (VM 12-15: a run never
+                // A failed query is not “no widgets”: keep writing (a run never
                 // rewrote the snapshot with two Sluice widgets on the desktop).
                 guard let configurations = try? result.get() else {
                     Task { @MainActor in WidgetFeed.shared.inUse = true }
@@ -139,7 +139,7 @@ import WidgetKit
             } ?? []
             services.append(.init(id: "chatgpt", name: "ChatGPT",
                                   // One line for a missing account, never a loading word on a widget
-                                  // beside it (it read 正在读取… over 当前账号未保存, user 12-17).
+                                  // beside it (it read 正在读取… over 当前账号未保存).
                                   account: current.map { privacy.account($0.label) } ?? "",
                                   plan: current?.plan,
                                   status: codex.error.map { L($0) } ?? (current == nil ? L(snapshot == nil ? "打开 Sluice 后读取账号" : "当前账号未保存") : nil),

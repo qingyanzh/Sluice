@@ -46,7 +46,7 @@ struct DashboardRequestsView: View {
     typealias Grouping = DashboardRequestFilters.Grouping
     @Environment(Core.self) private var core
     /// Its only input, so the panel's re-evaluation skips a view whose kind is unchanged: a
-    /// binding passed in (the view switch, before 12-20) is never equal to the last one, and every
+    /// binding passed in (the view switch) is never equal to the last one, and every
     /// switch recomputed every kept request view, filters, sort and table, several times.
     let active: Bool
     @State private var filters = DashboardRequestFilters()
@@ -172,7 +172,7 @@ struct DashboardRequestsView: View {
         .onChange(of: core.requestFocus) { _, focus in applyFocus(focus) }
         // The main menu's 请求 acts on the selected request, as its row's menu does.
         .focusedSceneValue(\.requestCommands, menuContext(rows: rows, source: source))
-        // Esc clears the selection as on every table page (6.9 键盘; VM 12-12: it did not here).
+        // Esc clears the selection as on every table page (it did not here).
         .escapeClearsSelection(selection != nil) { selection = nil }
 
         .onChange(of: rows.map(\.id)) {
@@ -214,7 +214,7 @@ struct DashboardRequestsView: View {
     static let edgeHeight: CGFloat = 28
 
     /// A failed connection marks its app or host and is counted in the status line (the
-    /// inspector's own verdict). A refused request is a policy action, not an exception (6.4).
+    /// inspector's own verdict). A refused request is a policy action, not an exception.
     nonisolated static func isFailure(_ row: DashboardRequest) -> Bool {
         RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) == .failed
     }
@@ -270,10 +270,10 @@ struct DashboardRequestsView: View {
         .init(id: "downRate", ideal: 72, hide: 1),
         .init(id: "duration", ideal: 64, hide: 3),
     ])
-    /// The 活动 view answers “what is moving now” (3.3): the totals and the protocol give way
-    /// before the live rates there (VM 12-12: the rates went first and the view showed totals).
+    /// The 活动 view answers “what is moving now”: the totals and the protocol give way
+    /// before the live rates there (the rates went first and the view showed totals).
     /// At the narrowest (680 pt beside the inspector) the start time gives way too, so the
-    /// download rate stays (VM 12-12: only 时间 / 客户端 / URL were left).
+    /// download rate stays (only 时间 / 客户端 / URL were left).
     static let activeColumns = TableColumnFit(columns: columns.columns.map { column in
         var column = column
         switch column.id {
@@ -303,7 +303,7 @@ struct DashboardRequestsView: View {
     }
 
     /// Why the table is empty, in the system's empty view (`ContentUnavailableView`), title in
-    /// `ink` and reason in `ink2` (6.2; over the table the system drew both grey): nothing
+    /// `ink` and reason in `ink2` (over the table the system drew both grey): nothing
     /// filtered out (the core is stopped, still loading, or nothing has passed through yet) reads
     /// differently from a filter that hides every row, which offers to clear it.
     @ViewBuilder private var emptyState: some View {
@@ -434,7 +434,7 @@ struct RequestInspectorPane: View {
             ContentUnavailableView {
                 EmptyLabel(model.active ? L("未选择连接") : L("未选择请求"), "sidebar.right")
             } description: {
-                // The inspector's root ink would reach the system's description: colour it here (6.2).
+                // The inspector's root ink would reach the system's description: colour it here.
                 Text(L("选择一行，查看其经过的规则、策略组和节点")).foregroundStyle(DS.ink2)
             }
         }

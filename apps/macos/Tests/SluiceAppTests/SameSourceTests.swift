@@ -361,7 +361,7 @@ final class SameSourceTests: XCTestCase {
         XCTAssertEqual(AppNotice.collapsed("a\na\nb"), "a\nb", "a repeated line once")
     }
 
-    /// One quota line, 20% left (user, 2026-12-13): the health word and every quota colour.
+    /// One quota line, 20% left: the health word and every quota colour.
     func testOneQuotaLineForTheWordAndTheColour() {
         var environment = EnvironmentValues()
         environment.colorScheme = .light

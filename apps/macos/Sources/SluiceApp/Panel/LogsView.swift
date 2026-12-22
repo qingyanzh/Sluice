@@ -93,7 +93,7 @@ struct LogsView: View {
                 .panelSources(.logs, model: kindList, state: Self.kinds(core.logs, selected: kind, routing: routing)) { id in
                     kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
                 }
-                // The chosen line whole, as the other five views show their row (review 12-19).
+                // The chosen line whole, as the other five views show their row (review).
                 .panelInspector(.logs, help: "在右侧显示选中日志的完整内容", shownKey: "panel.logs.inspector") {
                     LogInspectorPane(model: inspected, lines: lines)
                 }

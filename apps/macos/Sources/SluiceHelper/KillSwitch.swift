@@ -59,7 +59,7 @@ enum KillSwitch {
     static var captiveAgentID: uid_t? { getpwnam("_captiveagent").map { $0.pointee.pw_uid } }
 
     /// `captiveAgent`: the system's web-login check passes on 80 and 443 at all times. Passed
-    /// only while the core's verdict said "web login" (12-17), it was refused at the moment
+    /// only while the core's verdict said "web login", it was refused at the moment
     /// macOS checks, as a Wi-Fi network is joined, before the core had looked, and again right
     /// after the login: the login window never came, and macOS, never seeing the login
     /// succeed, asked for it on every join. The account sends only that check.

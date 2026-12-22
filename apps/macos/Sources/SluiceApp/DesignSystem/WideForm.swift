@@ -4,7 +4,7 @@ import SwiftUI
 /// as `Form { … }.formStyle(.grouped)` (header, rows, footer), each a white card on the grey
 /// page, in one column, centred and never past a readable width (`DS.formMaxWidth`) in a wide
 /// window; there is no second
-/// column (user 12-17: “如果两列乱的话 就限制一列”). A section with only a footer is a line of
+/// column. A section with only a footer is a line of
 /// text on the page (the page's one line at the top). Rows are the system's controls laid out as
 /// a grouped form's: the title (and its description) at the left, the value or control at the right.
 struct WideForm<Content: View>: View {
@@ -76,7 +76,7 @@ private struct WideSectionCard: View {
                     ForEach(subviews: section.content) { row in
                         if row.id != section.content.first?.id {
                             // The rows' rule as faint as the card's edge (the system divider was
-                            // darker than both, user 12-17).
+                            // darker than both).
                             Rectangle().fill(DS.hairline).frame(height: 1).padding(.horizontal, inset)
                         }
                         row
@@ -99,8 +99,7 @@ private struct WideSectionCard: View {
 
 /// `Form { … }.formStyle(.cards)`: the grouped form drawn as the settings pages are, white cards on
 /// the light grey (`WideSectionCard`), for the inspector column and sheets. The system's grouped
-/// form drew grey groups on white, the reverse of the pages beside it, so the window had both
-/// (user 12-17: “有的地方是白卡灰背景，有的是灰色白色背景，乱糟糟的”).
+/// form drew grey groups on white, the reverse of the pages beside it, so the window had both.
 struct CardFormStyle: FormStyle {
     func makeBody(configuration: Configuration) -> some View {
         ScrollView {
@@ -147,7 +146,7 @@ struct WideRowToggle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
 
     /// A switch that cannot be used says so in its words too, not only by its washed-out track
-    /// (VM 12-15: the guard's options read as broken with nothing guarded yet).
+    /// (the guard's options read as broken with nothing guarded yet).
     private struct Row: View {
         let configuration: ToggleStyleConfiguration
         @Environment(\.isEnabled) private var enabled
@@ -168,7 +167,7 @@ private extension View {
     /// description: footnote, ink2 (a row that cannot be used says so by its title in ink2; the
     /// system's tertiary label colour left its description unreadable). Each part gets
     /// its own colour here: a colour on the whole label sits nearer the texts than the one given
-    /// to a part, and the descriptions read as black as the titles (Duet comparison, 12-17).
+    /// to a part, and the descriptions read as black as the titles (Duet comparison).
     func wideRowDescriptions(enabled: Bool = true) -> some View {
         Group(subviews: self) { parts in
             ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in

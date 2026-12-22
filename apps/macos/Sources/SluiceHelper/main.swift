@@ -146,7 +146,7 @@ private func setDNSServers(service: String, servers: [String]) -> Bool {
 ///
 /// `ended` tells whether the program that writes has exited. The pipe can outlive it: a tool it had
 /// started holds the other end until it is done, and waiting for that kept the helper from ever
-/// starting another core after one was killed (T-86, 12-22). Once it has ended, a second without
+/// starting another core after one was killed (T-86). Once it has ended, a second without
 /// output is the end.
 func drainPipe(_ handle: FileHandle, chunk: Int = 64 * 1024, ended: () -> Bool = { false }, into consume: (Data) throws -> Void) throws {
     var buffer = [UInt8](repeating: 0, count: chunk)

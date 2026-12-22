@@ -6,7 +6,7 @@ import XCTest
 /// The main window and the panel in a real window with the system's toolbar, every page visited
 /// from its sidebar row, twice over. Page snapshots draw one page off screen without a
 /// toolbar and never switch, so they cannot see what switching leaves behind: toolbar items of
-/// the pages before (the panel with six bells, 12-19), a search field still naming another view,
+/// the pages before (the panel with six bells), a search field still naming another view,
 /// a sidebar that moves under the pointer. The windows sit off every screen and no core runs.
 @MainActor final class WindowTourTests: XCTestCase {
     private struct Tour {
@@ -22,7 +22,7 @@ import XCTest
         // address of its own.
         core.findCore = { nil }
         core.ipLookup = { _ in throw URLError(.cannotConnectToHost) }
-        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi")] }
         let controller = NSHostingController(rootView: root(core).defaultAppStorage(defaults).environment(core)
             .environment(\.locale, Locale(identifier: "zh_Hans_CN")))
         controller.sceneBridgingOptions = [.toolbars, .title]

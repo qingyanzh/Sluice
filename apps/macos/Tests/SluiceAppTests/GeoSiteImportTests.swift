@@ -32,8 +32,7 @@ final class GeoSiteImportTests: XCTestCase {
         let invalid = await core.validate(text)
         XCTAssertNil(invalid)
         try core.createProfile(name: "广告拦截", contents: text)
-        let saved = try await core.profilePolicySnapshot("广告拦截")
-        XCTAssertTrue(saved.text.contains("GEOSITE,category-ads-all,REJECT"))
+        XCTAssertTrue(try core.profiles().read("广告拦截").contains("GEOSITE,category-ads-all,REJECT"))
         XCTAssertEqual(core.state, .stopped)
         XCTAssertEqual(core.configPath, originalPath)
     }

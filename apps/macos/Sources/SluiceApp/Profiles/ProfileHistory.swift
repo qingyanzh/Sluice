@@ -197,7 +197,7 @@ struct ProfileHistorySheet: View {
             }
         }
         
-        // With nothing kept yet it is a small sheet that says so, not a 600 pt empty box (VM 12-15).
+        // With nothing kept yet it is a small sheet that says so, not a 600 pt empty box.
         .resizableSheet(width: entries.isEmpty ? 560 : 860, minWidth: entries.isEmpty ? 480 : 640,
                         minHeight: entries.isEmpty ? 240 : 460, idealHeight: entries.isEmpty ? 260 : 600)
         .onAppear(perform: load)
@@ -370,7 +370,7 @@ private struct DiffLine: View {
         .font(DS.codeSmall)
         .padding(.vertical, 2)
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        // A changed line on neutral grey; its + or − in the change's colour says which (user 12-18:
+        // A changed line on neutral grey; its + or − in the change's colour says which (
         // no colour faded into a background).
         .background(tone == nil ? Color.clear : DS.quotaTrack)
     }

@@ -86,7 +86,7 @@ enum ActivityFacts {
         return networkWorks ? failingTargets(connections, now: now, limit: .max) : []
     }
 
-    /// The failing targets the status band lists (7.4): rows are structure, so they change
+    /// The failing targets the status band lists: rows are structure, so they change
     /// slowly while the counts in them change in place, as the exit flow's rows do. A target
     /// joins at the end (rows never reorder by count), stays until it has been out of the list
     /// for `hold` seconds, and a newcomer waits while all `limit` rows are taken. Read fresh each
@@ -157,38 +157,6 @@ enum ActivityFacts {
             shown = next
             return shown
         }
-    }
-
-    /// Where an app's traffic goes: all through a proxy, all direct, or both.
-    enum Route: Equatable { case proxy, direct, mixed }
-
-    struct Flow {
-        let app: String
-        let outbound: String
-        let rate: Double
-    }
-
-    struct AppUse: Equatable {
-        let app: String
-        let rate: Double
-        let route: Route
-    }
-
-    /// The busiest apps by current rate, each with where its traffic goes. Rejected connections
-    /// carry nothing and say nothing about the route, so they are left out.
-    static func busiestApps(_ flows: [Flow], limit: Int = 3) -> [AppUse] {
-        var rate: [String: Double] = [:]
-        var proxied: Set<String> = [], direct: Set<String> = []
-        for flow in flows {
-            if Outbound.isReject(flow.outbound) { continue }
-            rate[flow.app, default: 0] += max(0, flow.rate)
-            if Outbound.isDirect(flow.outbound) { direct.insert(flow.app) } else { proxied.insert(flow.app) }
-        }
-        return rate.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .prefix(limit).map { app, rate in
-                let route: Route = proxied.contains(app) && direct.contains(app) ? .mixed : direct.contains(app) ? .direct : .proxy
-                return AppUse(app: app, rate: rate, route: route)
-            }
     }
 }
 

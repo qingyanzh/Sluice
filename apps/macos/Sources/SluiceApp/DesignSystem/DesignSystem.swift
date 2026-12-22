@@ -29,13 +29,13 @@ enum DS {
     /// What the page's column asks of the split view. macOS 26 adds an open inspector to it twice,
     /// once for the page and once for the window: the columns came out 348 pt wider than the window
     /// and, centred in it, put the sidebar past its left edge (seen in a real window on GitHub's
-    /// macOS 26 runner, 12-21). There the window's own minimum (`windowMinWidth`) alone keeps the
+    /// macOS 26 runner). There the window's own minimum (`windowMinWidth`) alone keeps the
     /// page its room.
     static var pageColumnMinWidth: CGFloat {
         if #available(macOS 27, *) { pageMinWidth } else { 0 }
     }
     /// The widest column of a form page. The window has no widest since 12-21 (user; 1280 from
-    /// 12-17), so tables use a large screen; a form's rows would part from their controls.
+    ///), so tables use a large screen; a form's rows would part from their controls.
     static let formMaxWidth: CGFloat = 1068
     /// The main window's narrowest: the sidebar, the page's minimum and the inspector, so the
     /// inspector opens without widening the window.
@@ -43,7 +43,7 @@ enum DS {
     /// The window inspector's width as the split view first gives it (it does not shrink it to
     /// its minimum when the window is narrow, so the window's minimum counts this). 340: at 300 a
     /// reading and its value ("成功率 96% · 建立耗时 275 ms", a carrier's name) broke onto two
-    /// right-aligned lines beside their label (user 12-19).
+    /// right-aligned lines beside their label.
     static let inspectorWidth: CGFloat = 340
     /// The panel's inspector: the request tables need their room at the panel's narrowest, and a
     /// request's detail reads in label-over-value rows that fit 300.
@@ -65,8 +65,6 @@ enum DS {
     /// Hover and selection: a tint fading in or out. Short and without overshoot, so moving
     /// along a list or a row of buttons feels immediate (`rowHighlight`, every button style).
     static let highlight = Animation.easeOut(duration: 0.15)
-    /// A figure changing in place (`liveFigure`): its digits roll to the new value.
-    static let figureChange = Animation.spring(response: 0.36, dampingFraction: 0.9)
 
     // MARK: Slate & Sapphire palette
     //
@@ -99,10 +97,6 @@ enum DS {
     /// Sluice's sapphire, the released 2.1.8's: the theme blue
     /// whatever accent the system has, applied to every window with `.tint(DS.accent)`.
     static let accent = tone(light: 0x3464C1, dark: 0x7DA2FF)
-    /// Category hue: the system purple.
-    static let violet = Color(nsColor: .systemPurple)
-    /// Filled primary controls: the theme blue, flat.
-    static let accentGradient = LinearGradient(colors: [accent, accent], startPoint: .top, endPoint: .bottom)
     /// The theme blue as a fill under white text (2.1.8's): deeper in dark mode, where the text
     /// blue is too light to carry white.
     static let accentSolid = tone(light: 0x3262BF, dark: 0x4A72DE)
@@ -128,7 +122,7 @@ enum DS {
     /// Text inks, the released 2.1.8's: opaque and deep, so secondary text
     /// stays readable on every surface (the system's translucent label colours read too faint).
     /// Primary text: titles, names and every important word.
-    // Neutral greys, as the Claude settings measure (#181818 / #646464 at the glyphs' darkest pixels, user 12-17): the blue-tinted
+    // Neutral greys, as the Claude settings measure (#181818 / #646464 at the glyphs' darkest pixels): the blue-tinted
     // inks before (#1D232C / #5A5F66) read colder and harder beside the white cards.
     static let ink = tone(light: 0x1A1A1A, dark: 0xE8E8E8, contrast: (0x000000, 0xFFFFFF))
     /// The second ink, the only other one for text that works (user 12-17, after Claude Duet,
@@ -143,7 +137,7 @@ enum DS {
     static let stroke = Color.primary.opacity(0.14)
 
     /// Verdict colours: the desktop card's (`WidgetTone`), in words and in fills alike, one value
-    /// per appearance (user 12-19: the system's bright red, orange and green read too loud; the
+    /// per appearance (the system's bright red, orange and green read too loud; the
     /// card's quota ring red, amber and guard green are the ones to keep). Views take them
     /// through `Verdict.color` and `.fill`; a latency's red is the menu bar's (`latencyPoor`).
     static let ok = tone(light: 0x1E7B22, dark: 0x62D860)
@@ -154,7 +148,7 @@ enum DS {
     static let failFill = fail
     /// Latency has its own scale, the menu bar's badges (`MenuPalette.latencyGood/Medium/Poor`),
     /// not the verdict colours: a reading is the same green, amber or red in the menu and the
-    /// window (user 12-19: latency and state are different roles and must not share one colour).
+    /// window (latency and state are different roles and must not share one colour).
     static let latencyGood = Color(nsColor: MenuPalette.latencyGood)
     static let latencyMedium = Color(nsColor: MenuPalette.latencyMedium)
     static let latencyPoor = Color(nsColor: MenuPalette.latencyPoor)
@@ -164,9 +158,9 @@ enum DS {
     static let quotaTrack = Color.primary.opacity(0.08)
 
     /// The quota scale, by the share left (0–1): the accent blue from 20% (the one line
-    /// `SubscriptionHealth.lowRemaining`, user 2026-12-13), below it the released 2.1.8's muted red
+    /// `SubscriptionHealth.lowRemaining`), below it the released 2.1.8's muted red
     /// (the verdict red), darkening slightly as the quota runs out; the system
-    /// red read too loud on a bar (user, 2026-12-09). The health word warns from the same line.
+    /// red read too loud on a bar. The health word warns from the same line.
     static func quotaTint(remaining: Double) -> Color {
         let share = min(1, max(0, remaining))
         guard SubscriptionHealth.isLow(remaining: share) else { return accent }
@@ -186,27 +180,14 @@ enum DS {
 
     /// Category hue: the system teal.
     static let teal = Color(nsColor: .systemTeal)
-    /// Category hue: the system pink.
-    static let magenta = Color(nsColor: .systemPink)
-    /// The four category hues in a fixed order: traffic, connections, subscriptions, requests.
-    enum Hue { case sapphire, teal, violet, magenta
-        var color: Color {
-            switch self {
-            case .sapphire: DS.accent
-            case .teal: DS.teal
-            case .violet: DS.violet
-            case .magenta: DS.magenta
-            }
-        }
-    }
 
     /// Chart series in a fixed order: system colours.
     static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
     /// Chart marks that are not chosen: a neutral grey, so the chosen one in the accent is the only
-    /// colour. No colour is ever faded into a second one (user 12-18: a red faded to pink, a blue
+    /// colour. No colour is ever faded into a second one (a red faded to pink, a blue
     /// faded to pale blue, both rejected).
     static let chartRest = Color.primary.opacity(0.16)
-    /// A bar's or ring's empty track: neutral grey, the same under every fill colour (user 12-18).
+    /// A bar's or ring's empty track: neutral grey, the same under every fill colour.
     static let barTrack = quotaTrack
 
     static let off = ink2
@@ -225,8 +206,6 @@ enum DS {
     static let fieldStroke = Color(nsColor: .separatorColor)
     /// A text field's edge under the pointer: the system separator.
     static let fieldHoverStroke = Color(nsColor: .separatorColor)
-    /// Accent backgrounds: a wash behind guidance and selection, a fill behind icons and chips.
-    static let accentWash = accent.opacity(0.07)
     /// Icons beside titles and options are bare symbols, no tile: the IP card's globe sets the
     /// size (`iconGlyph`, 15 pt semibold). At rest they take the second ink; on, active or
     /// selected the accent (or their state colour).
@@ -259,7 +238,7 @@ enum DS {
         a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.025) : NSColor.black.withAlphaComponent(0.028)
     })
     /// Sheets: the settings pages' light grey (`formPage`), their fields and panels white on it
-    /// (`FormCardField`, `onFormCard`), as every form in the app (user 12-18: “有的弹窗还是白色
+    /// (`FormCardField`, `onFormCard`), as every form in the app (“有的弹窗还是白色
     /// 背景 灰色框”; a white sheet with the system's grey-edged fields read as another app).
     static let sheet = formPage
     /// Margin of sheet content, header and footer alike.
@@ -291,11 +270,9 @@ enum DS {
     static let codeStrong = Font.system(.callout, design: .monospaced).weight(.medium)    // 12 medium
     static let codeSmall = Font.system(.callout, design: .monospaced).weight(.medium)     // 12 medium
 
-    // Exceptions (6.6): the sidebar the user kept, the command palette, fixed-size badges.
+    // Exceptions: the sidebar the user kept, the command palette, fixed-size badges.
     static let navigation = Font.system(size: 14, weight: .medium)
-    static let navigationSelected = Font.system(size: 14, weight: .semibold)
     static let searchField = Font.title3
-    static let micro = Font.system(size: 10, weight: .semibold)
     static let regionCode = Font.system(size: 10, weight: .bold, design: .rounded)
 
     // Derived from the roles: a medium footnote, and numbers read at a glance (digits even).
@@ -305,8 +282,7 @@ enum DS {
     /// beside it (tokens by kind, the current rates, a quota left), and the label over each.
     static let heroFigure = Font.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit()   // 26
     /// The activity page's one lead figure, the download rate over its chart. A size of its own, one
-    /// step over the readings beside it: the design's 42 pt outweighed the page in a real window
-    /// (user 12-21).
+    /// step over the readings beside it: the design's 42 pt outweighed the page in a real window.
     static let leadFigure = Font.system(size: 30, weight: .semibold).monospacedDigit()
     static let accountLabel = Font.caption
     static let meterHeight: CGFloat = 4
@@ -314,7 +290,7 @@ enum DS {
     static let statLabel = footnote
     /// The activity page's lead sentence and section titles (Claude's usage page: 15 medium).
     static let usageLead = Font.title3.weight(.medium)
-    /// AppKit's side of the type scale (6.6): a system text style at the size the system gives it
+    /// AppKit's side of the type scale: a system text style at the size the system gives it
     /// (on macOS body is 13 pt), with a weight, or with digits of one width for times and counts.
     static func appKitFont(_ style: NSFont.TextStyle, weight: NSFont.Weight = .regular, monospacedDigits: Bool = false) -> NSFont {
         let size = NSFont.preferredFont(forTextStyle: style).pointSize
@@ -418,18 +394,6 @@ struct CardSurface: ViewModifier {
     }
 }
 
-/// Any solid surface: panel, thumb, bar.
-struct SurfaceFill<S: Shape>: ViewModifier {
-    let color: Color
-    let shape: S
-    func body(content: Content) -> some View { content.background(color, in: shape) }
-}
-
-struct PlainFill: ViewModifier {
-    let color: Color
-    func body(content: Content) -> some View { content.background(color) }
-}
-
 /// An inline call-out: what is wrong or missing, why it matters, and the fix.
 /// The one alert surface: a light wash of the state colour, a matching hairline, a 4 pt
 /// leading bar and the icon in a solid badge — clearly an alert, never a slab of colour.
@@ -528,7 +492,7 @@ struct ErrorText: View {
 }
 
 /// The title and symbol of every empty state: the title in ink, the symbol in the hint grey. Left to
-/// the system, some titles drew grey and some black, and the symbols in three greys (12-19).
+/// the system, some titles drew grey and some black, and the symbols in three greys.
 struct EmptyLabel: View {
     let title: String
     let symbol: String
@@ -541,7 +505,7 @@ struct EmptyLabel: View {
 /// The one empty-state component: an illustration, what is missing and why, one primary
 /// action (and at most one secondary). Used by every empty pane and list.
 /// An empty, loading-free state: the system's own (`ContentUnavailableView`), its symbol, title,
-/// what to do, and at most two plain buttons (an empty state never carries a solid accent, 6.4).
+/// what to do, and at most two plain buttons (an empty state never carries a solid accent).
 struct EmptyState: View {
     let icon: String
     let title: String
@@ -561,7 +525,7 @@ struct EmptyState: View {
             if let secondary { Button(secondary.0, action: secondary.1) }
         }
         // The theme's washed button, as everywhere in content: the system drew its grey bezel
-        // here on table pages, which set no button style (review 12-18).
+        // here on table pages, which set no button style (review).
         .buttonStyle(ThemeButtonStyle())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -572,11 +536,10 @@ struct EmptyState: View {
 struct StatusBadge: View {
     let text: String
     var tone: Color = DS.ink2
-    @Environment(\.onHero) private var onHero
     var body: some View {
         Text(text)
             .font(DS.footnote.weight(.medium))
-            .foregroundStyle(onHero ? Color.white : tone)
+            .foregroundStyle(tone)
             .lineLimit(1).truncationMode(.middle)
             .contentTransition(.opacity)
             .animation(.easeOut(duration: 0.2), value: text)
@@ -656,7 +619,7 @@ extension AnyTransition {
 
 /// Every table's rows alternate, as the log's and Activity Monitor's, whatever its length: from
 /// 12 rows only, short tables drew separators and long ones stripes, so the nodes, policy, rule
-/// set and DNS tables each looked like another kind (user 12-19: one table style). An empty table
+/// set and DNS tables each looked like another kind (one table style). An empty table
 /// draws none, so no stripes run through its empty state's words.
 enum TableStripes {
     static func shown(_ rows: Int) -> AlternatingRowBackgroundBehavior { rows > 0 ? .enabled : .disabled }

@@ -1,4 +1,5 @@
 import XCTest
+import SluiceMenuKit
 @testable import SluiceApp
 
 final class ConnectionTests: XCTestCase {
@@ -70,15 +71,14 @@ extension ConnectionTests {
         func decode(_ fields: String) throws -> Connection {
             try JSONDecoder().decode(Connection.self, from: Data((base + fields + "}").utf8))
         }
-        XCTAssertTrue(try decode("").byteCounts.isEmpty)
-        XCTAssertTrue(try decode(",\"up\":null,\"down\":null").byteCounts.isEmpty)
+        XCTAssertNil(try decode("").up)
+        XCTAssertNil(try decode(",\"up\":null,\"down\":null").down)
         let record = try decode(",\"up\":0,\"down\":18446744073709551615")
         XCTAssertEqual(record.up, 0)
         XCTAssertEqual(record.down, UInt64.max)
-        XCTAssertEqual(record.byteCounts.map(\.0), ["↑ 上传", "↓ 下载"])
-        // DisplayFormat.bytes in detail: nothing sent is "0", not a reading such as "0 KB".
-        XCTAssertEqual(record.byteCounts.first?.1, "0")
-        XCTAssertEqual(record.byteCounts.last?.1, "16777216.0 TB", "the core's UInt64 counter must not saturate at Int64.max")
-        XCTAssertEqual(try decode(",\"down\":1024").byteCounts.map(\.1), ["1.0 KB"])
+        // Nothing sent is "0", not a reading such as "0 KB".
+        XCTAssertEqual(DisplayFormat.bytes(unsigned: 0, precision: .detail), "0")
+        XCTAssertEqual(DisplayFormat.bytes(unsigned: UInt64.max, precision: .detail), "16777216.0 TB", "the core's UInt64 counter must not saturate at Int64.max")
+        XCTAssertEqual(DisplayFormat.bytes(unsigned: 1024, precision: .detail), "1.0 KB")
     }
 }

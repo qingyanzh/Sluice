@@ -15,7 +15,7 @@ struct MenuBarState: Equatable {
     let testingGroups: Set<String>
     let systemProxyOn: Bool
     let canSetSystemProxy: Bool
-    /// Why the takeover switches cannot be used now, said in their titles (9.5: a disabled item
+    /// Why the takeover switches cannot be used now, said in their titles (a disabled item
     /// says why); nil when they can.
     let takeoverBlocked: String?
     let enhancedMode: Bool

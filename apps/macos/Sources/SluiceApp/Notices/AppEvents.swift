@@ -86,7 +86,7 @@ extension AppEvent {
     }
     /// The window whose bell shows the list (its toolbar identifier): the main window and the
     /// panel each have a bell, and one shared flag opened both lists at once, the second
-    /// popover taking the click meant for the first (test VM, 2026-12-06).
+    /// popover taking the click meant for the first (test VM).
     @Published var listWindow = "main"
     /// When the list last closed. A click on the strip outside an open popover first closes it
     /// (the system does that), then reaches the strip: toggling then reopened it at once.
@@ -311,10 +311,10 @@ struct AppEventsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                // Named as the toolbar item that opens it (通知; it said 事件, VM 12-15).
+                // Named as the toolbar item that opens it (通知; it said 事件, VM).
                 Text("通知").font(DS.bodyStrong).foregroundStyle(DS.ink)
                 Spacer()
-                // An action as every link beside a list's header: theme blue (6.1, class 8).
+                // An action as every link beside a list's header: theme blue.
                 Button("全部清除") { events.clear() }
                     .inlineLink().disabled(events.items.isEmpty)
                     .focusable().focused($focus, equals: .clearAll)
@@ -670,7 +670,7 @@ struct NoticeStrip: View {
         .padding(.horizontal, 12).frame(height: DS.toolbarControlHeight)
         // The system's glass, faintly tinted with the state, as a toolbar item; before macOS 26
         // the state's wash on the toolbar's neutral control fill.
-        // The plain glass: the symbol carries the state, the glass is not tinted with it (user 12-18).
+        // The plain glass: the symbol carries the state, the glass is not tinted with it.
         .toolbarGlass()
         .fixedSize(horizontal: false, vertical: true)
     }

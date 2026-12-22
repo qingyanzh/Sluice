@@ -3,7 +3,7 @@ import SwiftUI
 // Buttons follow Apple's Liquid Glass (Human Interface Guidelines → Materials, Buttons): glass
 // belongs to the control layer, so a toolbar item or a desktop card's button is the system's
 // glass button, and a button in content, rows and dialogs is the system's bordered push button
-// (2026-12-09). Either way height, font, shape, hover and press come from AppKit exactly as in
+//. Either way height, font, shape, hover and press come from AppKit exactly as in
 // Finder. Sluice sets only the role (prominent, tinted words, icon) and the size class.
 //
 // Sizes are the system's control sizes (measured from AppKit on macOS 26): small 20 pt,
@@ -50,10 +50,7 @@ private struct SystemGlassButton: View {
     var fill = false
     var chevron = false
     var circle = false
-    @Environment(\.onHero) private var onHero
     @Environment(\.isEnabled) private var enabled
-
-    @Environment(\.glassControls) private var glassControls
     @Environment(\.formRows) private var inRows
 
     var body: some View {
@@ -61,7 +58,7 @@ private struct SystemGlassButton: View {
         // toolbar and what floats over content (desktop cards). In content, rows and dialogs a
         // button is the system's bordered push button, so its look, press and inactive-window
         // state are the system's own, as in System Settings and Finder.
-        if size == .toolbar || glassControls { glass } else { bordered }
+        if size == .toolbar { glass } else { bordered }
     }
 
     private var label: some View {
@@ -86,13 +83,11 @@ private struct SystemGlassButton: View {
             // A symbol alone in content: borderless, neutral ink;
             // as a washed capsule it read as an action (VM 12-15, the group editor's “−”).
             button.buttonStyle(.borderless).foregroundStyle(DS.ink2)
-        } else if onHero {
-            button.buttonStyle(.bordered).tint(nil)
         } else {
             // The theme's buttons in content (12-12, user: the grey bezels read as unfinished):
             // the main action solid theme blue, the others theme-blue words on a faint wash. In a
             // page's or the settings' rows there is no main action: each row's button is the
-            // wash (user 12-18: “设置里面还存在多种样式的按钮”, solid, washed and bare symbols in
+            // wash (“设置里面还存在多种样式的按钮”, solid, washed and bare symbols in
             // one list); the solid one is a dialog's confirming button.
             button.buttonStyle(ThemeButtonStyle(prominent: role == .prominent && !inRows, size: inRows ? .regular : size))
         }
@@ -111,9 +106,7 @@ private struct SystemGlassButton: View {
         .font(.body)
         .controlSize(size.control)
         .buttonBorderShape(circle ? .circle : .capsule)
-        // On a coloured hero card the main action stays clear glass: an accent lens on a
-        // gradient would read as a second colour block.
-        if role == .prominent && !onHero {
+        if role == .prominent {
             button.buttonStyle(.glassProminent).tint(DS.accentSolid)
         } else {
             // Clear glass. Every window sets `.tint(DS.accent)` at its root (for switches and
@@ -121,16 +114,6 @@ private struct SystemGlassButton: View {
             // this every secondary button would turn into an accent lens.
             button.buttonStyle(.glass).tint(nil)
         }
-    }
-}
-
-private struct GlassControlsKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    /// Controls on the glass layer (desktop cards floating over other windows): buttons and
-    /// menus stay the system's Liquid Glass. Everywhere else in content they are bordered.
-    var glassControls: Bool {
-        get { self[GlassControlsKey.self] }
-        set { self[GlassControlsKey.self] = newValue }
     }
 }
 
@@ -186,9 +169,8 @@ private struct SystemGlassMenu: ViewModifier {
     let role: GlassButtonRole
     var toolbar = false
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.glassControls) private var glassControls
     @ViewBuilder func body(content: Content) -> some View {
-        if toolbar || glassControls {
+        if toolbar {
             let glass: Glass = role == .prominent ? .regular.tint(DS.accentSolid).interactive() : .regular.interactive()
             content
                 .menuStyle(.borderlessButton).menuIndicator(.visible)
@@ -198,20 +180,20 @@ private struct SystemGlassMenu: ViewModifier {
                 // title takes the role's colour instead, as the glass buttons beside it.
                 .tint(role == .prominent ? Color.white : role == .tinted ? DS.accent : DS.ink)
                 .frame(minHeight: GlassButtonSize.content)
-                .padding(.horizontal, 12).padding(.vertical, toolbar ? (DS.toolbarControlHeight - GlassButtonSize.content) / 2 : 4)
+                .padding(.horizontal, 12).padding(.vertical, (DS.toolbarControlHeight - GlassButtonSize.content) / 2)
                 .glassEffect(enabled ? glass : .regular, in: Capsule())
                 .opacity(enabled ? 1 : 0.5)
                 .fixedSize()
         } else {
             // In content: the same theme capsule as the buttons beside it (`ThemeButtonStyle`).
-            // The system's bordered pull-down was grey beside blue-washed buttons (user, 12-15:
+            // The system's bordered pull-down was grey beside blue-washed buttons (
             // grey, blue and white buttons on one page). A menu ignores a custom button style,
             // so it is borderless on the theme's surface.
             let prominent = role == .prominent
             content
                 .menuStyle(.borderlessButton).menuIndicator(.visible)
                 .font(.body)
-                // Ink on the neutral capsule, as the buttons beside it (12-19): a value in blue
+                // Ink on the neutral capsule, as the buttons beside it: a value in blue
                 // read as a link.
                 .foregroundStyle(!enabled ? DS.ink2 : prominent ? Color.white : DS.ink)
                 .tint(!enabled ? DS.ink2 : prominent ? Color.white : DS.ink)
@@ -220,7 +202,7 @@ private struct SystemGlassMenu: ViewModifier {
                 .background { ThemeCapsule(prominent: prominent, destructive: false, enabled: enabled, pressed: false) }
                 .contentShape(Capsule())
                 // The keyboard focus ring is the system pop-up's own (a rectangle inside the
-                // capsule): a capsule ring drawn here only added a second one (VM 12-15).
+                // capsule): a capsule ring drawn here only added a second one.
                 .fixedSize()
         }
     }
@@ -244,17 +226,6 @@ extension View {
     }
 }
 
-/// The outline of a control's surface: a capsule on macOS 26 (the system's glass controls),
-/// the rounded rectangle before. Anything drawn on a control's edge (a focus or filter ring)
-/// takes this shape, so it always follows the surface under it.
-struct ControlShape: InsettableShape {
-    var inset: CGFloat = 0
-    func path(in rect: CGRect) -> Path {
-        Capsule(style: .continuous).inset(by: inset).path(in: rect)
-    }
-    func inset(by amount: CGFloat) -> ControlShape { ControlShape(inset: inset + amount) }
-}
-
 /// The surface of the theme's push button and pull-down (`ThemeButtonStyle`, `systemGlassMenu`
 /// in content): one capsule, so a button and a menu side by side are one kind of control.
 struct ThemeCapsule: View {
@@ -263,12 +234,12 @@ struct ThemeCapsule: View {
     let enabled: Bool
     let pressed: Bool
     var body: some View {
-        // Disabled: the same capsule, faded (user 12-18: a grey capsule read as another kind of
+        // Disabled: the same capsule, faded (a grey capsule read as another kind of
         // button beside the washed ones).
         // A disabled main action is the washed one faded too: a faded solid blue with white words
-        // still read as usable in dark mode (review 12-18).
+        // still read as usable in dark mode (review).
         // Every action but the page's main one on the neutral fill, words in ink: the blue wash on
-        // every button made each page a field of blue pills (user 12-19: “颜色多并且混乱”); blue is
+        // every button made each page a field of blue pills; blue is
         // the main action's alone, as in the system's dialogs.
         Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill).opacity(0.6))
                        : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
@@ -297,7 +268,7 @@ struct ThemeButtonStyle: ButtonStyle {
         let height: CGFloat = size == .large ? 28 : small ? 20 : 24
         configuration.label
             // Words only in content: “导出诊断信息…” and “描述问题并发送…” carried symbols while every
-            // other content button did not (user 12-17). A label that chose its own style (an
+            // other content button did not. A label that chose its own style (an
             // icon-only button) keeps it; menus are not drawn by this style.
             .labelStyle(.titleOnly)
             .font(small ? DS.footnote : DS.body)
@@ -314,7 +285,7 @@ struct ThemeButtonStyle: ButtonStyle {
 extension View {
     /// Every switch in the app: the system's, at its mini size, in the theme blue. Rows mixed the
     /// regular, small and mini sizes, and a regular switch beside 13 pt text and a 14 pt symbol read
-    /// as oversized (user 12-17: “上面图标这么小 下面的开关这么大”). One size, as System Settings.
+    /// as oversized. One size, as System Settings.
     func sluiceSwitch() -> some View { toggleStyle(.switch).controlSize(.mini).tint(DS.accent) }
 
     /// Content buttons drawn by the theme (`ThemeButtonStyle`): for a page's form, an inspector,
@@ -326,14 +297,14 @@ extension View {
 /// takes the accent, each named for what it marks, as `Verdict` names the judgement colours.
 /// System controls take it through `.tint(DS.accent)` at the window root; links through
 /// `inlineLink()` or `InspectorLink`; buttons through `ThemeButtonStyle`. Labels, counts, ordinary
-/// icons, capsules and badges have no role here: they are ink (6.2).
+/// icons, capsules and badges have no role here: they are ink.
 enum AccentRole {
     /// Words that open something, where the system link would lose the colour.
     case link
     /// A switch or choice drawn by hand that is on: a pinned card's pin, the toolbar's system
     /// proxy and enhanced mode, a page state button (in the toolbar `.tint` resolves to the
-    /// system accent, so these name the theme blue, 12-12); a hand-drawn radio, check or
-    /// chosen card (12-14). Not a list's selected row (`SystemMark.selection`, 3.1) and not
+    /// system accent, so these name the theme blue); a hand-drawn radio, check or
+    /// chosen card. Not a list's selected row (`SystemMark.selection`) and not
     /// keyboard focus (`SystemMark.focus`).
     case on
     /// The notifications' unread mark.
@@ -372,7 +343,7 @@ struct ThemeChoice<Value: Hashable> {
 
 /// A choice of one value shown as its current value: the theme's
 /// capsule, as the push buttons and pull-downs beside it, in place of the system pop-up, which drew
-/// a grey bezel in content and a blue one where a window tint reached it (user, 12-15: grey, blue
+/// a grey bezel in content and a blue one where a window tint reached it (grey, blue
 /// and white buttons side by side). Each choice is a menu toggle, ticked when chosen; keyboard and
 /// VoiceOver are the menu's. With `label` it is a form row (`LabeledContent`).
 struct ThemePicker<Value: Hashable>: View {
@@ -405,7 +376,7 @@ struct ThemePicker<Value: Hashable>: View {
         } label: {
             // One text with the arrows inline, looked up in a table that does not exist: in the
             // app's own table the key "%@ %@" is a plain format, which wrote the image out as its
-            // description (VM 12-15).
+            // description.
             Text("\(Text(verbatim: current))\u{2002}\(Image(systemName: "chevron.up.chevron.down"))", tableName: "ThemePickerLabel")
         }
         .menuIndicator(.hidden)
@@ -424,7 +395,7 @@ struct ThemePicker<Value: Hashable>: View {
             .help(choice.help ?? choice.title)
         }
         // A menu's items take the styles around the menu: a settings row's hidden labels and its
-        // switch style turned every choice into a greyed, empty row that did nothing (VM 12-15).
+        // switch style turned every choice into a greyed, empty row that did nothing.
         .labelsVisibility(.visible)
         .toggleStyle(.automatic)
     }

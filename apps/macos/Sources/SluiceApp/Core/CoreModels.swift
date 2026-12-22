@@ -282,13 +282,6 @@ struct Connection: Decodable, Identifiable, Equatable {
 
     var policyChain: String { policy == outbound ? subscriptionNodeLabel(policy) : "\(subscriptionNodeLabel(policy)) → \(subscriptionNodeLabel(outbound))" }
 
-    /// One connection's bytes each way, as a detail reads them ("2.3 KB"; nothing sent is "0").
-    var byteCounts: [(String, String)] {
-        [("↑ 上传", up), ("↓ 下载", down)].compactMap { label, bytes in
-            bytes.map { (label, DisplayFormat.bytes(unsigned: $0, precision: .detail)) }
-        }
-    }
-
     func matches(_ query: String) -> Bool {
         query.isEmpty || [target, policy, outbound, subscriptionNodeLabel(outbound), process ?? ""].contains { $0.localizedCaseInsensitiveContains(query) }
     }

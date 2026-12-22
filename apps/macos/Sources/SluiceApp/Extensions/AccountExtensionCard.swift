@@ -7,7 +7,7 @@ struct AccountExtensionCard: View {
     var operationInProgress = false
     /// In its own sheet (扩展设置…): the whole card. On the page, once installed and on, only
     /// what is happening (progress, the last result): the switch, version and location sat above
-    /// the accounts every time (user 12-17).
+    /// the accounts every time.
     var inSheet = false
     @State private var showingExtensionSettings = false
     @State private var uninstalling = false

@@ -72,7 +72,7 @@ extension Core {
     /// `refreshProfiles` off the main thread, for what calls it often (the profile page appearing,
     /// the app coming to the front, the profile folder changing): it reads every profile to tell
     /// its kind, and on the main thread that was the profile page's slowest part, 300 samples of
-    /// a page switch in the VM's release build (12-19).
+    /// a page switch in the VM's release build.
     func refreshProfilesInBackground() {
         guard let store = profileStore else { return }
         let reader = ProfileReader(store: store)
@@ -93,18 +93,6 @@ extension Core {
             if profileKinds != kinds { profileKinds = kinds }
         }
         catch { fail(L("刷新配置列表"), error) }
-    }
-
-    func profilePolicySnapshot(_ name: String) async throws -> ProfilePolicySnapshot {
-        let store = try profiles()
-        let text = try store.read(name)
-        let path = store.url(for: name).path
-        guard let binary = coreBinary else { throw APIError(message: "找不到 Sluice 内核") }
-        let (status, output) = await runDownloadTool(binary.path, ["catalog", path])
-        guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        guard try store.read(name) == text else { throw APIError(message: "配置已更新，重新展开后查看") }
-        return ProfilePolicySnapshot(name: name, path: path, text: text,
-                                     catalog: try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8)))
     }
 
     func savePolicyGroup(_ group: StructuredConfig.Group, originalName: String?, usage: PolicyGroupUse,
@@ -407,7 +395,7 @@ extension Core {
         cancelAutomaticLatencyTests()
         cancelBatchNodeTest()
         for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
-        groupTestTokens = [:]; groupPendingOptions = [:]; groupTestCounts = [:]; testingGroups = []; testingTotal = 0
+        groupTestTokens = [:]; groupPendingOptions = [:]; groupTestCounts = [:]; testingGroups = []
         reloading = true; switchingProfile = name
         appendLog(level: "APP", message: "切换配置：\(store.activeName) → \(name)")
         let timing = SwitchTiming(start: "读取配置")
@@ -512,7 +500,7 @@ extension Core {
         cancelBatchNodeTest()
         nodeTestTokens = [:]; testingNodes = []
         for task in groupTestTasks.values { task.cancel() }; groupTestTasks = [:]
-        groupTestTokens = [:]; groupPendingOptions = [:]; groupTestCounts = [:]; testingGroups = []; testingTotal = 0
+        groupTestTokens = [:]; groupPendingOptions = [:]; groupTestCounts = [:]; testingGroups = []
         let cached = presentations[path]
         groups = cached?.groups ?? []; catalogGroups = cached?.catalogGroups ?? []; catalogNodes = cached?.nodes ?? []
         nodeTests = cached?.tests ?? [:]; nodeLatencies = cached?.latencies ?? [:]; automaticMeasuredAt = cached?.measuredAt ?? [:]
@@ -573,26 +561,9 @@ extension Core {
         } catch { return error.localizedDescription }
     }
 
-    func resetSubscriptionTraffic() async -> String? {
-        guard !resettingSubscriptionTraffic else { return nil }
-        resettingSubscriptionTraffic = true
-        defer { resettingSubscriptionTraffic = false }
-        let generation = monitoringID
-        do {
-            var baseline: [TrafficTotal]?
-            if state == .running, let api { baseline = try await api.stats()?.nodes }
-            guard generation == monitoringID else { return "代理状态已变化，可重试" }
-            // Invalidate every stats request started before this reset completed.
-            subscriptionTrafficRevision = UUID()
-            subscriptionTraffic.reset(nodes: baseline, run: subscriptionTrafficRun)
-            saveSubscriptionTraffic()
-            return nil
-        } catch { return error.localizedDescription }
-    }
-
     /// A deleted subscription leaves the pages, the menu and the notices at once: its status
     /// came from the core and stayed until the core had reloaded and was asked again, so the
-    /// nodes page kept an empty 机场 Alpha row for up to half a minute (user 12-17: “删除不彻底”).
+    /// nodes page kept an empty 机场 Alpha row for up to half a minute.
     func forgetSubscription(_ name: String) {
         removedSubscriptions.insert(name)
         subscriptions.removeAll { $0.group == name }
@@ -755,10 +726,6 @@ extension Core {
         pendingTakeover = pending
         requestedTakeoverActions = actions
         requestedTakeoverSystem = system
-        takeoverProgress = switch control {
-        case .enhancedMode: target == .enhanced ? "正在开启增强模式…" : "正在关闭增强模式…"
-        case .systemProxy: target == .off ? "正在关闭系统代理…" : "正在开启系统代理…"
-        }
         lastActionError = nil
         if let takeoverWorker { return takeoverWorker }
         let worker = Task {
@@ -774,7 +741,7 @@ extension Core {
                                                  actions: actions, system: system)
                 // A preflight guard can fail before the transaction's defer runs.
                 if pendingTakeover?.id == requested.id {
-                    pendingTakeover = nil; takeoverProgress = nil
+                    pendingTakeover = nil
                     if let error, lastActionError == nil { fail(L("切换代理模式"), message: error) }
                 }
             }
@@ -802,7 +769,7 @@ extension Core {
         systemProxyRefreshID = UUID()
         defer {
             suppressProblemPopup = wasSuppressingPopups
-            settingSystemProxy = false; settingEnhancedMode = false; takeoverProgress = nil
+            settingSystemProxy = false; settingEnhancedMode = false
             if pendingTakeover?.id == reservation { pendingTakeover = nil }
             refreshSystemProxy()
             scheduleAutomaticLatencyTests()
@@ -861,10 +828,7 @@ extension Core {
             // Stopping on the way to another running mode is a restart: keep the kill switch on.
             stop: { try await self.stopAndWait(holdingKillSwitch: target != .off) },
             proxy: { on in try await self.writeSystemProxy(on, using: system) },
-            progress: { step in
-                self.takeoverProgress = step
-                timing.mark(step)
-            })
+            progress: { timing.mark($0) })
         defer {
             if let summary = timing.summary(slowerThan: 1.5) {
                 appendLog(level: "APP", message: "代理模式切换耗时 \(summary)")
@@ -990,7 +954,7 @@ extension Core {
         defer { if catalogRevision == revision { loadingCatalog = false } }
         do {
             // Read to the end whoever asked: the page that did may be left meanwhile, and a read
-            // cancelled with it left “操作已取消” as an error on the next page's status line (12-19).
+            // cancelled with it left “操作已取消” as an error on the next page's status line.
             let (status, output) = await Task { await runDownloadTool(binary.path, ["catalog", path]) }.value
             guard status == 0 else { throw APIError(message: output.trimmingCharacters(in: .whitespacesAndNewlines)) }
             let catalog = try JSONDecoder().decode(SubscriptionCatalog.self, from: Data(output.utf8))
@@ -1048,7 +1012,7 @@ extension Core {
         if state == .running, let api {
             let path = configPath, generation = controlGeneration
             // The statuses are read again whether or not the update landed: a refused update
-            // still has failures to show (VM 12-12: the old statuses stayed after an error).
+            // still has failures to show (the old statuses stayed after an error).
             var failure: String?
             do { try await api.updateSubscriptions(name: only) } catch {
                 // The core refuses a name it does not know (the list changed since the inspector
@@ -1116,7 +1080,7 @@ extension Core {
         // The running core fetched a subscription itself (its own schedule, the control API): the
         // catalog the pages list and word failures from is read again, as after an update asked
         // here. Without it the nodes page kept the first failure's words and the old nodes after
-        // the source failed otherwise, and after it recovered (VM 12-17).
+        // the source failed otherwise, and after it recovered.
         if state == .running, catalogLoadedAt != nil, Self.catalogOutdated(by: fresh, was: subscriptions) {
             Task { await loadNodeCatalog(force: true) }
         }

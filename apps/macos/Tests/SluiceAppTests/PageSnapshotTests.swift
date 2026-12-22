@@ -53,10 +53,10 @@ import SluiceMenuKit
                                 isp: "Example Networks", policy: "DIRECT", provider: "test")
         }
         // Three hours back, so “N 小时前” reads the same however long rendering takes.
-        // Today at 00:05: the exit row writes a past moment as a time of day (6.7), the same
+        // Today at 00:05: the exit row writes a past moment as a time of day, the same
         // whenever the snapshot runs.
         core.ipLookupTime = { Calendar.current.startOfDay(for: Date()).addingTimeInterval(5 * 60) }
-        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi")] }
         // Nor this Mac's system proxy: the pages draw a Mac with none set.
         core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
         // Fixed times, so the log page draws the same on every run.
@@ -253,7 +253,7 @@ import SluiceMenuKit
             // No license read from this Mac (AGENTS.md: tests never read the machine's real state).
             ("diagnostics", AnyView(SendDiagnosticsSheet(accountEmail: .some(nil)))),
             // At the panel inspector column's width, as people see it (it was drawn 980 pt wide,
-            // a layout the app never shows; user, 12-15).
+            // a layout the app never shows; user).
             ("request-detail", AnyView(RequestInspector(row: DashboardRequest(sample), active: false, filter: { _ in }).frame(width: DS.panelInspectorWidth, height: 720))),
             ("guard-options-full", AnyView(EgressGuardView().frame(width: 820).padding(20))),
             ("guard-udp-choice", AnyView(VStack(alignment: .leading, spacing: 10) {
@@ -301,7 +301,7 @@ import SluiceMenuKit
             // family, which AppKit keeps in step (a page's inspector separator went in twice).
             let host = NSHostingView(rootView: page.environment(\.quotaClock, accountsNow).environment(\.windowToolbarID, "snapshot.\(name).\(dark)").environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
             // The settings window and the panel are never narrower than 860 pt (the panel since its
-            // sidebar is always there, 12-18).
+            // sidebar is always there).
             let window = SnapshotBaseline.window(width: name == "settings" || name.hasPrefix("requests") || name == "logs" ? max(860, pageWidth) : pageWidth, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
@@ -569,21 +569,10 @@ import SluiceMenuKit
         .padding(20)
     }
 
-    /// The in-page notices in their real uses: a quota near its line and used up (accounts page),
-    /// a partial guard (guard page), a failure with a close button and a sign-in wait.
-    /// The extension pages' notices as they draw there: rows of the system grouped form.
+    /// The extension pages' notices as they draw there, in rows of the system grouped form: a
+    /// failure with a close button and a sign-in wait.
     static func notices() -> some View {
         Form {
-            Section {
-                ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .session, used: 82, resetsAt: tokenNow.addingTimeInterval(8_040),
-                                                            target: "b", targetRemaining: 64),
-                                  label: { $0 == "a" ? "alex@example.com" : "team@example.com" }, now: tokenNow)
-            }
-            Section {
-                ClaudeQuotaNotice(advice: ClaudeQuotaAdvice(account: "a", window: .week, used: 100, resetsAt: tokenNow.addingTimeInterval(200_000),
-                                                            target: nil, targetRemaining: nil),
-                                  label: { _ in "alex@example.com" }, now: tokenNow)
-            }
             Section {
                 FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: "扩展操作未完成", detail: "无法写入扩展目录：权限不足") {
                     Button("关闭") {}

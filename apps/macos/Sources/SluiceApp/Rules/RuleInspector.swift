@@ -143,7 +143,7 @@ private struct RuleInspector: View {
         shown = RuleRow(id: rule.id, type: rule.type, value: rule.value, policy: subscriptionShortLabel(rule.policy), options: rule.options,
                         source: rule.source, sourceID: rule.sourceID, sourceKind: rule.sourceKind)
         // A break is offered after each comma (zero-width space), so a long line wraps between
-        // its fields, not inside a word (VM 12-12: “REJ / ECT”).
+        // its fields, not inside a word (“REJ / ECT”).
         return RuleView.line(shown).replacingOccurrences(of: "-", with: "\u{2011}").replacingOccurrences(of: ",", with: ",\u{200B}")
     }
 
@@ -152,7 +152,7 @@ private struct RuleInspector: View {
     @ViewBuilder private var ruleSetRows: some View {
         let health = FetchHealth(failure: ruleSet?.error, hasContent: ruleSet?.updated_at != nil)
         if let word = health.word {
-            // The rule set page's own words for a failed update (6.4 一个词一种颜色).
+            // The rule set page's own words for a failed update.
             LabeledContent(L("状态")) { Text(word).foregroundStyle(health.verdict.color) }
                 .appHelp(health.reason ?? "")
         }

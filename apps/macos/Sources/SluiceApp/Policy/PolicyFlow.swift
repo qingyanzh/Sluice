@@ -59,7 +59,7 @@ struct PolicyFlowWindow: View {
                     legend("arrow.left.and.right", DS.ink2, "直连")
                     legend("nosign", DS.ink2, "拒绝")
                     HStack(spacing: 4) {
-                        // The same neutral capsule as the counts on the boxes (6.4: counts are not coloured).
+                        // The same neutral capsule as the counts on the boxes (counts are not coloured).
                         Text("3").font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                             .padding(.horizontal, 8).frame(height: 18).background(.fill.tertiary, in: Capsule())
                         Text("规则数").font(DS.footnote).foregroundStyle(DS.ink2)
@@ -77,7 +77,7 @@ struct PolicyFlowWindow: View {
         }
         .frame(minWidth: 980, minHeight: 600)
         .hidingSystemToolbarTitle()
-        // Opens on the graph, not with a caret in the search field (VM 12-15), as the settings
+        // Opens on the graph, not with a caret in the search field, as the settings
         // window does; ⌘F still puts the caret there.
         .task {
             try? await Task.sleep(for: .milliseconds(80))
@@ -169,7 +169,7 @@ struct PolicyFlowLayout {
             let leaves = group.members.filter { byName[$0] == nil }
             let nodes = leaves.filter { !Outbound.isBuiltIn($0) }
             // As the policy table writes a group: its way and how many members (all of them).
-            // The count and its unit kept together: a wrap put "个" alone on a line (12-11).
+            // The count and its unit kept together: a wrap put "个" alone on a line.
             let detail = L(PolicyGroupKind.label(group.type)) + " · " + L("\(DisplayFormat.count(group.members.count)) 个").replacingOccurrences(of: " ", with: "\u{00A0}")
             add(Box(id: name, title: subscriptionShortLabel(name), detail: detail, kind: .group(group.type), column: depth[name]!, names: [name]))
             for member in group.members where byName[member] != nil { links.append(Link(from: name, to: member)) }
@@ -272,7 +272,7 @@ struct PolicyFlowCanvas: View {
     @State private var hovered: String?
 
     /// The boxes share the window's width, 216–360 pt each: at a fixed 216 pt a wide window was
-    /// half empty while names wrapped to three or four lines (VM 12-15).
+    /// half empty while names wrapped to three or four lines.
     var boxWidth: CGFloat = 236
     static func boxWidth(for viewport: CGFloat, columns: Int) -> CGFloat {
         guard viewport.isFinite, viewport > 0, columns > 0 else { return 216 }
@@ -339,7 +339,7 @@ struct PolicyFlowCanvas: View {
     }
 
     /// Each kind's symbol and colour: groups in their type's hue, nodes in teal; DIRECT and
-    /// REJECT are policy actions and take the secondary ink, no green or red (6.4).
+    /// REJECT are policy actions and take the secondary ink, no green or red.
     private func style(_ kind: PolicyFlowLayout.Kind) -> (String, Color) {
         switch kind {
         case .group(let type): (PolicyGroupKind.icon(type), PolicyGroupKind.tint(type))
@@ -360,14 +360,14 @@ struct PolicyFlowCanvas: View {
                 Image(systemName: icon).font(DS.body).fontWeight(.semibold).foregroundStyle(tint)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 2) {
-                    // Names are not cut (6.7 rule 1): a long one wraps in the box.
+                    // Names are not cut: a long one wraps in the box.
                     Text(box.title).font(DS.bodyStrong).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     // Two lines at most beside a wide badge (one line cut it: "手动选择 · 8…").
                     Text(box.detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
                 }
                 Spacer(minLength: 0)
                 if box.rules > 0 {
-                    // A count, in the text colours (6.4: counts are not coloured).
+                    // A count, in the text colours (counts are not coloured).
                     Text(box.final && box.rules == 1 ? L("最终规则") : Localization.count("%lld 条规则", box.rules))
                         .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
                         .padding(.horizontal, 8).frame(height: 18)

@@ -34,7 +34,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
                          "connectivitycheck", "connectivity-check", "connecttest", "msftncsi", "nmcheck"]
         let allowed = [
             ("SluiceApp/PolicyPresentation.swift", #"static let directProbeURL = "http://captive.apple.com/hotspot-detect.html""#),
-            ("SluiceApp/EgressGuardView.swift", #"if group.url.isEmpty { group.url = "http://www.gstatic.com/generate_204" }"#),
+            ("SluiceApp/EgressGuardEditor.swift", #"if group.url.isEmpty { group.url = "http://www.gstatic.com/generate_204" }"#),
             ("SluiceApp/PolicyGroupEditor.swift", #"SheetField(label: "延迟测试地址", prompt: "http://www.gstatic.com/generate_204", text: $group.url)"#),
         ]
         let names = try NSRegularExpression(pattern:
@@ -71,13 +71,14 @@ final class NetworkVerdictOwnerTests: XCTestCase {
     /// Each page joined this list when it moved; the old phase is gone (`testTheOldPhaseIsGone`).
     func testMovedPagesReadOnlyTheVerdict() throws {
         let moved: Set<String> = [
-            "SluiceApp/ProfileSwitcher.swift",                // sidebar profile block (2026-12-06)
+            "SluiceApp/ProfileSwitcher.swift",                // sidebar profile block
             "SluiceApp/ActivityOverview.swift",               // activity: conclusion
             "SluiceApp/ActivityView.swift",                   // activity: layout, services, traffic
             "SluiceApp/IPInfoView.swift",                     // activity: default route and exits
-            "SluiceApp/EgressGuardPresentation.swift",        // guard: conclusion and badges (2026-12-07)
-            "SluiceApp/EgressGuardView.swift",                // guard: page and block feed
-            "SluiceApp/AppEvents.swift",                      // notifications: the list's current item (2026-12-07)
+            "SluiceApp/EgressGuardPresentation.swift",        // guard: conclusion and badges
+            "SluiceApp/EgressGuardView.swift",                // guard: page
+            "SluiceApp/GuardBlocks.swift",                    // guard: block feed
+            "SluiceApp/AppEvents.swift",                      // notifications: the list's current item
             "SluiceApp/NoticeCatalog.swift",                  // notifications: lost and restored
         ]
         // The guard's own conclusion about its allowed exits (owner: the guard's status), not
@@ -108,7 +109,7 @@ final class NetworkVerdictOwnerTests: XCTestCase {
     /// reading in `Core` with the link and outage it keeps, `NetworkReading.swift`) no file
     /// reads the core's path, its layers or its `connectivity` to reach a conclusion of its own.
     func testOnlyThePresentationModelWordsTheLayers() throws {
-        let owners: Set<String> = ["SluiceApp/API.swift", "SluiceApp/NetworkVerdictPresentation.swift", "SluiceApp/NetworkReading.swift"]
+        let owners: Set<String> = ["SluiceApp/API.swift", "SluiceApp/CoreStatusModels.swift", "SluiceApp/NetworkVerdictPresentation.swift", "SluiceApp/NetworkReading.swift"]
         let tokens = try NSRegularExpression(pattern:
             #"\bcorePath\b|\bcoreConnectivity\b|\bCoreNetworkPath\b|\bCoreConnectivity\b|\bCoreReading\b|\.report\(\.(link|captive|internet|exit)\)|\.verdict\.(layer|state)\b"#)
         // `Core` keeps the reading; declaring it is not reading it.

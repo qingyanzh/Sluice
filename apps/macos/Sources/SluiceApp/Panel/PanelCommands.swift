@@ -4,7 +4,7 @@ import SwiftUI
 // items (a state button, a filter, a menu of more, as it has them). Each view only says what those
 // items do while it shows (`PanelCommands`), and the toolbar shows that view's items. A switch
 // once cost a toolbar rebuild of 120–370 ms; most of it was every kept view recomputed along with
-// it (`PanelKeptHost`), not the items, which now cost a few milliseconds (12-20).
+// it (`PanelKeptHost`), not the items, which now cost a few milliseconds.
 
 /// What the panel's toolbar items do for the view on screen, and which it has.
 @Observable @MainActor final class PanelCommands {
@@ -94,7 +94,7 @@ private struct PanelCommandsAttach: ViewModifier {
 /// and has more, the DNS view has more, the traffic and clients views none. Each item is named by
 /// what it is (pause, follow, filter, more), so a button two views share stays where it is and a
 /// switch adds or takes away only the others: named by view, 最近 → 活动 rebuilt three identical
-/// buttons (91 → 157 ms to first frame, 12-20). The search field stays.
+/// buttons (91 → 157 ms to first frame). The search field stays.
 struct PanelToolbarItems: ToolbarContent {
     let commands: PanelCommands
     let search: WindowSearch

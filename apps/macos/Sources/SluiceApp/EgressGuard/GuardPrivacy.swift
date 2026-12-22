@@ -23,13 +23,6 @@ struct GuardUDPExit: Decodable, Equatable {
 
 struct GuardPrivacyStatus: Decodable, Equatable {
     let ech: String
-    let browserState: String
-    let tcpFingerprint: String
-    let latency: String
-    let udpExitCheck: String
-    enum CodingKeys: String, CodingKey {
-        case ech, latency, browserState = "browser_state", tcpFingerprint = "tcp_fingerprint", udpExitCheck = "udp_exit_check"
-    }
 }
 
 enum GuardPrivacyText {

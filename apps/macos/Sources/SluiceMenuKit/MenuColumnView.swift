@@ -103,7 +103,7 @@ public struct MenuSystemRowMetrics: Equatable {
     public private(set) var detail: String?
     public private(set) var detailColor: NSColor
     /// A latency badge as the value (网络质量), drawn as the node rows draw theirs, at the value
-    /// column's right edge (VM 12-12: through the title's tab stop it sat mid-row).
+    /// column's right edge (through the title's tab stop it sat mid-row).
     public private(set) var latency: (text: String, milliseconds: Int?)?
     public private(set) var metrics: MenuSystemRowMetrics?
     private let selectionBackground = MenuSelectionMaterial()

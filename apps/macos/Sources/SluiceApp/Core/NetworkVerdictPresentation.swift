@@ -163,7 +163,7 @@ struct NetworkVerdictPresentation: Equatable {
     /// The line where Sluice's own state is shown too (the sidebar's profile line, the activity
     /// page's conclusion): one sentence for both, so they never disagree. Only layers 1–3; from
     /// the system's report (Sluice is not running, or its core sends no reading) Sluice's state
-    /// leads, because that it is stopped is the first fact (user 2026-12-06).
+    /// leads, because that it is stopped is the first fact.
     func waitingLine(coreState: String) -> String? {
         guard networkDown, let waitingTitle else { return nil }
         return origin == .core ? waitingTitle : coreState + " · " + waitingTitle

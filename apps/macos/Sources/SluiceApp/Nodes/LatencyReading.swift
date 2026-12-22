@@ -3,7 +3,7 @@ import SluiceMenuKit
 
 /// A latency as the app writes it beside a name: the reading alone,
 /// its colour saying the verdict, never followed by a word ("412 ms", not "412 ms · 偏慢";
-/// 2026-12-11), "失败" for a test that did not pass (its reason is the inspector's 原因 row), "—" before any reading, "正在测试…" while measuring. The words and the
+///), "失败" for a test that did not pass (its reason is the inspector's 原因 row), "—" before any reading, "正在测试…" while measuring. The words and the
 /// verdict come from `Verdict.latency`, the one latency judgement; this adds none.
 struct LatencyReading: Equatable {
     enum State: Equatable {
@@ -20,7 +20,7 @@ struct LatencyReading: Equatable {
 
     let text: String
     let state: State
-    /// A new test is running and this is the last reading, shown dimmed (6.4): one rule for every
+    /// A new test is running and this is the last reading, shown dimmed: one rule for every
     /// place a latency is written (the table kept the old reading, the inspector said
     /// "正在测试…" over it).
     var refreshing = false
@@ -30,7 +30,7 @@ struct LatencyReading: Equatable {
         return refreshing ? text + L("，正在测试…") : text
     }
     /// The reading as a badge writes it: a pass without a round trip carries the tables' neutral
-    /// dot before its dash, so it never reads as untested (6.4).
+    /// dot before its dash, so it never reads as untested.
     var badgeText: String { state == .noRoundTrip ? "• " + text : text }
 
     /// `inTable` is kept for the call sites; every place writes the reading alone now, the
@@ -51,7 +51,7 @@ struct LatencyReading: Equatable {
     var verdict: Verdict? { if case .judged(let verdict) = state { verdict } else { nil } }
 
     /// The colour in a list or table: normal in text colour, the exceptions in their verdict's,
-    /// "—" as a hint, "正在测试…" secondary (no transparency, 6.2).
+    /// "—" as a hint, "正在测试…" secondary (no transparency).
     var color: Color {
         switch state {
         case .normal: DS.ink
@@ -84,9 +84,9 @@ struct LatencyCell: View {
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
         HStack(spacing: 4) {
             if let verdict { Circle().fill(verdict.latencyFill).frame(width: 7, height: 7) }
-            // Passed without a round trip: a neutral dot, apart from "—" before any test (6.4).
+            // Passed without a round trip: a neutral dot, apart from "—" before any test.
             // In the selection-aware ink: on a selected row it turns white with the words (it
-            // nearly vanished on the blue, VM 12-15).
+            // nearly vanished on the blue, VM).
             else if reading.state == .noRoundTrip { Circle().fill(SelectionInk(base: DS.ink2)).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
                 .cellForeground(timeout ? DS.latencyPoor : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
@@ -122,14 +122,14 @@ struct LatencyCell: View {
 }
 
 extension View {
-    /// A reading being measured again: kept, dimmed (6.4). One place for every reading shown
+    /// A reading being measured again: kept, dimmed. One place for every reading shown
     /// (table, node and group inspectors): the group inspector drew it without, 12-11.
     func latencyRefreshing(_ reading: LatencyReading) -> some View {
         opacity(reading.refreshing ? 0.55 : 1).animation(.easeOut(duration: 0.2), value: reading.refreshing)
     }
 }
 
-/// The left of a status line while the core does not run (nodes and policy pages, 7.2): the
+/// The left of a status line while the core does not run (nodes and policy pages): the
 /// core's state in its own words (`Core.coreAbsence`), a spinner while it starts. Not an error:
 /// secondary ink, no verdict colour. It goes when the core runs; the readings come back with it.
 struct CoreAbsenceStatus: View {

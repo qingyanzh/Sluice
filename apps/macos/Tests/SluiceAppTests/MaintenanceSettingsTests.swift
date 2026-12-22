@@ -127,7 +127,7 @@ final class MaintenanceSettingsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: report.path))
     }
 
-    /// Cancelling the save panel exports nothing: no 已导出, no bundle left behind (VM 12-15).
+    /// Cancelling the save panel exports nothing: no 已导出, no bundle left behind.
     @MainActor
     func testCancellingTheSavePanelExportsNothing() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("diag-cancel-\(UUID().uuidString)")
