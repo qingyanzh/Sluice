@@ -12,7 +12,6 @@
   - 内核启动的工具还活着时，Helper 不能再启动内核。
   - macOS 26 上检查器把侧栏推出窗口。
 - **仓库整理**（12-22）：两轮，行为不变。解析器、订阅展开、命令行和控制 API 用新旧两个版本跑同一批输入对照，HTTPS 解密与 SOCKS5 UDP 先补测试再拆，并经独立复查。没有做：`integration.yml`（端到端、协议互通、TUN、Helper）和真机，合并后先跑它，再打包。
-- **`[Body Rewrite]` 遇到超过 8 MiB 的正文会让请求失败（502）**，不是原样放行；整理时发现，未改。
 - **CI**：全部在 GitHub 上跑，运行机最新是 macOS 26 与 Xcode 26.6，看不到 macOS 27 SDK 的问题。手动的集成套件里，端到端那组改过之后还没有跑成过（没分到运行机）。
 - **服务器**：`sluice.top` 在 Oracle ARM 主机上（`deploy/UPGRADE-GUIDE.zh.md` 第 0 节）；旧机 `203.0.115.55` 只停了 `sluice-account`，可回滚。真实邮箱注册、后台与支付未在新机上验证。
 - **测试节点**：`203.0.115.251` 上的 `sluice-node.service`（sing-box）提供 SS2022 `8388` 与 Hysteria 2 `443/UDP`。

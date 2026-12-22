@@ -518,11 +518,7 @@ extension Core {
             Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L("导出配置包"), message: error) } }
         }
         set.set(.exportDiagnostics, enabled: !DiagnosticsExporter.shared.state.isExporting) { [self] in
-            Task {
-                await DiagnosticsExporter.shared.export(api: state == .running ? api : nil, binary: coreBinary, configPath: configPath,
-                                                        report: AppDiagnosticsReport.text(core: self))
-                if case .failed(let message) = DiagnosticsExporter.shared.state { fail(L("导出诊断信息"), message: message) }
-            }
+            Task { if let error = await exportDiagnostics() { fail(L("导出诊断信息"), message: error) } }
         }
         let editable = canChangeProfile
         for (command, action) in [(AppCommand.addRule, PageAction.addRule), (.batchEditRules, .batchEditRules), (.newGroup, .newGroup),

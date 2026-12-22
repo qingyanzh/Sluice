@@ -502,6 +502,24 @@ import XCTest
         XCTAssertEqual(try row(["全局出口", "HK"]).rowBadge, .latency("77 ms", 77))
     }
 
+    /// A test that could not be carried out offers to be tried again, in its own row alone.
+    func testATestThatCouldNotRunOffersAnotherTry() throws {
+        try makeItem(config: "[Rule]\nFINAL,Proxy\n")
+        core.state = .running
+        core.groups = [group("Proxy", "select", selected: "HK", ["HK"]), group("Video", "select", selected: "HK", ["HK"])]
+        core.unfinishedGroupTests = ["Proxy"]
+        _ = blocks()
+        let title = { (name: String) in (try self.row([name, "测试延迟"]).view as? MenuLatencyTestView)?.button.title }
+        XCTAssertEqual(try title("Proxy"), "测试失败 · 点按重试")
+        XCTAssertEqual(try title("Video"), "测试延迟")
+
+        try enhancedGlobal()
+        core.batchPendingNodes = []
+        core.batchTestUnfinished = true
+        _ = blocks()
+        XCTAssertEqual(try title("全局出口"), "测试失败 · 点按重试")
+    }
+
     /// Opening the menu starts the automatic latency tests; building it ahead does not (`blocks`).
     func testOpeningStartsTheAutomaticTests() throws {
         try makeItem(config: "[Rule]\nFINAL,Proxy\n")

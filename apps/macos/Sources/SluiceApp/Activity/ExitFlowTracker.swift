@@ -196,8 +196,9 @@ struct ExitFlowTracker {
             let now = look.now, seconds = look.read?.seconds ?? 0
             if bytes > 0 { lastActive = now }
             // A run counts seconds of real traffic, not a keep-alive's few bytes (those would
-            // qualify background apps for a row). A look stands for the second before it.
-            if bytes >= runBytes * seconds {
+            // qualify background apps for a row). A look stands for the second before it; one between
+            // two reads stands for no time and has no bytes.
+            if bytes > 0, bytes >= runBytes * seconds {
                 if runStart == nil { runStart = now - seconds }
                 lastRun = now
             } else if now.timeIntervalSince(lastRun ?? .distantPast) > 2 {

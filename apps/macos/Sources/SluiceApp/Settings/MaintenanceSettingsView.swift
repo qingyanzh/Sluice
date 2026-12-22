@@ -155,12 +155,8 @@ struct DiagnosticsSettingsCard: View {
 
     private var exportButton: some View {
         Button(exporter.state.isExporting ? "正在导出…" : "导出诊断信息…", systemImage: "square.and.arrow.up") {
-            if core.lastActionError?.hasPrefix("导出诊断信息失败：") == true { core.lastActionError = nil }
-            Task {
-                await exporter.export(api: core.state == .running ? core.api : nil,
-                                      binary: core.coreBinary, configPath: core.configPath,
-                                      report: AppDiagnosticsReport.text(core: core))
-            }
+            // The card shows the outcome itself.
+            Task { _ = await core.exportDiagnostics(with: exporter) }
         }
         .glassButton(prominent: true).disabled(exporter.state.isExporting)
         // Whole at the narrowest window: the row's description wraps instead (“导出…”).

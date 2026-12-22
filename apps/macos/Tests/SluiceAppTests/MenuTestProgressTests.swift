@@ -62,6 +62,39 @@ final class MenuTestProgressTests: XCTestCase {
         XCTAssertNil(none, "A core older than the count shows no count")
     }
 
+    /// A batch asks to be tried again only when no node of it could be tested; a node that fails
+    /// its test is a reading.
+    @MainActor func testABatchIsUnfinishedOnlyWhenNoNodeCouldBeTested() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "MenuTestProgress.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let core = Core(defaults: defaults, profilesDirectory: root, discoverExisting: false)
+        func finish(_ node: String, warning: String?) {
+            let token = UUID()
+            core.nodeTestTokens[node] = token
+            core.pendingNodeResults.append(.init(node: node, token: token, path: core.configPath,
+                                                 result: NodeTestResult(node: node, outbound: nil, ok: false, connectMs: nil, latencyMs: nil,
+                                                                        status: nil, error: "failed"), warning: warning, date: Date()))
+            core.flushNodeResults()
+        }
+        core.batchPendingNodes = ["A", "B"]
+        finish("A", warning: "no core")
+        XCTAssertFalse(core.batchTestUnfinished, "still running")
+        finish("B", warning: "no core")
+        XCTAssertTrue(core.batchTestUnfinished)
+
+        core.unfinishedGroupTests = ["Proxy"]
+        finish("C", warning: nil)
+        XCTAssertFalse(core.batchTestUnfinished, "a test that was carried out: nothing is left to try again")
+        XCTAssertEqual(core.unfinishedGroupTests, [])
+
+        core.batchPendingNodes = ["A", "B"]; core.batchAnswered = false
+        finish("A", warning: nil)
+        finish("B", warning: "no core")
+        XCTAssertFalse(core.batchTestUnfinished, "one node of the batch was tested")
+    }
+
     @MainActor func testCoreGivesEachGroupItsOwnCountWhileItRuns() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

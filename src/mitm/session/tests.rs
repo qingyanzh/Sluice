@@ -165,6 +165,17 @@ async fn headers_and_bodies_are_rewritten_on_the_way_through() {
     );
 }
 
+/// A body too large to hold is passed on as it came, both ways; the headers are still rewritten.
+#[tokio::test]
+async fn a_body_over_the_rewrite_limit_passes_through_unchanged() {
+    let sent = "in".repeat(MAX_REWRITE_BODY / 2 + 1);
+    let request = Request::post("http://b3.example/a").header("content-length", sent.len()).body(full(sent.clone().into_bytes())).unwrap();
+    let [answer, record] = ask(BODIES, ["", ""], request).await;
+    let expected = format!(r#"origin POST /a ["x-added", "host"] {sent}"#);
+    assert_eq!(answer.split_once(" | ").unwrap(), (format!("200 content-length={}", expected.len()).as_str(), expected.as_str()));
+    assert!(record.starts_with("http://b3.example/a Some(200) []") && record.ends_with("None"), "{}", &record[..60]);
+}
+
 #[tokio::test]
 async fn a_script_may_change_answer_or_stop_a_request() {
     assert_eq!(

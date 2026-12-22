@@ -85,23 +85,14 @@ import XCTest
         for width: CGFloat in [880, 960, 1280, 1640, 960] {
             panel.setContentSize(NSSize(width: width, height: 720))
             controller.view.layoutSubtreeIfNeeded()
-            // The fit converges over a few run-loop turns after a large jump (1280 → 1640 was
-            // 2 pt wide at 80 ms, settled by 600 ms;).
-            try await Task.sleep(for: .milliseconds(600))
-            controller.view.layoutSubtreeIfNeeded()
+            try await Self.settle(controller.view)
             XCTAssertLessThanOrEqual(controller.view.fittingSize.width, width)
             XCTAssertLessThanOrEqual(controller.view.fittingSize.height, 720)
-            func table(in view: NSView) -> NSTableView? {
-                if let table = view as? NSTableView, table.tableColumns.count == DashboardRequestsView.columns.columns.count { return table }
-                return view.subviews.lazy.compactMap { table(in: $0) }.first
-            }
-            let tableView = try XCTUnwrap(table(in: controller.view))
+            let tableView = try XCTUnwrap(Self.requestTable(in: controller.view))
             XCTAssertEqual(tableView.numberOfRows, 240)
             let scroll = try XCTUnwrap(tableView.enclosingScrollView)
             XCTAssertEqual(scroll.scrollerStyle, scrollerStyle)
-            // The system inspector lies over the scroll view's trailing edge (its content inset).
-            let visible = scroll.contentView.bounds.width - scroll.contentInsets.left - scroll.contentInsets.right
-            XCTAssertLessThanOrEqual(tableView.frame.width, visible + 1, "at \(width): " +
+            XCTAssertLessThanOrEqual(tableView.frame.width, Self.visibleWidth(scroll) + 1, "at \(width): " +
                                      "populated tables must fit after growing and shrinking, including the vertical scroller")
             XCTAssertEqual(tableView.tableColumns.map(\.headerCell.stringValue),
                            ["时间", "客户端", "URL", "规则", "策略", "协议", "上传", "上传速率", "下载", "下载速率", "时长"].map(L),
@@ -109,6 +100,32 @@ import XCTest
             XCTAssertGreaterThan(try XCTUnwrap(tableView.enclosingScrollView).bounds.height, controller.view.bounds.height * 0.7,
                                  "Inspection controls must leave most of the window to requests")
         }
+    }
+
+    /// Waits until the table fits and has kept its width for half a second, or 15 s: the fit
+    /// converges over run-loop turns, too wide in between, for as long as the machine is busy.
+    @MainActor private static func settle(_ view: NSView) async throws {
+        let clock = ContinuousClock(), start = clock.now
+        var last: [CGFloat] = [], since = start
+        while clock.now - start < .seconds(15) {
+            view.layoutSubtreeIfNeeded()
+            if let table = requestTable(in: view), let scroll = table.enclosingScrollView {
+                let widths = [table.frame.width, visibleWidth(scroll)]
+                if widths != last { last = widths; since = clock.now }
+                if widths[0] <= widths[1] + 1, clock.now - since >= .milliseconds(500) { return }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    @MainActor private static func requestTable(in view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView, table.tableColumns.count == DashboardRequestsView.columns.columns.count { return table }
+        return view.subviews.lazy.compactMap { requestTable(in: $0) }.first
+    }
+
+    /// The system inspector lies over the scroll view's trailing edge (its content inset).
+    @MainActor private static func visibleWidth(_ scroll: NSScrollView) -> CGFloat {
+        scroll.contentView.bounds.width - scroll.contentInsets.left - scroll.contentInsets.right
     }
 
     @MainActor private static func core() throws -> (Core, () -> Void) {

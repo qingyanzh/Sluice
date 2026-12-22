@@ -111,6 +111,32 @@ final class MaintenanceSettingsTests: XCTestCase {
         XCTAssertEqual(exporter.state, .exported(file))
     }
 
+    /// The notice of a failed export goes with the next one, which says afresh how it went.
+    @MainActor
+    func testAnotherExportTakesBackTheLastFailuresNotice() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("diag-notice-\(UUID().uuidString)")
+        let suite = "MaintenanceSettings.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: folder) }
+        let core = Core(defaults: defaults, profilesDirectory: folder.appendingPathComponent("profiles"))
+        var full = true
+        let exporter = DiagnosticsExporter(present: { $0 }) { _, _, _, output in
+            if full { throw APIError(message: "磁盘空间不足") }
+            return output
+        }
+        let export = { await core.exportDiagnostics(with: exporter, reportFolder: folder) }
+        let failure = await export()
+        let error = try XCTUnwrap(failure)
+        XCTAssertEqual(error, "磁盘空间不足")
+        core.fail(L("导出诊断信息"), message: error)
+        core.fail(L("导出日志"), message: "another action")
+        XCTAssertEqual(core.events.items.count, 2)
+        full = false
+        let second = await export()
+        XCTAssertNil(second)
+        XCTAssertEqual(core.events.items.map(\.notice.subject), [L("导出日志")], "only the export's own notice goes")
+    }
+
     /// The app's report is in the log folder while the core collects it, and gone afterwards.
     @MainActor
     func testDiagnosticsWritesTheAppReportOnlyForTheExport() async throws {

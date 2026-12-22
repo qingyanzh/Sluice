@@ -360,6 +360,24 @@ import XCTest
         XCTAssertFalse(rows(m).contains("Steam"), "a few hundred bytes a second for twenty seconds: no row")
     }
 
+    /// The page looks on its own clock, so some reads are looked at twice; the second look has no
+    /// bytes and is no second of traffic.
+    func testALookWithoutANewReadCountsTowardNoRun() {
+        for (rate, expected) in [(UInt64(300), nil), (5_000, 3)] as [(UInt64, Int?)] {
+            var t = T()
+            var first: Int?
+            for second in 0..<20 {
+                let moved = T.Connection(id: 1, app: "Steam", policy: "Proxy", chain: ["Proxy"], outbound: "香港 01", up: 0, down: rate * UInt64(second))
+                for half in [0, 0.5] {
+                    let m = t.update(.init(now: t0.addingTimeInterval(Double(second) + half), measuredAt: t0.addingTimeInterval(Double(second)),
+                                           connections: [moved], defaultNode: "香港 01"))
+                    if first == nil, rows(m).contains("Steam") { first = second }
+                }
+            }
+            XCTAssertEqual(first, expected, "\(rate) B/s")
+        }
+    }
+
     func testAPausedAppReadsZeroWithinThreeSeconds() {
         var t = T()
         run(&t, from: 0, seconds: 10, [c("Telegram", "香港 01", 1_000_000)])
