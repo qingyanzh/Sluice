@@ -146,12 +146,13 @@ struct TrafficEvent: Decodable {
     let up: UInt64
     let down: UInt64
     let policies: [PolicyRate]
+    var nodes: [NodeRate]? = nil
     let totalUp: UInt64
     let totalDown: UInt64
     let active: Int
 
     enum CodingKeys: String, CodingKey {
-        case up, down, policies, active
+        case up, down, policies, nodes, active
         case timeMs = "time_ms", totalUp = "total_up", totalDown = "total_down"
     }
 }

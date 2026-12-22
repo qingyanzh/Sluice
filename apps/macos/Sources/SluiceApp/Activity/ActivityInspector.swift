@@ -222,20 +222,34 @@ struct ThisMacInspector: View {
     /// page said the same kind of facts as this inspector, in two places). Addresses in the body
     /// face with even digits, not the code face (visual direction 6).
     @State private var local: [LocalIPAddress]?
+    /// The verdict's colour only when the network is not fine (6.4).
+    static func tone(_ severity: NetworkVerdictPresentation.Severity) -> Color {
+        switch severity {
+        case .normal, .confirming: DS.ink2
+        case .waiting: Verdict.attention.color
+        case .exitProblem: Verdict.problem.color
+        }
+    }
+    /// "HTTP 6152 · SOCKS 6153": the listeners' ports.
+    static func ports(_ summary: ConfigSummary) -> String? {
+        func port(_ listen: String) -> String { listen.split(separator: ":").last.map(String.init) ?? listen }
+        let parts = [summary.httpListen.map { "HTTP " + port($0) }, summary.socksListen.map { "SOCKS " + port($0) }].compactMap { $0 }
+        return parts.isEmpty ? nil : readingLine(parts)
+    }
     @ViewBuilder private var localNetworkSection: some View {
         let local = local ?? []
         let v4 = local.first { $0.family == .ipv4 }
         let v6 = local.first { $0.family == .ipv6 }
         Section(L("本机网络")) {
             LabeledContent(L("网络")) {
-                Text(verbatim: core.networkVerdict.title).foregroundStyle(ActivityGlanceRow.tone(core.networkVerdict.severity))
+                Text(verbatim: core.networkVerdict.title).foregroundStyle(Self.tone(core.networkVerdict.severity))
             }
             LabeledContent(L("接口"), value: v4?.displayName ?? DisplayFormat.none)
             LabeledContent(L("本机 IPv4")) { Text(verbatim: v4?.address ?? DisplayFormat.none).monospacedDigit().textSelection(.enabled) }
             LabeledContent(L("本机 IPv6")) {
                 Text(verbatim: v6?.address ?? L("无")).monospacedDigit().lineLimit(1).truncationMode(.middle).textSelection(.enabled)
             }
-            if let ports = ActivityGlanceRow.ports(core.summary) {
+            if let ports = Self.ports(core.summary) {
                 LabeledContent(L("代理端口")) { Text(verbatim: ports).monospacedDigit() }
             }
         }
@@ -433,6 +447,9 @@ struct ExitInspector: View {
         header(mine)
         if isFolded { foldedSection(mine) } else { exitAddresses }
         if let guarded { guardSection(guarded) }
+        appsSection
+        // K3: the services whose last check went through this node.
+        if isNode { ServicesSection(node: exit.node) }
         if isNode {
             nodeSection
                 .task(id: "\(exit.node)\u{1F}\(core.latencyRevision)\u{1F}\(core.state == .running)") { await quality.load(exit.node, core: core) }
@@ -441,10 +458,6 @@ struct ExitInspector: View {
         if isNode, let node, let subscription = core.subscriptions.first(where: { $0.group == node.source }) {
             Section(String(format: L("来源订阅 %@"), subscriptionShortLabel(subscription.group))) { GlanceSubscription(status: subscription, titled: false) }
         }
-        trafficSection
-        // K3: the services whose last check went through this node.
-        if isNode { ServicesSection(node: exit.node) }
-        appsSection
     }
 
     /// The exits the folded card stands for, each with its rate and connections.
@@ -467,17 +480,19 @@ struct ExitInspector: View {
     }
 
     @ViewBuilder private func header(_ mine: [ActiveConnection]) -> some View {
-        let latency = isNode ? core.latencyLookup.latency(exit.node) : nil
-        // "AI › 美国 02 · Hysteria2": the group and the node as the card names it (no second flag).
-        let route = [ExitReading.route(exit) ?? (isNode ? ExitReading.nodeName(exit) : nil), (node?.kind ?? manual?.kind).map(NodeProtocolName.display)]
+        // The node by name (the list says its region), under it the group that chose it and where
+        // it comes from: "AI 策略组 · 来自订阅“魔戒”".
+        let source = [exit.group.map { String(format: L("%@ 策略组"), subscriptionShortLabel($0)) },
+                      node.map { String(format: L("来自订阅“%@”"), subscriptionShortLabel($0.source)) }]
             .compactMap { $0 }.joined(separator: " · ")
+        let total = RunTraffic.bytes(ExitReading.nodes(exit), in: stats)
         Section {
-            InspectorHeader(flag: ExitReading.flag(exit), symbol: ExitReading.symbol(exit), title: ExitReading.title(exit), detail: route, tag: ExitReading.tag(exit))
+            InspectorHeader(flag: ExitReading.flag(exit), symbol: ExitReading.symbol(exit), title: isNode ? ExitReading.nodeName(exit) : ExitReading.title(exit),
+                            detail: isNode ? source : ExitReading.line(exit), tag: ExitReading.tag(exit))
             HStack(spacing: 8) {
-                InspectorFigure(label: L("延迟"), value: LatencyReading(milliseconds: latency).text,
-                                verdict: Verdict.latency(latency)?.verdict)
-                InspectorFigure(label: L("速率"), value: flowReading(exit.rateDown, exit.rateUp))
-                InspectorFigure(label: L("连接数"), value: DisplayFormat.count(mine.count))
+                InspectorFigure(label: L("下载"), value: DisplayFormat.rate(Double(exit.rateDown)))
+                InspectorFigure(label: L("上传"), value: DisplayFormat.rate(Double(exit.rateUp)))
+                InspectorFigure(label: L("本次"), value: total == 0 ? DisplayFormat.none : DisplayFormat.bytes(unsigned: total, precision: .detail))
             }
         }
     }
@@ -561,7 +576,14 @@ struct ExitInspector: View {
         let day = quality.ledger.summary(exit.node, hours: 24, now: Date())
         let test = core.nodeTests[exit.node]
         // One node: "Node" in English (the key 节点 is the page's name, "Nodes").
+        let latency = core.latencyLookup.latency(exit.node)
         Section {
+            LabeledContent(L("延迟")) {
+                HStack(spacing: 4) {
+                    if let verdict = Verdict.latency(latency)?.verdict { Circle().fill(verdict.latencyFill).frame(width: 6, height: 6) }
+                    Text(verbatim: LatencyReading(milliseconds: latency).text).monospacedDigit()
+                }
+            }
             if let node {
                 if let server = node.server {
                     LabeledContent(L("服务器")) {
@@ -636,22 +658,6 @@ struct ExitInspector: View {
             groupRules = (try? await core.loadedRulesAndGroups(path: core.configPath).rules) ?? []
         }
         PolicyGroupMembersSection(facts: facts)
-    }
-
-    /// This run's total through the exit; the rate and connections are the header's (said once).
-    @ViewBuilder private var trafficSection: some View {
-        let ids = isFolded ? Set(exit.foldedIDs) : [exit.node]
-        let totals = stats?.nodes.filter { ids.contains($0.name) } ?? []
-        if !totals.isEmpty {
-            Section(L("流量")) {
-                LabeledContent {
-                    Text(verbatim: ActivityInspectorContent.bytes(totals.reduce(0) { $0 &+ $1.down }, totals.reduce(0) { $0 &+ $1.up }))
-                        .monospacedDigit()
-                } label: {
-                    Text(L("本次运行累计"))
-                }
-            }
-        }
     }
 
     @ViewBuilder private var appsSection: some View {
@@ -1018,5 +1024,42 @@ struct InspectorButtons<Content: View>: View {
             HStack(spacing: 8) { content() }.fixedSize()
             VStack(alignment: .leading, spacing: 8) { content() }
         }
+    }
+}
+
+/// A subscription's traffic: used of total as a bar, what is left, when it ends.
+struct GlanceSubscription: View {
+    let status: SubscriptionStatus
+    /// The name first; off where the section's title already says it (the inspector).
+    var titled = true
+    var body: some View {
+        let health = SubscriptionHealth(status)
+        let remaining = status.remainingFraction
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                if titled {
+                    Text(verbatim: subscriptionShortLabel(status.group)).font(DS.body).foregroundStyle(DS.ink).lineLimit(1)
+                }
+                Text(Localization.count("%lld 个节点", status.nodeCount)).font(titled ? DS.footnote : DS.body).foregroundStyle(DS.ink2)
+                Spacer(minLength: 8)
+                if health.verdict != .ok {
+                    Text(verbatim: health.word).font(DS.footnote).foregroundStyle(health.verdict.color)
+                } else if let date = status.expiryDate {
+                    Text(verbatim: SubscriptionHealth.expiryText(date)).font(DS.footnote).foregroundStyle(DS.ink2)
+                }
+            }
+            if let remaining {
+                QuotaBar(remaining: remaining, label: subscriptionShortLabel(status.group), fillsUsed: true)
+                HStack {
+                    Text(verbatim: DisplayFormat.bytes(unsigned: status.used ?? 0) + " / " + DisplayFormat.bytes(unsigned: status.total ?? 0))
+                    Spacer()
+                    Text(String(format: L("剩余 %@"), status.remainingPercent))
+                }
+                .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
+            } else {
+                Text(L("订阅未提供流量信息")).font(DS.footnote).foregroundStyle(DS.ink2)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

@@ -231,7 +231,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// Type tokens are macOS text styles: point sizes appear in `DS` only for the listed exceptions.
     func testTypeTokensAreTextStyles() throws {
         let tokens = try String(contentsOf: SourceTree.file("DesignSystem.swift"), encoding: .utf8)
-        let exceptions = ["navigation", "navigationSelected", "micro", "regionCode"]
+        let exceptions = ["navigation", "navigationSelected", "micro", "regionCode", "leadFigure"]
         let sized = tokens.components(separatedBy: "\n").filter { $0.contains("Font.system(size:") || $0.contains(".system(size:") }
             .filter { line in !exceptions.contains { line.contains("static let \($0) = ") } }
         XCTAssertEqual(sized, [], "point sizes in DS outside the exceptions")
@@ -557,16 +557,16 @@ final class DesignTokenLintTests: XCTestCase {
     func testAccentRolesAreUsedOnlyWhereReviewed() throws {
         let reviewed: [String: [String: Int]] = [
             // Words that open something.
-            "link": ["ActivityInspector.swift": 1, "Components.swift": 1, "ProxyChainView.swift": 1, "NodeCells.swift": 1, "UsageLayout.swift": 1],
+            "link": ["ActivityInspector.swift": 1, "Components.swift": 1, "ProxyChainView.swift": 1, "NodeCells.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
             "on": ["EgressGuardView.swift": 3,
                    "NodePicker.swift": 1, "PanelCommands.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
             // The filled part of a share or progress bar.
-            "progress": ["AccountManagementComponents.swift": 2, "UpdateWindow.swift": 1],
+            "progress": ["AccountManagementComponents.swift": 2, "ExitList.swift": 1, "RunCard.swift": 1, "UpdateWindow.swift": 1],
             // A chart's chosen mark, the one data colour.
-            "data": ["TokenUsageView.swift": 1],
+            "data": ["TokenUsageView.swift": 1, "TrafficHero.swift": 3],
         ]
         let use = try NSRegularExpression(pattern: #"AccentRole\.(\w+)"#)
         var found: [String: [String: Int]] = [:]

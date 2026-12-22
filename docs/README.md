@@ -12,7 +12,7 @@
 | `docs/architecture.md` | 现行 | 产品定位、组成、事实与决定的归属、不变量、两种后端、隐患清单、特权边界与安全模型 |
 | `docs/acceptance.md` | 现行 | 测试环境、开发机约束、发版前手工用例、目前做不到的验证 |
 | `docs/release.md` | 现行 | 打包、签名、公证、发布清单与门槛、发布历史 |
-| `docs/design/activity/README.md` | 设计稿 | 活动页定稿设计：层次、颜色、宽度适配、点按去处、实现前要解决的问题 |
+| `docs/design/activity/README.md` | 现行 | 活动页的定稿设计：层次、颜色、宽度适配、点按去处、实现时的取舍 |
 | `deploy/README.md` | 现行 | 服务器首次部署 |
 | `deploy/UPGRADE-GUIDE.zh.md` | 现行 | 生产升级：按改动选择步骤、检查与回滚 |
 | `server/README.md` | 现行 | 账户服务与网关的本地运行、配置和约束 |

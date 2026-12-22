@@ -5,7 +5,26 @@ import SwiftUI
 /// One drawing for every page (the current rates, the tokens by kind, a quota left), so a figure
 /// is never set at the size of the words around it.
 struct StatFigure: View {
-    enum Size { case hero, regular }
+    /// `lead`: the activity page's one large figure; `reading`: the lesser ones beside it.
+    enum Size {
+        case hero, regular, lead, reading
+        var number: Font {
+            switch self {
+            case .hero: DS.heroFigure
+            case .regular: DS.statFigure
+            case .lead: DS.leadFigure
+            case .reading: DS.figure
+            }
+        }
+        var unit: Font {
+            switch self {
+            case .hero: DS.usageLead
+            case .regular: DS.statLabel.weight(.medium)
+            case .lead: DS.display
+            case .reading: DS.statLabel
+            }
+        }
+    }
     let label: String
     let value: String
     var size = Size.regular
@@ -13,7 +32,7 @@ struct StatFigure: View {
     var alignment: HorizontalAlignment = .leading
 
     var body: some View {
-        VStack(alignment: alignment, spacing: 4) {
+        VStack(alignment: alignment, spacing: size == .reading ? 0 : 4) {
             Text(verbatim: label).font(DS.statLabel).foregroundStyle(DS.ink2).lineLimit(1)
             FigureWithUnit(value: value, size: size, tone: tone)
         }
@@ -37,47 +56,10 @@ struct FigureWithUnit: View {
     var body: some View {
         let parts = Self.split(value)
         let empty = value == DisplayFormat.none
-        let number = Text(verbatim: parts.number).font(size == .hero ? DS.heroFigure : DS.statFigure).foregroundStyle(empty ? DS.inkFaint : tone)
+        let number = Text(verbatim: parts.number).font(size.number).foregroundStyle(empty ? DS.inkFaint : tone)
         let unit = Text(verbatim: parts.unit.isEmpty ? "" : "\u{2009}" + parts.unit)
-            .font(size == .hero ? DS.usageLead : DS.statLabel.weight(.medium)).foregroundStyle(DS.ink2)
+            .font(size.unit).foregroundStyle(DS.ink2)
         Text("\(number)\(unit)" as LocalizedStringKey).lineLimit(1).fixedSize()
             .liveFigure(Double(parts.number.filter { $0.isNumber || $0 == "." }) ?? 0)
-    }
-}
-
-/// A row's current rates, down and up side by side ("↓ 1.9 KB/s  ↑ 2.1 KB/s"), at the size of the
-/// words around them: the number in the text ink, the arrow and unit secondary. Each reading keeps
-/// the width of the widest one ("↓ 999.9 KB/s"), so the readings of rows one under another line
-/// up and do not move as the figures change (user 12-19: one large bold figure, the larger of the
-/// two only, read too heavy). A quiet row is one faint "—".
-struct RatePair: View {
-    let down: UInt64
-    let up: UInt64
-
-    static var readingWidth: CGFloat {
-        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-        return ceil(("↓ 999.9 KB/s" as NSString).size(withAttributes: [.font: font]).width) + 2
-    }
-
-    var body: some View {
-        if down == 0 && up == 0 {
-            Text(verbatim: DisplayFormat.none).font(DS.body).foregroundStyle(DS.inkFaint)
-                .accessibilityLabel(Text("无流量"))
-        } else {
-            HStack(spacing: DS.inline) {
-                reading("↓", down)
-                reading("↑", up)
-            }
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    private func reading(_ arrow: String, _ bytes: UInt64) -> some View {
-        let parts = FigureWithUnit.split(DisplayFormat.rate(Double(bytes)))
-        let number = Text(verbatim: parts.number).foregroundStyle(DS.ink)
-        let rest = Text(verbatim: parts.unit.isEmpty ? "" : "\u{2009}" + parts.unit).foregroundStyle(DS.ink2)
-        return Text("\(Text(verbatim: arrow + " ").foregroundStyle(DS.ink2))\(number)\(rest)" as LocalizedStringKey)
-            .font(DS.body).monospacedDigit().lineLimit(1)
-            .frame(width: Self.readingWidth, alignment: .trailing)
     }
 }

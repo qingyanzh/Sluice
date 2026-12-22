@@ -14,6 +14,11 @@ struct TrafficStats: Decodable {
     /// outbound's or the group's name; nil from a core before K1. Words only through
     /// `ConnectionQualityReading`.
     var quality: [String: ConnectionQuality]? = nil
+    /// The same over every outbound's connections together; nil from a core before it.
+    var qualityTotal: ConnectionQuality? = nil
+    /// The whole run in equal spans, oldest first (the activity page's “本次” chart); empty from
+    /// a core before it.
+    var run: [TrafficRunSpan] = []
 
     var policyNames: [String] {
         Set(policies.map(\.name) + history.flatMap { $0.policies.map(\.policy) }).sorted()
@@ -32,7 +37,7 @@ struct TrafficStats: Decodable {
 }
 
 extension TrafficStats {
-    private enum CodingKeys: String, CodingKey { case up, down, active, policies, nodes, apps, history, quality }
+    private enum CodingKeys: String, CodingKey { case up, down, active, policies, nodes, apps, history, quality, run, qualityTotal = "quality_total" }
     /// One entry of `quality`, read on its own: a shape a newer core adds drops that entry, never
     /// the whole read (the totals and history ride on the same answer).
     private struct LossyQuality: Decodable {
@@ -46,7 +51,9 @@ extension TrafficStats {
                   active: try c.decode(Int.self, forKey: .active), policies: try c.decode([TrafficTotal].self, forKey: .policies),
                   nodes: try c.decode([TrafficTotal].self, forKey: .nodes), apps: try c.decodeIfPresent([AppTrafficTotal].self, forKey: .apps),
                   history: try c.decode([TrafficStatsSample].self, forKey: .history),
-                  quality: ((try? c.decodeIfPresent([String: LossyQuality].self, forKey: .quality)) ?? nil)?.compactMapValues(\.value))
+                  quality: ((try? c.decodeIfPresent([String: LossyQuality].self, forKey: .quality)) ?? nil)?.compactMapValues(\.value),
+                  qualityTotal: (try? c.decodeIfPresent(LossyQuality.self, forKey: .qualityTotal))??.value,
+                  run: (try? c.decodeIfPresent([TrafficRunSpan].self, forKey: .run)) ?? [])
     }
 }
 
@@ -74,6 +81,17 @@ struct ConnectionQuality: Decodable, Equatable {
     }
 }
 
+extension ConnectionQuality {
+    /// The summary over every outbound (`quality_total`) names none.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(outbound: try c.decodeIfPresent(String.self, forKey: .outbound) ?? "", total: try c.decode(Int.self, forKey: .total),
+                  success: try c.decode(Int.self, forKey: .success), nodeFailures: try c.decode(Int.self, forKey: .nodeFailures),
+                  successRate: try c.decodeIfPresent(Double.self, forKey: .successRate),
+                  connectMs: try c.decodeIfPresent(Double.self, forKey: .connectMs), verdict: try c.decodeIfPresent(String.self, forKey: .verdict))
+    }
+}
+
 /// One app through one exit by one policy, since the core started (`/v1/stats` `apps`).
 struct AppTrafficTotal: Decodable, Equatable {
     /// The client process's name; nil when the core never identified it.
@@ -96,10 +114,32 @@ struct TrafficStatsSample: Decodable {
     let up: UInt64
     let down: UInt64
     let policies: [PolicyRate]
+    /// By node (`DIRECT` too), only those that moved data; nil from a core before it.
+    var nodes: [NodeRate]? = nil
 
     enum CodingKeys: String, CodingKey {
         case timeMs = "time_ms"
-        case up, down, policies
+        case up, down, policies, nodes
+    }
+}
+
+struct NodeRate: Decodable, Equatable {
+    let node: String
+    let up: UInt64
+    let down: UInt64
+}
+
+/// One span of the run (`/v1/stats` `run`): bytes moved in `secs` seconds from `timeMs`.
+struct TrafficRunSpan: Decodable, Equatable {
+    let timeMs: UInt64
+    let secs: Double
+    let up: UInt64
+    let down: UInt64
+    let nodes: [NodeRate]
+
+    enum CodingKeys: String, CodingKey {
+        case timeMs = "time_ms"
+        case secs, up, down, nodes
     }
 }
 

@@ -87,7 +87,7 @@ extension Verdict {
 /// verdict as `NetworkVerdictPresentation`, the core's problem board); it adds no judgement of
 /// its own.
 struct ActivitySummary: Equatable {
-    enum Action: Equatable { case startCore, turnOnProxy, addSubscription, showSubscriptions }
+    enum Action: Equatable { case startCore, turnOnProxy, addSubscription }
 
     struct Facts: Equatable {
         var state: Core.State
@@ -111,13 +111,15 @@ struct ActivitySummary: Equatable {
         /// What needs an eye but is no problem yet, each one sentence (a subscription near its
         /// end, `SubscriptionHealth.attentionLine`).
         var attention: [String] = []
+        /// Targets that keep failing while the rest works, each a row under the conclusion.
+        var failing = 0
 
         static func == (a: Facts, b: Facts) -> Bool {
             a.state == b.state && a.proxyWithoutCore == b.proxyWithoutCore && a.takingOver == b.takingOver
                 && a.takeoverTitle == b.takeoverTitle && a.hasNodes == b.hasNodes && a.network == b.network
                 && a.problems.map(\.title) == b.problems.map(\.title) && a.problems.map(\.error) == b.problems.map(\.error)
                 && a.mode == b.mode && a.exit == b.exit && a.profile == b.profile && a.listening == b.listening
-                && a.attention == b.attention && a.problemReason == b.problemReason && a.hiddenProblems == b.hiddenProblems
+                && a.attention == b.attention && a.failing == b.failing && a.problemReason == b.problemReason && a.hiddenProblems == b.hiddenProblems
         }
     }
 
@@ -169,11 +171,14 @@ struct ActivitySummary: Equatable {
             // One problem is the conclusion itself, with its reason and its button; several are
             // counted, the worst first as the reason, each its own row below (7.4, 12-12).
             let verdict: Verdict = f.problems.contains { $0.error } ? .problem : .attention
-            if f.problems.count == 1, let only = f.problems.first {
+            if f.problems.count == 1, f.failing + f.attention.count == 0, let only = f.problems.first {
                 return .init(title: Localization.sentence(only.title), basis: f.problemReason ?? "", verdict: verdict, action: nil, problemLed: true)
             }
-            return .init(title: String(format: L("%d 个问题需要处理"), f.problems.count),
-                         basis: Localization.sentence(f.problems[0].title), verdict: verdict, action: nil)
+            if verdict == .problem {
+                return .init(title: String(format: L("%d 个问题需要处理"), f.problems.count + f.failing + f.attention.count),
+                             basis: Localization.sentence(f.problems[0].title), verdict: verdict, action: nil)
+            }
+            return watch(f)
         }
         if f.state == .starting {
             return .init(title: L("正在启动"), basis: f.profile, verdict: .checking, action: nil)
@@ -195,16 +200,20 @@ struct ActivitySummary: Equatable {
         if f.network.severity == .confirming {
             return .init(title: f.network.title, basis: f.network.basis, verdict: .checking, action: nil, help: f.network.basisHelp)
         }
+        // Targets failing now are said by the conclusion, with what else needs an eye (the
+        // approved design, 12-21: “3 件事需要注意”).
+        if f.failing > 0 { return watch(f) }
+        // Only a subscription to watch: the network is fine and the conclusion says so in its own
+        // colour, the subscription is the row under it with its button (12-18: “运行正常，1 项需要
+        // 注意” over “无待处理的问题” said two things at once, so the basis is the network alone).
         // “已联网” only when every layer is fine (a link-only report names its source instead).
-        let basis = f.network.basis
-        // The network is fine: the conclusion says so in its own colour. Something to watch (a
-        // subscription ending) is the line under it with its button, not a warning on the whole
-        // page (12-18: “运行正常，1 项需要注意” over “无待处理的问题” said two things at once).
-        if let first = f.attention.first {
-            // “无待处理的问题” would contradict the line under it: the network only.
-            return .init(title: L("运行正常"), basis: f.network.basisBesideATask, verdict: .ok, action: .showSubscriptions, next: first)
-        }
-        return .init(title: L("运行正常"), basis: basis, verdict: .ok, action: nil)
+        return .init(title: L("运行正常"), basis: f.attention.isEmpty ? f.network.basis : f.network.basisBesideATask, verdict: .ok, action: nil)
+    }
+
+    /// Several things to watch and nothing broken: counted, each its own row below.
+    private static func watch(_ f: Facts) -> ActivitySummary {
+        .init(title: Localization.count("%lld 件事需要注意", f.problems.count + f.failing + f.attention.count),
+              basis: L("网络正常，以下事项不影响其他流量"), verdict: .attention, action: nil)
     }
 }
 
@@ -374,7 +383,8 @@ extension Core {
     }
 
     /// `privacy` masks the problems' words as drawn (`PrivacyDisplay.redact`).
-    func activityFacts(problems: [AppEvent], privacy: PrivacyDisplay) -> ActivitySummary.Facts {
+    /// `failing`: the targets the page lists as failing.
+    func activityFacts(problems: [AppEvent], failing: Int = 0, privacy: PrivacyDisplay) -> ActivitySummary.Facts {
         ActivitySummary.Facts(
             state: state, proxyWithoutCore: proxyWithoutCore,
             takingOver: displayedSystemProxyOn || displayedEnhancedModeOn, takeoverTitle: takeoverDescription.title,
@@ -384,20 +394,25 @@ extension Core {
             hiddenProblems: events.hiddenProblemCount,
             mode: OutboundMode(rawValue: mode)?.title ?? mode, exit: activityExit,
             profile: URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent,
-            listening: activityListening, attention: subscriptionAttention())
+            listening: activityListening, attention: subscriptionAttention().map(\.line), failing: failing)
     }
 
     /// Subscriptions that need attention the core does not report itself, one sentence each
     /// (`SubscriptionHealth.attentionLine`). Failed updates, expired and used-up plans are the
     /// core's problems already.
-    func subscriptionAttention(now: Date = Date()) -> [String] {
-        realSubscriptions.compactMap { SubscriptionHealth.attentionLine($0, now: now) }
+    /// `used`: “46 GB / 50 GB”, where the subscription says.
+    func subscriptionAttention(now: Date = Date()) -> [(line: String, used: String?)] {
+        SubscriptionHealth.byUrgency(realSubscriptions, now: now).compactMap { status in
+            SubscriptionHealth.attentionLine(status, now: now).map { line in
+                (line, status.total.map { String(format: L("已用 %@ / %@"), DisplayFormat.bytes(unsigned: status.used ?? 0), DisplayFormat.bytes(unsigned: $0)) })
+            }
+        }
     }
 }
 
-/// The activity page's first section: the conclusion; each standing
-/// problem with its own action; the targets that keep failing; the setup steps while they are
-/// unfinished. When everything is fine it is one row.
+/// The activity page's first line, the conclusion, and under it a card of what needs the user:
+/// each standing problem with its own action, the targets that keep failing, the subscriptions
+/// near their end. When everything is fine it is the line alone.
 struct ActivityConclusion: View {
     @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
@@ -405,47 +420,39 @@ struct ActivityConclusion: View {
     @Binding var nodesIntent: NodesIntent?
     /// The targets that keep failing, held as rows by the page (`ActivityFacts.FailingHold`).
     var failing = ActivityFacts.FailingHold.Shown()
-    /// What the lead sentence says is moving now.
-    var readings: ActivityReadings?
+    /// How traffic is taken over, when it is.
+    var takeover: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.pageWidth) private var pageWidth
     @PrivacySetting private var privacy
+
+    /// At most this many problems, and as many subscriptions, are listed; the rest are counted.
+    static let rows = 3
 
     var body: some View {
         let problems = events.standingProblems
-        let summary = ActivitySummary.make(core.activityFacts(problems: problems, privacy: privacy))
-        card(summary: summary, problems: problems)
-    }
-
-    /// The page's lead: the verdict's mark and words with the one thing to do, and what is moving
-    /// now as figures at the right; under them each standing problem on a line of its own.
-    private func card(summary: ActivitySummary, problems: [AppEvent]) -> some View {
+        let summary = ActivitySummary.make(core.activityFacts(problems: problems, failing: failing.rows.count + failing.more, privacy: privacy))
         let listed = Array(problems.dropFirst(summary.problemLed ? 1 : 0))
-        let rows = untakenRow(summary) || !listed.isEmpty || !failing.rows.isEmpty || failing.more > 0
-        return VStack(alignment: .leading, spacing: 16) {
-            // The figures at the right where the page has the room, under the verdict where it
-            // has not: by the page's width, not `ViewThatFits`, which measured the verdict's line
-            // unwrapped and put the figures under it even at 1300 pt.
-            if pageWidth >= 720 {
-                HStack(alignment: .center, spacing: 32) {
-                    verdict(summary, problems: problems).frame(maxWidth: .infinity, alignment: .leading)
-                    figures
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 16) { verdict(summary, problems: problems); figures }
-            }
-            if rows {
-                Rectangle().fill(DS.hairline).frame(height: 1)
-                VStack(alignment: .leading, spacing: 12) {
-                    if untakenRow(summary) { untakenProblemRow }
-                    ForEach(listed.prefix(3)) { problem in problemRow(problem) }
-                    if listed.count > 3 {
-                        Button { core.requestedEvents = true } label: {
-                            rowLink(String(format: L("另有 %lld 项"), listed.count - 3))
-                        }
-                        .buttonStyle(.plain)
+        let subscriptions = core.state == .running ? core.subscriptionAttention() : []
+        let untaken = untakenRow(summary)
+        VStack(alignment: .leading, spacing: 12) {
+            verdict(summary, problems: problems)
+            if untaken || !listed.isEmpty || !failing.isEmpty || !subscriptions.isEmpty {
+                IssueList {
+                    if untaken { untakenProblemRow }
+                    ForEach(listed.prefix(Self.rows)) { problem in problemRow(problem) }
+                    if listed.count > Self.rows {
+                        moreRow(String(format: L("另有 %lld 项"), listed.count - Self.rows)) { core.requestedEvents = true }
                     }
-                    failingRows
+                    ForEach(failing.rows, id: \.host) { row in failingRow(row) }
+                    if failing.more > 0 {
+                        moreRow(Localization.count("另有 %lld 个正在失败的目标", failing.more)) { showFailed("") }
+                            .actionHelp("查看", detail: L("在面板中列出被拒绝或失败的请求"))
+                    }
+                    ForEach(Array(subscriptions.prefix(Self.rows).enumerated()), id: \.offset) { _, item in
+                        IssueRow(verdict: .attention, title: Localization.sentence(item.line), detail: item.used) {
+                            Button("查看订阅") { pane = .nodes }.glassButton()
+                        }
+                    }
                 }
             }
         }
@@ -455,8 +462,8 @@ struct ActivityConclusion: View {
 
     private func verdict(_ summary: ActivitySummary, problems: [AppEvent]) -> some View {
         // Several problems are listed under the count: the first is not said over itself.
-        let counted = problems.count > 1 && summary.verdict != .ok && !summary.problemLed
-        return ActivityLead(summary: summary, basis: !counted, takeover: readings?.takeover) {
+        let counted = problems.count > 1 && summary.verdict == .problem && !summary.problemLed
+        return ActivityLead(summary: summary, basis: !counted, takeover: takeover) {
             if summary.action != nil || summary.problemLed {
                 HStack(spacing: 8) {
                     actions(summary.action)
@@ -466,52 +473,22 @@ struct ActivityConclusion: View {
         }
     }
 
-    @ViewBuilder private var figures: some View {
-        if let readings {
-            HStack(alignment: .top, spacing: 32) {
-                StatFigure(label: L("下载"), value: DisplayFormat.rate(readings.down)).frame(minWidth: 88, alignment: .leading)
-                StatFigure(label: L("上传"), value: DisplayFormat.rate(readings.up)).frame(minWidth: 88, alignment: .leading)
-                StatFigure(label: L("连接"), value: DisplayFormat.count(readings.connections)).frame(minWidth: 40, alignment: .leading)
-            }
-            .fixedSize()
-        }
-    }
-
-    /// The failing rows, then one line counting the targets failing besides them (in the
-    /// problems' overflow style), in the same place whenever there are any.
-    @ViewBuilder private var failingRows: some View {
-        ForEach(failing.rows, id: \.host) { row in failingRow(row) }
-        if failing.more > 0 {
-            Button {
-                core.requestFocus = RequestFocus(requestID: nil, host: "", failedOnly: true)
-                core.showPanel(.recent)
-            } label: {
-                rowLink(Localization.count("另有 %lld 个正在失败的目标", failing.more))
-            }
-            .buttonStyle(.plain)
-            .actionHelp("查看", detail: L("在面板中列出被拒绝或失败的请求"))
-        }
+    private func showFailed(_ host: String) {
+        core.requestFocus = RequestFocus(requestID: nil, host: host, failedOnly: true)
+        core.showPanel(.recent)
     }
 
     /// A host that keeps failing, with the one action that shows its requests.
     /// A held row whose host has stopped failing is drawn in hint grey: recent, not live.
     private func failingRow(_ row: ActivityFacts.FailingHold.Row) -> some View {
-                let target = row.target
-                return HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(row.live ? Verdict.attention.fill : DS.ink2).accessibilityHidden(true)
-                    // The host may be a node's server (a node that fails): masked as one while 节点服务器 is hidden.
-                    Text(verbatim: privacy.redact(target.host)).font(DS.code).foregroundStyle(row.live ? DS.ink : DS.ink2).lineLimit(1).truncationMode(.head)
-                        .textSelection(.enabled)
-                    Text(verbatim: Self.failingDetail(target)).font(DS.footnote.monospacedDigit()).foregroundStyle(row.live ? DS.ink2 : DS.inkFaint).lineLimit(1)
-                    Spacer(minLength: 8)
-                    // The same standard button as the problems above it: one look per group (10.8).
-                    Button("查看") {
-                        core.requestFocus = RequestFocus(requestID: nil, host: target.host, failedOnly: true)
-                        core.showPanel(.recent)
-                    }
-                    .glassButton()
-                    .actionHelp("查看", detail: L("在面板中列出此主机被拒绝或失败的请求"))
-                }
+        let target = row.target
+        // The host may be a node's server (a node that fails): masked as one while 节点服务器 is hidden.
+        return IssueRow(verdict: row.live ? .attention : .neutral, title: privacy.redact(target.host), detail: Self.failingDetail(target), quiet: !row.live) {
+            // The same standard button as the problems above it: one look per group (10.8).
+            Button("查看请求") { showFailed(target.host) }
+                .glassButton()
+                .actionHelp("查看请求", detail: L("在面板中列出此主机被拒绝或失败的请求"))
+        }
     }
 
     /// "5 次失败 · 节点连接超时 · 经 香港 01" (7.4): the reason, not a verdict word. The reason
@@ -528,25 +505,13 @@ struct ActivityConclusion: View {
         return [String(format: L("%lld 次失败"), target.count), reason, via].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// A standing problem: its mark, its title from `NoticeCatalog`, and its one action.
-    @ViewBuilder private func problemRow(_ problem: AppEvent) -> some View {
+    /// A standing problem: its title and reason from `NoticeCatalog`, and its one action.
+    private func problemRow(_ problem: AppEvent) -> some View {
         let error = problem.level == .error || problem.level == .critical
-        HStack(spacing: 8) {
-            Image(systemName: error ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle((error ? Verdict.problem : Verdict.attention).fill).accessibilityHidden(true)
-            // Two lines before it truncates (a narrow window cut a long error to one), the whole
-            // title and its hint in the title's help, not the row's: the buttons have their own.
-            let title = Localization.sentence(problem.title(privacy))
-            Text(title).font(DS.body).lineLimit(2).truncationMode(.tail)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
-                .help([title, problem.hint(privacy)].compactMap { $0 }.joined(separator: "\n"))
-            Spacer(minLength: 8)
-            // Buttons keep their words: the title's priority must not squeeze them (VM round 20
-            // drew empty capsules); the title wraps instead.
-            problemButton(problem).fixedSize()
+        return IssueRow(verdict: error ? .problem : .attention, title: Localization.sentence(problem.title(privacy)), detail: problem.hint(privacy)) {
+            problemButton(problem)
             // A row can be closed (not a critical one); the conclusion still counts it.
-            if events.canClose(problem) { closeButton(problem).fixedSize() }
+            if events.canClose(problem) { closeButton(problem) }
         }
     }
 
@@ -578,22 +543,22 @@ struct ActivityConclusion: View {
     }
 
     private var untakenProblemRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "circle.dashed").foregroundStyle(DS.ink2).accessibilityHidden(true)
-            Text(L("未接管流量")).font(DS.body)
-            Text(L("开启系统代理后，流量经 Sluice 分流")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
-            Spacer(minLength: 8)
+        IssueRow(verdict: .neutral, title: L("未接管流量"), detail: L("开启系统代理后，流量经 Sluice 分流")) {
             Button("开启系统代理") { core.setSystemProxy(true) }.glassButton().disabled(!core.canRequestTakeover)
         }
     }
 
-    private func rowLink(_ title: String) -> some View {
-        HStack {
-            Text(title).font(DS.body)
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
+    private func moreRow(_ title: String, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack {
+                Text(verbatim: title).font(DS.body)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
+            }
+            .padding(.horizontal, DS.cardPadding).frame(minHeight: 36)
+            .contentShape(Rectangle())
         }
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
     }
 
     /// The page's one solid button is the one thing to do now.
@@ -611,11 +576,57 @@ struct ActivityConclusion: View {
         case .addSubscription:
             // One button (4: at most one in the lead); a single node is added from the nodes page.
             Button("添加订阅…") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
-        case .showSubscriptions:
-            Button("查看订阅") { pane = .nodes }.glassButton()
         case nil:
             EmptyView()
         }
+    }
+}
+
+/// The card of what needs the user, its rows apart by hairlines.
+struct IssueList<Rows: View>: View {
+    @ViewBuilder var rows: Rows
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Group(subviews: rows) { rows in
+                ForEach(rows.indices, id: \.self) { index in
+                    if index > 0 { CardLine() }
+                    rows[index]
+                }
+            }
+        }
+        .activityCard()
+    }
+}
+
+/// One thing that needs the user: what it is, why, and its one action at the right.
+struct IssueRow<Actions: View>: View {
+    let verdict: Verdict
+    let title: String
+    var detail: String?
+    /// No longer true, still shown a while.
+    var quiet = false
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Circle().fill(verdict.fill).frame(width: 7, height: 7).accessibilityHidden(true)
+            // Two lines before the title truncates (a narrow window cut a long error to one), the
+            // whole of it and its reason in the help.
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: title).font(DS.body).foregroundStyle(quiet ? DS.ink2 : DS.ink).lineLimit(2).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if let detail, !detail.isEmpty {
+                    Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+            .help([title, detail].compactMap { $0 }.joined(separator: "\n"))
+            // Buttons keep their words: the title's priority must not squeeze them (VM round 20
+            // drew empty capsules); the title wraps instead.
+            HStack(spacing: 8) { actions }.fixedSize()
+        }
+        .padding(.horizontal, DS.cardPadding).padding(.vertical, 8)
+        .frame(minHeight: 48)
     }
 }
 
@@ -659,16 +670,15 @@ struct ActivityLead<Actions: View>: View {
     }
 }
 
-/// The status band's readings (7.4): what the whole Mac sends now, how many apps, and how
-/// Sluice takes the traffic over. Each fact is said once on the page.
+/// The page's readings (7.4): what the whole Mac moves now and moved this run, how many apps and
+/// connections, and how Sluice takes the traffic over. Each fact is said once on the page.
 struct ActivityReadings: Equatable {
     var down: Double
     var up: Double
+    /// Both ways since the core started.
+    var total: UInt64
     var apps: Int
     var connections: Int
     /// nil when nothing is taken over: the conclusion says that, and no reading repeats it.
     var takeover: String?
-    var coverage: String
-    /// The last minute's total rate, a point a second (`Core.rateHistory`), for the lead's trace.
-    var history: [Double] = []
 }

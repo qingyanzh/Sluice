@@ -56,21 +56,40 @@ impl Window {
     }
 
     pub fn snapshot(&mut self, now: Instant) -> Summary {
-        self.expire(now);
-        let mut result = Summary { total: self.samples.len() as u64, ..Default::default() };
-        let mut times = Vec::new();
-        for sample in &self.samples {
+        let mut tally = Tally::default();
+        tally.add(self, now);
+        tally.summary()
+    }
+}
+
+/// The attempts of one window, or of several together: a median cannot be made from the windows'
+/// own medians, so the whole core's summary counts every attempt.
+#[derive(Default)]
+pub(crate) struct Tally {
+    counts: Summary,
+    times: Vec<u64>,
+}
+
+impl Tally {
+    pub fn add(&mut self, window: &mut Window, now: Instant) {
+        window.expire(now);
+        self.counts.total += window.samples.len() as u64;
+        for sample in &window.samples {
             match *sample.traffic.failure.lock() {
-                Some(f) if f.stage == crate::connection_failure::Stage::Node => result.node_failures += 1,
+                Some(f) if f.stage == crate::connection_failure::Stage::Node => self.counts.node_failures += 1,
                 Some(_) => {} // A failed target says nothing about node reliability.
                 None => {
-                    result.success += 1;
+                    self.counts.success += 1;
                     if let Some(ms) = sample.connect_ms {
-                        times.push(ms);
+                        self.times.push(ms);
                     }
                 }
             }
         }
+    }
+
+    pub fn summary(self) -> Summary {
+        let Tally { counts: mut result, mut times } = self;
         times.sort_unstable();
         if !times.is_empty() {
             let middle = times.len() / 2;

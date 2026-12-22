@@ -58,8 +58,16 @@ extension Core {
         if let stats {
             self.stats = TrafficStats(up: traffic.up, down: traffic.down, active: traffic.active,
                                       policies: stats.policies, nodes: stats.nodes, apps: stats.apps, history: policyRateHistory,
-                                      quality: stats.quality)
+                                      quality: stats.quality, qualityTotal: stats.qualityTotal, run: stats.run)
         }
+    }
+
+    /// `live` with the core's own samples for the seconds it lacks, oldest first.
+    nonisolated static func filled(_ live: [TrafficStatsSample], from core: [TrafficStatsSample]) -> [TrafficStatsSample] {
+        let have = Set(live.map(\.timeMs))
+        let missing = core.filter { !have.contains($0.timeMs) }
+        guard !missing.isEmpty else { return live }
+        return Array((live + missing).sorted { $0.timeMs < $1.timeMs }.suffix(600))
     }
 
     func sampleStats(_ api: APIClient) async {
@@ -78,11 +86,15 @@ extension Core {
                     // The core's raw policy history is authoritative while polling.
                     // A response crossing either handoff can supply metadata only.
                     policyRateHistory = Array(fresh.history.suffix(600))
+                } else {
+                    // Ticks stop while no window shows: the core kept those seconds, so the chart
+                    // has them when the page is back. Only seconds no tick brought are added.
+                    policyRateHistory = Self.filled(policyRateHistory, from: fresh.history)
                 }
                 stats = TrafficStats(up: traffic?.up ?? 0, down: traffic?.down ?? 0,
                                      active: traffic?.active ?? 0,
                                      policies: fresh.policies, nodes: fresh.nodes, apps: fresh.apps, history: policyRateHistory,
-                                     quality: fresh.quality)
+                                     quality: fresh.quality, qualityTotal: fresh.qualityTotal, run: fresh.run)
                 if !resettingSubscriptionTraffic, trafficRevision == subscriptionTrafficRevision {
                     var ledger = subscriptionTraffic
                     ledger.record(nodes: fresh.nodes, run: subscriptionTrafficRun)
@@ -310,7 +322,7 @@ extension Core {
             recordRates(up: Double(event.up), down: Double(event.down),
                         traffic: Traffic(up: event.totalUp, down: event.totalDown, active: event.active),
                         at: time, statsSample: TrafficStatsSample(timeMs: event.timeMs, up: event.up,
-                                                                down: event.down, policies: event.policies))
+                                                                down: event.down, policies: event.policies, nodes: event.nodes))
             if !recentRateObservers.isEmpty, connections.contains(where: { $0.endMs == nil && !Outbound.isReject($0.outbound) }) {
                 requestsDirty = true
             }

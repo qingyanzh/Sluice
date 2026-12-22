@@ -1,6 +1,6 @@
 //! Process-wide traffic counters. They survive config reloads. Totals are also kept per
 //! policy, per node and per app (process, exit and policy), and a 1s sampler keeps the last ten
-//! minutes of rates.
+//! minutes of rates and, coarser, the whole run (`run_history`).
 
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, VecDeque};
@@ -16,6 +16,7 @@ use crate::util::BoxStream;
 
 pub mod node_tests;
 pub(crate) mod quality;
+pub mod run_history;
 
 static UP: AtomicU64 = AtomicU64::new(0);
 static DOWN: AtomicU64 = AtomicU64::new(0);
@@ -98,13 +99,14 @@ pub fn totals(kind: Kind) -> Vec<(String, u64, u64)> {
         .collect()
 }
 
-/// One second of traffic: bytes per second in total and for each policy that moved data.
+/// One second of traffic: bytes per second in total and for each policy and node that moved data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
     pub time_ms: u64,
     pub up: u64,
     pub down: u64,
     pub policies: Vec<(String, u64, u64)>,
+    pub nodes: Vec<(String, u64, u64)>,
 }
 
 /// The last `cap` samples, oldest first, plus the totals seen at the previous tick.
@@ -113,31 +115,37 @@ pub struct Ring {
     samples: VecDeque<Sample>,
     last_total: Option<(u64, u64)>,
     last_policy: BTreeMap<String, (u64, u64)>,
+    last_node: BTreeMap<String, (u64, u64)>,
 }
 
 impl Ring {
     pub fn new(cap: usize) -> Self {
-        Ring { cap, samples: VecDeque::with_capacity(cap), last_total: None, last_policy: BTreeMap::new() }
+        Ring { cap, samples: VecDeque::with_capacity(cap), last_total: None, last_policy: BTreeMap::new(), last_node: BTreeMap::new() }
     }
 
     /// Records the change since the previous call, over `secs` seconds. The first call
     /// only sets the baseline.
-    pub fn tick(&mut self, time_ms: u64, secs: f64, total: (u64, u64), policies: &[(String, u64, u64)]) -> Option<&Sample> {
+    pub fn tick(&mut self, time_ms: u64, secs: f64, total: (u64, u64), policies: &[(String, u64, u64)], nodes: &[(String, u64, u64)]) -> Option<&Sample> {
         let rate = |now: u64, then: u64| (now.saturating_sub(then) as f64 / secs.max(0.001)).round() as u64;
         let prev_total = self.last_total.replace(total);
-        let mut per = Vec::new();
-        for (name, up, down) in policies {
-            let (pu, pd) = self.last_policy.insert(name.clone(), (*up, *down)).unwrap_or((0, 0));
-            let (ru, rd) = (rate(*up, pu), rate(*down, pd));
-            if prev_total.is_some() && (ru > 0 || rd > 0) {
-                per.push((name.clone(), ru, rd));
+        let moved = |last: &mut BTreeMap<String, (u64, u64)>, totals: &[(String, u64, u64)]| {
+            let mut per = Vec::new();
+            for (name, up, down) in totals {
+                let (pu, pd) = last.insert(name.clone(), (*up, *down)).unwrap_or((0, 0));
+                let (ru, rd) = (rate(*up, pu), rate(*down, pd));
+                if prev_total.is_some() && (ru > 0 || rd > 0) {
+                    per.push((name.clone(), ru, rd));
+                }
             }
-        }
+            per
+        };
+        let policies = moved(&mut self.last_policy, policies);
+        let nodes = moved(&mut self.last_node, nodes);
         let (pu, pd) = prev_total?;
         if self.samples.len() >= self.cap {
             self.samples.pop_front();
         }
-        self.samples.push_back(Sample { time_ms, up: rate(total.0, pu), down: rate(total.1, pd), policies: per });
+        self.samples.push_back(Sample { time_ms, up: rate(total.0, pu), down: rate(total.1, pd), policies, nodes });
         self.samples.back()
     }
 
@@ -155,8 +163,17 @@ pub fn history() -> Vec<Sample> {
 }
 
 pub fn sample_json(s: &Sample) -> String {
-    let per: Vec<String> = s.policies.iter().map(|(n, u, d)| format!("{{\"policy\":{},\"up\":{u},\"down\":{d}}}", crate::live::json_str(n))).collect();
-    format!("{{\"time_ms\":{},\"up\":{},\"down\":{},\"policies\":[{}]}}", s.time_ms, s.up, s.down, per.join(","))
+    let list = |key: &str, per: &[(String, u64, u64)]| -> String {
+        per.iter().map(|(n, u, d)| format!("{{\"{key}\":{},\"up\":{u},\"down\":{d}}}", crate::live::json_str(n))).collect::<Vec<_>>().join(",")
+    };
+    format!(
+        "{{\"time_ms\":{},\"up\":{},\"down\":{},\"policies\":[{}],\"nodes\":[{}]}}",
+        s.time_ms,
+        s.up,
+        s.down,
+        list("policy", &s.policies),
+        list("node", &s.nodes)
+    )
 }
 
 /// Starts the 1s sampler (once per process): fills the rate ring, updates each live
@@ -179,10 +196,12 @@ pub fn spawn_sampler() {
                 let secs = last.elapsed().as_secs_f64();
                 last = tokio::time::Instant::now();
                 let (up, down, active) = snapshot();
+                let (now_ms, nodes) = (crate::live::now_ms(), totals(Kind::Node));
+                run_history::record(now_ms, secs, (up, down), &nodes);
                 let sample = {
                     let mut ring = RING.lock();
                     let ring = ring.get_or_insert_with(|| Ring::new(RING_SECS));
-                    ring.tick(crate::live::now_ms(), secs, (up, down), &totals(Kind::Policy)).cloned()
+                    ring.tick(now_ms, secs, (up, down), &totals(Kind::Policy), &nodes).cloned()
                 };
                 for c in crate::live::active() {
                     let (u, d) = (c.up.load(Ordering::Relaxed), c.down.load(Ordering::Relaxed));
@@ -372,15 +391,19 @@ mod tests {
     #[test]
     fn ring_rates_and_capacity() {
         let mut r = Ring::new(3);
-        assert!(r.tick(0, 1.0, (100, 200), &[("P".into(), 10, 0)]).is_none());
-        let s = r.tick(1000, 1.0, (150, 400), &[("P".into(), 30, 0), ("Q".into(), 0, 0)]).unwrap().clone();
+        assert!(r.tick(0, 1.0, (100, 200), &[("P".into(), 10, 0)], &[("A".into(), 10, 5)]).is_none());
+        let s = r.tick(1000, 1.0, (150, 400), &[("P".into(), 30, 0), ("Q".into(), 0, 0)], &[("A".into(), 10, 5), ("B".into(), 7, 90)]).unwrap().clone();
         assert_eq!((s.up, s.down), (50, 200));
         assert_eq!(s.policies, vec![("P".to_string(), 20, 0)]);
-        let s = r.tick(1500, 0.5, (200, 400), &[("P".into(), 30, 0)]).unwrap();
+        assert_eq!(s.nodes, vec![("B".to_string(), 7, 90)], "only the nodes that moved data");
+        let j: serde_json::Value = serde_json::from_str(&sample_json(&s)).unwrap();
+        assert_eq!((j["policies"][0]["policy"].as_str(), j["nodes"][0]["node"].as_str()), (Some("P"), Some("B")));
+        assert_eq!(j["nodes"][0]["down"], 90);
+        let s = r.tick(1500, 0.5, (200, 400), &[("P".into(), 30, 0)], &[]).unwrap();
         assert_eq!((s.up, s.down), (100, 0));
         assert!(s.policies.is_empty());
-        r.tick(2000, 1.0, (200, 400), &[]);
-        r.tick(3000, 1.0, (200, 400), &[]);
+        r.tick(2000, 1.0, (200, 400), &[], &[]);
+        r.tick(3000, 1.0, (200, 400), &[], &[]);
         let all = r.samples();
         assert_eq!(all.len(), 3);
         assert_eq!(all[0].time_ms, 1500);

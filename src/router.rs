@@ -1055,6 +1055,16 @@ impl Router {
         !matches!(self.outbounds.get(node), Some(Outbound::Direct | Outbound::BoundDirect(_) | Outbound::Reject) | None)
     }
 
+    /// Every real connection of the last five minutes, whichever outbound it took.
+    pub fn connection_quality_total_json(&self) -> serde_json::Value {
+        let now = crate::stats::quality::now();
+        let mut tally = crate::stats::quality::Tally::default();
+        for window in self.connection_quality.read().values() {
+            tally.add(&mut window.lock(), now);
+        }
+        serde_json::to_value(tally.summary()).expect("quality summary serializes")
+    }
+
     /// Every concrete outbound, plus aliases for each group's currently selected leaf.
     /// Resolving from one group snapshot avoids advancing load-balancers just to read stats.
     pub fn connection_quality_json(&self) -> serde_json::Value {

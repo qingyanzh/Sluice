@@ -28,16 +28,33 @@ import XCTest
 
     func testSubscriptionsNearTheirEndAreNotedWithoutBreakingNormal() {
         let s = ActivitySummary.make(facts { $0.attention = ["订阅“机场 B”3 天后到期"] })
-        // The network is fine, so the conclusion is too (12-18): the subscription is the line
+        // The network is fine, so the conclusion is too (12-18): the subscription is a row
         // under it with its button, not a warning over the whole page.
         XCTAssertEqual(s.verdict, .ok)
-        XCTAssertEqual(s.action, .showSubscriptions)
-        XCTAssertEqual(s.next, "订阅“机场 B”3 天后到期")
+        XCTAssertNil(s.action)
+        XCTAssertNil(s.next, "said once, by its row")
         XCTAssertEqual(s.basis, "已联网")
         // A core problem still comes first; its own row carries its action.
         let withProblem = ActivitySummary.make(facts { $0.attention = ["x"]; $0.problems = [("y", true)] })
         XCTAssertEqual(withProblem.verdict, .problem)
         XCTAssertNil(withProblem.action)
+    }
+
+    /// The approved design (12-21): targets failing while the rest works are counted with whatever
+    /// else needs an eye, and the line says the rest is fine. A broken thing still says so.
+    func testThingsToWatchAreCountedTogether() {
+        let failing = ActivitySummary.make(facts { $0.failing = 1 })
+        XCTAssertEqual(failing.title, "1 件事需要注意")
+        XCTAssertEqual(failing.verdict, .attention)
+        XCTAssertEqual(failing.basis, "网络正常，以下事项不影响其他流量")
+        let three = ActivitySummary.make(facts { $0.failing = 1; $0.attention = ["x"]; $0.problems = [("y", false)] })
+        XCTAssertEqual(three.title, "3 件事需要注意")
+        XCTAssertFalse(three.problemLed, "every one of the three is a row")
+        let broken = ActivitySummary.make(facts { $0.failing = 1; $0.problems = [("y", true)] })
+        XCTAssertEqual(broken.title, "2 个问题需要处理")
+        XCTAssertEqual(broken.verdict, .problem)
+        let offline = ActivitySummary.make(facts { $0.failing = 2; $0.network = self.core(.internet, code: .internetSilent) })
+        XCTAssertEqual(offline.title, "外网不可达", "without a network the targets say nothing")
     }
 
     /// One problem is the conclusion itself, its reason the basis; several are counted with the
@@ -56,7 +73,7 @@ import XCTest
 
     func testEveryActionComesWithANextStepThatDoesNotRepeatItsButton() {
         let cases = [facts(.failed("x")), facts(.stopped) { $0.proxyWithoutCore = true },
-                     facts(.stopped) { $0.hasNodes = false }, facts { $0.takingOver = false }, facts { $0.attention = ["订阅“A”已用 95%"] }]
+                     facts(.stopped) { $0.hasNodes = false }, facts { $0.takingOver = false }]
         let buttons = ["启动 Sluice", "关闭系统代理", "添加订阅", "添加节点", "查看订阅"]
         for f in cases {
             let s = ActivitySummary.make(f)

@@ -1,0 +1,166 @@
+import SluiceMenuKit
+import SwiftUI
+
+/// The activity page's lead figure: what the Mac downloads now, large, over the chart it belongs
+/// to; what goes up, the connections and this run's total beside it as lesser readings.
+struct TrafficHero: View {
+    let readings: ActivityReadings
+    let chart: TrafficChartModel
+    /// The chosen exit's name and its share of the download; nil with none chosen.
+    var chosen: (name: String, share: Double)?
+    @Binding var span: TrafficSpan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("下载").font(DS.body).foregroundStyle(DS.ink)
+                note.font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
+                Spacer(minLength: 8)
+                GlassSegmented(options: TrafficSpan.allCases.map { ($0, $0.title, nil) }, selection: $span)
+                    .frame(width: 190)
+                    .accessibilityLabel(Text("时间范围"))
+            }
+            HStack(alignment: .bottom, spacing: 16) {
+                FigureWithUnit(value: DisplayFormat.rate(readings.down), size: .lead)
+                    .accessibilityLabel(Text(verbatim: L("下载") + " " + DisplayFormat.rate(readings.down)))
+                Spacer(minLength: 0)
+                HStack(spacing: 16) {
+                    StatFigure(label: L("上传"), value: DisplayFormat.rate(readings.up), size: .reading)
+                    Rectangle().fill(DS.hairline).frame(width: 1, height: 40)
+                    StatFigure(label: Localization.isEnglish ? "Connections" : "连接", value: DisplayFormat.count(readings.connections), size: .reading)
+                    Rectangle().fill(DS.hairline).frame(width: 1, height: 40)
+                    StatFigure(label: L("本次流量"), value: DisplayFormat.bytes(unsigned: readings.total, precision: .detail), size: .reading)
+                }
+                .fixedSize().padding(.bottom, 4)
+            }
+            .padding(.bottom, 12)
+            TrafficChart(model: chart, span: span, chosen: chosen?.name)
+        }
+        .padding(.horizontal, DS.cardPadding).padding(.vertical, 12)
+        .activityCard()
+    }
+
+    @ViewBuilder private var note: some View {
+        if let chosen {
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(AccentRole.data.color).frame(width: 8, height: 8).accessibilityHidden(true)
+                Text(verbatim: String(format: L("%@占 %@"), chosen.name, DisplayFormat.percent(chosen.share, rounding: .down)))
+            }
+        } else if !chart.bars.isEmpty {
+            Text(verbatim: String(format: L("峰值 %@，平均 %@"), DisplayFormat.rate(chart.peak), DisplayFormat.rate(chart.average)))
+        }
+    }
+}
+
+extension TrafficSpan {
+    var title: String {
+        switch self {
+        case .minute: L("1 分钟")
+        case .tenMinutes: L("10 分钟")
+        case .run: L("本次")
+        }
+    }
+}
+
+/// Bars of the download rate, the last one now. One colour means one thing: what is being looked
+/// at, the chosen exit's part of every bar, or with none chosen the bar of this moment (the figure
+/// above it). The rest is the neutral chart grey. The rate under the pointer is written over its bar.
+struct TrafficChart: View {
+    let model: TrafficChartModel
+    let span: TrafficSpan
+    var chosen: String?
+    @State private var hovered: Int?
+
+    static let height: CGFloat = 104
+    private static let axisWidth: CGFloat = 64
+
+    var body: some View {
+        let scale = TrafficChartModel.scale(peak: model.peak)
+        VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geometry in
+                let plot = max(1, geometry.size.width - Self.axisWidth)
+                Canvas { context, size in draw(in: &context, size: size, plot: plot, scale: scale) }
+                    .overlay(alignment: .topLeading) { reading(plot: plot) }
+                    .contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        if case .active(let point) = phase, point.x >= 0, point.x < plot {
+                            hovered = min(model.slots - 1, Int(point.x / plot * CGFloat(model.slots)))
+                        } else { hovered = nil }
+                    }
+            }
+            .frame(height: Self.height)
+            HStack {
+                Text(verbatim: from)
+                Spacer(minLength: 8)
+                Text("现在")
+            }
+            .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+            .padding(.trailing, Self.axisWidth)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: L("下载速度") + "，" + span.title))
+        .accessibilityValue(Text(verbatim: String(format: L("峰值 %@，平均 %@"), DisplayFormat.rate(model.peak), DisplayFormat.rate(model.average))))
+    }
+
+    /// Where the chart begins.
+    private var from: String {
+        switch span {
+        case .minute: L("60 秒前")
+        case .tenMinutes: L("10 分钟前")
+        case .run: model.bars.first.map { DisplayFormat.moment($0.start) } ?? ""
+        }
+    }
+
+    private func draw(in context: inout GraphicsContext, size: CGSize, plot: CGFloat, scale: (top: Double, lines: [Double])) {
+        let height = size.height
+        func y(_ value: Double) -> CGFloat { height - height * value / scale.top }
+        for line in scale.lines {
+            context.fill(Path(CGRect(x: 0, y: y(line), width: plot, height: 1)), with: .color(DS.hairline))
+            context.draw(Text(verbatim: DisplayFormat.rate(line)).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit(),
+                         at: CGPoint(x: size.width, y: max(8, y(line))), anchor: .trailing)
+        }
+        let place = plot / CGFloat(model.slots)
+        let width = min(12, max(1, place - 2))
+        func bar(_ slot: Int, _ value: Double) -> Path {
+            let tall = max(1, height - y(value)), radius = min(2, width / 2, tall)
+            return Path(roundedRect: CGRect(x: CGFloat(slot) * place + (place - width) / 2, y: height - tall, width: width, height: tall),
+                        cornerRadii: .init(topLeading: radius, topTrailing: radius))
+        }
+        let picked = model.hasChosen
+        for item in model.bars {
+            let now = item.slot == model.slots - 1
+            let whole = !picked && chosen == nil && now
+            context.fill(bar(item.slot, item.down), with: .color(whole ? AccentRole.data.color : hovered == item.slot ? DS.ink2 : DS.chartRest))
+            if let part = item.chosen, part > 0 { context.fill(bar(item.slot, part), with: .color(AccentRole.data.color)) }
+        }
+        context.fill(Path(CGRect(x: 0, y: height - 1, width: plot, height: 1)), with: .color(DS.hairline))
+    }
+
+    /// The bar under the pointer: when, the rate, the chosen exit's part.
+    @ViewBuilder private func reading(plot: CGFloat) -> some View {
+        if let hovered, let bar = model.bars.first(where: { $0.slot == hovered }) {
+            let middle = (CGFloat(hovered) + 0.5) * plot / CGFloat(model.slots)
+            Text(verbatim: words(bar)).font(DS.footnote).monospacedDigit().foregroundStyle(DS.formCard)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(DS.ink, in: RoundedRectangle(cornerRadius: DS.tagRadius, style: .continuous))
+                .fixedSize()
+                .alignmentGuide(.leading) { size in
+                    // Over its bar, kept whole inside the chart at either end.
+                    -min(max(0, middle - size.width / 2), max(0, plot - size.width))
+                }
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func words(_ bar: TrafficChartModel.Bar) -> String {
+        let back = model.slots - 1 - bar.slot
+        let when = switch span {
+        case _ where back == 0: L("现在")
+        case .minute: Localization.count("%lld 秒前", back)
+        case .tenMinutes: Localization.count("%lld 秒前", back * 10)
+        case .run: DisplayFormat.moment(bar.start)
+        }
+        let part = bar.chosen.flatMap { value in chosen.map { $0 + " " + DisplayFormat.rate(value) } }
+        return ([when, DisplayFormat.rate(bar.down)] + [part].compactMap { $0 }).joined(separator: " · ")
+    }
+}

@@ -35,15 +35,6 @@ import XCTest
         return events
     }
 
-    func testTrafficPastTheLastRowIsAddedUpNotDropped() {
-        let shares = (1...6).map { TrafficSourceShare(name: "S\($0)", kind: .subscription, bytes: UInt64($0)) }
-        let listed = TrafficSourceShare.listed(shares, rows: 4)
-        XCTAssertEqual(listed.count, 5)
-        XCTAssertEqual(listed.last?.kind, .other)
-        XCTAssertEqual(listed.reduce(0) { $0 + $1.bytes }, shares.reduce(0) { $0 + $1.bytes }, "the rows add up to the total")
-        XCTAssertEqual(TrafficSourceShare.listed(Array(shares.prefix(4)), rows: 4).count, 4)
-    }
-
     func testTheProxyServiceDraftKeepsEveryEdit() {
         var saved = LanSettings()
         saved.user = "a"; saved.password = "b"; saved.allowLan = true

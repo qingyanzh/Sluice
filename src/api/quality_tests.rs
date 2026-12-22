@@ -27,9 +27,11 @@ async fn k1_stats_exposes_empty_quality_without_changing_old_fields() {
     for field in ["up", "down", "active"] {
         assert!(body[field].is_number(), "{field}: {body}");
     }
-    for field in ["policies", "nodes", "apps", "history"] {
+    for field in ["policies", "nodes", "apps", "history", "run"] {
         assert!(body[field].is_array(), "{field}: {body}");
     }
+    assert_eq!(body["quality_total"]["total"], 0);
+    assert!(body["quality_total"]["success_rate"].is_null());
 }
 
 #[tokio::test]
@@ -135,6 +137,9 @@ async fn k1_node_failures_are_counted_and_group_follows_current_leaf() {
     assert_eq!(q["A"]["verdict"], "problem");
     assert_eq!(q["Outer"]["outbound"], "A");
     assert_eq!(q["Outer"]["total"], 10);
+    // Counted once in the total: a group's entry is its node's, not more connections.
+    assert_eq!(body["quality_total"]["total"], 10);
+    assert_eq!(body["quality_total"]["node_failures"], 10);
     router.select("Inner", "B").unwrap();
     let switched = stats(core).await;
     assert_eq!(switched["quality"]["Outer"]["outbound"], "B");

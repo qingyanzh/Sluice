@@ -1,8 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// The panel's traffic table (`AppTraffic`) and the activity page's traffic card
-/// (`TrafficSourceShare`): sums from fixed requests and totals.
+/// The panel's traffic table (`AppTraffic`): sums from fixed requests and totals.
 final class AppTrafficTests: XCTestCase {
     private func request(_ id: Int, _ app: String, _ policy: String, _ out: String, down: Int, up: Int = 0, open: Bool = false) -> String {
         let end = open ? "" : #","end_ms":1800000060000"#
@@ -64,20 +63,5 @@ final class AppTrafficTests: XCTestCase {
         XCTAssertEqual(chrome.children?.map(\.source), [L("手动添加"), L("链路")])
         XCTAssertEqual(rows.first { $0.app == nil }?.down, 5, "traffic of no known process still counts")
         XCTAssertNil(rows.first { $0.app == "Gemini" }, "a refused app moved nothing")
-    }
-
-    func testTrafficBySourceSumsNodesAndTheDirectCounter() throws {
-        let stats = try JSONDecoder().decode(TrafficStats.self, from: Data(#"""
-        {"up":100,"down":10000,"active":1,"policies":[],"history":[],
-         "nodes":[{"name":"美国 02","up":20,"down":4000},{"name":"日本 01","up":10,"down":1000},
-                  {"name":"自建","up":0,"down":500},{"name":"DIRECT","up":70,"down":4500},{"name":"REJECT","up":0,"down":0}]}
-        """#.utf8))
-        let shares = TrafficSourceShare.make(stats, sources: ["美国 02": "魔戒", "日本 01": "魔戒"])
-        // A hand-added node is its own row, by name, said to be hand-added (user 12-19: one
-        // 手动添加 row for many nodes did not say which).
-        XCTAssertEqual(shares.map(\.name), ["魔戒", L("直连"), "自建"])
-        XCTAssertEqual(shares.map(\.detail), [nil, nil, L("手动添加")])
-        XCTAssertEqual(shares.map(\.bytes), [5030, 4570, 500], "direct is the core's DIRECT counter, read with the nodes'")
-        XCTAssertEqual(shares.map(\.kind), [.subscription, .direct, .manual])
     }
 }

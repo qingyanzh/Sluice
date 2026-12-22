@@ -101,15 +101,18 @@
 //! `/v1/stats` is `{"up","down","active","policies":[{name,up,down}],"nodes":[{name,up,down}],
 //! "apps":[{process,outbound,policy,up,down}] (per client process, exit and policy; process null
 //! when unknown),
-//! "history":[{time_ms,up,down,policies:[{policy,up,down}]}]}`: totals in bytes since start,
+//! "history":[{time_ms,up,down,policies:[{policy,up,down}],nodes:[{node,up,down}]}],
+//! "run":[{time_ms,secs,up,down,nodes:[{node,up,down}]}]}`: totals in bytes since start,
 //! history one sample per second (bytes/s, oldest first, at most 600), with only the policies
-//! that moved data in that second.
+//! and nodes that moved data in that second. `run` is the whole run in at most 120 spans (bytes
+//! in each, `secs` long, oldest first, the last still filling); the spans widen as the run grows.
 //! `quality` is an additive map keyed by outbound or currently selected policy group:
 //! `{outbound,total,success,node_failures,success_rate,connect_ms,verdict?}` over five minutes.
 //! Target failures are in total but excluded from success_rate's denominator; REJECT is
 //! excluded entirely. connect_ms is the median successful opening time (null if unknown).
 //! verdict is omitted below ten eligible samples, or when normal cannot be established
 //! without timing. Group aliases follow the current leaf; load-balance has no single leaf.
+//! `quality_total` is the same summary over every outbound's attempts together (no `outbound`).
 //!
 //! Node tests (`Router::test_node`) give three readings, in ms, the same for every entry point:
 //! `connect_ms` until the node takes the request (DNS, TCP, the handshake with the node; never the
@@ -998,12 +1001,14 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             (
                 "200 OK",
                 format!(
-                    "{{\"up\":{up},\"down\":{down},\"active\":{active},\"policies\":{},\"nodes\":{},\"apps\":{},\"history\":[{}],\"quality\":{}}}",
+                    "{{\"up\":{up},\"down\":{down},\"active\":{active},\"policies\":{},\"nodes\":{},\"apps\":{},\"history\":[{}],\"quality\":{},\"quality_total\":{},\"run\":{}}}",
                     totals_json(crate::stats::Kind::Policy),
                     totals_json(crate::stats::Kind::Node),
                     app_totals_json(),
                     history.join(","),
-                    router.connection_quality_json()
+                    router.connection_quality_json(),
+                    router.connection_quality_total_json(),
+                    crate::stats::run_history::json()
                 ),
             )
         }

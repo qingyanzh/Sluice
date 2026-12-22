@@ -11,6 +11,9 @@ struct ActivityExitFlowSection: View {
     @Binding var selection: ActivitySelection?
     /// The tracker and the model it last built, shared with the inspector.
     let inspection: ActivityInspection
+    var stats: TrafficStats?
+    /// The page's search.
+    var filter = ""
     /// False: draw `inspection` as given, without reading the core (`ActivityView.live`).
     var live = true
     @AppStorage("activity.flow.mode") private var modeRaw = ExitFlowModel.Mode.automatic.rawValue
@@ -19,7 +22,7 @@ struct ActivityExitFlowSection: View {
 
     var body: some View {
         let model = inspection.model
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             Group {
                 if model.apps.isEmpty && model.exits.isEmpty {
                     // Nothing to draw yet: one line, not an empty diagram.
@@ -27,10 +30,7 @@ struct ActivityExitFlowSection: View {
                         .font(DS.body).foregroundStyle(DS.ink2)
                         .frame(maxWidth: .infinity, minHeight: 64)
                 } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if model.apps.isEmpty { Text(emptyText).font(DS.body).foregroundStyle(DS.ink2) }
-                        ExitList(model: model, selection: $selection) { core.showPanel(.active) }
-                    }
+                    ExitList(model: model, stats: stats, selection: $selection, filter: filter) { core.showPanel(.active) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -179,6 +179,8 @@ enum ExitReading {
             lines.append(exit.foldedIDs.prefix(8).map { subscriptionShortLabel($0) }.joined(separator: L("、")))
         }
         if let consequence = exit.guardWord?.consequence { lines.append(consequence) }
+        // The guard's word is in its consequence above; the rest of what the row only names.
+        lines += told(exit).filter { $0.text != exit.guardWord?.word && $0.text != refusals(exit) }.map(\.text)
         if exit.blockedTotal > 0 { lines.append(String(format: L("本次拦截 %lld 次，原因与记录见检查器"), Int(clamping: exit.blockedTotal))) }
         lines.append(L("点按在检查器中查看详情"))
         return lines.joined(separator: "\n")
@@ -214,12 +216,36 @@ enum ExitReading {
         let line = [route, exit.ip.map(privacy.exitIP)].compactMap { $0 }.joined(separator: " · ")
         return line.isEmpty ? nil : line
     }
-    /// `place`, without the words the title already says (“默认 · …” under 默认).
-    static func routeAndAddress(_ exit: ExitFlowModel.Exit, privacy: PrivacyDisplay) -> String? {
-        guard var place = place(exit, privacy: privacy) else { return nil }
-        let title = title(exit)
-        if place.hasPrefix(title + " · ") { place.removeFirst(title.count + 3) }
-        return place == title ? nil : place
+    /// The list's second line: “策略组 › 节点”; its part is the tag beside the name, and its
+    /// address the inspector's.
+    static func line(_ exit: ExitFlowModel.Exit) -> String {
+        switch exit.kind {
+        case .direct: return L("不经过代理节点")
+        case .folded: return L("流量较小的出口")
+        default:
+            var plain = exit
+            plain.isDefault = false
+            return route(plain) ?? nodeName(exit)
+        }
+    }
+    /// The core's names for what this row stands for: its node, or every folded one.
+    static func nodes(_ exit: ExitFlowModel.Exit) -> [String] {
+        if case .folded = exit.kind { exit.foldedIDs } else { [exit.id] }
+    }
+    /// Where a node is, by its name alone (an app's main exit): the region, 直连, or the name.
+    static func place(node: String, name: String?) -> String {
+        if Outbound.isDirect(node) { return L("直连") }
+        let name = name ?? subscriptionShortLabel(node)
+        return NodeRegion.code(for: name).map(NodeRegionFilter.name) ?? ExitInspector.withoutFlag(name)
+    }
+
+    /// The page's search: an exit by where it is, its node or group, or an app leaving through it.
+    static func matches(_ exit: ExitFlowModel.Exit, apps: [ExitFlowModel.App], filter: String) -> Bool {
+        found(filter, in: [title(exit), line(exit), nodeName(exit)] + exit.foldedIDs.map { subscriptionShortLabel($0) } + apps.map(ExitApp.name))
+    }
+    static func found(_ filter: String, in words: [String]) -> Bool {
+        let wanted = filter.trimmingCharacters(in: .whitespaces)
+        return wanted.isEmpty || words.contains { $0.localizedStandardContains(wanted) }
     }
     static func spoken(_ exit: ExitFlowModel.Exit, privacy: PrivacyDisplay) -> String {
         ([title(exit), role(exit), place(exit, privacy: privacy), flowReading(exit.rateDown, exit.rateUp)]
@@ -228,22 +254,30 @@ enum ExitReading {
     /// Line 3, only when something is out of the ordinary, in this order (7.4): the exit layer's
     /// reason, the guard's state (a check that could not run: attention; a wrong exit), the
     /// refusals, the node's real connections (K1), the services through it (K3).
-    static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] {
-        var out: [(String, Verdict)] = []
-        if let problem = exit.problem { out.append((problem, .problem)) }
+    static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] { told(exit).map { ($0.text, $0.verdict) } }
+
+    /// The same as words beside the exit's name, the worst first.
+    static func flags(_ exit: ExitFlowModel.Exit) -> [(short: String, verdict: Verdict)] {
+        told(exit).enumerated().sorted { ($0.element.verdict.weight, $0.offset) < ($1.element.verdict.weight, $1.offset) }
+            .map { ($0.element.short, $0.element.verdict) }
+    }
+
+    private static func told(_ exit: ExitFlowModel.Exit) -> [(short: String, text: String, verdict: Verdict)] {
+        var out: [(short: String, text: String, verdict: Verdict)] = []
+        if let problem = exit.problem { out.append((problem, problem, .problem)) }
         // The guard's state whenever it is not verified, neutral words in grey (7.4: “守护 · 检测中”
         // before the first check): VM round 15 saw 本次拦截 4 次 alone while the desktop card
         // read 正在检测出口 from the same `Core.guardState`.
         if let state = exit.guardWord, state.verdict != .ok {
-            out.append((state.word, state.verdict))
+            out.append((state.word, state.word, state.verdict))
         }
-        if let refusals = refusals(exit) { out.append((refusals, .problem)) }
+        if let refusals = refusals(exit) { out.append((String(format: L("拦截 %lld 次"), Int(clamping: exit.blockedTotal)), refusals, .problem)) }
         // K1: the core judged this node's real connections attention or problem.
         if let quality = exit.quality?.exception(isDirect: exit.kind == .direct, exitFailed: exit.problem != nil) {
-            out.append(quality)
+            out.append((L("质量异常"), quality.0, quality.1))
         }
         // K3: the services checked through this node that failed.
-        if let services = ServiceCheckReading.exception(exit.services) { out.append((services.text, .problem)) }
+        if let services = ServiceCheckReading.exception(exit.services) { out.append((L("服务异常"), services.text, .problem)) }
         return out
     }
 
@@ -390,32 +424,30 @@ extension View {
     }
 }
 
-/// What the exit list shows and its addresses' eye, beside the list's title: they act on the list
-/// alone, so they are not the window's toolbar items (user 12-19: “不该出现在工具栏的”).
+/// What the exit list shows, beside the list's title: it acts on the list alone, so it is not one
+/// of the window's toolbar items (user 12-19: “不该出现在工具栏的”). The list writes no address
+/// since the 12-21 design, so the eye that hides them is the inspector's, beside the addresses.
 struct ExitListOptions: View {
     @AppStorage("activity.flow.mode") private var modeRaw = ExitFlowModel.Mode.automatic.rawValue
     @AppStorage("activity.flow.pinned") private var pinnedRaw = ""
     @AppStorage("activity.flow.hidden") private var hiddenRaw = ""
     var body: some View {
-        HStack(spacing: DS.inline) {
-            PrivacyEyeButton(kind: .exitIP)
-            Menu {
-                Picker(L("显示"), selection: $modeRaw) {
-                    Text(L("自动")).tag(ExitFlowModel.Mode.automatic.rawValue)
-                    Text(L("仅显示守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
-                    Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
-                }
-                .pickerStyle(.inline).labelsHidden()
-                if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
-                    Divider()
-                    Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }
-                }
-            } label: {
-                Text(L(ExitFlowModel.Mode(rawValue: modeRaw)?.title ?? "自动"))
+        Menu {
+            Picker(L("显示"), selection: $modeRaw) {
+                Text(L("自动")).tag(ExitFlowModel.Mode.automatic.rawValue)
+                Text(L("仅显示守护")).tag(ExitFlowModel.Mode.guardedOnly.rawValue)
+                Text(L("全部应用")).tag(ExitFlowModel.Mode.all.rawValue)
             }
-            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
-            .actionHelp("显示", detail: L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
+            .pickerStyle(.inline).labelsHidden()
+            if !pinnedRaw.isEmpty || !hiddenRaw.isEmpty {
+                Divider()
+                Button(L("恢复默认显示")) { pinnedRaw = ""; hiddenRaw = "" }
+            }
+        } label: {
+            Text(L(ExitFlowModel.Mode(rawValue: modeRaw)?.title ?? "自动"))
         }
+        .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+        .actionHelp("显示", detail: L("自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个"))
         .font(DS.footnote)
     }
 }

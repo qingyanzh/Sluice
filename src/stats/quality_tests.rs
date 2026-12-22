@@ -157,3 +157,24 @@ fn answered() -> Arc<crate::conns::Traffic> {
     traffic.down.store(1, std::sync::atomic::Ordering::Relaxed);
     traffic
 }
+
+/// The whole core's median is over every attempt: 100 and 100, 100, 900 give 100, not the mean
+/// or the median of the two windows' own medians.
+#[test]
+fn the_total_counts_every_window_together() {
+    let now = Instant::now();
+    let (mut a, mut b) = (Window::default(), Window::default());
+    a.record(now, Some(900), traffic(None));
+    for _ in 0..3 {
+        b.record(now, Some(100), traffic(None));
+    }
+    b.record(now, None, traffic(Some(Stage::Node)));
+    b.record(now, None, traffic(Some(Stage::Target)));
+    let mut tally = Tally::default();
+    tally.add(&mut a, now);
+    tally.add(&mut b, now);
+    let all = tally.summary();
+    assert_eq!((all.total, all.success, all.node_failures), (6, 4, 1));
+    assert_eq!(all.connect_ms, Some(100.0));
+    assert_eq!(all.success_rate, Some(0.8));
+}

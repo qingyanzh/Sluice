@@ -73,3 +73,105 @@ enum ActivityFixture {
                                                    .init(kind: "host", name: "*.lan", purpose: "target", queries: 1)])
     static let dnsQuiet = DNSPrivacy(verdict: "proxied", facts: .init(observed: false), localCauses: [])
 }
+
+/// The approved design's sample (docs/design/activity/activity.html) in the app's own models:
+/// four exits, nine apps, one figure for each fact, so the page can be laid beside the design.
+extension ActivityFixture {
+    private struct Line { let id: UInt64, app: String, policy: String, node: String, down: UInt64, up: UInt64, total: UInt64 }
+    private static let hk = "🇭🇰 香港 01", us = "🇺🇸 美国 02", jp = "🇯🇵 日本 03"
+    /// Rates in KB/s, this run's totals in tenths of a GB.
+    private static let lines: [Line] = [
+        .init(id: 1, app: "Google Chrome", policy: "Proxy", node: hk, down: 2310, up: 60, total: 56),
+        .init(id: 2, app: "Slack", policy: "Proxy", node: hk, down: 420, up: 15, total: 7),
+        .init(id: 3, app: "Mail", policy: "Proxy", node: hk, down: 210, up: 6, total: 4),
+        .init(id: 4, app: "ChatGPT", policy: "AI", node: us, down: 860, up: 20, total: 12),
+        .init(id: 5, app: "Claude", policy: "AI", node: us, down: 310, up: 10, total: 9),
+        .init(id: 6, app: "Google Chrome", policy: "AI", node: us, down: 200, up: 4, total: 5),
+        .init(id: 7, app: "YouTube", policy: "媒体", node: jp, down: 820, up: 21, total: 32),
+        .init(id: 8, app: "WeChat", policy: "DIRECT", node: "DIRECT", down: 150, up: 4, total: 8),
+        .init(id: 9, app: "Music", policy: "DIRECT", node: "DIRECT", down: 80, up: 1, total: 4),
+        .init(id: 10, app: "Calendar", policy: "DIRECT", node: "DIRECT", down: 10, up: 1, total: 1),
+    ]
+
+    @MainActor static func design(problem: Bool = false) -> ActivityInspection {
+        let inspection = ActivityInspection()
+        var clock: TimeInterval = 0
+        inspection.uptime = { clock }
+        // Checked before and due again: the guard holds its requests until the check passes.
+        let verdict = GuardNodeVerdict(kind: problem ? .recheck : .passed, word: problem ? "待重新核实" : "已核实")
+        for second in 0..<6 {
+            let at = start.addingTimeInterval(Double(second)), moved = UInt64(second + 1) * 1024
+            let connections = lines.map { line in
+                ExitFlowTracker.Connection(id: line.id, app: line.app, policy: line.policy, chain: [line.policy], outbound: line.node,
+                                           up: moved * line.up, down: moved * line.down, opened: start)
+            }
+            var input = ExitFlowTracker.Input(now: at, measuredAt: at, connections: connections,
+                                              guards: [.init(name: "chatgpt", policy: "AI", currentNode: us, exitIPs: [us: ["198.51.100.24"]], verdicts: [us: verdict])],
+                                              defaultNode: hk, defaultIP: "203.0.113.18", defaultGroup: "Proxy")
+            // Every app by name: the fixture's nine are more than the automatic list draws.
+            input.mode = .all
+            clock = Double(second)
+            inspection.update(input, failing: problem ? [.init(host: "api.example.com", count: 5, reason: .code(.init(code: .timeout, stage: .node)), outbound: hk)] : [],
+                              animated: false)
+        }
+        return inspection
+    }
+
+    static func designStats() throws -> TrafficStats {
+        let gb: UInt64 = 1 << 30
+        func rate(_ second: Int, _ index: Int) -> Double {
+            // A minute with a dip in it, ending at the rates above.
+            let wave = 1 + 0.18 * sin(Double(second) / 7 + Double(index)) - (32...41 ~= second ? 0.28 : 0)
+            return second >= 57 ? 1 : wave * 0.92
+        }
+        func nodes(_ second: Int, seconds: UInt64) -> [[String: Any]] {
+            [hk, us, jp, "DIRECT"].enumerated().map { index, node in
+                let down = lines.filter { $0.node == node }.reduce(UInt64(0)) { $0 + $1.down }, up = lines.filter { $0.node == node }.reduce(UInt64(0)) { $0 + $1.up }
+                return ["node": node, "up": up * 1024 * seconds, "down": UInt64(Double(down * 1024 * seconds) * rate(second % 60, index))]
+            }
+        }
+        func sum(_ nodes: [[String: Any]], _ key: String) -> UInt64 { nodes.reduce(0) { $0 + ($1[key] as? UInt64 ?? 0) } }
+        // Now, not `start`: the run's length counts from the real clock.
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        let history: [[String: Any]] = (0..<600).map { i in
+            let part = nodes(i, seconds: 1)
+            return ["time_ms": now - UInt64(599 - i) * 1000, "up": sum(part, "up"), "down": sum(part, "down"), "policies": [Any](), "nodes": part]
+        }
+        let run: [[String: Any]] = (0..<100).map { i in
+            let part = nodes(i, seconds: 80)
+            return ["time_ms": now - UInt64(100 - i) * 80_000, "secs": 80.0, "up": sum(part, "up"), "down": sum(part, "down"), "nodes": part]
+        }
+        let apps: [[String: Any]] = lines.map { ["process": $0.app, "outbound": $0.node, "policy": $0.policy, "up": 0, "down": $0.total * gb / 10] }
+        let totals: [[String: Any]] = [hk, us, jp, "DIRECT"].map { node in
+            ["name": node, "up": 0, "down": lines.filter { $0.node == node }.reduce(UInt64(0)) { $0 + $1.total * gb / 10 }]
+        }
+        let body: [String: Any] = ["up": 0, "down": lines.reduce(UInt64(0)) { $0 + $1.total * gb / 10 }, "active": 23, "policies": [Any](), "nodes": totals, "apps": apps,
+                                   "history": history, "run": run, "quality": [String: Any](),
+                                   "quality_total": ["total": 857, "success": 845, "node_failures": 12, "success_rate": 0.986, "connect_ms": 82, "verdict": "ok"]]
+        return try JSONDecoder().decode(TrafficStats.self, from: JSONSerialization.data(withJSONObject: body))
+    }
+
+    /// `core` as a running Mac with the design's traffic; `problem`: its subscription ends in three days.
+    @MainActor static func fill(_ core: Core, problem: Bool) throws {
+        core.state = .running
+        core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
+        core.systemProxyOn = true
+        try (String(contentsOfFile: core.configPath, encoding: .utf8) + "\n[Proxy]\nHK = socks5, 127.0.0.1, 1080\n").write(toFile: core.configPath, atomically: true, encoding: .utf8)
+        core.refreshSummary()
+        core.receiveCoreNetwork(connectivity: nil, path: NetworkPathTests.path(verdict: .init(layer: nil, state: .ok)))
+        core.stats = try designStats()
+        core.catalogNodes = [hk, us, jp].enumerated().map { SubscriptionNode(id: $1, name: $1, source: "魔戒", kind: "Trojan", server: "n\($0).example.net", port: 443) }
+        core.nodeLatencies = [hk: 42, us: 168, jp: 88]
+        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+        core.ipLookup = { _ in throw URLError(.cannotConnectToHost) }
+        let day = 86_400, now = Int(Date().timeIntervalSince1970)
+        core.subscriptions = try JSONDecoder().decode([SubscriptionStatus].self, from: Data(#"""
+        [{"group":"魔戒","url":"x","download":200000000000,"total":352000000000,"expire":\#(now + 40 * day),"node_count":28},
+         {"group":"RESIP","url":"y","download":\#(problem ? 49_392_123_904 : 10_000_000_000),"total":53687091200,"expire":\#(now + (problem ? 3 : 60) * day - 3600),"node_count":6}]
+        """#.utf8))
+        core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data(("[" + (0..<23).map {
+            let line = lines[$0 % lines.count]
+            return #"{"id":\#($0),"start_ms":0,"network":"tcp","target":"example.com:443","rule":"MATCH","policy":"\#(line.policy)","chain":["\#(line.policy)"],"outbound":"\#(line.node)","process":"\#(line.app)","up":0,"down":0,"rate_up":0,"rate_down":0}"#
+        }.joined(separator: ",") + "]").utf8))
+    }
+}

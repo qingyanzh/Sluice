@@ -23,6 +23,7 @@ struct ActivityView: View {
     /// The page's events; nil reads the core's. Snapshots pass their own, so a fixture does not
     /// show problems that earlier fixtures left in the shared core (12-14).
     private let events: AppEvents?
+    @State private var filter = ""
 
     init(pane: Binding<Pane?>, nodesIntent: Binding<NodesIntent?>, inspection: ActivityInspection? = nil, live: Bool = true,
          events: AppEvents? = nil) {
@@ -63,7 +64,8 @@ struct ActivityView: View {
         // (`ActivityInspection.failing`): read here on every live change, they came and went.
         ActivityColumns(events: events ?? core.events, pane: $pane, nodesIntent: $nodesIntent,
                         connections: core.activeConnections, stats: core.stats,
-                        selection: $selection, inspection: inspection, live: live)
+                        selection: $selection, inspection: inspection, filter: filter, live: live)
+        .background(PageSearch(id: "activity", prompt: "筛选应用或出口", text: $filter))
         .paneHeader { PaneHeader(title: "活动", inToolbar: true) {} trailing: {} }
         // The exit flow reads live per-connection speeds: without this the core was never asked
         // for them here, and they stayed at zero.
@@ -79,9 +81,9 @@ struct ActivityView: View {
     }
 }
 
-/// The page's layout: the status band, the exit flow, and a
-/// row of three facts (this Mac's network, the subscriptions, this run's traffic), cards on the
-/// window's background; details are in the window's inspector.
+/// The page's layout (docs/design/activity/README.md): is it working, what moves now, where it
+/// leaves, and what this run came to. Each fact is written once; details of what is selected are
+/// the window's inspector.
 struct ActivityColumns: View {
     @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
@@ -91,36 +93,75 @@ struct ActivityColumns: View {
     let stats: TrafficStats?
     @Binding var selection: ActivitySelection?
     let inspection: ActivityInspection
+    /// The page's search: an app or an exit.
+    var filter = ""
     var live = true
+    /// The page's own width: the scroll view's, which its content cannot widen.
+    @State private var width: CGFloat = 0
+    /// The page's narrowest (beside the inspector) takes the tighter margin.
+    private var margin: CGFloat { width < 700 ? 16 : 24 }
+    @AppStorage("activity.chart.span") private var spanRaw = TrafficSpan.minute.rawValue
 
     var body: some View {
-        // Two cards on the window's background: the status
-        // band and the exit flow. Details of what is selected (and of the default exit) are in
-        // the window's inspector, not in more groups down the page.
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 ActivityConclusion(events: events, pane: $pane, nodesIntent: $nodesIntent, failing: inspection.failing,
-                                   readings: readings)
-                    .modifier(UsageCard())
-                UsageSection(title: L("出口"), accessory: AnyView(ExitListOptions())) {
-                    ActivityExitFlowSection(selection: $selection, inspection: inspection, live: live)
+                                   takeover: readings?.takeover)
+                if let readings {
+                    TrafficHero(readings: readings, chart: chart, chosen: chosen, span: span)
                 }
-                ActivityGlanceRow(stats: stats)
+                VStack(alignment: .leading, spacing: 0) {
+                    ActivityCardHead(title: Localization.isEnglish ? "Exits" : "出口", note: exitsNote, link: (L("策略页"), { pane = .policy })) { ExitListOptions() }
+                    ActivityExitFlowSection(selection: $selection, inspection: inspection, stats: stats, filter: filter, live: live)
+                }
+                .activityCard()
+                if readings != nil { RunCard(stats: stats, filter: filter) }
             }
-            .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 32)
-            .frame(maxWidth: 1320)
+            .environment(\.activityCardWidth, max(0, min(width, Self.widest) - margin * 2))
+            .padding(.horizontal, margin).padding(.top, 8).padding(.bottom, 16)
+            .frame(maxWidth: Self.widest)
             .frame(maxWidth: .infinity)
         }
         // The cards pass under the toolbar behind the same hard edge the Form pages get on their
         // own (a bare ScrollView here got none: cards and the title overlapped, 12-10 in the VM).
         .scrollEdgeEffectStyle(.hard, for: .top)
         .pageScroll()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
         // The settings pages' grey under white cards (12-18).
         .background(DS.formPage)
     }
 
-    /// The rates and apps from the exit flow's tracker (its smoothed readings), so the band, the
-    /// rows and the cards say the same; read from the open connections of one moment, the total
+    private static let widest: CGFloat = 1320
+
+    private var span: Binding<TrafficSpan> {
+        Binding { TrafficSpan(rawValue: spanRaw) ?? .minute } set: { spanRaw = $0.rawValue }
+    }
+
+    private var chosenExit: ExitFlowModel.Exit? {
+        guard case .exit(let id)? = selection else { return nil }
+        return inspection.model.exits.first { $0.id == id }
+    }
+
+    private var chart: TrafficChartModel {
+        .make(span.wrappedValue, history: stats?.history ?? [], run: stats?.run ?? [], chosen: chosenExit.map { Set(ExitReading.nodes($0)) })
+    }
+
+    private var chosen: (name: String, share: Double)? {
+        guard let exit = chosenExit else { return nil }
+        let down = inspection.model.exits.reduce(UInt64(0)) { $0 &+ $1.rateDown }
+        return (ExitReading.title(exit), down > 0 ? Double(exit.rateDown) / Double(down) : 0)
+    }
+
+    private var exitsNote: String {
+        let exits = inspection.model.exits.count
+        guard exits > 0 else { return "" }
+        let count = Localization.count("共 %lld 个", exits)
+        guard let apps = readings?.apps, apps > 0 else { return count }
+        return count + L("，") + Localization.count("%lld 个应用在联网", apps)
+    }
+
+    /// The rates and apps from the exit flow's tracker (its smoothed readings), so the figure, the
+    /// rows and the shares say the same; read from the open connections of one moment, the total
     /// fell to nearly zero each time connections were rebuilt. The connection count is the
     /// connections' own.
     private var readings: ActivityReadings? {
@@ -128,16 +169,15 @@ struct ActivityColumns: View {
         let takeover = core.takeoverDescription
         // Not taken over: the conclusion already says so; no takeover reading.
         let shown = takeover.on || takeover.problem != nil
-        let coverage: String = takeover.problem ?? (core.displayedEnhancedModeOn ? L("全部流量经 Sluice") : L("仅接管读取系统代理的应用"))
         // REJECT is a policy action, not traffic that leaves: counted as the exit flow counts.
         let leaving = connections.filter { !Outbound.isReject($0.outbound) }
         let rates = inspection.model.rates.values
         return ActivityReadings(down: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateDown }),
                                 up: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateUp }),
+                                total: ByteCount.adding(stats?.up ?? 0, stats?.down ?? 0),
                                 // Moving real traffic (as a row needs, 1 KB/s): a reconnect's few bytes are not activity.
                                 apps: rates.filter { Double($0.rate) >= ExitFlowTracker.runBytes }.count, connections: leaving.count,
-                                takeover: shown ? takeover.title : nil, coverage: coverage,
-                                history: core.rateHistory.map { $0.down + $0.up })
+                                takeover: shown ? takeover.title : nil)
     }
 }
 

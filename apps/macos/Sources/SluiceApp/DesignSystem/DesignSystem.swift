@@ -293,6 +293,9 @@ enum DS {
     /// Figures people come to a page for, one scale everywhere: the page's one total, the readings
     /// beside it (tokens by kind, the current rates, a quota left), and the label over each.
     static let heroFigure = Font.system(.largeTitle, design: .rounded).weight(.semibold).monospacedDigit()   // 26
+    /// The activity page's one lead figure, the download rate over its chart (the approved design,
+    /// docs/design/activity): larger than any text style, so it is a size of its own.
+    static let leadFigure = Font.system(size: 42, weight: .semibold).monospacedDigit()
     static let accountLabel = Font.caption
     static let meterHeight: CGFloat = 4
     static let statFigure = Font.system(.title2, design: .rounded).weight(.semibold).monospacedDigit()       // 17
