@@ -477,14 +477,14 @@ struct RuleConfigSheet: View {
                 }
             } else {
                 section("匹配内容") {
-                    TextField("值", text: $rule.value).textFieldStyle(.sheet)
+                    TextField("值", text: $rule.value).accessibilityLabel(L("匹配内容")).textFieldStyle(.sheet)
                 }
             }
             Divider().overlay(DS.hairline)
             section("命中后使用") { policyPicker }
             if !otherOptions.wrappedValue.isEmpty {
                 section("其他选项") {
-                    TextField("", text: otherOptions).textFieldStyle(.sheetCode)
+                    TextField("", text: otherOptions).accessibilityLabel(L("其他选项")).textFieldStyle(.sheetCode)
                     Text("配置中已有的附加参数，保持不变").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
             }
@@ -529,7 +529,7 @@ struct RuleConfigSheet: View {
             conditionEditor(kind)
             problemLine
         case .text:
-            QuietTextField(text: $rule.value, prompt: Text(kind.placeholder).foregroundStyle(DS.inkFaint))
+            QuietTextField(text: $rule.value, prompt: Text(kind.placeholder).foregroundStyle(DS.inkFaint)).accessibilityLabel(L("匹配内容"))
                 .textFieldStyle(.sheetCode)
                 .sheetInvalid(!rule.value.isEmpty && problem != nil)
             problemLine
@@ -562,7 +562,7 @@ struct RuleConfigSheet: View {
                         RuleKind.nestableKinds.filter { $0.category == category }
                             .map { SheetChoice(value: $0.id, title: "\($0.localizedTitle)  \($0.id)", section: category.title) }
                     }, placeholder: "条件类型").frame(width: 240)
-                    QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? "").foregroundStyle(DS.inkFaint))
+                    QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? "").foregroundStyle(DS.inkFaint)).accessibilityLabel(L("匹配内容"))
                         .textFieldStyle(.sheetCode)
                     Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除条件", detail: "")

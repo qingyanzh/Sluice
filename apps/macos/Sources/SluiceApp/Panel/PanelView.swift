@@ -126,7 +126,7 @@ struct PanelView: View {
             .transaction { $0.animation = nil }
             .toolbar(removing: .title)
             .toolbar {
-                // The views at the top, as Activity Monitor's; ⌘1–⌘6 as its menu.
+                // The views at the top, as Activity Monitor's; ⌘1–⌘6 while the panel is in front.
                 // The segments name the view; a title beside them only took the room the view's
                 // own items need. At the leading edge: centred, they moved sideways whenever the
                 // trailing items hid or showed on a switch, under the pointer that chose them.
@@ -176,10 +176,7 @@ struct PanelView: View {
         }
         // ⌘K is the main window's palette (an entry to the panel's views too): from here it
         // brings the main window forward with the palette open (nothing happened).
-        .focusedSceneValue(\.windowCommands, CommandSet.one(.commandPalette) {
-            core.requestedPalette = true
-            AppWindows.showPane?(nil)
-        })
+        .focusedSceneValue(\.windowCommands, windowCommands)
         .onChange(of: current, initial: true) { _, now in
             PerformanceProbe.pageAppeared("panel.\(now.rawValue)")
             if !opened.contains(now) { opened.append(now) }
@@ -200,6 +197,15 @@ struct PanelView: View {
         // The view is stored once, as the panel closes or the app quits, not on each switch.
         .onDisappear { remember() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in remember() }
+    }
+
+    private var windowCommands: CommandSet {
+        var set = CommandSet.one(.commandPalette) {
+            core.requestedPalette = true
+            AppWindows.showPane?(nil)
+        }
+        for view in RequestsViewKind.allCases { set.set(.panelView(view)) { selection.wrappedValue = view } }
+        return set
     }
 
     private struct InspectorMirror: Equatable {

@@ -288,6 +288,22 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "name icon-only buttons with actionHelp or accessibilityLabel")
     }
 
+    /// A field's title is not drawn, and where it is empty, hidden or an example VoiceOver has no
+    /// name to read (seen in the test VM: the decryption host and the ports read as nothing).
+    func testTextFieldsHaveAName() throws {
+        var found: [String] = []
+        for (name, text) in try sources() where name != "Components.swift" {
+            let lines = text.components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() {
+                let example = line.contains("TextField(\"\"") || line.contains("QuietTextField(text:") || line.contains("TextField(L(\"例如") || line.contains("TextField(\"例如")
+                let hidden = (line.contains("TextField(L(") || line.contains("SecureField(L(")) && lines[number...min(number + 1, lines.count - 1)].joined().contains(".labelsHidden()")
+                guard example || hidden else { continue }
+                if !lines[number...min(number + 4, lines.count - 1)].joined().contains(".accessibilityLabel(") { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "give the field an accessibilityLabel")
+    }
+
     /// Popovers open on the sheet surface with `onCard` set (`solidPopover`). A bare `.popover`
     /// draws the system's frosted material, and every selection inside it takes the page's warm
     /// tone instead of the card's white.

@@ -604,11 +604,11 @@ struct AccountSignInView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 field("邮箱", icon: "envelope", focused: .email) {
-                    TextField("name@example.com", text: $email).textContentType(.emailAddress)
+                    TextField("name@example.com", text: $email).accessibilityLabel(L("邮箱")).textContentType(.emailAddress)
                         .focused($focus, equals: .email).onSubmit { focus = .key }
                 }
                 field("账户密钥", icon: "key", focused: .key) {
-                    TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).font(DS.code)
+                    TextField("SLC-XXXX-XXXX-XXXX-XXXX", text: $key).accessibilityLabel(L("账户密钥")).font(DS.code)
                         .focused($focus, equals: .key).onSubmit { if canSubmit { submit() } }
                 }
                 if let error {

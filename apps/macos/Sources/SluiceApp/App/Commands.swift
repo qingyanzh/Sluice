@@ -48,6 +48,11 @@ extension AppCommand {
     static func panelView(_ view: RequestsViewKind) -> AppCommand {
         AppCommand(id: "view.panel." + view.rawValue, title: view.destinationTitle, icon: "rectangle.split.3x1")
     }
+    /// ⌘1…⌘6 for the panel's views, in the order of its switch. Only while the panel is in front,
+    /// where the pages give the numbers up (`ViewMenuItems`): the command itself has none.
+    static func panelShortcut(_ view: RequestsViewKind) -> KeyboardShortcut? {
+        RequestsViewKind.allCases.firstIndex(of: view).map { KeyboardShortcut(KeyEquivalent(Character("\($0 + 1)"))) }
+    }
 
     // 代理
     static let systemProxy = AppCommand(id: "proxy.systemProxy", title: "系统代理", icon: "network", shortcut: KeyboardShortcut("s", modifiers: [.command, .option]))
@@ -320,10 +325,15 @@ struct MenuCommandButton: View {
     let action: CommandAction?
     /// Offered by a window's page (its selection, its sheets): it waits while a sheet is open on
     /// that window, as the page behind a sheet takes no commands (HIG, Sheets).
-    var pageScoped = false
+    let pageScoped: Bool
+    /// The command's own, unless the window in front gives the keys another meaning.
+    let shortcut: KeyboardShortcut?
 
     init(_ command: AppCommand, _ action: CommandAction?, pageScoped: Bool = false) {
-        self.command = command; self.action = action; self.pageScoped = pageScoped
+        self.init(command, action, pageScoped: pageScoped, shortcut: command.shortcut)
+    }
+    init(_ command: AppCommand, _ action: CommandAction?, pageScoped: Bool = false, shortcut: KeyboardShortcut?) {
+        self.command = command; self.action = action; self.pageScoped = pageScoped; self.shortcut = shortcut
     }
 
     var body: some View {
@@ -337,7 +347,7 @@ struct MenuCommandButton: View {
                 Button(title, role: action?.destructive == true ? .destructive : nil) { run() }
             }
         }
-        .keyboardShortcut(command.shortcut)
+        .keyboardShortcut(shortcut)
         .disabled(!(action?.enabled ?? false))
     }
 

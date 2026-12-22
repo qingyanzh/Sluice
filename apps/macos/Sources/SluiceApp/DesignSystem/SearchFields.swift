@@ -54,6 +54,8 @@ struct SystemSearchField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = ClickReportingSearchField()
         field.placeholderString = L(prompt)
+        // VoiceOver reads a placeholder only while the field is empty.
+        field.setAccessibilityLabel(L(prompt))
         field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
         context.coordinator.focus = focusRequest
@@ -66,7 +68,10 @@ struct SystemSearchField: NSViewRepresentable {
         coordinator.onSubmit = onSubmit
         coordinator.onBeginEditing = onBeginEditing
         (field as? ClickReportingSearchField)?.onClick = onBeginEditing
-        if field.placeholderString != L(prompt) { field.placeholderString = L(prompt) }
+        if field.placeholderString != L(prompt) {
+            field.placeholderString = L(prompt)
+            field.setAccessibilityLabel(L(prompt))
+        }
         if field.stringValue != text { field.stringValue = text }
         if coordinator.focus != focusRequest {
             coordinator.focus = focusRequest

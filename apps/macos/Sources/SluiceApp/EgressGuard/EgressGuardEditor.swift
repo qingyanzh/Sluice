@@ -164,7 +164,7 @@ struct EgressGuardEditor: View {
                     }.padding(.top, 8)
                 }
                 HStack(spacing: 8) {
-                    TextField(L("IP 或网段，如 203.0.113.7"), text: $newExit)
+                    TextField(L("IP 或网段，如 203.0.113.7"), text: $newExit).accessibilityLabel(L("允许的出口"))
                         .textFieldStyle(.plain).codeInput(newExit).onSubmit(addExit)
                     Button("添加", action: addExit).glassButton().disabled(normalisedExit == nil)
                     Button { findingExits = true } label: { Label("检测出口 IP…", systemImage: "network") }
@@ -386,7 +386,7 @@ struct EgressGuardEditor: View {
                     Text("写入配置，可在策略页查看").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
                 Spacer(minLength: 8)
-                TextField(defaultGroupName, text: $customName)
+                TextField(defaultGroupName, text: $customName).accessibilityLabel(L("组名"))
                     .textFieldStyle(.sheet).frame(width: 236)
             }
             .padding(.vertical, 12)
@@ -558,7 +558,7 @@ struct EgressGuardEditor: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    TextField(L("添加域名，如 openai.com"), text: $newDomain).textFieldStyle(.plain).codeInput(newDomain).onSubmit(addDomain)
+                    TextField(L("添加域名，如 openai.com"), text: $newDomain).accessibilityLabel(L("添加域名")).textFieldStyle(.plain).codeInput(newDomain).onSubmit(addDomain)
                     Button("添加", action: addDomain).glassButton().disabled(normalisedDomain == nil)
                 }
                 // A guard made from an older preset: offer the apps and domains it learned since.
@@ -623,10 +623,10 @@ struct EgressGuardEditor: View {
         DisclosureGroup(isExpanded: $advanced) {
             VStack(alignment: .leading, spacing: 12) {
                 field("检测地址", hint: "返回调用方 IP 的 HTTPS URL，留空使用 ipify") {
-                    TextField(EgressGuardSettings.defaultProbe, text: $probeText).textFieldStyle(.sheetCode)
+                    TextField(EgressGuardSettings.defaultProbe, text: $probeText).accessibilityLabel(L("检测地址")).textFieldStyle(.sheetCode)
                 }
                 field("应用端口", hint: "仅守护发往这些端口的连接，留空为全部") {
-                    TextField(L("全部端口"), text: $portsText).textFieldStyle(.sheetCode)
+                    TextField(L("全部端口"), text: $portsText).accessibilityLabel(L("应用端口")).textFieldStyle(.sheetCode)
                 }
                 field("UDP 与 HTTP/3", hint: "UDP 出口独立验证，与 TCP 不一致时拦截") {
                     GuardUDPModePicker(mode: $entry.udpMode)

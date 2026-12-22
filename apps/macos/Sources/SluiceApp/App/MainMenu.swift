@@ -74,15 +74,21 @@ private struct ViewMenuItems: View {
 
     var body: some View {
         let actions = core.globalCommands.merging(window).merging(page)
+        // The panel offers its own views as window commands: the numbers are theirs while it is in front.
+        let panelInFront = window?[.panelView(.recent)] != nil
         Divider()
-        ForEach(Pane.numbered) { pane in MenuCommandButton(.page(pane), actions[.page(pane)], pageScoped: window != nil) }
+        ForEach(Pane.numbered) { pane in
+            MenuCommandButton(.page(pane), actions[.page(pane)], pageScoped: window != nil, shortcut: panelInFront ? nil : AppCommand.page(pane).shortcut)
+        }
         // The extensions turned on, without numbers (they come and go with their switches).
         ForEach(Pane.extensions.filter { $0.isAvailable() }) { pane in MenuCommandButton(.page(pane), actions[.page(pane)], pageScoped: window != nil) }
         Menu("高级") { // submenu
             ForEach(Pane.advanced) { pane in MenuCommandButton(.page(pane), actions[.page(pane)], pageScoped: window != nil) }
         }
         Menu("面板") { // submenu
-            ForEach(RequestsViewKind.allCases, id: \.self) { view in MenuCommandButton(.panelView(view), actions[.panelView(view)]) }
+            ForEach(RequestsViewKind.allCases, id: \.self) { view in
+                MenuCommandButton(.panelView(view), actions[.panelView(view)], shortcut: panelInFront ? AppCommand.panelShortcut(view) : nil)
+            }
         }
         Divider()
         MenuCommandButton(.inspector, actions[.inspector], pageScoped: true)

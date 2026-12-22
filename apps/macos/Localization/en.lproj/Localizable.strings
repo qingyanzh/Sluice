@@ -451,6 +451,7 @@
 "测试当前配置中节点的延迟，最多同时测试 4 个节点" = "Test node latency in the current profile, up to 4 at a time";
 "延迟测试地址" = "Latency Test URL";
 "深色" = "Dark";
+"添加域名" = "Add Domain";
 "添加" = "Add";
 "添加策略组，将节点组合为手动或自动策略" = "Create groups that combine nodes into manual or automatic policies";
 "添加节点" = "Add Node";
