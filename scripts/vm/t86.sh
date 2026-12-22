@@ -68,6 +68,8 @@ host_ip=$(cat host-ip 2>/dev/null)
 [ -n "$host_ip" ] && export SLUICE_CHECK_PING=$host_ip
 echo "profile: fake IPs $fake_range, upstream DNS $upstream; ping target ${host_ip:-none}"
 install_helper
+# What the core and netops log from here on is this run's.
+mark=$(log_mark)
 # Tunnel checks that fail in one root process too say nothing about the split.
 fails_of() { sed -n 's/^FAIL  //p' "$1" | sed 's/ ([^)]*)$//' | sort -u; }
 compare() {
