@@ -590,7 +590,7 @@ pub(crate) fn resolve_source_paths(nodes: &mut [(String, ProxyDef)], source: &st
 
 /// Loads the profile's subscriptions: their nodes, a template's groups and rules, and the
 /// options of every group that takes nodes from them. A source that cannot be read counts as
-/// empty, unless `strict`.
+/// empty; with `strict` only one of the node library's does.
 pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     let refresh = FORCE_REFRESH.try_with(Clone::clone).ok().flatten();
     let mut sources = HashSet::new();
@@ -621,7 +621,8 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
     Ok(())
 }
 
-/// How old a cached copy of the source may be: any age asks for a download now.
+/// How old a cached copy of the source may be to be used; zero, a download now, when `refresh`
+/// covers it.
 fn max_age(refresh: Option<&Refresh>, name: &str, secs: u64) -> Duration {
     if refresh.is_some_and(|r| r.covers(name)) {
         Duration::ZERO

@@ -6,7 +6,7 @@ use crate::conns::HttpExchange;
 use crate::map_local::MapLocal;
 use crate::rewrite::Rejection;
 
-/// Largest body buffered for a `[Body Rewrite]`; bigger ones pass through unchanged.
+/// Largest body buffered for a `[Body Rewrite]`; a bigger one fails the request.
 const MAX_REWRITE_BODY: usize = 8 * 1024 * 1024;
 const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -219,7 +219,7 @@ fn is_upgrade(h: &HeaderMap) -> bool {
     h.contains_key(header::UPGRADE)
 }
 
-/// Buffers a body for rewriting; `Err` gives back what was read if it is too big to rewrite.
+/// Buffers a body for rewriting; an error if it is larger than `MAX_REWRITE_BODY`.
 async fn collect(body: Body) -> Result<Vec<u8>> {
     let limited = http_body_util::Limited::new(body, MAX_REWRITE_BODY);
     Ok(limited.collect().await.map_err(|e| anyhow!("body: {e}"))?.to_bytes().to_vec())
@@ -458,6 +458,7 @@ impl Session {
         }
     }
 
+    /// A pooled upstream for `key` that can take a request now.
     fn take(&self, key: &str) -> Option<Sender> {
         let mut pool = self.pool.lock();
         let list = pool.get_mut(key)?;

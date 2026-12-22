@@ -2,8 +2,8 @@
 //!
 //! A flow to a matching `hostname` is answered with a leaf certificate signed on the fly by
 //! the configured CA, then served as HTTP/1.1 or HTTP/2 (per ALPN). Every request is routed
-//! on its own, with its full URL for URL-REGEX rules, and sent upstream over a fresh TLS
-//! connection that verifies the real server (unless `skip-server-cert-verify`).
+//! on its own, with its full URL for URL-REGEX rules, and sent upstream over a TLS
+//! connection of its own that verifies the real server (unless `skip-server-cert-verify`).
 //!
 //! ```text
 //! [MITM]

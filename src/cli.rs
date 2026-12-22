@@ -1,4 +1,5 @@
-//! The commands that answer once and exit. `run` (`main.rs`) is the only one that serves.
+//! Every command but `run` (`main.rs`). They answer once and exit, except `netops`, the root half
+//! of a core that runs as a user, which serves until that core ends.
 
 use std::path::Path;
 use std::sync::Arc;

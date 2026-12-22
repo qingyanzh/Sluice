@@ -13,8 +13,8 @@ const IDLE: Duration = Duration::from_secs(60);
 /// How long a rejected destination is dropped before it is routed again: a guard that rejected
 /// the first packet while its exit was unverified may allow it later.
 const REJECTED_RETRY: Duration = Duration::from_secs(5);
-/// How long a QUIC Initial without a whole name waits for the next one, and how long it is kept
-/// when no other packet follows.
+/// The first packet after this long takes a held QUIC Initial with it, named or not; one that
+/// no packet follows is dropped after `HELD_KEPT`.
 const HELD_WAIT: Duration = Duration::from_millis(300);
 const HELD_KEPT: Duration = Duration::from_secs(10);
 
