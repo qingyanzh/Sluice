@@ -50,6 +50,7 @@
 | 39 | 只在 macOS 27 上量过的界面数值 | 最低支持 26.1；规则、策略页的 `searchFits`，`ToolbarControls` 的侧栏对齐，`TableColumnFit` 的边距都是写死的 | 在 26.1 上量；不同则按系统版本取值或运行时读取 |
 | 40 | `vendor/` 落后上游 | h3 0.0.9、h3-quinn 0.0.12、ipstack 1.1.1 已发布（`vendor/README.md`） | 升级并重做补丁 |
 | 41 | 服务端缺密钥拒绝启动 | 生产模式缺 `SERVER_SECRET` 或 `LICENSE_SIGNING_KEY` 时不再启动 | 下次部署前核对 `/etc/sluice/sluice.env` |
+| 42 | 活动页改版 | 设计稿 12-21 用户定稿，代码未改 | 按 `docs/design/activity/README.md` 实现，先解决其第 5 节 |
 
 ### 需要真机确认
 
