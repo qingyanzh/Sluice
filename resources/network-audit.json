@@ -4984,8 +4984,21 @@
         ]
       ]
     },
-    "src/mitm.rs": {
-      "owner": "mitm",
+    "src/mitm/http3.rs": {
+      "owner": "http3",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "serve",
+          "tokio::spawn(async move {",
+          1,
+          "5706e23172ab5088e24ced2bd6c44636866fca969b6ee20c2138f77b74112550"
+        ]
+      ]
+    },
+    "src/mitm/session.rs": {
+      "owner": "session",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
@@ -5004,23 +5017,10 @@
         ],
         [
           "async",
-          "forward",
+          "switch_protocols",
           "tokio::spawn(async move {",
           1,
-          "d11c4015726c20bf3db6a0f644f4e8affffe91b8ffb668ac26ace23fb2a9a553"
-        ]
-      ]
-    },
-    "src/mitm_h3.rs": {
-      "owner": "mitm_h3",
-      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "async",
-          "serve",
-          "tokio::spawn(async move {",
-          1,
-          "5706e23172ab5088e24ced2bd6c44636866fca969b6ee20c2138f77b74112550"
+          "dc8e5b4b47ecd8cb654cf707ecbb7f89d5d6a429d0d4aaa1bfa4dcbb069e5f8c"
         ]
       ]
     },

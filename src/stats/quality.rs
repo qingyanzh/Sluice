@@ -175,5 +175,4 @@ impl Window {
 }
 
 #[cfg(test)]
-#[path = "quality_tests.rs"]
 mod tests;

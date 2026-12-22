@@ -535,5 +535,4 @@ fn open_shared(path: &Path, append: bool) -> std::io::Result<std::fs::File> {
 }
 
 #[cfg(test)]
-#[path = "node_tests_tests.rs"]
 mod tests;

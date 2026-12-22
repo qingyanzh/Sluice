@@ -113,7 +113,7 @@ fn k1_quality_bands_are_first_responses_not_the_apps_round_trip_bands() {
     // The app's classification is of node tests' round trips; these are real connections'
     // opening times. Each owns its numbers; this keeps either from being "aligned" to the other.
     assert_eq!((NORMAL_MAX_MS, SLOW_MAX_MS), (300, 500));
-    let swift = include_str!("../../apps/macos/Sources/SluiceMenuKit/LatencyClassification.swift");
+    let swift = include_str!("../../../apps/macos/Sources/SluiceMenuKit/LatencyClassification.swift");
     assert!(swift.contains("case .some(0..<100): self = .good") && swift.contains("case .some(100..<200): self = .ok"));
 }
 
