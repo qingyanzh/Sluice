@@ -395,7 +395,9 @@ fn run(rt: &Runtime, cache: &mut HashMap<String, Vec<u8>>, job: &WorkerJob, brid
                         ctx.eval::<(), _>(format!("__reply({id},{result});"))?;
                     }
                     ctx.eval::<(), _>("__tick();")?;
-                    while ctx.execute_pending_job() {
+                    // Each error is one job that threw (its rejection is noted elsewhere) or that the
+                    // interrupt handler ended: jobs that queue each other for ever stop that way.
+                    while ctx.drain_jobs().is_err() {
                         if Instant::now() >= deadline || bridge.stopped() {
                             return Err(anyhow!("script timed out or canceled"));
                         }
@@ -517,6 +519,26 @@ mod tests {
         s.source = Some("$done({ok:true});".into());
         for _ in 0..4 {
             assert_eq!(host.execute(&s, json!({})).await.value, json!({"ok":true}));
+        }
+    }
+    /// Promise jobs that queue each other without end are drained in one call: only the interrupt
+    /// handler can end it, at the script's own limit, and the worker runs the next script.
+    #[tokio::test]
+    async fn script_jobs_that_never_end_stop_at_the_limit() {
+        for source in [
+            "const f=()=>Promise.resolve().then(f);f();",
+            "(async()=>{for(;;) await 0;})();",
+            "const t={then(done){done(t);}};Promise.resolve(t);",
+            "const f=()=>{Promise.resolve().then(f);throw Error('no');};Promise.resolve().then(f);",
+        ] {
+            let (cfg, mut s) = config(source);
+            let host = ScriptHost::new(&cfg);
+            let started = Instant::now();
+            let out = tokio::time::timeout(Duration::from_secs(10), host.execute(&s, json!({}))).await.unwrap_or_else(|_| panic!("never ended: {source}"));
+            assert!(out.run.error.is_some(), "{source}");
+            assert!(started.elapsed() < Duration::from_secs(3), "{source}: {:?}", started.elapsed());
+            s.source = Some("$done({ok:true});".into());
+            assert_eq!(host.execute(&s, json!({})).await.value, json!({"ok":true}), "after {source}");
         }
     }
     #[test]
