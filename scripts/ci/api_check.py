@@ -14,11 +14,14 @@ api, socks, work = sys.argv[1], sys.argv[2], sys.argv[3]
 fails = 0
 
 
+directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
+bearer = "Authorization: Bearer " + (directory / f"api-token-{api.rsplit(':', 1)[1]}").read_text().strip()
+
+
 def call(method, path):
+    # Reads need the token as well; only a bare /v1/status does not.
     req = urllib.request.Request(f"http://{api}{path}", method=method)
-    if method != "GET":
-        directory = Path(os.environ.get("SLUICE_API_TOKEN_DIR", Path.home() / "Library/Application Support/Sluice"))
-        req.add_header("Authorization", "Bearer " + (directory / f"api-token-{api.rsplit(':', 1)[1]}").read_text())
+    req.add_header(*bearer.split(": ", 1))
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, json.loads(r.read())
@@ -32,7 +35,7 @@ def check(name, ok, detail=""):
     fails += 0 if ok else 1
 
 
-events = subprocess.Popen(["curl", "-sN", "-m", "8", f"http://{api}/v1/events"], stdout=subprocess.PIPE)
+events = subprocess.Popen(["curl", "-sN", "-m", "8", "-H", bearer, f"http://{api}/v1/events"], stdout=subprocess.PIPE)
 call("POST", "/v1/policies/P?select=SS-AES256")
 dl = subprocess.Popen(["curl", "-s", "-m", "60", "--limit-rate", "1M", "-o", "/dev/null", "-w", "%{size_download}",
                        "--socks5-hostname", f"127.0.0.1:{socks}", "https://speed.cloudflare.com/__down?bytes=50000000"],

@@ -230,7 +230,7 @@ PY
   fi
   stop_app
   # The app must never stop the core it attached to.
-  if ! curl --noproxy '*' -fsS --max-time 5 "http://$api/v1/traffic" > "$work/app/$name-after-quit.json"; then
+  if ! curl --noproxy '*' -fsS --max-time 5 "http://$api/v1/status" > "$work/app/$name-after-quit.json"; then
     echo "FAIL: core unavailable after $pane" >&2
     failures=$((failures + 1))
   fi

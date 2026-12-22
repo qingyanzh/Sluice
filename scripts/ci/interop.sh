@@ -119,7 +119,7 @@ cat > "$work/hy1.json" <<EOF
 {"listen":"127.0.0.1:19470","cert":"$work/cert.pem","key":"$work/key.pem","auth":{"mode":"password","config":{"password":"hy1-auth"}},"up_mbps":500,"down_mbps":500}
 EOF
 cat > "$work/hy1-obfs.json" <<EOF
-{"listen":"127.0.0.1:19471","cert":"$work/cert.pem","key":"$work/key.pem","obfs":"hy1-mask","auth":{"mode":"password","config":{"password":"hy1-auth"}},"up_mbps":500,"down_mbps":500}
+{"listen":"127.0.0.1:19472","cert":"$work/cert.pem","key":"$work/key.pem","obfs":"hy1-mask","auth":{"mode":"password","config":{"password":"hy1-auth"}},"up_mbps":500,"down_mbps":500}
 EOF
 python3 - "$work/sluice.conf" <<'PY'
 from pathlib import Path
@@ -127,7 +127,7 @@ import sys
 
 path = Path(sys.argv[1])
 nodes = ("Hysteria1 = hysteria, 127.0.0.1, 19470, auth=hy1-auth, up=100, down=200, sni=test.local, skip-cert-verify=true\n"
-         "Hy1-Obfs = hysteria, 127.0.0.1, 19471, auth=hy1-auth, up=100, down=200, sni=test.local, skip-cert-verify=true, obfs=hy1-mask\n")
+         "Hy1-Obfs = hysteria, 127.0.0.1, 19472, auth=hy1-auth, up=100, down=200, sni=test.local, skip-cert-verify=true, obfs=hy1-mask\n")
 text = path.read_text().replace("[Proxy Group]\n", nodes + "[Proxy Group]\n", 1)
 lines = text.splitlines()
 for i, line in enumerate(lines):
@@ -365,7 +365,7 @@ cat > "$work/xray-client.json" <<EOF
 EOF
 xray run -c "$work/xray-client.json" > "$work/xray-client.log" 2>&1 &
 sleep 2
-RUST_LOG=sluice=info,sluice::vision=debug,sluice::transport=debug,sluice::udphop=debug ./target/release/sluice run "$work/sluice.conf" > "$work/sluice.log" 2>&1 &
+RUST_LOG=sluice=info,sluice::proxy::vision=debug,sluice::transport=debug,sluice::proxy::udphop=debug ./target/release/sluice run "$work/sluice.conf" > "$work/sluice.log" 2>&1 &
 for _ in $(seq 20); do curl -s -o /dev/null http://127.0.0.1:16170/v1/policies && break; sleep 0.5; done
 
 # Xray's own REALITY client and Sluice against the same server: Sluice must do as well
@@ -384,6 +384,20 @@ control_fail=0
 [ "$sluice_ok" -lt "$xray_ok" ] && control_fail=1
 echo "REALITY control: xray $xray_ok/20, sluice $sluice_ok/20 $([ $control_fail = 0 ] && echo PASS || echo FAIL)"
 
+# Ten million bytes through the node chosen now: how many came. The first source refuses an address
+# that has asked for some 300 MB (every node after that got one byte, 12-22); then the second.
+ten_mb() {
+    local got
+    got=$(curl -s -m 60 -o /dev/null -w '%{http_code} %{size_download}' --socks5-hostname 127.0.0.1:16153 \
+        'https://speed.cloudflare.com/__down?bytes=10000000')
+    if [ "${got%% *}" != 200 ] && [ "${got%% *}" != 000 ]; then
+        echo "speed.cloudflare.com answered ${got%% *}; trying cachefly" >&2
+        got=$(curl -s -m 60 -r 0-9999999 -o /dev/null -w '%{http_code} %{size_download}' --socks5-hostname 127.0.0.1:16153 \
+            'https://cachefly.cachefly.net/10mb.test')
+    fi
+    echo "${got##* }"
+}
+
 fails=$control_fail
 printf '%-20s %-6s %-12s %s / %s\n' NODE HTTPS DOWNLOAD UDP CONE
 for node in DIRECT SS-AES256 SS-CHACHA VMess VLESS Trojan-TLS VMess-WS-TLS VLESS-WS VLESS-gRPC-TLS VMess-gRPC VLESS-REALITY VLESS-REALITY-Vision VLESS-TLS-Vision VLESS-XHTTP-TLS VLESS-XHTTP-StreamUp VLESS-XHTTP-REALITY Hysteria2 Hy2-Obfs Hy2-Hopping Hysteria1 Hy1-Obfs SS-Obfs-HTTP SS-Obfs-TLS SS-V2rayPlugin VMess-Legacy VLESS-HTTPUpgrade; do
@@ -391,8 +405,7 @@ for node in DIRECT SS-AES256 SS-CHACHA VMess VLESS Trojan-TLS VMess-WS-TLS VLESS
     # A rejected selection would leave the previous node in charge and test that one instead.
     selected=$(api_curl 16170 -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node")
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
-    size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
-        'https://speed.cloudflare.com/__down?bytes=10000000')
+    size=$(ten_mb)
     udp=$(python3 -I scripts/ci/udp_dns_check.py 16153 8.8.8.8,1.1.1.1 2>&1 | tail -1)
     cone=$(python3 -I scripts/ci/udp_fullcone_check.py 16153 2>&1 | tail -1)
     # v2fly's Mux has no XUDP, so its UDP sessions are not full-cone: nothing Sluice can fix.
@@ -422,8 +435,7 @@ done
 for node in AnyTLS; do
     api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
-    size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
-        'https://speed.cloudflare.com/__down?bytes=10000000')
+    size=$(ten_mb)
     udp=$(python3 -I scripts/ci/udp_dns_check.py 16153 8.8.8.8,1.1.1.1 2>&1 | tail -1)
     cone=$(python3 -I scripts/ci/udp_fullcone_check.py 16153 2>&1 | tail -1)
     ok=yes
@@ -479,8 +491,7 @@ done
 for node in SSR-Origin SSR-AES128MD5 SSR-AES128SHA1 SSR-ChainA SSR-ChainB SS22-A128 SS22-A256 SS22-C20 SS22-Multi SS-CFB; do
     api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=$node" > /dev/null
     https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
-    size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
-        'https://speed.cloudflare.com/__down?bytes=10000000')
+    size=$(ten_mb)
     udp=$(python3 -I scripts/ci/udp_dns_check.py 16153 8.8.8.8,1.1.1.1 2>&1 | tail -1)
     ok=yes; [ "$https" = 200 ] && [ "$size" = 10000000 ] && [[ "$udp" == "replies 23/23"* ]] || ok=no
     if [ $ok != yes ]; then fails=$((fails + 1)); tail -20 "$work/ssr-$node.log" 2>/dev/null; fi
@@ -491,8 +502,7 @@ done
 # because the server can't tag the handshake records with it.
 api_curl 16170 -s -X POST "http://127.0.0.1:16170/v1/policies/P?select=SS-ShadowTLS" > /dev/null
 https=$(curl -s -m 15 -o /dev/null -w '%{http_code}' --socks5-hostname 127.0.0.1:16153 https://example.com/)
-size=$(curl -s -m 60 -o /dev/null -w '%{size_download}' --socks5-hostname 127.0.0.1:16153 \
-    'https://speed.cloudflare.com/__down?bytes=10000000')
+size=$(ten_mb)
 ok=yes; [ "$https" = 200 ] && [ "$size" = 10000000 ] || ok=no
 [ $ok = yes ] || fails=$((fails + 1))
 printf '%-20s %-6s %-12s %s\n' SS-ShadowTLS "$https" "$size" "$([ $ok = yes ] && echo PASS || echo FAIL)"
