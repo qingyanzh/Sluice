@@ -46,7 +46,7 @@ import SluiceMenuKit
     func testNoPageReadsLatenciesAroundTheLookup() throws {
         var offenders: [String] = []
         // A group's members are counted by `PolicyGroupFacts` (PolicyGroupCellTests).
-        for name in ["NodeBrowser.swift", "NodeCells.swift", "NodeInspector.swift", "NodeModels.swift", "MenuBar.swift", "PolicyBrowserView.swift", "PolicyCells.swift", "PolicyInspector.swift",
+        for name in ["NodeBrowser.swift", "NodeCells.swift", "NodeInspector.swift", "NodeModels.swift", "MenuBar.swift", "MenuBarSections.swift", "PolicyBrowserView.swift", "PolicyCells.swift", "PolicyInspector.swift",
                      "ActivityInspector.swift", "ExitInspector.swift", "AppInspector.swift", "ThisMacInspector.swift", "PolicyGroupFacts.swift"] {
             let lines = try String(contentsOf: SourceTree.file(name), encoding: .utf8).components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where line.contains("nodeLatencies[") || line.contains("latencyMs ??") || line.contains("latencyMs != nil }") {
