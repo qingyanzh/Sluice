@@ -7,7 +7,7 @@
 - **已发布**：3.0.5（12-20），构建号 `20261220112247`，最低 macOS 26.1；ad-hoc 签名、未公证；只改应用界面，专用机各项仍未验证（见 `release.md` 发布历史）。官网保留 2.1.8 给 macOS 14–26.0。
 - **历史基线**：3.0.4 打包自 `a218583`（含小组件配色、系统工具栏与活动页）；Codex 扩展线上仍是 0.2.11；服务端已随 3.0.5 更新。12-18 已推送到 `origin/main`。
 - **本次发布**：应用构建基于 `8148bce4`，虚拟机离线 CI `3d75af0e` 全过。服务端重新构建并备份数据库及旧二进制后更新，域名健康、更新源、安装包长度和校验和核对通过。
-- **CI**：`ci.yml` 自 11-07 因账单停用；12-20 起 `gate.yml` 在 GitHub 上跑 `checks.sh` 的 `linux`、`server`、去掉应用测试的 `build` 与 `swift-parts`（Xcode 26.6 编译不了应用本体）。完整清单仍只在本机虚拟机 CI 离线跑（`acceptance.md` 1.1.1），结果在 `ci-logs/local-ci/`。最近一次：12-18 `f8eea00b` 全过（含完整 Swift 测试）。节点兼容 12-14 因 mihomo 新增参数失败，已重新生成 `mihomo-node-options.json` 并归类（`snell.userkey`、xhttp 接收缓冲）。
+- **CI**：12-21 起全部在 GitHub 上跑（`gate.yml`），新增 `app` 任务在 macOS 26 运行机上跑全部应用测试；本机虚拟机的自动 CI 已停用。运行机只有 Xcode 26.6，看不到 macOS 27 SDK 的问题。节点兼容 12-14 起因 mihomo 新增参数失败，已重新生成 `mihomo-node-options.json` 并归类，12-21 的定时任务仍失败，未查。
 - **服务器迁移（12-17）**：`sluice.top` 从 `203.0.115.55`（旧机，仅停了 `sluice-account`，可回滚）迁到 Oracle ARM `203.0.115.210`，全新安装 `ac38d27` 服务端；密钥、数据库、下载区从旧机复制并逐文件核对。验证到域名级（健康、守护清单、未登录 401、HSTS、证书、公钥同旧机）；未验证真实邮箱注册、后台与支付。同机 sing-box 改 8443、clash-sub 改 8880。
 - **本机节点（12-08）**：`203.0.115.251` 上 `sluice-node.service`（sing-box 1.14.8）提供 SS2022 `8388` 与 Hysteria 2 `443/UDP`，已加入 `Sluice-resip` 配置；服务器自检 204，本机未测速。延迟口径见待办 23。
 
@@ -50,7 +50,7 @@
 | 39 | 只在 macOS 27 上量过的界面数值 | 最低支持 26.1；规则、策略页的 `searchFits`，`ToolbarControls` 的侧栏对齐，`TableColumnFit` 的边距都是写死的 | 在 26.1 上量；不同则按系统版本取值或运行时读取 |
 | 40 | `vendor/` 落后上游 | h3 0.0.9、h3-quinn 0.0.12、ipstack 1.1.1 已发布（`vendor/README.md`） | 升级并重做补丁 |
 | 41 | 服务端缺密钥拒绝启动 | 生产模式缺 `SERVER_SECRET` 或 `LICENSE_SIGNING_KEY` 时不再启动 | 下次部署前核对 `/etc/sluice/sluice.env` |
-| 42 | 活动页改版 | 设计稿 12-21 用户定稿，代码未改 | 按 `docs/design/activity/README.md` 实现，先解决其第 5 节 |
+| 42 | 活动页改版 | 12-21 按定稿实现（`docs/design/activity/README.md`），单元、窗口巡检与各宽度中英文渲染通过 | 用户看真实窗口 |
 
 ### 需要真机确认
 

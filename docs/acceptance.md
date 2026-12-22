@@ -28,16 +28,13 @@
 - 截屏与辅助功能授权（2026-12-07 核对）：`sluice-test-clean` 关了 SIP，系统 TCC 库里已给 `sshd-keygen-wrapper`、`osascript`、`org.python.python`、`tart-guest-agent` 截屏、辅助功能、模拟按键，由它克隆的 `sluice-test` 与 `sluice-test-2` 相同，不需要再改虚拟机安全设置。怀疑没有授权时先核对再下结论：经 ssh 跑 `screencapture -x /tmp/t.png` 能截到桌面，`osascript -e 'tell application "System Events" to UI elements enabled'` 为 `true`；系统 TCC 库用 `sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access"` 看。
 - 从会话工具里用 `nohup` 拉起的虚拟机会随工具进程一起被结束；长时间使用时用 `launchctl submit -l dev.sluice.vm.sluice-test` 托管，停止用 `launchctl remove dev.sluice.vm.sluice-test`。
 
-### 1.1.1 本机虚拟机 CI
+### 1.1.1 离线重跑 CI（测试虚拟机，手动）
 
-`ci.yml` 停用期间，完整的 CI 在本机虚拟机里自动跑；检查清单只有一份 `scripts/ci/checks.sh`，`ci.yml` 的 `build`、`server` 和 `gate.yml` 的各任务也调用它。`gate.yml` 在 GitHub 上跑能跑的部分（见 `AGENTS.md`），不含启动真实内核的 Swift 测试，所以发布仍以虚拟机的完整结果为准。
+CI 在 GitHub 上跑（`AGENTS.md`）；本机的自动任务 12-21 起停用。只在要确认某个提交离线、不受宿主机代理影响时手动跑：
 
-- `scripts/vm/ci-prepare.sh [--rebuild]`：由 `sluice-test-clean` 复制出 CI 镜像 `sluice-ci`，装入宿主机的 Xcode 与 Rust 工具链（含 cargo-deny），版本与宿主机一致；宿主机升级 Xcode 或 Rust 后加 `--rebuild`。
-- `scripts/vm/ci-run.sh [<提交>]`：宿主机克隆该提交、拉好 Rust 与 Swift 依赖和安全公告库，复制出一次性的 `sluice-ci-run`；客户机先关掉全部网卡、确认没有默认路由也连不上外网，再离线跑 `checks.sh all`，结果在 `ci-logs/local-ci/<时间>-<提交>/`（`summary.txt`、`checks/results.tsv`、各步日志；`latest` 指向最新一次），并发系统通知。退出码：0 通过，1 检查失败，2 环境错误（宿主机拉依赖、虚拟机、隔离失败，不是对代码的结论），3 超时，4 已有运行。
-- `scripts/vm/ci-install.sh [--uninstall|--status]`：安装当前用户的 launchd 任务 `dev.sluice.ci`，每 5 分钟看一次本地 `main`，有未测的提交就跑；`sluice-test` 或 `sluice-test-2` 在运行时等它们停下（macOS 最多同时两台 macOS 虚拟机，内存也不够三台）；环境错误同一提交最多重试三次。日志 `~/Library/Caches/dev.sluice.ci/watch.log`，历史 `history.tsv`。
-- 客户机离线运行，结果不受宿主机代理、增强模式或换网影响；宿主机只在准备阶段联网拉依赖，失败记为环境错误。只开关虚拟机，不改宿主机网络。
-- 比 GitHub 多跑的：日常电脑上排除的六组启动真实内核的 Swift 测试（只用 127.0.0.1）。少跑的：`server` 在 Linux 上的构建与 Linux `/proc` 采样（部署时在服务器上构建）；手动触发的 TUN、Helper、e2e、互通等套件不在这里。
-- 只在开机、不休眠时运行；合盖期间的提交醒来后补跑。
+- `scripts/vm/ci-prepare.sh [--rebuild]`：由 `sluice-test-clean` 复制出镜像 `sluice-ci`，装入宿主机的 Xcode 与 Rust 工具链；宿主机升级后加 `--rebuild`。
+- `scripts/vm/ci-run.sh [<提交>]`：宿主机拉好依赖，一次性的 `sluice-ci-run` 关掉全部网卡后跑 `checks.sh all`，结果在 `ci-logs/local-ci/<时间>-<提交>/`。退出码：0 通过，1 检查失败，2 环境错误，3 超时，4 已有运行。它用宿主机的 Xcode 27，GitHub 用的是 Xcode 26。
+- `scripts/vm/ci-install.sh --uninstall`：去掉以前装的自动任务。
 
 ### 1.1.2 网络裁决各状态的真实窗口（测试虚拟机）
 
@@ -57,7 +54,7 @@
 - 节点页“无法读取订阅节点”：`app.sh start nodes.conf zh light nodes`（订阅地址 `127.0.0.1:8099` 此时没人监听），截图后 `python3 ~/verdict/serve.py &` 再点“重试”。
 - 延迟读数（2026-12-11）：`~/verdict/latency.sh start zh|en light|dark nodes|policy` 起本地节点（`latency.py`：三档往返延迟约 30/140/260 ms、一个通过但关闭连接的“没有往返延迟”、一个拒绝连接），并经 API 先做几轮测试（含 `日本 01` 一段失败），再用 `app.sh shot` 截图。虚拟机无外网，读数是本地夹具，不代表真实节点的分布。
 - 点按与拖动：`~/verdict/mouse click x y [cmd]`、`mouse drag x1 y1 x2 y2`（`scripts/vm/verdict/mouse.swift`，`verdict.sh` 编译）；System Events 的 `click at` 点不中 SwiftUI 表格的行，也拖不动。坐标是屏幕点（截图像素的一半，屏幕宽 1792 点）；经 ssh 运行时用 `sudo launchctl asuser 501 sudo -u admin` 进入登录会话。
-- 用完关掉虚拟机（`tart stop sluice-test`）：本机虚拟机 CI 等测试机停下才跑。
+- 用完关掉虚拟机（`tart stop sluice-test`），把内存还给宿主机。
 - `-SluiceE2ECards 1` 让测试包写 `~/Library/Application Support/Sluice/Widgets/snapshot.json`，与已安装的 Sluice 共用这份快照，只在测试虚拟机里用；只看快照内容用截图命令 `widget-snapshot`（写成 JSON）。
 - 做不到：真外网（“正常”是本地拒绝模拟的）；Wi-Fi 换网与休眠唤醒；系统代理与增强模式下的同一组状态（附着模式不接管）。
 

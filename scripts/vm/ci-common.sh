@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared by the local VM CI (scripts/vm/ci-*.sh). Process and limits: docs/acceptance.md 1.1.1.
+# Shared by the offline CI runs in a VM, started by hand (scripts/vm/ci-*.sh). Process and limits: docs/acceptance.md 1.1.1.
 #
 # The CI VM never uses the network. The host fetches dependencies, the guest takes its network
 # down before any check runs, so the result does not depend on this Mac's proxy or Wi-Fi.

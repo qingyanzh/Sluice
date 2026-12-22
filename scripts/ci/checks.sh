@@ -5,6 +5,8 @@
 #   scripts/ci/checks.sh build    the macOS build job: lint scripts, core, app
 #   scripts/ci/checks.sh linux    the core's tests and clippy on Linux, so code outside
 #                                 `cfg(target_os = "macos")` keeps building elsewhere
+#   scripts/ci/checks.sh app      the core's release build and every app test with it: the part of
+#                                 `build` that needs a macOS 26 host (the test bundle's minimum)
 #   scripts/ci/checks.sh server   the account service and gateway
 #   scripts/ci/checks.sh swift-parts
 #                                 builds the app package's products that do not need the app
@@ -133,8 +135,17 @@ build_checks() {
   step clippy cargo clippy --locked --all-targets -- -D warnings
   step release-build cargo build --locked --release
   step api-security python3 scripts/ci/api_security.py target/release/sluice
-  # Every app test, including the groups that start the real core (127.0.0.1 only).
+  app_tests
+}
+
+# Every app test, including the groups that start the real core (127.0.0.1 only).
+app_tests() {
   step swift-test env SLUICE_CORE="$root/target/release/sluice" bash -c 'cd apps/macos && swift test'
+}
+
+app_checks() {
+  step release-build cargo build --locked --release
+  app_tests
 }
 
 linux_checks() {
@@ -166,12 +177,13 @@ server_checks() {
 
 case $group in
   build) build_checks ;;
+  app) app_checks ;;
   linux) linux_checks ;;
   swift-parts) swift_parts_checks ;;
   server) server_checks ;;
   all) build_checks; server_checks ;;
   fast) run_fast ;;
-  *) echo "usage: $0 build|linux|server|swift-parts|all|fast [path ...]" >&2; exit 2 ;;
+  *) echo "usage: $0 build|app|linux|server|swift-parts|all|fast [path ...]" >&2; exit 2 ;;
 esac
 
 echo "== $failed failed; logs in $logs"

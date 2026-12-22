@@ -65,7 +65,7 @@ App 每天检查更新，也可手动检查。网关在 `/api` 响应中带 `X-S
 
 ### 0.2 验证
 
-发布提交要通过 CI 清单（唯一一份是 `scripts/ci/checks.sh`，`all` 即 `build` 与 `server`）。GitHub Actions 停用期间，以本机虚拟机 CI 对该提交的结果为准（`ci-logs/local-ci/<时间>-<提交>/summary.txt`，`acceptance.md` 1.1.1）；还没有结果就运行 `scripts/vm/ci-run.sh <提交>`。不在日常电脑上直接跑 `checks.sh build`：其中完整的 `swift test` 会启动真实内核（`acceptance.md` 第 2 节）。
+发布提交要通过 CI 清单（唯一一份是 `scripts/ci/checks.sh`，`all` 即 `build` 与 `server`）。以 GitHub 的 `Gate` 对该提交的结果为准。不在日常电脑上直接跑 `checks.sh build`：其中完整的 `swift test` 会启动真实内核（`acceptance.md` 第 2 节）。
 
 清单之外，发布前在本机另跑两项：
 
@@ -76,7 +76,7 @@ node --test website/tests/*.test.js            # 官网脚本
 
 快照组单独启动测试进程，使夹具在 AppKit 缓存滚动条样式前设置与正式应用相同的浮动滚动条；不删除基线或放宽阈值。真实网络接管在虚拟机或专用机验收，并记录未验证项。
 
-**发布门槛**：CI 的 `build`、`server` 通过（按 0.2 以本机虚拟机 CI 的结果为准，写进发布记录）；本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
+**发布门槛**：CI 的 `build`、`server` 通过（`Gate` 对该提交的结果，写进发布记录）；本版改动涉及增强模式、路由、DNS、IPv6 或辅助程序时，重跑相应的虚拟机用例（`scripts/vm/run-t86.sh`，IPv6 加 `--test ipv6`）；列出本版的未验证项（`development.md`“需要真机确认”中与本版改动相关的），不为空时先告诉用户、由用户决定是否发布，并写进发布记录。
 
 打包脚本本身会编译 release 内核，不再预先重复 `cargo build --release`。同一源码已有相关虚拟机验收记录时可复用，不为每次改版本号重跑整套联网测试；涉及权限或路由的新改动仍需相应验证。只改网站或应用且服务端源码未变时，不在服务器上构建、不重启服务。服务端有变化时 `deploy/build-server.py` 对源码、依赖、工具链、编译配置及两个二进制摘要一起校验；一致时直接复用，否则测试、Clippy、release 构建各执行一次。数据库只在迁移有新增时先在副本上验证。
 

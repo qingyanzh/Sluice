@@ -1,6 +1,6 @@
-# The checks GitHub's own runners can do today, on every pull request and push to main.
-# The full list stays in scripts/ci/checks.sh; this workflow only picks its groups.
-# ci.yml (disabled while Actions was unpaid) keeps the macOS app tests and manual suites.
+# The project's CI: on every pull request and push to main (the local VM CI ended 12-21).
+# The list of checks stays in scripts/ci/checks.sh; this workflow only picks its groups.
+# ci.yml keeps the suites started by hand (TUN, helper, end to end, interop).
 name: Gate
 
 on:
@@ -38,9 +38,8 @@ jobs:
           name: linux-checks-logs
           path: ci-logs/checks
 
-  # The macOS build job's list (scripts/ci/checks.sh build) without the app's tests: GitHub's
-  # newest Xcode (26.6) cannot build the app target yet, so its products that do not need it
-  # are built on their own. The full list still runs in the local VM CI (docs/acceptance.md 1.1.1).
+  # The macOS build job's list (scripts/ci/checks.sh build) without the app's tests, which need a
+  # macOS 26 host (`app` below); the products apart from the app are built on their own.
   macos:
     runs-on: macos-15
     timeout-minutes: 60
@@ -83,6 +82,33 @@ jobs:
           path: |
             ci-logs/checks
             ci-logs/swift-parts
+
+  # Every app test with the real core. The test bundle's minimum is macOS 26.1, so it runs only on
+  # a macOS 26 host; the app is developed on macOS 27, whose Xcode the runners do not have yet.
+  app:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select the newest Xcode
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version; sw_vers
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Checks (scripts/ci/checks.sh app)
+        run: bash scripts/ci/checks.sh app
+      - name: Failed tests
+        if: failure()
+        run: grep -hE "error:|' failed" ci-logs/checks/*.log | head -80 || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-checks-logs
+          path: ci-logs/checks
 
   # The account service and gateway deploy on Linux.
   server:

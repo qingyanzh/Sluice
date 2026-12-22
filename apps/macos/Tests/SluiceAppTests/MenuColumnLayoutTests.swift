@@ -139,11 +139,15 @@ final class MenuColumnLayoutTests: XCTestCase {
         XCTAssertNil(node.badge)
         let process = MenuRowItem(title: "Safari", action: nil, keyEquivalent: "")
         process.showsImageAlways = true
+        #if compiler(>=6.4) // the macOS 27 SDK
         if #available(macOS 27, *) { XCTAssertEqual(process.preferredImageVisibility, .visible) }
+        #endif
         let command = MenuRowItem(title: "打开面板", action: nil, keyEquivalent: "")
         command.symbolName = "rectangle.split.3x1"
         XCTAssertNotNil(command.image)
+        #if compiler(>=6.4)
         if #available(macOS 27, *) { XCTAssertEqual(command.preferredImageVisibility, .automatic, "command symbols follow the system") }
+        #endif
     }
 
     @MainActor func testCommandRowsStayWithTheSystem() throws {

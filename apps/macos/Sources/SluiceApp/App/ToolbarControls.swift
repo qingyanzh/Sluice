@@ -125,7 +125,9 @@ struct SidebarTakeover: View {
             Text(LocalizedStringKey(title)).font(DS.body)
                 .foregroundStyle(!enabled ? AnyShapeStyle(.tertiary) : appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)).lineLimit(1)
             Spacer(minLength: 0)
-            Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: set))
+            // A closure literal, not `set` itself: converting the @MainActor function value to
+            // the Binding setter crashed Swift 6.3.3 in IR generation (Xcode 26.6, CI 12-20).
+            Toggle(LocalizedStringKey(title), isOn: Binding(get: { on }, set: { set($0) }))
                 .sluiceSwitch().labelsHidden()
                 .tint(DS.accent)
                 .disabled(!enabled)

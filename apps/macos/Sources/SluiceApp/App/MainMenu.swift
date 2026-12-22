@@ -7,24 +7,30 @@ struct MainMenuCommands: Commands {
     var core: Core
 
     var body: some Commands {
-        SidebarCommands()
-        ToolbarCommands()
-        CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
-        CommandGroup(replacing: .appSettings) { SettingsWindowButton() }
-        CommandGroup(replacing: .newItem) { FileMenuItems(core: core) }
-        CommandGroup(before: .textEditing) { MenuItems(core: core, commands: [.find]) }
-        CommandGroup(after: .sidebar) { ViewMenuItems(core: core) }
-        CommandMenu("代理") { ProxyMenuItems(core: core) }
-        CommandMenu("规则与策略") {
-            MenuItems(core: core, commands: [.addRule, .testRule, .batchEditRules, nil, .newGroup, nil, .addSubscription, .addNode, .newChain, nil,
-                                             .edit, .showDetails, .rename, .toggleEnabled, .moveUp, .moveDown, nil, .useInGroup, .setGlobalExit, .showInNodes, nil,
-                                             .selectNode, .duplicateGroup, .overrideGroup, .setDefaultExit, .relatedRule, .groupReferences, nil, .showHitRequests])
+        // Two groups: the Xcode 26 SDK's CommandsBuilder takes at most ten children (CI 12-20).
+        Group {
+            SidebarCommands()
+            ToolbarCommands()
+            CommandGroup(after: .appInfo) { CheckForUpdatesButton() }
+            CommandGroup(replacing: .appSettings) { SettingsWindowButton() }
+            CommandGroup(replacing: .newItem) { FileMenuItems(core: core) }
+            CommandGroup(before: .textEditing) { MenuItems(core: core, commands: [.find]) }
+            CommandGroup(after: .sidebar) { ViewMenuItems(core: core) }
         }
+        CommandMenu("代理") { ProxyMenuItems(core: core) }
+        CommandMenu("规则与策略") { MenuItems(core: core, commands: Self.rulesAndPolicies) }
         CommandMenu("请求") { RequestMenuBarItems() }
         CommandGroup(after: .windowArrangement) {
             MenuItems(core: core, commands: [nil, .openPanel, .events])
         }
         CommandGroup(replacing: .help) { MenuItems(core: core, commands: [.userGuide, nil, .reportProblem]) }
+    }
+
+    /// 规则与策略's commands, kept out of `body` so the builder above stays short to type-check.
+    private static var rulesAndPolicies: [AppCommand?] {
+        [.addRule, .testRule, .batchEditRules, nil, .newGroup, nil, .addSubscription, .addNode, .newChain, nil,
+         .edit, .showDetails, .rename, .toggleEnabled, .moveUp, .moveDown, nil, .useInGroup, .setGlobalExit, .showInNodes, nil,
+         .selectNode, .duplicateGroup, .overrideGroup, .setDefaultExit, .relatedRule, .groupReferences, nil, .showHitRequests]
     }
 }
 

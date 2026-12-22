@@ -43,7 +43,7 @@ cargo bench --bench soak -- --minutes 60   # 长时间运行查泄漏（只用 1
 
 - 网站预览：`.claude/launch.json` 里的 `website` 配置（端口 8765，演示模式）。要看后台管理或真实 API，先启动 `account`（端口 8081，管理员是 `admin@sluice.test`，验证码写在它的日志里，数据库在 `server/target/dev-accounts.db`），再启动 `gateway`（端口 8080）。
 - `scripts/build-app.sh` 和 `scripts/build-dmg.sh` 属于打包，按上面的约定，用户要求时才运行。
-- CI 的检查清单只在 `scripts/ci/checks.sh`。`.github/workflows/gate.yml` 在每个拉取请求和推送到 `main` 时用 GitHub 运行机跑它的 `linux`（Linux 上的内核测试、clippy 与 `vendor/` 补丁核对）、`server`，以及去掉应用测试的 `build` 和 `swift-parts`（GitHub 最新的 Xcode 26.6 还编译不了应用本体，只编译 Helper、隧道、两个账号扩展和小组件）。`.github/workflows/ci.yml` 每次推送跑它的 `build`（依赖审计、脚本检查、内核测试、clippy、安全检查、带真实内核的 `swift test`）和 `server`（依赖审计、测试、clippy）。GitHub 停用期间由本机虚拟机 CI 离线自动跑同一份（`scripts/vm/ci-*.sh`，见 `docs/acceptance.md` 1.1.1），结果在 `ci-logs/local-ci/`。最近的 CI 阻塞与实时核对状态见 `docs/development.md`；账单恢复后按需运行 `gh workflow enable CI`，不以仓库中的工作流定义推断它已执行。`e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription` 只在手动触发时运行。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较。
+- CI 的检查清单只在 `scripts/ci/checks.sh`，都在 GitHub 上跑：`.github/workflows/gate.yml` 在每个拉取请求和推送到 `main` 时跑 `linux`（Linux 上的内核测试、clippy 与 `vendor/` 补丁核对）、`server`、去掉应用测试的 `build` 加 `swift-parts`，以及 `app`（macOS 26 运行机上带真实内核的全部 `swift test`）。推送后看它的结果再说通过。`.github/workflows/ci.yml` 与 `snapshots.yml` 只手动触发，前者是 `e2e`、`interop`、`tun`、`helper`、`rules`、`mitm`、`subscription`，后者渲染界面图片。`.github/workflows/node-compat.yml` 每周一和手动触发时拉最新 mihomo 和公开文件，用 `scripts/ci/node_compat.py` 逐节点对照，与 `scripts/ci/node-compat-baseline.json` 比较。本机虚拟机不再自动跑 CI，只用于 Helper、增强模式和真实窗口的验证（`docs/acceptance.md` 1.1）。
 - 系统代理、Helper 安装和真实 TUN 接管会改动本机网络，只在没有其他代理软件的机器上测试。用例、环境和验证边界见 `docs/acceptance.md`。
 
 ## 版本与发布
