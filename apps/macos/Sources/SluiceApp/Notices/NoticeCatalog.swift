@@ -340,7 +340,18 @@ enum NoticeCatalog {
         let lines = raw.split(separator: "\n").map(String.init)
         if let problem = lines.lazy.compactMap(CoreProblem.fatal(fromLine:)).first {
             var notice = notice(for: problem)
-            notice.raw = lines.filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }.joined(separator: "\n")
+            let rest = lines.filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }
+            notice.raw = rest.joined(separator: "\n")
+            // A failure the core has no code for: what the app was doing, then the core's own words.
+            // They name the value it refused; folded away, a mistyped setting said only that
+            // something had failed.
+            if notice.code == .failed {
+                if let first = rest.first, isReadable(first) {
+                    notice.title = first
+                    notice.raw = rest.dropFirst().joined(separator: "\n")
+                }
+                notice.reason = problem.raw.map { String($0.split(separator: "\n").first ?? "").trimmingCharacters(in: .whitespaces) }
+            }
             return notice
         }
         if let first = lines.first, isReadable(first) {

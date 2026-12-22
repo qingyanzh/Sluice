@@ -121,7 +121,7 @@ struct EgressGuardEditor: View {
             GuardIcon(entry: entry, size: 36)
             VStack(alignment: .leading, spacing: 4) {
                 if entry.preset == nil && isNew {
-                    TextField(L("名称"), text: $entry.name).textFieldStyle(.plain).font(DS.toolbarTitle)
+                    TextField(L("名称"), text: $entry.name).accessibilityLabel(L("名称")).textFieldStyle(.plain).font(DS.toolbarTitle)
                         .appHelp(L("字母、数字、短横线和下划线"))
                 } else {
                     Text(verbatim: L(entry.title)).font(DS.toolbarTitle)

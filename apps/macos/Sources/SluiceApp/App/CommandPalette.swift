@@ -205,7 +205,7 @@ struct CommandPalette: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Image(systemName: "command").font(DS.body).fontWeight(.medium).foregroundStyle(DS.ink2)
-                    TextField("搜索页面、节点、配置或操作", text: $query)
+                    TextField("搜索页面、节点、配置或操作", text: $query).accessibilityLabel(L("搜索页面、节点、配置或操作"))
                         .textFieldStyle(.plain).font(DS.searchField).focused($focused)
                         .onSubmit { run(results) }
                         .onKeyPress(.downArrow) { move(1, in: results); return .handled }

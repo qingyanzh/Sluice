@@ -28,13 +28,20 @@ struct FormSaveRow: View {
             Spacer(minLength: DS.inline)
             if saving { ProgressView().controlSize(.small) }
             Button(L("还原"), action: revert).disabled(saving)
-            Button(running ? L("保存并应用") : L("保存"), action: save)
+            Button(running ? L("保存并应用") : L("保存"), action: commit)
                 .keyboardShortcut(pageActive ? KeyboardShortcut("s", modifiers: .command) : nil)
                 .buttonStyle(ThemeButtonStyle(prominent: true))
                 .disabled(saving || problem != nil)
                 .appHelp(running ? L("写入当前配置并让内核重新载入") : L("写入当前配置，内核运行时生效"))
         }
         .transition(.opacity)
+    }
+
+    /// The field being typed in is finished first: left with the keyboard, it kept its own undo, and
+    /// ⌘Z took back the typing instead of the change just saved.
+    private func commit() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        save()
     }
 }
 

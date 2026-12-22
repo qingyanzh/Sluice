@@ -164,4 +164,13 @@ final class UnknownPolicyNoticeTests: XCTestCase {
         XCTAssertEqual(notice.title, L("规则引用了不存在的策略「Stream」"))
         XCTAssertTrue(notice.fields.contains { $0.value == L("规则「DOMAIN,a.example,Stream」") })
     }
+
+    /// A refused setting says what was wrong with it (a mistyped DNS server read only “操作未完成”).
+    func testAFailureWithoutACodeShowsTheCoresReason() {
+        let output = "配置检查未通过，未保存\nbad DNS server \"x y\": must be an IP address\n@problem {\"code\":\"failed\",\"raw\":\"bad DNS server \\\"x y\\\": must be an IP address\",\"since_ms\":0}"
+        let notice = NoticeCatalog.explain(output)
+        XCTAssertEqual(notice.title, "配置检查未通过，未保存")
+        XCTAssertEqual(notice.reason, "bad DNS server \"x y\": must be an IP address")
+        XCTAssertFalse(notice.raw?.contains("@problem") ?? true)
+    }
 }
