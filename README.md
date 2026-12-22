@@ -1,30 +1,28 @@
 # Sluice
 
-Sluice is a professional rule-based network proxy for macOS, with a Rust core, a SwiftUI app, privileged network helpers, an account service and a static website.
+Sluice 是 macOS 上的专业网络代理软件：Rust 内核、SwiftUI 应用、特权辅助程序、账户服务和静态官网。
 
-Custom profiles are the main workflow: define policy groups, ordered rules, DNS, HTTPS decryption and rewrites. Smart profiles provide managed Sluice templates for beginners. Subscriptions, manual nodes and proxy chains are shared in one node library; importing another client's configuration takes nodes only.
+主线是自定义配置：策略组、有序规则、DNS、HTTPS 解密和重写。智能配置是给新手的托管模板。订阅、手动节点和代理链放在同一个节点库里；导入其他客户端的配置时只取节点。
 
-## Install and use
+## 安装与使用
 
-Download the Apple Silicon or Intel installer from the [official download page](https://sluice.top/download.html). Published versions, signing state and accepted verification limits are recorded in the [release history](docs/release.md#发布历史). Unreleased source changes are tracked separately in [development status](docs/development.md).
+从[官方下载页](https://sluice.top/download.html)下载 Apple 芯片或 Intel 安装包，需要 macOS 26.1 或更高版本（macOS 14–26.0 可用页面上保留的 2.1.8）。使用说明在官网的帮助与入门页（`website/help.html`、`website/guide.html`）。
 
-End users read the help on the website (`website/help.html`, `website/guide.html`).
+已发布的版本、签名状态和接受的验证限制见[发布历史](docs/release.md#发布历史)。
 
-## Capabilities and boundaries
+## 能力
 
-- HTTP and SOCKS5 inbounds; direct, reject and multiple native proxy protocols, with TCP/UDP and chain support varying by protocol.
-- Ordered domain, IP, process and logical rules; local and remote rule sets; policy groups and hot reload.
-- Plain and encrypted DNS, fake IPs, network-specific DNS and IPv6 handling.
-- System proxy and enhanced-mode capture; observed egress guards, runtime checks and redacted diagnostics.
-- Optional desktop account and Token-usage extensions, with separate extension installation and data-access boundaries.
+- **入站**：HTTP、SOCKS5，系统代理与增强模式（TUN 或 Network Extension）。
+- **出站**：直连、拒绝和多种原生代理协议，支持链式代理；TCP 与 UDP 的支持随协议不同。
+- **规则**：域名、IP、进程和逻辑规则，本地与远程规则集，策略组，热重载。
+- **DNS**：明文与加密 DNS、fake IP、按网络区分的 DNS、IPv6 跟随。
+- **HTTPS 解密**：重写、本地映射、脚本与模块。
+- **出口守护**：核对受守护服务的真实出口，可选断网保护；诊断信息脱敏。
+- **账号扩展**：可选的 ChatGPT 与 Claude 桌面账号切换和 Token 用量，独立安装。
 
-[Acceptance](docs/acceptance.md) lists what still needs a VM or a dedicated machine. Neither a successful build nor one protocol run proves every backend or network scenario.
+构建成功或某个协议互通，不代表每种后端和网络都已验证；边界见[验收](docs/acceptance.md)。
 
-## Build and contribute
-
-Read [AGENTS.md](AGENTS.md) before working in this repository. The everyday development Mac runs other proxy software: do not change its proxy, start or stop a core, install a helper or take over its network. Network takeover tests belong in the isolated VM or a dedicated machine.
-
-Ordinary build and static configuration checks from the repository root:
+## 构建
 
 ```sh
 cargo build --release
@@ -32,31 +30,20 @@ cargo build --release
 (cd apps/macos && swift build)
 ```
 
-[AGENTS.md](AGENTS.md) holds the working rules. [Acceptance](docs/acceptance.md#2-开发机约束与已知的坑) lists what may and may not run on the everyday Mac. App/DMG packaging, merging, pushing and deployment require the user's instruction; use the [release checklist](docs/release.md#0-发布一个版本的可执行清单) when authorized.
+参与开发前先读 [AGENTS.md](AGENTS.md)：开发机上运行着其他代理软件，不能改动它的网络；打包、推送、发布和部署要用户明确要求。
 
-## Repository and documentation
+## 仓库结构
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/` | Rust 内核（crate `sluice`）：入站、规则与路由、DNS、TUN、MITM、订阅、控制 API；各出站协议在 `src/proxy/`。较大模块的单元测试在同名文件夹里（`src/guard.rs` 的在 `src/guard/tests.rs`）。 |
-| `apps/macos/` | SwiftUI 应用（Swift Package）。`SluiceApp` 是界面，按功能分文件夹（`App`、`Core`、`Takeover`、`Activity`、`Panel`、`Policy`、`Nodes`、`Rules`、`Profiles`、`EgressGuard`、`Settings`、`Extensions`、`MenuBar`、`Notices`、`DesignSystem`、`Support`），`SluiceHelper` 是特权辅助程序（系统代理、启动增强模式的内核、断网保护、受保护日志），`SluiceTunnel` 是 Network Extension，`SluiceHelperShared` 是应用与辅助程序共用的 XPC 协议，`SluiceCoreHash` 是写进辅助程序的内核校验值；`SluiceMenuBar`（与 `SluiceMenuKit`、`SluiceMenuIPC`）是全屏时也能用的菜单栏程序，`SluiceWidget` 是出口守护与账号额度的系统小组件；`SluiceCodexExtension`、`SluiceClaudeExtension` 及各自的 `Shared` 是桌面账号扩展。 |
-| `server/` | 独立 Rust 项目：账户服务 `sluice-account` 与网关 `sluice-gateway`（许可证、订单、管理后台）。不参与内核构建。`entitlement.rs` 保存只追加的授权流水与重放，`licenses` 是事务内更新的投影；旧订单不能可靠重建时标 `manual_review`，不能自动退款。 |
-| `website/` | 官网，纯 HTML/CSS/JS，无构建步骤。API 约定见 `website/AUTH.md`。后台逻辑在 `assets/admin.js`，仅 `admin.html` 加载；通过 `window.SluiceSite` 复用站点工具。后台样式独立在 `assets/admin.css`，不加载 `site.css`；不要再往 `site.js` / `site.css` 加后台页面逻辑或规则。 |
-| `deploy/` | 服务器部署（Docker、Caddy、systemd）与升级手册。 |
-| `scripts/` | 打包、发布、本地检查和 CI 脚本（`scripts/ci/`）；界面改动的影响清单与截图比对在 `scripts/ui/`。 |
-| `vendor/h3/`、`vendor/h3-quinn/`、`vendor/ipstack/`、`vendor/quinn-proto/`、`vendor/quinn-udp/` | 打过补丁的 h3 与 h3-quinn（`finish` 等对端确认上传）、ipstack（先连上游再回 SYN-ACK，丢弃即 RST，UDP 可回 ICMP 不可达）、quinn-proto（H1独立DATAGRAM广告上限，保留大接收队列；其他协议默认不变），补丁说明见各自的 `SLUICE-PATCH.md`。 |
-| `resources/` | 内置数据：GeoIP 数据库、智能配置模板、服务检测特征、问题与失败代码表、网络归属登记、Sparkle 公钥等；来源和校验值见 `resources/README.md`。 |
-| `docs/` | 全部文档；地图与维护规则见 `docs/README.md`。 |
-
-| Area | Entry |
-| --- | --- |
-| Product architecture, ownership, invariants and the privileged helper's trust boundaries | [Architecture](docs/architecture.md) |
-| Current work and the ordered backlog | [Development status](docs/development.md) |
-| How work is done | [AGENTS.md](AGENTS.md) |
-| Test environments and manual acceptance cases | [Acceptance](docs/acceptance.md) |
-| Account service and API | [Server](server/README.md), [account contract](website/AUTH.md) |
-| Website development | [Website](website/README.md) |
-| Initial server installation and production upgrades | [Deployment](deploy/README.md), [upgrade procedure](deploy/UPGRADE-GUIDE.zh.md) |
-| Bundled data and local dependency patches | [Resources](resources/README.md), [document map](docs/README.md) |
-
-The [document map](docs/README.md) names each document's responsibility. Where code lives is found by searching the code; there is no separate code map.
+| `src/` | Rust 内核（crate `sluice`）；出站协议在 `src/proxy/`，较大模块的测试在同名文件夹里 |
+| `apps/macos/` | Swift Package：应用、辅助程序、系统扩展、菜单栏程序、桌面小组件与账号扩展 |
+| `server/` | 账户服务 `sluice-account` 与网关 `sluice-gateway`，独立的 Rust 项目 |
+| `website/` | 官网与管理后台，纯 HTML、CSS、JavaScript，没有构建步骤 |
+| `deploy/` | 服务器部署文件与升级指南 |
+| `scripts/` | 打包、发布、检查；CI 在 `scripts/ci/`，虚拟机在 `scripts/vm/`，界面在 `scripts/ui/` |
+| `resources/` | 内置数据、模板与代码表 |
+| `vendor/` | 打过补丁的依赖 |
+| `benches/`、`fuzz/`、`tests/`、`proptest-regressions/` | 性能基准、模糊测试、夹具与回归样例 |
+| `examples/` | 配置示例 |
+| `docs/` | 架构、进度、验收与发布；清单见[文档地图](docs/README.md) |
