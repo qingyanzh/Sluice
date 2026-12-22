@@ -16,14 +16,20 @@ import SwiftUI
         var help: String
         var run: () -> Void
     }
-    /// One choice of what the list shows.
+    /// What the list shows: one choice of each group, all of them together.
     struct Filter {
-        var options: [(id: String, title: String)]
-        var selected: String
+        struct Group {
+            var title: String
+            /// The first is no narrowing.
+            var options: [(id: String, title: String)]
+            var selected: String
+            var choose: (String) -> Void
+        }
+        var groups: [Group]
         var help: String
-        var choose: (String) -> Void
+        var clear: () -> Void
         /// The symbol filled while the list is narrowed.
-        var narrowed: Bool { selected != options.first?.id }
+        var narrowed: Bool { groups.contains { $0.selected != $0.options.first?.id } }
     }
     /// A command of the more menu.
     struct Entry: Identifiable {
@@ -143,10 +149,17 @@ private struct PanelFilterMenu: View {
         let filter = commands.filter
         Menu {
             if let filter {
-                Picker(L("筛选"), selection: Binding(get: { filter.selected }, set: { filter.choose($0) })) {
-                    ForEach(filter.options, id: \.id) { option in Text(L(option.title)).tag(option.id) }
+                ForEach(Array(filter.groups.enumerated()), id: \.offset) { _, group in
+                    let picker = Picker(L(group.title), selection: Binding(get: { group.selected }, set: { group.choose($0) })) {
+                        ForEach(group.options, id: \.id) { option in Text(L(option.title)).tag(option.id) }
+                    }
+                    // Alone it is the menu; beside others each is a submenu that shows its choice.
+                    if filter.groups.count == 1 { picker.pickerStyle(.inline).labelsHidden() } else { picker.pickerStyle(.menu) }
                 }
-                .pickerStyle(.inline).labelsHidden()
+                if filter.groups.count > 1 {
+                    Divider()
+                    Button(L("清除筛选")) { filter.clear() }.disabled(!filter.narrowed)
+                }
             }
         } label: {
             Label(L("筛选"), systemImage: filter?.narrowed == true ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")

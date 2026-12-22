@@ -246,6 +246,8 @@ struct Connection: Decodable, Identifiable, Equatable {
     var url: String? = nil
     /// Whether the core kept this request's HTTP details (method, headers, status).
     var hasHTTP = false
+    /// What the list shows of the HTTP request; nil where the core did not read one.
+    var exchange: HTTPSummary? = nil
     /// Unix ms when it opened and, once it has, when it closed or failed.
     var startMs: Int64 = 0
     var endMs: Int64? = nil
@@ -275,6 +277,7 @@ struct Connection: Decodable, Identifiable, Equatable {
     enum CodingKeys: String, CodingKey {
         case failure, failureStage = "failure_stage"
         case id, network, target, src, policy, rule, outbound, process, up, down, url, http, pid, remote, country, asn, notes, ownRequest = "internal", hiddenOwner = "hidden_owner"
+        case exchange
         case endMs = "end_ms", processPath = "process_path", peakUp = "peak_up", peakDown = "peak_down", ruleMs = "rule_ms", connectMs = "connect_ms"
         case rateUp = "rate_up", rateDown = "rate_down"
         case timeMs = "time_ms"
@@ -329,7 +332,54 @@ extension Connection {
         down = try fields.decodeIfPresent(UInt64.self, forKey: .down)
         url = try fields.decodeIfPresent(String.self, forKey: .url)
         hasHTTP = try fields.decodeIfPresent(Bool.self, forKey: .http) ?? false
+        exchange = try? fields.decodeIfPresent(HTTPSummary.self, forKey: .exchange)
     }
+}
+
+/// An HTTP request as the panel's list shows it (`/v1/connections` `exchange`).
+struct HTTPSummary: Decodable, Equatable {
+    let method: String
+    let status: Int?
+    /// The response's media type, without parameters.
+    let type: String?
+    let requestBytes: UInt64
+    let responseBytes: UInt64
+    let durationMs: Int?
+    let failed: Bool
+    enum CodingKeys: String, CodingKey {
+        case method, status, type, failed, requestBytes = "request_bytes", responseBytes = "response_bytes", durationMs = "duration_ms"
+    }
+
+    /// The kinds people filter by; the raw type is in the inspector.
+    enum Kind: String, CaseIterable { case json, html, script, style, image, media, font, text, binary, other
+        var title: String {
+            switch self {
+            case .json: "JSON"
+            case .html: "HTML"
+            case .script: "JS"
+            case .style: "CSS"
+            case .image: L("图片")
+            case .media: L("音视频")
+            case .font: L("字体")
+            case .text: L("文本")
+            case .binary: L("二进制")
+            case .other: L("其他")
+            }
+        }
+    }
+    static func kind(of type: String) -> Kind {
+        if type.hasSuffix("json") || type.contains("+json") { return .json }
+        if type.contains("html") { return .html }
+        if type.contains("javascript") || type.contains("ecmascript") { return .script }
+        if type == "text/css" { return .style }
+        if type.hasPrefix("image/") { return .image }
+        if type.hasPrefix("audio/") || type.hasPrefix("video/") || type.contains("mpegurl") { return .media }
+        if type.hasPrefix("font/") || type.contains("font") { return .font }
+        if type.hasPrefix("text/") || type.hasSuffix("xml") || type.contains("x-www-form-urlencoded") { return .text }
+        if type.contains("octet-stream") || type.contains("protobuf") || type.contains("grpc") || type.contains("zip") || type.contains("pdf") { return .binary }
+        return .other
+    }
+    var kind: Kind? { type.map(Self.kind) }
 }
 
 /// What the app reads from the config file itself (the core owns the rest).

@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// The HTTP side of a request the core could read: a plain HTTP request, or an HTTPS one
-/// decrypted by MITM. Headers only; the core streams bodies and does not keep them.
+/// decrypted by MITM. Bodies up to the core's limit (`conns::BODY_PREVIEW`).
 struct HTTPExchange: Decodable, Equatable {
     struct Header: Equatable, Identifiable {
         let id: Int
@@ -121,7 +121,7 @@ struct HTTPExchange: Decodable, Equatable {
         guard !canReplay else { return nil }
         if status == nil, error == nil { return "请求尚未完成，正文可能未完整上传" }
         guard let body = requestBody else { return "此内核未记录请求正文，仅能重放 GET、HEAD、OPTIONS" }
-        return body.truncated ? "请求正文超过 32 KB，仅记录前 32 KB，无法原样重放" : "请求正文经过压缩，无法原样重放"
+        return body.truncated ? "请求正文过大，仅记录了开头部分，无法原样重放" : "请求正文经过压缩，无法原样重放"
     }
 
     /// Headers a client sets for itself; repeating them in cURL or a replay would be wrong or refused.

@@ -2,15 +2,15 @@
 
 use parking_lot::Mutex;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Finished decisions kept for `/v1/connections`. Ones still open are kept on top of these
 /// until they finish, so a long download keeps reporting its bytes and its end; `CEILING`
 /// bounds the whole list should thousands stay open at once.
-const KEEP: usize = 500;
-const CEILING: usize = 8 * KEEP;
+const KEEP: usize = 1000;
+const CEILING: usize = 4 * KEEP;
 
 /// Shared with the live stream so totals remain available after it closes.
 #[derive(Debug, Default)]
@@ -143,7 +143,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static RECENT: Mutex<VecDeque<ConnRecord>> = Mutex::new(VecDeque::new());
 
 /// What a decrypted (or plain HTTP) request and its response looked like on the wire,
-/// for `/v1/connections/<id>/http`. Headers only: bodies are streamed and never kept.
+/// for `/v1/connections/<id>/http`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HttpExchange {
     pub scripts: Vec<crate::script::ScriptRun>,
@@ -162,15 +162,21 @@ pub struct HttpExchange {
     pub response_body: BodyCapture,
 }
 
-/// How much of a body is kept for the inspector. The body itself is never buffered:
-/// frames are copied here as they are forwarded, up to this many bytes.
-pub const BODY_PREVIEW: usize = 32 * 1024;
+/// How much of one body is kept for the inspector. The body itself is never held back: frames are
+/// copied here as they are forwarded, up to this many bytes.
+pub const BODY_PREVIEW: usize = 2 * 1024 * 1024;
+/// What all kept bodies may take together. Past it the oldest requests give theirs up and keep
+/// everything else (`BodyPreview::dropped`), so a day of large downloads costs no more than this.
+const BODY_BUDGET: usize = 96 * 1024 * 1024;
+static BODY_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct BodyPreview {
     pub bytes: Vec<u8>,
     /// Bytes seen so far, including those beyond the preview.
     pub total: u64,
+    /// The kept bytes were given up for newer requests' (`BODY_BUDGET`).
+    pub dropped: bool,
 }
 
 impl BodyPreview {
@@ -179,19 +185,63 @@ impl BodyPreview {
     }
 }
 
+/// The kept part of one body, counted in `BODY_BYTES` for as long as it is held.
+#[derive(Debug, Default)]
+struct Kept(BodyPreview);
+
+impl Kept {
+    /// Gives the bytes up; what still arrives is only counted.
+    fn drop_bytes(&mut self) {
+        BODY_BYTES.fetch_sub(self.0.bytes.len(), Ordering::Relaxed);
+        self.0.bytes = Vec::new();
+        self.0.dropped = self.0.total > 0;
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        BODY_BYTES.fetch_sub(self.0.bytes.len(), Ordering::Relaxed);
+    }
+}
+
 /// A body preview shared between the forwarding stream that fills it and the log entry.
 #[derive(Debug, Default, Clone)]
-pub struct BodyCapture(Arc<Mutex<BodyPreview>>);
+pub struct BodyCapture(Arc<Mutex<Kept>>);
 
 impl BodyCapture {
     pub fn push(&self, data: &[u8]) {
-        let mut preview = self.0.lock();
-        preview.total += data.len() as u64;
-        let room = BODY_PREVIEW.saturating_sub(preview.bytes.len());
-        preview.bytes.extend_from_slice(&data[..data.len().min(room)]);
+        let kept = {
+            let mut held = self.0.lock();
+            let preview = &mut held.0;
+            preview.total += data.len() as u64;
+            let room = if preview.dropped { 0 } else { BODY_PREVIEW.saturating_sub(preview.bytes.len()) };
+            let taken = data.len().min(room);
+            preview.bytes.extend_from_slice(&data[..taken]);
+            taken
+        };
+        if kept > 0 && BODY_BYTES.fetch_add(kept, Ordering::Relaxed) + kept > BODY_BUDGET {
+            trim_bodies(&HTTP.lock(), BODY_BUDGET);
+        }
     }
     pub fn snapshot(&self) -> BodyPreview {
-        self.0.lock().clone()
+        self.0.lock().0.clone()
+    }
+    /// Bytes seen so far, without copying what is kept.
+    pub fn total(&self) -> u64 {
+        self.0.lock().0.total
+    }
+}
+
+/// The oldest requests give their bodies up until all of them fit `budget`, with a little room so
+/// the next frame does not start over.
+fn trim_bodies(log: &VecDeque<(u64, HttpExchange)>, budget: usize) {
+    let goal = budget - budget / 16;
+    for (_, exchange) in log {
+        if BODY_BYTES.load(Ordering::Relaxed) <= goal {
+            return;
+        }
+        exchange.request_body.0.lock().drop_bytes();
+        exchange.response_body.0.lock().drop_bytes();
     }
 }
 
@@ -201,7 +251,8 @@ impl PartialEq for BodyCapture {
     }
 }
 
-const KEEP_HTTP: usize = 300;
+/// As many as the requests listed (`KEEP`): every listed request that was read shows what it was.
+const KEEP_HTTP: usize = KEEP;
 /// Largest header value kept; longer ones are cut so one request cannot hold megabytes.
 const MAX_HEADER_VALUE: usize = 4096;
 static HTTP: Mutex<VecDeque<(u64, HttpExchange)>> = Mutex::new(VecDeque::new());
@@ -251,8 +302,37 @@ pub fn http(id: u64) -> Option<HttpExchange> {
     HTTP.lock().iter().find(|(known, _)| *known == id).map(|(_, exchange)| exchange.clone())
 }
 
-pub fn has_http(id: u64) -> bool {
-    HTTP.lock().iter().any(|(known, _)| *known == id)
+/// What the request list shows of an exchange, without its headers and bodies.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HttpSummary {
+    pub method: String,
+    pub status: Option<u16>,
+    /// The response's media type, without parameters.
+    pub content_type: Option<String>,
+    pub request_bytes: u64,
+    pub response_bytes: u64,
+    pub duration_ms: Option<u64>,
+    pub failed: bool,
+}
+
+/// Every kept exchange's summary, by connection id.
+pub fn http_summaries() -> std::collections::HashMap<u64, HttpSummary> {
+    HTTP.lock()
+        .iter()
+        .map(|(id, e)| {
+            let content_type = e.response_headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+            let summary = HttpSummary {
+                method: e.method.clone(),
+                status: e.status,
+                content_type: content_type.map(|(_, value)| value.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).filter(|v| !v.is_empty()),
+                request_bytes: e.request_body.total(),
+                response_bytes: e.response_body.total(),
+                duration_ms: e.duration_ms,
+                failed: e.error.is_some(),
+            };
+            (*id, summary)
+        })
+        .collect()
 }
 
 /// Records the decision and returns its id.
@@ -406,6 +486,19 @@ mod tests {
         assert_eq!(preview.bytes.len(), BODY_PREVIEW, "the preview stops at its limit");
         assert_eq!(preview.total, (BODY_PREVIEW + 95) as u64, "while the size keeps counting");
         assert!(preview.truncated() && preview.bytes[BODY_PREVIEW - 1] == 2);
+
+        // Over the budget the oldest give their bodies up; their sizes stay, and what still
+        // arrives is only counted. (The counter is shared with parallel tests: a budget of zero
+        // empties the table whatever they hold.)
+        let mut table = VecDeque::new();
+        let old = HttpExchange::default();
+        old.response_body.push(b"kept");
+        attach_http_to(&mut table, 1, old);
+        trim_bodies(&table, 0);
+        let given_up = table[0].1.response_body.snapshot();
+        assert_eq!((given_up.bytes.len(), given_up.total, given_up.dropped), (0, 4, true));
+        table[0].1.response_body.push(b"more");
+        assert_eq!((table[0].1.response_body.snapshot().bytes.len(), table[0].1.response_body.total()), (0, 8));
 
         let mut headers = http::HeaderMap::new();
         headers.insert("cookie", http::HeaderValue::from_str(&"a".repeat(MAX_HEADER_VALUE + 500)).unwrap());

@@ -23,6 +23,8 @@ enum DS {
     /// The native tables on a card (the nodes page): a node's row, and its source's above it.
     static let cardRowHeight: CGFloat = 32
     static let cardGroupHeight: CGFloat = 40
+    /// The panel's live lists hold thousands of rows and are read by the screenful: closer rows.
+    static let panelRowHeight: CGFloat = 26
     /// How far a row's stripe, hover and selection stay from the card's edge.
     static let cardRowInset: CGFloat = 8
     /// A page's margin beside its cards, tighter where the inspector leaves it little room.

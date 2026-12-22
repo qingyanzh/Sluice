@@ -2951,7 +2951,6 @@
 "在策略页查看" = "Show in Policies";
 "全部连接" = "All Connections";
 "主机" = "Hosts";
-"全部、经代理、直连或被拒绝的请求" = "All, proxied, direct or refused requests";
 "过慢" = "Very Slow";
 "详细原因见日志页" = "Details are on the Logs page";
 "任选一项以恢复联网" = "Either one brings the connection back";
@@ -3395,7 +3394,6 @@
 "网络环境策略需单独编辑，以设置默认出口和匹配条件" = "Network policies are edited separately to set the default exit and conditions";
 "自动：守护的应用、始终显示的应用及其他若干应用；仅显示守护：其余合并为一行；全部：另外最多 12 个" = "Automatic: guarded apps, always-shown apps and a few others; Guarded Only: the rest on one row; All: up to 12 more";
 "请求尚未完成，正文可能未完整上传" = "The request hasn’t finished; the body may not be fully uploaded";
-"请求正文超过 32 KB，仅记录前 32 KB，无法原样重放" = "The request body exceeds 32 KB and only the first 32 KB was recorded, so it can’t be replayed exactly";
 "退出 Sluice 时自动安装，也可立即安装并重新打开" = "Installs automatically when Sluice quits, or install and reopen now";
 "配置已被其他操作修改，未作更改，可重试" = "The profile was changed elsewhere; nothing was changed. Try again.";
 "配置正在更新，暂不测试策略组延迟" = "Profile is updating; group latency test not started";
@@ -4000,3 +3998,13 @@
 "切换到「%@」" = "Switch to “%@”";
 "复制草稿并切换" = "Copy Draft and Switch";
 "当前配置有未保存的修改。复制草稿会用它覆盖目标配置，当前配置文件保持不变" = "This profile has unsaved changes. Copying the draft overwrites the other profile with it; this profile’s file stays as it is";
+"方法" = "Method";
+"响应耗时" = "Response";
+"无响应" = "No response";
+"按出站方式、方法、状态与类型筛选，可同时使用" = "Filter by outbound, method, status and type together";
+"请求 %@，响应 %@" = "Request %@, response %@";
+"图片" = "Image";
+"音视频" = "Media";
+"字体" = "Font";
+"二进制" = "Binary";
+"请求正文过大，仅记录了开头部分，无法原样重放" = "The request body is too large and only its start was kept, so it cannot be replayed as it was";

@@ -13,6 +13,39 @@ struct DashboardRequestFilters: Equatable {
     /// rules page compares a reported rule with its own (`RuleView.decided`): a search for the
     /// rule's text misses GEOIP, rule sets and the final rule, which the core reports differently.
     var rule: String?
+    /// What an HTTP request was; each narrows with the others. A connection the core did not read
+    /// has none of the three and passes only while they are unset.
+    var method: String?
+    var status: StatusClass?
+    var type: HTTPSummary.Kind?
+    var narrowsHTTP: Bool { method != nil || status != nil || type != nil }
+
+    enum StatusClass: String, CaseIterable { case success, redirect, client, server, failed
+        var title: String {
+            switch self {
+            case .success: "2xx"
+            case .redirect: "3xx"
+            case .client: "4xx"
+            case .server: "5xx"
+            case .failed: "无响应"
+            }
+        }
+        func admits(_ http: HTTPSummary) -> Bool {
+            switch self {
+            case .success: (200..<300).contains(http.status ?? 0)
+            case .redirect: (300..<400).contains(http.status ?? 0)
+            case .client: (400..<500).contains(http.status ?? 0)
+            case .server: (http.status ?? 0) >= 500
+            case .failed: http.status == nil && http.failed
+            }
+        }
+    }
+    static let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+    private func admitsHTTP(_ row: DashboardRequest) -> Bool {
+        guard narrowsHTTP else { return true }
+        guard let http = row.exchange else { return false }
+        return (method.map { $0 == http.method.uppercased() } ?? true) && (status?.admits(http) ?? true) && (type.map { $0 == http.kind } ?? true)
+    }
 
     mutating func apply(_ intent: RequestIntent) {
         switch intent {
@@ -21,7 +54,7 @@ struct DashboardRequestFilters: Equatable {
         default: break
         }
     }
-    mutating func reveal() { kind = .all; selectedGroup = nil; query = ""; failedOnly = false; rule = nil }
+    mutating func reveal() { kind = .all; selectedGroup = nil; query = ""; failedOnly = false; rule = nil; method = nil; status = nil; type = nil }
 
     func key(_ row: DashboardRequest) -> String { grouping == .application ? row.application : row.host }
 
@@ -31,7 +64,7 @@ struct DashboardRequestFilters: Equatable {
         -> (matching: [DashboardRequest], groups: [String: [DashboardRequest]], rows: [DashboardRequest]) {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matching = source.filter { row in
-            kind.admits(row.outbound) && row.matches(query) && (!failedOnly || DashboardRequestsView.isRefusedOrFailed(row))
+            kind.admits(row.outbound) && admitsHTTP(row) && row.matches(query) && (!failedOnly || DashboardRequestsView.isRefusedOrFailed(row))
                 && (rule.map { RuleView.decided(reported: row.rule, key: $0) } ?? true)
         }
         let groups = Dictionary(grouping: matching, by: key)
@@ -108,14 +141,12 @@ struct DashboardRequestsView: View {
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
         }
         // Its part of the panel's fixed toolbar (`PanelCommands`): pause, the outcome filter and more.
-        .panelCommands(kind, signature: AnyHashable([paused ? 1 : 0, Self.kindIndex(filters.kind), source.isEmpty ? 1 : 0,
+        .panelCommands(kind, signature: AnyHashable([paused ? 1 : 0, Self.kindIndex(filters.kind), filters.method.hashValue, filters.status.hashValue, filters.type.hashValue, source.isEmpty ? 1 : 0,
                                                      core.mitmSettings.active ? 1 : 0, core.state == .running && !core.reloading ? 1 : 0]),
                        toggle: .init(title: AppCommand.pauseUpdates.title, symbol: paused ? "play" : AppCommand.pauseUpdates.icon, on: paused,
                                      help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") { togglePause(source) },
-                       filter: .init(options: [("all", "全部"), ("proxy", "代理"), ("direct", "直连"), ("reject", "拒绝")],
-                                     selected: ["all", "proxy", "direct", "reject"][Self.kindIndex(filters.kind)],
-                                     help: "全部、经代理、直连或被拒绝的请求") { id in
-                           filters.kind = [.all, .proxy, .direct, .reject][["all", "proxy", "direct", "reject"].firstIndex(of: id) ?? 0]
+                       filter: .init(groups: filterGroups, help: "按出站方式、方法、状态与类型筛选，可同时使用") {
+                           filters.kind = .all; filters.method = nil; filters.status = nil; filters.type = nil
                        },
                        more: [
                         .init(title: core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", symbol: "lock.open") { mitmShown = true },
@@ -196,6 +227,20 @@ struct DashboardRequestsView: View {
                                     selected: filters.selectedGroup, kind: filters.kind)
     }
 
+    /// The toolbar's filter menu. 活动 has open connections, whose HTTP side is not read yet: the
+    /// outbound alone narrows there.
+    private var filterGroups: [PanelCommands.Filter.Group] {
+        let outbound = PanelCommands.Filter.Group(title: "出站", options: [("all", "全部"), ("proxy", "代理"), ("direct", "直连"), ("reject", "拒绝")],
+                                                  selected: ["all", "proxy", "direct", "reject"][Self.kindIndex(filters.kind)]) { id in
+            filters.kind = [.all, .proxy, .direct, .reject][["all", "proxy", "direct", "reject"].firstIndex(of: id) ?? 0]
+        }
+        guard !active else { return [outbound] }
+        return [outbound,
+                .init(title: "方法", options: [("all", "全部")] + DashboardRequestFilters.methods.map { ($0, $0) }, selected: filters.method ?? "all") { filters.method = $0 == "all" ? nil : $0 },
+                .init(title: "状态", options: [("all", "全部")] + DashboardRequestFilters.StatusClass.allCases.map { ($0.rawValue, $0.title) }, selected: filters.status?.rawValue ?? "all") { filters.status = .init(rawValue: $0) },
+                .init(title: "类型", options: [("all", "全部")] + HTTPSummary.Kind.allCases.map { ($0.rawValue, $0.title) }, selected: filters.type?.rawValue ?? "all") { filters.type = .init(rawValue: $0) }]
+    }
+
     private func connectFilters() {
         sources.change = { change in
             switch change {
@@ -261,6 +306,12 @@ struct DashboardRequestsView: View {
         // Leave space for a legacy scroller beside the inspector at the panel's 680 pt minimum.
         // `filling` grows this column when there is room; its base must fit the narrow case.
         .init(id: "url", ideal: 120),
+        // What an HTTP request was, where the core reads one: before the routing figures give way.
+        .init(id: "method", ideal: 56, hide: 11),
+        .init(id: "status", ideal: 48, hide: 12),
+        .init(id: "type", ideal: 60, hide: 9),
+        .init(id: "size", ideal: 64, hide: 10),
+        .init(id: "wait", ideal: 76, hide: 5),
         .init(id: "rule", ideal: 136, hide: 7),
         .init(id: "policy", ideal: 90, hide: 8),
         .init(id: "protocol", ideal: 56, hide: 4),
@@ -277,6 +328,8 @@ struct DashboardRequestsView: View {
     static let activeColumns = TableColumnFit(columns: columns.columns.map { column in
         var column = column
         switch column.id {
+        // Open connections: their HTTP side is in 最近, once the core has read it.
+        case "method", "status", "type", "size", "wait": column.hide = 0
         case "up": column.hide = 2
         case "down": column.hide = 1
         case "protocol": column.hide = 3
@@ -295,7 +348,7 @@ struct DashboardRequestsView: View {
     private func table(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
         NativeRequestTable(rows: rows, titles: titles, guardTitles: RuleReading.guardTitles(core), fit: fit,
                            selection: $selection, sortOrder: $sortOrder, scrollTarget: $scrollTarget, savedColumns: $savedColumns,
-                           autosaveName: "SluiceRequests.\(kind.rawValue).v1",
+                           autosaveName: "SluiceRequests.\(kind.rawValue).v2",
                            entries: { entries(for: $0) }, perform: { core.perform($0, filter: applyFilter) })
             .overlay {
                 if rows.isEmpty { emptyState.transition(.opacity) }

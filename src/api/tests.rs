@@ -304,7 +304,7 @@ fn body_previews_are_decompressed_when_possible_and_say_what_they_are() {
         let bytes = base64::engine::general_purpose::STANDARD.decode(value["base64"].as_str().unwrap()).unwrap();
         (value.clone(), bytes)
     };
-    let plain = crate::conns::BodyPreview { bytes: b"{\"ok\":true}".to_vec(), total: 11 };
+    let plain = crate::conns::BodyPreview { bytes: b"{\"ok\":true}".to_vec(), total: 11, ..Default::default() };
     let (value, bytes) = text(&body_preview_json(&plain, &[("content-type".into(), "application/json".into())]));
     assert_eq!(bytes, b"{\"ok\":true}");
     assert_eq!((value["size"].as_u64(), value["truncated"].as_bool(), value["decoded"].as_bool()), (Some(11), Some(false), Some(false)));
@@ -316,25 +316,37 @@ fn body_previews_are_decompressed_when_possible_and_say_what_they_are() {
     encoder.write_all(original.as_bytes()).unwrap();
     let gz = encoder.finish().unwrap();
     let headers = [("Content-Encoding".to_string(), "gzip".to_string())];
-    let whole = crate::conns::BodyPreview { total: gz.len() as u64, bytes: gz.clone() };
+    let whole = crate::conns::BodyPreview { total: gz.len() as u64, bytes: gz.clone(), ..Default::default() };
     let (value, bytes) = text(&body_preview_json(&whole, &headers));
     assert_eq!(String::from_utf8(bytes).unwrap(), original);
     assert_eq!((value["decoded"].as_bool(), value["encoding"].as_str()), (Some(true), Some("gzip")));
     // Cut off mid-stream: what decodes is shown and the preview is marked as partial.
-    let cut = crate::conns::BodyPreview { total: gz.len() as u64, bytes: gz[..gz.len() / 2].to_vec() };
+    let cut = crate::conns::BodyPreview { total: gz.len() as u64, bytes: gz[..gz.len() / 2].to_vec(), ..Default::default() };
     let (value, bytes) = text(&body_preview_json(&cut, &headers));
     assert!(!bytes.is_empty() && bytes.len() < original.len() && original.as_bytes().starts_with(&bytes));
     assert_eq!(value["truncated"].as_bool(), Some(true));
     // Fully captured, but decoding to more than the preview limit: also partial.
     let mut big = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    big.write_all(&vec![b'a'; 300 * 1024]).unwrap();
+    big.write_all(&vec![b'a'; MAX_DECODED_PREVIEW + 4096]).unwrap();
     let big = big.finish().unwrap();
-    let (value, bytes) = text(&body_preview_json(&crate::conns::BodyPreview { total: big.len() as u64, bytes: big }, &headers));
+    let (value, bytes) = text(&body_preview_json(&crate::conns::BodyPreview { total: big.len() as u64, bytes: big, ..Default::default() }, &headers));
     assert_eq!((bytes.len(), value["truncated"].as_bool()), (MAX_DECODED_PREVIEW, Some(true)));
-    // An encoding the core does not decode is passed through and named.
-    let br = crate::conns::BodyPreview { bytes: vec![0x1b, 0x02, 0x00], total: 3 };
+    // br and zstd, as most sites answer now.
+    let br = crate::conns::BodyPreview { bytes: b"\x0b\x02\x80hello\x03".to_vec(), total: 9, ..Default::default() };
     let (value, bytes) = text(&body_preview_json(&br, &[("content-encoding".into(), "br".into())]));
-    assert_eq!((bytes, value["decoded"].as_bool(), value["encoding"].as_str()), (vec![0x1b, 0x02, 0x00], Some(false), Some("br")));
+    assert_eq!((bytes, value["decoded"].as_bool()), (b"hello".to_vec(), Some(true)));
+    let zstd = ruzstd::encoding::compress_to_vec(&b"hello zstd"[..], ruzstd::encoding::CompressionLevel::Fastest);
+    let zstd = crate::conns::BodyPreview { total: zstd.len() as u64, bytes: zstd, ..Default::default() };
+    let (value, bytes) = text(&body_preview_json(&zstd, &[("content-encoding".into(), "zstd".into())]));
+    assert_eq!((bytes, value["decoded"].as_bool()), (b"hello zstd".to_vec(), Some(true)));
+    // An encoding the core does not decode is passed through and named.
+    let other = crate::conns::BodyPreview { bytes: vec![0x1b, 0x02, 0x00], total: 3, ..Default::default() };
+    let (value, bytes) = text(&body_preview_json(&other, &[("content-encoding".into(), "compress".into())]));
+    assert_eq!((bytes, value["decoded"].as_bool(), value["encoding"].as_str()), (vec![0x1b, 0x02, 0x00], Some(false), Some("compress")));
+    // Kept, then given up for newer requests: the size stays and the reason is said.
+    let gone = crate::conns::BodyPreview { total: 900, dropped: true, ..Default::default() };
+    let (value, _) = text(&body_preview_json(&gone, &[]));
+    assert_eq!((value["size"].as_u64(), value["dropped"].as_bool()), (Some(900), Some(true)));
 }
 
 /// Decrypted headers hold cookies and tokens, so this one GET needs the API token.

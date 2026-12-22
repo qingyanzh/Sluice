@@ -1,4 +1,5 @@
 import AppKit
+import SluiceMenuKit
 import SwiftUI
 
 /// The 最近 and 活动 views' table: the system's `NSTableView`, as Console and Activity Monitor
@@ -33,12 +34,12 @@ struct NativeRequestTable: NSViewRepresentable {
 
     /// The columns in order, with their titles; time, client and URL never hide.
     static let titlesByID: [(id: String, title: String)] = [
-        ("time", "时间"), ("client", "客户端"), ("url", "URL"), ("rule", "规则"), ("policy", "策略"), ("protocol", "协议"),
+        ("time", "时间"), ("client", "客户端"), ("method", "方法"), ("status", "状态"), ("url", "URL"), ("type", "类型"), ("size", "大小"), ("wait", "响应耗时"), ("rule", "规则"), ("policy", "策略"), ("protocol", "协议"),
         ("up", "上传"), ("upRate", "上传速率"), ("down", "下载"), ("downRate", "下载速率"), ("duration", "时长"),
     ]
     static let fixed: Set<String> = ["time", "client", "url"]
-    static let figures: Set<String> = ["up", "upRate", "down", "downRate", "duration"]
-    static let minimum: [String: CGFloat] = ["time": 76, "client": 80, "url": 120, "rule": 96, "policy": 72, "protocol": 48,
+    static let figures: Set<String> = ["size", "wait", "up", "upRate", "down", "downRate", "duration"]
+    static let minimum: [String: CGFloat] = ["time": 76, "client": 80, "method": 52, "status": 44, "url": 120, "type": 48, "size": 56, "wait": 60, "rule": 96, "policy": 72, "protocol": 48,
                                              "up": 48, "upRate": 60, "down": 48, "downRate": 60, "duration": 52]
     static let bodyFont = DS.appKitFont(.body)
     static let figureFont = DS.appKitFont(.body, monospacedDigits: true)
@@ -68,6 +69,11 @@ struct NativeRequestTable: NSViewRepresentable {
         case "time": return KeyPathComparator(\.number, order: order)
         case "client": return KeyPathComparator(\.applicationSort, order: order)
         case "url": return KeyPathComparator(\.target, order: order)
+        case "method": return KeyPathComparator(\.methodSort, order: order)
+        case "status": return KeyPathComparator(\.statusSort, order: order)
+        case "type": return KeyPathComparator(\.typeSort, order: order)
+        case "size": return KeyPathComparator(\.sizeSort, order: order)
+        case "wait": return KeyPathComparator(\.waitSort, order: order)
         case "rule": return KeyPathComparator(\.rule, order: order)
         case "policy": return KeyPathComparator(\.outbound, order: order)
         case "protocol": return KeyPathComparator(\.network, order: order)
@@ -95,9 +101,12 @@ struct NativeRequestTable: NSViewRepresentable {
         // The system's table as the log view draws it: header, inset rows, alternating rows and
         // the selection, which turns grey when the window is not key.
         table.headerView = NSTableHeaderView()
-        table.rowHeight = NativeLogTable.rowHeight
+        table.rowHeight = DS.panelRowHeight
+        // The rows as every table's in the app (`CardRowView`): stripes to the last row, a wash of
+        // the theme blue for the selection, so a status keeps its colour on it.
         table.style = .inset
-        table.usesAlternatingRowBackgroundColors = true
+        table.backgroundColor = .clear
+        scroll.drawsBackground = false
         table.intercellSpacing = NSSize(width: TableColumnFit.spacing, height: 0)
         table.allowsMultipleSelection = false
         table.allowsEmptySelection = true
@@ -213,7 +222,6 @@ struct NativeRequestTable: NSViewRepresentable {
             rows = next
             index = Dictionary(next.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             applying = true
-            table.usesAlternatingRowBackgroundColors = !next.isEmpty
             table.reloadData()
             if let selected, let row = index[selected] { table.selectRowIndexes([row], byExtendingSelection: false) } else { table.deselectAll(nil) }
             applying = false
@@ -224,12 +232,17 @@ struct NativeRequestTable: NSViewRepresentable {
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let view = CardRowView()
+            view.striped = row % 2 == 1
+            return view
+        }
 
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let parent, rows.indices.contains(row), let id = tableColumn?.identifier else { return nil }
             let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? RequestCell) ?? RequestCell(identifier: id, icon: id.rawValue == "client")
             let request = rows[row]
-            let ink = NSColor(DS.ink), quiet = NSColor(DS.ink2)
+            let ink = NSColor(DS.ink), quiet = NSColor(DS.ink2), faint = NSColor(DS.inkFaint)
             func plain(_ text: String, _ color: NSColor, figure: Bool = false) -> NSAttributedString {
                 NSAttributedString(string: text, attributes: [.font: figure ? NativeRequestTable.figureFont : NativeRequestTable.bodyFont,
                                                               .foregroundColor: color, .paragraphStyle: paragraph])
@@ -270,6 +283,23 @@ struct NativeRequestTable: NSViewRepresentable {
                 cell.set(text: plain(Outbound.title(request.outbound), ink), help: request.policy)
             case "protocol":
                 cell.set(text: plain(request.protocolTag, quiet), help: "")
+            case "method":
+                cell.set(text: plain(request.exchange?.method ?? DisplayFormat.none, request.exchange == nil ? faint : ink), help: "")
+            case "status":
+                // Only a failure takes a colour: success is the normal case.
+                let (words, colour): (String, NSColor) = switch request.exchange {
+                case nil: (DisplayFormat.none, faint)
+                case let http? where http.failed && http.status == nil: (L("失败"), NSColor(Verdict.problem.color))
+                case let http?: (http.status.map(String.init) ?? "…", (http.status ?? 0) >= 500 ? NSColor(Verdict.problem.color) : (http.status ?? 0) >= 400 ? NSColor(Verdict.attention.color) : ink)
+                }
+                cell.set(text: plain(words, colour), help: "")
+            case "type":
+                cell.set(text: plain(request.exchange?.kind?.title ?? DisplayFormat.none, request.exchange?.kind == nil ? faint : quiet), help: request.exchange?.type ?? "")
+            case "size":
+                cell.set(text: plain(request.exchange.map { DisplayFormat.bytes(unsigned: $0.responseBytes, precision: .list) } ?? DisplayFormat.none, request.exchange == nil ? faint : quiet, figure: true),
+                         help: request.exchange.map { String(format: L("请求 %@，响应 %@"), DisplayFormat.bytes(unsigned: $0.requestBytes, precision: .detail), DisplayFormat.bytes(unsigned: $0.responseBytes, precision: .detail)) } ?? "")
+            case "wait":
+                cell.set(text: plain(request.exchange?.durationMs.map { DisplayFormat.elapsed(milliseconds: Int64($0)) } ?? DisplayFormat.none, request.exchange?.durationMs == nil ? faint : quiet, figure: true), help: "")
             case "up":
                 cell.set(text: plain(DashboardRequest.bytesText(request.up, of: request), quiet, figure: true), help: "")
             case "upRate":

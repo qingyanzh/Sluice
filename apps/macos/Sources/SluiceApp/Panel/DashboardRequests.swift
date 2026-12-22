@@ -30,6 +30,7 @@ final class DashboardRequest: Identifiable, Equatable {
     var endMs: Int64?
     var pid: Int?
     var url: String?
+    var exchange: HTTPSummary?
     /// The recent-request id whose HTTP details the core kept.
     var httpID: Int?
     var remote: String?
@@ -79,7 +80,7 @@ final class DashboardRequest: Identifiable, Equatable {
         hops = Self.hops([request.policy, request.outbound])
         up = request.up ?? 0; down = request.down ?? 0
         startMs = request.startMs; endMs = request.endMs; pid = request.pid; url = request.url
-        httpID = request.hasHTTP ? request.id : nil; remote = request.remote; country = request.country; asn = request.asn
+        httpID = request.hasHTTP ? request.id : nil; exchange = request.exchange; remote = request.remote; country = request.country; asn = request.asn
         open = request.endMs == nil && !Outbound.isReject(request.outbound)
         rateUp = open ? request.rateUp ?? 0 : 0; rateDown = open ? request.rateDown ?? 0 : 0
         peakUp = request.peakUp; peakDown = request.peakDown; ruleMs = request.ruleMs; connectMs = request.connectMs; notes = request.notes
@@ -111,7 +112,7 @@ final class DashboardRequest: Identifiable, Equatable {
         host = Self.host(of: target)
         // What the table shows is searchable too: the app's name and what tells it apart (its
         // bundle identifier or path), the rule's reading and 直连 / 拒绝 (`Outbound.title`).
-        searchText = [target, owner.name, owner.detail, process ?? "", policy, rule, outbound, source, url ?? "",
+        searchText = [target, owner.name, owner.detail, process ?? "", policy, rule, outbound, source, url ?? "", exchange?.method ?? "", exchange?.status.map(String.init) ?? "", exchange?.type ?? "",
                       RuleReading(rule: rule, position: nil).title, Outbound.title(outbound), Outbound.title(policy)].joined(separator: "\u{0}")
     }
 
@@ -129,6 +130,12 @@ final class DashboardRequest: Identifiable, Equatable {
         let end = endMs ?? (open ? Int64(now.timeIntervalSince1970 * 1000) : startMs)
         return max(0, end - startMs)
     }
+    /// The HTTP columns' order: requests without the figure after every one that has it.
+    var methodSort: String { exchange?.method ?? "\u{FFFF}" }
+    var statusSort: Int { exchange?.status ?? (exchange?.failed == true ? 999 : 1000) }
+    var typeSort: String { exchange?.kind?.title ?? "\u{FFFF}" }
+    var sizeSort: Int64 { exchange.map { Int64($0.responseBytes) } ?? -1 }
+    var waitSort: Int { exchange?.durationMs ?? -1 }
     var durationSort: Int64 { duration() ?? -1 }
     /// Rates sort below every open connection once it ended (a finished request has none).
     var rateUpSort: Int64 { open ? Int64(rateUp) : -1 }

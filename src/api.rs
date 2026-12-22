@@ -52,7 +52,7 @@
 //!                                           in bytes per second while open, `null` once ended; `failure` and
 //!                                           `failure_stage` always present, `null` without a failure)
 //!   GET  /v1/connections/active             open TCP connections and UDP flows, oldest first
-//!   GET  /v1/connections/<id>/http          method, URL, headers and the first 32 KiB of each body of a decrypted
+//!   GET  /v1/connections/<id>/http          method, URL, headers and up to 2 MiB of each body of a decrypted
 //!                                           or plain HTTP request (needs the API token: they carry cookies and tokens)
 //!   DELETE /v1/connections/<id>             close one open connection
 //!   DELETE /v1/connections                  close every open connection
@@ -741,12 +741,13 @@ fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
 }
 
 /// Most a decompressed preview may grow to.
-const MAX_DECODED_PREVIEW: usize = 256 * 1024;
+const MAX_DECODED_PREVIEW: usize = 8 * 1024 * 1024;
 
 /// A body preview for the inspector: `size` bytes passed in total, of which the first
-/// part is given in `base64`. gzip and deflate previews are decompressed as far as the
+/// part is given in `base64`. gzip, deflate, br and zstd previews are decompressed as far as the
 /// captured bytes allow (`decoded` true); other encodings are returned as they were sent,
-/// named in `encoding`. `truncated` says the body is longer than what is given.
+/// named in `encoding`. `truncated` says the body is longer than what is given; `dropped` that
+/// it was kept and given up for newer requests' bodies.
 fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, String)]) -> String {
     use base64::Engine;
     use std::io::Read;
@@ -765,6 +766,13 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
     let (bytes, decoded) = match encoding.as_deref() {
         Some("gzip" | "x-gzip") => (inflate(&mut flate2::read::MultiGzDecoder::new(&preview.bytes[..])), true),
         Some("deflate") => (inflate(&mut flate2::read::ZlibDecoder::new(&preview.bytes[..])), true),
+        Some("br") => (inflate(&mut brotli_decompressor::Decompressor::new(&preview.bytes[..], 4096)), true),
+        Some("zstd") => (
+            ruzstd::decoding::StreamingDecoder::new_with_max_window_size(&preview.bytes[..], MAX_DECODED_PREVIEW as u64)
+                .map(|mut d| inflate(&mut d))
+                .unwrap_or_default(),
+            true,
+        ),
         _ => (preview.bytes.clone(), false),
     };
     // A compressed preview that yields nothing is more useful shown as it was sent.
@@ -774,11 +782,12 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
         bytes.truncate(MAX_DECODED_PREVIEW);
     }
     format!(
-        "{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"base64\":\"{}\"}}",
+        "{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"dropped\":{},\"base64\":\"{}\"}}",
         preview.total,
         preview.truncated() || cut,
         json_opt(encoding.as_deref()),
         decoded,
+        preview.dropped,
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
 }
@@ -793,12 +802,23 @@ fn note_json(n: &crate::conns::Note) -> String {
     )
 }
 
+/// The request as the list shows it; `null` where the core did not read one.
+fn http_summary_json(summary: Option<&crate::conns::HttpSummary>) -> String {
+    let Some(s) = summary else { return "null".into() };
+    serde_json::json!({
+        "method": s.method, "status": s.status, "type": s.content_type, "request_bytes": s.request_bytes,
+        "response_bytes": s.response_bytes, "duration_ms": s.duration_ms, "failed": s.failed,
+    })
+    .to_string()
+}
+
 fn recent_connections_json() -> String {
+    let http = crate::conns::http_summaries();
     let items: Vec<String> = crate::conns::recent()
         .iter()
         .map(|c| {
             format!(
-                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rate_up\":{},\"rate_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]{}}}",
+                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"exchange\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rate_up\":{},\"rate_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]{}}}",
                 c.id,
                 c.time_ms,
                 c.network,
@@ -810,7 +830,8 @@ fn recent_connections_json() -> String {
                 json_opt(c.process.as_deref()),
                 json_opt(c.url.as_deref()),
                 c.mitm,
-                crate::conns::has_http(c.id),
+                http.contains_key(&c.id),
+                http_summary_json(http.get(&c.id)),
                 c.traffic.up.load(std::sync::atomic::Ordering::Relaxed),
                 c.traffic.down.load(std::sync::atomic::Ordering::Relaxed),
                 match c.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed) { 0 => "null".to_string(), ms => ms.to_string() },
