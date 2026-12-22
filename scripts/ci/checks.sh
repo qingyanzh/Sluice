@@ -1,6 +1,6 @@
 #!/bin/bash
-# The CI check list, written once. GitHub Actions (.github/workflows/ci.yml) and the local VM CI
-# (scripts/vm/ci-run.sh) both run this script, so the two cannot drift apart.
+# The CI check list, written once: GitHub Actions (.github/workflows/gate.yml), the offline rerun
+# in a VM (scripts/vm/ci-run.sh) and the pre-commit hook all run this script.
 #
 #   scripts/ci/checks.sh build    the macOS build job: lint scripts, core, app
 #   scripts/ci/checks.sh linux    the core's tests and clippy on Linux, so code outside
@@ -12,7 +12,7 @@
 #                                 builds the app package's products that do not need the app
 #                                 target (helper, tunnel, extensions, widget), for runners whose
 #                                 Xcode cannot build the app yet; swift-test covers them otherwise
-#   scripts/ci/checks.sh all      both
+#   scripts/ci/checks.sh all      build and server
 #   scripts/ci/checks.sh fast [path ...]
 #                                 the pure-script steps that take seconds (fast_steps below), run
 #                                 side by side; with paths, only those the paths trigger. The
@@ -22,7 +22,7 @@
 # output goes to $CHECKS_LOG_DIR/<step>.log (default ci-logs/checks) and its result to
 # results.tsv there; the exit code is the number of failed steps (capped at 100).
 #
-# CHECKS_SKIP="name ...": steps to leave out (recorded as skip), e.g. the manual TUN suites.
+# CHECKS_SKIP="name ...": steps to leave out (recorded as skip).
 # SLUICE_CI_OFFLINE=1: no network at all (the local VM CI). Cargo and cargo-deny use what the
 # host fetched beforehand; a step that still needs the network fails instead of passing by luck.
 set -u
@@ -123,9 +123,9 @@ run_fast() {
 build_checks() {
   step deny cargo deny ${offline[@]+"${offline[@]}"} check
   step tun-lifecycle bash scripts/ci/test_tun_lifecycle.sh
-  step appcasts python3 scripts/ci/test-appcasts.py
-  step server-build-script python3 scripts/ci/test-server-build.py
-  step site-release python3 scripts/ci/test-site-release.py
+  step appcasts python3 -I -m unittest discover -s scripts/ci -p test_appcasts.py
+  step server-build-script python3 -I -m unittest discover -s scripts/ci -p test_server_build.py
+  step site-release python3 -I -m unittest discover -s scripts/ci -p test_site_release.py
   step protocol-interop-tests python3 -I -m unittest discover -s scripts/ci -p test_protocol_interop.py
   step protocol-refs-tests python3 -I -m unittest discover -s scripts/ci -p test_protocol_refs.py
   step network-lab-tests python3 -I -m unittest discover -s scripts/network-lab -p test_lab.py
@@ -154,6 +154,9 @@ app_checks() {
 linux_checks() {
   step linux-cargo-test cargo test --locked
   step linux-clippy cargo clippy --locked --all-targets -- -D warnings
+  # The fuzz targets are a workspace of their own (with a copy of the core's patches), so nothing
+  # else notices when they stop building. Not --locked: its lockfile names the core's version.
+  step fuzz-check env RUSTFLAGS="--cfg fuzzing" cargo check --manifest-path fuzz/Cargo.toml
   # Downloads the crates.io releases, so not in the offline groups.
   step vendor-patches python3 -I scripts/vendor_patches.py --latest
 }

@@ -346,7 +346,17 @@ fn concurrent_exports_dont_collide() {
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).unwrap();
     let outs: Vec<PathBuf> = (0..3).map(|i| base.join(format!("o{i}.zip"))).collect();
-    let hs: Vec<_> = outs.iter().cloned().map(|o| std::thread::spawn(move || export(&o, None))).collect();
+    let logs = base.join("logs");
+    fs::create_dir(&logs).unwrap();
+    fs::write(logs.join("sluice.log"), "a line\n").unwrap();
+    let hs: Vec<_> = outs
+        .iter()
+        .cloned()
+        .map(|out| {
+            let sources = Sources { logs: logs.clone(), protected: base.join("protected"), system_reports: Vec::new() };
+            std::thread::spawn(move || export_from(&sources, &out, None))
+        })
+        .collect();
     for h in hs {
         h.join().unwrap().unwrap();
     }

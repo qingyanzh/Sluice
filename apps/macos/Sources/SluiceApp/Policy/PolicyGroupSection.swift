@@ -27,7 +27,7 @@ enum PolicyGroupKind {
     }
 
     /// By hand, by measurement, by spreading load, or by learning: the hue of a group's box in the
-    /// reference diagram (`PolicyFlow`) only; rows and inspectors draw the symbol monochrome (6.5).
+    /// reference diagram (`PolicyFlow`) only; rows and inspectors draw the symbol monochrome.
     static func tint(_ type: String) -> Color { DS.ink2 }
 
 }
@@ -49,19 +49,6 @@ enum NodeNames {
         guard shared > 0, shared < segments.count else { return label }
         let lead = abbreviated(segments[0])
         return ([lead + "…"] + segments[shared...]).joined(separator: " · ")
-    }
-
-    /// Only the part that tells a node from its siblings (“主线 AnyTLS”), for narrow places;
-    /// the name itself when nothing is shared.
-    static func distinct(_ name: String, among names: [String]) -> String {
-        let label = subscriptionShortLabel(name)
-        let segments = parts(label)
-        guard segments.count > 1 else { return label }
-        let shared = names.filter { $0 != name }.map { other in
-            zip(segments, parts(subscriptionShortLabel(other))).prefix { $0 == $1 }.count
-        }.max() ?? 0
-        guard shared > 0, shared < segments.count else { return label }
-        return segments[shared...].joined(separator: " · ")
     }
 
     private static func parts(_ label: String) -> [String] {

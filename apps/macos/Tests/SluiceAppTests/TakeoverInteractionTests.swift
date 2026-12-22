@@ -4,19 +4,6 @@ import XCTest
 @testable import SluiceApp
 
 final class TakeoverInteractionTests: XCTestCase {
-    func testDashboardDigitsStayStableBetweenTwoSecondAverages() {
-        var sampler = DashboardRateSampler()
-        let start = Date(timeIntervalSince1970: 100)
-        sampler.record(up: 1000, down: 2000, at: start)
-        sampler.record(up: 5000, down: 8000, at: start.addingTimeInterval(1))
-        XCTAssertEqual(sampler.rates.up.value, 1000)
-        sampler.record(up: 1000, down: 2000, at: start.addingTimeInterval(2))
-        XCTAssertEqual(sampler.rates.up.value, 2000)
-        XCTAssertEqual(sampler.rates.down.value, 3500)
-        sampler.record(up: 0, down: 0, at: start.addingTimeInterval(3))
-        XCTAssertEqual(sampler.rates.up.value, 2000)
-    }
-
     @MainActor func testMenuTestControlKeepsItsMenuAndRefreshesStartAndCompletionOnce() {
         var testing = false, failed = false, refreshes = 0
         let view = MenuLatencyTestView(isTesting: { testing }, failure: { failed }, action: { testing = true })

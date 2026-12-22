@@ -207,9 +207,6 @@ final class CodexExtensionTests: XCTestCase {
                        height(AccountExtensionCard(manager: .preview(snapshot, refreshing: true), tool: .chatGPT), width: 620))
         XCTAssertEqual(height(AccountExtensionCard(manager: .claudePreview(), tool: .claude), width: 620),
                        height(AccountExtensionCard(manager: .claudePreview(refreshing: true), tool: .claude), width: 620))
-        // A quota's row keeps its height read or not (the reset line keeps its room).
-        XCTAssertEqual(height(SavedAccountQuotaLine(quota: SavedAccountQuota(title: "五小时额度", remaining: nil)), width: 620),
-                       height(SavedAccountQuotaLine(quota: SavedAccountQuota(title: "五小时额度", remaining: 40, resetsAt: Date(), windowMinutes: 300)), width: 620))
     }
 
     @MainActor func testRenderExtensionCenter() async throws {

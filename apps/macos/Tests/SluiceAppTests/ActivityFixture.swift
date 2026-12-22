@@ -162,7 +162,7 @@ extension ActivityFixture {
         core.stats = try designStats()
         core.catalogNodes = [hk, us, jp].enumerated().map { SubscriptionNode(id: $1, name: $1, source: "魔戒", kind: "Trojan", server: "n\($0).example.net", port: 443) }
         core.nodeLatencies = [hk: 42, us: 168, jp: 88]
-        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+        core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi")] }
         core.ipLookup = { _ in throw URLError(.cannotConnectToHost) }
         let day = 86_400, now = Int(Date().timeIntervalSince1970)
         core.subscriptions = try JSONDecoder().decode([SubscriptionStatus].self, from: Data(#"""

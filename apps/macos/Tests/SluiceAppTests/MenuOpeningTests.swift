@@ -4,7 +4,7 @@ import XCTest
 @testable import SluiceApp
 
 /// The status menu opens in the helper from the copy sent ahead (`prefetch`); opening must not
-/// rebuild it (user, 12-17: the text moved after the menu appeared, the helper having replaced
+/// rebuild it (the text moved after the menu appeared, the helper having replaced
 /// the whole open menu with a rebuilt one), and a click on that copy must reach its row.
 final class MenuOpeningTests: XCTestCase {
     @MainActor private func statusItem() throws -> (MenuBarStatusItem, Core, () -> Void) {
@@ -63,7 +63,7 @@ final class MenuOpeningTests: XCTestCase {
     }
 
     /// The test row of a menu kept between openings: a test that ended in an earlier opening does
-    /// not show 测试完成 the next time (user, 12-17: it flashed).
+    /// not show 测试完成 the next time (it flashed).
     @MainActor func testAFinishedTestIsNotTheNextOpeningsResult() {
         var testing = false
         let control = MenuLatencyTestView(isTesting: { testing }, failure: { false }) { testing = true }

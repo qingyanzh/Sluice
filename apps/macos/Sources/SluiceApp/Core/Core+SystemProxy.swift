@@ -125,7 +125,6 @@ extension Core {
                 appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
                 events.post(NoticeCatalog.recoveryRetrying(after: Int(seconds), raw: error))
             } else if resumeAfterWake == nil {
-                wakeRecoveryPending = false
             }
         }
     }
@@ -149,7 +148,6 @@ extension Core {
         networkNoticeTask?.cancel(); networkNoticeTask = nil
         systemSleeping = true
         proxyBeforeSleep = systemProxyOn
-        wakeRecoveryPending = true
         problemNotice = nil
         cancelNetworkRecovery()
         guard attachment == nil, !networkExtensionActive else { resumeAfterWake = nil; return }
@@ -171,7 +169,6 @@ extension Core {
         networkSleeping = false
         lastWakeAt = Date()
         systemSleeping = false
-        wakeRecoveryPending = true
         lastNetworkChangeAt = Date()
         recoveryGate = NetworkRecoveryGate()
         guard let target = resumeAfterWake else {
@@ -214,7 +211,6 @@ extension Core {
                 }
                 guard !systemSleeping, networkRecoveryID == recovery else { return }
                 guard proxyBeforeSleep, primary, status.isAvailable, !status.hasSluiceProxy, isActive, state == .running else {
-                    wakeRecoveryPending = false
                     refreshSystemProxy()
                     return
                 }
@@ -226,7 +222,6 @@ extension Core {
                     try await HelperClient.ensureReady()
                     guard networkRecoveryID == recovery, !systemSleeping else { return }
                     try await writeSystemProxy(true, using: takeoverSystem)
-                    wakeRecoveryPending = false
                     refreshSystemProxy()
                 } catch {
                     appendLog(level: "APP", message: "重新设置系统代理失败（\(error.localizedDescription)），恢复接管")
@@ -264,7 +259,6 @@ extension Core {
                     do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 } else {
                     resumeAfterWake = nil
-                    wakeRecoveryPending = false
                     return
                 }
             }
@@ -291,7 +285,6 @@ extension Core {
     func resetProblemsForUserAction() {
         cancelNetworkRecovery()
         resumeAfterWake = nil
-        wakeRecoveryPending = false
         recentProblems = [:]
     }
 

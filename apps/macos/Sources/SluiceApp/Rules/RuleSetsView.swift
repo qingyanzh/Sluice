@@ -82,8 +82,6 @@ struct RuleSetElsewhere: Sendable {
 
 struct RuleSetsView: View {
     @Environment(Core.self) var core
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
     @State private var sets: [RuleSetStatus] = []
     @State private var error: String?
     @State private var updating = false
@@ -92,7 +90,7 @@ struct RuleSetsView: View {
     /// Rule sets other profiles name, with the profiles that name them.
     /// Read off the main thread when the page opens and when the profiles change (`loadElsewhere`):
     /// read in the body, every profile file was opened and parsed on each render, twice per page
-    /// switch (test VM 12-17).
+    /// switch (test VM).
     @State private var elsewhere: [RuleSetElsewhere] = []
     @State private var stoppedSources: [(kind: String, source: String)] = []
 
@@ -131,7 +129,7 @@ struct RuleSetsView: View {
     @AppStorage("ruleSets.inspector") private var showInspector = true
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
-    /// The columns people chose from the header menu, their order and widths (7.2 table pages).
+    /// The columns people chose from the header menu, their order and widths.
     @StoredData("ruleSets.columns") private var savedColumns
     @AppStorage("ruleSets.columns.width") private var savedColumnsWidth = 0.0
     /// The columns the window is too narrow for (`TableColumnFit`).
@@ -170,7 +168,7 @@ struct RuleSetsView: View {
         }
         for item in elsewhere {
             // A set this profile also uses is one row whose 配置 names every profile: a second row
-            // for it read as a duplicate once the 配置 column gave way (VM 12-12).
+            // for it read as a duplicate once the 配置 column gave way.
             if let i = out.firstIndex(where: { $0.source == item.source && !$0.id.hasPrefix("o|") }) {
                 out[i].profiles += L("、") + item.profiles.joined(separator: L("、"))
                 continue
@@ -187,7 +185,7 @@ struct RuleSetsView: View {
         let rows = all.filter(\.shown)
         VStack(spacing: 0) {
             if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.vertical, 8) }
-            // Built once its width is known, with only the columns that fit (7.2 table pages).
+            // Built once its width is known, with only the columns that fit.
             Group {
                 if tableWidth > 0 { table(rows) } else { Color.clear }
             }
@@ -218,7 +216,7 @@ struct RuleSetsView: View {
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.profileNames)") { await loadElsewhere() }
         // A rule's 在规则集页查看: that set selected and in view, the search cleared.
         // Taken as pending, then answered once the core's sets have loaded with that row: the
-        // request comes before the page has read them (VM 12-12: nothing was selected).
+        // request comes before the page has read them (nothing was selected).
         .onChange(of: core.requestedRuleSet, initial: true) { _, id in
             guard let id else { return }
             filter = ""
@@ -295,7 +293,7 @@ struct RuleSetsView: View {
         .init(id: "hits", ideal: 64),
         .init(id: "updated", ideal: 112),
         .init(id: "uses", ideal: 160, hide: 3),
-        // Profile names whole (cut at 1792 beside a wide column of “—”, VM 12-15).
+        // Profile names whole (cut at 1792 beside a wide column of “—”, VM).
         .init(id: "profiles", ideal: 180, hide: 1),
     ])
     private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
@@ -346,7 +344,7 @@ struct RuleSetsView: View {
                     // A set only other profiles use says whose it is in the column that never
                     // hides (VM round 13: it read “—” with no label once 配置 gave way).
                     // Words, not a rule type: the small grey label without the code face and capitals
-                    // (“OTHER PROFILES” in English, VM 12-15).
+                    // (“OTHER PROFILES” in English, VM).
                     if row.otherProfiles {
                         Text(L("其他配置")).font(DS.footnote).cellForeground(DS.ink2, soft: true).lineLimit(1).fixedSize()
                     }
@@ -355,7 +353,7 @@ struct RuleSetsView: View {
             }
             // Its minimum follows the longest name (with its tags) while the other columns keep
             // theirs: a table reads the ideal width only when built, and kept long names cut at
-            // full width (VM 12-15).
+            // full width.
             .width(min: nameMinimum(rows), ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth))
             .customizationID("name").disabledCustomizationBehavior(.visibility)
             TableColumn("来源") { row in
@@ -374,7 +372,7 @@ struct RuleSetsView: View {
             .width(min: 48, ideal: Self.ideal("hits"), max: 100).alignment(.trailing).customizationID("hits")
             TableColumn("更新") { row in
                 if let word = row.health.word {
-                    // The old content still in use is attention; none at all is a problem (6.4).
+                    // The old content still in use is attention; none at all is a problem.
                     HStack(spacing: 4) {
                         Circle().fill(row.health.verdict.fill).frame(width: 7, height: 7)
                         Text(word).cellForeground(DS.ink).lineLimit(1)
@@ -385,7 +383,7 @@ struct RuleSetsView: View {
                     Text(row.updated ?? DisplayFormat.none).cellForeground(row.updated == nil ? DS.inkFaint : DS.ink2, soft: true).lineLimit(1).padding(.leading, 12)
                 }
             }
-            // A gap after the right-aligned 命中 figures (they touched the update word, VM 12-15).
+            // A gap after the right-aligned 命中 figures (they touched the update word, VM).
             .width(min: 108, ideal: Self.ideal("updated") + 12, max: 172).customizationID("updated")
             TableColumn("规则与策略") { row in
                 Text(row.uses ?? DisplayFormat.none).cellForeground(row.uses == nil ? DS.inkFaint : DS.ink).lineLimit(1).truncationMode(.tail)
@@ -574,7 +572,7 @@ struct RuleSetsInspectorPane: View {
         } else if model.rows.count > 1 {
             several(model.rows, commands: model.commands(model.rows))
         } else if !model.hasRows {
-            // The page's own empty state is enough (user 12-17: two empty states side by side).
+            // The page's own empty state is enough (two empty states side by side).
             Color.clear
         } else {
             ContentUnavailableView {
@@ -597,7 +595,7 @@ struct RuleSetsInspectorPane: View {
                 }
                 .padding(.vertical, 4)
                 if let failure = row.failure, let word = row.health.word {
-                    // The catalogue's short reason (8.1); the core's raw text (an HTML error page
+                    // The catalogue's short reason; the core's raw text (an HTML error page
                     // at times) only on hover.
                     VStack(alignment: .leading, spacing: 4) {
                         Label(word, systemImage: row.health.symbol)

@@ -102,7 +102,7 @@ struct GuardStatus: Decodable, Equatable {
         var id: String { name }
         /// Every request the guard refused since the core started: exits checked and wrong
         /// (`blocked`) and requests held back because the exit could not be verified (`held`).
-        /// To the user both were refused; every page counts this one figure (6.9 同源).
+        /// To the user both were refused; every page counts this one figure.
         var refusals: UInt64 { ByteCount.adding(blocked, held) }
         enum CodingKeys: String, CodingKey { case name, policy, expect, blocked, held, nodes, recent, exitFamily = "exit_family" }
         init(from decoder: Decoder) throws {
@@ -236,7 +236,7 @@ struct GuardStatus: Decodable, Equatable {
     /// Where the detail is shown, the part of the refusals held for an unverified exit
     /// (“其中 3 次因出口未验证而暂停”); nil when none was.
     /// `total`: the refusals the line sits under. All of them held, the number is already said
-    /// beside it (“共 191 次 · 其中 191 次…” said it twice, user 12-17).
+    /// beside it (“共 191 次 · 其中 191 次…” said it twice).
     static func heldDetail(_ held: UInt64, total: UInt64? = nil) -> String? {
         guard held > 0 else { return nil }
         if let total, held >= total { return L("均因出口未验证而暂停") }
@@ -298,7 +298,7 @@ struct GuardNodeVerdict: Equatable {
     /// The guard page's words for the state (`GuardStatus.Node.stateText`).
     let word: String
 
-    /// The judgement and so the colour (6.4): a wrong exit is a problem, a check that could not
+    /// The judgement and so the colour: a wrong exit is a problem, a check that could not
     /// run needs attention, the rest are not exceptions.
     var verdict: Verdict {
         switch kind {
@@ -309,10 +309,10 @@ struct GuardNodeVerdict: Equatable {
         }
     }
     var isMismatch: Bool { kind == .mismatch }
-    /// The word's colour where it is written out: only an exception is coloured (6.4).
+    /// The word's colour where it is written out: only an exception is coloured.
     var ink: Color { verdict == .problem || verdict == .attention ? verdict.color : DS.ink2 }
 
-    /// The activity page's short tag words (7.4: 守护 · 已核实 / 出口不符 / 检测失败 / 检测中).
+    /// The activity page's short tag words (守护 · 已核实 / 出口不符 / 检测失败 / 检测中).
     var short: String {
         switch kind {
         case .passed: L("已核实")

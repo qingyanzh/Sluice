@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-15
-    timeout-minutes: 60
+    # `swift test` below runs the app's test bundle, whose minimum is macOS 26.1.
+    runs-on: macos-26
+    timeout-minutes: 90
     env:
       MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
       MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -39,7 +40,7 @@ jobs:
             echo "::error::LICENSE_PUBLIC_KEY differs from https://sluice.top/api/v1/license/public-key"
             exit 1
           }
-      # The UI uses the macOS 26 SDK (glassEffect); the image's default Xcode is older.
+      # The UI uses the macOS 26 SDK (glassEffect).
       - name: Select Xcode 26
         run: |
           xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
@@ -129,7 +130,7 @@ jobs:
         run: |
           {
             echo "## 安装"
-            echo "按处理器下载 \`Sluice-$VERSION-apple-silicon.dmg\` 或 \`Sluice-$VERSION-intel.dmg\`，把 Sluice 拖进「应用程序」。需要 macOS 14+。"
+            echo "按处理器下载 \`Sluice-$VERSION-apple-silicon.dmg\` 或 \`Sluice-$VERSION-intel.dmg\`，把 Sluice 拖进「应用程序」。需要 macOS 26.1 或更高版本。"
             echo
             if [[ -n ${NOTARIZED:-} ]]; then
               echo "已用 Developer ID 签名并通过 Apple 公证。"

@@ -31,17 +31,15 @@ final class TrafficStatsTests: XCTestCase {
         XCTAssertEqual(stats.rates(for: "代理").map(\.down), [400, 0, 0])
         XCTAssertEqual(stats.rates(for: "DIRECT").map(\.down), [0, 0, 60])
         XCTAssertEqual(stats.rates(for: nil)[0].time.timeIntervalSince1970, 1793286962.123, accuracy: 0.0001)
-        XCTAssertEqual(stats.policyNames, ["DIRECT", "代理"])
     }
 
     func testDecodesEmptyStatsAtStartup() throws {
         let json = #"{"up":0,"down":0,"active":0,"policies":[],"nodes":[],"history":[]}"#
         let stats = try JSONDecoder().decode(TrafficStats.self, from: Data(json.utf8))
         XCTAssertTrue(stats.rates(for: nil).isEmpty)
-        XCTAssertTrue(stats.policyNames.isEmpty)
     }
 
-    func testPolicyPickerIncludesTotalsAndHistoryWithoutDuplicates() throws {
+    func testRatesOfOnePolicyCoverIdleAndHistoricalOnes() throws {
         let json = #"""
         {
           "up":100,"down":200,"active":1,
@@ -54,7 +52,6 @@ final class TrafficStatsTests: XCTestCase {
         }
         """#
         let stats = try JSONDecoder().decode(TrafficStats.self, from: Data(json.utf8))
-        XCTAssertEqual(stats.policyNames, ["DIRECT", "Historical", "Idle"])
         XCTAssertEqual(stats.rates(for: "Idle").map(\.up), [0, 0])
         XCTAssertEqual(stats.rates(for: "Historical").map(\.down), [20, 0])
         XCTAssertEqual(stats.rates(for: nil).map(\.up), [10, 10])

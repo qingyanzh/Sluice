@@ -80,7 +80,7 @@ enum NoticeCatalog {
         let name = problem.subject?.name ?? ""
         let thing = subjectPhrase(problem.subject)
         let kept = cachePhrase(problem.cacheAt)
-        // A download that names no subject (a profile's check, VM 12-12) still says what failed:
+        // A download that names no subject (a profile's check, VM) still says what failed:
         // never a sentence that starts with “的”. Only downloads; other codes word their own.
         let fetched = thing.isEmpty ? L("所需的远程文件") : thing
         var fields: [AppNotice.Field] = []
@@ -126,7 +126,7 @@ enum NoticeCatalog {
                        problem.subject?.kind == "subscription" ? .copyFileIntoSluice(name) : nil)
         case .fileMissing:
             // Without a subject the file is named from the core's text; the HTTPS decryption
-            // certificate is its own case (VM 12-12: a module with [MITM] read as a moved file).
+            // certificate is its own case (a module with [MITM] read as a moved file).
             let file = problem.raw.flatMap(Self.fileName(in:))
             if let file, file.hasSuffix(".crt") || file.hasSuffix(".p12") || file.hasSuffix(".key") {
                 notice.set(.error, L("HTTPS 解密证书尚未生成"), String(format: L("在“%@”中生成证书后再试"), L(Pane.rewrite.title)), nil)
@@ -283,7 +283,7 @@ enum NoticeCatalog {
     }
 
     /// A form's failure in one line: what the app says of it and, when the core classified it, why
-    /// (“配置检查未通过，未保存 · 安全连接失败”). The guard page showed the core's whole output (VM 12-19).
+    /// (“配置检查未通过，未保存 · 安全连接失败”). The guard page showed the core's whole output.
     static func sentence(_ raw: String) -> String {
         guard let first = raw.split(separator: "\n").first.map(String.init), isReadable(first) else { return shortReason(raw) }
         let cause = raw.split(separator: "\n").lazy.compactMap { CoreProblem.fatal(fromLine: String($0)) }.first.flatMap(Self.cause)
@@ -298,7 +298,7 @@ enum NoticeCatalog {
         if let cause = raw.split(separator: "\n").lazy.compactMap({ CoreProblem.fatal(fromLine: String($0)) }).first.flatMap(Self.cause) { return cause }
         let known = explain(raw)
         if known.code != .failed { return known.title }
-        // A download's usual failures, worded as the catalogue words them (VM 12-12: a module's
+        // A download's usual failures, worded as the catalogue words them (a module's
         // refused connection showed the whole raw chain).
         let lower = raw.lowercased()
         let patterns: [(String, String)] = [

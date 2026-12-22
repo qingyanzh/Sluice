@@ -125,7 +125,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
 
     /// The helper's menu is opening. It already shows the copy sent ahead (`prefetch`), so the
     /// menu is not rebuilt here: a rebuild made new rows, the helper replaced the whole open menu
-    /// and its text moved after it appeared (user, 12-17). The same rows are sent back, with
+    /// and its text moved after it appeared. The same rows are sent back, with
     /// their identity unchanged; only a menu never sent ahead is built now.
     func helperMenuWillOpen() -> MenuDocument? {
         prefetchWork?.cancel()
@@ -260,7 +260,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         let button = fallback.item?.button
         // A template image the menu bar tints itself (light or dark menu bar, selected or not):
         // the button's own appearance follows the app's chosen appearance, not the menu bar's, so
-        // a Light app drew a black icon on a dark menu bar (VM 12-12). Only a failed core keeps
+        // a Light app drew a black icon on a dark menu bar. Only a failed core keeps
         // its red, drawn as is.
         let failed = core.displayedCoreState.isFailed
         let dark = failed && (button?.effectiveAppearance ?? NSApp.effectiveAppearance).bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -281,7 +281,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
             MenuBarLabel.image(layout: layout, upload: key.upload, download: key.download,
                                modeMark: key.modeMark, showsMode: key.showsMode, dark: dark, ink: ink, failed: key.failed)
         }) { image.isTemplate = !failed; button.image = image }
-        // Spoken in the interface's language (VM 12-12: Chinese in the English build).
+        // Spoken in the interface's language (Chinese in the English build).
         var parts = ["Sluice", L(core.displayedCoreState.label)]
         if showsMode && layout.mode.showsIcon { parts.append(L(mode.title)) }
         if layout.mode.showsSpeed {
@@ -463,11 +463,11 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         // The current route's reading at the right, in the shared value row: "162 ms", or the
         // reading and its word in the verdict's colour ("412 ms", "失败"). Choosing it
         // tests every node, as before; the shortcut belongs to 测试延迟 in the main menu.
-        // The current exit's reading as every node's: the same latency badge (user, 12-12: “网络质量
+        // The current exit's reading as every node's: the same latency badge (“网络质量
         // 设计成和延迟一样”), not a coloured word of its own.
         let quality = add(to: menu, "网络质量", enabled: core.canTestNodes) { [core] in core.testAll() }
         // The badge in the value column, where the other rows' values end. Testing shows only for a
-        // test people started (9.5: background results wait for the next opening).
+        // test people started (background results wait for the next opening).
         let qualityTesting = { [core] in core.isMeasuringLatency && core.isTesting(node: core.currentOutboundReference) }
         let qualityRow = MenuColumnView(item: quality, name: L("网络质量"),
                                         latency: Self.latencyBadge(core.networkLatency, testing: qualityTesting()))
@@ -494,7 +494,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         }
 
         menu.addItem(.separator())
-        // A switch that cannot be used says why in its title (9.5).
+        // A switch that cannot be used says why in its title.
         let blocked = { (command: AppCommand) in state.takeoverBlocked.map { String(format: L("%@（%@）"), L(command.title), $0) } }
         add(to: menu, .systemProxy, title: blocked(.systemProxy), enabled: state.canSetSystemProxy,
             checked: state.systemProxyOn) { [core, on = !state.systemProxyOn] in core.setSystemProxy(on) }
@@ -509,7 +509,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         // The pages people open most, then display and maintenance, divided by separators
         // only: section titles sit indented and break the left edge of the menu.
         // The pages in the sidebar's order (⌘1–⌘5), then the panel's views: 出口守护 came first and
-        // 活动 was missing (VM 12-15).
+        // 活动 was missing.
         for pane in Pane.numbered {
             add(to: features, .page(pane)) { [showWindow] in showWindow(pane) }
         }
@@ -584,7 +584,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         }
     }
 
-    /// C1: a node's latency on a soft verdict tint (`MenuLatencyBadge`, 2026-12-09): "120 ms",
+    /// C1: a node's latency on a soft verdict tint (`MenuLatencyBadge`): "120 ms",
     /// "失败", "—" (`LatencyReading`, the one wording); a running test reads "正在测试…" on the
     /// neutral tint.
     static func latencyBadge(_ milliseconds: Int?, testing: Bool) -> MenuRowBadge {
@@ -685,9 +685,9 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
 
     /// A submenu's row; `value` (its current choice) stands at the right, next to the arrow,
     /// in the shared value row (`MenuColumnView`), in the secondary colour: a choice is an
-    /// action, never coloured (6.4).
+    /// action, never coloured.
     /// At most 30 characters, the middle left out: the whole name is in the submenu, and 40 made
-    /// the status menu about 500 pt wide (VM 12-15).
+    /// the status menu about 500 pt wide.
     nonisolated static func shortValue(_ value: String) -> String {
         guard value.count > 30 else { return value }
         return String(value.prefix(15)) + "…" + String(value.suffix(14))
@@ -696,7 +696,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
     /// A node submenu wide enough for its badge column (`MenuRowItem.latencyRightEdge(fitting:)`):
     /// the column is measured from the title's start (28 pt in, past the tick column) and the
     /// menu keeps its trailing margin. A column wider than the menu drew no badges at all, the
-    /// tab stop fell outside the row (VM 12-15).
+    /// tab stop fell outside the row.
     nonisolated static func nodeMenuWidth(_ edge: CGFloat) -> CGFloat {
         max(policyMinimumWidth, (edge + 28 + 24).rounded(.up))
     }
@@ -710,7 +710,7 @@ final class MenuBarStatusItem: NSObject, NSMenuDelegate, MenuBarBridgeOwner {
         submenu.autoenablesItems = false
         item.submenu = submenu
         // A long choice (a node named at length) is cut in the middle, so it does not widen the
-        // whole menu (VM 12-12); the full name is in the submenu.
+        // whole menu; the full name is in the submenu.
         if let value { item.view = MenuColumnView(item: item, name: L(title), detail: Self.shortValue(value), color: .secondaryLabelColor) }
         menu.addItem(item)
         return submenu

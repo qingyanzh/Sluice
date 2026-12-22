@@ -17,10 +17,7 @@ final class PolicyWorkflowTests: XCTestCase {
         let path = core.configPath
         let other = "# Sluice config created by the app\n[General]\napi-listen=127.0.0.1:0\nhttp-listen=127.0.0.1:6152\nsocks5-listen=127.0.0.1:6153\n[Proxy Group]\nOther = select, DIRECT\n[Rule]\nFINAL,Other\n"
         try core.createProfile(name: "Other", contents: other)
-        let preview = try await core.profilePolicySnapshot("Other")
-        XCTAssertEqual(preview.text, other)
-        XCTAssertEqual(preview.organization.defaultPolicy, "Other")
-        XCTAssertEqual(try String(contentsOfFile: preview.path, encoding: .utf8), other, "Preview must never run the legacy file migration")
+        XCTAssertEqual(try core.profiles().read("Other"), other, "creating a profile never rewrites its text")
         XCTAssertEqual(core.configPath, path)
         XCTAssertEqual(core.activeProfileName, "Default")
         await core.loadNodeCatalog()

@@ -7,8 +7,6 @@ import SwiftUI
 /// A timed script runs from the toolbar, its menu or the inspector, never from a button in a row.
 struct ScriptsView: View {
     @Environment(Core.self) var core
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
     @State private var error: String?
@@ -20,7 +18,7 @@ struct ScriptsView: View {
     @State private var selection: Set<ScriptStatus.ID> = []
     @State private var inspection = ScriptsInspection()
     @AppStorage("scripts.inspector") private var showInspector = true
-    /// The columns people chose from the header menu, their order and widths (7.2 第 2 条).
+    /// The columns people chose from the header menu, their order and widths.
     @StoredData("scripts.columns") private var savedColumns
     @AppStorage("scripts.columns.width") private var savedColumnsWidth = 0.0
     /// The columns the window is too narrow for (`TableColumnFit`).
@@ -35,7 +33,7 @@ struct ScriptsView: View {
     /// Scripts in the configuration file (the others come from modules).
     private var configured: Set<String> { Set(ScriptProfile.entries(in: core.readConfig()).map(\.name)) }
 
-    /// The order columns give way on a narrow window (7.2 第 3 条; VM 12-12: at 900 pt with the
+    /// The order columns give way on a narrow window (at 900 pt with the
     /// inspector open, 上次运行 ran off the table): the file, then the condition; the switch, the
     /// script and its last run stay.
     static let columns = TableColumnFit(columns: [
@@ -95,7 +93,7 @@ struct ScriptsView: View {
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { guard !core.reloading else { return }; await refresh() }
         .onPageVisibility { active in if active { Task { await refresh() } } }
         .escapeClearsSelection(!selection.isEmpty) { selection = [] }
-        // A script the search hides is no longer selected (6.9 选中).
+        // A script the search hides is no longer selected.
         .onChange(of: rows.map(\.id)) { _, ids in selection.formIntersection(ids) }
         .onChange(of: ScriptsInspectorKey(active: pageActive, selection: selection, scripts: core.scriptStatus,
                                           configured: configured, running: running, busy: busy), initial: true) { _, key in
@@ -225,7 +223,7 @@ struct ScriptsView: View {
         }
     }
 
-    /// A script's menu, in groups (3.4).
+    /// A script's menu, in groups.
     static let rowMenu: [CommandEntry] = [
         .command(.runScript), .command(.toggleEnabled), .separator,
         .command(.revealInFinder), .command(.copyPath),
@@ -346,7 +344,7 @@ struct ScriptsInspectorPane: View {
             several(model.scripts, commands: model.commands(model.scripts))
         } else if core.scriptStatus.isEmpty {
             // The page says there are no scripts; a second empty state beside it said nothing
-            // more (user 12-17: two empty states side by side).
+            // more (two empty states side by side).
             Color.clear
         } else {
             ContentUnavailableView {

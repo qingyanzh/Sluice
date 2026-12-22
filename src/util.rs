@@ -243,7 +243,7 @@ pub(crate) fn bind_egress(sock: SockRef<'_>, dest: &SocketAddr) -> std::io::Resu
 /// Says which step of opening one of Sluice's own sockets met a descriptor that is not open,
 /// and returns the error unchanged (its kind and errno still classify the failure). Nothing
 /// of Sluice's own closes these sockets before they are used, so EBADF here means some code
-/// closed a number it did not own; the step tells where to look (2026-12-05).
+/// closed a number it did not own; the step tells where to look.
 fn note_bad_descriptor(step: &str, dest: &SocketAddr, e: std::io::Error) -> std::io::Error {
     if e.raw_os_error() == Some(libc::EBADF) {
         log::warn!("egress socket for {dest}: {step}: {e}");

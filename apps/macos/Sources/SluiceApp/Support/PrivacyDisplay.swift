@@ -440,8 +440,7 @@ struct PrivacyCopyControl<Label: View>: View {
     let value: String
     @ViewBuilder var label: Label
     @PrivacySetting private var privacy
-    /// Copied a moment ago: the label turns into a tick, so the click is seen to have worked
-    /// (user 12-19: “IP旁边的按钮不能用”: it copied, and said nothing).
+    /// Copied a moment ago: the label turns into a tick, so the click is seen to have worked.
     @State private var copied = false
 
     var body: some View {

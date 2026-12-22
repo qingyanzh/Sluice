@@ -299,7 +299,7 @@ struct NodeLibrary {
 
     /// `library` is the node library as it is now: a group with `use=*` takes every node, so it
     /// loses the item without its text changing, and is left with nothing when the item was the
-    /// last node anywhere (the sheet said 未被任何配置使用 and the group turned to REJECT; user 12-17).
+    /// last node anywhere (the sheet said 未被任何配置使用 and the group turned to REJECT;).
     /// Without the library, `use=*` groups are left out (nothing to count what remains).
     static func impact(ofRemoving item: Item, in profiles: [(profile: String, text: String)], library: String? = nil) -> [Impact] {
         let reference = map(item, to: nil)

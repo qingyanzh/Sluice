@@ -152,11 +152,6 @@ struct HTTPExchange: Decodable, Equatable {
         }
         return parts.joined(separator: " \\\n  ")
     }
-
-    var statusText: String {
-        if let status { return "\(status)" }
-        return error == nil ? "等待响应" : "失败"
-    }
 }
 
 extension APIClient {

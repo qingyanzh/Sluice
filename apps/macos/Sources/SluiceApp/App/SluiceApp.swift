@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
         SingleInstance.onShowRequest { [weak self] in self?.openMainWindow?() }
         AppWindows.showPanel = {
             // The hover help of the control that asked is a child of its window and brought that
-            // window back above the panel (test VM, 2026-12-06): close it, then raise the panel.
+            // window back above the panel (test VM): close it, then raise the panel.
             ActionHelpPresenter.shared.hide()
             NSApp.activate(ignoringOtherApps: true)
             // An open panel is brought forward directly: `openWindow` on an existing window
@@ -310,7 +310,7 @@ struct SluiceApp: App {
 
     init() {
         MenuKitText.translate = Localization.translate
-        // Dates and times in the interface language (6.7 item 2), not always the Chinese column.
+        // Dates and times in the interface language, not always the Chinese column.
         DisplayFormat.locale = Locale(identifier: Localization.isEnglish ? "en_US" : "zh-Hans")
         // `Sluice --helper status|register|unregister|hello` manages the helper without the UI.
         let args = CommandLine.arguments
@@ -358,7 +358,7 @@ struct SluiceApp: App {
         }
         .defaultSize(width: 1000, height: 720)
         .windowResizability(.contentMinSize)
-        // Opened when asked (⌘,), as an app's settings are: not brought back at launch (6.9 窗口).
+        // Opened when asked (⌘,), as an app's settings are: not brought back at launch.
         .restorationBehavior(.disabled)
         Window("引用关系", id: "policy-flow") {
             PolicyFlowWindow().environment(core).defaultAppStorage(core.preferences).themeRoot().tint(DS.accent)
@@ -370,7 +370,7 @@ struct SluiceApp: App {
             return WindowPlacement(.center, size: CGSize(width: min(1180, screen.width * 2 / 3), height: min(720, screen.height * 0.8)))
         }
         // A view opened from the policy page for a look, not a place to come back to: it came
-        // back by itself at every launch (12-11).
+        // back by itself at every launch.
         .restorationBehavior(.disabled)
         // Requests, DNS, clients, traffic and the log: their one home, one window.
         Window("面板", id: PanelWindow.id) {

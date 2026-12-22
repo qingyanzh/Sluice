@@ -5,7 +5,7 @@ import XCTest
 final class SnapshotEnvironmentTests: XCTestCase {
     /// Every app window sets `.tint(DS.accent)` at its root, and the system tints glass buttons
     /// with an inherited tint. A fixture hosted without it showed clear buttons where the app
-    /// drew accent ones (2026-12-03), so every snapshot root carries the app's root tint.
+    /// drew accent ones, so every snapshot root carries the app's root tint.
     func testFixtureRootsCarryTheAppTint() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         var found: [String] = []

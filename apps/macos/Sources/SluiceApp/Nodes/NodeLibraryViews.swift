@@ -30,7 +30,6 @@ extension View {
 }
 
 private struct LibraryRemovalPresenter: ViewModifier {
-    @Environment(Core.self) private var core
     @Binding var removal: LibraryRemoval?
     let removed: () -> Void
     @State private var reviewing: LibraryRemoval?

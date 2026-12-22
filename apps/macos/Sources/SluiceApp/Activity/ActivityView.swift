@@ -21,7 +21,7 @@ struct ActivityView: View {
     /// the picture does not depend on when the first reads land.
     private let live: Bool
     /// The page's events; nil reads the core's. Snapshots pass their own, so a fixture does not
-    /// show problems that earlier fixtures left in the shared core (12-14).
+    /// show problems that earlier fixtures left in the shared core.
     private let events: AppEvents?
     @State private var filter = ""
 
@@ -127,7 +127,7 @@ struct ActivityColumns: View {
         .scrollEdgeEffectStyle(.hard, for: .top)
         .pageScroll()
         .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
-        // The settings pages' grey under white cards (12-18).
+        // The settings pages' grey under white cards.
         .background(DS.formPage)
     }
 

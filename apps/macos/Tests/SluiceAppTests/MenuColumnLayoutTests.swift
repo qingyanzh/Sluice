@@ -125,7 +125,7 @@ final class MenuColumnLayoutTests: XCTestCase {
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(-1, testing: false), .latency("失败", -1))
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(nil, testing: false), .latency("—", nil), "no reading is a dash, not 未测试 or 0 ms")
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(120, testing: true), .latency("正在测试…", nil))
-        // 网络质量 is a node reading like the others: the same badge (12-12).
+        // 网络质量 is a node reading like the others: the same badge.
         XCTAssertEqual(MenuBarStatusItem.latencyBadge(LatencyValue.noRoundTrip, testing: false), .latency("• —", LatencyValue.noRoundTrip))
     }
 

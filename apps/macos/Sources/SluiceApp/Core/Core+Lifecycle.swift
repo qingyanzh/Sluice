@@ -394,7 +394,6 @@ extension Core {
         runningSummary = nil
         setEventsConnected(false)
         activeConnections = []
-        activeConnectionsError = nil
         savePresentation()
         cancelAutomaticLatencyTests()
         process = nil
@@ -447,7 +446,6 @@ extension Core {
         stats = nil
         statsFallback = false
         statsHistory = []
-        statsError = nil
         trafficPollTask?.cancel()
         trafficPollTask = nil
         pollHistory = TrafficHistory()

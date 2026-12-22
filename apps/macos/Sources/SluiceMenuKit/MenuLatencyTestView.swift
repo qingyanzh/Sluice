@@ -66,7 +66,7 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
         super.init(frame: NSRect(x: 0, y: 0, width: 220, height: MenuColumnView.rowHeight))
         autoresizingMask = [.width]
         // The row's own highlight says where the keyboard is; the button's focus ring drew a
-        // second blue outline as the submenu opened (VM 12-12).
+        // second blue outline as the submenu opened.
         button.focusRingType = .none
         selectionBackground.material = .selection
         selectionBackground.blendingMode = .withinWindow
@@ -191,14 +191,14 @@ public struct LatencyTestProgress: Codable, Equatable, Sendable {
         alignWithSystemRows()
         // ↑↓ highlight the row as the pointer does. The item's highlight counts only after a key:
         // AppKit marks the first item as a submenu opens under the pointer, which drew this row
-        // selected while the pointer was still on the parent row (VM 12-12).
+        // selected while the pointer was still on the parent row.
         let byKeyboard = NSApp.currentEvent.map { $0.type == .keyDown } ?? false
         let selected = pointerInside || (byKeyboard && enclosingMenuItem?.isHighlighted == true)
         if selected != hovered { setHovered(selected) }
         let testing = isTesting()
         if testing { sawTesting = true }
         button.isEnabled = !testing
-        // Only the words change in place: the row keeps its size, the menu does not move (9.5).
+        // Only the words change in place: the row keeps its size, the menu does not move.
         button.title = Self.title(testing: testing, progress: testing ? progress() : nil, failed: failure(), finished: finishedNow)
         button.setAccessibilityLabel(button.title)
         button.needsDisplay = true

@@ -275,7 +275,7 @@ final class MenuBarBridgeTests: XCTestCase {
     /// Serializing the menu for the helper must not "open" it: asking a system item for its
     /// accessibility label goes through AppKit's legacy path, which runs the menu's delegate
     /// (`menuNeedsUpdate`, `menuDidClose`), rebuilt the rows under the helper's open menu every
-    /// second and broke its keyboard navigation (macOS 27, found in the VM on 2026-12-07).
+    /// second and broke its keyboard navigation (macOS 27, found in the VM).
     @MainActor func testSerializingDoesNotRunTheMenuDelegate() throws {
         final class Watcher: NSObject, NSMenuDelegate {
             var calls = 0

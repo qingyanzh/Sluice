@@ -288,7 +288,7 @@ struct CommandPalette: View {
 
     private func row(_ command: PaletteCommand, on: Bool) -> some View {
         HStack(spacing: 12) {
-            // The row's highlight says which is chosen; the icon keeps its colour (one sign, 6.4).
+            // The row's highlight says which is chosen; the icon keeps its colour (one sign).
             Image(systemName: command.icon).font(DS.iconGlyph)
                 .foregroundStyle(DS.iconRest).frame(width: 24, height: 26)
             VStack(alignment: .leading, spacing: 2) {

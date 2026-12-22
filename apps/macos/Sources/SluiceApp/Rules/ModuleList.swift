@@ -312,7 +312,7 @@ struct ModulesView: View {
         }
     }
 
-    /// A module's menu, the row's “…” and its right-click alike (3.4).
+    /// A module's menu, the row's “…” and its right-click alike.
     static let rowMenu: [CommandEntry] = [
         .command(.edit), .command(.updateNow), .separator,
         .command(.moveUp), .command(.moveDown), .separator,

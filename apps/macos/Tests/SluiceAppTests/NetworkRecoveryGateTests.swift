@@ -50,7 +50,7 @@ final class NetworkRecoveryGateTests: XCTestCase {
     }
 
     /// Enhanced mode on its own (no system proxy) used to stay down after its core ended, the
-    /// kill switch holding the Mac offline (2026-12-05).
+    /// kill switch holding the Mac offline.
     func testEnhancedModeThatEndedOnItsOwnIsRecoveredWithoutTheSystemProxy() {
         XCTAssertTrue(NetworkRecoveryGate.recovers(sluiceProxy: false, enhancedRunning: false, enhancedEndedUnexpectedly: true))
         XCTAssertTrue(NetworkRecoveryGate.recovers(sluiceProxy: true, enhancedRunning: false, enhancedEndedUnexpectedly: false))

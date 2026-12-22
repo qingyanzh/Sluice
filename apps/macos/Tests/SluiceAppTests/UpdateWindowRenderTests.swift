@@ -5,7 +5,7 @@ import XCTest
 
 /// Draws the update window in each phase to PNGs for a look (SLUICE_REVIEW_UPDATE=<folder>).
 final class UpdateWindowRenderTests: XCTestCase {
-    /// The window takes its content's height: the notes must have one (they were blank, VM 12-19).
+    /// The window takes its content's height: the notes must have one (they were blank, VM).
     @MainActor func testReleaseNotesTakeRoomInTheWindow() {
         func height(_ notes: String) -> CGFloat {
             let driver = SluiceUpdateDriver()

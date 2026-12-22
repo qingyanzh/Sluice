@@ -67,31 +67,6 @@ import XCTest
         XCTAssertEqual(ActivityFacts.failingTargets(all, now: now).map(\.host), ["b.example", "d.example", "c.example"])
     }
 
-    func testAppsAreTheThreeBusiestWithWhereTheirTrafficGoes() {
-        let apps = ActivityFacts.busiestApps([
-            .init(app: "Safari", outbound: "HK 01", rate: 3_000_000),
-            .init(app: "Safari", outbound: "DIRECT", rate: 100_000),
-            .init(app: "微信", outbound: "DIRECT", rate: 400_000),
-            .init(app: "curl", outbound: "HK 01", rate: 1_600_000),
-            .init(app: "Mail", outbound: "DIRECT", rate: 2_000),
-            .init(app: "Ads", outbound: "REJECT", rate: 0),
-        ])
-        XCTAssertEqual(apps, [
-            .init(app: "Safari", rate: 3_100_000, route: .mixed),
-            .init(app: "curl", rate: 1_600_000, route: .proxy),
-            .init(app: "微信", rate: 400_000, route: .direct),
-        ])
-    }
-
-    /// Rejected connections carry no traffic and say nothing of where the app's traffic goes.
-    func testRejectedFlowsDoNotMakeAnAppMixed() {
-        let apps = ActivityFacts.busiestApps([
-            .init(app: "Safari", outbound: "HK 01", rate: 1_000),
-            .init(app: "Safari", outbound: "REJECT", rate: 0),
-        ])
-        XCTAssertEqual(apps.first?.route, .proxy)
-    }
-
     func testTheFailingTargetSaysWhyAndWhere() {
         let targets = ActivityFacts.failingTargets([
             connection(1, "imap.dead.test:993", outbound: "Dead SG", secondsAgo: 30, notes: ["timeout"]),

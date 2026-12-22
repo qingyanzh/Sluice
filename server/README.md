@@ -18,7 +18,7 @@ browser ──HTTPS──▶ sluice-gateway ──┬── website/ and dist/ (
 <!-- toc -->
 - [Run locally](#run-locally)
 - [Configuration](#configuration)
-- [Correctness and lifecycle](#correctness-and-lifecycle)
+- [Behaviour worth knowing](#behaviour-worth-knowing)
 - [Production checklist](#production-checklist)
 - [Tests](#tests)
 <!-- /toc -->
@@ -64,31 +64,40 @@ account service's log. The website notices the gateway and stops using demo mode
 | `TRUST_FORWARDED` | `0` | `1` only behind a proxy you control: rate limits then use `X-Forwarded-For`. |
 | `AUTH_PER_MINUTE` / `API_PER_MINUTE` | `20` / `120` | Per client IP. |
 
-An admin confirming an existing guard entry takes ownership of that decision even if its status is unchanged, so seed updates cannot undo it. Automatic app reports must match complete vendor bundle components.
+## Behaviour worth knowing
 
-The existing account-service sweeper also enforces analytics retention at startup and about every ten minutes, without waiting for another visit or guard report. Visitor keys and digests expire after their UTC day; aggregate site counts remain for 400 days, and guard report/usage details for 30 days. Downtime delays cleanup until the service restarts; published presets and admin decisions are retained.
+**Sign-in and keys**
 
-Report downloads use an ASCII fallback plus an encoded UTF-8 filename, including for names containing controls. Import-compatibility summaries ignore nonpositive counters and saturate totals. Admin endpoints share one authorization check.
+- Key hashing runs in a pool of two blocking workers with at most sixteen queued requests; a full
+  queue answers 429 with a retry hint. A cancelled request keeps its place until its Argon2
+  computation ends.
+- A verified sign-in commits the key check, device seat, trial marker and session together, so a
+  concurrent key rotation or disable cannot leave a session behind and parallel logins cannot
+  overbook seats. Replacing a key rechecks the same facts in its transaction.
+- Account IDs come from a persistent high-water mark: deleting and recreating an account cannot
+  restart a Mac's trial.
 
-Order CSV exports share the console list's status, search, plan, Beijing date range and sorting rules, with the existing 100,000-record cap. Lifetime-only license edits allow a zero-seat, zero-expiry term; positive term seats still require an expiry.
+**Orders and licenses**
 
-A full rate-limit identity table is pruned at most once per second. New-identity floods retain live quotas and cannot trigger a full-table scan on every rejected request.
+- `entitlements` is an append-only ledger and `licenses` its transactional projection. Refunds
+  replay it without the refunded purchase, in any order; an absolute admin edit stays
+  authoritative at its place in the ledger.
+- An upgrade order keeps the ledger revision its price was quoted from. If that changed before
+  payment, settlement answers 409 and the order stays unpaid: create a new one.
+- Orders whose history cannot be rebuilt are marked `manual_review`, and automatic refund answers
+  `refund_conflict` (409). Review them by hand.
 
-Key hashing and verification run in a shared pool of two blocking workers with at most sixteen queued requests. A full queue returns 429 with a retry hint. Cancelling an HTTP request keeps the worker reservation until its Argon2 computation finishes. The timing-equalization hash is initialized there too.
+**Guard presets and reports**
 
-Verified sign-ins commit the current key check, device seat, trial-use marker and session together. A concurrent key rotation or disable prevents the old verification from creating a session, and parallel device logins cannot overbook seats. Trial creation never overwrites an existing license.
+- Reported guard hosts wait for an admin whatever their device count. A status an admin confirms
+  is theirs: later seed updates do not undo it.
+- The sweeper runs at startup and about every ten minutes. Visitor keys expire after their UTC
+  day, aggregate site counts after 400 days, guard report details after 30.
 
-Upgrade orders retain the entitlement ledger revision used to quote their price. If that revision changes before payment, settlement returns 409 and leaves the order unpaid; create a new order. Pending upgrades from older schemas also need a new quote. Additive orders continue to stack.
+**Limits**
 
-Key replacement rechecks the authenticated key snapshot, enabled account and (for rotation) live caller in its transaction. Recovery or revocation during hashing prevents the old session from replacing the key. A device rotating its key keeps its registered seat; other sessions and devices are removed.
-
-Account IDs come from a transactional, persistent high-water mark. Migration seeds it from accounts and historical trial-device markers, so deleting and recreating even the last account cannot restart a Mac’s trial.
-
-Reported guard hosts remain pending for admin approval regardless of device count. The console’s “守护主机审核” page approves or rejects them through the existing guard admin API; three installation IDs are only a review signal. Previously published hosts are preserved.
-
-## Correctness and lifecycle
-
-The guarantees above describe server implementation, not a fresh production verification. Full request/response fields belong to [AUTH.md](../website/AUTH.md); production migration, backup and restart steps belong to the [upgrade guide](../deploy/UPGRADE-GUIDE.zh.md).
+- Rate limits live in memory. A full identity table is pruned at most once a second and never
+  drops live quotas; new identities are refused until old ones expire.
 
 ## Production checklist
 
@@ -98,21 +107,7 @@ The guarantees above describe server implementation, not a fresh production veri
   `HTTPS=1 TRUST_FORWARDED=1`.
 - Run both as services (systemd or launchd) with restart on failure; keep the database on
   a backed-up volume.
-- Rate limits live in memory, so run one account service instance. Several instances need
-  a shared limiter and a shared database. Identity buckets are bounded; when full, new
-  identities are rejected until old buckets expire without resetting existing daily quotas.
-- Entitlements are an append-only ledger (`entitlements`); `licenses` is its transactional
-  projection. Purchases replay their original plan, mode and payment time; refunds omit that
-  purchase, in any order. Absolute admin edits remain authoritative at their position in the
-  ledger; batch extensions remain relative operations. Refunding a purchase before a later
-  absolute admin edit therefore preserves that edit.
-- Startup migrates provable legacy snapshot chains without changing current rights. Ambiguous
-  chains or missing history preserve the current license as a baseline and mark their orders
-  `manual_review`; the console displays this and disables automatic refund. The API returns
-  `refund_conflict` (409) for these records. Review their historic entitlements manually.
-- Payment/refund status, ledger entries and projected license commit in one SQLite transaction;
-  a storage failure rolls all of them back. Admin edits and extensions re-read the license in
-  their write transaction. Admin date filters accept real calendar dates in years 1–9999.
+- Run one account service instance: rate limits are in memory.
 
 ## Tests
 
@@ -120,10 +115,6 @@ The guarantees above describe server implementation, not a fresh production veri
 cargo test
 ```
 
-Unit tests cover key format and normalisation, code and token shapes, rate limiting and
-date formatting. `tests/flows.rs` drives the API end to end with an in-memory database and
-mailer: sign-up, sign-in, rotation, recovery, sign-out, devices and their notices,
-single-use and expiring codes, attempt and request limits, identical answers for unknown
-addresses, and both languages; and the gateway against a live account service: static
-files, headers, proxying with cookies, body and method limits, per-IP limits and a dead
-upstream.
+`tests/flows.rs` drives the API end to end with an in-memory database and mailer, and the gateway
+against a live account service. Production upgrades, backups and migrations are in the
+[upgrade guide](../deploy/UPGRADE-GUIDE.zh.md).

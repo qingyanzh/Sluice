@@ -53,7 +53,7 @@ final class NodeRecordsTests: XCTestCase {
     /// The editor's hints are the core's own defaults (it said 50 ms while the core used 100 ms).
     func testTheEditorsHintsAreTheCoresDefaults() throws {
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../src/config.rs").standardizedFileURL, encoding: .utf8)
+            .appendingPathComponent("../../../../src/config/group.rs").standardizedFileURL, encoding: .utf8)
         XCTAssertTrue(source.contains("num(\"interval\", \(StructuredConfig.Group.defaultInterval))"))
         XCTAssertTrue(source.contains("num(\"tolerance\", \(StructuredConfig.Group.defaultTolerance))"))
         let name = { (metric: String) in metric == "rtt" ? "Rtt" : "FirstResponse" }

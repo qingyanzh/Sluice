@@ -17,7 +17,7 @@ import SluiceMenuKit
 
     /// A node in two groups whose core readings differ (each group tests with its own address),
     /// reached directly and through a group's choice: the nodes table, the policy table and its
-    /// inspector, and the status menu all read one figure (6.9 同源).
+    /// inspector, and the status menu all read one figure.
     func testOneNodeReadsTheSameEverywhere() {
         let groups = [group("自动", "url-test", selected: "HK", [("HK", 40), ("JP", 90)]),
                       group("手选", selected: "自动", [("自动", nil), ("HK", 55), ("REJECT", nil)])]
@@ -46,7 +46,8 @@ import SluiceMenuKit
     func testNoPageReadsLatenciesAroundTheLookup() throws {
         var offenders: [String] = []
         // A group's members are counted by `PolicyGroupFacts` (PolicyGroupCellTests).
-        for name in ["NodeBrowser.swift", "NodeCells.swift", "NodeInspector.swift", "NodeModels.swift", "MenuBar.swift", "PolicyBrowserView.swift", "ActivityInspector.swift", "PolicyGroupFacts.swift"] {
+        for name in ["NodeBrowser.swift", "NodeCells.swift", "NodeInspector.swift", "NodeModels.swift", "MenuBar.swift", "PolicyBrowserView.swift", "PolicyCells.swift", "PolicyInspector.swift",
+                     "ActivityInspector.swift", "ExitInspector.swift", "AppInspector.swift", "ThisMacInspector.swift", "PolicyGroupFacts.swift"] {
             let lines = try String(contentsOf: SourceTree.file(name), encoding: .utf8).components(separatedBy: "\n")
             for (i, line) in lines.enumerated() where line.contains("nodeLatencies[") || line.contains("latencyMs ??") || line.contains("latencyMs != nil }") {
                 offenders.append("\(name):\(i + 1)")
@@ -70,7 +71,7 @@ import SluiceMenuKit
     }
 
     /// One very long node name must not push protocol, region and server out of a wide table:
-    /// the name column's ideal is capped (6.9 列宽), longer names are cut at their end.
+    /// the name column's ideal is capped, longer names are cut at their end.
     func testALongNameDoesNotTakeTheWholeTable() {
         let long = NodeRow(record: NodeRecord(line: String(repeating: "台湾 台北 05 IPLC 专线 Netflix 解锁 ", count: 4) + "= http, h, 1", id: "x", section: "Proxy"),
                            latency: nil, testing: false, region: "")

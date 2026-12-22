@@ -35,7 +35,7 @@ struct ActivityExitFlowSection: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        // Esc clears the selection (7.4) and the inspector goes back to this Mac, by the one rule
+        // Esc clears the selection and the inspector goes back to this Mac, by the one rule
         // the table pages use (`escapeClearsSelection`: wherever the focus is in the window; not
         // while text is edited, a sheet or the command palette is up, or the page is hidden).
         .escapeClearsSelection(selection != nil) { selection = nil }
@@ -104,8 +104,8 @@ enum ExitApp {
 /// One way to write a rate on this page: the larger direction with its arrow ("↓ 1.3 MB/s",
 /// "↑ 384 KB/s" for an app that only uploads), "无流量" when there is none either way.
 func flowReading(_ down: UInt64, _ up: UInt64) -> String {
-    // No reading is “—” (6.7): “无流量” on every quiet row said the same words seven times on one
-    // page (review 12-18).
+    // No reading is “—”: “无流量” on every quiet row said the same words seven times on one
+    // page (review).
     if down == 0 && up == 0 { return DisplayFormat.none }
     return unbroken(down >= up ? "↓ " + DisplayFormat.rate(Double(down)) : "↑ " + DisplayFormat.rate(Double(up)))
 }
@@ -124,7 +124,7 @@ enum ExitReading {
     static func nodeName(_ exit: ExitFlowModel.Exit) -> String {
         ExitInspector.withoutFlag(exit.name.isEmpty ? subscriptionShortLabel(exit.node) : exit.name)
     }
-    /// Where the exit is (7.4): the region ("香港"), or the node's name where none is known.
+    /// Where the exit is: the region ("香港"), or the node's name where none is known.
     static func title(_ exit: ExitFlowModel.Exit) -> String {
         switch exit.kind {
         case .direct: L("直连")
@@ -142,7 +142,7 @@ enum ExitReading {
     static func tag(_ exit: ExitFlowModel.Exit) -> (String, Color)? {
         switch exit.kind {
         // The guard's state in the words every page uses (`Exit.guardWord`): only an exception
-        // takes its verdict colour; 已核实 is neutral like the role tags (6.4, 7.4).
+        // takes its verdict colour; 已核实 is neutral like the role tags.
         case .guarded:
             exit.guardWord.map { state in
                 (String(format: L("守护 · %@"), state.word),
@@ -153,7 +153,7 @@ enum ExitReading {
         case .policy, .folded: nil
         }
     }
-    /// "策略组 › 节点" (7.4); the node alone when no group is known, "默认 · " first when the
+    /// "策略组 › 节点"; the node alone when no group is known, "默认 · " first when the
     /// default route takes a guarded exit.
     static func route(_ exit: ExitFlowModel.Exit) -> String? {
         let base: String? = switch exit.kind {
@@ -187,7 +187,7 @@ enum ExitReading {
     }
 
     /// Line 1's tag: what the exit is to the user (默认, 守护, both), in neutral words; how the
-    /// guard's check went is line 3's, never a coloured tag (7.4, 12-12).
+    /// guard's check went is line 3's, never a coloured tag.
     static func role(_ exit: ExitFlowModel.Exit) -> String? {
         let guarded: Bool = if case .guarded = exit.kind { true } else { false }
         let isDefault: Bool = switch exit.kind {
@@ -196,7 +196,7 @@ enum ExitReading {
         case .guarded: exit.isDefault
         case .policy, .folded: false
         }
-        // An exit already named 默认 does not say 默认 again (“默认 （默认）”, review 12-18).
+        // An exit already named 默认 does not say 默认 again (“默认 （默认）”, review).
         // A display decision on purpose: the same word is not shown twice in one line.
         let defaultWord = L("默认")
         let words = [isDefault && title(exit) != defaultWord ? defaultWord : nil, guarded ? L("守护") : nil].compactMap { $0 }
@@ -251,7 +251,7 @@ enum ExitReading {
         ([title(exit), role(exit), place(exit, privacy: privacy), flowReading(exit.rateDown, exit.rateUp)]
             + exceptions(exit).map(\.0)).compactMap { $0 }.joined(separator: "，")
     }
-    /// Line 3, only when something is out of the ordinary, in this order (7.4): the exit layer's
+    /// Line 3, only when something is out of the ordinary, in this order: the exit layer's
     /// reason, the guard's state (a check that could not run: attention; a wrong exit), the
     /// refusals, the node's real connections (K1), the services through it (K3).
     static func exceptions(_ exit: ExitFlowModel.Exit) -> [(String, Verdict)] { told(exit).map { ($0.text, $0.verdict) } }
@@ -265,7 +265,7 @@ enum ExitReading {
     private static func told(_ exit: ExitFlowModel.Exit) -> [(short: String, text: String, verdict: Verdict)] {
         var out: [(short: String, text: String, verdict: Verdict)] = []
         if let problem = exit.problem { out.append((problem, problem, .problem)) }
-        // The guard's state whenever it is not verified, neutral words in grey (7.4: “守护 · 检测中”
+        // The guard's state whenever it is not verified, neutral words in grey (“守护 · 检测中”
         // before the first check): VM round 15 saw 本次拦截 4 次 alone while the desktop card
         // read 正在检测出口 from the same `Core.guardState`.
         if let state = exit.guardWord, state.verdict != .ok {
@@ -312,7 +312,7 @@ enum ActivitySelection: Hashable {
 extension ExitFlowTracker.Input {
     /// What the tracker reads each second: the open connections, the core's per-app counters,
     /// the guard's status and the routing. The default exit is the configured route's, drawn
-    /// even while the core is stopped (7.4).
+    /// even while the core is stopped.
     /// When each node last had a connection attempt (opened, ended or failed), from the core's
     /// recent connections; DIRECT and REJECT are no node.
     static func attempts(_ connections: [Connection], now: Date) -> [String: Date] {
@@ -425,7 +425,7 @@ extension View {
 }
 
 /// What the exit list shows, beside the list's title: it acts on the list alone, so it is not one
-/// of the window's toolbar items (user 12-19: “不该出现在工具栏的”). The list writes no address
+/// of the window's toolbar items. The list writes no address
 /// since the 12-21 design, so the eye that hides them is the inspector's, beside the addresses.
 struct ExitListOptions: View {
     @AppStorage("activity.flow.mode") private var modeRaw = ExitFlowModel.Mode.automatic.rawValue

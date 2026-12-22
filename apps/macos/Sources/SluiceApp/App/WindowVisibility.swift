@@ -63,7 +63,7 @@ struct WindowVisibilityObserver: NSViewRepresentable {
 /// Keeps the window's frame when one of its split view's columns opens or closes: the sidebar
 /// and the inspector take their width from the page beside them. AppKit's default grows the
 /// window for an inspector that opens (the test VM's window went from 1180 to 1280 pt on the
-/// first page with an inspector), and the sidebar and page moved with it (user 12-17: “侧边栏
+/// first page with an inspector), and the sidebar and page moved with it (“侧边栏
 /// 还会自己动”). The split view items are SwiftUI's, made as columns first appear, so they are
 /// set again on each `generation` (a page change).
 struct SplitColumnsKeepWindow: NSViewRepresentable {
@@ -154,13 +154,13 @@ struct SplitColumnsKeepWindow: NSViewRepresentable {
     /// The main window's sidebar has one width (`DS.sidebarWidth`); this helper is the main window's only. AppKit saves the divider under
     /// the split view's autosave name and restores it past the column's limits: a sidebar once
     /// squeezed to 140 pt by a narrow window came back at 140 on every launch, its rows cut to
-    /// "Egress Gu…" (VM 12-18). Not saving it, and setting the divider back where it moved.
+    /// "Egress Gu…". Not saving it, and setting the divider back where it moved.
     static func keepSidebarWidth(_ split: NSSplitViewController) {
         guard let index = split.splitViewItems.firstIndex(where: { $0.behavior == .sidebar }) else { return }
         let item = split.splitViewItems[index]
         guard !item.isCollapsed else { return }
         // SwiftUI leaves the item at AppKit's defaults (140 pt minimum, no maximum) whatever the
-        // column's width says (VM 12-18), so the limits are set here.
+        // column's width says, so the limits are set here.
         if item.minimumThickness != DS.sidebarWidth { item.minimumThickness = DS.sidebarWidth }
         if item.maximumThickness != DS.sidebarWidth { item.maximumThickness = DS.sidebarWidth }
         split.splitView.autosaveName = nil

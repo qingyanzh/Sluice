@@ -168,7 +168,7 @@ final class RichPageSnapshotTests: XCTestCase {
 
         if ProcessInfo.processInfo.environment["SLUICE_REVIEW_SERVICE"] != nil {
             core.state = .running
-            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi")] }
         }
         return (core, defaults, { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) })
     }
@@ -294,7 +294,7 @@ final class RichPageSnapshotTests: XCTestCase {
                 if family == .ipv6 { return PublicIPInfo(ip: "2001:db8::24", country: "中国香港", countryCode: "HK", region: nil, regionCode: nil, city: nil, isp: "AS64500 示例数据中心", policy: "DIRECT", provider: "test") }
                 return PublicIPInfo(ip: "203.0.113.8", country: "中国香港", countryCode: "HK", region: nil, regionCode: nil, city: nil, isp: "AS64500 示例数据中心", policy: "DIRECT", provider: "test")
             }
-            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi")] }
             core.groups = try JSONDecoder().decode([PolicyGroup].self, from: Data(#"[{"group":"AI","type":"select","selected":"🇺🇸 美国 02","options":[{"name":"🇺🇸 美国 02","latency_ms":168},{"name":"🇺🇸 美国 05","latency_ms":201},{"name":"🇯🇵 日本 01","latency_ms":-1}]}]"#.utf8))
             try (String(contentsOfFile: core.configPath, encoding: .utf8)
                 .replacingOccurrences(of: "FINAL,默认", with: "DOMAIN-SUFFIX,openai.com,AI\nDOMAIN-SUFFIX,claude.ai,AI\nFINAL,默认") + """

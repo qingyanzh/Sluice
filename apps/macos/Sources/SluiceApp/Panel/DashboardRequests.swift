@@ -142,7 +142,7 @@ final class DashboardRequest: Identifiable, Equatable {
 
     /// Bytes as a reading: "—" when the request never carried any (refused, or failed before
     /// a connection), so a column of failures does not read as measured zeros.
-    /// The table writes whole numbers, the inspector one decimal (6.7, `BytePrecision`).
+    /// The table writes whole numbers, the inspector one decimal.
     static func bytesText(_ bytes: UInt64, of row: DashboardRequest, precision: DisplayFormat.BytePrecision = .list) -> String {
         if bytes == 0, row.up == 0, row.down == 0 {
             switch RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) {
@@ -201,19 +201,6 @@ extension RequestFacts {
     }
 }
 
-/// Marks a request whose connection failed (a verdict, `Verdict.problem`). A refused request is a
-/// policy action, not a failure, and is not marked; a normal row keeps the
-/// space empty so the times stay aligned. A selected row keeps the dot as it is: the system draws
-/// the selection around it.
-struct RequestStatusDot: View {
-    let row: DashboardRequest
-    var body: some View {
-        let failed = RequestDecision.verdict(row, httpStatus: nil, httpFailed: false) == .failed
-        Circle().fill(failed ? Verdict.problem.fill : Color.clear).frame(width: 6, height: 6)
-            .appHelp(failed ? L("连接失败") : "").accessibilityHidden(!failed).accessibilityLabel(failed ? L("连接失败") : "")
-    }
-}
-
 /// A URL or host:port with the host in ink and the scheme, port and path quiet, so a
 /// column of them reads by host.
 struct URLText: View {
@@ -237,12 +224,6 @@ struct URLText: View {
         guard !host.isEmpty else { return ("", text, "") }
         return (scheme, String(host), String(rest[host.endIndex...]))
     }
-}
-
-/// A figure in a table: monospaced digits, secondary ink.
-struct FigureText: View {
-    let text: String
-    var body: some View { Text(text).monospacedDigit().cellForeground(DS.ink2, soft: true) }
 }
 
 /// A matched rule in a table cell, as people read it everywhere (`RuleReading`): its title

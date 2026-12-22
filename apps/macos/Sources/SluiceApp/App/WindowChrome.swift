@@ -7,7 +7,7 @@ import SwiftUI
 // the inspector, and switching pages was slow. Both came from where the inspector was attached
 // (inside the detail column), not from the toolbar: with `.inspector` on the split view itself
 // the toolbar gets a section of its own over the inspector, its switch alone in it, the window
-// keeps its width as it opens and closes, and a page switch took 8–16 ms in a test window (12-18).
+// keeps its width as it opens and closes, and a page switch took 8–16 ms in a test window.
 // So the band is the system's again, as Apple's guidelines (Toolbars) ask: the sidebar switch at
 // its leading edge, the page's title, the page's items at the trailing edge of the page's section.
 
@@ -39,7 +39,7 @@ struct BandOrBorderless: ViewModifier {
 /// Whether the window's sidebar shows (the system's switch at the toolbar's leading edge, ⌃⌘S).
 @Observable @MainActor final class SidebarState {
     var visibility: NavigationSplitViewVisibility = .all
-    /// The window has a sidebar now (the panel always does since 12-18).
+    /// The window has a sidebar now, as the panel does.
     var available = true
     var folded: Bool { visibility == .detailOnly }
     func toggle() { withAnimation(DS.spring) { visibility = folded ? .all : .detailOnly } }
@@ -52,7 +52,7 @@ extension EnvironmentValues {
 
 // MARK: the window's search, at the top of the sidebar
 
-/// The search at the top of the sidebar (user 12-18: “把搜索框移动到任务栏最上面”): it searches the
+/// The search at the top of the sidebar: it searches the
 /// page on screen, which says what it searches; on a page with nothing to search the
 /// field gives its place to a button for the command palette (⌘K). One place for the window, so it never
 /// moves as pages change.
@@ -244,7 +244,7 @@ struct PageBarHost: ViewModifier {
                 if active {
                     // The window's own items (the panel, the notices) at the left beside the
                     // title, the page's at the right: before, the window's bell led every page's
-                    // row and the order changed from page to page (user 12-19: “工具栏按钮排序设计杂乱”).
+                    // row and the order changed from page to page.
                     if let window {
                         ToolbarItemGroup(placement: .navigation) { window.modifier(BandControls()) }
                     }
@@ -268,7 +268,7 @@ private struct FallbackTitle: ViewModifier {
     func body(content: Content) -> some View {
         // The title is declared beside the page, never by wrapping it in a branch: a page that went
         // from one branch to the other as it was hidden or shown was torn down and built again, so
-        // no page was really kept alive (12-19).
+        // no page was really kept alive.
         content.background {
             if let title { Color.clear.navigationTitle(L(title)).accessibilityHidden(true) }
         }

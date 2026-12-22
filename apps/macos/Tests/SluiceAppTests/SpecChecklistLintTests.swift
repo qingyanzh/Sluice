@@ -29,7 +29,7 @@ final class SpecChecklistLintTests: XCTestCase {
 
     /// Table rows a `Table` inserts (expanding a group, searching) and menu items are built
     /// outside the window's environment, so a view among them that reads `Core` from it crashes
-    /// ("No Observable object of type Core found", policy page 12-11). Followed from every table
+    /// ("No Observable object of type Core found", policy page). Followed from every table
     /// column, context menu (its trailing closures and the `menu:` / `menuItems:` arguments) and
     /// `Menu`, through the view types they build and the `func …-> some View` / `var …: some View`
     /// members of the same file they call (`TableCellEnvironmentTests` covers `…Cell` by name).
@@ -120,7 +120,7 @@ final class SpecChecklistLintTests: XCTestCase {
     /// Views that still present more than one `.sheet(item:)`, with when they go.
     private static let severalSheets: [String: String] = [
         // The subscriptions view (a source on the nodes page) still has four; the nodes page
-        // itself has one since its rework (12-11).
+        // itself has one since its rework.
         "SubscriptionsView": "节点页整改合并后收成一个枚举",
     ]
 
@@ -149,7 +149,7 @@ final class SpecChecklistLintTests: XCTestCase {
     ]
 
     /// Every other window opens only when asked: the system restored the policy flow window at
-    /// every launch (12-11). Each `Window`, `WindowGroup` or `UtilityWindow` scene in the app,
+    /// every launch. Each `Window`, `WindowGroup` or `UtilityWindow` scene in the app,
     /// other than the listed ones, says `.restorationBehavior(.disabled)`; a scene without an id
     /// is keyed by its title. (`Settings` scenes are not restored by the system.)
     func testAuxiliaryWindowsAreNotRestored() throws {
@@ -217,7 +217,7 @@ final class SpecChecklistLintTests: XCTestCase {
     // MARK: 7.2 表格页第 2 条
 
     /// Every column of a `Table` has a `customizationID`, so people choose columns from the
-    /// header's menu and the table keeps their choice (7.2 table pages, item 2). Checked column by
+    /// header's menu and the table keeps their choice. Checked column by
     /// column: each `TableColumn(…)` with its closure and the modifiers chained after it, up to
     /// the next column. Columns still without one are registered per file until the page is
     /// reworked.
@@ -257,7 +257,7 @@ final class SpecChecklistLintTests: XCTestCase {
     }
 
     /// 本机 is this Mac (its network, address, logs); what the user owns is 本地. The word alone as a label or a fallback ("来源 · 本机", `?? L("本机")`) read as "the
-    /// user's own" on the rules and policy pages (12-11). A bare "本机" literal is registered with
+    /// user's own" on the rules and policy pages. A bare "本机" literal is registered with
     /// what it labels; "本机网络", "本机 IP" and other phrases say which sense they mean.
     func testThisMacIsNotTheUsersOwn() throws {
         try SpecLint.assertOnlyRegistered(

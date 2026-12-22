@@ -1,5 +1,5 @@
 # Fuzz targets for the parsers that read outside data (`cargo +nightly fuzz run <target>`).
-# Separate from the core's build; docs/acceptance.md says how to run them.
+# Separate from the core's build: scripts/fuzz.sh runs them all.
 [package]
 name = "sluice-fuzz"
 version = "0.0.0"
@@ -16,9 +16,13 @@ sluice = { path = ".." }
 [workspace]
 members = ["."]
 
+# A workspace of its own, so the core's patches are repeated here: keep them the same as the root's.
 [patch.crates-io]
+quinn-proto = { path = "../vendor/quinn-proto" }
+quinn-udp = { path = "../vendor/quinn-udp" }
 h3 = { path = "../vendor/h3" }
 h3-quinn = { path = "../vendor/h3-quinn" }
+ipstack = { path = "../vendor/ipstack" }
 
 [profile.release]
 debug = 1

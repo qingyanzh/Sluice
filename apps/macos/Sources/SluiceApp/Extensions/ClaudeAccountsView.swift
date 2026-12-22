@@ -376,7 +376,6 @@ struct ClaudeAccountsView: View {
                                 resetCards: entry?.resetCredits?.cards.map {
                                     .init(type: resetType($0.type), expiresAt: $0.expiresAt, count: $0.count)
                                 }, resetCardCount: entry?.creditCount,
-                                tone: .orange,
                                 refresh: { try await refreshUsage(destination) },
                                 rename: {
                                     if let profile { edit(profile) }
@@ -524,7 +523,7 @@ struct ClaudeAccountsView: View {
 /// The default Claude account's entry in the saved list: whether it is listed, and the note
 /// people gave it. No note is an empty note, shown as the interface's own words (`label`), so
 /// the label is never stored as words that a save in another language would turn into a note
-/// ("Default Account" kept as a remark, review 12-14).
+/// ("Default Account" kept as a remark, review).
 struct ClaudeDefaultAccount: Equatable {
     static let savedKey = "claudeDesktop.defaultSaved"
     static let noteKey = "claudeDesktop.defaultNote"

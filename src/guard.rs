@@ -295,38 +295,6 @@ pub fn is_stun_request_prefix(data: &[u8]) -> bool {
     length % 4 == 0 && kind & 0x0110 == 0
 }
 
-/// A web browser's process (its helpers and every WebKit view's processes included): where a
-/// web page can run WebRTC and read the address it learns. Native apps (meeting, game, chat)
-/// use STUN for their own calls, often over DIRECT on purpose, and are left to their rules.
-/// Besides the browsers named here, any Chromium-family browser (its helpers live in
-/// `<Name> Framework.framework/…/Helpers/`) and any Firefox-family one (`firefox`,
-/// `plugin-container`) counts; Electron and CEF apps, which ship Chromium for their own
-/// windows, do not.
-pub fn is_browser(path: &str) -> bool {
-    const BROWSERS: [&str; 11] = [
-        "/Google Chrome.app/",
-        "/Google Chrome Canary.app/",
-        "/Chromium.app/",
-        "/Microsoft Edge.app/",
-        "/Brave Browser.app/",
-        "/Arc.app/",
-        "/Opera.app/",
-        "/Vivaldi.app/",
-        "/Firefox.app/",
-        "/Safari.app/",
-        "/com.apple.WebKit.",
-    ];
-    if BROWSERS.iter().any(|b| path.contains(b)) {
-        return true;
-    }
-    let chromium = path.contains(" Framework.framework/")
-        && path.contains("/Helpers/")
-        && !path.contains("/Electron Framework.framework/")
-        && !path.contains("/Chromium Embedded Framework.framework/");
-    let firefox = path.contains(".app/Contents/MacOS/") && matches!(path.rsplit('/').next(), Some("firefox" | "plugin-container"));
-    chromium || firefox
-}
-
 pub const DEFAULT_PROBE: &str = "https://api.ipify.org/?format=json";
 /// A service reachable over both families, for seeing which one a node picks.
 pub const DUAL_STACK_PROBE: &str = "https://www.cloudflare.com/cdn-cgi/trace";
@@ -633,7 +601,7 @@ impl Guard {
                         // the guard, whatever their exit: closed now, before this connection
                         // carries anything, so they reconnect through the guard and nothing of the
                         // service rides on them. Waiting for the audit (4 s) left Chrome's Gemini
-                        // sign-in to be cut midway (2026-11-26).
+                        // sign-in to be cut midway.
                         let closed = self.close_unguarded_companions(path, index);
                         if closed > 0 {
                             log::warn!("egress guard {}: closed {closed} earlier companion connection(s) of {path}", self.config.defs[index].name);

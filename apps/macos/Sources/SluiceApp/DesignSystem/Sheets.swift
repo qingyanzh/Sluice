@@ -76,7 +76,7 @@ private struct SheetTextInput: ViewModifier {
     }
 }
 
-/// A field on a form's white card (visual direction 7, 12-17): the system's rounded field drew
+/// A field on a form's white card (visual direction 7): the system's rounded field drew
 /// the text background, near black in dark mode, a hole in the lighter card. Drawn here instead:
 /// the card's tone one step up, the separator's edge, the system's focus colour as the ring.
 struct FormCardField: ViewModifier {
@@ -84,7 +84,7 @@ struct FormCardField: ViewModifier {
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous)
-        // The typed value is editable, so it reads in `ink` (6.2). Set here, nearest the text:
+        // The typed value is editable, so it reads in `ink`. Set here, nearest the text:
         // a row's value side gives `ink2` to read-only values and would otherwise reach the field.
         content.textFieldStyle(.plain)
             .foregroundStyle(enabled ? DS.ink : DS.inkFaint)
@@ -161,7 +161,7 @@ struct SheetField: View {
                 SecureField(L(label), text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.inkFaint))
                     .textFieldStyle(.sheet)
             } else if multiline {
-                // The code face for what is typed only: the prompt is words (VM 12-15).
+                // The code face for what is typed only: the prompt is words.
                 TextField(L(label), text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.inkFaint), axis: .vertical)
                     .lineLimit(4...8).textFieldStyle(SheetTextFieldStyle(code: !text.isEmpty))
             } else {

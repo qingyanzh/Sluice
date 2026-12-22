@@ -39,7 +39,7 @@ extension AppCommand {
     // 显示
     static let commandPalette = AppCommand(id: "view.palette", title: "命令面板…", icon: "command", shortcut: KeyboardShortcut("k"))
     /// Ours, not SwiftUI's `InspectorCommands`: that one joined the system's English verb to the
-    /// toolbar item's name (“Hide检查器”, VM 12-15). The title follows the state where offered.
+    /// toolbar item's name (“Hide检查器”, VM). The title follows the state where offered.
     static let inspector = AppCommand(id: "view.inspector", title: "显示检查器", icon: "sidebar.right", shortcut: KeyboardShortcut("i", modifiers: [.control, .command]))
     static func page(_ pane: Pane) -> AppCommand {
         let number = Pane.numbered.firstIndex(of: pane).map { KeyboardShortcut(KeyEquivalent(Character("\($0 + 1)"))) }
@@ -212,8 +212,7 @@ enum Confirmation {
         alert.messageText = question.title
         alert.informativeText = question.message
         // The destructive action is never the default (HIG, Alerts): red words and no Return, so a
-        // stray Return deletes nothing; 取消 takes Esc. As the default it was drawn solid blue
-        // (VM 12-15).
+        // stray Return deletes nothing; 取消 takes Esc. As the default it was drawn solid blue.
         let action = alert.addButton(withTitle: question.button)
         action.hasDestructiveAction = true
         action.keyEquivalent = ""
@@ -359,7 +358,7 @@ struct MenuCommandButton: View {
 
 /// A context menu's commands: what the object offers, those that cannot run now disabled with the
 /// reason in their title (“删除策略组（仍被规则使用）”), never left out, so the menu of an object is
-/// always the same (2026-12-11, user decision); no shortcuts, and no separator at either end or
+/// always the same; no shortcuts, and no separator at either end or
 /// twice in a row.
 struct ContextCommands: View {
     let entries: [CommandEntry]

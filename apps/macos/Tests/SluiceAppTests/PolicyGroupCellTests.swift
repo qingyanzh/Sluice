@@ -2,7 +2,7 @@ import XCTest
 @testable import SluiceApp
 
 /// One policy group's facts (`PolicyGroupFacts`): every place reads them
-/// and none works them out itself. A group row's exceptions keep one colour per meaning (6.4):
+/// and none works them out itself. A group row's exceptions keep one colour per meaning:
 /// "失败" is an error whether some or all members timed out; only a note on the group is for
 /// attention.
 final class PolicyGroupCellTests: XCTestCase {
@@ -36,7 +36,7 @@ final class PolicyGroupCellTests: XCTestCase {
 
     /// One group, with a nested group and a member whose app test differs from the core's own
     /// reading: the table's row and its status line, its 当前 column, the group inspector, the
-    /// status menu, ⌘K and the activity page all read one set of facts (6.9 同源).
+    /// status menu, ⌘K and the activity page all read one set of facts.
     func testOneGroupReadsTheSameEverywhere() throws {
         let auto = group("自动", "url-test", selected: "HK", [("HK", 40), ("JP", 90)])
         // The core still has JP at 120 ms; the app's own test since timed out: JP is 失败 now,

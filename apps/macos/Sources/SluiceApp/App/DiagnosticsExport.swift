@@ -55,7 +55,7 @@ final class DiagnosticsExporter: ObservableObject {
             if let saved = try await present(file) {
                 state = .exported(saved)
             } else {
-                // Cancelled: nothing was exported (VM 12-15: Cancel still said 已导出 and opened
+                // Cancelled: nothing was exported (Cancel still said 已导出 and opened
                 // Finder on the bundle left in the log folder).
                 try? FileManager.default.removeItem(at: file)
                 state = .idle

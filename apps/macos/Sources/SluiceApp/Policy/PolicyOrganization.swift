@@ -2,15 +2,6 @@ import Foundation
 
 // MARK: - Read model
 
-/// A profile's text plus its expanded catalog, for previewing a profile that is not active.
-struct ProfilePolicySnapshot {
-    let name: String
-    let path: String
-    let text: String
-    let catalog: SubscriptionCatalog
-    var organization: PolicyOrganization { PolicyOrganization(document: StructuredConfig(text), groups: catalog.groups) }
-}
-
 /// One fold on the policy page: the user's own groups, or the groups of one subscription source.
 struct PolicySourceSection: Identifiable {
     let id: String

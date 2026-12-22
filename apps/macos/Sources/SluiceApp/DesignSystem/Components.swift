@@ -102,23 +102,6 @@ struct Backdrop: View {
 /// The width of the page area beside the sidebar, so the window toolbar can give way (shorter
 /// subtitle, notice as an icon) instead of macOS moving its items into an overflow menu.
 private struct PageWidthKey: EnvironmentKey { static let defaultValue: CGFloat = .infinity }
-/// The window toolbar shows its items' names under the icons (`ToolbarShowsTextReader`, read once
-/// in the main window), so a page can fit its items to the room each display mode leaves.
-private struct ToolbarShowsTextKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    var toolbarShowsText: Bool {
-        get { self[ToolbarShowsTextKey.self] }
-        set { self[ToolbarShowsTextKey.self] = newValue }
-    }
-}
-
-/// Page widths at which a toolbar item takes its wider form, one for each display mode (icons
-/// only; icons and names), measured in the running window.
-struct ToolbarFit {
-    let iconsOnly: CGFloat
-    let withText: CGFloat
-    func fits(pageWidth: CGFloat, showsText: Bool) -> Bool { pageWidth >= (showsText ? withText : iconsOnly) }
-}
 
 extension EnvironmentValues {
     var pageWidth: CGFloat {
@@ -132,27 +115,6 @@ extension View {
     /// return marks) reach the edge: no scroll bar drawn over them. Page-level scroll areas
     /// keep theirs in the page margin.
     func nestedScroll() -> some View { scrollIndicators(.never) }
-}
-
-/// A search field shaped like the other glass controls.
-struct SearchField: View {
-    let prompt: String
-    @Binding var text: String
-    /// Fixed width; nil fills the available width.
-    var width: CGFloat? = 240
-    var onSubmit: (() -> Void)?
-    @State private var focusRequest = 0
-    /// The system's search field (2026-12-09: no longer a drawn magnifier beside a plain field):
-    /// its clear button and Escape are the system's; ⌘F puts the caret in it.
-    var body: some View {
-        SystemSearchField(prompt: prompt, text: $text, onSubmit: onSubmit, focusRequest: focusRequest)
-            .accessibilityLabel(L(prompt))
-            .background {
-                Button("") { focusRequest += 1 }.keyboardShortcut("f").hidden().accessibilityHidden(true)
-            }
-            .frame(width: width)
-            .frame(maxWidth: width == nil ? .infinity : nil)
-    }
 }
 
 /// A system text field with optional caller-owned focus. Prompts and input-method
@@ -191,7 +153,7 @@ extension View {
     /// Every segmented control in content: the chosen segment
     /// lifted on the grey track, as Finder's. In content the system fills it with the accent (the
     /// window's tint or the system blue); `.controlColor` kept it grey in light only and turned
-    /// system blue in dark (VM 12-15: the panel's 应用/主机, settings' 中/大). One neutral lift
+    /// system blue in dark (the panel's 应用/主机, settings' 中/大). One neutral lift
     /// per appearance instead.
     func neutralSegments() -> some View { tint(Color(nsColor: Self.segmentLift)) }
 }
@@ -219,17 +181,6 @@ extension View {
         modifier(CardSurface(radius: radius, highlighted: highlighted, material: material))
     }
 
-    /// A solid surface (panel, thumb, bar) whose fill follows the glass slider.
-    func surfaceFill<S: Shape>(_ color: Color, in shape: S) -> some View {
-        modifier(SurfaceFill(color: color, shape: shape))
-    }
-    /// A rectangular fill inside a rounded card (table headers, panels). Plain colour on the
-    /// slider's curve rather than glass: glass renders outside its parent's clip, so it would
-    /// poke square corners out of the card it sits in.
-    func surfaceFill(_ color: Color) -> some View {
-        modifier(PlainFill(color: color))
-    }
-
     /// Glass push button; `prominent` tints it with the accent colour.
     @ViewBuilder
     func glassButton(prominent: Bool = false, large: Bool = false) -> some View {
@@ -252,7 +203,7 @@ extension View {
     func inlineLink(faint: Bool = false) -> some View {
         // The system's link button (accent words, hand pointer) or, faint, its borderless button.
         // The link's theme blue set here: under the window's neutral tint the system link drew
-        // its words black or white (VM 12-12: 批量选择, 添加条件).
+        // its words black or white (批量选择, 添加条件).
         // Disabled, both take the system's disabled text colour (`LinkWords`): a colour set on
         // the button replaces the link's own disabled grey, and without one the neutral tint drew
         // 全部添加 with every candidate already added in dark ink, as an action (VM round 20).
@@ -342,7 +293,6 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     var inToolbar = false
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
-    @Environment(\.pageWidth) private var pageWidth
     @Environment(\.pageActive) private var pageActive
     var body: some View {
         if compact {
@@ -387,35 +337,11 @@ extension PaneHeader where Leading == EmptyView, Trailing == EmptyView {
 
 /// Rounded card on the pane background.
 struct CardModifier: ViewModifier {
-    @Environment(\.flatSurfaces) private var flat
     func body(content: Content) -> some View {
-        if flat {
-            content.flatBlock()
-        } else {
-            content
-                .padding(DS.cardPadding)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .glass()
-        }
-    }
-}
-
-/// A block drawn on the page itself: no fill, no shadow; a hairline
-/// above it and the page's own spacing set it apart. Pages migrated to the flat look set
-/// `flatSurfaces`, and their `card()` and dashboard blocks draw this way.
-private struct FlatSurfacesKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    var flatSurfaces: Bool {
-        get { self[FlatSurfacesKey.self] }
-        set { self[FlatSurfacesKey.self] = newValue }
-    }
-}
-
-extension View {
-    func flatBlock() -> some View {
-        padding(.top, DS.cardPadding).padding(.bottom, 4)
+        content
+            .padding(DS.cardPadding)
             .frame(maxWidth: .infinity, alignment: .topLeading)
-            .overlay(alignment: .top) { Rectangle().fill(DS.hairline).frame(height: 1) }
+            .glass()
     }
 }
 
@@ -454,7 +380,7 @@ extension View {
 private struct LiveFigure: ViewModifier {
     let value: Double
     /// A figure that changes every second is swapped as it is, in digits of one width, as Activity
-    /// Monitor does: the rolling, blurred digits read as jumping (user 12-19: “数字跳动太不自然”).
+    /// Monitor does: the rolling, blurred digits read as jumping.
     func body(content: Content) -> some View {
         content.monospacedDigit().contentTransition(.identity)
     }
@@ -545,205 +471,6 @@ extension View {
     }
 }
 
-/// The system's search field (`NSSearchField`): its magnifier, clear button, Escape and focus ring
-/// are the system's. In a toolbar item (placed where the page puts it; SwiftUI's `.searchable`
-/// always sits at the far right) and in content (`SearchField`).
-/// A search field that can hand a click to someone else instead of taking the keyboard (the
-/// sidebar's field on a page with nothing to search opens the command palette). Only a click: the
-/// window giving it the keyboard on its own must not open anything.
-final class ClickReportingSearchField: NSSearchField {
-    var onClick: (() -> Void)?
-    override func mouseDown(with event: NSEvent) {
-        if let onClick { onClick() } else { super.mouseDown(with: event) }
-    }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { onClick != nil || super.acceptsFirstMouse(for: event) }
-}
-
-struct SystemSearchField: NSViewRepresentable {
-    let prompt: String
-    @Binding var text: String
-    /// Return in the field.
-    var onSubmit: (() -> Void)?
-    /// A change makes the field the window's first responder (⌘F).
-    var focusRequest = 0
-    /// A change gives the focus up, leaving the field.
-    var blurRequest = 0
-    /// The field took the keyboard (a click in it).
-    var onBeginEditing: (() -> Void)? = nil
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = ClickReportingSearchField()
-        field.placeholderString = L(prompt)
-        field.sendsSearchStringImmediately = true
-        field.delegate = context.coordinator
-        context.coordinator.focus = focusRequest
-        context.coordinator.blur = blurRequest
-        return field
-    }
-    func updateNSView(_ field: NSSearchField, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.text = $text
-        coordinator.onSubmit = onSubmit
-        coordinator.onBeginEditing = onBeginEditing
-        (field as? ClickReportingSearchField)?.onClick = onBeginEditing
-        if field.placeholderString != L(prompt) { field.placeholderString = L(prompt) }
-        if field.stringValue != text { field.stringValue = text }
-        if coordinator.focus != focusRequest {
-            coordinator.focus = focusRequest
-            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
-        }
-        if coordinator.blur != blurRequest {
-            coordinator.blur = blurRequest
-            DispatchQueue.main.async { if field.currentEditor() != nil { field.window?.makeFirstResponder(nil) } }
-        }
-    }
-    @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
-        var text: Binding<String>
-        var onSubmit: (() -> Void)?
-        var onBeginEditing: (() -> Void)?
-        var focus = 0
-        var blur = 0
-        init(text: Binding<String>) { self.text = text }
-
-        func controlTextDidChange(_ notification: Notification) {
-            if let field = notification.object as? NSSearchField { text.wrappedValue = field.stringValue }
-        }
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.insertNewline(_:)), let onSubmit else { return false }
-            onSubmit()
-            return true
-        }
-    }
-}
-
-/// The main window's inspector (`.inspector` on the split view's detail column, as Apple places it):
-/// the window owns the column and the switch above it; the page on screen gives what it shows.
-/// At window level the toolbar gets a section above the column, so the switch sits over the
-/// inspector and the page's own items stay over the content.
-@Observable @MainActor final class WindowInspector {
-    /// Who supplies the content now (a page's name); nil when the page on screen has none.
-    private(set) var owner: String?
-    private(set) var content: AnyView?
-    var isPresented = false
-    /// What the switch says in its help.
-    private(set) var help = ""
-    /// Told when people show or hide the inspector, so the page keeps its choice.
-    @ObservationIgnored private var remember: ((Bool) -> Void)?
-    /// The window the column is in (`WindowInspectorColumn`).
-    @ObservationIgnored fileprivate weak var window: NSWindow?
-    @ObservationIgnored private var widthLimit: NSLayoutConstraint?
-
-    /// The page on screen offers an inspector: what it shows, and whether people left it open.
-    func attach(_ owner: String, shown: Bool, help: String, remember: @escaping (Bool) -> Void) {
-        if self.owner != owner {
-            if shown { keepWindowWidth() }
-            Self.atOnce { self.owner = owner; isPresented = shown }
-            showed[owner] = shown
-            setColumnCollapsed(!shown)
-        }
-        // Unchanged values are not set again: each set tells the window to update.
-        if self.help != help { self.help = help }
-        self.remember = remember
-    }
-    /// Whether each page's inspector showed when the page was last on screen.
-    @ObservationIgnored private var showed: [String: Bool] = [:]
-
-    /// Called just before the window changes to the page `next` belongs to (nil: a page without
-    /// an inspector): the column opens or closes now, beside the page being left. AppKit lays the
-    /// whole window out as a column opens or closes; done once the new page was there, that page
-    /// was laid out twice, and a switch between a page with an inspector and one without held the
-    /// app 8 to 18 % longer (模块 and 节点: 300 ms instead of 246; VM release build, 12-22). Nothing is drawn in between.
-    func prepare(for next: String?) {
-        guard let next else {
-            if owner != nil { setColumnCollapsed(true) }
-            return
-        }
-        guard owner == nil, showed[next] == true else { return }
-        keepWindowWidth()
-        setColumnCollapsed(false)
-        // A page that turns out to have nothing to inspect now (its last guard was removed).
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            if let self, self.owner == nil { self.setColumnCollapsed(true) }
-        }
-    }
-    func show(_ owner: String, _ view: some View) {
-        guard self.owner == owner else { return }
-        content = AnyView(view)
-    }
-    func detach(_ owner: String) {
-        guard self.owner == owner else { return }
-        Self.atOnce { self.owner = nil; content = nil }
-        remember = nil
-        // On the next turn, and only if no page took the column meanwhile: from one page with an
-        // inspector to another it stays open, never closed and opened again.
-        DispatchQueue.main.async { [weak self] in
-            if let self, self.owner == nil { self.setColumnCollapsed(true) }
-        }
-    }
-    /// The column opened or closed in AppKit at once, before SwiftUI asks for it: SwiftUI's own
-    /// request comes animated whatever its transaction says, and the window laid itself out on
-    /// every frame of the slide, the largest part of a switch between a page with an inspector
-    /// and one without (659 samples, VM release build 12-19). Finding the column already where it
-    /// should be, SwiftUI has nothing left to animate.
-    /// The column as the switch says, after the window changed size: resized while it is still being
-    /// laid out (at launch, with traffic already on the page), AppKit folds the column by itself and
-    /// tells no one, so the switch said open over nothing until another page was visited (VM 12-21,
-    /// 3.0.5 as well).
-    func matchColumn() {
-        guard owner != nil else { return }
-        // Its room comes from the page, as when a page brings it: nothing else holds the window's
-        // width since it has no widest (12-21).
-        if isPresented { keepWindowWidth() }
-        setColumnCollapsed(!isPresented)
-    }
-    private func setColumnCollapsed(_ collapsed: Bool) {
-        guard let window else { return }
-        for split in SplitColumnsKeepWindow.controllers(in: window) {
-            for item in split.splitViewItems where item.behavior == .inspector && item.isCollapsed != collapsed {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0
-                    context.allowsImplicitAnimation = false
-                    item.isCollapsed = collapsed
-                }
-            }
-        }
-    }
-    /// A page that comes or goes brings its inspector with it at once; only people's own switch
-    /// slides it. Sliding in with a page, the column pushed the whole split view aside and the
-    /// sidebar moved up to 25 pt under the pointer and back (12-19, `WindowTourTests`).
-    private static func atOnce(_ change: () -> Void) {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction, change)
-    }
-    /// A column that comes without an animation takes its room by widening the window, whatever its
-    /// `collapseBehavior` says (VM 12-19: 1180 pt became 1280 on the first page with an inspector;
-    /// `perf.sh` checks it). Until it is laid out the content may not grow, so the page gives way.
-    private func keepWindowWidth(for seconds: TimeInterval = 0.2) {
-        guard widthLimit == nil, let content = window?.contentView, content.bounds.width > 0 else { return }
-        let limit = content.widthAnchor.constraint(lessThanOrEqualToConstant: content.bounds.width)
-        limit.isActive = true
-        widthLimit = limit
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            self?.widthLimit?.isActive = false
-            self?.widthLimit = nil
-        }
-    }
-    /// The window moved to another page: an inspector that is not that page's goes with the page
-    /// it belonged to (VM 12-12: DNS, 模块 and others showed the nodes or policy inspector). The
-    /// window decides this, not each page's disappearance, which a kept page never has.
-    func keep(only owner: String?) {
-        guard let current = self.owner, current != owner else { return }
-        detach(current)
-    }
-    func toggle() { set(!isPresented) }
-    func set(_ shown: Bool) {
-        if shown { keepWindowWidth(for: 0.6) }
-        isPresented = shown; remember?(shown)
-        if let owner { showed[owner] = shown }
-    }
-}
-
 /// A window's inspector column (`.inspector` on the window's root, so the system gives it a
 /// section of the toolbar of its own, its switch right above it), filled by the page on screen
 /// (`WindowInspector`). The main window and the panel use the same one.
@@ -757,85 +484,6 @@ struct InkLabeledContent: LabeledContentStyle {
             Spacer(minLength: 8)
             configuration.content.foregroundStyle(DS.ink2).multilineTextAlignment(.trailing)
         }
-    }
-}
-
-/// The window's inspector: the system's inspector column on the window's split view, so the
-/// toolbar gives it a section of its own with its switch alone in it.
-/// Attached to the split view, not to the detail column: there (before 12-18) its section of the
-/// toolbar took the page's items, it widened the window as it opened, and every page switch laid
-/// the window out again. The main window and the panel use the same one, filled by the page on
-/// screen (`WindowInspector`).
-struct WindowInspectorColumn: ViewModifier {
-    let inspector: WindowInspector
-    /// The width the column first takes (`DS.inspectorWidth`, the panel's `DS.panelInspectorWidth`).
-    var idealWidth: CGFloat = DS.inspectorWidth
-
-    static let widthRange: ClosedRange<Double> = 280...460
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.windowInspector, inspector)
-            .background(HostWindow { inspector.window = $0 })
-            .inspector(isPresented: Binding(
-                get: { inspector.owner != nil && inspector.isPresented },
-                // The system writes here too, on its own, while it lays the column out for another
-                // page: taken for people's choice, that closed the inspector for good, and in the
-                // panel the column closed and opened without end (12-19). Only a drag of its edge is
-                // people's; the switch and ⌃⌘I go through `toggle`.
-                set: { shown in
-                    guard inspector.owner != nil, shown != inspector.isPresented, NSApp.currentEvent?.type == .leftMouseDragged else { return }
-                    inspector.set(shown)
-                })) {
-                column
-                    .inspectorColumnWidth(min: Self.widthRange.lowerBound, ideal: Double(idealWidth), max: Self.widthRange.upperBound)
-                    .toolbar {
-                        // Only over an open inspector: a page with none kept a switch that did
-                        // nothing, and a closed one has its switch among the page's items.
-                        if inspector.owner != nil, inspector.isPresented {
-                            ToolbarSpacer(.flexible)
-                            ToolbarItem(placement: .primaryAction) { InspectorSwitchButton(inspector: inspector) }
-                        }
-                    }
-            }
-    }
-
-    private var column: some View {
-        Group {
-            if let content = inspector.content { content } else { Color.clear }
-        }
-        // The inks of the page beside it.
-        .foregroundStyle(DS.ink)
-        .labeledContentStyle(InkLabeledContent())
-        .themeButtons()
-        // The inspector scrolls without a bar, as the pages do (`pageScroll`).
-        .pageScroll()
-        // The column's width is the column's, never its content's.
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // The page's own background under the column, its groups drawn as the page's
-        // (user, 12-15: “右侧边栏背景能否和主窗口的一致”).
-        .scrollContentBackground(.hidden)
-        .background { InspectorSurface().ignoresSafeArea() }
-    }
-}
-
-/// Tells which window a view is in.
-private struct HostWindow: NSViewRepresentable {
-    let found: (NSWindow?) -> Void
-    final class Reader: NSView {
-        var found: ((NSWindow?) -> Void)?
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); found?(window) }
-    }
-    func makeNSView(context: Context) -> Reader { let view = Reader(); view.found = found; return view }
-    func updateNSView(_ view: Reader, context: Context) {}
-}
-
-private struct WindowInspectorKey: EnvironmentKey { static let defaultValue: WindowInspector? = nil }
-extension EnvironmentValues {
-    /// The window's inspector (main window, panel); nil in windows without one.
-    var windowInspector: WindowInspector? {
-        get { self[WindowInspectorKey.self] }
-        set { self[WindowInspectorKey.self] = newValue }
     }
 }
 
@@ -926,6 +574,7 @@ struct LoadingRows: View {
 }
 
 private struct WindowToolbarIDKey: EnvironmentKey { static let defaultValue = "main" }
+
 extension EnvironmentValues {
     /// The identifier of this window's toolbar (`"main"` in the main window).
     var windowToolbarID: String {
@@ -945,27 +594,16 @@ struct LinkWords: ViewModifier {
     }
 }
 
-/// The inspector column's background: the colour the page beside it renders in. The split view's
-/// content column is the window background in light mode and a step lighter in dark mode (both
-/// sampled in the test VM, macOS 27.2: #FFFFFF and #2F2F2F against #282828 for the plain window
-/// background); no system colour drawn in the inspector renders as that step (the window, control
-/// and text backgrounds all came out #282828, the inspector's own material #363636), so the step
-/// is laid over the window background here. 12-15, user: “右侧边栏背景能否和主窗口的一致”.
-struct InspectorSurface: View {
-    // The settings pages' light grey: the inspector's groups are white cards on it (`CardFormStyle`).
-    var body: some View { DS.formPage }
-}
-
 extension View {
     /// A field for a machine value: the code face once something is typed, the body face while it
     /// shows its prompt, which is words (“系统 DNS”, “IP 或网段”); the field's font is the prompt's
-    /// too, and Chinese in the code face read oddly spaced (VM 12-15).
+    /// too, and Chinese in the code face read oddly spaced.
     func codeInput(_ text: String) -> some View { font(text.isEmpty ? DS.body : DS.code) }
 }
 
 /// The mark before a page's lead title (活动's verdict, 出口守护's state): a white symbol on a solid
 /// tile in the verdict's colour, so the state reads from across the room; grey when there is
-/// nothing to judge (user 12-19: “图标文字纯黑白”).
+/// nothing to judge.
 struct LeadMark: View {
     let symbol: String
     let verdict: Verdict

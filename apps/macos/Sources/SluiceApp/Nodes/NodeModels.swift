@@ -171,7 +171,7 @@ struct NodeTableSection: Identifiable {
     var status: SubscriptionStatus?
     let rows: [NodeRow]
     /// Why its last update failed, in a few words (`Core.subscriptionFailureReason`); the cell
-    /// takes no core of its own (6.9 崩溃).
+    /// takes no core of its own.
     var failure: String? = nil
 }
 
@@ -250,7 +250,7 @@ enum NodeSort: String, CaseIterable {
 
     /// The rows in the stored order; while a test the person started runs, in the order `held`
     /// (the row ids when it began), so readings arrive in place instead of moving rows under the
-    /// pointer (6.4: the last reading dims, the row stays). Rows not in `held` follow, sorted.
+    /// pointer (the last reading dims, the row stays). Rows not in `held` follow, sorted.
     static func ordered(_ rows: [NodeRow], key: String, held: [String]?) -> [NodeRow] {
         let sorted = rows.sorted(using: comparators(key))
         guard let held else { return sorted }

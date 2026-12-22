@@ -198,7 +198,7 @@ struct NativeLogTable: NSViewRepresentable {
                 // Wraps at the width the row's height was measured at (`heightOfRow`). Left to
                 // Auto Layout, the field kept the width of its first layout: in the panel's split
                 // view the content is first laid out at no width, so lines with mixed faces drew a
-                // line lower than their row and were cut (snapshot and VM, 12-17).
+                // line lower than their row and were cut (snapshot and VM).
                 cell.textField?.preferredMaxLayoutWidth = max(40, column.width - LogHeaderCell.inset - 4)
             }
             cell.setHelp(readableNodeReferences(in: line.message))
@@ -317,7 +317,7 @@ private final class LogTableView: NSTableView {
     /// While lines wrap, the table follows what its scroll view shows, its message column filling
     /// it, and measures its rows again whenever that column's width changes. In the panel's split
     /// view the table is laid out at several widths before it settles; rows measured at an early
-    /// one kept its line breaks (snapshot, 12-17).
+    /// one kept its line breaks (snapshot).
     var fillsLastColumn = false { didSet { if fillsLastColumn { followClipView() } } }
     private var clipObserver: NSObjectProtocol?
     override func viewDidMoveToSuperview() {
@@ -355,7 +355,7 @@ private final class LogTableView: NSTableView {
         sizeLastColumnToFit()
         // A wider or narrower message column: the rows' heights and the fields' wrapping width
         // were measured at the old one (`heightOfRow`, `preferredMaxLayoutWidth`); measured at
-        // 462 pt and shown at 606 pt, lines stayed broken in two (snapshot, 12-17).
+        // 462 pt and shown at 606 pt, lines stayed broken in two (snapshot).
         if tableColumns.last?.width != before { reloadData() }
     }
     isolated deinit { if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) } }

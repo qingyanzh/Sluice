@@ -4,7 +4,7 @@ import XCTest
 /// Strings built with interpolation (`L("覆盖 \(n) 个应用 · \(m) 个域名")`) are translated by
 /// template (`Localization.Table`). `scripts/ui/impact.py` cannot check them (it skips every
 /// literal with `\(`), so the English guard page showed “共 0 次” and “覆盖 0 个应用 · 2 domains”
-/// (found in the test VM, 2026-12-07). These two checks close that class.
+/// (found in the test VM). These two checks close that class.
 final class InterpolatedLocalizationTests: XCTestCase {
     private static let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
@@ -87,7 +87,7 @@ final class InterpolatedLocalizationTests: XCTestCase {
     }
 
     /// The notification list's level words (`AppEventLevel.title`) reach `L` as plain strings, so
-    /// no literal scan sees them: “警告 · Current” in the English list (test VM, 2026-12-07).
+    /// no literal scan sees them: “警告 · Current” in the English list (test VM).
     func testEveryEventLevelHasEnglish() throws {
         let keys = try englishKeys()
         for level in [AppEventLevel.info, .status, .warning, .error, .critical] {

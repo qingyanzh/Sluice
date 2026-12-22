@@ -72,7 +72,7 @@ struct DNSSettingsView: View {
     private var general: some View {
         Section {
             ForEach(Self.fields, id: \.0) { key, label, placeholder in
-                // The label in the body face, the address in the code face (6.2).
+                // The label in the body face, the address in the code face.
                 LabeledContent {
                     // The prompt is words (“系统 DNS”) in the body face; the address typed is code. Both start
                     // at the leading edge, so the prompt never reads as a value (visual direction 7).
@@ -80,7 +80,7 @@ struct DNSSettingsView: View {
                         .labelsHidden().codeInput(binding(key).wrappedValue)
                         // One width for every address field, at the row's trailing edge: the
                         // fields grew to the column (about 540 pt) and started wherever their
-                        // label ended, so Fake IP stood out of line (VM 12-15).
+                        // label ended, so Fake IP stood out of line.
                         // One fixed width: flexible, each took what its label left (Fake IP wider).
                         .frame(width: 240)
                 } label: {

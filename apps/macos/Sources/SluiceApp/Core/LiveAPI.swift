@@ -58,7 +58,7 @@ struct ActiveConnection: Decodable, Identifiable, Equatable {
 
     /// `list` (in display order) with this connection at its place: looked for from the end, where
     /// a new one nearly always goes. Sorting the whole list for each event took most of the main
-    /// thread on a busy Mac (VM 12-19).
+    /// thread on a busy Mac.
     static func placing(_ connection: Self, in list: [Self]) -> [Self] {
         var list = list
         if let known = list.lastIndex(where: { $0.id == connection.id }) { list.remove(at: known) }

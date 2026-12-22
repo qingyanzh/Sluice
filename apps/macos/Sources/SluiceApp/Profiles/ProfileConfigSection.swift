@@ -105,7 +105,7 @@ private struct EntryRow: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .contextMenu { ContextCommands([.command(.edit), .separator, .command(.delete)], commands) }
-        // ⌫ and the accessibility action run the menu's delete, with its confirmation (3.4).
+        // ⌫ and the accessibility action run the menu's delete, with its confirmation.
         .onDeleteCommand(perform: enabled ? { commands[.delete]?.perform() } : nil)
         .accessibilityElement(children: .combine)
         .accessibilityHint(L("打开编辑"))
@@ -162,13 +162,13 @@ struct ProfileConfigEntrySheet: View {
                 else { rewriteFields }
             }
             // Saving waits for a complete entry, as every other sheet's main button does (the DNS
-            // rule sheet offered a solid 保存 with its value still empty, VM 12-15).
+            // rule sheet offered a solid 保存 with its value still empty, VM).
             SheetFooter(error: error, primary: busy ? L("正在保存…") : L("保存"),
                         enabled: !busy && entry.problem == nil
                             && EditedForm.canSave(entry.line, opened: opened, isNew: request.line == nil, valid: core.canChangeProfile),
                         cancelEnabled: !busy, cancel: { dismiss() }, action: submit)
         }
-        // As tall as its fields (it opened 640 pt tall with a third of that used, VM 12-15).
+        // As tall as its fields (it opened 640 pt tall with a third of that used, VM).
         .fittedSheet(width: 620).interactiveDismissDisabled(busy)
     }
     private var hostFields: some View {

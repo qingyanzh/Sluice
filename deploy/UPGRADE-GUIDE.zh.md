@@ -16,7 +16,7 @@
 
 ## 0. 生产环境
 
-线上 `https://sluice.top` 是一台 Ubuntu 24.04 主机，用 systemd 运行（不是 Docker）。2026-12-17 起是 Oracle Cloud 的 ARM（aarch64）机器，服务端二进制在这台机器上原生构建。登录用户是 `ubuntu`，用 `sudo` 执行；下文的 `root@SERVER` 命令改用 `ubuntu@SERVER` 并在远端命令前加 `sudo`，构建要用 `sudo -i`（Rust 工具链装在 root 的 `~/.cargo`）。同一台机器上还运行着与 Sluice 无关的 `sing-box`（TCP/UDP 8443）和 `clash-sub`（TCP 8880），部署时不要动它们，也不要占用这两个端口。
+线上 `https://sluice.top` 是一台 Ubuntu 24.04 主机，用 systemd 运行（不是 Docker）。2026-12-17 起是 Oracle Cloud 的 ARM（aarch64）机器，服务端二进制在这台机器上原生构建。登录用户是 `ubuntu`。下文的 `root@SERVER` 都改用 `ubuntu@SERVER`，远端命令前加 `sudo`；构建要用 `sudo -i`（Rust 工具链装在 root 的 `~/.cargo`）。同一台机器上还运行着与 Sluice 无关的 `sing-box`（TCP/UDP 8443）和 `clash-sub`（TCP 8880），部署时不要动它们，也不要占用这两个端口。
 
 ```
 互联网 ─▶ Caddy :443 ─▶ sluice-gateway :8080 ─┬─ /srv/sluice/website、/srv/sluice/downloads
@@ -36,7 +36,7 @@
 
 ## 1. 判断这次要做什么
 
-先找上次发布的提交（`docs/release.md`“发布历史”表第一行的“发布提交”，下称 `$PREV`），再看改了什么：
+先找上次发布的提交（`docs/release.md`“发布历史”第一行，下称 `$PREV`），再看改了什么：
 
 ```bash
 git diff --stat $PREV HEAD -- server/ website/ scripts/templates.py
@@ -52,13 +52,7 @@ git diff --stat $PREV HEAD -- server/ website/ scripts/templates.py
 
 `server/` 没有变化时，**不上传源码、不在服务器上构建、不备份数据库、不重启服务**。
 
-以下步骤已经不再每次执行，不要加回来：
-
-- **定期清理服务器**：只在第 2 节发现空间不足时才清理。
-- **整站与数据库的全量备份**：网站可从 Git 的 `$PREV` 恢复；数据库有每日备份，只有服务端变化时才另做一份。每次只备份会被覆盖、无法从 Git 重建的更新源与校验和。
-- **在服务器上用 OpenSSL 重新验签**：`site-release.sh` 签名时已核对签名长度与文件大小，上传后用 `sha256sum -c` 证明服务器上的字节与本机一致即可。
-- **从网关以外完整下载一次安装包**：只在用户反映下载慢时做，方法见 [`README.md`](README.md#installer-download-throughput)。
-- **核对服务进程的 PID 与启动时间、守护清单 ETag/304、未授权 401 等接口检查**：只在服务端变化或重启账户服务后做（第 5.5 节）。
+下面几项不是例行步骤：清理服务器（只在第 2 节发现空间不足时做）、整站与数据库的全量备份、在服务器上重新验签、从网关以外完整下载安装包（只在用户反映下载慢时做，见 [`README.md`](README.md#installer-download-throughput)）、接口与进程检查（只在第 5.5 节做）。
 
 ## 2. 部署前检查
 
@@ -200,4 +194,4 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://sluice.top/api/v1/order
 
 ## 8. 交付
 
-在 `docs/release.md`“发布历史”表加一行（发布提交、构建号、回滚备份目录、Apple 芯片包 SHA-256），更新 `docs/development.md` 当前状态：做了第 1 节里的哪几项、各项验证结果，以及没有做的验证。
+在 `docs/release.md`“发布历史”加一行，更新 `docs/development.md` 的当前状态，写明没有做的验证。

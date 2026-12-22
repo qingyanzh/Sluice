@@ -166,7 +166,6 @@ struct NativeRequestTable: NSViewRepresentable {
         /// Rows given while the table was hidden behind another view, shown when it returns.
         private var pending: [DashboardRequest]?
         private var applying = false
-        private var hiddenByFit: Set<String> = []
 
         func attach(table: RequestTableView, scroll: NSScrollView) {
             self.table = table
@@ -360,7 +359,6 @@ struct NativeRequestTable: NSViewRepresentable {
                 let hide = fitted.contains(id) || (!NativeRequestTable.fixed.contains(id) && stored[visibility: id] == .hidden)
                 if column.isHidden != hide { column.isHidden = hide; changed = true }
             }
-            hiddenByFit = fitted
             // The URL column takes up what is left, the client column a quarter of the room beyond
             // their ideal widths (at most 60 pt more, so app names are less often cut, as in
             // SwiftUI's table); never wider than the view (no sideways scroll).

@@ -24,10 +24,10 @@ import SwiftUI
             return EgressGuardPresentation.pausedLine(waiting)
         }
         // Every refusal was a hold: the count beside it already gives the number, the line only
-        // says why (“436 次拦截 … 其中 436 次…” said it twice, user 12-17).
+        // says why (“436 次拦截 … 其中 436 次…” said it twice).
         if held > 0, let total, held >= total { return L("均因出口未验证而暂停") }
         // Nothing held and nothing refused: no line. The count beside it already says 0
-        // (the widget said it three times, user 12-17).
+        // (the widget said it three times).
         return GuardStatus.heldDetail(UInt64(max(0, held))) ?? ""
     }
 }

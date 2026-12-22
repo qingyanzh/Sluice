@@ -84,7 +84,7 @@ extension Core {
 
     /// `2026-10-29T15:16:02Z` -> local `HH:mm:ss`. Every core log line comes through here on the
     /// main thread: `ISO8601DateFormatter` reloaded ICU's date symbols on each call, about 1 ms a
-    /// line, over a second of every half minute under traffic (sampled in the test VM, 12-17).
+    /// line, over a second of every half minute under traffic (sampled in the test VM).
     /// The core's fixed format is read by hand; lines of the same second share one answer.
     private static let isoClock = ISO8601DateFormatter()
     private static var lastShortTime: (iso: String, short: String)?

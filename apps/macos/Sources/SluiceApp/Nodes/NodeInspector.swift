@@ -30,7 +30,7 @@ struct SubscriptionInspector: View {
                     }
                 }
                 .padding(.vertical, 4)
-                // The verdict only when it asks for attention (6.4: a list stresses exceptions): a
+                // The verdict only when it asks for attention (a list stresses exceptions): a
                 // failed update says why and what is still in use, as the conclusion does.
                 if health.verdict == .attention || health.verdict == .problem {
                     let failure = core.subscriptionFailure(section.subscription ?? "")?.title
@@ -64,13 +64,13 @@ struct SubscriptionInspector: View {
             }
             Section("节点") {
                 LabeledContent("总数", value: L("\(DisplayFormat.count(status?.nodeCount ?? section.rows.count)) 个"))
-                // Whether they answer, the status line's terms; only a timeout is marked (6.4).
+                // Whether they answer, the status line's terms; only a timeout is marked.
                 if verdicts.available > 0 { NodeCountRow(title: "可用", count: verdicts.available, verdict: nil) }
                 if verdicts.failed > 0 { NodeCountRow(title: "失败", count: verdicts.failed, verdict: .problem) }
                 if verdicts.untested > 0 { NodeCountRow(title: "未测试", count: verdicts.untested, verdict: nil) }
             }
             Section("订阅") {
-                // A date that is close or past in its verdict's colour (6.4: the reading alone).
+                // A date that is close or past in its verdict's colour (the reading alone).
                 if let date = status?.expiryDate {
                     LabeledContent("到期") {
                         Text(verbatim: DisplayFormat.date(date))
@@ -184,7 +184,7 @@ struct NodesSelectionInspector: View {
 /// A node's details in the window's inspector (the nodes page and the policy page's members), in
 /// the same grouped layout as a subscription's: who it is; its latency now and hour by hour over
 /// a day; the app's last test of it; how it connects; the policy groups it belongs to, each a
-/// link to the policy page. Everything the details sheet had is here; the sheet is gone (9.1).
+/// link to the policy page. Everything the details sheet had is here; the sheet is gone.
 struct NodeInspector: View {
     @Environment(Core.self) private var core
     @PrivacySetting private var privacy
@@ -211,7 +211,7 @@ struct NodeInspector: View {
             }
             Section("延迟") {
                 LatencyReadingRow(reading: reading)
-                // A failed reading says only 失败; why is this row, right under it (6.4).
+                // A failed reading says only 失败; why is this row, right under it.
                 NodeFailureReasonRow(reference: node.reference)
                 NodeRoundTripReasonRow(reference: node.reference)
                 // From the first test in the last 24 hours (untested hours are faint cells); with
@@ -359,7 +359,7 @@ struct NodePolicyGroupsSection: View {
 /// record), every cell the same height: an hour whose tests answered is filled in the secondary
 /// colour, an hour whose tests mostly failed in the verdict red, an hour without tests is an
 /// outline only, so untested and answered never look alike. Only pass or fail is drawn, never a
-/// value by height; system colours and the one verdict colour only (6.4).
+/// value by height; system colours and the one verdict colour only.
 struct NodeHourlyBars: View {
     let hours: [NodeQualityLedger.Summary]
 

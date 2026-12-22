@@ -121,7 +121,7 @@ import XCTest
     }
 
     /// A context menu shows every command the object offers, the ones that cannot run disabled
-    /// (2026-12-11), and keeps separators only between groups.
+    ///, and keeps separators only between groups.
     func testContextMenusShowWhatCannotRunDisabled() {
         var set = CommandSet()
         set.set(.edit) {}

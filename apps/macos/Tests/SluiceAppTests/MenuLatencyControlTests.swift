@@ -49,7 +49,7 @@ final class MenuLatencyControlTests: XCTestCase {
         XCTAssertTrue(control.button.isEnabled)
     }
 
-    /// The helper's row (user, 12-17: 点击延迟测试后会直接显示测试完成，然后才开始测试): its click
+    /// The helper's row (点击延迟测试后会直接显示测试完成，然后才开始测试): its click
     /// reaches the app a moment later, so the owner is not yet testing when the row refreshes. A
     /// click is not a test that ran; 测试完成 comes from the owner.
     @MainActor func testAClickAloneNeverReadsFinished() {

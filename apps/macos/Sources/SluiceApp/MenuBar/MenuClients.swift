@@ -2,7 +2,7 @@ import Foundation
 
 /// The status menu's 进程与客户端: the apps moving data now first, the busiest at the top, then the
 /// others that used the network since the core started, by how much. Only what was moving at the
-/// instant the menu opened was listed before, five at most, so most apps were missing (user 12-19).
+/// instant the menu opened was listed before, five at most, so most apps were missing.
 struct MenuClients: Equatable {
     struct Row: Equatable {
         /// The app's client key (`AppNames.client`); nil for one the core never identified.
@@ -30,7 +30,7 @@ struct MenuClients: Equatable {
             }
         }
         var apps: [String?: Sum] = [:]
-        // Refused traffic moved nothing (6.4).
+        // Refused traffic moved nothing.
         for connection in active where !Outbound.isReject(connection.outbound) {
             // One look-up a connection: there can be thousands.
             apps[connection.process, default: Sum()].add(connection)

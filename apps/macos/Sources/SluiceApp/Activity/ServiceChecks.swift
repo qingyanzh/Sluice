@@ -127,7 +127,7 @@ struct CheckedService: Equatable, Identifiable {
     var request: ServiceCheckRequest { .init(name: nil, target: id) }
 }
 
-/// A service's problem as the exit card counts it (7.4 ③).
+/// A service's problem as the exit card counts it.
 struct ServiceProblem: Equatable {
     var name: String
     var restricted: Bool
@@ -467,7 +467,7 @@ extension Core {
     }
 }
 
-/// A service's result in words and a colour (7.4): the only place they are written (6.9 “同源”).
+/// A service's result in words and a colour: the only place they are written.
 /// The status is the core's; a failure's reason is K4's words (`NetworkVerdictPresentation`).
 struct ServiceCheckReading: Equatable {
     let result: ServiceCheckResult?
@@ -539,7 +539,7 @@ struct ServiceCheckReading: Equatable {
         return lines.joined(separator: "\n")
     }
 
-    /// The exit card's exception (7.4 ③): one service by name, two or more counted (the names on hover).
+    /// The exit card's exception: one service by name, two or more counted (the names on hover).
     static func exception(_ problems: [ServiceProblem]) -> (text: String, help: String)? {
         guard let first = problems.first else { return nil }
         let line = { (p: ServiceProblem) in String(format: L(p.restricted ? "%@ 地区受限" : "%@ 无法访问"), p.name) }

@@ -26,7 +26,7 @@ import XCTest
         let names = RequestsViewKind.allCases.map(\.observer)
         XCTAssertEqual(Set(names).count, names.count, "leaving one view must not stop another's feed")
         // AppKit keeps toolbars that share an identifier in step: the main window swapping pages
-        // rewrote the other window's toolbar and crashed the app (test VM, 2026-12-06).
+        // rewrote the other window's toolbar and crashed the app (test VM).
         XCTAssertNotEqual(PanelWindow.toolbarID, "main")
     }
 
@@ -81,12 +81,12 @@ import XCTest
         panel.isReleasedWhenClosed = false
         defer { panel.close() }
         panel.contentView = controller.view
-        // The panel's minimum is 880 pt: its sidebar and the system inspector beside the table (12-18).
+        // The panel's minimum is 880 pt: its sidebar and the system inspector beside the table.
         for width: CGFloat in [880, 960, 1280, 1640, 960] {
             panel.setContentSize(NSSize(width: width, height: 720))
             controller.view.layoutSubtreeIfNeeded()
             // The fit converges over a few run-loop turns after a large jump (1280 → 1640 was
-            // 2 pt wide at 80 ms, settled by 600 ms; 2026-12-06).
+            // 2 pt wide at 80 ms, settled by 600 ms;).
             try await Task.sleep(for: .milliseconds(600))
             controller.view.layoutSubtreeIfNeeded()
             XCTAssertLessThanOrEqual(controller.view.fittingSize.width, width)

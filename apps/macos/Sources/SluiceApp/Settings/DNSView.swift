@@ -11,7 +11,7 @@ struct DNSCacheView: View {
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
     @State private var search = ""
-    /// The columns people chose from the header menu (7.2 第 2 条).
+    /// The columns people chose from the header menu.
     @StoredData("panel.dns.columns") private var savedColumns
     @State private var entries: [DNSCacheEntry] = []
     @State private var loaded = false
@@ -132,7 +132,7 @@ struct DNSCacheView: View {
                     Label(feedback, systemImage: flushFailed ? "exclamationmark.triangle" : "checkmark.circle")
                         .foregroundStyle((flushFailed ? Verdict.problem : .ok).color)
                 } else {
-                    // “显示 n / N” only while a search leaves fewer (7.2 第 5 条).
+                    // “显示 n / N” only while a search leaves fewer.
                     if rows.count == entries.count { Text("\(entries.count) 条缓存") }
                     else { Text("显示 \(rows.count) / \(entries.count) 条缓存") }
                 }

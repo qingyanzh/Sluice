@@ -593,8 +593,27 @@ fn copy_dir_redacted(src: &Path, dst: &Path, keep: impl Fn(&str) -> bool) -> Res
     Ok(n)
 }
 
-/// The helper's protected log store.
-const PROTECTED_LOGS: &str = "/Library/Logs/Sluice";
+/// The folders a bundle is made from. Tests give their own, so they never read this Mac's logs.
+struct Sources {
+    /// The core's and the app's logs; crash reports are in its `crashes`.
+    logs: PathBuf,
+    /// The helper's protected log store.
+    protected: PathBuf,
+    /// macOS crash reports, the user's and the system's.
+    system_reports: Vec<PathBuf>,
+}
+
+impl Sources {
+    fn this_machine() -> Self {
+        let user_reports = crate::resource_cache::user_home().ok().map(|home| home.join("Library/Logs/DiagnosticReports"));
+        Self {
+            logs: log_dir(),
+            protected: PathBuf::from("/Library/Logs/Sluice"),
+            system_reports: user_reports.into_iter().chain([PathBuf::from("/Library/Logs/DiagnosticReports")]).collect(),
+        }
+    }
+}
+
 /// How far back a bundle reaches into the store's archives.
 const BUNDLE_ARCHIVE_WINDOW: Duration = Duration::from_secs(72 * 3600);
 
@@ -694,6 +713,10 @@ pub fn default_export_path() -> PathBuf {
 
 /// Writes the diagnostics zip to `out` and returns its path. Uses only local commands.
 pub fn export(out: &Path, config: Option<&str>) -> Result<PathBuf> {
+    export_from(&Sources::this_machine(), out, config)
+}
+
+fn export_from(sources: &Sources, out: &Path, config: Option<&str>) -> Result<PathBuf> {
     if out.extension().and_then(|e| e.to_str()) != Some("zip") {
         bail!("output must end in .zip");
     }
@@ -706,13 +729,13 @@ pub fn export(out: &Path, config: Option<&str>) -> Result<PathBuf> {
     fs::create_dir(&staging).with_context(|| format!("create {}", staging.display()))?;
     let root = staging.join(&name);
     fs::create_dir(&root)?;
-    let res = fill(&root, config).and_then(|()| zip(&root, out));
+    let res = fill(sources, &root, config).and_then(|()| zip(&root, out));
     let _ = fs::remove_dir_all(&staging);
     res?;
     Ok(fs::canonicalize(out).unwrap_or_else(|_| out.to_path_buf()))
 }
 
-fn fill(root: &Path, config: Option<&str>) -> Result<()> {
+fn fill(sources: &Sources, root: &Path, config: Option<&str>) -> Result<()> {
     let short = Duration::from_secs(10);
     let mut version = format!("{}\nexe: {}\n\n", version_line(), std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default());
     version.push_str(&capture("sw_vers", &[], short));
@@ -721,19 +744,18 @@ fn fill(root: &Path, config: Option<&str>) -> Result<()> {
 
     // Includes the app's `app-report.txt` (its events and log list), which the app writes
     // here for the length of an export so it passes through the same redaction.
-    copy_dir_redacted(&log_dir(), &root.join("logs"), |_| true)?;
+    copy_dir_redacted(&sources.logs, &root.join("logs"), |_| true)?;
     // Helper-owned cores write outside the invoking user's log directory. Keep
     // the file separate and pass it through the same no-symlink/redaction path.
-    copy_dir_redacted(Path::new(PROTECTED_LOGS), &root.join("helper-logs"), |name| {
+    copy_dir_redacted(&sources.protected, &root.join("helper-logs"), |name| {
         matches!(name, "core.log" | "events.log" | "core.previous.log" | "capabilities.json")
     })?;
-    copy_archives_redacted(Path::new(PROTECTED_LOGS), &root.join("helper-logs"), SystemTime::now())?;
-    fs::write(root.join("helper-logs-state.txt"), protected_store_state(Path::new(PROTECTED_LOGS)))?;
-    copy_dir_redacted(&crash_dir(), &root.join("crashes"), |_| true)?;
+    copy_archives_redacted(&sources.protected, &root.join("helper-logs"), SystemTime::now())?;
+    fs::write(root.join("helper-logs-state.txt"), protected_store_state(&sources.protected))?;
+    copy_dir_redacted(&sources.logs.join("crashes"), &root.join("crashes"), |_| true)?;
     // macOS crash reports of the app (SluiceApp) and the core.
-    let user_reports = crate::resource_cache::user_home().ok().map(|home| home.join("Library/Logs/DiagnosticReports"));
-    for dir in user_reports.into_iter().chain([PathBuf::from("/Library/Logs/DiagnosticReports")]) {
-        copy_dir_redacted(&dir, &root.join("system-crashes"), |n| n.to_ascii_lowercase().contains("sluice"))?;
+    for dir in &sources.system_reports {
+        copy_dir_redacted(dir, &root.join("system-crashes"), |n| n.to_ascii_lowercase().contains("sluice"))?;
     }
 
     match config {

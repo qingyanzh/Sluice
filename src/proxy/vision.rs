@@ -562,7 +562,7 @@ mod tests {
 
     /// A client that connects and leaves without a word, its server silent: the relay between
     /// them must end. It never did (every such connection stayed open to the node: 6,968 of them
-    /// in two hours on a user's Mac, 12-21).
+    /// in two hours on a user's Mac).
     #[tokio::test(start_paused = true)]
     async fn a_client_that_leaves_without_a_word_ends_the_relay() {
         for wait in [0, 200] {

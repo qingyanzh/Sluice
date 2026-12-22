@@ -258,27 +258,6 @@ fn stun_requests_are_recognised_by_their_format_on_any_port() {
 }
 
 #[test]
-fn browsers_are_recognised_by_family_and_embedded_chromium_apps_are_not() {
-    for path in [
-        "/Applications/Google Chrome Beta.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/131/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper",
-        "/Applications/Comet.app/Contents/Frameworks/Comet Framework.framework/Versions/1/Helpers/Comet Helper.app/Contents/MacOS/Comet Helper",
-        "/Applications/Firefox Developer Edition.app/Contents/MacOS/plugin-container.app/Contents/MacOS/plugin-container",
-        "/Applications/Tor Browser.app/Contents/MacOS/firefox",
-        "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.Networking.xpc/Contents/MacOS/com.apple.WebKit.Networking",
-        "/Applications/Safari.app/Contents/MacOS/Safari",
-    ] { assert!(is_browser(path), "{path}"); }
-    for path in [
-        "/Applications/Slack.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Helpers/chrome_crashpad_handler",
-        "/Applications/Slack.app/Contents/Frameworks/Slack Helper.app/Contents/MacOS/Slack Helper",
-        "/Applications/Spotify.app/Contents/Frameworks/Chromium Embedded Framework.framework/Helpers/Spotify Helper",
-        "/Applications/TencentMeeting.app/Contents/MacOS/TencentMeeting",
-        "/usr/bin/curl",
-    ] {
-        assert!(!is_browser(path), "{path}");
-    }
-}
-
-#[test]
 fn parses_guards_and_section_settings() {
     let d = def();
     assert_eq!(d.domains, ["chatgpt.com", "openai.com"]);

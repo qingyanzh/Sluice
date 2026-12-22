@@ -9,7 +9,7 @@ struct NodesView: View {
     /// The one sheet the page shows (one `.sheet(item:)`, as the policy page's `PolicySheet`).
     @State private var sheet: NodesSheet?
     /// While a test the person started runs, the rows keep the order they had when it began:
-    /// readings arrive and dim in place instead of rows moving under the pointer (6.4).
+    /// readings arrive and dim in place instead of rows moving under the pointer.
     @State private var heldOrder: [String]?
     @State private var confirmingRegions = false
     @State private var regionResult: String?
@@ -38,14 +38,10 @@ struct NodesView: View {
     /// Whether people left the window's inspector open on this page.
     @AppStorage("nodes.inspector") private var showInspector = true
     @Environment(\.windowInspector) private var windowInspector
-    @Environment(\.pageWidth) private var pageWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
-    /// The search field shortens on a narrow page (measured in the running window).
-    static let searchFits = ToolbarFit(iconsOnly: 570, withText: 670)
     /// What the window's inspector shows for this page (`NodesInspectorPane` reads it).
     @State private var inspection = NodesInspection()
     @Environment(\.pageActive) private var pageActive
-    /// The columns people chose from the header menu, their order and widths (9.2).
+    /// The columns people chose from the header menu, their order and widths.
     @StoredData("nodes.columns") private var savedColumns
     @AppStorage("nodes.columns.width") private var savedColumnsWidth = 0.0
     @State private var fitted: Set<String> = []
@@ -54,7 +50,7 @@ struct NodesView: View {
     /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
     @State private var tableGeneration = 0
     /// The name column's ideal width: the longest name shown, so the other columns give way
-    /// before a name is cut (6.7 1).
+    /// before a name is cut.
     @State private var nameWidth: CGFloat = 200
     /// The latency column's ideal: its widest text (a source's "59 / 120 可用"), so it is never cut.
     @State private var latencyWidth: CGFloat = 88
@@ -173,16 +169,16 @@ struct NodesView: View {
         }
         PageItem("nodes.test") {
             testAllButton(all)
-                // Disabled: the title says why, as the right-click and main menus do (3.4).
+                // Disabled: the title says why, as the right-click and main menus do.
                 .actionHelp(core.canStopNodeTests ? "停止测试" : core.testLatencyTitle() ?? AppCommand.testLatency.title,
                             detail: core.canStopNodeTests ? "不再开始新的测试，已开始的测试照常返回结果"
                                 : core.testLatencyBlocked == nil ? "测试全部节点的延迟，无需启动代理" : "内核可用后可测试延迟")
         }
         // Three actions at most; refreshing and the smart profile's regions go into 更多.
         // A smart profile's regions make it a menu; otherwise the one item is a button (a menu
-        // holding only 刷新列表, VM 12-15). Two identifiers: an item that changes kind in place
+        // holding only 刷新列表, VM). Two identifiers: an item that changes kind in place
         // is not laid out again by the toolbar.
-        // Every page's order: view options, actions, add, then more (user 12-19).
+        // Every page's order: view options, actions, add, then more.
         if !smart {
             PageItem("nodes.refresh") {
                 Button { refreshFromSources() } label: { Label(refreshing ? "正在刷新…" : "刷新列表", systemImage: "arrow.clockwise") }
@@ -227,7 +223,7 @@ struct NodesView: View {
                     .padding(.horizontal, DS.gutter).padding(.vertical, 8)
             }
             VStack(spacing: 0) {
-                // Built once its width is known, with only the columns that fit (9.2 table pages).
+                // Built once its width is known, with only the columns that fit.
                 Group {
                     if tableWidth > 0 {
                         ScrollViewReader { proxy in
@@ -243,7 +239,7 @@ struct NodesView: View {
                 .onTableWidthChange { width in
                     // Widths saved at another width are dropped with the first width, before the
                     // table is built, not 400 ms after it showed (a second build moved the columns
-                    // once the page had opened, user 12-19).
+                    // once the page had opened).
                     let first = tableWidth == 0
                     tableWidth = width
                     if first { dropStaleWidths() }
@@ -255,7 +251,7 @@ struct NodesView: View {
                 // After the table's own update: refitting rebuilds the table, which must not happen
                 // while it is laying out its rows (AppKit warns of a reentrant delegate).
                 // Widths from every node of the source, not only those a search leaves: typing
-                // must not add and remove columns (nodes page, 2026-12-11).
+                // must not add and remove columns (nodes page).
                 .onChange(of: Self.widths(allRecords.filter { source.contains($0) }.map { row($0, lookup: lookup) }, sections: sections), initial: true) { _, widths in
                     DispatchQueue.main.async { nameWidth = widths.name; latencyWidth = widths.latency; regionWidth = widths.region; refit() }
                 }
@@ -288,7 +284,7 @@ struct NodesView: View {
             let subscription = selectedSubscription(sections)
             var nodes = rows.filter { key.selection.contains($0.id) && $0.heading == nil }.map(\.record)
             // A group that is not a subscription (手动添加, 仅此配置) stands for its nodes: their
-            // summary, not “未选择节点” (VM 12-15).
+            // summary, not “未选择节点”.
             if subscription == nil, nodes.isEmpty,
                let group = rows.first(where: { key.selection.contains($0.id) && $0.heading != nil })?.heading {
                 nodes = group.rows.map(\.record)
@@ -312,13 +308,13 @@ struct NodesView: View {
             Button("好") { removeError = nil }
         }
         // A selection a search or filter hides is dropped: the inspector and the main menu never
-        // act on a row that is not shown (6.9 选中).
+        // act on a row that is not shown.
         .onChange(of: Set(rows.map(\.id)).union(sections.map(\.id))) { _, shown in
             let kept = selection.intersection(shown)
             if kept != selection { selection = kept }
         }
         .escapeClearsSelection(!selection.isEmpty) { selection = [] }
-        // 文件 → 新建 adds a node here; the main menu acts on the selected nodes (3.4).
+        // 文件 → 新建 adds a node here; the main menu acts on the selected nodes.
         .focusedSceneValue(\.pageCommands, pageCommands(rows))
         // One sheet for every kind (two sheet modifiers on one view can leave one stuck, 6.9 弹框).
         .sheet(item: $sheet, onDismiss: refresh) { sheet in
@@ -414,7 +410,7 @@ struct NodesView: View {
     static func longestName(_ rows: [NodeRow]) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let widest = rows.lazy.map { ($0.name as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        // Capped as the policy page's (6.9 列宽): one very long name must not send protocol,
+        // Capped as the policy page's: one very long name must not send protocol,
         // region and server away in a wide window; a longer name is cut at its end, whole on hover.
         return min(320, max(160, (widest + 12).rounded(.up)))
     }
@@ -470,11 +466,11 @@ struct NodesView: View {
                 }
             }
             // Never narrower than its widest region name: the table gave the room to the name column and
-            // cut "Hong Kong" in the English window (VM, 2026-12-11); if it cannot fit, it is hidden.
+            // cut "Hong Kong" in the English window; if it cannot fit, it is hidden.
             .width(min: regionWidth, ideal: regionWidth, max: max(regionWidth, 200)).customizationID("region")
             TableColumn("服务器", value: \.server) { (node: NodeRow) in
                 // A host keeps its domain (the end); a node without a server of its own (a chain,
-                // a direct node) reads "—" (6.7 #2): its hops or interface are in the inspector.
+                // a direct node) reads "—": its hops or interface are in the inspector.
                 if node.heading == nil {
                     let shown = node.record.shownEndpoint(privacy)
                     Text(verbatim: node.server.isEmpty ? DisplayFormat.none : shown).cellForeground(node.server.isEmpty ? DS.inkFaint : DS.ink2).lineLimit(1)
@@ -520,11 +516,11 @@ struct NodesView: View {
             } else if !targets.isEmpty {
                 ContextCommands(Self.rowMenu, rowCommands(targets))
             } else if ids.isEmpty {
-                // Blank space: adding, as on the rules page (3.4).
+                // Blank space: adding, as on the rules page.
                 ContextCommands(Self.addMenu, addCommands)
             }
         } primaryAction: { ids in
-            // Double-click and Return (9.1): a subscription's or chain's editor, an external
+            // Double-click and Return: a subscription's or chain's editor, an external
             // program's; any other node shows the inspector. A source with nothing to edit opens or
             // closes, as a folder in Finder does.
             if ids.count == 1, let source = sections.first(where: { ids.contains($0.id) }) {
@@ -537,7 +533,7 @@ struct NodesView: View {
         }
         .onDeleteCommand {
             let targets = rows.filter { selection.contains($0.id) }.map(\.record)
-            // ⌫ runs the menu's delete, with its confirmation (3.4).
+            // ⌫ runs the menu's delete, with its confirmation.
             if targets.count == 1 { rowCommands(targets)[.delete].map { if $0.enabled { $0.perform() } } }
         }
         // 编辑 → 拷贝: each selected node's share link, one a line; a node
@@ -596,7 +592,7 @@ struct NodesView: View {
                 })
     }
 
-    /// Why the table is empty, in the system's empty view (9.2 table pages, 11).
+    /// Why the table is empty, in the system's empty view.
     @ViewBuilder private func emptyState(total: Int) -> some View {
         // With no subscription (in the node library or in the profile itself) the empty view leads
         // with adding nodes, since no node can be missing; a failed read still shows in the status line.
@@ -653,7 +649,7 @@ struct NodesView: View {
         let counts = NodeVerdicts(rows.filter { $0.heading == nil && !$0.record.isSubscription && PolicyRows.isMeasurable($0.record.reference) }.map(\.latency))
         let count = rows.count == total ? L("\(DisplayFormat.count(total)) 个节点")
             : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个节点")
-        // Only the exceptions, each a whole phrase for translation (9.2 5).
+        // Only the exceptions, each a whole phrase for translation.
         var exceptions: [String] = []
         if counts.failed > 0 { exceptions.append(L("\(DisplayFormat.count(counts.failed)) 个失败")) }
         if counts.untested > 0 { exceptions.append(L("\(DisplayFormat.count(counts.untested)) 个未测试")) }
@@ -676,8 +672,7 @@ struct NodesView: View {
                 CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
             }
             Spacer(minLength: 8)
-            // Narrow: the status on the left gives way first, then the total; the exceptions stay
-            // (6.9 列宽, nodes page 2026-12-11).
+            // Narrow: the status on the left gives way first, then the total; the exceptions stay.
             ViewThatFits(in: .horizontal) {
                 Text(verbatim: shown)
                 Text(verbatim: exceptions.isEmpty ? count : exceptions.joined(separator: " · "))
@@ -760,7 +755,7 @@ struct NodesView: View {
                     title: core.testLatencyTitle(nodes.count > 1 ? Localization.count("测试 %lld 个节点的延迟", testable.count) : nil)) { core.testNodes(testable) }
         }
         set.set(.copyName) { copyText(nodes.map(\.name).joined(separator: "\n")) }
-        // Several nodes: the commands of one node are listed, disabled, saying why (3.4).
+        // Several nodes: the commands of one node are listed, disabled, saying why.
         guard nodes.count == 1, let node = nodes.first else {
             let one = L("（只对单个节点）")
             for command in [AppCommand.edit, .showDetails, .useInGroup, .setGlobalExit, .copyServer, .rename] {
@@ -770,7 +765,7 @@ struct NodesView: View {
             return set
         }
         // Editing where there is an editor (a chain, an external program); every node's details
-        // are the inspector's (the details sheet is gone, 9.1).
+        // are the inspector's (the details sheet is gone).
         if node.isChain || node.external != nil { set.set(.edit, enabled: core.canChangeProfile) { open(node) } }
         else { set.set(.edit, enabled: false, title: node.source != nil ? L("编辑（订阅中的节点随订阅更新）") : L("编辑（此节点没有可编辑的设置）")) {} }
         set.set(.showDetails) { showDetails(node) }
@@ -811,13 +806,13 @@ struct NodesView: View {
         return set
     }
 
-    /// The main menu's: adding, and the selected node's edit, group and global exit (3.4);
+    /// The main menu's: adding, and the selected node's edit, group and global exit;
     /// 编辑 → 拷贝 and 删除 are the table's own copy and delete.
     private func pageCommands(_ rows: [NodeRow]) -> CommandSet {
         let targets = rows.filter { selection.contains($0.id) }.map(\.record)
         guard !targets.isEmpty else { return addCommands }
         var set = rowCommands(targets)
-        // The main menu's 编辑… carries Return (3.4): on a node with no editor it shows the details,
+        // The main menu's 编辑… carries Return: on a node with no editor it shows the details,
         // as Return in the table does, so the key means one thing.
         if targets.count == 1, let node = targets.first, set[.edit]?.enabled != true {
             set.set(.edit, title: L("查看详情")) { showDetails(node) }
@@ -826,7 +821,7 @@ struct NodesView: View {
         return addCommands.merging(set)
     }
 
-    /// What a source header's menu does (3.4 订阅): test its nodes, show it alone, and for a
+    /// What a source header's menu does: test its nodes, show it alone, and for a
     /// subscription edit, rename, copy its address or delete it.
     private func sourceCommands(_ section: NodeTableSection) -> CommandSet {
         var set = CommandSet()
@@ -878,7 +873,7 @@ struct NodesView: View {
         }
     }
 
-    /// Double-click and Return on a node (9.1): its editor when it has one, else its details in
+    /// Double-click and Return on a node: its editor when it has one, else its details in
     /// the inspector.
     private func open(_ node: NodeRecord) {
         if node.isChain {

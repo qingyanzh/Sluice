@@ -34,8 +34,7 @@ final class TokenUsageTests: XCTestCase {
         var ledger = TokenLedger(); ledger.files[TokenLedger.key(session, tool:.codex)] = file
         ledger.save(ledgerURL)
         func scanner() -> TokenLogScanner {
-            TokenLogScanner(roots:[.init(tool:.codex,directory:root)], ledgerURL:ledgerURL,
-                            logins:{ .init(codexEmail:"new@test") })
+            TokenLogScanner(roots:[.init(tool:.codex,directory:root)], ledgerURL:ledgerURL)
         }
         for _ in 0..<2 {
             let events = await scanner().scan(now:now+10)[.codex] ?? []
@@ -449,7 +448,6 @@ final class TokenReportCacheTests: XCTestCase {
         XCTAssertEqual(first, TokenReport.make([event], tool: .claude, now: now) { _ in "x" })
         _ = store.report(.claude, key: "other") { _ in made += 1; return "y" }
         XCTAssertEqual(made, 2)
-        XCTAssertEqual(store.weekTotal(.claude, key: "a") { _ in true }, 10)
     }
 
     func testBucketSearchFindsTheLastStartAtOrBefore() {

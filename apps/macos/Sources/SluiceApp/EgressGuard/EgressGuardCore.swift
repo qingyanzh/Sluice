@@ -341,7 +341,7 @@ extension Core {
         // (pf disabled or rules cleared). An explicit release must always reach
         // the owner; otherwise its maintenance timer would turn protection back on.
         // Said only when it changes, as when it goes on: every start and stop without it on said
-        // “断网保护已关闭” (VM 12-19: seven times in one run). The owner is asked too: after a
+        // “断网保护已关闭” (seven times in one run). The owner is asked too: after a
         // relaunch the app may not know yet that it is on.
         var wasOn = EgressGuardState.shared.killSwitchOn
         if !wasOn { wasOn = (try? await readStatus()) == true }

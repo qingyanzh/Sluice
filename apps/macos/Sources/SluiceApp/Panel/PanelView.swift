@@ -34,33 +34,30 @@ enum RequestsViewKind: String, CaseIterable, Identifiable {
     static let storageKey = "panel.view"
 }
 
-/// The panel: one window, six views behind one view switch (3.3). Each view keeps its own
+/// The panel: one window, six views behind one view switch. Each view keeps its own
 /// filters, sort, columns and selection, so a view once shown stays alive behind the current one
 /// and only that one is active (its toolbar items, its live updates).
 struct PanelView: View {
     @Environment(Core.self) var core
     @Environment(\.pageActive) private var pageActive
-    /// The window's width (`PanelWindow`), which no view's inspector changes.
-    @Environment(\.pageWidth) private var windowWidth
-    @Environment(\.toolbarShowsText) private var toolbarShowsText
     /// A fixed view (snapshots); nil follows the remembered one.
     let pinned: RequestsViewKind?
     /// The view on screen, kept in memory while the panel is open and stored when it closes
     /// (`remember`). Not `@AppStorage`: a write to the app's store re-evaluates every view that
     /// reads any `@AppStorage` (the log view's wrapping, the privacy choice, the tables' columns),
     /// kept views behind the current one included, past the live gate that keeps them still: each
-    /// switch recomputed the hidden log view's 2,000 lines and every request table (12-20).
+    /// switch recomputed the hidden log view's 2,000 lines and every request table.
     @State private var chosen: RequestsViewKind?
     @State private var opened: [RequestsViewKind] = []
     /// The panel's inspector column: the request views fill it with the selected request.
     /// One inspector per view, kept while the view is hidden: the window's column shows the
     /// current view's at once. With one shared inspector a request view gave it up when hidden and
     /// took it back only after rebuilding its rows, so returning to 最近 showed the table without
-    /// its inspector for about two seconds and relaid it out three times (VM 12-16).
+    /// its inspector for about two seconds and relaid it out three times.
     @State private var inspectors = Dictionary(uniqueKeysWithValues: RequestsViewKind.allCases.map { ($0, WindowInspector()) })
     /// The window's column, always this one object, showing the current view's inspector. Bound
     /// to the per-view objects directly, the column wrote its own hiding back into the view it was
-    /// leaving and turned that view's inspector off for good (VM 12-16).
+    /// leaving and turned that view's inspector off for good.
     @State private var column = WindowInspector()
     /// The sidebar: the sources of 最近 and 活动, folded on the other views; people fold it with
     /// its switch (⌃⌘S), remembered.
@@ -99,7 +96,7 @@ struct PanelView: View {
     var body: some View {
         let current = current
         let shown = opened.contains(current) ? opened : opened + [current]
-        // The system's sidebar column, as the main window's (3.3): the request view's apps or hosts
+        // The system's sidebar column, as the main window's: the request view's apps or hosts
         // (`PanelSourcesColumn`); the six views are the toolbar's segments.
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
             Group {
@@ -129,7 +126,7 @@ struct PanelView: View {
             .transaction { $0.animation = nil }
             .toolbar(removing: .title)
             .toolbar {
-                // The views at the top, as Activity Monitor's (user 12-19); ⌘1–⌘6 as its menu.
+                // The views at the top, as Activity Monitor's; ⌘1–⌘6 as its menu.
                 // The segments name the view; a title beside them only took the room the view's
                 // own items need. At the leading edge: centred, they moved sideways whenever the
                 // trailing items hid or showed on a switch, under the pointer that chose them.
@@ -170,15 +167,15 @@ struct PanelView: View {
         .environment(\.panelCommands, commands)
         // Every view lists its sources there (apps, record types, log kinds, clients), so the
         // column stays: folding it on four of the six views moved the table and the toolbar's
-        // segments sideways on each switch (review 12-19). People fold it with its switch.
+        // segments sideways on each switch (review). People fold it with its switch.
         .onAppear { if sidebarFolded, sidebar.visibility != .detailOnly { sidebar.visibility = .detailOnly } }
         .onChange(of: sidebar.visibility) { _, shown in sidebarFolded = shown == .detailOnly }
         .onChange(of: InspectorMirror(view: current, owner: inspectors[current]?.owner,
                                       presented: inspectors[current]?.isPresented ?? false), initial: true) {
             Self.mirror(inspectors[current], into: column)
         }
-        // ⌘K is the main window's palette (3.3: an entry to the panel's views too): from here it
-        // brings the main window forward with the palette open (VM 12-12: nothing happened).
+        // ⌘K is the main window's palette (an entry to the panel's views too): from here it
+        // brings the main window forward with the palette open (nothing happened).
         .focusedSceneValue(\.windowCommands, CommandSet.one(.commandPalette) {
             core.requestedPalette = true
             AppWindows.showPane?(nil)
@@ -241,7 +238,7 @@ extension Core {
         if let view { requestedPanelView = view }
         // On the next turn: asked from a popover (the notices' 查看日志) or a sheet, raising the
         // panel at once lost to the popover closing, which brought its own window back to the
-        // front (seen in the test VM, 2026-12-06).
+        // front (seen in the test VM).
         DispatchQueue.main.async { AppWindows.showPanel?() }
     }
 }
@@ -255,7 +252,6 @@ struct PanelWindow: View {
     static let toolbarID = "panel"
     @Environment(Core.self) private var core
     @State private var pageWidth: CGFloat = .infinity
-    @State private var toolbarShowsText = false
     var body: some View {
         PanelView()
             .environment(\.windowToolbarID, PanelWindow.toolbarID)
@@ -263,8 +259,6 @@ struct PanelWindow: View {
             .background(Backdrop())
             .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
             .environment(\.pageWidth, pageWidth)
-            .environment(\.toolbarShowsText, toolbarShowsText)
-            .background(ToolbarShowsTextReader(showsText: $toolbarShowsText))
             .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "panel") })
             .onDisappear { core.setWindowVisible(false, source: "panel") }
             .themeRoot()
@@ -417,7 +411,7 @@ private struct RequestsClientsView: View {
         let up: UInt64
         let down: UInt64
     }
-    /// The columns people chose from the header menu (7.2 第 2 条).
+    /// The columns people chose from the header menu.
     @StoredData("panel.clients.columns") private var savedColumns
     var body: some View {
         LiveScope(core.live) { liveBody } 
@@ -436,7 +430,7 @@ private struct RequestsClientsView: View {
             Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder,
                   columnCustomization: StoredColumns.binding($savedColumns)) {
                 // The address takes the room; the figures keep a reading's width at the trailing
-                // edge, as Activity Monitor's (VM 12-15: four equal columns left wide gaps).
+                // edge, as Activity Monitor's (four equal columns left wide gaps).
                 TableColumn("来源", value: \.id).width(min: 160).customizationID("source").disabledCustomizationBehavior(.visibility)
                 TableColumn("活动连接", value: \.count) { Text("\($0.count)").monospacedDigit() }
                     .width(min: 72, ideal: 96, max: 140).alignment(.trailing).customizationID("connections")

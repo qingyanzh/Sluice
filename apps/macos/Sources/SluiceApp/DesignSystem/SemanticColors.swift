@@ -19,7 +19,7 @@ enum Semantic {
 
     /// No hue for a category: rule types, networks and protocols are named in words, and four
     /// category hues beside the state colours read as the pink, violet and teal confetti people
-    /// asked to be rid of (user 12-19: “颜色多并且混乱”, “为什么用粉红点”). State is the only colour.
+    /// asked to be rid of. State is the only colour.
     static func ruleType(_ type: String) -> Color { DS.ink2 }
 
     static func network(_ name: String) -> Color { DS.ink2 }
@@ -79,7 +79,7 @@ struct SelectionInk: ShapeStyle {
 // plain `Color` before SwiftUI's generic `foregroundStyle`, so the selected-row colour is the
 // default and no page can miss it (the opt-in `cellForeground` was missed page after page).
 // Hierarchical styles (`.secondary`) are not touched; they stay dark inside a `Table` cell, so
-// views use the `DS.ink` tokens (6.2).
+// views use the `DS.ink` tokens.
 extension View {
     func foregroundStyle(_ color: Color) -> some View { foregroundStyle(SelectionInk(base: color)) }
     /// The same, kept for the call sites that named it.

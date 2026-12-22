@@ -3,7 +3,7 @@ import SluiceMenuKit
 import SwiftUI
 
 // The inspectors of the panel's 流量, DNS, 客户端 and 日志 views: each view's selected row in the
-// window's inspector column, as 最近 and 活动 show a request (user 12-19: “你怎么把检查器砍了”).
+// window's inspector column, as 最近 and 活动 show a request.
 
 /// What a panel view's inspector shows: kept by the view, read by the pane in the column.
 @Observable @MainActor final class PanelSelection<Row: Equatable> {
@@ -227,7 +227,7 @@ struct LogLineFacts: Equatable {
 }
 
 /// A log line in full: when, how serious, what kind, a routing line's parts, how often it recurs,
-/// the lines around it, and its whole message to read and copy (user 12-19: the level, the time
+/// the lines around it, and its whole message to read and copy (the level, the time
 /// and the words alone left the inspector empty).
 struct LogInspectorPane: View {
     let model: PanelSelection<LogLine>

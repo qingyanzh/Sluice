@@ -1,6 +1,6 @@
 #!/bin/bash
 # Guest-only (run INSIDE the test VM): puts the VM's network into one state of the network
-# verdict, for checking the pages in a real window (docs/acceptance.md 1.1.2).
+# verdict, for checking the pages in a real window (scripts/vm/README.md).
 #
 #   state.sh normal    the internet answers (see below), no portal, the group on DIRECT
 #   state.sh exit      as normal, the group on the dead node, traffic through it
@@ -10,7 +10,7 @@
 #   state.sh confirm   en0 up, the internet not proven and nothing using it: the core keeps confirming
 #   state.sh restore   everything back as the VM was (no pf rules, no aliases, the network's DNS)
 #
-# The VM has no real internet (its NAT through the host is blocked: 1.1 of acceptance.md), so
+# The VM has no real internet (its NAT through the host is blocked: scripts/vm/README.md), so
 # "the internet answers" is made here: 1.1.1.1, one of the core's own probe addresses
 # (`netstate::PROBES`), is put on en0, so the core's first hop to it is refused, which proves
 # the first hop (a refusal reaches, rule 3). pf drops everything else leaving en0 beyond the

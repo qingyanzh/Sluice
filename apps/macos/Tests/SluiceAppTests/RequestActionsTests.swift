@@ -126,7 +126,6 @@ final class HTTPExchangeTests: XCTestCase {
         let exchange = try JSONDecoder().decode(HTTPExchange.self, from: Data(json.utf8))
         XCTAssertEqual(exchange.requestHeaders.map(\.name), ["accept", "cookie"])
         XCTAssertNil(exchange.status)
-        XCTAssertEqual(exchange.statusText, "失败")
         XCTAssertEqual(exchange.error, "TLS failed")
     }
 
@@ -148,7 +147,6 @@ final class HTTPExchangeTests: XCTestCase {
         XCTAssertTrue(post.curlCommand.hasPrefix("curl \\\n  -X 'POST' \\\n  'https://example.com/' \\\n  -H 'content-type: application/json'"))
         XCTAssertTrue(post.curlCommand.contains("--data-binary @-"))
         XCTAssertEqual(HTTPExchange(method: "HEAD", url: "http://e.test/", requestHeaders: []).curlCommand, "curl \\\n  --head \\\n  'http://e.test/'")
-        XCTAssertEqual(post.statusText, "等待响应")
     }
 
     func testBodiesDecodeShowAsTextAndDecideWhatCanBeReplayed() throws {

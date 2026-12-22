@@ -54,51 +54,15 @@ struct TokenEvent: Codable, Equatable, Sendable {
 /// deliberately not treated as evidence of earlier events. Claude desktop uses
 /// its existing account timeline; Codex uses creator_account_id at presentation.
 enum TokenLogins {
-    struct Snapshot: Sendable {
-        var codexEmail: String?
-        var claudeEmail: String?
-        var timeline = ClaudeAccountTimeline()
-    }
-
-    static func current(home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                        defaults: UserDefaults = .standard) -> Snapshot {
-        Snapshot(timeline: ClaudeAccountTimeline.load(defaults))
-    }
-
     /// The login an event read now belongs to.
-    static func stamp(_ event: TokenEvent, tool: TokenTool, logins: Snapshot, now: Date) -> String? {
+    static func stamp(_ event: TokenEvent, tool: TokenTool, timeline: ClaudeAccountTimeline) -> String? {
         if tool == .claude, event.source == "claude-desktop" {
             // The Claude app's Code runs under the account open in the app, whenever it was.
-            return logins.timeline.account(at: event.date).map { "desktop:" + $0 }
+            return timeline.account(at: event.date).map { "desktop:" + $0 }
         }
         // A login observed while scanning is not evidence of who wrote an older
         // line, even within the polling interval. Codex keeps its workspace.
         return nil
-    }
-
-    /// `~/.claude.json`: `oauthAccount.emailAddress`, the `claude` command's own login.
-    static func claudeEmail(_ url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let account = object["oauthAccount"] as? [String: Any],
-              let email = account["emailAddress"] as? String, !email.isEmpty else { return nil }
-        return email.lowercased()
-    }
-
-    /// `~/.codex/auth.json`: the email claim of the ChatGPT sign-in's ID token.
-    static func codexEmail(_ url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tokens = object["tokens"] as? [String: Any],
-              let token = tokens["id_token"] as? String else { return nil }
-        let parts = token.split(separator: ".")
-        guard parts.count >= 2 else { return nil }
-        var base64 = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while base64.count % 4 != 0 { base64 += "=" }
-        guard let payload = Data(base64Encoded: base64),
-              let claims = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-              let email = claims["email"] as? String, !email.isEmpty else { return nil }
-        return email.lowercased()
     }
 
     /// The address in an `email:` login.
@@ -408,16 +372,16 @@ actor TokenLogScanner {
     private let roots: [Root]
     private let horizon: TimeInterval
     private let ledgerURL: URL?
-    private let logins: @Sendable () -> TokenLogins.Snapshot
+    private let timeline: @Sendable () -> ClaudeAccountTimeline
     private var ledger: TokenLedger?
     private var files: [String: FileState] = [:]
 
     init(roots: [Root], horizon: TimeInterval = TokenReport.horizon, ledgerURL: URL? = nil,
-         logins: @escaping @Sendable () -> TokenLogins.Snapshot = { TokenLogins.Snapshot() }) {
+         timeline: @escaping @Sendable () -> ClaudeAccountTimeline = { ClaudeAccountTimeline() }) {
         self.roots = roots
         self.horizon = horizon
         self.ledgerURL = ledgerURL
-        self.logins = logins
+        self.timeline = timeline
     }
 
     static func standard(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> TokenLogScanner {
@@ -425,7 +389,7 @@ actor TokenLogScanner {
             Root(tool: .codex, directory: home.appendingPathComponent(".codex/sessions")),
             Root(tool: .codex, directory: home.appendingPathComponent(".codex/archived_sessions")),
             Root(tool: .claude, directory: home.appendingPathComponent(".claude/projects")),
-        ], ledgerURL: TokenLedger.standardURL, logins: { TokenLogins.current(home: home) })
+        ], ledgerURL: TokenLedger.standardURL, timeline: { ClaudeAccountTimeline.load(.standard) })
     }
 
     /// Every event of the last `horizon`, per tool, with Claude's repeated messages counted once:
@@ -433,7 +397,7 @@ actor TokenLogScanner {
     func scan(now: Date = .now) -> [TokenTool: [TokenEvent]] {
         guard !Task.isCancelled else { return [:] }
         let since = now.addingTimeInterval(-horizon)
-        let signedIn = logins()
+        let timeline = timeline()
         var stored = ledger ?? ledgerURL.map(TokenLedger.load) ?? TokenLedger()
         stored.prune(since: since)
         var found: [(root: Root, url: URL, key: String)] = []
@@ -467,7 +431,7 @@ actor TokenLogScanner {
         for (root, url, key) in found {
             guard !Task.isCancelled else { return [:] }
             var counted: [TokenEvent] = []
-            let parsed = read(url, tool: root.tool, since: since, logins: signedIn, now: now)
+            let parsed = read(url, tool: root.tool, since: since, timeline: timeline)
             let attribution = TokenLedger.preservingAttribution(parsed, from: stored.files[key], tool: root.tool)
             for event in attribution.events {
                 if let id = event.id {
@@ -522,7 +486,7 @@ actor TokenLogScanner {
         return found.sorted { $0.path < $1.path }
     }
 
-    private func read(_ url: URL, tool: TokenTool, since: Date, logins: TokenLogins.Snapshot, now: Date) -> [TokenEvent] {
+    private func read(_ url: URL, tool: TokenTool, since: Date, timeline: ClaudeAccountTimeline) -> [TokenEvent] {
         let path = url.path
         let attributes = try? FileManager.default.attributesOfItem(atPath: path)
         let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
@@ -568,7 +532,7 @@ actor TokenLogScanner {
                                 event.recordID = SHA256.hash(data: state.partial).map { String(format: "%02x", $0) }.joined()
                                 event.attributionRecorded = true
                                 // Noted once, when the line is first read; kept with the event.
-                                event.login = TokenLogins.stamp(event, tool: tool, logins: logins, now: now)
+                                event.login = TokenLogins.stamp(event, tool: tool, timeline: timeline)
                                 state.events.append(event)
                             }
                         }
@@ -697,7 +661,7 @@ struct TokenReport: Equatable, Sendable {
     }
 
     /// The full name of a bucket, above its total: "11月17日", "11/10 – 11/16", "2026年11月"; days
-    /// and months as every page writes them (`DisplayFormat`, 6.7; VM round 16 saw "12 月 13 日").
+    /// and months as every page writes them (`DisplayFormat`; VM round 16 saw "12 月 13 日").
     static func title(_ start: Date, scale: Scale, calendar base: Calendar = .current) -> String {
         let calendar = calendar(base)
         let parts = calendar.dateComponents([.year, .month, .day], from: start)

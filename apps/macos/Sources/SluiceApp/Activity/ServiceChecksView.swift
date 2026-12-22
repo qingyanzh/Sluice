@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The inspector's “服务” group (7.4): each checked service's result, the node it went through and
+/// The inspector's “服务” group: each checked service's result, the node it went through and
 /// when. On “这台 Mac” every service, with “重新检测服务” in the title row and “添加服务” at the end;
 /// in an exit's inspector only the services whose result went through that node (`node`).
 /// Nothing is drawn for a core without service checks.

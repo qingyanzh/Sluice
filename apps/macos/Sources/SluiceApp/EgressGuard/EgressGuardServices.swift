@@ -16,8 +16,7 @@ struct GuardServicesList: View {
 
     /// The page's width, known from the first frame: below `foldsBelow` the route goes under the
     /// service's name instead of its own column. The list measured itself after its first frame,
-    /// drew the wide columns and then folded them, so the services moved once the page had opened
-    /// (user 12-19: “出口守护 服务必须长时间点击…才能稳定内容”).
+    /// drew the wide columns and then folded them, so the services moved once the page had opened.
     @Environment(\.pageWidth) private var pageWidth
     @FocusState private var focused: String?
     static let foldsBelow: CGFloat = 620
@@ -74,7 +73,7 @@ struct GuardServicesList: View {
         // The selection as it is when the click ends, not as the row was drawn: the click's
         // mouse-down focused the row, and focus used to select it, so the tap then took the
         // selection away again; the inspector flashed and stayed only for a press held past the
-        // tap (user 12-19: “要点击不松开两秒多…否则就是显示一下”).
+        // tap.
         .onTapGesture { selected = selected == entry.name ? nil : entry.name; focused = entry.name }
         // A list for the keyboard too: Tab reaches it, the arrows move the selection, ⌫ removes.
         .focusable().focused($focused, equals: entry.name).focusEffectDisabled()
@@ -166,7 +165,7 @@ struct GuardInspectorPane: View {
             Form { GuardServiceDetail(core: core, entry: entry, edit: model.edit, remove: model.remove) }
                 .formStyle(.cards)
         } else if core.guardSettings.entries.isEmpty {
-            // The page's own empty state says what to do (user 12-17: two empty states side by side).
+            // The page's own empty state says what to do (two empty states side by side).
             Color.clear
         } else {
             ContentUnavailableView {
@@ -331,7 +330,7 @@ struct GuardServiceDetail: View {
                 .appHelp(matching.map { subscriptionNodeLabel($0.node) }.joined(separator: "\n"))
         } label: {
             // A single address (what the exit finder adds) is an exit IP: masked while hidden. Whole
-            // on one line, the nodes beside it giving way (it broke as “…116/3” over “2”, user 12-17).
+            // on one line, the nodes beside it giving way (it broke as “…116/3” over “2”).
             Text(verbatim: privacy.exitRange(range)).font(DS.code).monospacedDigit().textSelection(.enabled)
                 .lineLimit(1).fixedSize().layoutPriority(1)
         }
@@ -356,7 +355,7 @@ struct GuardServiceDetail: View {
         return GuardPrivacyText.ech(privacy.ech)
     }
 
-    /// The service's state in words, its colour on the dot only (6.4).
+    /// The service's state in words, its colour on the dot only.
     @MainActor static func badge(_ status: GuardStatus.Guard?, core: Core, state: EgressGuardState) -> some View {
         let guarded = core.guardState(status, guards: state)
         return HStack(spacing: 4) {

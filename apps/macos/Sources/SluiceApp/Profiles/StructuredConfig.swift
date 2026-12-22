@@ -51,7 +51,7 @@ struct StructuredConfig {
 
     struct Group: Equatable {
         static let strategyTypes = ["select", "url-test", "fallback", "load-balance", "smart", "subnet"]
-        /// What the core uses when the line leaves a value out (`src/config.rs`:
+        /// What the core uses when the line leaves a value out (`src/config/group.rs`:
         /// `num("interval", 600)`, `num("tolerance", 100)`); the editor's hints show these.
         /// `NodeRecordsTests` reads the core's source to keep them the same. The test URL is
         /// not copied here: the app holds no probe address of its own (the core owns network

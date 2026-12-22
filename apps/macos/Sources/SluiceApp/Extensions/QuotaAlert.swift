@@ -123,39 +123,6 @@ extension QuotaAdvice {
     }
 }
 
-struct QuotaAlertNotice: View {
-    let advice: QuotaAdvice
-    let label: (String) -> String
-    var now = Date()
-
-    var body: some View {
-        let tone = advice.verdict.color
-        let quota = advice.quota
-        let left = quota.remaining ?? 0
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "gauge.with.dots.needle.67percent").font(DS.heading).foregroundStyle(tone)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(String(format: L(advice.exhausted ? "%@已用完" : "%@即将用完"), L(quota.title)))
-                        .font(DS.bodyStrong).foregroundStyle(DS.ink)
-                    Text(label(advice.account)).font(DS.body).foregroundStyle(DS.ink2)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                HStack(spacing: 12) {
-                    QuotaBar(remainingPercent: left, label: L(quota.title)).frame(width: 150)
-                    Text(String(format: L("剩余 %@"), DisplayFormat.percent(left / 100, rounding: .down)))
-                        .font(DS.bodyStrong.monospacedDigit()).foregroundStyle(tone)
-                    if let reset = quota.resetText(at: now) {
-                        Text(reset).font(DS.body.monospacedDigit()).foregroundStyle(DS.ink2).lineLimit(1)
-                    }
-                }
-            }
-            Spacer(minLength: 12)
-        }
-        .accessibilityElement(children: .contain)
-    }
-}
-
 /// "额度提醒 90%" beside the saved accounts' title. It opens `QuotaAlertEditor`: a switch and
 /// a slider for any line from 50% to 99%. `changed` re-judges the alert once a value is set.
 struct QuotaAlertMenu: View {
@@ -168,7 +135,7 @@ struct QuotaAlertMenu: View {
     var body: some View {
         let line = QuotaAlertLine.clamped(threshold)
         // A bell beside the page's one button: the line in its help, not a button of words that
-        // read as an action (“额度提醒已关闭”, user 12-17).
+        // read as an action (“额度提醒已关闭”).
         let words = line > 0 ? String(format: L("额度提醒 %@"), QuotaAlertLine.percent(line)) : L("额度提醒已关闭")
         Button { shown.toggle() } label: {
             // The quota's gauge, not a bell: the window's notices are the bell in the same bar.
@@ -244,7 +211,7 @@ struct QuotaAlertEditor: View {
                 }
             }
             .padding(.top, 16)
-            // Off: the controls dim themselves; the words go to `inkFaint`, no opacity on text (6.2).
+            // Off: the controls dim themselves; the words go to `inkFaint`, no opacity on text.
             .disabled(!on)
             .animation(DS.highlight, value: on)
         }

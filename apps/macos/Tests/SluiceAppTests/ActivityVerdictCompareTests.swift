@@ -96,10 +96,10 @@ final class ActivityVerdictCompareTests: XCTestCase {
                 return PublicIPInfo(ip: "203.0.113.8", country: "美国", countryCode: "US", region: "加利福尼亚", regionCode: "CA", city: "圣何塞",
                                     isp: "Example Networks", policy: running ? "Proxy" : "DIRECT", provider: "test")
             }
-            // Today at 00:05: the exit row writes a past moment as a time of day (6.7), the same
+            // Today at 00:05: the exit row writes a past moment as a time of day, the same
         // whenever the snapshot runs.
         core.ipLookupTime = { Calendar.current.startOfDay(for: Date()).addingTimeInterval(5 * 60) }
-            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi", interfaceSymbol: "wifi")] }
+            core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi")] }
             core.systemProxyStatus = { _, _, _ in SystemProxy.Status() }
             core.linkUp = item.link
             if running {

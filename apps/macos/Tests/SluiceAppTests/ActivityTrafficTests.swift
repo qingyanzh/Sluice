@@ -160,7 +160,7 @@ import SwiftUI
     }
 
     /// The window takes the page's own minimum for the page column: more than `pageMinWidth` and the
-    /// split view has no room for the inspector, and closes it (VM 12-21). Measured after the page
+    /// split view has no room for the inspector, and closes it. Measured after the page
     /// was laid out wide, as it is when the inspector opens.
     func testThePageAsksForNoMoreThanItsMinimum() throws {
         for problem in [false, true] {

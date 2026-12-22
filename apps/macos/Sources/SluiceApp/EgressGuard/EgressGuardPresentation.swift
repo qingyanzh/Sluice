@@ -5,16 +5,14 @@ import SwiftUI
     struct Overall: Equatable {
         let title: String
         let verdict: Verdict
-        /// The verdict's colour, protecting in green (user 12-19: all in black and white the page
+        /// The verdict's colour, protecting in green (all in black and white the page
         /// did not say at a glance that it protects; the quiet ink of 12-18 is gone).
         var tone: Color { verdict.color }
         let icon: String
         let subline: String
         /// The same line without the refusal count, for a place that shows the count as its
-        /// own figure (the desktop widget: it said the count three times, user 12-17).
+        /// own figure (the desktop widget: it said the count three times).
         let sublineWithoutCount: String
-        /// Working: the state mark pulses.
-        var protecting: Bool { verdict == .ok }
     }
 
     static func overall(_ settings: EgressGuardSettings, core: Core, state: EgressGuardState) -> Overall {
@@ -69,7 +67,7 @@ import SwiftUI
         String(format: L("%@，未验证的连接继续暂停"), waiting)
     }
 
-    /// A guard's state in one word, the one owner every page reads (6.9 同源: the guard page's
+    /// A guard's state in one word, the one owner every page reads (the guard page's
     /// header and service table, the desktop card, the activity exit card's tag and its
     /// inspector; VM round 13 saw 外网不可达, 正在检测, 正在拦截 and 请求已拦截 for one guard while
     /// the activity page said 检测失败). It is the state of the exit check, never an event: how

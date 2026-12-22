@@ -304,7 +304,6 @@ impl AsyncWrite for Counted {
 }
 
 /// Wraps an upstream stream so its traffic and lifetime are counted.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn counted(inner: BoxStream) -> BoxStream {
     ACTIVE.fetch_add(1, Ordering::Relaxed);
     Box::new(Counted { inner, live: None })

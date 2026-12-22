@@ -3,7 +3,7 @@ import XCTest
 
 /// The nodes and policy pages say why the node catalog could not be read in its owner's words:
 /// the subscription's problem as the core classified it, not the raw download error, which
-/// `NoticeCatalog.explain` can only call “操作未完成” (test VM, 2026-12-07).
+/// `NoticeCatalog.explain` can only call “操作未完成” (test VM).
 final class CatalogFailureTextTests: XCTestCase {
     @MainActor func testASubscriptionsOwnProblemWordsTheFailure() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -20,7 +20,7 @@ import SluiceMenuKit
         XCTAssertNil(LatencyReading(milliseconds: LatencyValue.noRoundTrip).verdict)
         XCTAssertEqual(LatencyReading(milliseconds: -1).text, "失败")
         XCTAssertEqual(LatencyReading(milliseconds: nil).text, "—")
-        // Testing again keeps the last reading, dimmed (6.4); with none it says it is measuring.
+        // Testing again keeps the last reading, dimmed; with none it says it is measuring.
         XCTAssertEqual(LatencyReading(milliseconds: 120, testing: true).text, "120 ms")
         XCTAssertTrue(LatencyReading(milliseconds: 120, testing: true).refreshing)
         XCTAssertEqual(LatencyReading(milliseconds: nil, testing: true).text, "正在测试…")
@@ -28,7 +28,7 @@ import SluiceMenuKit
         XCTAssertNil(LatencyReading(milliseconds: nil).verdict, "no reading has no verdict colour")
     }
 
-    /// A test that did not pass reads "失败" whatever went wrong (2026-12-11); the cause is the
+    /// A test that did not pass reads "失败" whatever went wrong; the cause is the
     /// inspector's 原因 row, said precisely (a refused connection is not a timeout).
     /// "—" says why it has no figure: the core's state while it does not run, else untested.
     func testNoReadingSaysWhy() {

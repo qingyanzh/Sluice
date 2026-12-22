@@ -8,7 +8,7 @@
 //! through: the TUN, the HTTP and SOCKS5 listeners, ICMP, the system extension. Before,
 //! each entry point converted on its own and the proxy listeners did not at all, so an app
 //! that resolved a name itself and then asked the proxy for the address had Sluice's own fake
-//! address sent to a node (Gemini's sign-in, 2026-11-26).
+//! address sent to a node (Gemini's sign-in).
 //!
 //! - Addresses are reused least recently used first (a DNS answer or a connection counts as a
 //!   use), so an address an app still holds is not handed to another name while older ones

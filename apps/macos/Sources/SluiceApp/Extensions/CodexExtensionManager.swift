@@ -256,7 +256,7 @@ final class CodexExtensionManager: ObservableObject {
     }
 
     /// 检查扩展更新: reads the published manifest first and downloads only a newer version;
-    /// before, the menu item downloaded and reinstalled the same version every time (review 12-19).
+    /// before, the menu item downloaded and reinstalled the same version every time (review).
     func checkForUpdate() async {
         guard !busy else { return }
         guard installed, let current = version else { await download(); return }

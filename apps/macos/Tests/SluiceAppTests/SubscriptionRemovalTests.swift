@@ -1,7 +1,7 @@
 import XCTest
 @testable import SluiceApp
 
-/// Deleting a subscription leaves nothing of it behind (user 12-17: “节点订阅右键删除不彻底”).
+/// Deleting a subscription leaves nothing of it behind.
 final class SubscriptionRemovalTests: XCTestCase {
     /// Fails on the old code: a `use=*` group was not counted, so the sheet said 未被任何配置使用
     /// while the group went on to reject everything.

@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 
-/// Timing for the real window, on only when `SLUICE_PERF=1` (test VM, docs/acceptance.md 1.1.2):
+/// Timing for the real window, on only when `SLUICE_PERF=1` (test VM, scripts/vm/README.md):
 /// how long a page switch takes from the click to the first frame with the new page, and every
 /// stall of the main thread longer than 50 ms with what was going on. Written to stderr as
 /// `perf …` lines, read by scripts/vm/verdict/perf.sh. Off, it costs one Bool read.

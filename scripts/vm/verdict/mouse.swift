@@ -1,4 +1,4 @@
-// A real mouse for the test VM's window checks (`docs/acceptance.md` 1.1.2): System Events'
+// A real mouse for the test VM's window checks (`scripts/vm/README.md`): System Events'
 // `click at` does not reach SwiftUI table rows or drags, a CGEvent does. Built by verdict.sh.
 //   mouse click x y [cmd]   — a left click at screen points, ⌘ held when asked
 //   mouse drag x1 y1 x2 y2  — press, move in steps, release

@@ -11,7 +11,7 @@ enum Outbound {
     /// (`src/rule.rs` `policy_name`), so a profile line may still hold them.
     private static let rejectVariants: Set<String> = ["REJECT", "REJECT-DROP", "REJECT-TINYGIF", "REJECT-NO-DROP"]
 
-    /// The outbound refuses the connection: a policy action, not a failure (6.4).
+    /// The outbound refuses the connection: a policy action, not a failure.
     static func isReject(_ name: String) -> Bool { rejectVariants.contains(name.uppercased()) }
 
     /// The outbound connects without a proxy.

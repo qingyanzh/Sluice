@@ -1,6 +1,6 @@
 #!/bin/bash
 # Guest-only: the nodes page when the subscription cannot be read, then 重试 after its server
-# comes up (docs/acceptance.md 1.1.2). shots/<name>/nodes-1-failed.png, nodes-2-retried.png.
+# comes up (scripts/vm/README.md). shots/<name>/nodes-1-failed.png, nodes-2-retried.png.
 set -u
 cd "$(dirname "$0")"; here=$PWD
 name=${1:?name}; lang=${2:-zh}; look=${3:-light}

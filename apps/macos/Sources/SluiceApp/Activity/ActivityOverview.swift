@@ -24,7 +24,7 @@ enum Verdict: Equatable {
         }
     }
     /// The colour of a latency judged so: the latency scale (`DS.latencyGood` …), the menu bar's,
-    /// never the verdict colours (user 12-19).
+    /// never the verdict colours.
     var latencyColor: Color {
         switch self {
         case .ok: DS.latencyGood
@@ -71,7 +71,7 @@ extension Verdict {
     static func latency(_ milliseconds: Int?) -> (word: String?, verdict: Verdict)? {
         switch LatencyClassification(milliseconds: milliseconds) {
         case .untested: nil
-        // Passed without a figure: nothing to judge, no dot or colour (6.4).
+        // Passed without a figure: nothing to judge, no dot or colour.
         case .noRoundTrip: nil
         case .good: (nil, .ok)
         case .ok: (nil, .attention)
@@ -169,7 +169,7 @@ struct ActivitySummary: Equatable {
         }
         if !f.problems.isEmpty {
             // One problem is the conclusion itself, with its reason and its button; several are
-            // counted, the worst first as the reason, each its own row below (7.4, 12-12).
+            // counted, the worst first as the reason, each its own row below.
             let verdict: Verdict = f.problems.contains { $0.error } ? .problem : .attention
             if f.problems.count == 1, f.failing + f.attention.count == 0, let only = f.problems.first {
                 return .init(title: Localization.sentence(only.title), basis: f.problemReason ?? "", verdict: verdict, action: nil, problemLed: true)
@@ -188,7 +188,7 @@ struct ActivitySummary: Equatable {
                          next: L("订阅可批量导入节点"))
         }
         if f.state != .running || !f.takingOver {
-            // The ports are the 本机网络 card's (7.4 一个事实只出现一次).
+            // The ports are the 本机网络 card's.
             // Not running: the sentence alone (the profile's name after it read as a second reason).
             let basis = f.state == .running && !f.listening.isEmpty
                 ? L("系统代理与增强模式均未开启，应用可手动设置代理") : ""
@@ -491,7 +491,7 @@ struct ActivityConclusion: View {
         }
     }
 
-    /// "5 次失败 · 节点连接超时 · 经 香港 01" (7.4): the reason, not a verdict word. The reason
+    /// "5 次失败 · 节点连接超时 · 经 香港 01": the reason, not a verdict word. The reason
     /// is the core's code and stage (K4) in `NetworkVerdictPresentation`'s words; a core older
     /// than K4 tells only a timeout from a failure.
     static func failingDetail(_ target: ActivityFacts.FailingTarget) -> String {
@@ -535,7 +535,7 @@ struct ActivityConclusion: View {
         }
     }
 
-    /// Traffic not taken over is said even when other problems lead (12-12): the conclusion only
+    /// Traffic not taken over is said even when other problems lead: the conclusion only
     /// says it when nothing else is wrong, which hid it behind any problem.
     private func untakenRow(_ summary: ActivitySummary) -> Bool {
         summary.action != .turnOnProxy && summary.action != .startCore && core.state == .running
@@ -644,10 +644,10 @@ struct ActivityLead<Actions: View>: View {
         HStack(alignment: .center, spacing: 16) {
             LeadMark(symbol: summary.verdict.glyph, verdict: summary.verdict)
             // Two lines, the verdict and what it rests on, and its action at their right, as System
-            // Settings places a pane's one button (user 12-19: four stacked lines and a button row
+            // Settings places a pane's one button (four stacked lines and a button row
             // read as cluttered).
             // The verdict with how it stands beside it, then the one thing to know or do: two lines
-            // at any width (both on the second line wrapped to three at 1300 pt, review 12-19).
+            // at any width (both on the second line wrapped to three at 1300 pt, review).
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
@@ -670,7 +670,7 @@ struct ActivityLead<Actions: View>: View {
     }
 }
 
-/// The page's readings (7.4): what the whole Mac moves now and moved this run, how many apps and
+/// The page's readings: what the whole Mac moves now and moved this run, how many apps and
 /// connections, and how Sluice takes the traffic over. Each fact is said once on the page.
 struct ActivityReadings: Equatable {
     var down: Double

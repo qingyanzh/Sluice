@@ -33,7 +33,7 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         }
     }
 
-    /// A deleted subscription's days go with it (user 12-17: deleting left its traffic behind).
+    /// A deleted subscription's days go with it (deleting left its traffic behind).
     /// The run's counter baseline stays, so connections still open count nothing twice.
     mutating func remove(_ source: String) {
         let source = canonicalSource(source)
@@ -73,13 +73,6 @@ struct SubscriptionTrafficLedger: Codable, Equatable {
         // Keep 30 days.
         let cutoff = Self.day(now.addingTimeInterval(-30 * 86400))
         days = days.filter { $0.key >= cutoff }
-    }
-
-    /// Keep the current core counters as a baseline, so clearing displayed
-    /// history cannot make all previously transferred bytes reappear.
-    mutating func reset(nodes: [TrafficTotal]? = nil, run: String? = nil, now: Date = Date()) {
-        if let nodes, let run { record(nodes: nodes, run: run, now: now) }
-        days.removeAll()
     }
 
     func today(_ source: String, now: Date = Date()) -> UInt64 { days[Self.day(now)]?[source] ?? 0 }
