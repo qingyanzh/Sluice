@@ -35,40 +35,24 @@ fn items(v: &str) -> Vec<String> {
     v.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect()
 }
 
+/// The values of a comma list, as they are written.
+fn values(v: &str) -> impl Iterator<Item = &str> {
+    v.split(',').map(str::trim).filter(|s| !s.is_empty())
+}
+
 impl GuardConfig {
-    /// One line of the section: `strict = …`, `recheck = …`, or a guard.
+    /// One line of the section: `name = parameters`, or one of its own options.
     pub fn set(&mut self, line: &str) -> Result<()> {
         let (name, value) = line.split_once('=').ok_or_else(|| anyhow!("expected `name = parameters`"))?;
         let (name, value) = (name.trim(), value.trim());
-        match name {
-            "strict" => {
-                self.strict = flag(name, value)?;
-                return Ok(());
-            }
-            "ech" => {
-                self.ech = flag(name, value)?;
-                return Ok(());
-            }
-            "local-dns" => {
-                self.local_dns = flag(name, value)?;
-                return Ok(());
-            }
-            "block-encrypted-dns" => {
-                self.block_encrypted_dns = flag(name, value)?;
-                return Ok(());
-            }
-            "kill-switch" => {
-                self.kill_switch = flag(name, value)?;
-                return Ok(());
-            }
-            "block-ipv6-bypass" => {
-                self.block_ipv6_bypass = flag(name, value)?;
-                return Ok(());
-            }
-            "block-webrtc-leak" => {
-                self.block_webrtc_leak = flag(name, value)?;
-                return Ok(());
-            }
+        let option = match name {
+            "strict" => &mut self.strict,
+            "ech" => &mut self.ech,
+            "local-dns" => &mut self.local_dns,
+            "block-encrypted-dns" => &mut self.block_encrypted_dns,
+            "kill-switch" => &mut self.kill_switch,
+            "block-ipv6-bypass" => &mut self.block_ipv6_bypass,
+            "block-webrtc-leak" => &mut self.block_webrtc_leak,
             "recheck" => {
                 let secs: u64 = value.parse().map_err(|_| anyhow!("bad recheck {value:?}"))?;
                 if !(10..=3600).contains(&secs) {
@@ -77,139 +61,170 @@ impl GuardConfig {
                 self.recheck = Duration::from_secs(secs);
                 return Ok(());
             }
-            _ => {}
-        }
+            _ => return self.add(name, value),
+        };
+        *option = flag(name, value)?;
+        Ok(())
+    }
+
+    fn add(&mut self, name: &str, value: &str) -> Result<()> {
         if name.is_empty() || name.contains([',', '"', '=']) {
             bail!("invalid guard name");
         }
         if self.defs.iter().any(|d| d.name == name) {
             bail!("duplicate guard {name:?}");
         }
-        let mut params = HashMap::new();
+        self.defs.push(Params::read(name, value)?.guard()?);
+        Ok(())
+    }
+}
+
+/// One guard's `key=value` parameters.
+struct Params<'a> {
+    name: &'a str,
+    given: HashMap<String, String>,
+}
+
+impl<'a> Params<'a> {
+    const KNOWN: [&'static str; 13] =
+        ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips", "teams", "exit-family"];
+
+    fn read(name: &'a str, value: &str) -> Result<Self> {
+        let mut given = HashMap::new();
         for part in split_quoted(value) {
             let (k, v) = part.split_once('=').ok_or_else(|| anyhow!("guard {name:?}: expected key=value, got {part:?}"))?;
-            if params.insert(k.trim().to_ascii_lowercase(), unquote(v.trim()).to_string()).is_some() {
+            if given.insert(k.trim().to_ascii_lowercase(), unquote(v.trim()).to_string()).is_some() {
                 bail!("guard {name:?}: duplicate {}", k.trim());
             }
         }
-        let supported = ["apps", "domains", "policy", "expect-ip", "probe", "udp", "ports", "mode", "nodes", "companions", "ips", "teams", "exit-family"];
-        let mut unknown: Vec<&str> = params.keys().map(String::as_str).filter(|k| !supported.contains(k)).collect();
+        let mut unknown: Vec<&str> = given.keys().map(String::as_str).filter(|k| !Self::KNOWN.contains(k)).collect();
         unknown.sort_unstable();
         if !unknown.is_empty() {
             bail!("guard {name:?}: unsupported parameter(s): {}", unknown.join(", "));
         }
-        let apps = params.get("apps").map(|v| items(v)).unwrap_or_default();
-        let domains: Vec<String> = params
-            .get("domains")
-            .map(|v| items(v))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string())
-            .collect();
-        if let Some(bad) = domains.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) {
-            bail!("guard {name:?}: bad domain {bad:?}");
-        }
-        let ips = params
-            .get("ips")
-            .map(|v| {
-                v.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| {
-                        s.parse::<ipnet::IpNet>().or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from)).map_err(|_| anyhow!("guard {name:?}: bad ips {s:?}"))
-                    })
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
+        Ok(Params { name, given })
+    }
+
+    fn guard(&self) -> Result<GuardDef> {
+        let name = self.name;
+        let apps = items(self.text("apps"));
+        let domains = self.hosts("domains", "domain")?;
+        let ips = self.networks("ips")?;
         if let Some(net) = ips.iter().find(|n| n.prefix_len() < 8) {
             bail!("guard {name:?}: ips {net} is too wide");
         }
-        let teams: Vec<String> =
-            params.get("teams").map(|v| v.split(',').map(|t| t.trim().to_ascii_uppercase()).filter(|t| !t.is_empty()).collect()).unwrap_or_default();
+        let teams: Vec<String> = values(self.text("teams")).map(str::to_ascii_uppercase).collect();
         if let Some(bad) = teams.iter().find(|t| t.len() != 10 || !t.bytes().all(|b| b.is_ascii_alphanumeric())) {
             bail!("guard {name:?}: bad team {bad:?}");
         }
         if apps.is_empty() && domains.is_empty() && ips.is_empty() && teams.is_empty() {
             bail!("guard {name:?} needs apps=, domains=, ips= or teams=");
         }
-        let companions: Vec<String> = params
-            .get("companions")
-            .map(|v| items(v))
-            .unwrap_or_default()
-            .into_iter()
-            .map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string())
-            .collect();
-        if let Some(bad) = companions.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) {
-            bail!("guard {name:?}: bad companion {bad:?}");
-        }
+        let companions = self.hosts("companions", "companion")?;
         if !companions.is_empty() && domains.is_empty() {
             bail!("guard {name:?}: companions= follow domains= and need it");
         }
-        let route = match params.get("mode").map(String::as_str) {
-            None | Some("watch") => false,
-            Some("route") => true,
-            Some(other) => bail!("guard {name:?}: mode must be watch or route, not {other:?}"),
-        };
-        let policy = params.get("policy").cloned().unwrap_or_default();
-        let mut nodes: Vec<String> =
-            params.get("nodes").map(|v| v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()).unwrap_or_default();
-        if !nodes.is_empty() && !route {
-            bail!("guard {name:?}: nodes= needs mode=route");
-        }
-        if route && nodes.is_empty() && !policy.is_empty() {
-            nodes.push(policy.clone());
-        }
-        if route && nodes.is_empty() {
-            bail!("guard {name:?}: mode=route needs nodes= (policy groups or nodes to use)");
-        }
-        let expect = params
-            .get("expect-ip")
-            .map(|v| {
-                v.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|s| {
-                        s.parse::<ipnet::IpNet>()
-                            .or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from))
-                            .map_err(|_| anyhow!("guard {name:?}: bad expect-ip {s:?}"))
-                    })
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
-        if expect.is_empty() {
-            bail!("guard {name:?} needs expect-ip= (an address or range the exit must be in)");
-        }
-        if let Some(net) = expect.iter().find(|n| n.prefix_len() == 0) {
-            bail!("guard {name:?}: expect-ip {net} allows every address");
-        }
-        let probe = params.get("probe").cloned().unwrap_or_else(|| DEFAULT_PROBE.to_string());
-        let uri: http::Uri = probe.parse().with_context(|| format!("guard {name:?}: bad probe URL"))?;
-        if uri.scheme_str() != Some("https") || uri.host().is_none() {
-            bail!("guard {name:?}: probe must be an https URL");
-        }
-        let udp = match params.get("udp").map(String::as_str) {
+        let (route, nodes) = self.nodes()?;
+        let expect = self.expected_exits()?;
+        let probe = self.probe()?;
+        let udp = match self.given.get("udp").map(String::as_str) {
             None | Some("block") => false,
             Some("allow" | "quic") => true,
             Some(other) => bail!("guard {name:?}: udp must be block, quic or allow, not {other:?}"),
         };
-        let quic_only = params.get("udp").is_some_and(|mode| mode == "quic");
-        let ports = params
-            .get("ports")
-            .map(|v| {
-                v.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(|p| p.parse::<u16>().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}")))
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?
-            .unwrap_or_default();
+        let ports: Vec<u16> = values(self.text("ports"))
+            .map(|p| p.parse().ok().filter(|p| *p > 0).ok_or_else(|| anyhow!("guard {name:?}: bad port {p:?}")))
+            .collect::<Result<_>>()?;
         if !ports.is_empty() && apps.is_empty() {
             bail!("guard {name:?}: ports= limits apps= and needs it");
         }
-        let family = match params.get("exit-family").map(|v| v.to_ascii_lowercase()).as_deref() {
+        let family = self.family(&expect)?;
+        Ok(GuardDef {
+            name: name.to_string(),
+            apps,
+            domains,
+            policy: self.text("policy").to_string(),
+            expect,
+            probe,
+            udp,
+            quic_only: self.text("udp") == "quic",
+            ports,
+            route,
+            nodes,
+            companions,
+            ips,
+            teams,
+            family,
+        })
+    }
+
+    /// Empty when not given.
+    fn text(&self, key: &str) -> &str {
+        self.given.get(key).map_or("", String::as_str)
+    }
+
+    /// Domain names, each standing for its subdomains too (`*.` and `.` in front are allowed).
+    fn hosts(&self, key: &str, what: &str) -> Result<Vec<String>> {
+        let hosts: Vec<String> = items(self.text(key)).iter().map(|d| d.trim_start_matches("*.").trim_start_matches('.').to_string()).collect();
+        if let Some(bad) = hosts.iter().find(|d| d.is_empty() || d.contains(['/', ':', ' ', '*'])) {
+            bail!("guard {:?}: bad {what} {bad:?}", self.name);
+        }
+        Ok(hosts)
+    }
+
+    /// Networks, or single addresses.
+    fn networks(&self, key: &str) -> Result<Vec<ipnet::IpNet>> {
+        let network = |s: &str| {
+            s.parse::<ipnet::IpNet>().or_else(|_| s.parse::<IpAddr>().map(ipnet::IpNet::from)).map_err(|_| anyhow!("guard {:?}: bad {key} {s:?}", self.name))
+        };
+        values(self.text(key)).map(network).collect()
+    }
+
+    /// Whether the guard routes what it matches, and through which policies or nodes.
+    fn nodes(&self) -> Result<(bool, Vec<String>)> {
+        let name = self.name;
+        let route = match self.given.get("mode").map(String::as_str) {
+            None | Some("watch") => false,
+            Some("route") => true,
+            Some(other) => bail!("guard {name:?}: mode must be watch or route, not {other:?}"),
+        };
+        let mut nodes: Vec<String> = values(self.text("nodes")).map(String::from).collect();
+        if !nodes.is_empty() && !route {
+            bail!("guard {name:?}: nodes= needs mode=route");
+        }
+        let policy = self.text("policy");
+        if route && nodes.is_empty() && !policy.is_empty() {
+            nodes.push(policy.to_string());
+        }
+        if route && nodes.is_empty() {
+            bail!("guard {name:?}: mode=route needs nodes= (policy groups or nodes to use)");
+        }
+        Ok((route, nodes))
+    }
+
+    fn expected_exits(&self) -> Result<Vec<ipnet::IpNet>> {
+        let expect = self.networks("expect-ip")?;
+        if expect.is_empty() {
+            bail!("guard {:?} needs expect-ip= (an address or range the exit must be in)", self.name);
+        }
+        if let Some(net) = expect.iter().find(|n| n.prefix_len() == 0) {
+            bail!("guard {:?}: expect-ip {net} allows every address", self.name);
+        }
+        Ok(expect)
+    }
+
+    fn probe(&self) -> Result<String> {
+        let probe = self.given.get("probe").map_or(DEFAULT_PROBE, String::as_str);
+        let uri: http::Uri = probe.parse().with_context(|| format!("guard {:?}: bad probe URL", self.name))?;
+        if uri.scheme_str() != Some("https") || uri.host().is_none() {
+            bail!("guard {:?}: probe must be an https URL", self.name);
+        }
+        Ok(probe.to_string())
+    }
+
+    fn family(&self, expect: &[ipnet::IpNet]) -> Result<ExitFamily> {
+        let name = self.name;
+        let family = match self.given.get("exit-family").map(|v| v.to_ascii_lowercase()).as_deref() {
             None | Some("any") => ExitFamily::Any,
             Some("ipv4" | "4") => ExitFamily::V4,
             Some("ipv6" | "6") => ExitFamily::V6,
@@ -218,23 +233,6 @@ impl GuardConfig {
         if family != ExitFamily::Any && !expect.iter().any(|n| family.admits(&n.addr())) {
             bail!("guard {name:?}: exit-family={} but expect-ip has no {} address", family.name(), family.name());
         }
-        self.defs.push(GuardDef {
-            name: name.to_string(),
-            apps,
-            domains,
-            policy,
-            expect,
-            probe,
-            udp,
-            quic_only,
-            ports,
-            route,
-            nodes,
-            companions,
-            ips,
-            teams,
-            family,
-        });
-        Ok(())
+        Ok(family)
     }
 }
