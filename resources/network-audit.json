@@ -6564,7 +6564,7 @@
           "connect_tcp_addresses",
           "attempts.spawn(with_binding(binding(), async move {",
           1,
-          "67c181af3f0204ddcb9a84434a50e939d0b4a0db02d31d6e99bfbdd86dffbbd8"
+          "69e76e3457b2fa7312ab315f9ebc19fcad5cf1bafe650459b416d2072fad3f37"
         ],
         [
           "socket-create",

@@ -55,6 +55,7 @@ CI 在 GitHub 上跑。只在要确认某个提交离线、不受宿主机代理
 | `latency.sh start zh\|en light\|dark nodes\|policy` | 三档延迟、没有往返延迟、拒绝连接的本地节点 |
 | `nodes.sh <名字>` | 订阅读取失败，再重试成功 |
 | `library.sh start` | 由本地服务提供的节点库订阅 |
+| `walk.sh prepare\|start\|stop` | 配合 `walk.conf`：每页都有内容，本地服务提供 JSON、图片、表单、GraphQL、大正文、慢响应与各类失败 |
 | `pages.sh <前缀> [宽度]` | 逐页截图 |
 | `perf.sh [轮数]` | 切页耗时与主线程卡顿；应用用 `PERF=1` 启动 |
 | `cpu.sh [秒数]` | 每一页静止时的 CPU |

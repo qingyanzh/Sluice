@@ -97,7 +97,7 @@ impl Router {
             OPEN_TIMEOUT,
             crate::dns::privacy::because(
                 crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)),
-                self.open_as(&d.outbound, target, self.exit_family(d)),
+                crate::self_dial::serving(ctx.src, self.open_as(&d.outbound, target, self.exit_family(d))),
             ),
         )
         .await;

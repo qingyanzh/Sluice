@@ -112,6 +112,9 @@ impl LanPolicy {
 
 pub async fn serve(name: &'static str, addr: String, handle: Arc<RouterHandle>, protocol: Protocol) -> Result<()> {
     let listener = crate::util::listen_tcp(&addr, std::time::Duration::ZERO).await.map_err(|e| crate::util::listen_error(name, &addr, e))?;
+    if let Ok(bound) = listener.local_addr() {
+        crate::self_dial::listening(bound);
+    }
     info!("{name} proxy listening on {addr}");
     loop {
         let (sock, peer) = accept_with_backoff(name, || listener.accept()).await;

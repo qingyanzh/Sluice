@@ -42,6 +42,7 @@ pub mod rule;
 mod rule_index;
 pub mod ruleset;
 pub mod script;
+mod self_dial;
 pub(crate) mod services;
 pub mod share_link;
 pub mod singbox_nodes;
