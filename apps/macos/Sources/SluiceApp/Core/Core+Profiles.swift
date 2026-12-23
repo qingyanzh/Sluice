@@ -543,9 +543,18 @@ extension Core {
         return Int(message[r].dropFirst(5))
     }
 
-    /// Validates, saves and (if running) reloads. Returns an error message on failure.
+    /// Why an edit begun in the profile at `path` cannot be saved now: another one is in use, which
+    /// the menu bar can bring about under an open form. A copy of a profile reads the same, so the
+    /// text the form opened with does not tell them apart.
+    func movedOn(from path: String?) -> String? {
+        path == nil || path == configPath ? nil : L("当前配置已切换，关闭表单并重新打开")
+    }
+
+    /// Validates, saves and (if running) reloads. Returns an error message on failure. `path`: the
+    /// profile a form was opened on.
     @discardableResult
-    func saveConfig(_ text: String, expected: String? = nil, undo: ProfileUndo = .named("修改配置")) async -> String? {
+    func saveConfig(_ text: String, expected: String? = nil, path: String? = nil, undo: ProfileUndo = .named("修改配置")) async -> String? {
+        if let moved = movedOn(from: path) { return moved }
         guard !takeoverBusy else { return "正在切换代理模式，完成后再修改配置" }
         let destination = configPath
         if let err = await validate(text) { return err }
@@ -899,8 +908,9 @@ extension Core {
 
     /// Removes a node (`[Proxy]`) or a subscription (`[Subscription]`) and every reference
     /// to it in other groups. Rules that still use it make the check fail, and then nothing
-    /// is changed.
-    func removeEntry(_ name: String, isSubscription: Bool) async -> String? {
+    /// is changed. `path`: the profile the question was asked about.
+    func removeEntry(_ name: String, isSubscription: Bool, path: String) async -> String? {
+        if let moved = movedOn(from: path) { return moved }
         let text = readConfig()
         let updated = ConfigText.remove(name, from: isSubscription ? "Subscription" : "Proxy", of: text)
         guard updated != text else { return "配置中找不到「\(name)」" }

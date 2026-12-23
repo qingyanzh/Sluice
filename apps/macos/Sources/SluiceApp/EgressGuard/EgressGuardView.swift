@@ -33,7 +33,7 @@ struct EgressGuardView: View {
     /// The guard being edited and whether it is new, as one value: kept apart, the sheet once
     /// opened a new custom guard as 编辑出口守护 with 保存.
     @State private var editing: GuardEditRequest?
-    @State private var removing: EgressGuardSettings.Entry?
+    @State private var removing: GuardEditRequest?
     @State private var picking: AddAnchor?
     @State private var adding: AddAnchor?
     @State private var showingMoreInList = false
@@ -76,7 +76,7 @@ struct EgressGuardView: View {
             } else {
                 Section {
                     GuardServicesList(core: core, entries: settings.entries, selected: $selected,
-                                      edit: { editing = GuardEditRequest(entry: $0, isNew: false) }, remove: { removing = $0 })
+                                      edit: { editing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) }, remove: { removing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) })
                 } header: {
                     Text(L("服务 · \(settings.entries.count)"))
                 }
@@ -98,8 +98,8 @@ struct EgressGuardView: View {
             }
             if let name = key.selected, !key.names.contains(name) { selected = nil }
             inspection.name = selected
-            inspection.edit = { editing = GuardEditRequest(entry: $0, isNew: false) }
-            inspection.remove = { removing = $0 }
+            inspection.edit = { editing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) }
+            inspection.remove = { removing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) }
         }
         // Leaving the page takes its inspector with it, whether the page is kept or not.
         .onDisappear { windowInspector?.detach("guard") }
@@ -122,7 +122,7 @@ struct EgressGuardView: View {
         }
         .sheet(item: $editing) { request in
             let entry = request.entry
-            EgressGuardEditor(entry: entry, isNew: request.isNew, existing: settings.entries.map(\.name),
+            EgressGuardEditor(entry: entry, isNew: request.isNew, path: request.path, existing: settings.entries.map(\.name),
                               guardsMail: settings.entries.contains { $0.name == "mail" }) { saved, mail in
                 editing = nil
                 Task {
@@ -134,7 +134,7 @@ struct EgressGuardView: View {
                         error = L("此守护已自动更新，重新打开后修改")
                         return
                     }
-                    error = await core.updateGuard { s in
+                    error = await core.updateGuard(path: request.path) { s in
                         if let i = s.entries.firstIndex(where: { $0.name == entry.name }) { s.entries[i] = saved } else { s.entries.append(saved) }
                         // Mail and Safari content follows the same exits as the service it belongs to.
                         // Added once with this service's exits; from then on it is its own group.
@@ -150,9 +150,9 @@ struct EgressGuardView: View {
             } cancel: { editing = nil }
             .environment(core)
         }
-        .alert(String(format: L("移除 %@ 的出口守护"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+        .alert(String(format: L("移除 %@ 的出口守护"), removing?.entry.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("移除", role: .destructive) {
-                if let entry = removing { Task { error = await core.updateGuard { $0.entries.removeAll { $0.name == entry.name } } } }
+                if let request = removing { Task { error = await core.updateGuard(path: request.path) { $0.entries.removeAll { $0.name == request.entry.name } } } }
                 removing = nil
             }
             Button("取消", role: .cancel) { removing = nil }
@@ -439,14 +439,14 @@ struct EgressGuardView: View {
         var entry = preset?.entry(policy: "", expect: []) ?? EgressGuardSettings.Entry(name: "custom")
         // In the interface's language (“自定义-1”), as the presets' names are.
         if preset == nil { let base = L("自定义"); var n = 1; while names.contains("\(base)-\(n)") { n += 1 }; entry.name = "\(base)-\(n)" }
-        editing = GuardEditRequest(entry: entry, isNew: true)
+        editing = GuardEditRequest(entry: entry, isNew: true, path: core.configPath)
     }
 
     private func startAdding(app: GuardableApp) {
         let names = Set(core.guardSettings.entries.map(\.name))
         // An app a preset covers starts from that preset (its domains and probe come along).
         if let preset = EgressGuardPreset.all.first(where: { $0.apps.contains(app.bundleID) }), !names.contains(preset.id) { return startAdding(preset) }
-        editing = GuardEditRequest(entry: EgressGuardSettings.Entry(name: GuardableApp.entryName(for: app.bundleID, existing: names), apps: [app.bundleID]), isNew: true)
+        editing = GuardEditRequest(entry: EgressGuardSettings.Entry(name: GuardableApp.entryName(for: app.bundleID, existing: names), apps: [app.bundleID]), isNew: true, path: core.configPath)
     }
 
     // MARK: Guarded services

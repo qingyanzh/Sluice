@@ -356,6 +356,8 @@ struct MitmPopover: View {
         }
         .padding(16)
         .frame(width: 380)
+        // The settings are the profile's in use.
+        .onChange(of: core.configPath) { reload() }
     }
 
     private var certificateRow: some View {

@@ -161,6 +161,7 @@ struct ProfileHistorySheet: View {
     @State private var hovered: URL?
     @State private var old = ""
     @State private var current = ""
+    @State private var path = ""
     @State private var error: String?
     @State private var busy = false
 
@@ -295,6 +296,7 @@ struct ProfileHistorySheet: View {
     }
 
     private func load() {
+        path = core.configPath
         current = core.readConfig()
         entries = ProfileHistory.entries(for: profile)
         select(entries.first)
@@ -317,12 +319,12 @@ struct ProfileHistorySheet: View {
     }
 
     private func restore() {
-        let text = old, expected = current
+        let text = old, expected = current, path = path
         busy = true
         Task {
             defer { busy = false }
             // A normal checked save: the core validates it, and the current text is kept first.
-            if let failure = await core.saveConfig(text, expected: expected, undo: .named("恢复历史版本")) { error = failure; return }
+            if let failure = await core.saveConfig(text, expected: expected, path: path, undo: .named("恢复历史版本")) { error = failure; return }
             dismiss()
         }
     }

@@ -25,6 +25,31 @@ import XCTest
         XCTAssertNil(core.formDraft("dns"))
     }
 
+    /// A form opened on one profile saves nothing into another, not even into a copy that reads
+    /// the same.
+    @MainActor func testNoFormSavesIntoAnotherProfile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let suite = "EditedFormTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let core = Core(defaults: defaults, profilesDirectory: folder.appendingPathComponent("profiles"), discoverExisting: false)
+        core.findCore = { Core.developmentCore }
+        let text = "[Proxy]\nN = direct\n[Rule]\nFINAL,DIRECT\n", opened = folder.appendingPathComponent("a.conf"), copy = folder.appendingPathComponent("copy.conf")
+        for file in [opened, copy] { try text.write(to: file, atomically: true, encoding: .utf8) }
+        core.configPath = copy.path
+        let entry = EgressGuardSettings.Entry(name: "custom", domains: ["a.example"], expect: ["203.0.113.1/32"])
+        let answers = await [
+            core.saveConfig("[Rule]\nFINAL,REJECT\n", expected: text, path: opened.path),
+            core.saveModules([ModuleEntry(name: "M", location: "/m.sgmodule")], path: opened.path),
+            core.updateGuard(path: opened.path) { $0.entries.append(entry) },
+            core.removeEntry("N", isSubscription: false, path: opened.path),
+        ]
+        XCTAssertEqual(answers, Array(repeating: "当前配置已切换，关闭表单并重新打开", count: 4))
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), text)
+    }
+
     @MainActor func testTheProxyPageKeepsWhatWasTypedDuringTheSave() {
         var sent = LanSettings(), now = LanSettings()
         sent.allowLan = true; sent.user = "a"; sent.password = "b"
@@ -111,7 +136,7 @@ import XCTest
         let text = "[Rule]\nRULE-SET,rules/custom.list,Proxy,no-resolve\nFINAL,DIRECT\n"
         let fromCore = [RuleRow(id: 1, type: "RULE-SET", value: "rules/custom.list", policy: "Proxy", options: ""),
                         RuleRow(id: 2, type: "FINAL", value: "", policy: "DIRECT", options: "")]
-        let rows = RuleView.withProfileOptions(fromCore, lines: RuleView.localLines(rows: fromCore, text: text))
+        let rows = RuleView.withProfileOptions(fromCore, lines: RuleView.localLines(rows: fromCore, text: text, path: ""))
         XCTAssertEqual(rows[0].options, "no-resolve")
         XCTAssertEqual(rows[1].options, "")
     }
