@@ -193,13 +193,12 @@ struct RuleReading: Equatable {
 struct RequestInspector: View {
     @Environment(\.pageActive) private var pageActive
     enum Tab: String, CaseIterable, Identifiable {
-        case general, timing, http
+        case general, timing
         var id: Self { self }
         var title: String {
             switch self {
             case .general: "概要"
             case .timing: "处理过程"
-            case .http: "HTTP"
             }
         }
     }
@@ -211,7 +210,6 @@ struct RequestInspector: View {
     var filter: ((RequestIntent) -> Void)?
     @State private var tab: Tab
     @State private var exchange: HTTPExchange?
-    @State private var exchangeError: String?
     /// What a replay answered.
     @State private var replayNote: String?
     /// The profile's rules, to place the matched rule (nil until read, or when they cannot be).
@@ -238,17 +236,16 @@ struct RequestInspector: View {
             switch tab {
             case .general: general(facts)
             case .timing: timing
-            case .http: http
             }
         }
         .formStyle(.cards)
         .task(id: "\(row.id)|\(row.httpID ?? -1)|\(row.open)|\(pageActive)|\(core.controlGeneration)") {
             guard pageActive else { return }
-            exchange = nil; exchangeError = nil
+            exchange = nil
             guard let id = row.httpID else { return }
             await HTTPExchangeRefresh.run(fetch: { try await core.httpExchange(connection: id) },
-                                          keepRefreshing: { row.open }, receive: { exchange = $0; exchangeError = nil },
-                                          failed: { exchangeError = ($0 as? APIError)?.status == 404 ? L("内核已不再保留此请求的 HTTP 详情") : $0.localizedDescription })
+                                          keepRefreshing: { row.open }, receive: { exchange = $0 },
+                                          failed: { _ in exchange = nil })
         }
         .task(id: "\(core.configPath)|\(core.configRevision)|\(core.reloading)") {
             guard !core.reloading else { return }
@@ -548,63 +545,5 @@ struct RequestInspector: View {
         case "warn": return .attention
         default: return .ok
         }
-    }
-
-    // MARK: HTTP
-
-    @ViewBuilder private var http: some View {
-        if row.httpID == nil {
-            Text(L("仅明文 HTTP 或经 MITM 解密的请求提供 HTTP 详情"))
-                .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-        } else if let exchange {
-            Group {
-                section("请求头") { headers(exchange.requestHeaders) }
-                section("响应头") { headers(exchange.responseHeaders) }
-                section("请求正文") { bodyView(exchange.requestBody, exchange: exchange) }
-                section("响应正文") { bodyView(exchange.responseBody, exchange: exchange) }
-            }
-        } else { pending }
-    }
-
-    @ViewBuilder private func headers(_ list: [HTTPExchange.Header]?) -> some View {
-        let list = list ?? []
-        if list.isEmpty { Text(L("无")).font(DS.body).foregroundStyle(DS.ink2) }
-        else {
-            ForEach(list) { header in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(header.name).font(DS.code).foregroundStyle(DS.ink2)
-                    Text(header.value).font(DS.code).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
-                }
-                .textSelection(.enabled).padding(.vertical, 4)
-            }
-            // Done in place: a system button, not a link.
-            Button(L("拷贝全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
-                .glassButton().controlSize(.small).padding(.top, 4)
-        }
-    }
-
-    @ViewBuilder private func bodyView(_ body: HTTPExchange.Body?, exchange: HTTPExchange) -> some View {
-        if let body, !body.isEmpty {
-            if let text = body.displayText {
-                Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
-                    .lineLimit(40).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: DS.inline) {
-                    Button(L("拷贝正文")) { copyText(text) }.glassButton()
-                    if exchange.canReplay { Button(L("拷贝为 cURL")) { copyText(exchange.curlCommand) }.glassButton() }
-                }.controlSize(.small).padding(.top, 4)
-            } else {
-                Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码此格式"), body.encoding ?? "") : L("非文本内容，无法显示"))
-                    .font(DS.body).foregroundStyle(DS.ink2)
-            }
-            Text(String(format: L("正文共 %@"), DisplayFormat.bytes(Int64(body.size), precision: .detail)) + (body.truncated ? L("，仅记录前 32 KB") : ""))
-                .font(DS.footnote).foregroundStyle(DS.ink2)
-        } else {
-            Text(L("无正文")).font(DS.body).foregroundStyle(DS.ink2)
-        }
-    }
-
-    @ViewBuilder private var pending: some View {
-        if let exchangeError { Text(exchangeError).font(DS.body).foregroundStyle(DS.ink2) }
-        else { ProgressView().controlSize(.small) }
     }
 }

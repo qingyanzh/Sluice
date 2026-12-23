@@ -126,6 +126,8 @@ extension AppCommand {
     static let removeGuard = AppCommand(id: "guard.remove", title: "移除", icon: "trash")
     static let copyCurl = AppCommand(id: "request.curl", title: "拷贝为 cURL", icon: "terminal")
     static let replay = AppCommand(id: "request.replay", title: "重放", icon: "arrow.clockwise")
+    static let copyValue = AppCommand(id: "body.copyValue", title: "拷贝值", icon: "doc.on.doc")
+    static let copyKey = AppCommand(id: "body.copyKey", title: "拷贝名称", icon: "doc.on.doc")
     static let revealApp = AppCommand(id: "request.revealApp", title: "在访达中显示应用", icon: "folder")
     static let disconnect = AppCommand(id: "request.disconnect", title: "断开连接", icon: "xmark.circle",
                                        shortcut: KeyboardShortcut(.delete, modifiers: .command),
@@ -168,7 +170,7 @@ extension AppCommand {
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         checkService, stopCheckingService, copyAllowedExits, removeGuard,
-        replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress, updateNow,
+        copyValue, copyKey, replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress, updateNow,
         openPanel, userGuide, reportProblem, runScript, checkGuard, events,
         showMainWindow, copyTerminalProxy, inspector,
     ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)

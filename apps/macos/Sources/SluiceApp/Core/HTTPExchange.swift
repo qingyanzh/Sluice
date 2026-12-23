@@ -32,11 +32,13 @@ struct HTTPExchange: Decodable, Equatable {
         let encoding: String?
         /// Whether `data` is the decompressed content rather than the bytes on the wire.
         let decoded: Bool
+        /// The core kept it and gave it up for newer requests' bodies; the size stays.
+        var dropped = false
         let data: Data
 
-        enum CodingKeys: String, CodingKey { case size, truncated, encoding, decoded, base64 }
-        init(size: Int, truncated: Bool = false, encoding: String? = nil, decoded: Bool = false, data: Data) {
-            self.size = size; self.truncated = truncated; self.encoding = encoding; self.decoded = decoded; self.data = data
+        enum CodingKeys: String, CodingKey { case size, truncated, encoding, decoded, dropped, base64 }
+        init(size: Int, truncated: Bool = false, encoding: String? = nil, decoded: Bool = false, dropped: Bool = false, data: Data) {
+            self.size = size; self.truncated = truncated; self.encoding = encoding; self.decoded = decoded; self.dropped = dropped; self.data = data
         }
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +46,7 @@ struct HTTPExchange: Decodable, Equatable {
             truncated = try fields.decode(Bool.self, forKey: .truncated)
             encoding = try fields.decodeIfPresent(String.self, forKey: .encoding)
             decoded = try fields.decodeIfPresent(Bool.self, forKey: .decoded) ?? false
+            dropped = try fields.decodeIfPresent(Bool.self, forKey: .dropped) ?? false
             data = Data(base64Encoded: try fields.decode(String.self, forKey: .base64)) ?? Data()
         }
 

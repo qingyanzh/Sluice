@@ -132,6 +132,11 @@ struct DashboardRequestsView: View {
             VStack(spacing: 0) {
                 table(rows, titles: titles)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // What was asked and answered, under the list, for a request the core has read. Not
+                // the system's `VSplitView`: with it the table never settled on a width.
+                if let row = rows.first(where: { $0.id == selection }), row.httpID != nil {
+                    BottomPane(key: "panel.exchange", defaultHeight: 320, minimum: 180) { ExchangeDetail(row: row) }
+                }
                 Divider()
                 footer(rows: rows, of: source.count)
             }

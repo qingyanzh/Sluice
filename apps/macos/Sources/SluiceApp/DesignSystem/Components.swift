@@ -426,6 +426,47 @@ struct PaneResize {
     mutating func end() { origin = nil }
 }
 
+/// A pane at the bottom of a page, its height dragged at its top edge and remembered.
+struct BottomPane<Content: View>: View {
+    let defaultHeight: CGFloat
+    let minimum: CGFloat
+    @ViewBuilder var content: Content
+    @AppStorage private var stored: Double
+    @State private var resize = PaneResize()
+    @State private var hovering = false
+
+    init(key: String, defaultHeight: CGFloat, minimum: CGFloat, @ViewBuilder content: () -> Content) {
+        self.defaultHeight = defaultHeight; self.minimum = minimum
+        self.content = content()
+        _stored = AppStorage(wrappedValue: Double(defaultHeight), "pane.height.\(key)")
+    }
+
+    var body: some View {
+        let height = max(minimum, stored.isFinite ? CGFloat(stored) : defaultHeight)
+        content
+            .frame(minHeight: minimum, idealHeight: height, maxHeight: height)
+            .overlay(alignment: .top) {
+                Rectangle().fill(hovering || resize.isDragging ? DS.ink2 : DS.hairline).frame(height: 1)
+                    .overlay { Color.clear.frame(height: 9).contentShape(Rectangle())
+                        .onHover { inside in
+                            guard hovering != inside else { return }
+                            hovering = inside
+                            if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+                        }
+                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { stored = resize.update(current: Double(height), translation: Double(-$0.translation.height), range: Double(minimum)...1200) }
+                            .onEnded { _ in resize.end() })
+                        .onTapGesture(count: 2) { withMotion(DS.spring) { stored = Double(defaultHeight) } }
+                    }
+            }
+            .layoutPriority(1)
+            .onDisappear {
+                resize.end()
+                if hovering { NSCursor.pop(); hovering = false }
+            }
+    }
+}
+
 /// A pane whose width the user drags from its leading or trailing edge; the width is
 /// remembered per `key`. Double-click the handle to restore the default.
 struct ResizablePane<Content: View>: View {
