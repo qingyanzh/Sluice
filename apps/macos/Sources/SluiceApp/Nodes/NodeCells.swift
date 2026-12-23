@@ -30,7 +30,7 @@ struct NodeSourceCell: View {
                         .font(DS.captionStrong).foregroundStyle(health.verdict.color).lineLimit(1).fixedSize()
                         .layoutValue(key: PriorityRow.Rank.self, value: 800)
                 }
-                piece(Localization.count("%lld 个节点", section.status?.nodeCount ?? section.rows.count), separated: false, rank: 100)
+                piece(Localization.count("%lld 个节点", section.count), separated: false, rank: 100)
                 if let skipped = Self.skipped(section.status) { piece(skipped, separated: true, rank: 90) }
                 if let expiry { piece(expiry, separated: true, rank: 700) }
             }

@@ -402,7 +402,7 @@ private struct PanelKeptHost: NSViewRepresentable {
 }
 
 /// Live connections summed by where they come from (this Mac, devices on the network).
-private struct RequestsClientsView: View {
+struct RequestsClientsView: View {
     @Environment(Core.self) private var core
     @State private var query = ""
     @State private var sortKey = "source"
@@ -480,7 +480,7 @@ private struct RequestsClientsView: View {
                 Text(clients.count == total ? L("\(total) 个来源") : L("显示 \(clients.count) / \(total) 个来源"))
             }
         }
-        .panelSources(.clients, model: placeList, state: placesState) { place = $0 }
+        .panelSources(.clients, model: placeList, state: Self.places(core.activeConnections, search: trimmed, selected: place)) { place = $0 }
         .panelInspector(.clients, help: "在右侧显示选中来源的连接与应用", shownKey: "panel.clients.inspector") {
             ClientInspectorPane(model: inspected)
         }
@@ -489,13 +489,13 @@ private struct RequestsClientsView: View {
     }
 
     /// The sidebar's list: this Mac and the devices on the network, with their connections.
-    private var placesState: RequestSources.State {
-        let local = core.activeConnections.filter { Self.isLocal(DashboardRequest.clientAddress($0.src)) }.count
-        let lan = core.activeConnections.count - local
+    static func places(_ connections: [ActiveConnection], search: String, selected: String?) -> RequestSources.State {
+        let found = connections.map { DashboardRequest.clientAddress($0.src) }.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }
+        let local = found.filter(isLocal).count, lan = found.count - local
         return RequestSources.State(entries: [
             RequestSources.Entry(id: "local", title: L("这台 Mac"), process: nil, count: local, failing: false, symbol: "laptopcomputer"),
             RequestSources.Entry(id: "lan", title: L("局域网设备"), process: nil, count: lan, failing: false, symbol: "desktopcomputer"),
-        ], total: core.activeConnections.count, selected: place, allTitle: L("全部来源"), groups: false)
+        ], total: found.count, selected: selected, allTitle: L("全部来源"), groups: false)
     }
 }
 

@@ -72,7 +72,8 @@ struct LogsView: View {
         // whether a line is a routing decision); the shown lines are then found by their ids.
         let _ = routing.keep(core.logs)
         let chosen = kind, routing = routing
-        let lines = Self.shown(core.logs, privacy: privacy, filter: filter).filter { chosen.admits($0, routing: routing) }
+        let found = Self.shown(core.logs, privacy: privacy, filter: filter)
+        let lines = found.filter { chosen.admits($0, routing: routing) }
         VStack(spacing: 0) {
             // The controls are the window's toolbar items, as Finder's. The count of problems is a state and goes to the status line.
             Color.clear.frame(height: 0)
@@ -90,7 +91,7 @@ struct LogsView: View {
                                ])
             NativeLogTable(lines: lines, follow: follow, wrap: wrap, onSelect: { inspected.row = $0 })
                 // Which lines, in the panel's sidebar with their counts (the toolbar's filter before).
-                .panelSources(.logs, model: kindList, state: Self.kinds(core.logs, selected: kind, routing: routing)) { id in
+                .panelSources(.logs, model: kindList, state: Self.kinds(found, selected: kind, routing: routing)) { id in
                     kind = Kind.allCases.first { String(describing: $0) == id } ?? .all
                 }
                 // The chosen line whole, as the other five views show their row.
