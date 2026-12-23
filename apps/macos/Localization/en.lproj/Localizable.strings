@@ -4418,3 +4418,6 @@
 "拷贝每个节点的名称和原因" = "Copy each node's name and reason";
 "%@，选择此订阅可查看原因" = "%@; select this subscription to see why";
 "已跳过 %lld 个" = "%lld skipped";
+"静默拒绝" = "Drop";
+"REJECT-DROP · 静默拒绝" = "REJECT-DROP · Drop";
+"不作应答，让对方等到超时，用于被拒后立刻重试的程序" = "Gives no answer and leaves the program waiting; for programs that retry the moment they are refused";

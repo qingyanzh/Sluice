@@ -97,7 +97,7 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | `extended-matching` | 另比较 SNI 和 Host | 打开嗅探后始终比较（`sniff-tls` 等） | 开关位置不同 | 有 |
 | FINAL 的 `dns-failed` | 解析失败时才用 FINAL，否则报错 | 解析失败就继续往下，直到 FINAL | Sluice 始终如此 | 有 |
 | `pre-matching` | 提前到 DNS 和握手阶段拒绝，优先级最高 | 没有；按书写顺序，隧道在握手前拒绝（`tun.rs`） | 省开销，不改变多数配置的结果 | 不做，提示该选项未生效 |
-| REJECT 的变体 | DROP 静默丢弃、TINYGIF、NO-DROP，频繁时自动转 DROP | 都按 REJECT（`policy_name`） | 有的程序被拒后立刻重试，DROP 能压住 | 待做 |
+| REJECT 的变体 | DROP 静默丢弃、TINYGIF、NO-DROP，频繁时自动转 DROP | DROP 相同（`router.rs` 的 `REJECT_DROP`）：TUN 不应答握手和 UDP，HTTP、SOCKS 不回复，TCP 等 20 秒后才拒绝，同时最多等 256 条、超出立即拒绝；NO-DROP、TINYGIF 按 REJECT | 有的程序被拒后立刻重试，DROP 能压住。Sluice 从不自动把 REJECT 转成 DROP，所以 NO-DROP 与 REJECT 相同 | 已补 |
 | `notification-text`、`always-capture` | 命中时通知、强制抓包 | 没有 | 调试用，面板可按规则筛选 | 不做，提示该选项未生效 |
 | 不认识的选项 | 静默忽略 | 规则照常生效，发一条通知（`rule.option_ignored`） | 写错的 `no-resolve` 会让域名被解析，必须让人知道 | 已补 |
 
@@ -185,7 +185,6 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 2. 正文重写的 jq。
 4. 组级前置（整组经一个节点）；自动组临时指定或避开某节点。
 5. `[Ruleset 名称]` 段。
-6. REJECT-DROP，压住被拒后立刻重试的程序。
 7. SS 的 `udp-port`、WireGuard 的 `section-name`、VLESS Encryption。
 8. `include-children`；`/etc/hosts`；`use-application-dns.net`。
 9. fallback 的 `timeout`；`block-quic` 自动判断。

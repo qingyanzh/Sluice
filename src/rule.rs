@@ -708,12 +708,15 @@ impl Rule {
     }
 }
 
-/// The variants of REJECT other profiles and modules use all reject the connection: a
-/// rule cannot answer an encrypted request with an image or keep it hanging usefully.
+/// The names other profiles and modules give REJECT. `REJECT-DROP` is its own policy; Sluice never
+/// turns a REJECT into one by itself, which is all `REJECT-NO-DROP` asks; and a rule cannot answer
+/// an encrypted request with an image.
 /// (To answer with an empty response, use a URL rewrite `reject-200|img|dict|array`.)
-fn policy_name(policy: &str) -> String {
+pub(crate) fn policy_name(policy: &str) -> String {
     let policy = &*unquoted(policy);
-    if ["REJECT-DROP", "REJECT-TINYGIF", "REJECT-NO-DROP"].iter().any(|v| policy.eq_ignore_ascii_case(v)) {
+    if policy.eq_ignore_ascii_case(crate::router::REJECT_DROP) {
+        crate::router::REJECT_DROP.into()
+    } else if ["REJECT-TINYGIF", "REJECT-NO-DROP"].iter().any(|v| policy.eq_ignore_ascii_case(v)) {
         "REJECT".into()
     } else {
         policy.to_string()
@@ -835,10 +838,10 @@ mod tests {
         assert!(r.matcher.match_domain("google.com"));
         assert!(r.matcher.match_domain("www.google.com"));
         assert!(!r.matcher.match_domain("notgoogle.com"));
-        for variant in ["REJECT-TINYGIF", "REJECT-DROP", "reject-no-drop"] {
+        for variant in ["REJECT-TINYGIF", "reject-no-drop"] {
             assert_eq!(Rule::parse(&format!("DOMAIN,ads.test,{variant}")).unwrap().policy, "REJECT");
         }
-        assert_eq!(Rule::parse("FINAL,REJECT-DROP").unwrap().policy, "REJECT");
+        assert_eq!(Rule::parse("FINAL,reject-drop").unwrap().policy, "REJECT-DROP");
         let r = Rule::parse("domain-keyword,ads,REJECT").unwrap();
         assert!(r.matcher.match_domain("x.ads.example"));
         assert!(Rule::parse("DOMAIN,foo").is_err());

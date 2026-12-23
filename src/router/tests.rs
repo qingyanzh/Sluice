@@ -1016,6 +1016,44 @@ FINAL,DIRECT
     assert_eq!(d.process.as_deref(), Some("curl"));
 }
 
+/// The same refusal as REJECT for everything that reads a decision, with a wait before it.
+#[tokio::test(start_paused = true)]
+async fn reject_drop_waits_and_then_refuses_without_piling_up() {
+    let r = router("[Proxy Group]\nAds = select, reject-drop, REJECT\n[Rule]\nDOMAIN,drop.test,REJECT-DROP\nDOMAIN,group.test,Ads\nDOMAIN,no.test,REJECT-NO-DROP\nFINAL,REJECT\n");
+    let ctx = || ConnInfo::new(Proto::Tcp, None, None, 0).with_process("x");
+    for (host, policy, drops) in
+        [("drop.test", "REJECT-DROP", true), ("group.test", "Ads", true), ("no.test", "REJECT", false), ("other.test", "REJECT", false)]
+    {
+        let target = Target::new(host, 443);
+        let d = r.decide_with(&target, &ctx()).await.unwrap();
+        assert_eq!((d.policy.as_str(), d.outbound.as_str(), d.drops()), (policy, "REJECT", drops), "{host}");
+        let started = tokio::time::Instant::now();
+        assert!(r.dispatch_with(&target, &ctx()).await.unwrap().is_none(), "{host}");
+        assert_eq!(started.elapsed() >= DROP_WAIT, drops, "{host}");
+        // As a decrypted request opens its upstream.
+        let started = tokio::time::Instant::now();
+        assert!(r.connect_decided(&d, &target, &ctx()).await.unwrap().is_none(), "{host}");
+        assert_eq!(started.elapsed() >= DROP_WAIT, drops, "{host}");
+        assert_eq!(r.route_udp(&target, &ctx()).await.unwrap().err().unwrap().drops(), drops, "{host}");
+    }
+    assert!(!r.global_options().iter().any(|name| name == REJECT_DROP));
+    // One place, two connections: the second is not left waiting.
+    let places = tokio::sync::Semaphore::new(1);
+    let started = tokio::time::Instant::now();
+    let (first, second) = tokio::join!(
+        async {
+            hold_dropped(&places).await;
+            started.elapsed()
+        },
+        async {
+            hold_dropped(&places).await;
+            started.elapsed()
+        },
+    );
+    assert!(first >= DROP_WAIT && second.is_zero());
+    assert_eq!(places.available_permits(), 1);
+}
+
 #[tokio::test]
 async fn process_names_take_wildcards_paths_and_whole_apps() {
     let r = router(

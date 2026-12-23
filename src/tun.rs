@@ -269,9 +269,14 @@ async fn handle_udp(mut udp: IpStackUdpStream, router: Arc<Router>, fake: Arc<Fa
     ctx.stun = initial.first().is_some_and(|data| crate::guard::is_stun_request(data));
     // Not carried (a REJECT rule, an outbound that cannot open): say so, as a real host would,
     // so the app stops sending rather than waiting for replies (`IpStackUdpStream::refuse`).
-    let Some(decision) = router.route_udp_decision_with(&target, &ctx).await? else {
-        let _ = udp.refuse();
-        return Ok(());
+    let decision = match router.route_udp(&target, &ctx).await? {
+        Ok(decision) => decision,
+        Err(rejected) => {
+            if !rejected.drops() {
+                let _ = udp.refuse();
+            }
+            return Ok(());
+        }
     };
     let mut pipe = match router.open_udp_decided(&decision, &target).await {
         Ok(pipe) => pipe,
@@ -464,6 +469,13 @@ mod tests {
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
         let (flags, _) = connect_through_tunnel("[Rule]\nFINAL,DIRECT", closed).await;
         assert_eq!(flags & 0x16, 0x14, "refused: {flags:#x}");
+    }
+
+    /// REJECT-DROP leaves the SYN unanswered, and gives up on it in the end.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_connection_gets_no_answer() {
+        let dropped = connect_through_tunnel("[Rule]\nFINAL,REJECT-DROP", "203.0.113.9:9".parse().unwrap());
+        assert!(tokio::time::timeout(Duration::from_millis(400), dropped).await.is_err(), "neither SYN|ACK nor RST");
     }
 
     /// A UDP flow that is not carried is answered with port unreachable quoting the flow.

@@ -439,7 +439,7 @@ fn join_sections(sections: &Sections) -> String {
 /// built-ins. Source-scoped references (`@subscription/node`) are checked when the
 /// profile loads.
 fn known_policies(cfg: &Config, base: &Path) -> HashSet<String> {
-    let mut known: HashSet<String> = ["DIRECT", "REJECT"].iter().map(|s| s.to_string()).collect();
+    let mut known: HashSet<String> = ["DIRECT", "REJECT", crate::router::REJECT_DROP].iter().map(|s| s.to_string()).collect();
     known.extend(cfg.groups.iter().map(|g| g.name.clone()));
     known.extend(cfg.proxies.iter().map(|(n, _)| n.clone()));
     known.extend(cfg.providers.iter().map(|p| p.name.clone()));
