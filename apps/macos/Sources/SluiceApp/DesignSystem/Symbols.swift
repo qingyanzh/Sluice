@@ -12,7 +12,9 @@ enum Symbols {
     static let direct = "arrow.left.and.right"
 
     // Actions
-    /// Downloads a newer one: subscriptions, rule sets, modules, the app.
+    /// Fetches again what the profile reads from elsewhere: subscriptions, rule sets, modules.
+    static let refresh = "arrow.clockwise"
+    /// Downloads something new: a newer Sluice, a remote script.
     static let update = "arrow.down.circle"
     /// Has the core read the profile again.
     static let reload = "arrow.triangle.2.circlepath"

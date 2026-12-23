@@ -135,7 +135,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
             if column.sorts, parent.sortKey != nil { made.sortDescriptorPrototype = NSSortDescriptor(key: column.id, ascending: !column.largestFirst) }
             table.addTableColumn(made)
         }
-        table.autosaveName = "card." + parent.name
+        // The columns are part of the name: AppKit puts one it has no saved place for at the far end.
+        table.autosaveName = (["card", parent.name] + parent.columns.map(\.id)).joined(separator: ".")
         table.autosaveTableColumns = true
         // Widths saved in another language, or before a column asked for more.
         for column in table.tableColumns where column.width < column.minWidth { column.width = column.minWidth }

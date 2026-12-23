@@ -82,7 +82,7 @@ struct SubscriptionsView: View {
                 NodesPageSwitch()
             } trailing: {
                 Button { update() } label: {
-                    Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: Symbols.update)
+                    Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: Symbols.refresh)
                 }.adaptiveAction(core.updatingSubscriptions ? "正在更新…" : "全部更新", help: "更新所有订阅，下载失败时保留旧节点").disabled(sources.isEmpty || core.updatingSubscriptions || !core.canChangeProfile)
                 Button { adding = true } label: { Label("添加订阅", systemImage: "plus") }.glassButton(prominent: true).adaptiveAction("添加订阅", help: "添加订阅地址以批量导入节点")
             }

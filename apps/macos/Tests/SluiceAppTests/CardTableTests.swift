@@ -17,7 +17,10 @@ import XCTest
                               isGroup: \.isHead, head: { AnyView(Text($0.id)) })
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close(); UserDefaults.standard.removeObject(forKey: "NSTableView Columns v3 card." + name) }
+        defer {
+            window.close()
+            UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.contains("card." + name) }.forEach(UserDefaults.standard.removeObject)
+        }
         window.contentView = NSHostingView(rootView: table)
         window.orderFront(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))

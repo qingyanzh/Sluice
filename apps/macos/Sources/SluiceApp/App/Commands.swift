@@ -64,7 +64,7 @@ extension AppCommand {
     }
     static let switchProfile = AppCommand(id: "proxy.switchProfile", title: "切换配置", icon: "doc.on.doc")
     static let testLatency = AppCommand(id: "proxy.testLatency", title: "测试延迟", icon: "speedometer", shortcut: KeyboardShortcut("t", modifiers: [.command, .shift]))
-    static let updateSubscriptions = AppCommand(id: "proxy.updateSubscriptions", title: "更新全部订阅", icon: Symbols.update, shortcut: KeyboardShortcut("u", modifiers: [.command, .shift]))
+    static let updateSubscriptions = AppCommand(id: "proxy.updateSubscriptions", title: "更新全部订阅", icon: Symbols.refresh, shortcut: KeyboardShortcut("u", modifiers: [.command, .shift]))
     static let reload = AppCommand(id: "proxy.reload", title: "重载配置", icon: Symbols.reload, shortcut: KeyboardShortcut("r"))
 
     // 规则与策略：新建
@@ -103,7 +103,7 @@ extension AppCommand {
     static let setGlobalExit = AppCommand(id: "nodes.setGlobalExit", title: "设为全局出口", icon: "globe")
     static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "仅显示此订阅的节点", icon: Symbols.filter)
     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
-    static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新此订阅", icon: Symbols.update)
+    static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新此订阅", icon: Symbols.refresh)
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
     /// A policy group's member on the nodes page, its one home: the row selected there, its
     /// details in that page's inspector.
@@ -151,7 +151,7 @@ extension AppCommand {
     static let showInRuleSets = AppCommand(id: "ruleSets.show", title: "在规则集页查看", icon: "arrow.right.circle")
     static let copyRuleSetAddress = AppCommand(id: "ruleSets.copyAddress", title: "拷贝规则集地址", icon: "doc.on.doc")
     /// One remote rule set or module downloaded now, whatever its interval.
-    static let updateNow = AppCommand(id: "source.updateNow", title: "立即更新", icon: Symbols.update)
+    static let updateNow = AppCommand(id: "source.updateNow", title: "立即更新", icon: Symbols.refresh)
     static let copyExit = AppCommand(id: "activity.copyExit", title: "拷贝出口 IP", icon: "doc.on.doc")
     static let showConnections = AppCommand(id: "activity.connections", title: "在面板中查看连接", icon: "arrow.right.circle")
     static let openGuard = AppCommand(id: "activity.openGuard", title: "打开出口守护", icon: "arrow.right.circle")

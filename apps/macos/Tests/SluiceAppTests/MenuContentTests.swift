@@ -157,7 +157,7 @@ import XCTest
         订阅
             暂无订阅 · disabled · no action
             ---
-            更新全部订阅 · disabled · key ⇧⌘u · symbol arrow.down.circle
+            更新全部订阅 · disabled · key ⇧⌘u · symbol arrow.clockwise
             管理订阅… · symbol link
         """
     private static let noClients =
@@ -272,7 +272,7 @@ import XCTest
                 「Airport 2」新增 2 个节点 · disabled · no action
                 「Airport 3」新增 3 个节点 · disabled · no action
                 ---
-                更新全部订阅 · key ⇧⌘u · symbol arrow.down.circle
+                更新全部订阅 · key ⇧⌘u · symbol arrow.clockwise
                 管理订阅… · symbol link
             """,
             """
@@ -330,7 +330,7 @@ import XCTest
                 # Airport
                 1 个节点 · no action · ink label
                 ---
-                正在更新… · disabled · key ⇧⌘u · symbol arrow.down.circle
+                正在更新… · disabled · key ⇧⌘u · symbol arrow.clockwise
                 管理订阅… · symbol link
             """,
             """
