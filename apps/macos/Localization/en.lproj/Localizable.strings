@@ -4051,7 +4051,6 @@
 "地址的一部分，或用 * 匹配整个地址" = "Part of an address, or all of it with *";
 "在所选请求的地址设断点" = "Break at the selected request’s address";
 "剩余等待时间" = "Time left to wait";
-"正文过大、已压缩或不是文本，将原样放行" = "The body is too large, compressed or not text, and goes on as it is";
 "阻止" = "Block";
 "不再继续，应用会收到错误" = "It goes no further; the app gets an error";
 "原样放行" = "Continue Unchanged";
@@ -4488,3 +4487,4 @@
 "直接选中该项的规则数量" = "How many rules choose it directly";
 "点按以固定经过此项的路径，再次点按取消；连线也可单独点按" = "Click to pin the paths through it; click again to release. A line can be clicked on its own";
 "近 1 分钟 1 个应用联网" = "1 app in the last minute";
+"正文过大、未传输完、已压缩或不是文本，将原样放行" = "The body is too large, still arriving, compressed or not text, and goes on as it is";

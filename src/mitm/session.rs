@@ -328,16 +328,29 @@ fn is_upgrade(h: &HeaderMap) -> bool {
 
 /// Reads a body of up to `max` bytes. The body comes back whole either way: replayed, or, when
 /// it is larger (`None`), what was read followed by the rest.
-pub(super) async fn bounded(mut body: Body, max: usize) -> Result<(Option<Vec<u8>>, Body)> {
+pub(super) async fn bounded(body: Body, max: usize) -> Result<(Option<Vec<u8>>, Body)> {
+    bounded_until(body, max, std::future::pending()).await
+}
+
+/// As `bounded`; a body that is not here in full when `end` comes is `None` too.
+async fn bounded_until(mut body: Body, max: usize, end: impl std::future::Future<Output = ()>) -> Result<(Option<Vec<u8>>, Body)> {
+    tokio::pin!(end);
     let mut frames = Vec::new();
     let mut bytes = Vec::new();
-    while let Some(frame) = body.frame().await {
-        let frame = frame?;
-        if let Some(data) = frame.data_ref() {
+    loop {
+        let (frame, ended) = tokio::select! {
+            biased;
+            frame = body.frame() => match frame {
+                Some(frame) => (Some(frame?), false),
+                None => break,
+            },
+            () = &mut end => (None, true),
+        };
+        if let Some(data) = frame.as_ref().and_then(|frame| frame.data_ref()) {
             bytes.extend_from_slice(data);
         }
-        frames.push(Ok::<_, hyper::Error>(frame));
-        if bytes.len() > max {
+        frames.extend(frame.map(Ok::<_, hyper::Error>));
+        if ended || bytes.len() > max {
             let stream = futures_util::StreamExt::chain(futures_util::stream::iter(frames), http_body_util::BodyStream::new(body));
             return Ok((None, http_body_util::StreamBody::new(stream).boxed()));
         }
@@ -385,11 +398,21 @@ fn replaced(before: Option<Vec<u8>>, after: Option<Vec<u8>>, headers: &mut Heade
     }
 }
 
+/// The body of a message about to be held, as `bounded` reads it. An event stream has no end to
+/// wait for, and any other body is waited for only so long.
+async fn body_to_hold(place: &Place<'_>, headers: &HeaderMap, body: Body) -> Result<(Option<Vec<u8>>, Body)> {
+    let kind = headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or_default();
+    if kind.split(';').next().unwrap_or_default().trim().eq_ignore_ascii_case("text/event-stream") {
+        return Ok((None, body));
+    }
+    bounded_until(body, crate::breakpoint::MAX_BODY, place.body_given_up()).await.context("body")
+}
+
 /// The request as a person left it at a breakpoint, with the address they gave it in `url`;
 /// `None` when they stopped it.
 async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) -> Result<Option<Request<Body>>> {
     let (mut parts, body) = req.into_parts();
-    let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
+    let (bytes, body) = body_to_hold(&place, &parts.headers, body).await?;
     let message = Message { method: parts.method.to_string(), url: url.clone(), status: None, headers: header_list(&parts.headers), body: bytes };
     Ok(match place.hold(message.clone()).await {
         Answer::Unchanged => Some(Request::from_parts(parts, body)),
@@ -408,7 +431,7 @@ async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) ->
 
 /// The response as a person left it at a breakpoint; `None` when they stopped it.
 async fn hold_response(flow: &Flow, place: Place<'_>, mut parts: http::response::Parts, body: Body) -> Result<Option<Response<Body>>> {
-    let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
+    let (bytes, body) = body_to_hold(&place, &parts.headers, body).await?;
     let message = Message {
         method: flow.exchange.method.clone(),
         url: flow.exchange.url.clone(),

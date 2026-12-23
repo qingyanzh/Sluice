@@ -19,6 +19,9 @@ const HOLD: Duration = Duration::from_secs(120);
 const LEASE: Duration = Duration::from_secs(10);
 /// A body larger than this goes on as it came; only its message's head can be changed.
 pub const MAX_BODY: usize = 2 << 20;
+/// How long a body may take to arrive before its message is held without it: a long poll or a slow
+/// upload is not over when its head is here, and may never be.
+const BODY_WAIT: Duration = Duration::from_secs(5);
 /// How often a wait looks whether somebody still reads the breakpoints.
 const CHECK: Duration = Duration::from_millis(500);
 /// Messages held at once: a page that loads a hundred things is not a hundred questions.
@@ -143,6 +146,14 @@ impl Drop for Place<'_> {
 }
 
 impl Place<'_> {
+    /// Ends when the message's body is not worth waiting for any longer.
+    pub async fn body_given_up(&self) {
+        let deadline = tokio::time::Instant::now() + BODY_WAIT;
+        while tokio::time::Instant::now() < deadline && self.points.0.lock().wants(&self.url, self.phase) {
+            tokio::time::sleep(CHECK).await;
+        }
+    }
+
     /// Waits for the answer to `message`.
     pub async fn hold(self, message: Message) -> Answer {
         let (answer, mut answered) = oneshot::channel();

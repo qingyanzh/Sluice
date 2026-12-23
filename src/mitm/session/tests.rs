@@ -631,6 +631,38 @@ async fn headers_nobody_changed_leave_a_breakpoint_whole() {
     shared().set(br#"{"points":[]}"#).unwrap();
 }
 
+/// A long poll's answer or a slow upload may never be complete: it is held without its body, and
+/// loses nothing of it.
+#[tokio::test(start_paused = true)]
+async fn a_body_that_does_not_end_does_not_keep_its_message() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let points = br#"{"points":[{"pattern":"stream.example","response":true}]}"#;
+    let place = || shared().place("http://stream.example/", Phase::Response).unwrap();
+    let endless = |sent: &'static str| {
+        let first = futures_util::stream::iter([Ok::<_, hyper::Error>(hyper::body::Frame::data(Bytes::from(sent)))]);
+        http_body_util::StreamBody::new(futures_util::StreamExt::chain(first, futures_util::stream::pending())).boxed()
+    };
+    let read = |kind: &'static str| async move {
+        let headers = HeaderMap::from_iter([(header::CONTENT_TYPE, HeaderValue::from_static(kind))]);
+        let started = tokio::time::Instant::now();
+        let (bytes, mut body) =
+            tokio::time::timeout(Duration::from_secs(60), body_to_hold(&place(), &headers, endless("data: 1"))).await.expect("ends").unwrap();
+        assert!(bytes.is_none());
+        assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), "data: 1");
+        started.elapsed()
+    };
+    shared().set(points).unwrap();
+    assert_eq!(read("text/event-stream; charset=utf-8").await, Duration::ZERO);
+    assert!(read("application/json").await <= Duration::from_secs(6));
+    // Nobody reads the breakpoints any more: the same as removing them.
+    let removed = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shared().set(br#"{"points":[]}"#).unwrap();
+    };
+    let (took, ()) = tokio::join!(read("application/json"), removed);
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
 /// The app sent these itself: the system refused every `http://` address, dropped a GET's body and
 /// followed redirects.
 #[tokio::test]
