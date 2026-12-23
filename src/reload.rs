@@ -290,6 +290,8 @@ pub struct Reloader {
     builds: tokio::sync::Mutex<()>,
     last: Mutex<Instant>,
     subscription_every: Mutex<Option<Duration>>,
+    /// The last scheduled update that failed.
+    update_failed: Mutex<Option<Instant>>,
     /// The physical interface and its addresses when sessions were last renewed.
     own_addresses: Mutex<(String, Vec<IpAddr>)>,
 }
@@ -302,6 +304,10 @@ struct RefreshStamp {
     generation: Instant,
     text: Option<String>,
 }
+
+/// How long a scheduled update that failed waits before the next try. The update stays due: tried
+/// again on the next tick, a refused subscription was downloaded every two seconds.
+const UPDATE_RETRY: Duration = Duration::from_secs(600);
 
 /// How long a network has to stay as it is before sessions are renewed on it: DHCP and a weak
 /// Wi-Fi show several within a second or two.
@@ -368,6 +374,7 @@ impl Reloader {
             builds: tokio::sync::Mutex::new(()),
             last: Mutex::new(Instant::now()),
             subscription_every: Mutex::new(subscription_interval(cfg)),
+            update_failed: Mutex::new(None),
             own_addresses: Mutex::default(),
         });
         crate::netstate::set_exit_source(Arc::new(ExitOf(Arc::downgrade(&reloader))));
@@ -792,10 +799,25 @@ impl Reloader {
         Ok(summary)
     }
 
-    async fn try_reload(&self, reason: &str) {
-        if let Err(e) = self.reload(reason).await {
+    async fn try_reload(&self, reason: &str) -> bool {
+        let result = self.reload(reason).await;
+        if let Err(e) = &result {
             warn!("reload ({reason}) failed, keeping the current config: {e:#}");
         }
+        result.is_ok()
+    }
+
+    /// Downloads what is due (subscriptions, modules, scripts). Returns whether it tried.
+    async fn update_when_due(&self) -> bool {
+        let every = *self.subscription_every.lock();
+        let waits = self.update_failed.lock().is_some_and(|failed| failed.elapsed() < UPDATE_RETRY);
+        // Due only once the network works; until then it stays due.
+        let due = every.is_some_and(|every| self.last.lock().elapsed() >= every) && !waits && crate::netstate::ready();
+        if due {
+            let updated = crate::ruleset::as_scheduled_refresh(self.try_reload("subscription update")).await;
+            *self.update_failed.lock() = (!updated).then(Instant::now);
+        }
+        due
     }
 
     /// Reloads when the config file changes and when subscriptions are due.
@@ -841,12 +863,7 @@ impl Reloader {
                             seen = mtime(&watched);
                             me.try_reload("config file changed").await;
                         } else {
-                            let every = *me.subscription_every.lock();
-                            // Due only once the network works; until then it stays due.
-                            let due = every.is_some_and(|e| me.last.lock().elapsed() >= e) && crate::netstate::ready();
-                            if due {
-                                crate::ruleset::as_scheduled_refresh(me.try_reload("subscription update")).await;
-                            }
+                            me.update_when_due().await;
                         }
                     }
                 }

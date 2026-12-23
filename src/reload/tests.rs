@@ -815,3 +815,22 @@ async fn joining_another_network_renews_sessions_and_closes_only_what_lost_its_a
     assert!(!kept.is_closed());
     crate::live::unregister(kept.id);
 }
+
+/// A scheduled update that failed stayed due and ran again on every two-second tick.
+#[tokio::test]
+async fn a_failed_scheduled_update_waits_before_the_next_try() {
+    let (_root, path, core) = local_core("update-retry");
+    let good = std::fs::read_to_string(&path).unwrap();
+    *core.subscription_every.lock() = Some(Duration::from_secs(60));
+    assert!(!core.update_when_due().await, "not due yet");
+    *core.last.lock() = Instant::now().checked_sub(Duration::from_secs(61)).unwrap();
+    std::fs::write(&path, "[Rule]\nFINAL,Missing\n").unwrap();
+    let before = core.handle.current();
+    assert!(core.update_when_due().await);
+    assert!(Arc::ptr_eq(&before, &core.handle.current()), "the running config stays");
+    assert!(!core.update_when_due().await, "not on the next tick");
+    std::fs::write(&path, good).unwrap();
+    *core.update_failed.lock() = Instant::now().checked_sub(UPDATE_RETRY);
+    assert!(core.update_when_due().await);
+    assert!(core.update_failed.lock().is_none() && !Arc::ptr_eq(&before, &core.handle.current()));
+}
