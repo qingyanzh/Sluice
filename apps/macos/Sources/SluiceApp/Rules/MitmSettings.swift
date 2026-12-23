@@ -265,7 +265,7 @@ struct MitmReadinessRow: View {
             Spacer(minLength: 8)
             if busy { ProgressView().controlSize(.small) }
             if let title = readiness.action, addHost != nil || ![.enable, .addHost].contains(readiness.step) {
-                Button(title, action: act).glassButton().disabled(busy || (readiness.step == .enable && !core.canChangeProfile))
+                Button(title, action: act).glassButton().fixedSize().disabled(busy || (readiness.step == .enable && !core.canChangeProfile))
             }
         }
     }

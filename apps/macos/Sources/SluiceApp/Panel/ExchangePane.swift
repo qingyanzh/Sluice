@@ -8,6 +8,9 @@ struct ExchangePane: View {
     let exchange: HTTPExchange
     /// A WebSocket's request and answer instead of its messages.
     @State private var showsHandshake = false
+    /// Too narrow for both sides (the panel at its narrowest beside its inspector): one at a time.
+    @State private var narrow = false
+    @State private var side = MessagePane.Side.response
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,13 +25,16 @@ struct ExchangePane: View {
                 if showsHandshake { sides } else { WebSocketPane(exchange: exchange, log: log) }
             } else { sides }
         }
+        // The room given, not the width both sides ask for.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 2 * MessagePane.minWidth } action: { narrow = $0 }
     }
 
     private var sides: some View {
         HStack(spacing: 0) {
-            MessagePane(side: .request, exchange: exchange)
-            Divider()
-            MessagePane(side: .response, exchange: exchange)
+            if !narrow || side == .request { MessagePane(side: .request, exchange: exchange, other: narrow ? { side = .response } : nil) }
+            if !narrow { Divider() }
+            if !narrow || side == .response { MessagePane(side: .response, exchange: exchange, other: narrow ? { side = .request } : nil) }
         }
     }
 }
@@ -117,6 +123,9 @@ struct MessagePane: View {
     let exchange: HTTPExchange
     /// One message of a WebSocket, in place of the side's whole body.
     var single: WebSocketLog.Message?
+    /// Shows the other side, where there is room for one.
+    var other: (() -> Void)?
+    static let minWidth: CGFloat = 240
     @Environment(Core.self) private var core
     @State private var part: Part?
     @State private var search = ""
@@ -145,8 +154,19 @@ struct MessagePane: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: DS.inline) {
-                title
-                Spacer(minLength: DS.inline)
+                if let other {
+                    Picker("", selection: Binding(get: { side }, set: { if $0 != side { other() } })) {
+                        Text(L("请求")).tag(Side.request); Text(L("响应")).tag(Side.response)
+                    }
+                    .labelsHidden().fixedSize().accessibilityLabel(L("请求或响应"))
+                }
+                // What does not fit goes: how long it took, then the side's name; its status stays.
+                ViewThatFits(in: .horizontal) {
+                    title(.whole).fixedSize()
+                    title(.untimed).fixedSize()
+                    title(.bare).fixedSize()
+                }
+                Spacer(minLength: 0)
                 Picker("", selection: Binding(get: { shown }, set: { part = $0 })) {
                     ForEach(parts, id: \.self) { Text(L($0.title)).tag($0) }
                 }
@@ -159,7 +179,7 @@ struct MessagePane: View {
             Divider()
             footer
         }
-        .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: Self.minWidth, maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: ReadBody.Source(body: message), initial: true) { _, source in
             if source.isShort { show(ReadBody(source, headers: typed)) } else if read?.grows(into: source) != true { read = nil }
         }
@@ -176,26 +196,27 @@ struct MessagePane: View {
     private var typed: [HTTPExchange.Header] { single == nil ? headers : [] }
     private func show(_ body: ReadBody) { read = body; version += 1; current = 0 }
 
-    @ViewBuilder private var title: some View {
+    private enum Title { case whole, untimed, bare }
+    @ViewBuilder private func title(_ form: Title) -> some View {
         if let single {
-            Text(verbatim: L(single.client ? "发出" : "收到") + " · " + L(single.kind)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
-        } else { sideTitle }
+            Text(verbatim: form == .bare ? L(single.kind) : L(single.client ? "发出" : "收到") + " · " + L(single.kind)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
+        } else { sideTitle(other == nil ? form : form == .whole ? .whole : .bare, named: other == nil && form != .bare) }
     }
 
-    @ViewBuilder private var sideTitle: some View {
+    @ViewBuilder private func sideTitle(_ form: Title, named: Bool) -> some View {
         switch side {
         case .request:
-            Text(verbatim: L("请求") + "  " + exchange.method).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
+            Text(verbatim: (named ? L("请求") + "  " : "") + exchange.method).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
         case .response:
             HStack(spacing: DS.inline) {
-                Text(L("响应")).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                if named { Text(L("响应")).font(DS.bodyStrong).foregroundStyle(DS.ink) }
                 if let status = exchange.status {
                     Text(verbatim: "\(status)").font(DS.bodyStrong).monospacedDigit()
                         .foregroundStyle(status >= 500 ? Verdict.problem.color : status >= 400 ? Verdict.attention.color : DS.ink)
                 } else if exchange.error != nil {
                     Text(L("失败")).font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
                 } else { ProgressView().controlSize(.mini) }
-                if let ms = exchange.durationMs { Text(verbatim: DisplayFormat.elapsed(milliseconds: Int64(ms))).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit() }
+                if form == .whole, let ms = exchange.durationMs { Text(verbatim: DisplayFormat.elapsed(milliseconds: Int64(ms))).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit() }
             }
             .lineLimit(1)
         }

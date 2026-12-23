@@ -95,4 +95,26 @@ import XCTest
         model.sheet = nil; wait(0.6)
         XCTAssertNil(window.attachedSheet)
     }
+
+    /// At the panel's narrowest, beside its inspector, the pane under the list has room for one side:
+    /// it takes what it is given, and shows both where there is room.
+    func testTheRequestAndAnswerFitTheRoomThereIs() throws {
+        let exchange = try JSONDecoder().decode(HTTPExchange.self, from: Data(#"{"method":"GET","url":"http://a.test/","status":200,"type":null,"request_bytes":0,"response_bytes":0,"duration_ms":1,"failed":false,"request_headers":[],"response_headers":[]}"#.utf8))
+        let cleanup = try RichPageSnapshotTests.fixture()
+        defer { cleanup.2() }
+        for (width, sides) in [(CGFloat(368), 1), (700, 2)] {
+            let host = NSHostingView(rootView: ExchangePane(exchange: exchange).environment(cleanup.0).frame(maxWidth: .infinity, maxHeight: .infinity))
+            host.sizingOptions = [.minSize]
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: width, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = host
+            window.orderFrontRegardless()
+            host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.3)); host.layoutSubtreeIfNeeded()
+            func searches(_ view: NSView) -> [NSView] { (view is NSSearchField ? [view] : []) + view.subviews.flatMap(searches) }
+            let found = searches(host).map { $0.convert($0.bounds, to: host) }
+            XCTAssertEqual(found.count, sides, "\(width)")
+            for field in found { XCTAssertTrue(field.minX >= 0 && field.maxX <= width, "\(width): \(field)") }
+        }
+    }
 }

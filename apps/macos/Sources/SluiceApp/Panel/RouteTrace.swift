@@ -116,7 +116,7 @@ extension APIClient {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 420), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L("路由追踪") + " · " + query.target
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: RouteTraceView(query: query).environment(core))
+        window.contentView = NSHostingView(rootView: RouteTraceView(query: query).environment(core).themeRoot())
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

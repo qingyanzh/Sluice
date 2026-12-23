@@ -589,7 +589,9 @@ struct MainView: View {
                 ZStack(alignment: .top) {
                     ForEach(kept, id: \.self) { kept in
                         page(kept)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            // Its own width stays its own: a kept page wider in English widened the
+                            // page on screen, whose footer was cut at the window's narrowest.
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: true)), notices: AnyView(WindowNotices(page: kept)), title: kept.title))
                             .opacity(kept == current ? 1 : 0)
                             .allowsHitTesting(kept == current)
@@ -599,7 +601,7 @@ struct MainView: View {
                     if !Self.keptAlive.contains(current) {
                         page(current)
                             .id(current)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: true)), notices: AnyView(WindowNotices(page: current)), title: current.title))
                             // No transition and no fade: the page is swapped at once, as the
                             // system's split views (System Settings, Finder) do and as the page

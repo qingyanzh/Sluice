@@ -37,8 +37,12 @@ struct WebSocketPane: View {
     @State private var selection: Int?
     @State private var search = ""
 
+    /// Too narrow for the list and a message side by side: one over the other.
+    @State private var narrow = false
+
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             VStack(spacing: 0) {
                 HStack {
                     Text(verbatim: Localization.count("%lld 条消息", log.list.count + log.more)).font(DS.bodyStrong).foregroundStyle(DS.ink)
@@ -53,7 +57,7 @@ struct WebSocketPane: View {
                 HStack { SystemSearchField(prompt: "在消息中搜索", text: $search).frame(maxWidth: 240); Spacer(minLength: 0) }
                     .padding(.horizontal, 12).frame(height: 36)
             }
-            .frame(minWidth: 280, maxWidth: .infinity)
+            .frame(minWidth: 240, maxWidth: .infinity)
             Divider()
             if let selection, log.list.indices.contains(selection) {
                 MessagePane(side: log.list[selection].client ? .request : .response, exchange: exchange, single: log.list[selection])
@@ -61,6 +65,9 @@ struct WebSocketPane: View {
                 Text(L("选择一条消息以查看内容")).font(DS.body).foregroundStyle(DS.ink2).frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        // The room given, not the width both sides ask for.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Bool.self) { $0.size.width < 2 * MessagePane.minWidth } action: { narrow = $0 }
     }
 
     private var shown: [(offset: Int, element: WebSocketLog.Message)] {

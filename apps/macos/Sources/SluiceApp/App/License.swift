@@ -708,7 +708,7 @@ enum AccountWindow {
 
     static func show() {
         if let window { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
-        let host = NSHostingController(rootView: AccountSignInView { AccountWindow.close() }.foregroundStyle(DS.ink))
+        let host = NSHostingController(rootView: AccountSignInView { AccountWindow.close() }.foregroundStyle(DS.ink).themeRoot())
         let w = NSWindow(contentViewController: host)
         w.title = L("登录 Sluice 账户")
         w.delegate = delegate

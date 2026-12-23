@@ -185,7 +185,7 @@ final class SluiceUpdateDriver: NSObject, @preconcurrency SPUUserDriver, Observa
     private func present(_ next: Phase) {
         withMotion(DS.spring) { phase = next }
         if window == nil {
-            let host = NSHostingController(rootView: UpdateView(driver: self).foregroundStyle(DS.ink))
+            let host = NSHostingController(rootView: UpdateView(driver: self).foregroundStyle(DS.ink).themeRoot())
             let w = NSWindow(contentViewController: host)
             w.title = L("软件更新")
             w.styleMask = [.titled, .closable, .fullSizeContentView]
