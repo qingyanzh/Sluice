@@ -593,8 +593,10 @@ async fn a_message_at_a_breakpoint_goes_on_as_a_person_left_it() {
     assert_eq!(answer, "418 content-length=4 x-mine=1 | mine");
     assert!(inspected.contains("Some(418)") && inspected.contains("changed") && inspected.contains("mine"), "{inspected}");
 
-    let ([answer, _], _) = tokio::join!(ask("[Rule]\nFINAL,DIRECT", ["", ""], post(url)), at_breakpoint(url, r#"{"action":"abort"}"#));
+    let url = "http://pause.example/stopped";
+    let ([answer, record], _) = tokio::join!(ask("[Rule]\nFINAL,DIRECT", ["", ""], post(url)), at_breakpoint(url, r#"{"action":"abort"}"#));
     assert!(answer.starts_with("403"), "{answer}");
+    assert_eq!(record, format!(r#"{url} Some(403) [] req="in" resp="" Some("stopped at a breakpoint")"#), "listed, though it was never sent");
     shared().set(br#"{"points":[]}"#).unwrap();
 }
 
@@ -623,7 +625,7 @@ async fn headers_nobody_changed_leave_a_breakpoint_whole() {
     };
     let place = shared().place(&url, Phase::Request).unwrap();
     let (paused, ()) = tokio::join!(hold_request(place, request, &mut url), person);
-    let request = paused.unwrap().unwrap();
+    let Paused::GoesOn(request) = paused.unwrap() else { panic!("stopped") };
     assert_eq!(
         (request.headers()["cookie"].len(), request.headers()["x-raw"].as_bytes(), &request.headers()["x-a"]),
         (6000, &b"\xe9"[..], &"2".parse().unwrap())

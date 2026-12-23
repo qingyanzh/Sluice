@@ -408,15 +408,37 @@ async fn body_to_hold(place: &Place<'_>, headers: &HeaderMap, body: Body) -> Res
     bounded_until(body, crate::breakpoint::MAX_BODY, place.body_given_up()).await.context("body")
 }
 
-/// The request as a person left it at a breakpoint, with the address they gave it in `url`;
-/// `None` when they stopped it.
-async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) -> Result<Option<Request<Body>>> {
+const STOPPED: &str = "stopped at a breakpoint";
+
+/// A request that was at a breakpoint.
+enum Paused {
+    GoesOn(Request<Body>),
+    /// What the inspector is to show of a request that goes no further.
+    Stopped(HttpExchange),
+}
+
+/// The request as a person left it at a breakpoint, with the address they gave it in `url`.
+async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) -> Result<Paused> {
     let (mut parts, body) = req.into_parts();
     let (bytes, body) = body_to_hold(&place, &parts.headers, body).await?;
     let message = Message { method: parts.method.to_string(), url: url.clone(), status: None, headers: header_list(&parts.headers), body: bytes };
     Ok(match place.hold(message.clone()).await {
-        Answer::Unchanged => Some(Request::from_parts(parts, body)),
-        Answer::Abort => None,
+        Answer::Unchanged => Paused::GoesOn(Request::from_parts(parts, body)),
+        Answer::Abort => {
+            let exchange = HttpExchange {
+                method: message.method,
+                url: message.url,
+                request_headers: crate::conns::header_pairs(&parts.headers),
+                status: Some(StatusCode::FORBIDDEN.as_u16()),
+                error: Some(STOPPED.into()),
+                ..Default::default()
+            };
+            match message.body {
+                Some(bytes) => exchange.request_body.push(&bytes),
+                None => exchange.request_body.cut(body.size_hint().exact()),
+            }
+            Paused::Stopped(exchange)
+        }
         Answer::Changed(changed) => {
             parts.method = http::Method::from_bytes(changed.method.as_bytes())?;
             *url = changed.url;
@@ -424,7 +446,7 @@ async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) ->
                 parts.headers = edited_headers(&parts.headers, &changed.headers)?;
             }
             let body = replaced(message.body, changed.body, &mut parts.headers, body);
-            Some(Request::from_parts(parts, body))
+            Paused::GoesOn(Request::from_parts(parts, body))
         }
     })
 }
@@ -551,8 +573,11 @@ impl Session {
         let place = if self.internal() || is_upgrade(req.headers()) { None } else { shared().place(&url, Phase::Request) };
         if let Some(place) = place {
             req = match hold_request(place, req, &mut url).await? {
-                Some(req) => req,
-                None => return Ok(simple(StatusCode::FORBIDDEN, None)),
+                Paused::GoesOn(req) => req,
+                Paused::Stopped(exchange) => {
+                    self.record_unsent(HttpExchange { rewrites: asked.rewrites, scripts, ..exchange }).await;
+                    return Ok(simple(StatusCode::FORBIDDEN, None));
+                }
             };
         }
         let origin = Origin::of(&url)?;
@@ -607,15 +632,19 @@ impl Session {
         self.base.internal || crate::script::internal()
     }
 
-    /// Keeps a request its script stopped, which no upstream connection will record.
-    async fn record_abort(&self, error: &anyhow::Error, exchange: HttpExchange) {
-        let Some(abort) = error.downcast_ref::<scripts::ScriptAbort>() else { return };
+    /// Keeps a request a script or a person stopped, which no upstream connection will record.
+    async fn record_unsent(&self, exchange: HttpExchange) {
         let ctx = self.base.child(Proto::Http).with_url(exchange.url.clone());
         if let Ok(decision) = self.router.decide_logged(&self.default, &ctx).await {
             decision.traffic.end();
-            let exchange = HttpExchange { scripts: vec![abort.run.clone()], error: Some(error.to_string()), ..exchange };
             crate::conns::attach_http(decision.record, exchange);
         }
+    }
+
+    /// Keeps a request its script stopped; any other error is not one.
+    async fn record_abort(&self, error: &anyhow::Error, exchange: HttpExchange) {
+        let Some(abort) = error.downcast_ref::<scripts::ScriptAbort>() else { return };
+        self.record_unsent(HttpExchange { scripts: vec![abort.run.clone()], error: Some(error.to_string()), ..exchange }).await;
     }
 
     /// The request with its rewrites applied and without what concerns only this connection.
@@ -710,7 +739,7 @@ impl Session {
         let place = if self.internal() { None } else { shared().place(&url, Phase::Response) };
         if let Some(place) = place {
             let Some(response) = hold_response(&flow, place, parts, body).await? else {
-                flow.fail("stopped at a breakpoint".into());
+                flow.fail(STOPPED.into());
                 return Ok(simple(StatusCode::BAD_GATEWAY, None));
             };
             (parts, body) = response.into_parts();
