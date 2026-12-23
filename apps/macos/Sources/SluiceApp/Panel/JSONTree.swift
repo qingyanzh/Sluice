@@ -127,10 +127,10 @@ struct JSONTree: View {
                 if toggled.isEmpty, let opening { show(opening) } else { show() }
             }
             .task(id: Asked(version: version, query: query)) { await look() }
-            // Rows not drawn yet have a guessed height, so a far jump lands beside its row: once more
-            // when those around it are laid out.
+            // The first match as well as those stepped to. Rows not drawn yet have a guessed height,
+            // so a far jump lands beside its row: once more when those around it are laid out.
             .task(id: Goal(searches: searches, current: current)) {
-                guard search != nil, current > 0, found.indices.contains(current) else { return }
+                guard search != nil, found.indices.contains(current) else { return }
                 proxy.scrollTo(found[current], anchor: .center)
                 do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
                 guard found.indices.contains(current) else { return }

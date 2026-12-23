@@ -55,8 +55,14 @@ import XCTest
         let root: JSONNode
         var body: some View { JSONTree(root: root, query: model.query, current: 0, matches: $model.matches) }
     }
-    /// Typed a letter at a time in a long list: the window answers between them.
-    func testTypingDoesNotHoldTheWindow() throws {
+    private func scroll(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        return view as? NSScrollView ?? view.subviews.lazy.compactMap { self.scroll(in: $0) }.first
+    }
+
+    /// Typed a letter at a time in a long list: the window answers between them, and the first match
+    /// comes into view by itself.
+    func testTypingDoesNotHoldTheWindowAndShowsTheFirstMatch() throws {
         let node = JSONNode.array((0..<20_000).map { .object([("id", .number(String($0))), ("name", .string($0 == 15_000 ? "the needle" : "item"))]) })
         let model = Model()
         let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
@@ -65,6 +71,8 @@ import XCTest
         window.orderFront(nil)
         defer { window.close() }
         RunLoop.main.run(until: Date().addingTimeInterval(1))
+        let view = try XCTUnwrap(scroll(in: window.contentView))
+        let top = view.contentView.bounds.minY
         let began = Date()
         _ = try search(node, "needle")
         let once = Date().timeIntervalSince(began)
@@ -77,7 +85,8 @@ import XCTest
         }
         XCTAssertLessThan(typing, once / 2, "a letter waited for a search")
         let end = Date().addingTimeInterval(15)
-        while model.matches != 1, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        while model.matches != 1 || view.contentView.bounds.minY == top, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
         XCTAssertEqual(model.matches, 1)
+        XCTAssertGreaterThan(view.contentView.bounds.minY, top + 1000, "the first match stayed out of view")
     }
 }

@@ -3151,7 +3151,7 @@
           "add",
           ".task(id: Goal(searches: searches, current: current)) {",
           1,
-          "910acc552ab5c57dacc831aa09e2df86992f37a4874d1cfd27d19598f8a81219"
+          "ce12297c97e33315d2c4fd560a36c9a3b7ac926554cbe0b0791e7001380e8e41"
         ],
         [
           "async",
