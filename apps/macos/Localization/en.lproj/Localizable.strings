@@ -3989,8 +3989,6 @@
 "修改 HTTPS 解密" = "Change HTTPS Decryption";
 "恢复历史版本" = "Restore Earlier Version";
 "重做" = "Redo";
-"已切换到其他配置，无法撤销或重做" = "Another profile is in use now, so this cannot be undone or redone";
-"配置之后又被修改，无法撤销或重做" = "The profile was changed since, so this cannot be undone or redone";
 "切换到「%@」" = "Switch to “%@”";
 "复制草稿并切换" = "Copy Draft and Switch";
 "当前配置有未保存的修改。复制草稿会用它覆盖目标配置，当前配置文件保持不变" = "This profile has unsaved changes. Copying the draft overwrites the other profile with it; this profile’s file stays as it is";
@@ -4035,3 +4033,7 @@
 "按打开的连接统计" = "Counted from open connections";
 "Sluice 运行后，连接将按来源地址显示在此处" = "Clients appear by source address once Sluice runs";
 "尝试其他关键词，或清除筛选查看全部" = "Try other keywords, or clear the filter to see all";
+"已切换到其他配置" = "Another profile is in use now";
+"配置之后又被修改，未覆盖新的修改" = "The profile was changed since; the newer change was kept";
+"无法撤销“%@”" = "Could not undo “%@”";
+"无法重做“%@”" = "Could not redo “%@”";

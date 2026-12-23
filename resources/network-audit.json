@@ -1730,6 +1730,13 @@
       "sites": [
         [
           "async",
+          "bar",
+          ".task(id: id) {",
+          1,
+          "97e8d0097dab3b71b6efe726c7237966a286e82f3093fea418a4c2a9e9cd6f22"
+        ],
+        [
+          "async",
           "body",
           "Task { @MainActor in await core.undo(offer) }",
           1,
@@ -1745,9 +1752,9 @@
         [
           "async",
           "replay",
-          ".task(id: offer.id) {",
+          ".task(id: failure.id) { AccessibilityNotification.Announcement(failure.title + L(\"，\") + failure.reason).post() }",
           1,
-          "b663e93054b64d62dcdee0a855d19b0f5c46a2baff9faba1d63b5ba11a86860d"
+          "cc83d31e93a988196fce050c08028be00cce6790102d0559dd2586026538ee16"
         ],
         [
           "async",

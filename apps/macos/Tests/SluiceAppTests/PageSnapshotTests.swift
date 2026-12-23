@@ -107,6 +107,9 @@ import SluiceMenuKit
         // A Mac with more than the pages list, beside the empty one above.
         let (busy, busyCleanup) = try BusyPagesTests.core()
         defer { busyCleanup() }
+        let (undoFailed, undoFailedCleanup) = try BusyPagesTests.core()
+        defer { undoFailedCleanup() }
+        undoFailed.undoFailure = UndoFailure(title: "无法撤销“添加规则”", reason: "配置之后又被修改，未覆盖新的修改")
         // The panel with a day's traffic.
         let (inUse, inUseCleanup) = try BusyPagesTests.core()
         defer { inUseCleanup() }
@@ -244,6 +247,7 @@ import SluiceMenuKit
             ("node-availability", AnyView(Self.availability().padding(24).frame(width: 340).background(DS.surface))),
             ("tokens-hover-late", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2) }.formStyle(.grouped).frame(width: 820, height: 900))),
             ("tokens-hover-early", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26) }.formStyle(.grouped).frame(width: 820, height: 900))),
+            ("undo-failed", AnyView(UndoToast().environment(undoFailed).frame(width: 720, height: 120))),
             ("policy-flow", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil)).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("policy-flow-focus", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant("出口")).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("settings-general", AnyView(SettingsPaneContent(pane: .general).frame(width: 720, height: 620))),
