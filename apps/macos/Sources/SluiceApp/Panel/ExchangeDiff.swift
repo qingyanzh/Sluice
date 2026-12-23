@@ -15,7 +15,24 @@ struct ExchangeDiff: Equatable {
         /// Too long to compare line by line; whether they are equal is still known.
         var tooLong = false
         var id: String { title }
+        /// Equal lines past `limit`, counted and not kept.
+        var more = 0
         var differs: Bool { lines.contains { $0.change != .same } }
+
+        /// The section as it is shown: with `onlyChanges`, each run of equal lines is their number.
+        enum Row: Equatable { case line(Line), same(Int), empty, tooLong }
+        func rows(onlyChanges: Bool) -> [Row] {
+            if tooLong { return [.tooLong] }
+            if lines.isEmpty { return [.empty] }
+            var out: [Row] = [], equal = 0
+            func fold() { if equal > 0 { out.append(.same(equal)); equal = 0 } }
+            for line in lines {
+                if onlyChanges, line.change == .same { equal += 1 } else { fold(); out.append(.line(line)) }
+            }
+            equal += more
+            fold()
+            return out
+        }
     }
     let sections: [Section]
     var differs: Bool { sections.contains(where: \.differs) }
@@ -48,7 +65,7 @@ struct ExchangeDiff: Equatable {
     }
 
     static func section(_ title: String, _ a: [String], _ b: [String]) -> Section {
-        if a == b { return Section(title: title, lines: a.prefix(limit).enumerated().map { Line(id: $0.offset, change: .same, text: $0.element) }) }
+        if a == b { return Section(title: title, lines: a.prefix(limit).enumerated().map { Line(id: $0.offset, change: .same, text: $0.element) }, more: max(0, a.count - limit)) }
         guard a.count <= limit, b.count <= limit else { return Section(title: title, lines: [], tooLong: true) }
         var removed: Set<Int> = [], added: Set<Int> = []
         for change in b.difference(from: a) {
@@ -85,12 +102,9 @@ struct ExchangeDiffSheet: View {
                     if let diff {
                         if !diff.differs && !diff.sections.contains(where: \.tooLong) { Text(L("两个请求没有不同")).font(DS.body).foregroundStyle(DS.ink2).padding(.vertical, 8) }
                         ForEach(diff.sections) { section in
-                            if section.tooLong || section.differs || (!onlyChanges && !section.lines.isEmpty) {
-                                Text(L(section.title)).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.top, 12).padding(.bottom, 4)
-                                if section.tooLong { Text(L("内容不同，但过长，无法逐行比较")).font(DS.body).foregroundStyle(DS.ink2) }
-                                // The section in the identity: a lazy stack leaves out what repeats one.
-                                ForEach(section.lines.filter { !onlyChanges || $0.change != .same }.map { (id: "\(section.title)/\($0.id)", line: $0) }, id: \.id) { line($0.line) }
-                            }
+                            Text(L(section.title)).font(DS.bodyStrong).foregroundStyle(DS.ink).padding(.top, 12).padding(.bottom, 4)
+                            // The section in the identity: a lazy stack leaves out what repeats one.
+                            ForEach(section.rows(onlyChanges: onlyChanges).enumerated().map { (id: "\(section.title)/\($0.offset)", row: $0.element) }, id: \.id) { row($0.row) }
                         }
                     } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(DS.cardPadding) }
                 }
@@ -104,6 +118,18 @@ struct ExchangeDiffSheet: View {
             let (first, second) = (first, second)
             diff = await Task.detached(priority: .userInitiated) { ExchangeDiff(first, second) }.value
         }
+    }
+
+    @ViewBuilder private func row(_ row: ExchangeDiff.Section.Row) -> some View {
+        switch row {
+        case .line(let one): line(one)
+        case .same(let count): note(Localization.count("%lld 行相同", count))
+        case .empty: note(L("双方都没有内容"))
+        case .tooLong: note(L("内容不同，但过长，无法逐行比较"))
+        }
+    }
+    private func note(_ text: String) -> some View {
+        Text(verbatim: text).font(DS.footnote).foregroundStyle(DS.ink2).padding(.leading, 24).padding(.vertical, 2)
     }
 
     private func line(_ line: ExchangeDiff.Line) -> some View {

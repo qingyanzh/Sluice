@@ -69,6 +69,31 @@ final class RulesLogsPageTests: XCTestCase {
         XCTAssertGreaterThan(TableColumnFit.width(fitting: [short, long], extra: 0), ceil(short.size().width), "the widest word decides")
     }
 
+    func testTheLogShowsARepeatedStepOnceAndKeepsTheRest() {
+        XCTAssertEqual(NativeLogTable.condensed("download failed: connect to 127.0.0.1:8099: connect to 127.0.0.1:8099: Connection refused"),
+                       "download failed: connect to 127.0.0.1:8099: Connection refused")
+        for whole in ["a: b: a: b", "[HK] connected x.com:443 in 20 ms", "key: : value", ""] { XCTAssertEqual(NativeLogTable.condensed(whole), whole) }
+    }
+
+    /// However long, a line takes two rows of text at most; what is copied is the whole message.
+    @MainActor func testALongLogLineTakesTwoLinesAndIsCopiedWhole() async throws {
+        let message = "fetch: " + String(repeating: "a long reason ", count: 60)
+        let controller = NSHostingController(rootView: NativeLogTable(lines: [LogLine(id: 1, time: "12:00:00", level: "WARN", message: message), LogLine(id: 2, time: "12:00:01", level: "INFO", message: "short")],
+                                                                      follow: false, autosaveName: nil))
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 420, height: 400), styleMask: [.titled], backing: .buffered, defer: true)
+        panel.isReleasedWhenClosed = false
+        defer { panel.close() }
+        panel.contentView = controller.view
+        controller.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        func table(in view: NSView) -> NSTableView? { (view as? NSTableView) ?? view.subviews.lazy.compactMap { table(in: $0) }.first }
+        let log = try XCTUnwrap(table(in: controller.view))
+        XCTAssertEqual(log.rect(ofRow: 0).height, NativeLogTable.twoLines + 10)
+        XCTAssertEqual(log.rect(ofRow: 1).height, DS.panelRowHeight)
+        log.selectRowIndexes([0], byExtendingSelection: false)
+        XCTAssertTrue(try XCTUnwrap(log.dataSource as? NativeLogTable.Coordinator).selectedText(clicked: false).contains(message))
+    }
+
     /// A column hidden from the header's menu stays hidden when the table is built again (the
     /// saved columns were applied before the columns existed).
     @MainActor func testAHiddenLogColumnStaysHiddenWhenTheTableIsRebuilt() async throws {

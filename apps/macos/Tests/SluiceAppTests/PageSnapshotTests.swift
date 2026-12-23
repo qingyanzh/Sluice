@@ -254,6 +254,7 @@ import SluiceMenuKit
             ("tokens-hover-early", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26) }.formStyle(.grouped).frame(width: 820, height: 900))),
             ("undo-failed", AnyView(UndoToast().environment(undoFailed).frame(width: 720, height: 120))),
             ("policy-flow", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil)).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
+            ("policy-flow-link", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil), link: .constant(.init(from: "境外", to: "exit:DIRECT"))).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("policy-flow-focus", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant("出口")).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("settings-general", AnyView(SettingsPaneContent(pane: .general).frame(width: 720, height: 620))),
             ("settings-network", AnyView(SettingsPaneContent(pane: .network).frame(width: 720, height: 620))),
@@ -278,6 +279,8 @@ import SluiceMenuKit
             ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
             ("network-conditions", AnyView(NetworkConditionsSheet(current: nil))),
+            ("exchange-diff", AnyView(ExchangeDiffSheet(first: Self.exchange("GET", 200, body: #"{"a":1,"b":2,"c":3,"d":4}"#), second: Self.exchange("GET", 404, body: #"{"a":1,"b":2,"c":30,"d":4}"#)))),
+            ("har", AnyView(ArchiveSheet(archive: Self.archive))),
             ("add-node", AnyView(AddNodeSheet())),
             ("node-inspector", AnyView(NodeInspector(node: NodeRecord(line: "香港 01 = trojan, hk01.example.net, 443, password=x", id: "Library:香港 01", section: "Proxy"),
                                                      latency: 128, commands: CommandSet()).frame(width: DS.inspectorWidth, height: 620))),
@@ -373,6 +376,11 @@ import SluiceMenuKit
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsMixed, fakeIPRange: "198.18.0.0/15")
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsQuiet, fakeIPRange: nil)
             }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top)) }),
+            ("en-panel-recent", true, 1280, { AnyView(PanelView(pinned: .recent).environment(inUse).frame(height: 640)) }),
+            ("en-panel-traffic", true, 880, { AnyView(PanelView(pinned: .traffic).environment(inUse).frame(height: 640)) }),
+            ("en-panel-clients", true, 1040, { AnyView(PanelView(pinned: .clients).environment(inUse).frame(height: 640)) }),
+            ("en-panel-logs", true, 880, { AnyView(PanelView(pinned: .logs).environment(inUse).frame(height: 640)) }),
+            ("en-rules", true, 820, { AnyView(RuleView().frame(height: 640)) }),
             ("en-events", false, 860, { AnyView(Self.eventList()) }),
         ]
         NSApplication.shared.appearance = NSAppearance(named: .aqua)
@@ -403,6 +411,15 @@ import SluiceMenuKit
         }
     }
 
+    static func exchange(_ method: String, _ status: Int?, url: String = "https://api.example.com/v1/items", body: String = "{}") -> HTTPExchange {
+        var exchange = HTTPExchange(method: method, url: url, requestHeaders: [("Host", "api.example.com"), ("Accept", "*/*")], status: status,
+                                    responseHeaders: [("Content-Type", "application/json")], error: status == nil ? "refused" : nil)
+        exchange.responseBody = .init(size: body.utf8.count, data: Data(body.utf8))
+        return exchange
+    }
+    static let archive = HTTPArchive(entries: [("GET", 200), ("POST", 302), ("OPTIONS", 204), ("GET", 404), ("DELETE", 500), ("GET", nil)].enumerated().map {
+        .init(id: $0.offset, started: Date(timeIntervalSince1970: 1_800_000_000), exchange: exchange($0.element.0, $0.element.1, url: "https://api.example.com/v1/items/\($0.offset)"))
+    })
     static let dnsEntries: [DNSCacheEntry] = (0..<40).map { i in
         let host = ["github.com", "chatgpt.com", "www.google.com", "claude.ai", "a-very-long-name-of-a-host.with.many.labels.example.org"][i % 5]
         return DNSCacheEntry(name: i < 5 ? host : "n\(i).\(host)", type: i % 3 == 0 ? "AAAA" : "A", ttl: 7 * i + 3,

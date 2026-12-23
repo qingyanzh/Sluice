@@ -96,6 +96,16 @@ struct NativeLogTable: NSViewRepresentable {
         return text
     }
 
+    /// A message as the table shows it: one paragraph, and a step of an error's chain once where each
+    /// layer repeated it (“connect to 127.0.0.1:8099: connect to 127.0.0.1:8099: refused”). The
+    /// inspector, the copy and the export keep the core's own words.
+    static func condensed(_ message: String) -> String {
+        message.replacingOccurrences(of: "\n", with: "  ").components(separatedBy: ": ")
+            .reduce(into: [String]()) { steps, step in if steps.last != step || step.isEmpty { steps.append(step) } }
+            .joined(separator: ": ")
+    }
+    static let twoLines = 2 * ceil(NSLayoutManager().defaultLineHeight(for: DS.appKitFont(.body)))
+
     /// The columns' titles, by identifier.
     static let titles = ["time": "时间", "level": "级别", "message": "内容"]
     /// The columns people may hide.
@@ -161,7 +171,9 @@ struct NativeLogTable: NSViewRepresentable {
             if let cached = heights[line.id] { return cached }
             let rect = messageText(line).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
                                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
-            let height = max(DS.panelRowHeight, ceil(rect.height) + 10)
+            // Two lines at most: one long failure pushed the rest of the log out of a narrow panel.
+            // The inspector has the whole line.
+            let height = max(DS.panelRowHeight, min(ceil(rect.height), NativeLogTable.twoLines) + 10)
             heights[line.id] = height
             return height
         }
@@ -184,7 +196,7 @@ struct NativeLogTable: NSViewRepresentable {
             // Prose in the system's proportional face, as Finder and Claude set text; machine
             // values keep their place inside it.
             let text = RoutingLog(line.message).map { NSMutableAttributedString(attributedString: $0.attributed(plain: true)) }
-                ?? NSMutableAttributedString(string: readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  "), attributes: [
+                ?? NSMutableAttributedString(string: NativeLogTable.condensed(readableNodeReferences(in: line.message)), attributes: [
                     .font: DS.appKitFont(.body), .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = wrap ? .byWordWrapping : .byTruncatingTail
@@ -400,7 +412,8 @@ final class LogCell: NSTableCellView {
     func place(lead: CGFloat, trail: CGFloat, wraps: Bool) {
         self.lead = lead; self.trail = trail; self.wraps = wraps
         field.usesSingleLineMode = !wraps
-        field.maximumNumberOfLines = wraps ? 0 : 1
+        field.maximumNumberOfLines = wraps ? 2 : 1
+        field.cell?.truncatesLastVisibleLine = true
         field.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         field.cell?.wraps = wraps
     }

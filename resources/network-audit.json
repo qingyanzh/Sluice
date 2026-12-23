@@ -761,6 +761,20 @@
         ],
         [
           "callback",
+          "check",
+          "func check() { DispatchQueue.main.async { [weak self] in self?.reveal() } }",
+          1,
+          "554dbf333b33835e837d2532e2600cfe1c1126f1de74c859e3baa39986a21c6b"
+        ],
+        [
+          "callback",
+          "list",
+          "resized = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
+          1,
+          "24ae6d9780a984b5ba2402363b153d8e42ce0d22de54380241a249d736f621a5"
+        ],
+        [
+          "callback",
           "viewDidMoveToWindow",
           "firstKey = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in",
           1,

@@ -128,8 +128,7 @@ struct DNSCacheView: View {
                         EmptyState.noMatch("无匹配的缓存", detail: "尝试其他域名、类型或解析结果") { search = ""; type = nil }
                     } else {
                         EmptyState(icon: "network", title: "暂无 DNS 缓存",
-                                   detail: "域名解析后，缓存记录将显示在此处",
-                                   action: ("刷新", { requestID = UUID() }))
+                                   detail: "域名解析后，缓存记录将显示在此处")
                     }
                 }
             }
