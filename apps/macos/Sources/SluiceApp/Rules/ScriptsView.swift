@@ -38,6 +38,7 @@ struct ScriptsView: View {
         let configured = configured
         let rows = shown
         VStack(spacing: 0) {
+            if !enabled, !core.scriptStatus.isEmpty { allOff }
             if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap) }
             table(rows, configured: configured)
                 .overlay { if rows.isEmpty { emptyState } }
@@ -91,13 +92,38 @@ struct ScriptsView: View {
         .onDisappear { windowInspector?.detach("scripts") }
     }
 
+    /// The profile's one switch over all scripts is off: said above them, since each keeps its own.
+    private var allOff: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pause.circle").font(DS.heading).foregroundStyle(DS.ink2).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("全部脚本已停用")).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                Text(L("所有脚本均不运行，包括来自模块的脚本。各脚本的开关保留，启用后按开关运行"))
+                    .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            if busy { ProgressView().controlSize(.small) }
+            Button(L("启用全部脚本")) { setAll(on: true) }.glassButton().disabled(busy || !core.canChangeProfile)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .formCardSurface()
+        .padding(.horizontal, DS.pageMargin).padding(.vertical, 12)
+    }
+    private func setAll(on: Bool) {
+        enabled = on; busy = true
+        Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }
+    }
+
     /// On a narrow page the file goes and the condition is cut short; the switch, the script and its last
     /// run stay (上次运行 ran off the table at 900 pt with the inspector open).
     private func columns(_ configured: Set<String>) -> [CardColumn<ScriptStatus>] {
-        [
+        // What does not run is drawn back, whatever its own switch says.
+        let ink = enabled ? 1 : 0.5
+        return [
             CardColumn("enabled", "启用", width: 72, min: 72, max: 72, interactive: true) { script in
                 Toggle(L("启用脚本"), isOn: Binding(get: { switches[script.name] ?? script.enabled }, set: { on in set([script], on: on) }))
-                    .sluiceSwitch().labelsHidden().disabled(busy || !core.canChangeProfile)
+                    .sluiceSwitch().labelsHidden().disabled(busy || !core.canChangeProfile).opacity(ink)
                     .appHelp(configured.contains(script.name) ? "" : L("来自模块，开关状态在内核重启前有效"))
             },
             CardColumn("name", "名称", width: 200, min: 190, fills: true) { script in
@@ -105,16 +131,16 @@ struct ScriptsView: View {
                     Text(verbatim: script.name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
                     RuleTypeTag(type: script.typeLabel, compact: true)
                 }
-                .appHelp(script.name)
+                .opacity(ink).appHelp(script.name)
             },
             CardColumn("condition", "条件", width: 240, min: 80) { script in
                 Text(verbatim: script.condition.isEmpty ? DisplayFormat.none : script.condition).font(DS.code).foregroundStyle(script.condition.isEmpty ? DS.inkFaint : DS.ink2)
-                    .lineLimit(1).truncationMode(.middle).appHelp(script.condition)
+                    .lineLimit(1).truncationMode(.middle).opacity(ink).appHelp(script.condition)
             },
             CardColumn("file", "文件", width: 200, min: 90, hide: 1) { script in
-                Text(verbatim: script.path).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle).appHelp(script.path)
+                Text(verbatim: script.path).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle).opacity(ink).appHelp(script.path)
             },
-            CardColumn("lastRun", "上次运行", width: 180, min: 144, max: 260) { script in ScriptLastRunCell(script: script, running: running.contains(script.name)) },
+            CardColumn("lastRun", "上次运行", width: 180, min: 144, max: 260) { script in ScriptLastRunCell(script: script, running: running.contains(script.name)).opacity(ink) },
         ]
     }
 
@@ -171,9 +197,7 @@ struct ScriptsView: View {
     @ViewBuilder private var toolbarItems: some View {
         PageItem("scripts.enabled") {
             PageStateButton(title: "启用脚本", symbol: "scroll", on: enabled, help: "启用或停用当前配置的全部脚本") {
-                enabled.toggle(); busy = true
-                let on = enabled
-                Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }
+                setAll(on: !enabled)
             }
             .disabled(busy || !core.canChangeProfile)
         }
@@ -407,6 +431,11 @@ struct ScriptsInspectorPane: View {
         }
     }
 
+    /// Whether it runs: its own switch counts only while scripts run at all.
+    static func state(of script: ScriptStatus, scripting: Bool) -> String {
+        !scripting ? L("全部脚本已停用") : script.enabled ? L("已启用") : L("已停用")
+    }
+
     private func single(_ script: ScriptStatus, commands: CommandSet) -> some View {
         Form {
             Section {
@@ -414,7 +443,7 @@ struct ScriptsInspectorPane: View {
                     ObjectSymbol(symbol: "curlybraces", header: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: script.name).font(DS.display).foregroundStyle(DS.ink).lineLimit(2)
-                        Text(verbatim: [script.typeLabel, script.enabled ? L("已启用") : L("已停用")].joined(separator: " · "))
+                        Text(verbatim: [script.typeLabel, Self.state(of: script, scripting: core.scriptingEnabled)].joined(separator: " · "))
                             .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                     }
                 }

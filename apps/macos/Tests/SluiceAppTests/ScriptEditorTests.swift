@@ -494,6 +494,31 @@ final class ScriptCoreTests: XCTestCase {
         XCTAssertEqual(made.script.kind, .httpRequest)
     }
 
+    /// All scripts switched off: the page says so above them, and none reads as on.
+    @MainActor func testScriptsSwitchedOffTogetherAreSeenToBeOff() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? { view as? T ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first }
+        /// How far down the page the list begins.
+        func listTop(scripting: Bool) throws -> CGFloat {
+            let place = folder.appendingPathComponent("\(scripting)")
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            let core = try ScriptEditorFixture.core(in: place, scripting: scripting)
+            let window = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 820, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: ScriptsView().environment(core).frame(width: 820, height: 420))
+            window.contentView = host
+            defer { window.contentView = nil }
+            for _ in 0..<20 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+            let scroll = try XCTUnwrap(find(NSTableView.self, in: host)?.enclosingScrollView)
+            return scroll.convert(scroll.bounds, to: host).minY
+        }
+        XCTAssertGreaterThan(try listTop(scripting: false), try listTop(scripting: true) + 40, "the note above the list")
+        let on = ScriptStatus(name: "a", type: "rule", path: "a.js", enabled: true)
+        XCTAssertEqual([true, false].map { ScriptsInspectorPane.state(of: on, scripting: $0) }, [L("已启用"), L("全部脚本已停用")])
+    }
+
     /// Switching, moving, renaming and deleting are each one saved edit that 撤销 takes back, and
     /// the profile holds them: an app opened later reads the same.
     @MainActor func testEachChangeIsSavedAndUndone() async throws {

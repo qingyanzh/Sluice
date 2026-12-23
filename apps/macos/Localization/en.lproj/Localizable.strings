@@ -4497,3 +4497,5 @@
 "正文过大、未传输完、已压缩或不是文本，将原样放行" = "The body is too large, still arriving, compressed or not text, and goes on as it is";
 "%lld 条 [Host] 记录未生效" = "[Host] entries not in use: %lld";
 "%@ 不是主机名" = "%@ is not a host name";
+"全部脚本已停用" = "All scripts are off";
+"所有脚本均不运行，包括来自模块的脚本。各脚本的开关保留，启用后按开关运行" = "No script runs, including those from modules. Each script keeps its own switch and follows it once scripts are on again";

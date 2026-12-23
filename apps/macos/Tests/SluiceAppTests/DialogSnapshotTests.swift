@@ -97,6 +97,7 @@ final class DialogSnapshotTests: XCTestCase {
             ("script-runs", editor, AnyView(try ScriptEditorFixture.runs(in: root))),
             ("script-new", editor, AnyView(ScriptEditorFixture.new(in: root))),
             ("scripts-page", CGSize(width: 820, height: 420), AnyView(ScriptsView().environment(try ScriptEditorFixture.core(in: root)))),
+            ("scripts-off", CGSize(width: 820, height: 420), AnyView(ScriptsView().environment(try ScriptEditorFixture.core(in: root, scripting: false)))),
             ("scripts-inspector", CGSize(width: 340, height: 900), AnyView(ScriptsInspectorPane(model: try ScriptEditorFixture.inspection()))),
         ]
         // English is longer: the editor's fields and its footer must hold it.
@@ -106,6 +107,7 @@ final class DialogSnapshotTests: XCTestCase {
                                     ("tokens-morning-english", CGSize(width: 568, height: 620), { Self.tokensBeforeAnyToday() }),
                                     ("extension-absent-english", CGSize(width: 568, height: 260), { Self.extensionNotInstalled() }),
                                     ("guard-none-english", CGSize(width: 568, height: 420), { AnyView(EgressGuardPage()) }),
+                                    ("scripts-off-english", CGSize(width: 568, height: 420), { AnyView(ScriptsView().environment(try ScriptEditorFixture.core(in: root, scripting: false))) }),
                                     ("exits-idle-english", CGSize(width: 568, height: 300), { Self.exits(card: 536) }),
                                     ("proxy-service-english", CGSize(width: 568, height: 620), { try Self.portsSet(in: root) })] as [(String, CGSize, () throws -> AnyView)] {
             try EnglishFixture.run {

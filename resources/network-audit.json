@@ -4080,13 +4080,6 @@
         ],
         [
           "async",
-          "count",
-          "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
-          1,
-          "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
-        ],
-        [
-          "async",
           "file",
           ".onChange(of: core.configRevision) { Task { await refresh() } }",
           1,
@@ -4140,6 +4133,13 @@
           "Task {",
           1,
           "742250f2cf5ba003b020978b57f74b2fea917c413e954c3f2d13ae0994ab7cb7"
+        ],
+        [
+          "async",
+          "setAll",
+          "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
+          1,
+          "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
         ]
       ]
     },
