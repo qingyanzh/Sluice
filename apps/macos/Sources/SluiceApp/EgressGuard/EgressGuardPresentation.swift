@@ -33,8 +33,8 @@ import SwiftUI
         let unverified = guards.first { $0.verdict == .attention && !$0.waiting }
         let checking = guards.contains(where: \.checking) && !guards.contains { $0.verdict == .ok }
         let (title, verdict, icon): (String, Verdict, String) =
-            settings.entries.isEmpty ? ("未设置守护", .neutral, "checkmark.shield.fill")
-            : core.state != .running ? ("未运行", .neutral, "checkmark.shield.fill")
+            settings.entries.isEmpty ? ("未设置守护", .neutral, "shield")
+            : core.state != .running ? ("未运行", .neutral, "shield")
             : state.statusError != nil ? ("状态读取失败", .attention, "exclamationmark.shield.fill")
             : problem ? ("出口异常", .problem, "exclamationmark.shield.fill")
             : waiting != nil ? (waiting ?? "", .attention, "wifi.exclamationmark")

@@ -17,15 +17,15 @@ struct NodesOverview: Equatable {
         used = rows.filter { !$0.users.isEmpty }.map { .init(id: $0.id, name: $0.name, groups: $0.users.joined(separator: L("、")), latency: $0.latency) }
         var byRegion: [String: (count: Int, best: Int?)] = [:]
         for row in rows {
+            // Without a region too, so the counts add up to the nodes above.
             let code = row.regionCode
-            guard !code.isEmpty else { continue }
             var region = byRegion[code] ?? (0, nil)
             region.count += 1
             if let latency = row.latency, latency >= 0, latency != LatencyValue.noRoundTrip { region.best = min(region.best ?? latency, latency) }
             byRegion[code] = region
         }
-        regions = byRegion.map { .init(code: $0.key, name: NodeRegionFilter.name($0.key), count: $0.value.count, best: $0.value.best) }
-            .sorted { ($0.best ?? .max, -$0.count, $0.code) < ($1.best ?? .max, -$1.count, $1.code) }
+        regions = byRegion.map { .init(code: $0.key, name: $0.key.isEmpty ? L("未识别地区") : NodeRegionFilter.name($0.key), count: $0.value.count, best: $0.value.best) }
+            .sorted { ($0.code.isEmpty ? 1 : 0, $0.best ?? .max, -$0.count, $0.code) < ($1.code.isEmpty ? 1 : 0, $1.best ?? .max, -$1.count, $1.code) }
     }
 }
 
@@ -71,8 +71,21 @@ struct NodesOverviewInspector: View {
                     HStack { Text(L("地区")); Spacer(); Text(L("最快")).font(DS.footnote).foregroundStyle(DS.ink2) }
                 }
             }
+            // The chart and the bars are drawn, not written: what their colours mean, once, here.
+            Section(L("图例")) {
+                legend(L("延迟图"), L("每个点是一个节点：蓝色正在使用，灰色未使用，红色测试失败"))
+                legend(L("24 小时可用率"), L("每格一小时：绿色为通过，红色为失败，浅灰为没有测试"))
+                legend(L("较慢"), L("往返延迟 200 ms 及以上"))
+            }
         }
         .formStyle(.cards)
+    }
+
+    private func legend(_ title: String, _ words: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: title).foregroundStyle(DS.ink)
+            Text(verbatim: words).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func reading(_ latency: Int?) -> some View {

@@ -292,6 +292,12 @@ final class ScriptTrialTests: XCTestCase {
         XCTAssertTrue(model.stoppedAtSyntax)
         XCTAssertEqual(model.jump?.line, 4)
         XCTAssertEqual(app.file("a.js"), "one")
+        // An edit is another source: the ordinary save, which checks it again.
+        model.source = "let = "
+        XCTAssertFalse(model.stoppedAtSyntax)
+        saved = await model.save()
+        XCTAssertTrue(!saved && model.stoppedAtSyntax)
+        model.source = "let ="
         saved = await model.save(despiteSyntax: true)
         XCTAssertTrue(saved)
         XCTAssertEqual(app.file("a.js"), "let =")

@@ -63,6 +63,9 @@ struct ScriptStatus: Decodable, Identifiable, Equatable {
     var last: ScriptRunStatus?
     /// Its latest runs, newest first (at most 20, kept across reloads; older cores send none).
     var history: [ScriptRunStatus]? = nil
+    /// The runs before the last one, newest first. The two come from one reading, yet the last is
+    /// left out by what it is, not by its place.
+    var earlierRuns: [ScriptRunStatus] { (history ?? []).filter { $0.key != last?.key } }
     var id: String { name }
     var condition: String { pattern ?? cronexp ?? event_name ?? "" }
     var canRun: Bool { type == "cron" && enabled }

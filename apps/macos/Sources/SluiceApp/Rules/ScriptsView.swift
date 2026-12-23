@@ -431,7 +431,7 @@ struct ScriptsInspectorPane: View {
                 LabeledContent("来源", value: model.configured.contains(script.name) ? L("配置文件") : L("来自模块"))
                     .appHelp(model.configured.contains(script.name) ? "" : L("来自模块，开关状态在内核重启前有效"))
                 if let hash = script.hash {
-                    LabeledContent("BLAKE3") { Text(verbatim: hash).font(DS.codeSmall).lineLimit(2).truncationMode(.middle).textSelection(.enabled) }
+                    LabeledContent("BLAKE3") { Text(verbatim: hash).font(DS.codeSmall).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }.appHelp(hash)
                 }
             }
             Section("最近一次运行") {
@@ -459,8 +459,9 @@ struct ScriptsInspectorPane: View {
             }
             // The runs before the last, newest first: when, how long, how it ended; a failure's
             // words on hover (the last run's are above).
-            if let earlier = script.history.map({ Array($0.dropFirst()) }), !earlier.isEmpty {
-                Section(L("运行记录")) {
+            let earlier = script.earlierRuns
+            if !earlier.isEmpty {
+                Section(L("更早的运行")) {
                     ForEach(Array(earlier.enumerated()), id: \.offset) { _, run in
                         LabeledContent {
                             HStack(spacing: 8) {

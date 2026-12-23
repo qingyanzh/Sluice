@@ -68,7 +68,7 @@ struct ScriptEditorRequest: Identifiable, Equatable {
     enum Conflict: Equatable { case changed, exists }
 
     var script: ScriptDefinition
-    var source: String
+    var source: String { didSet { if source != oldValue { stoppedAtSyntax = false } } }
     var sample = ScriptSample()
     /// Whether trial runs may reach the network. Off until asked for, and never remembered.
     var network = false
