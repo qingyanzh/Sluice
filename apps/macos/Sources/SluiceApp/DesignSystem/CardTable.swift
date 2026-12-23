@@ -667,7 +667,7 @@ final class CardTableView: NSTableView {
     override func mouseDown(with event: NSEvent) {
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
         tracking = true
-        super.mouseDown(with: event)
+        LostRelease.watch(event) { super.mouseDown(with: event) }
         tracking = false
         owner?.released()
     }
@@ -713,6 +713,31 @@ final class CardTableView: NSTableView {
     isolated deinit { clipObservers.forEach(NotificationCenter.default.removeObserver) }
 }
 
+/// A press whose release never arrives. Pressed as a text field gives up the keyboard, a table was now
+/// and then left waiting for a button already up: its row blue, nothing chosen, until the next click
+/// (the test VM, macOS 27.2; 3.0.5 too, more rarely). The release is then sent for it.
+@MainActor enum LostRelease {
+    /// Whether the button is down; a test, which has no hand on it, says so itself.
+    static var isDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+
+    static func watch(_ press: NSEvent, _ track: () -> Void) {
+        let place = press.locationInWindow, window = press.windowNumber, number = press.eventNumber, flags = press.modifierFlags, clicks = press.clickCount
+        var up = 0
+        let timer = Timer(timeInterval: 0.1, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                up = isDown() ? 0 : up + 1
+                // Long enough for the real one to be on its way.
+                guard up == 3, let release = NSEvent.mouseEvent(with: .leftMouseUp, location: place, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                windowNumber: window, context: nil, eventNumber: number, clickCount: clicks, pressure: 0) else { return }
+                NSApp.postEvent(release, atStart: false)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        track()
+        timer.invalidate()
+    }
+}
+
 /// A native table whose rows are `CardRowView`s, for lists drawn without SwiftUI cells (the
 /// panel's requests and log): the row under the pointer is marked, the one that moves under it
 /// when the list is read again too.
@@ -723,7 +748,7 @@ class HoverTableView: NSTableView {
     var released: (() -> Void)?
     override func mouseDown(with event: NSEvent) {
         tracking = true
-        super.mouseDown(with: event)
+        LostRelease.watch(event) { super.mouseDown(with: event) }
         tracking = false
         released?()
     }

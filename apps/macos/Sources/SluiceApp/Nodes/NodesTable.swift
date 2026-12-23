@@ -514,7 +514,7 @@ final class NodesTableView: NSTableView {
     private(set) var tracking = false
     override func mouseDown(with event: NSEvent) {
         tracking = true
-        super.mouseDown(with: event)
+        LostRelease.watch(event) { super.mouseDown(with: event) }
         tracking = false
     }
     private var pointerArea: NSTrackingArea?

@@ -276,8 +276,14 @@ struct DashboardRequestsView: View {
     private func connectFilters() {
         sources.change = { change in
             switch change {
-            case .grouping(let grouping): filters.grouping = grouping; filters.selectedGroup = nil; selection = nil
-            case .select(let key): filters.selectedGroup = key; selection = nil
+            // The list says its choice again when Esc or the keyboard leaves it: only another choice
+            // lets go of the request chosen (a row pressed after a search was let go at once).
+            case .grouping(let grouping):
+                guard grouping != filters.grouping else { return }
+                filters.grouping = grouping; filters.selectedGroup = nil; selection = nil
+            case .select(let key):
+                guard key != filters.selectedGroup else { return }
+                filters.selectedGroup = key; selection = nil
             case .kind(let kind): filters.kind = kind
             }
         }

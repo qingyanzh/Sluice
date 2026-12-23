@@ -43,7 +43,13 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         return ScriptEditorServices(
             profile: profile, current: { core.configPath }, readConfig: read,
             names: { Set(core.scriptStatus.map(\.name)).union(ScriptProfile.entries(in: read()).map(\.name)) },
-            check: { await core.checkScript($0, source: $1) },
+            check: {
+                let answer = await core.checkScript($0, source: $1)
+                // The window is drawn again with it, and a control pressed at that moment lost its
+                // click (允许联网 just after typing, test VM): it waits for the button to come up.
+                while NSEvent.pressedMouseButtons != 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+                return answer
+            },
             trial: { try await core.tryScript($0, source: $1, sample: $2, network: $3, limit: $4) },
             save: { text, over, undo in
                 let error = await core.editScripts(text, of: over, undo: undo)

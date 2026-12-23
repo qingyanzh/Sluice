@@ -69,7 +69,8 @@ import XCTest
         let window = FrontWindow(contentRect: NSRect(x: -10000, y: -10000, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.front = true
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: DashboardRequestsView(active: false).environment(core).defaultAppStorage(defaults))
+        let slot = PanelSourcesSlot()
+        window.contentView = NSHostingView(rootView: DashboardRequestsView(active: false).environment(\.panelSources, slot).environment(core).defaultAppStorage(defaults))
         window.orderFront(nil); wait(0.5)
         defer { window.close() }
         func find(in view: NSView?) -> RequestTableView? { view.flatMap { $0 as? RequestTableView ?? $0.subviews.lazy.compactMap { find(in: $0) }.first } }
@@ -79,6 +80,9 @@ import XCTest
             try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
         }
+        let real = LostRelease.isDown
+        defer { LostRelease.isDown = real }
+        LostRelease.isDown = { true }
         let up = try event(.leftMouseUp)
         // While the table follows the pointer only the modes of tracking run.
         RunLoop.main.add(Timer(timeInterval: 0.1, repeats: false) { _ in MainActor.assumeIsolated { core.connections = next } }, forMode: .common)
@@ -100,5 +104,20 @@ import XCTest
         wait(0.4)
         core.connections = try rows(900); wait(0.4)
         XCTAssertEqual(table.selectedRowIndexes, [2], "the page took the row the table shows")
+
+        // A press whose release never comes: the button is up, so the table ends it and the row is chosen.
+        LostRelease.isDown = { false }
+        table.deselectAll(nil); wait(0.3)
+        let began = Date()
+        table.mouseDown(with: try event(.leftMouseDown))
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+        wait(0.3)
+        XCTAssertEqual(table.selectedRowIndexes, [2], "a lost release does not leave the press hanging")
+
+        // The sidebar says its choice again as the keyboard leaves it: nothing was chosen anew.
+        try XCTUnwrap(slot.model).change(.select(nil)); wait(0.4)
+        XCTAssertEqual(table.selectedRowIndexes, [2], "the same source keeps the request")
+        try XCTUnwrap(slot.model).change(.select("nobody")); wait(0.4)
+        XCTAssertEqual(table.selectedRowIndexes, [], "another source lets it go")
     }
 }
