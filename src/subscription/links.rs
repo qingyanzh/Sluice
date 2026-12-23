@@ -226,6 +226,11 @@ fn parse_vmess(body: &str) -> Result<LinkNode> {
         server,
         alter_id: field("aid").and_then(|a| a.parse().ok()).unwrap_or(0),
     };
+    let pin = PINS.iter().chain(&["pinSHA256"]).find_map(|key| Some((*key, field(key)?)));
+    let def = match pin {
+        Some((key, pin)) => with_pin(def, &key.to_ascii_lowercase(), &pin)?,
+        None => def,
+    };
     let name = field("ps");
     // An alterId that is not a number is left at 0.
     let bad_aid = field("aid").is_some_and(|a| a.parse::<u16>().is_err());
@@ -328,10 +333,39 @@ fn parse_anytls(body: &str) -> Result<LinkNode> {
     Ok((l.name, def, l.query.unread()))
 }
 
-/// The certificate a link pins (`pinSHA256`, Xray's `pcs`), around its node: without it a link
-/// that also says `insecure=1` would accept any server.
+/// The certificate a link pins, around its node: without it a link that also says `insecure=1`
+/// would accept any server.
 fn pinned(def: ProxyDef, q: &Query) -> Result<ProxyDef> {
-    let Some((key, pin)) = ["pinsha256", "pcs"].into_iter().find_map(|key| Some((key, q.get(key).filter(|pin| !pin.is_empty())?))) else { return Ok(def) };
+    // `fingerprint` is as often the browser to look like.
+    let digest = q.map.get("fingerprint").is_some_and(|value| value.bytes().filter(u8::is_ascii_hexdigit).count() == 64);
+    let keys = PINS.into_iter().chain(digest.then_some("fingerprint"));
+    let found = keys.filter_map(|key| Some((key, q.get(key)?))).find(|(_, pin)| !pin.is_empty());
+    match found {
+        Some((key, pin)) => with_pin(def, key, pin),
+        None => Ok(def),
+    }
+}
+
+/// What links call the pin: Hysteria 2's own name, taken over by other clients, and Xray's.
+const PINS: [&str; 2] = ["pinsha256", "pcs"];
+
+/// Whether an option nothing read asks for a certificate to be pinned, under any other name.
+fn is_pin(key: &str) -> bool {
+    let name: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    PINS.contains(&name.as_str())
+        || ["pinned", "certsha", "certificatesha", "certfingerprint", "certificatefingerprint", "peercert", "publickeysha"]
+            .iter()
+            .any(|word| name.contains(word))
+}
+
+fn with_pin(def: ProxyDef, key: &str, pin: &str) -> Result<ProxyDef> {
+    if let ProxyDef::Vmess { tls: false, .. }
+    | ProxyDef::Vless { tls: false, reality: None, .. }
+    | ProxyDef::Socks5 { tls: false, .. }
+    | ProxyDef::HttpConnect { tls: false, .. } = &def
+    {
+        bail!("{key} on a node without TLS");
+    }
     let check = crate::proxy::server_check::ServerCheck::new(key, Some(pin), None)?;
     Ok(ProxyDef::TlsConfigured { inner: Box::new(def), options: crate::transport::TlsOptions { check, ..Default::default() } })
 }
@@ -381,6 +415,7 @@ fn parse_hysteria(body: &str) -> Result<LinkNode> {
         server: l.host,
         port: l.port,
     };
+    let def = pinned(def, q)?;
     Ok((l.name, def, l.query.unread()))
 }
 
@@ -455,6 +490,7 @@ fn parse_standard_proxy(scheme: &str, body: &str) -> Result<LinkNode> {
     } else {
         ProxyDef::HttpConnect { server, port, username, password, tls, sni, skip_cert_verify }
     };
+    let proxy = pinned(proxy, &query)?;
     Ok((name, proxy, query.unread()))
 }
 
@@ -465,7 +501,12 @@ pub fn parse_link(line: &str) -> Result<(Option<String>, ProxyDef)> {
 /// A link as a node, and the query options it is used without: those its parser did not
 /// read. A value Sluice cannot honour leaves the node out.
 pub(crate) fn parse_link_reporting(line: &str) -> Result<LinkNode> {
-    parse_link_exact(line)
+    let node = parse_link_exact(line)?;
+    // Left off, the node would trust a server its owner ruled out.
+    match node.2.iter().find(|key| is_pin(key)) {
+        Some(key) => bail!("unsupported proxy parameter(s): {key}"),
+        None => Ok(node),
+    }
 }
 
 fn parse_link_exact(line: &str) -> Result<LinkNode> {
@@ -499,8 +540,10 @@ fn parse_link_exact(line: &str) -> Result<LinkNode> {
                 link.query.get(&key);
                 params.insert(target, value);
             }
+            let def = ProxyDef::Tuic(crate::proxy::tuic::Tuic::parse(link.host, link.port, &mut params)?);
+            let def = pinned(def, &link.query)?;
             let unread = link.query.unread();
-            Ok((link.name, ProxyDef::Tuic(crate::proxy::tuic::Tuic::parse(link.host, link.port, &mut params)?), unread))
+            Ok((link.name, def, unread))
         }
         "juicity" => {
             let link = split_link(body)?;

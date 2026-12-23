@@ -577,6 +577,7 @@ async fn at_breakpoint(url: &str, json: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn a_message_at_a_breakpoint_goes_on_as_a_person_left_it() {
+    let _turn = crate::breakpoint::TURN.lock().await;
     let url = "http://pause.example/a";
     shared().set(br#"{"points":[{"pattern":"pause.example","request":true,"response":true}]}"#).unwrap();
     // "changed" as the request's body, "mine" as the response's.
@@ -592,9 +593,76 @@ async fn a_message_at_a_breakpoint_goes_on_as_a_person_left_it() {
     assert_eq!(answer, "418 content-length=4 x-mine=1 | mine");
     assert!(inspected.contains("Some(418)") && inspected.contains("changed") && inspected.contains("mine"), "{inspected}");
 
-    let ([answer, _], _) = tokio::join!(ask("[Rule]\nFINAL,DIRECT", ["", ""], post(url)), at_breakpoint(url, r#"{"action":"abort"}"#));
+    let url = "http://pause.example/stopped";
+    let ([answer, record], _) = tokio::join!(ask("[Rule]\nFINAL,DIRECT", ["", ""], post(url)), at_breakpoint(url, r#"{"action":"abort"}"#));
     assert!(answer.starts_with("403"), "{answer}");
+    assert_eq!(record, format!(r#"{url} Some(403) [] req="in" resp="" Some("stopped at a breakpoint")"#), "listed, though it was never sent");
     shared().set(br#"{"points":[]}"#).unwrap();
+}
+
+/// What the inspector shows of a header is cut; what goes on is not.
+#[tokio::test]
+async fn headers_nobody_changed_leave_a_breakpoint_whole() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let mut url = "http://long.example/a".to_string();
+    shared().set(br#"{"points":[{"pattern":"long.example","request":true}]}"#).unwrap();
+    let long = "c".repeat(6000);
+    let request =
+        Request::get(&url).header("cookie", &long).header("x-raw", HeaderValue::from_bytes(b"\xe9").unwrap()).header("x-a", "1").body(full(vec![])).unwrap();
+    let held_url = url.clone();
+    let person = async {
+        loop {
+            let list: serde_json::Value = serde_json::from_str(&shared().json()).unwrap();
+            if let Some(held) = list["held"].as_array().unwrap().iter().find(|held| held["url"] == held_url) {
+                let mut headers = held["headers"].clone();
+                headers[2][1] = "2".into();
+                let answer = serde_json::json!({"action": "continue", "headers": headers}).to_string();
+                assert!(shared().answer(held["id"].as_u64().unwrap(), answer.as_bytes()).unwrap());
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let place = shared().place(&url, Phase::Request).unwrap();
+    let (paused, ()) = tokio::join!(hold_request(place, request, &mut url), person);
+    let Paused::GoesOn(request) = paused.unwrap() else { panic!("stopped") };
+    assert_eq!(
+        (request.headers()["cookie"].len(), request.headers()["x-raw"].as_bytes(), &request.headers()["x-a"]),
+        (6000, &b"\xe9"[..], &"2".parse().unwrap())
+    );
+    shared().set(br#"{"points":[]}"#).unwrap();
+}
+
+/// A long poll's answer or a slow upload may never be complete: it is held without its body, and
+/// loses nothing of it.
+#[tokio::test(start_paused = true)]
+async fn a_body_that_does_not_end_does_not_keep_its_message() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let points = br#"{"points":[{"pattern":"stream.example","response":true}]}"#;
+    let place = || shared().place("http://stream.example/", Phase::Response).unwrap();
+    let endless = |sent: &'static str| {
+        let first = futures_util::stream::iter([Ok::<_, hyper::Error>(hyper::body::Frame::data(Bytes::from(sent)))]);
+        http_body_util::StreamBody::new(futures_util::StreamExt::chain(first, futures_util::stream::pending())).boxed()
+    };
+    let read = |kind: &'static str| async move {
+        let headers = HeaderMap::from_iter([(header::CONTENT_TYPE, HeaderValue::from_static(kind))]);
+        let started = tokio::time::Instant::now();
+        let (bytes, mut body) =
+            tokio::time::timeout(Duration::from_secs(60), body_to_hold(&place(), &headers, endless("data: 1"))).await.expect("ends").unwrap();
+        assert!(bytes.is_none());
+        assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), "data: 1");
+        started.elapsed()
+    };
+    shared().set(points).unwrap();
+    assert_eq!(read("text/event-stream; charset=utf-8").await, Duration::ZERO);
+    assert!(read("application/json").await <= Duration::from_secs(6));
+    // Nobody reads the breakpoints any more: the same as removing them.
+    let removed = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shared().set(br#"{"points":[]}"#).unwrap();
+    };
+    let (took, ()) = tokio::join!(read("application/json"), removed);
+    assert!(took < Duration::from_secs(1), "{took:?}");
 }
 
 /// The app sent these itself: the system refused every `http://` address, dropped a GET's body and
@@ -655,6 +723,7 @@ async fn a_websocket_is_relayed_and_its_messages_are_listed() {
 
 #[tokio::test]
 async fn a_poor_network_slows_and_fails_the_requests_it_is_set_for() {
+    let _turn = crate::breakpoint::TURN.lock().await;
     let slow = "http://poor.example/slow";
     // The answer is some 30 bytes: a third of a second at 100 a second.
     crate::conditions::shared().set(br#"{"pattern":"poor.example","latency_ms":200,"down":100}"#).unwrap();
@@ -662,6 +731,13 @@ async fn a_poor_network_slows_and_fails_the_requests_it_is_set_for() {
     let [answer, _] = ask(DIRECT, ["", ""], get(slow)).await;
     assert!(answer.contains("origin GET /slow"), "whole and unchanged: {answer}");
     assert!(started.elapsed() > Duration::from_millis(400), "{:?}", started.elapsed());
+    // Turned off, what still waits goes at once: 16 KB would take over two minutes.
+    let mut body = paced(full(vec![7; 16 << 10]), true);
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(first.len(), 12, "in parts, not a frame at a time");
+    crate::conditions::shared().set(b"null").unwrap();
+    let rest = tokio::time::timeout(Duration::from_secs(2), body.collect()).await.expect("no wait is left").unwrap().to_bytes();
+    assert_eq!(first.len() + rest.len(), 16 << 10);
     crate::conditions::shared().set(br#"{"pattern":"poor.example","fail_percent":100}"#).unwrap();
     let [answer, inspected] = ask(DIRECT, ["", ""], get(slow)).await;
     assert!(answer.starts_with("error: failed by") && inspected.contains("failed by"), "{answer} {inspected}");

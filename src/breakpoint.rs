@@ -19,6 +19,11 @@ const HOLD: Duration = Duration::from_secs(120);
 const LEASE: Duration = Duration::from_secs(10);
 /// A body larger than this goes on as it came; only its message's head can be changed.
 pub const MAX_BODY: usize = 2 << 20;
+/// How long a body may take to arrive before its message is held without it: a long poll or a slow
+/// upload is not over when its head is here, and may never be.
+const BODY_WAIT: Duration = Duration::from_secs(5);
+/// How often a wait looks whether somebody still reads the breakpoints.
+const CHECK: Duration = Duration::from_millis(500);
 /// Messages held at once: a page that loads a hundred things is not a hundred questions.
 const MAX_HELD: usize = 20;
 
@@ -92,12 +97,18 @@ struct State {
     points: Vec<Point>,
     seen: Option<Instant>,
     held: BTreeMap<u64, Held>,
+    /// Messages held or having their bodies read for it: each `Place` counts one.
+    places: usize,
     next: u64,
 }
 
 impl State {
     fn alive(&self) -> bool {
         self.seen.is_some_and(|seen| seen.elapsed() < LEASE)
+    }
+
+    fn wants(&self, url: &str, phase: Phase) -> bool {
+        self.alive() && self.points.iter().any(|point| point.matches(url, phase))
     }
 }
 
@@ -120,36 +131,72 @@ impl Drop for Listed<'_> {
     }
 }
 
-impl Breakpoints {
-    /// Whether a message is to be held: asked before its body is read.
-    pub fn wants(&self, url: &str, phase: Phase) -> bool {
-        let state = self.0.lock();
-        state.alive() && state.held.len() < MAX_HELD && state.points.iter().any(|point| point.matches(url, phase))
+/// One of the `MAX_HELD` places, taken before the message's body is read: requests that arrive
+/// together would all find room if only the ones already waiting counted.
+pub struct Place<'a> {
+    points: &'a Breakpoints,
+    url: String,
+    phase: Phase,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.points.0.lock().places -= 1;
+    }
+}
+
+impl Place<'_> {
+    /// Ends when the message's body is not worth waiting for any longer.
+    pub async fn body_given_up(&self) {
+        let deadline = tokio::time::Instant::now() + BODY_WAIT;
+        while tokio::time::Instant::now() < deadline && self.points.0.lock().wants(&self.url, self.phase) {
+            tokio::time::sleep(CHECK).await;
+        }
     }
 
     /// Waits for the answer to `message`.
-    pub async fn hold(&self, phase: Phase, message: Message) -> Answer {
+    pub async fn hold(self, message: Message) -> Answer {
         let (answer, mut answered) = oneshot::channel();
         let id = {
-            let mut state = self.0.lock();
+            let mut state = self.points.0.lock();
+            if !state.wants(&self.url, self.phase) {
+                return Answer::Unchanged;
+            }
             state.next += 1;
             let id = state.next;
-            state.held.insert(id, Held { phase, message, since: Instant::now(), answer });
+            state.held.insert(id, Held { phase: self.phase, message, since: Instant::now(), answer });
             id
         };
-        let _listed = Listed(self, id);
+        let _listed = Listed(self.points, id);
         crate::live::publish("breakpoints", "{}");
         let deadline = tokio::time::Instant::now() + HOLD;
         loop {
             tokio::select! {
                 answer = &mut answered => return answer.unwrap_or(Answer::Unchanged),
-                () = tokio::time::sleep(Duration::from_millis(500)) => {
-                    if !self.0.lock().alive() || tokio::time::Instant::now() >= deadline {
+                () = tokio::time::sleep(CHECK) => {
+                    if !self.points.0.lock().alive() || tokio::time::Instant::now() >= deadline {
                         return Answer::Unchanged;
                     }
                 }
             }
         }
+    }
+}
+
+impl Breakpoints {
+    /// Whether a message of `url` would be held, were there room.
+    pub fn wants(&self, url: &str, phase: Phase) -> bool {
+        self.0.lock().wants(url, phase)
+    }
+
+    /// A place for a message that is to be held; `None` lets it pass.
+    pub fn place(&self, url: &str, phase: Phase) -> Option<Place<'_>> {
+        let mut state = self.0.lock();
+        if state.places >= MAX_HELD || !state.wants(url, phase) {
+            return None;
+        }
+        state.places += 1;
+        Some(Place { points: self, url: url.to_string(), phase })
     }
 
     /// Replaces the breakpoints; an empty list lets everything held go on.
@@ -267,12 +314,37 @@ pub fn header_map(headers: &[(String, String)]) -> Result<http::HeaderMap> {
     Ok(map)
 }
 
+/// `original` with what a person changed. A header left alone keeps its bytes: a value that is not
+/// UTF-8 was shown to them as text, and that text is not the value.
+pub fn edited_headers(original: &http::HeaderMap, edited: &[(String, String)]) -> Result<http::HeaderMap> {
+    let shown = header_list(original);
+    let mut kept: Vec<_> = shown.iter().zip(original.values()).map(Some).collect();
+    let mut map = http::HeaderMap::new();
+    for pair in edited {
+        let same = kept.iter_mut().find(|slot| slot.is_some_and(|((name, text), _)| name.eq_ignore_ascii_case(&pair.0) && *text == pair.1));
+        let value = match same.and_then(Option::take) {
+            Some((_, value)) => value.clone(),
+            None => http::HeaderValue::from_bytes(pair.1.as_bytes()).context("header value")?,
+        };
+        map.append(http::HeaderName::from_bytes(pair.0.as_bytes()).context("header name")?, value);
+    }
+    Ok(map)
+}
+
+/// Tests that set the shared breakpoints or network conditions take turns.
+#[cfg(test)]
+pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn message() -> Message {
         Message { method: "GET".into(), url: "https://a.test/x".into(), status: None, headers: vec![("a".into(), "1".into())], body: Some(b"hi".to_vec()) }
+    }
+
+    async fn hold(points: &Breakpoints) -> Answer {
+        points.place("https://a.test/x", Phase::Request).unwrap().hold(message()).await
     }
 
     fn set(points: &Breakpoints) {
@@ -315,7 +387,7 @@ mod tests {
             assert!(points.answer(id, br#"{"action":"continue","headers":[["b","2"]],"base64":"eW8="}"#).unwrap());
             assert!(!points.answer(id, br#"{"action":"abort"}"#).unwrap(), "answered once");
         };
-        let (got, ()) = tokio::join!(points.hold(Phase::Request, message()), answer);
+        let (got, ()) = tokio::join!(hold(&points), answer);
         assert_eq!(got, Answer::Changed(Message { headers: vec![("b".into(), "2".into())], body: Some(b"yo".to_vec()), ..message() }));
     }
 
@@ -327,7 +399,7 @@ mod tests {
             held(&points).await;
             points.0.lock().seen = Instant::now().checked_sub(LEASE);
         };
-        let (got, ()) = tokio::join!(points.hold(Phase::Request, message()), lapse);
+        let (got, ()) = tokio::join!(hold(&points), lapse);
         assert_eq!(got, Answer::Unchanged);
         assert!(!points.wants("https://a.test/x", Phase::Request));
         assert!(points.json().contains(r#""points":[]"#));
@@ -338,9 +410,38 @@ mod tests {
         let points = Breakpoints::default();
         set(&points);
         let start = tokio::time::Instant::now();
-        assert_eq!(points.hold(Phase::Request, message()).await, Answer::Unchanged);
+        assert_eq!(hold(&points).await, Answer::Unchanged);
         assert!((HOLD..HOLD + Duration::from_secs(1)).contains(&start.elapsed()));
         assert!(points.0.lock().held.is_empty());
+    }
+
+    #[test]
+    fn a_place_is_taken_before_the_body_is_read_and_given_back() {
+        let points = Breakpoints::default();
+        set(&points);
+        let place = || points.place("https://a.test/x", Phase::Request);
+        let places: Vec<_> = (0..30).filter_map(|_| place()).collect();
+        assert_eq!(places.len(), MAX_HELD);
+        drop(places);
+        assert!(place().is_some());
+        assert_eq!(points.0.lock().places, 0);
+    }
+
+    #[test]
+    fn only_a_changed_header_is_written_anew() {
+        let mut original = http::HeaderMap::new();
+        let raw = http::HeaderValue::from_bytes(b"caf\xe9").unwrap();
+        original.append("x-raw", raw.clone());
+        original.append("x-twice", "1".parse().unwrap());
+        original.append("x-twice", "2".parse().unwrap());
+        let mut edited = header_list(&original);
+        edited[2].1 = "3".into();
+        edited.push(("X-New".into(), "é".into()));
+        let map = edited_headers(&original, &edited).unwrap();
+        assert_eq!(map["x-raw"], raw, "not the text it was shown as");
+        assert_eq!(map.get_all("x-twice").iter().collect::<Vec<_>>(), ["1", "3"]);
+        assert_eq!(map["x-new"].as_bytes(), "é".as_bytes());
+        assert_eq!(map.len(), 4);
     }
 
     #[tokio::test]
@@ -351,10 +452,10 @@ mod tests {
             held(&points).await;
             points.set(br#"{"points":[]}"#).unwrap();
         };
-        let (got, ()) = tokio::join!(points.hold(Phase::Request, message()), clear);
+        let (got, ()) = tokio::join!(hold(&points), clear);
         assert_eq!(got, Answer::Unchanged);
         set(&points);
-        let left = tokio::time::timeout(Duration::from_millis(50), points.hold(Phase::Request, message())).await;
+        let left = tokio::time::timeout(Duration::from_millis(50), hold(&points)).await;
         assert!(left.is_err());
         assert!(points.0.lock().held.is_empty());
     }

@@ -3,7 +3,7 @@ use super::*;
 
 /// The first address of each family a name has. A range is compared with its own family's: which
 /// family answers first differs from one lookup to the next, and the rule must not.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct Addresses {
     v4: Option<IpAddr>,
     v6: Option<IpAddr>,
@@ -33,6 +33,15 @@ impl Addresses {
     fn within(&self, cidr: &crate::rule::Cidr) -> bool {
         self.any(|ip| cidr.contains(ip))
     }
+}
+
+/// Answers that hold for every rule one connection is compared with.
+#[derive(Default)]
+pub(super) struct Seen {
+    scripts: HashMap<(String, bool), bool>,
+    /// By the section (its address), whether it may look names up, and the addresses known on the way in: a
+    /// section several lines lead to is compared once, not once per path.
+    sections: HashMap<(usize, bool, Option<Addresses>), bool>,
 }
 
 impl Router {
@@ -66,7 +75,7 @@ impl Router {
 
     async fn first_matching_rule(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
         let mut resolved = None;
-        let mut script_cache = HashMap::new();
+        let mut seen = Seen::default();
         let domain = ctx.sniffed_domain.as_deref().or(match &target.host {
             Host::Domain(name) => Some(name.as_str()),
             Host::Ip(_) => None,
@@ -91,7 +100,7 @@ impl Router {
                     crate::dns::privacy::using(
                         self.dns(),
                         crate::dns::privacy::Cause::new("rule_match", format!("{rule},{}", rule.policy)),
-                        self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache),
+                        self.eval(&rule.matcher, target, ctx, &mut resolved, &mut seen),
                     )
                     .await
                 }
@@ -110,9 +119,9 @@ impl Router {
     #[cfg(test)]
     pub(super) async fn match_rule_in_order(&self, target: &Target, ctx: &ConnInfo) -> &Rule {
         let mut resolved = None;
-        let mut script_cache = HashMap::new();
+        let mut seen = Seen::default();
         for rule in &self.rules {
-            if self.eval(&rule.matcher, target, ctx, &mut resolved, &mut script_cache).await {
+            if self.eval(&rule.matcher, target, ctx, &mut resolved, &mut seen).await {
                 return rule;
             }
         }
@@ -152,7 +161,7 @@ impl Router {
         target: &'a Target,
         ctx: &'a ConnInfo,
         resolved: &'a mut Option<Addresses>,
-        script_cache: &'a mut HashMap<(String, bool), bool>,
+        seen: &'a mut Seen,
     ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
         Box::pin(async move {
             let domain = ctx.sniffed_domain.as_deref().or(match &target.host {
@@ -165,7 +174,7 @@ impl Router {
                         return false;
                     }
                     let key = (name.clone(), *requires_resolve);
-                    if let Some(value) = script_cache.get(&key) {
+                    if let Some(value) = seen.scripts.get(&key) {
                         return *value;
                     }
                     let ip = if *requires_resolve { Self::ip_of(target, false, resolved).await } else { resolved.and_then(|found| found.first()) };
@@ -175,7 +184,7 @@ impl Router {
                         "listenPort":ctx.in_port,"protocol":ctx.proto.name(),"processPath":ctx.known_owner().and_then(|o| o.path.as_deref()),
                         "userAgent":null,"url":ctx.url,"dnsResult":ip.map(|ip| ip.to_string())});
                     let result = self.scripts.run_named(name, "rule", serde_json::json!({"$request":request})).await.value["matched"].as_bool() == Some(true);
-                    script_cache.insert(key, result);
+                    seen.scripts.insert(key, result);
                     result
                 }
                 Matcher::Final => true,
@@ -226,7 +235,7 @@ impl Router {
                 }
                 Matcher::And(v) => {
                     for sub in v {
-                        if !self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
+                        if !self.eval(sub, target, ctx, &mut *resolved, seen).await {
                             return false;
                         }
                     }
@@ -234,14 +243,18 @@ impl Router {
                 }
                 Matcher::Or(v) => {
                     for sub in v {
-                        if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
+                        if self.eval(sub, target, ctx, &mut *resolved, seen).await {
                             return true;
                         }
                     }
                     false
                 }
-                Matcher::Not(sub) => !self.eval(sub, target, ctx, resolved, script_cache).await,
+                Matcher::Not(sub) => !self.eval(sub, target, ctx, resolved, seen).await,
                 Matcher::RuleSet { set, no_resolve } => {
+                    let key = (Arc::as_ptr(set) as usize, *no_resolve, *resolved);
+                    if let Some(hit) = set.inline.and_then(|_| seen.sections.get(&key)) {
+                        return *hit;
+                    }
                     let (domain_hit, has_ip, others) = {
                         let data = set.data.read();
                         (domain.is_some_and(|name| data.match_domain(name)), data.has_ip_rules(), data.others())
@@ -253,12 +266,17 @@ impl Router {
                     // answer, a GEOIP line or a set inside looks nothing up.
                     let mut unresolved = resolved.or(Some(Addresses::default()));
                     let resolved = if *no_resolve { &mut unresolved } else { resolved };
+                    let mut hit = false;
                     for sub in others.iter() {
-                        if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
-                            return true;
+                        hit = self.eval(sub, target, ctx, &mut *resolved, seen).await;
+                        if hit {
+                            break;
                         }
                     }
-                    false
+                    if set.inline.is_some() {
+                        seen.sections.insert(key, hit);
+                    }
+                    hit
                 }
             }
         })

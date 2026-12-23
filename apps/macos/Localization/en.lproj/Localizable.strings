@@ -4050,7 +4050,6 @@
 "地址的一部分，或用 * 匹配整个地址" = "Part of an address, or all of it with *";
 "在所选请求的地址设断点" = "Break at the selected request’s address";
 "剩余等待时间" = "Time left to wait";
-"正文过大、已压缩或不是文本，将原样放行" = "The body is too large, compressed or not text, and goes on as it is";
 "阻止" = "Block";
 "不再继续，应用会收到错误" = "It goes no further; the app gets an error";
 "原样放行" = "Continue Unchanged";
@@ -4495,3 +4494,6 @@
 "已切换到其他配置，脚本未保存。切换回“%@”后再保存" = "Another profile is in use now, so the script was not saved. Switch back to “%@” to save it";
 "已撤销“%@”，但未能应用" = "Undid “%@”, but it could not be applied";
 "已重做“%@”，但未能应用" = "Redid “%@”, but it could not be applied";
+"正文过大、未传输完、已压缩或不是文本，将原样放行" = "The body is too large, still arriving, compressed or not text, and goes on as it is";
+"%lld 条 [Host] 记录未生效" = "[Host] entries not in use: %lld";
+"%@ 不是主机名" = "%@ is not a host name";

@@ -6149,7 +6149,7 @@
           "spawn_triggers",
           "tokio::spawn(async move {",
           1,
-          "b8a5bb912cdd578d94aa7f3f164ce6f84954051a04ad9101e11f72d7e232af15"
+          "ee153c6daedc3c7731df94ea990d6b912466ce94a133e68a206080c3c76bf378"
         ],
         [
           "network-read",

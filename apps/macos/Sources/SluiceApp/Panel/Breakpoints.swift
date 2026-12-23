@@ -19,7 +19,7 @@ struct HeldMessage: Decodable, Equatable, Identifiable {
     let url: String
     let status: Int?
     let headers: [[String]]
-    /// Nil when it is too large to change.
+    /// Nil when it is too large to change, or was still arriving.
     let base64: String?
     let remainingMs: Int
     enum CodingKeys: String, CodingKey { case id, phase, method, url, status, headers, base64; case remainingMs = "remaining_ms" }
@@ -228,7 +228,7 @@ struct BreakpointsSheet: View {
                         } else { SheetField(label: "状态码", prompt: "200", text: value.status).frame(width: 96) }
                         SheetField(label: "头", prompt: "名称: 值，每行一个", text: value.headers, multiline: true)
                         if draft.editsBody { SheetField(label: "正文", prompt: "无正文", text: value.body, multiline: true) }
-                        else { Text(L("正文过大、已压缩或不是文本，将原样放行")).font(DS.footnote).foregroundStyle(DS.ink2) }
+                        else { Text(L("正文过大、未传输完、已压缩或不是文本，将原样放行")).font(DS.footnote).foregroundStyle(DS.ink2) }
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)

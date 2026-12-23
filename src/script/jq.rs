@@ -15,7 +15,7 @@ pub(super) const KIND: &str = "jq";
 /// The longest filter read. Its nesting is what the parser recurses on.
 const MAX_FILTER: usize = 8 * 1024;
 /// Enough for a filter of `MAX_FILTER` opening brackets in a debug build.
-const PARSER_STACK: usize = 256 << 20;
+const STACK: usize = 256 << 20;
 /// JSON nested deeper than this is left alone: reading it recurses.
 const MAX_DEPTH: usize = 512;
 const LIMIT: Duration = Duration::from_secs(1);
@@ -35,6 +35,15 @@ fn compile(code: &str) -> Result<Filter> {
     })
 }
 
+/// Runs `work` where the deepest filter fits. The kernel's check and the worker both do: a filter the
+/// check let through would otherwise end the worker at every body.
+fn with_stack<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, work)?;
+        thread.join().map_err(|_| anyhow!("jq filter cannot be read"))?
+    })
+}
+
 /// Whether `code` is a filter that can run. The same ones are asked about on every reload.
 pub fn check(code: &str) -> Result<()> {
     static GOOD: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -43,10 +52,7 @@ pub fn check(code: &str) -> Result<()> {
     if GOOD.lock().as_ref().is_some_and(|good| good.contains(code)) {
         return Ok(());
     }
-    std::thread::scope(|scope| {
-        let checked = std::thread::Builder::new().stack_size(PARSER_STACK).spawn_scoped(scope, || compile(code).map(drop))?;
-        checked.join().map_err(|_| anyhow!("jq filter cannot be read"))?
-    })?;
+    with_stack(|| compile(code).map(drop))?;
     let mut good = GOOD.lock();
     let good = good.get_or_insert_default();
     if good.len() >= 1024 {
@@ -129,7 +135,7 @@ pub(super) fn serve(job: &WorkerJob) -> Output {
     use std::sync::atomic::Ordering;
     let started = Instant::now();
     DEADLINE.store(crate::live::now_ms() + job.limit_ms, Ordering::Relaxed);
-    let result = apply(job.source.as_deref().unwrap_or_default(), job.globals["body"].as_str().unwrap_or_default());
+    let result = with_stack(|| apply(job.source.as_deref().unwrap_or_default(), job.globals["body"].as_str().unwrap_or_default()));
     DEADLINE.store(0, Ordering::Relaxed);
     let (body, error) = match result {
         Ok(body) => (body, None),

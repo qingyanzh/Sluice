@@ -335,8 +335,9 @@ pub struct RuleSet {
     pub geosite_tag: Option<String>,
     pub download_via: Option<String>,
     pub geoip_tag: Option<String>,
-    /// What a `[Ruleset <name>]` section holds: its rules are here already, nothing is loaded.
-    pub(crate) inline: Option<Arc<str>>,
+    /// The digest of what a `[Ruleset <name>]` section holds: its rules are here already, nothing
+    /// is loaded.
+    pub(crate) inline: Option<[u8; 32]>,
     pub data: RwLock<SetData>,
     /// Times a rule matched through this set since it was loaded.
     pub hits: std::sync::atomic::AtomicU64,
@@ -392,7 +393,7 @@ impl RuleSet {
         })
     }
 
-    fn with_inline(name: &str, inline: Option<Arc<str>>) -> Arc<Self> {
+    fn with_inline(name: &str, inline: Option<[u8; 32]>) -> Arc<Self> {
         Arc::new(RuleSet {
             source: name.into(),
             kind: SetKind::Rules,

@@ -39,7 +39,7 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | VMess 旧头部 | 不写 `vmess-aead` 时用旧头部 | 不写时用 AEAD，旧头部要写 `alter-id` | 现在的服务端都要求 AEAD，按 Surge 的缺省反而连不上 | 不跟随 |
 | VLESS | Vision、REALITY、XHTTP、VLESS Encryption | 前三项有 | 加密是新功能，忽略它等于连不上 | Encryption 待做；遇到时跳过节点 |
 | `sni=off` | 不发送 SNI | TLS、Hysteria 2、TUIC 都支持（`transport.rs` 的 `sni_off`） | 原来把 `off` 当成域名发出去 | 已补 |
-| `server-cert-fingerprint-sha256` | 固定服务器证书，取代常规校验 | 相同，写法一致；另认 Clash 的 `fingerprint`、分享链接的 `pinSHA256` 与 `pcs`（`proxy/server_check.rs`）。只比对服务器自己的证书，不比对签发者 | 自签证书的 Hysteria 2、TUIC 常用。指纹不符一律拒绝，同时写了 `skip-cert-verify` 也不放宽；握手签名照常校验 | 已补 |
+| `server-cert-fingerprint-sha256` | 固定服务器证书，取代常规校验 | 相同，写法一致；另认 Clash 的 `fingerprint`、分享链接的 `pinSHA256` 与 `pcs`（`proxy/server_check.rs`；VMess、TUIC、Hysteria 1、HTTPS 链接同样认，其他写法的固定参数或没有 TLS 的节点则跳过）。只比对服务器自己的证书，不比对签发者 | 自签证书的 Hysteria 2、TUIC 常用。指纹不符一律拒绝，同时写了 `skip-cert-verify` 也不放宽；握手签名照常校验 | 已补 |
 | `server-cert-verify-name` | 用另一个名字校验证书 | 相同；写了 `skip-cert-verify` 时不起作用 | — | 已补 |
 | `client-cert`、`ech-config` | 客户端证书、ECH | 没有；遇到时跳过节点，节点页的订阅行写跳过数量，检查器写原因和节点名 | 少见；忽略会连不上或暴露 SNI | 待需求 |
 | `client-fingerprint` | 复刻 Safari 26、Chromium 155 的 ClientHello | `none` 或近似 Chrome（`transport.rs` 的 `tls_crypto_provider`） | `chromium-*` 按近似 Chrome 处理。逐字节复刻要换 TLS 库 | 不做 |
@@ -61,7 +61,7 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | --- | --- | --- | --- | --- |
 | 类型 | select、url-test、fallback、load-balance、smart、subnet | 相同，另有 relay（`config/group.rs` 的 `GroupKind`） | — | 有 |
 | url-test 比较什么 | 复用连接上第二次请求的耗时 | 相同，另可选首次响应（`LatencyMetric`） | — | 有 |
-| 换网后重测 | 网络变化使结果失效 | 唤醒和清醒时换网都重建并重测（`reload.rs` 的 `renew_on_network`） | 原来清醒时换网要等到下个测试周期 | 已补 |
+| 换网后重测 | 网络变化使结果失效 | 唤醒和清醒时换网都重建并重测（`reload.rs` 的 `renew_on_network`）；旧地址上的连接在新会话就绪后才关，应用重连不会回到旧会话 | 原来清醒时换网要等到下个测试周期 | 已补 |
 | `timeout`（按延迟过滤） | 超过即视为不可用 | 没有 | fallback 里“太慢就换”有用，但 url-test 和 smart 已覆盖多数情况 | 待做 |
 | `evaluate-before-use` | 首次使用前等测试完 | 没有；内核启动后立即测试用得到的组（`router/health.rs`） | 只差启动后几秒 | 不做 |
 | `persistent` | 按目标域名固定节点 | 相同，另有三种策略（`BalanceStrategy`） | — | 有 |
@@ -111,7 +111,7 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | `dns-server = system, 地址` | 两者都问 | 去掉 `system`，只问写明的 | 跟随会把现有配置的查询多发给网络运营商 | 不跟随 |
 | `encrypted-dns-follow-outbound-mode` | 有 | 有，另可按 `[DNS Rule]` 指定出口 | — | 有 |
 | 跳过加密 DNS 的证书校验 | 有 | 没有 | 不安全 | 不做 |
-| `[Host]` 地址、通配符、`server:`、`script:` | 有 | 有（`dns/hosts.rs`）；完整名字先于通配符 | Surge 按书写顺序 | 有 |
+| `[Host]` 地址、通配符、`server:`、`script:` | 有 | 有（`dns/hosts.rs`）；完整名字先于通配符；名字带端口、路径或无法识别的规则集时跳过该行并发通知（`host.line_ignored`） | Surge 按书写顺序 | 有 |
 | `[Host]` 别名 | `a = b`，可带 `server:` | 相同（`HostValue::Alias`） | 原来报错，模块常用 | 已补 |
 | `[Host]` 里的规则集 | `DOMAIN-SET:`、`RULE-SET:` | 指定服务器时变成 DNS 规则（`config.rs`） | 原来当成域名，静默不生效 | 已补 |
 | `/etc/hosts` | 默认读取 | 没有 | 开发者常改它；增强模式下系统仍先读它，只差系统代理模式 | 待做 |
@@ -127,7 +127,7 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | --- | --- | --- | --- | --- |
 | URL 重写 | `header`、302、307、`reject`；不写类型即 `header` | 相同，另有四种空应答（`rewrite.rs`） | — | 已补 |
 | 头重写 | 增、删、替换、正则替换 | 同左 | — | 已补 |
-| 正文重写 | 正则，可连写多组；jq | 同左；jq 在脚本子进程里运行，限 1 秒和 512 MB | 网络扩展后端没有子进程，jq 不生效 | 已补 |
+| 正文重写 | 正则，可连写多组；jq | 同左；jq 在脚本子进程里运行，限 1 秒和 512 MB；正则替换的结果限 32 MB，超出则原样放行 | 网络扩展后端没有子进程，jq 不生效 | 已补 |
 | Map Local | 选项用空格分隔；`file`、`text`、`tiny-gif`、`base64`；缺省 `file` | 空格和逗号都认（`map_local.rs`） | 只有一个选项的行按旧含义当文本，Surge 当文件 | 已补 |
 | 解密主机列表 | 通配符、排除、`:端口`、`:0`、`<ip-address>` 等 | 相同（`mitm.rs` 的 `HostPat`）；排除不分先后 | `:0` 和尖括号写法原来不匹配任何主机 | 已补 |
 | 证书 | p12、钥匙串条目、指定主机用自己的证书 | p12 或证书加私钥 | 调试自己的应用时才需要自带证书 | 不做 |

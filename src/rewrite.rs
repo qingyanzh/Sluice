@@ -82,7 +82,12 @@ pub struct BodyRewrite {
     pub response: bool,
     pub re: Regex,
     pub op: BodyOp,
+    /// When a body it could not change was last logged; a page may send hundreds of them.
+    logged: std::sync::Arc<parking_lot::Mutex<Option<std::time::Instant>>>,
 }
+
+/// How often one entry's failures are logged.
+const LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[derive(Debug, Clone)]
 pub enum BodyOp {
@@ -309,7 +314,13 @@ impl BodyRewrite {
             let (pattern, filter) = rest.split_once(char::is_whitespace).ok_or_else(|| anyhow!("expected `{word} url-regex 'filter'`"))?;
             let filter = unquoted(filter.trim())?;
             crate::script::jq::check(&filter)?;
-            return Ok(BodyRewrite { entry, response: word == "http-response-jq", re: regex(&tokens(pattern)?.concat())?, op: BodyOp::Jq(filter) });
+            return Ok(BodyRewrite {
+                entry,
+                response: word == "http-response-jq",
+                re: regex(&tokens(pattern)?.concat())?,
+                op: BodyOp::Jq(filter),
+                logged: Default::default(),
+            });
         }
         let mut t = tokens(text)?;
         let response = direction(&mut t);
@@ -317,7 +328,19 @@ impl BodyRewrite {
             bail!("expected `http-request|http-response url-regex pattern replacement [pattern replacement...]`");
         }
         let pairs = t[1..].chunks(2).map(|p| Ok((regex(&p[0])?, p[1].clone()))).collect::<Result<_>>()?;
-        Ok(BodyRewrite { entry, response, re: regex(&t[0])?, op: BodyOp::Replace(pairs) })
+        Ok(BodyRewrite { entry, response, re: regex(&t[0])?, op: BodyOp::Replace(pairs), logged: Default::default() })
+    }
+
+    /// What to log of a body it left as it was, unless it was said a moment ago. Only the host: the
+    /// address may carry a token, and a filter's error repeats what the body holds.
+    fn skipped(&self, url: &str) -> Option<String> {
+        let mut logged = self.logged.lock();
+        if logged.is_some_and(|at| at.elapsed() < LOG_EVERY) {
+            return None;
+        }
+        *logged = Some(std::time::Instant::now());
+        let host = url.parse::<http::Uri>().ok().and_then(|uri| uri.host().map(str::to_string)).unwrap_or_default();
+        Some(format!("[Body Rewrite] {}: could not change a body of {host}; it goes on as it was", self.entry.line))
     }
 
     /// The body after this entry, or why it is left as it was.
@@ -333,17 +356,47 @@ impl BodyRewrite {
 /// each double every character would otherwise take all the memory there is.
 const MAX_REPLACED: usize = 32 << 20;
 
+/// `to` in pieces that name one group at most, so that expanding one adds no more than a match.
+fn expansion_steps(to: &str) -> Vec<&str> {
+    let mut steps = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while let Some(found) = to[at..].find('$') {
+        let dollar = at + found;
+        let after = &to[dollar + 1..];
+        if dollar > start {
+            steps.push(&to[start..dollar]);
+        }
+        start = dollar;
+        // `$$` is one dollar, and what is in braces is a name whatever it contains.
+        at = dollar
+            + 1
+            + if after.starts_with('$') {
+                1
+            } else if after.starts_with('{') {
+                after.find('}').unwrap_or(0)
+            } else {
+                0
+            };
+    }
+    steps.push(&to[start..]);
+    steps
+}
+
 /// As `Regex::replace_all`, but a result over `MAX_REPLACED` is an error.
 fn replace_all(re: &regex::Regex, text: &str, to: &str) -> Result<String> {
+    let steps = expansion_steps(to);
     let mut out = String::new();
     let mut end = 0;
     for found in re.captures_iter(text) {
         let whole = found.get(0).expect("the whole match");
         out.push_str(&text[end..whole.start()]);
-        found.expand(to, &mut out);
         end = whole.end();
-        if out.len() + (text.len() - end) > MAX_REPLACED {
-            bail!("the replaced body would be over {} MB", MAX_REPLACED >> 20);
+        // Step by step: one match of the whole body, named a hundred times, is a hundred bodies.
+        for step in &steps {
+            found.expand(step, &mut out);
+            if out.len() + (text.len() - end) > MAX_REPLACED {
+                bail!("the replaced body would be over {} MB", MAX_REPLACED >> 20);
+            }
         }
     }
     out.push_str(&text[end..]);
@@ -410,7 +463,11 @@ impl Rewrites {
         for r in self.body_matches(response, url) {
             match r.apply(scripts, &text).await {
                 Ok(next) => text = next,
-                Err(error) => log::warn!("{url}: body rewrite skipped: {error:#}"),
+                Err(_) => {
+                    if let Some(message) = r.skipped(url) {
+                        log::warn!("{message}");
+                    }
+                }
             }
         }
         text.into_bytes()
@@ -428,6 +485,28 @@ mod tests {
         assert_eq!(replace_all(&regex::Regex::new("x").unwrap(), "ab", "y").unwrap(), "ab");
         assert_eq!(replace_all(&regex::Regex::new("$").unwrap(), "ab", "!").unwrap(), "ab!");
         assert!(replace_all(&every, &"a".repeat(1 << 20), &"$0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn one_match_expands_in_steps_that_mean_the_same() {
+        let re = regex::Regex::new("(?s)^(?P<all>.*)$").unwrap();
+        for to in ["", "$", "$$", "a$$1b", "$0$1$all", "${all}x${a$b}$9", "${open$1", "é$1é$$$0", "$1x${1}x", "$$$$1", "$ $1 {$0}"] {
+            assert_eq!(replace_all(&re, "text", to).unwrap(), re.replace_all("text", to), "{to}");
+            assert!(expansion_steps(to).iter().all(|step| step.matches('$').count() <= 1 || step.contains("$$") || step.contains("${")), "{to}");
+        }
+        // Expanded whole, this one match would first take a hundred times the body.
+        let steps = expansion_steps("$0$1-$all").len();
+        assert_eq!(steps, 3);
+        assert!(replace_all(&re, &"a".repeat(1 << 20), &"$0".repeat(100)).is_err());
+    }
+
+    #[test]
+    fn a_body_left_alone_is_logged_once_without_its_address() {
+        let entry = BodyRewrite::parse("http-response-jq ^https://a .b").unwrap();
+        let message = entry.skipped("https://user:pw@a.test:8443/link/SECRET?token=SECRET").unwrap();
+        assert!(message.contains("http-response-jq ^https://a .b") && message.contains("of a.test;"), "{message}");
+        assert!(!message.contains("SECRET") && !message.contains("pw") && !message.contains("8443/"), "{message}");
+        assert_eq!(entry.clone().skipped("https://a.test/other"), None, "every connection's copy of the entry counts together");
     }
 
     #[test]

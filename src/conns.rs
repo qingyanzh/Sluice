@@ -221,16 +221,18 @@ pub struct BodyCapture(Arc<Mutex<Kept>>);
 
 impl BodyCapture {
     pub fn push(&self, data: &[u8]) {
-        let kept = {
+        // Counted before the lock is let go: given up in between, these bytes would be taken off a
+        // total they are not in yet, and one below zero gives up every body there is.
+        let over = {
             let mut held = self.0.lock();
             let preview = &mut held.0;
             preview.total += data.len() as u64;
             let room = if preview.dropped { 0 } else { BODY_PREVIEW.saturating_sub(preview.bytes.len()) };
             let taken = data.len().min(room);
             preview.bytes.extend_from_slice(&data[..taken]);
-            taken
+            taken > 0 && BODY_BYTES.fetch_add(taken, Ordering::Relaxed) + taken > BODY_BUDGET
         };
-        if kept > 0 && BODY_BYTES.fetch_add(kept, Ordering::Relaxed) + kept > BODY_BUDGET {
+        if over {
             trim_bodies(&HTTP.lock(), BODY_BUDGET);
         }
     }
@@ -468,6 +470,29 @@ mod tests {
         assert_eq!(q.len(), CEILING);
         assert!(Arc::ptr_eq(&q[0].traffic, &open[10]), "the oldest open ones went first");
     }
+    /// A body given up by another thread the moment it grew took its bytes off a total they were not
+    /// in yet; below zero, the total is over any budget and every kept body went.
+    #[test]
+    fn the_total_of_kept_bytes_never_falls_below_what_is_kept() {
+        const EACH: usize = 1000;
+        let capture = BodyCapture::default();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                (0..2_000_000).for_each(|_| capture.push(&[0; EACH]));
+                done.store(true, Ordering::Relaxed);
+            });
+            let mut below = 0;
+            while !done.load(Ordering::Relaxed) {
+                let mut held = capture.0.lock();
+                held.drop_bytes();
+                below += usize::from(BODY_BYTES.load(Ordering::Relaxed) > usize::MAX / 2);
+                held.0.dropped = false;
+            }
+            assert_eq!(below, 0);
+        });
+    }
+
     #[test]
     fn a_panic_while_holding_a_table_leaves_it_usable() {
         // With std locks this poisoned the table and every later request failed.

@@ -597,9 +597,10 @@ impl Matcher {
     pub(crate) fn collect_rule_sets(&self, sets: &mut Vec<Arc<RuleSet>>) {
         match self {
             Matcher::RuleSet { set, .. } | Matcher::GeoSite { set, .. } => {
-                if !sets.iter().any(|other| Arc::ptr_eq(other, set)) {
-                    sets.push(set.clone());
+                if sets.iter().any(|other| Arc::ptr_eq(other, set)) {
+                    return;
                 }
+                sets.push(set.clone());
                 // Only a set written in the profile may name others.
                 if set.inline.is_some() {
                     let rules = set.data.read().others();
@@ -641,13 +642,17 @@ impl Matcher {
 
     /// Whether matching it reads the outgoing network, which then has to be watched.
     pub(crate) fn needs_network(&self) -> bool {
-        match self {
-            Matcher::Subnet(_) => true,
-            Matcher::RuleSet { set, .. } => set.data.read().others().iter().any(Matcher::needs_network),
-            Matcher::And(v) | Matcher::Or(v) => v.iter().any(Matcher::needs_network),
-            Matcher::Not(m) => m.needs_network(),
-            _ => false,
+        fn itself(matcher: &Matcher) -> bool {
+            match matcher {
+                Matcher::Subnet(_) => true,
+                Matcher::And(v) | Matcher::Or(v) => v.iter().any(itself),
+                Matcher::Not(m) => itself(m),
+                _ => false,
+            }
         }
+        let mut sets = Vec::new();
+        self.collect_rule_sets(&mut sets);
+        itself(self) || sets.iter().any(|set| set.data.read().others().iter().any(itself))
     }
 
     /// Display omits matching flags; reload comparisons must include them, even

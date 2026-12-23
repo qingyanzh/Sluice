@@ -315,6 +315,8 @@ const UPDATE_RETRY: Duration = Duration::from_secs(600);
 /// How long a network has to stay as it is before sessions are renewed on it: DHCP and a weak
 /// Wi-Fi show several within a second or two.
 const NETWORK_SETTLED: Duration = Duration::from_secs(3);
+/// How long connections from a lost address wait for the new sessions before they are closed.
+const RENEWAL_WAIT: Duration = Duration::from_secs(5);
 
 const STARTUP_RETRY_DELAYS: [Duration; 5] =
     [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120)];
@@ -355,6 +357,14 @@ async fn physical_addresses() -> (String, Vec<IpAddr>) {
 fn address_gone(before: &[IpAddr], now: &[IpAddr]) -> bool {
     let mut before = before.iter().filter(|ip| ip.is_ipv4()).peekable();
     before.peek().is_some() && before.all(|ip| !now.contains(ip))
+}
+
+/// Closes what may still leave from an address this Mac lost: everything but direct connections
+/// opened since it joined the new network at `joined_ms`. One through a node may be on a session
+/// the node's pool opened before that.
+fn close_left_behind(joined_ms: u64) -> usize {
+    let left: Vec<_> = crate::live::active().into_iter().filter(|conn| conn.start_ms < joined_ms || conn.meta.outbound != "DIRECT").collect();
+    left.iter().filter(|conn| crate::live::close(conn.id)).count()
 }
 
 impl Reloader {
@@ -774,14 +784,30 @@ impl Reloader {
     /// link before it, and automatic groups were measured there. New requests waited on dead
     /// sessions until they timed out; renew as after a wake. Open connections are closed only when
     /// the address they leave from is gone: otherwise they still work, and finish.
-    async fn renew_on_network(self: &Arc<Self>, own: (String, Vec<IpAddr>), held: impl Fn(&str) -> Option<Vec<IpAddr>>) {
+    ///
+    /// They are closed once the new sessions are in place: an app reconnects the moment it is cut
+    /// off, and would be back on a session from the old address. `joined_ms`: when the network was
+    /// joined, on the clock of `LiveConn::start_ms`.
+    async fn renew_on_network(self: &Arc<Self>, own: (String, Vec<IpAddr>), joined_ms: u64, held: impl Fn(&str) -> Option<Vec<IpAddr>>) {
         let before = std::mem::replace(&mut *self.own_addresses.lock(), own);
-        if held(&before.0).is_some_and(|now| address_gone(&before.1, &now)) {
-            let closed = crate::live::close_all();
-            info!("this Mac's address changed; closed {closed} connections that left from the old one");
+        let moved = held(&before.0).is_some_and(|now| address_gone(&before.1, &now));
+        let renewal = async {
+            if self.follow_interface().await {
+                self.renew_sessions("network changed").await;
+            }
+        };
+        tokio::pin!(renewal);
+        // Behind another build it may take long; what is open is dead, and its app should know.
+        let late = tokio::time::timeout(RENEWAL_WAIT, &mut renewal).await.is_err();
+        if late {
+            if moved {
+                close_left_behind(joined_ms);
+            }
+            renewal.await;
         }
-        if self.follow_interface().await {
-            self.renew_sessions("network changed").await;
+        if moved {
+            let closed = close_left_behind(joined_ms);
+            info!("this Mac's address changed; closed {closed} connections that left from the old one");
         }
         crate::live::publish("network", "{\"joined\":true}");
     }
@@ -857,7 +883,8 @@ impl Reloader {
                         let (joins, ago) = crate::netstate::joins();
                         if joins != joined && ago >= NETWORK_SETTLED {
                             joined = joins;
-                            me.renew_on_network(physical_addresses().await, crate::sysconfig::interface_addresses).await;
+                            let joined_ms = crate::live::now_ms().saturating_sub(ago.as_millis() as u64);
+                            me.renew_on_network(physical_addresses().await, joined_ms, crate::sysconfig::interface_addresses).await;
                             continue;
                         }
                         if me.path() != watched {
