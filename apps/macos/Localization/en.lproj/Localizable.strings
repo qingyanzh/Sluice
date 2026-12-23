@@ -4500,3 +4500,4 @@
 "以下配置未通过检查，已原样放入配置包，恢复后需修正才能启用：" = "These profiles do not pass the check. They are in the bundle as they are and need correcting before they can be used:";
 "配置包已导出，%lld 份配置未通过检查" = "Bundle exported; %lld profiles do not pass the check";
 "配置包已导出，1 份配置未通过检查" = "Bundle exported; 1 profile does not pass the check";
+"粘贴的内容是订阅提示信息，不是节点" = "What you pasted is a subscription notice, not a node";

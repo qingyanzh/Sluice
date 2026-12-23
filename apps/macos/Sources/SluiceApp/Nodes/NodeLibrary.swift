@@ -640,11 +640,14 @@ extension Core {
         do { try text.write(to: input, atomically: true, encoding: .utf8) } catch { return ([], [], error.localizedDescription) }
         defer { try? FileManager.default.removeItem(at: input) }
         let (status, output) = await runDownloadTool(binary.path, ["import-nodes", input.path])
-        struct Parsed: Decodable { let nodes: [String]; let chains: [String]; let skipped: [SkippedNode] }
+        struct Parsed: Decodable { let nodes: [String]; let chains: [String]; let skipped: [SkippedNode]; var notices: [String]? }
         guard status == 0, let parsed = try? JSONDecoder().decode(Parsed.self, from: Data(output.utf8)) else {
             return ([], [], output.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        guard !parsed.nodes.isEmpty else { return ([], parsed.skipped, parsed.skipped.isEmpty ? L("未识别到节点") : nil) }
+        guard !parsed.nodes.isEmpty else {
+            let nothing = parsed.notices?.isEmpty == false ? L("粘贴的内容是订阅提示信息，不是节点") : L("未识别到节点")
+            return ([], parsed.skipped, parsed.skipped.isEmpty ? nothing : nil)
+        }
         let library = nodeLibrary
         let current = library.read()
         let added = NodeLibrary.addingNodes(parsed.nodes, chains: parsed.chains, to: current, taken: NodeLibrary.takenNames(library: current, profiles: profileTexts()))
