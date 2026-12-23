@@ -410,6 +410,13 @@ final class Core {
     var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
     var canToggleTakeover: Bool { canBeginTakeover && pendingTakeover == nil }
     var canRequestTakeover: Bool { attachment == nil && (takeoverWorker != nil || canToggleTakeover) }
+    /// Why the takeover switches cannot be used now, in one sentence; nil when they can.
+    var takeoverObstacle: String? {
+        if canRequestTakeover { return nil }
+        if attachment != nil { return L("当前连接的内核不由此应用管理，无法在此开启") }
+        if takeoverBusy { return L("正在切换接管方式，完成后可开启") }
+        return L("Sluice 正在启动或应用配置，完成后可开启")
+    }
     /// By the tunnel alone, which carries the traffic whether or not the system proxy names Sluice.
     var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged }
     var displayedSystemProxyOn: Bool { pendingTakeover.map { $0.target != .off } ?? systemProxyOn }
@@ -579,6 +586,10 @@ final class Core {
     var policyEventTask: Task<Void, Never>?
     /// The poll loop's wait while events flow; ended early when the event stream drops.
     var pollNap: Task<Void, Never>?
+    /// The last counters read were still zero (`readStatsWithFirstTraffic`).
+    @ObservationIgnored var statsBeforeTraffic = true
+    /// The next poll reads the stats whatever its interval.
+    @ObservationIgnored var statsDue = false
     /// How long the poll loop waits between rounds while events carry the live state.
     static let eventPollInterval: Duration = .seconds(5)
     var monitoringID = UUID()

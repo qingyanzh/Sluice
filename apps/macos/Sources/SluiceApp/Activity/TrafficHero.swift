@@ -27,9 +27,11 @@ struct TrafficHero: View {
                 HStack(spacing: 16) {
                     StatFigure(label: L("上传"), value: DisplayFormat.rate(readings.up), size: .reading)
                     Rectangle().fill(DS.hairline).frame(width: 1, height: 40)
-                    StatFigure(label: Localization.isEnglish ? "Connections" : "连接", value: DisplayFormat.count(readings.connections), size: .reading)
+                    StatFigure(label: L("当前连接"), value: DisplayFormat.count(readings.connections), size: .reading)
+                        .appHelp(L("此刻打开的连接。速度按最近 3 秒计算，包含刚关闭的连接"))
                     Rectangle().fill(DS.hairline).frame(width: 1, height: 40)
                     StatFigure(label: L("本次流量"), value: DisplayFormat.bytes(unsigned: readings.total, precision: .detail), size: .reading)
+                        .appHelp(L("内核启动以来的全部流量，包括查询出口、下载规则集等 Sluice 自身的请求"))
                 }
                 .fixedSize()
             }

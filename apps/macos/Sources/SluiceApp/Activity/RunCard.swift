@@ -32,7 +32,8 @@ struct RunCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             ActivityCardHead(title: Localization.isEnglish ? "Apps" : "应用", note: note, link: (L("面板"), { core.showPanel(.traffic) }))
             if found.isEmpty {
-                Text(all.isEmpty ? "暂无流量" : "没有匹配的应用").font(DS.body).foregroundStyle(DS.ink2).modifier(RunRow())
+                // Sluice's own requests (exit lookups, downloads) are in the run's total and are no app's.
+                Text(all.isEmpty ? "暂无应用流量" : "没有匹配的应用").font(DS.body).foregroundStyle(DS.ink2).modifier(RunRow())
             }
             ForEach(found.prefix(Self.rows)) { app in
                 HStack(spacing: 8) {
@@ -87,7 +88,7 @@ struct RunCard: View {
         let total = stats?.qualityTotal.flatMap { $0.total > 0 ? $0 : nil }
         let verdict = total.map { ConnectionQualityReading(quality: $0, judged: core.networkVerdict.networkWorks).verdict }
         return VStack(alignment: .leading, spacing: 0) {
-            ActivityCardHead(title: L("连接质量"), note: wide ? L("最近 5 分钟") : "", link: (L("面板"), {
+            ActivityCardHead(title: L("连接质量"), note: wide ? L("最近 5 分钟") : L("5 分钟内"), link: (L("面板"), {
                 core.requestFocus = RequestFocus(requestID: nil, host: "", failedOnly: true)
                 core.showPanel(.recent)
             }))

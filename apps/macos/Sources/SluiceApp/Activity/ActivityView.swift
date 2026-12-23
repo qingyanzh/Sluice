@@ -158,11 +158,12 @@ struct ActivityColumns: View {
         let exits = inspection.model.exits.count
         guard exits > 0 else { return "" }
         let count = Localization.count("共 %lld 个", exits)
-        guard let apps = readings?.apps, apps > 0 else { return count }
-        return count + L("，") + Localization.count("%lld 个应用在联网", apps)
+        let apps = inspection.model.leavingApps
+        guard apps > 0 else { return count }
+        return count + L("，") + Localization.count("近 1 分钟 %lld 个应用联网", apps)
     }
 
-    /// The rates and apps from the exit flow's tracker (its smoothed readings), so the figure, the
+    /// The rates from the exit flow's tracker (its smoothed readings), so the figure, the
     /// rows and the shares say the same; read from the open connections of one moment, the total
     /// fell to nearly zero each time connections were rebuilt. The connection count is the
     /// connections' own.
@@ -177,8 +178,7 @@ struct ActivityColumns: View {
         return ActivityReadings(down: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateDown }),
                                 up: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateUp }),
                                 total: ByteCount.adding(stats?.up ?? 0, stats?.down ?? 0),
-                                // Moving real traffic (as a row needs, 1 KB/s): a reconnect's few bytes are not activity.
-                                apps: rates.filter { Double($0.rate) >= ExitFlowTracker.runBytes }.count, connections: leaving.count,
+                                connections: leaving.count,
                                 takeover: shown ? takeover.title : nil)
     }
 }

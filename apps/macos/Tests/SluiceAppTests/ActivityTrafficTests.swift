@@ -220,11 +220,13 @@ import SwiftUI
         let restore = SnapshotBaseline.prepare(), appearance = NSApplication.shared.appearance
         defer { restore(); NSApplication.shared.appearance = appearance; ActivityView.startingSelection = nil }
         let us = ActivitySelection.exit("🇺🇸 美国 02")
-        let shots: [(name: String, width: CGFloat, problem: Bool, pick: ActivitySelection?, dark: Bool, english: Bool)] = [
-            ("1120", 908, false, nil, false, false), ("1120-dark", 908, false, nil, true, false), ("1120-en", 908, false, nil, false, true),
-            ("1280-dark", 1068, false, nil, true, false), ("1700", 1488, false, nil, false, false),
-            ("1120-inspector", 568, false, us, false, false), ("1120-inspector-en", 568, false, us, false, true),
-            ("1120-problem", 568, true, us, false, false), ("1120-problem-dark", 908, true, nil, true, false), ("1120-problem-en", 568, true, us, false, true),
+        let shots: [(name: String, width: CGFloat, problem: Bool, pick: ActivitySelection?, dark: Bool, english: Bool, taken: Bool)] = [
+            ("1120", 908, false, nil, false, false, true), ("1120-dark", 908, false, nil, true, false, true), ("1120-en", 908, false, nil, false, true, true),
+            ("1280-dark", 1068, false, nil, true, false, true), ("1700", 1488, false, nil, false, false, true),
+            ("1120-inspector", 568, false, us, false, false, true), ("1120-inspector-en", 568, false, us, false, true, true),
+            ("1120-problem", 568, true, us, false, false, true), ("1120-problem-dark", 908, true, nil, true, false, true), ("1120-problem-en", 568, true, us, false, true, true),
+            ("1120-idle", 908, false, nil, false, false, false), ("1120-idle-dark", 908, false, nil, true, false, false),
+            ("1120-idle-inspector", 568, false, us, false, false, false), ("1120-idle-inspector-en", 568, false, us, false, true, false),
         ]
         for shot in shots {
             let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
@@ -247,7 +249,7 @@ import SwiftUI
                 window.appearance = NSAppearance(named: shot.dark ? .darkAqua : .aqua)
                 window.contentView = host
                 // The proxy is read again as the page appears; the fixture's Mac has it on.
-                SnapshotBaseline.settle(host, fixture: shot.name, until: { core.systemProxyOn = true; return !core.loadingIPInfo })
+                SnapshotBaseline.settle(host, fixture: shot.name, until: { core.systemProxyOn = shot.taken; return !core.loadingIPInfo })
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("\(shot.name).png"))

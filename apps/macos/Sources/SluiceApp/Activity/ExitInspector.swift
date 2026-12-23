@@ -190,7 +190,7 @@ struct ExitInspector: View {
                     Text(verbatim: DisplayFormat.percent(availability, rounding: .down) + " · " + String(format: L("测试 %lld 次"), day.samples))
                         .foregroundStyle(day.verdict == .neutral ? DS.ink2 : day.verdict.color).monospacedDigit()
                 }
-                .appHelp(L("节点测试的结果，与真实连接分开统计"))
+                .appHelp(L("节点测试的结果，与应用的连接分开统计"))
             }
             if let test { NodeTestRow(test: test) }
             if node == nil, let manual {

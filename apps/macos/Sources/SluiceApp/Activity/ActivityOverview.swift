@@ -98,6 +98,8 @@ struct ActivitySummary: Equatable {
         var exit = ""
         var profile = ""
         var listening = ""
+        /// Why the takeover cannot be turned on now (`Core.takeoverObstacle`).
+        var obstacle: String?
         /// What needs an eye but is no problem yet, each one sentence (a subscription near its
         /// end, `SubscriptionHealth.attentionLine`).
         var attention: [String] = []
@@ -109,7 +111,7 @@ struct ActivitySummary: Equatable {
                 && a.takeoverTitle == b.takeoverTitle && a.hasNodes == b.hasNodes && a.network == b.network
                 && a.problems.map(\.title) == b.problems.map(\.title) && a.problems.map(\.error) == b.problems.map(\.error)
                 && a.mode == b.mode && a.exit == b.exit && a.profile == b.profile && a.listening == b.listening
-                && a.attention == b.attention && a.failing == b.failing && a.problemReason == b.problemReason && a.hiddenProblems == b.hiddenProblems
+                && a.obstacle == b.obstacle && a.attention == b.attention && a.failing == b.failing && a.problemReason == b.problemReason && a.hiddenProblems == b.hiddenProblems
         }
     }
 
@@ -189,7 +191,7 @@ struct ActivitySummary: Equatable {
             let basis = f.state == .running && !f.listening.isEmpty
                 ? L("系统代理与增强模式均未开启，应用可手动设置代理") : ""
             return .init(title: L("未接管流量"), basis: basis, verdict: .neutral, action: .turnOnProxy,
-                         next: L("开启侧栏的“系统代理”后，流量经 Sluice 分流"))
+                         next: f.obstacle ?? L("开启后，流量经 Sluice 分流"))
         }
         // While the core is still proving the network there is no conclusion to state, so
         // the page says that it is confirming, in grey, instead of “运行正常”.
@@ -391,7 +393,7 @@ extension Core {
             hiddenProblems: events.hiddenProblemCount,
             mode: OutboundMode(rawValue: mode)?.title ?? mode, exit: activityExit,
             profile: URL(fileURLWithPath: configPath).deletingPathExtension().lastPathComponent,
-            listening: activityListening, attention: subscriptionAttention().map(\.line), failing: failing)
+            listening: activityListening, obstacle: takeoverObstacle, attention: subscriptionAttention().map(\.line), failing: failing)
     }
 
     /// Subscriptions that need attention the core does not report itself, one sentence each
@@ -540,7 +542,7 @@ struct ActivityConclusion: View {
     }
 
     private var untakenProblemRow: some View {
-        IssueRow(verdict: .neutral, title: L("未接管流量"), detail: L("开启系统代理后，流量经 Sluice 分流")) {
+        IssueRow(verdict: .neutral, title: L("未接管流量"), detail: core.takeoverObstacle ?? L("开启系统代理后，流量经 Sluice 分流")) {
             Button("开启系统代理") { core.setSystemProxy(true) }.glassButton().disabled(!core.canRequestTakeover)
         }
     }
@@ -649,14 +651,18 @@ struct ActivityLead<Actions: View>: View {
             // The verdict with how it stands beside it, then the one thing to know or do: two lines
             // at any width (both on the second line wrapped to three at 1300 pt).
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
-                        .lineLimit(1).fixedSize().appHelp(summary.help ?? "")
-                        .contentTransition(.opacity).motion(DS.spring, value: summary.title)
-                    if !rests.isEmpty, summary.next != nil {
-                        Text(verbatim: rests).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)
+                let title = Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
+                    .lineLimit(1).fixedSize().appHelp(summary.help ?? "")
+                    .contentTransition(.opacity).motion(DS.spring, value: summary.title)
+                if !rests.isEmpty, summary.next != nil {
+                    let words = Text(verbatim: rests).font(DS.body).foregroundStyle(DS.ink2)
+                    // Beside the title where all of it fits, else on lines of its own: cut short, it
+                    // lost what people can do about it (a narrow window, English).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) { title; words.lineLimit(1).fixedSize() }
+                        VStack(alignment: .leading, spacing: 4) { title; words.fixedSize(horizontal: false, vertical: true) }
                     }
-                }
+                } else { title }
                 let line = summary.next ?? rests
                 if !line.isEmpty {
                     Text(verbatim: line).font(DS.body).foregroundStyle(DS.ink2)
@@ -670,14 +676,14 @@ struct ActivityLead<Actions: View>: View {
     }
 }
 
-/// The page's readings: what the whole Mac moves now and moved this run, how many apps and
-/// connections, and how Sluice takes the traffic over. Each fact is said once on the page.
+/// The page's readings: what the whole Mac moves now and moved this run, how many connections
+/// are open, and how Sluice takes the traffic over. Each fact is said once on the page.
 struct ActivityReadings: Equatable {
     var down: Double
     var up: Double
     /// Both ways since the core started.
     var total: UInt64
-    var apps: Int
+    /// Open at this moment; the rates also hold those closed in the last three seconds.
     var connections: Int
     /// nil when nothing is taken over: the conclusion says that, and no reading repeats it.
     var takeover: String?

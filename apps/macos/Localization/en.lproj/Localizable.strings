@@ -1975,7 +1975,6 @@
 "DNS 原因：规则 %@" = "Rule %@";
 "DNS 设置" = "DNS Settings";
 "Fake IP 地址段" = "Fake IP Range";
-"HTTPS 主机需启用 MITM，且客户端须信任证书" = "HTTPS hosts require MITM and a certificate trusted by the client";
 "URL 正则" = "URL Regular Expression";
 "URL 重写" = "URL Rewrite";
 "https://、h3://、tls:// 或 quic://，多台用逗号分隔" = "https://, h3://, tls:// or quic://; separate several with commas";
@@ -2139,7 +2138,6 @@
 "* 匹配任意字符（包括点），? 匹配一个字符。*.example.com 匹配所有子域名，但不匹配 example.com 本身" = "* matches any characters (dots included), ? matches one. *.example.com matches every subdomain but not example.com itself";
 "HTTP 抓包" = "HTTP Capture";
 "HTTPS 解密、请求与响应重写、本地响应" = "HTTPS decryption, request and response rewriting, local responses";
-"HTTPS 解密（MITM）" = "HTTPS Decryption (MITM)";
 "IP 网段规则集" = "IP range rule set";
 "IPv4 网段" = "IPv4 Range";
 "IPv6 网段" = "IPv6 Range";
@@ -2187,7 +2185,6 @@
 "仅匹配完全相同的域名" = "Matches the exact domain only";
 "仅在 Sluice 中显示，用于区分账号" = "Shown only in Sluice, to tell accounts apart";
 "仅填写域名，不含 https:// 或路径" = "Domain only, without https:// or a path";
-"仅对可获取完整 URL 的请求生效：明文 HTTP，或已启用 MITM 解密的 HTTPS。普通 HTTPS 仅能获取域名，改用域名类规则" = "Works only where the full URL is visible: plain HTTP, or HTTPS decrypted by MITM. Ordinary HTTPS shows only the domain; use a domain rule";
 "只能有一个条件，例如“不是 GEOIP CN”" = "Exactly one condition, such as “Not GEOIP CN”";
 "可填写单个端口 443、范围 8000-9000，或 >1024、<=1023。邮件端口 25、465、587、993 通常设为直连" = "A port such as 443, a range such as 8000-9000, or >1024, <=1023. Mail ports 25, 465, 587 and 993 usually go direct";
 "可填写单个端口或范围，如 50000-60000" = "A port or a range, such as 50000-60000";
@@ -2665,7 +2662,6 @@
 "本地修改的策略组已随模板重命名" = "Locally edited groups were renamed with the template";
 "本地修改的策略组未随模板重命名" = "Locally edited groups were not renamed with the template";
 "已将 %@ 加入解密列表" = "Added %@ to the decryption list";
-"生成并信任 MITM 证书后解密生效" = "Decryption works once the MITM certificate is generated and trusted";
 "脚本「%@」内容已更新" = "Script “%@” changed";
 "出口守护已加入未守护的应用" = "Egress guard added unguarded apps";
 "已断开不符合「%@」守护的连接" = "Closed connections that broke the “%@” guard";
@@ -2952,7 +2948,6 @@
 "任选一项以恢复联网" = "Either one brings the connection back";
 "所有流量直连" = "All traffic goes direct";
 "订阅可批量导入节点" = "A subscription imports many nodes at once";
-"开启侧栏的“系统代理”后，流量经 Sluice 分流" = "Turn on System Proxy in the sidebar to route traffic through Sluice";
 "已联网，无待处理的问题" = "Online, nothing to fix";
 "运行正常，1 项需要注意" = "Running normally, 1 item needs attention";
 "订阅“%@”%d 天后到期" = "Subscription “%@” expires in %d days";
@@ -3657,7 +3652,6 @@
 "显示邮箱" = "Show Emails";
 "隐藏邮箱" = "Hide Emails";
 "与设置中的“隐私”同步，作用于页面、菜单、事件与日志；已送达的系统通知、配置文本编辑器与诊断导出按各自规则处理" = "Same as Privacy in Settings; applies to pages, menus, events and logs. Delivered system notifications, the config text editor and the diagnostics export follow their own rules";
-"页面旁的眼睛按钮与此处同步。隐藏后不在悬停时显示全文，拷贝按钮不可用；事件列表与日志随开关即时遮盖。已送达的系统通知不变；配置文本编辑器显示原文，以便编辑；诊断导出另行脱敏，不受此设置影响" = "The eye buttons beside each section change the same setting. Hidden values are not revealed on hover and cannot be copied; the event list and the logs follow the switch at once. Delivered system notifications stay as they are; the config text editor shows the original text so it can be edited; the diagnostics export has its own redaction and is not affected";
 "改用其他邮箱" = "Use Another Email";
 
 /* Activity page: connection failures by stage (K4) */
@@ -3673,12 +3667,10 @@
 "目标拒绝访问" = "Target denied access";
 
 /* Activity page: a node's real connections (K1) */
-"近 5 分钟真实连接" = "Real connections, last 5 min";
 "成功率 %@ · 建立耗时 %@" = "Success rate %1$@ · setup time %2$@";
 "近 5 分钟成功率 %@ · 建立耗时 %@" = "5-min success rate %1$@ · setup time %2$@";
 "暂无连接" = "No connections";
 "成功 %lld 次，节点失败 %lld 次，目标失败 %lld 次。成功率不计目标失败，少于 10 次连接不作判定" = "%1$lld succeeded, %2$lld failed at the node, %3$lld failed at the target. The success rate leaves out target failures; under 10 connections are not rated";
-"节点测试的结果，与真实连接分开统计" = "From node tests, counted apart from real connections";
 
 /* Activity page: DNS account (K2) */
 "DNS 路由" = "DNS route";
@@ -3758,9 +3750,6 @@
 "受守护服务的状态与最近拦截" = "Guarded services and recent blocks";
 "菜单栏图标、Dock 图标与桌面小组件" = "Menu bar icon, Dock icon and desktop widgets";
 "保存并切换 ChatGPT 与 Claude 桌面端的账号，显示额度、额度提醒与账号额度小组件" = "Save and switch ChatGPT and Claude desktop accounts, with quotas, quota alerts and the account quota widget";
-"守护转发自检" = "Guard Forwarding Check";
-"守护套接字自检" = "Guard Socket Check";
-"当前不适用" = "Not Applicable Now";
 "在菜单栏图标上标出当前的出站模式" = "Mark the current outbound mode on the menu bar icon";
 "在 Sluice 的账号切换页保存账号后显示额度" = "Save an account on Sluice’s Account Switching page to see its quota here";
 "未生效" = "Not in effect";
@@ -3961,7 +3950,6 @@
 "成功连接的中位数" = "Median of successful connections";
 "共 %lld 个" = "%lld in all";
 "共 1 个" = "1 in all";
-"%lld 个应用在联网" = "%lld apps online";
 "1 个应用在联网" = "1 app online";
 "%lld 秒前" = "%lld s ago";
 "%lld 小时前" = "%lld hours ago";
@@ -4419,3 +4407,39 @@
 "按运行中的配置加上这条未保存的重写判断，不发出请求" = "Decided with the running profile plus this unsaved rewrite. No request is sent";
 "在这台 Mac 上应答，未经过规则" = "Answered on this Mac, before any rule";
 "在重写页查看" = "Show in Rewrites";
+"开启后，流量经 Sluice 分流" = "Once on, traffic is routed through Sluice";
+"近 5 分钟经此节点" = "Through this node, last 5 min";
+"近 5 分钟内没有应用的连接经过此节点" = "No app connected through this node in the last 5 minutes";
+"节点测试的结果，与应用的连接分开统计" = "From node tests, counted apart from apps' connections";
+"5 分钟内" = "5 min";
+"当前连接" = "Open connections";
+"此刻打开的连接。速度按最近 3 秒计算，包含刚关闭的连接" = "Connections open right now. Speeds cover the last 3 seconds, including connections just closed";
+"内核启动以来的全部流量，包括查询出口、下载规则集等 Sluice 自身的请求" = "All traffic since the core started, including Sluice's own requests such as exit lookups and rule set downloads";
+"当前连接的内核不由此应用管理，无法在此开启" = "The connected core is not managed by this app, so it cannot be turned on here";
+"正在切换接管方式，完成后可开启" = "Switching how traffic is taken over. Available when done";
+"Sluice 正在启动或应用配置，完成后可开启" = "Sluice is starting or applying a profile. Available when done";
+"%@ 无用量" = "No usage on %@";
+"点按图中的柱子查看其他日期" = "Click a bar in the chart to see other dates";
+"往返延迟 200 ms 及以上" = "Round trip of 200 ms or more";
+"未识别地区" = "Unknown Region";
+"图例" = "Legend";
+"延迟图" = "Latency Chart";
+"每个点是一个节点：蓝色正在使用，灰色未使用，红色测试失败" = "Each dot is a node: blue is in use, grey is not in use, red failed its test";
+"每格一小时：绿色为通过，红色为失败，浅灰为没有测试" = "One bar per hour: green passed, red failed, light grey was not tested";
+"生成并信任解密证书后生效" = "Takes effect once the decryption certificate is created and trusted";
+"HTTPS 主机需启用解密，且客户端须信任证书" = "HTTPS hosts need decryption on and a certificate trusted by the client";
+"当前配置未使用此规则集，没有载入，也不统计命中" = "This profile does not use the rule set, so it is not loaded and hits are not counted";
+"Sluice 未运行，启动后载入并统计命中" = "Sluice is not running. The rule set is loaded and hits are counted once it starts";
+"有语法错误，尚未保存；仍然保存时，脚本运行会失败" = "Not saved: there is a syntax error. If saved anyway, the script fails when it runs";
+"更早的运行" = "Earlier Runs";
+"开启后显示地址，供同一网络的手机、电脑在代理设置中填写" = "Once on, shows the address for phones and computers on this network to enter in their proxy settings";
+"恢复前无法开启系统代理和增强模式" = "System Proxy and Enhanced Mode cannot be turned on until it is fixed";
+"无法使用" = "Unavailable";
+"出口守护：现有连接的出口" = "Egress Guard: exits of open connections";
+"出口守护：绕过守护的连接" = "Egress Guard: connections bypassing it";
+"无需检查" = "No Check Needed";
+"近 1 分钟 %lld 个应用联网" = "%lld apps in the last minute";
+"暂无应用流量" = "No app traffic yet";
+"公网 IP" = "Public IP";
+"仅对可获取完整 URL 的请求生效：明文 HTTP，或已解密的 HTTPS。普通 HTTPS 仅能获取域名，改用域名类规则" = "Works only where the full URL is visible: plain HTTP, or decrypted HTTPS. Ordinary HTTPS shows only the domain; use a domain rule instead";
+"隐藏后，相应内容在页面、事件和日志中遮盖，且不能拷贝。配置文本编辑器仍显示原文，诊断导出另行脱敏" = "When hidden, it is masked in pages, events and logs and cannot be copied. The profile text editor still shows it, and diagnostics are redacted separately";

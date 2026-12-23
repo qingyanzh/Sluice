@@ -47,6 +47,7 @@ extension Core {
     func recordRates(up: Double, down: Double, traffic: Traffic, at time: Date,
                              statsSample: TrafficStatsSample? = nil) {
         self.traffic = traffic
+        readStatsWithFirstTraffic(traffic)
         displayedRates.update(up: up, down: down)
         rateHistory.append(TrafficRatePoint(time: time, up: up, down: down))
         rateHistory = Array(rateHistory.suffix(60))
@@ -60,6 +61,18 @@ extension Core {
                                       policies: stats.policies, nodes: stats.nodes, apps: stats.apps, history: policyRateHistory,
                                       quality: stats.quality, qualityTotal: stats.qualityTotal, run: stats.run)
         }
+    }
+
+    /// The totals come every second, the apps and the connections' quality with the poll every five:
+    /// after a poll that found nothing the page wrote a rate and a total beside “暂无流量”. The first
+    /// traffic is read at once; from then on both only grow.
+    private func readStatsWithFirstTraffic(_ traffic: Traffic) {
+        let total = ByteCount.adding(traffic.up, traffic.down)
+        defer { if total == 0 { statsBeforeTraffic = true } }
+        guard statsBeforeTraffic, total > 0 else { return }
+        statsBeforeTraffic = false
+        statsDue = true
+        pollNap?.cancel()
     }
 
     /// `live` with the core's own samples for the seconds it lacks, oldest first.
@@ -518,7 +531,8 @@ extension Core {
                     if let fresh = try? await api.subscriptions(), acceptsControlReply(path: path, generation: generation) { receiveSubscriptions(fresh) }
                 }
                 // Visible: live charts. Hidden: still sample, slowly, so daily totals stay complete.
-                if Date().timeIntervalSince(lastStatsPoll) >= (windowVisible ? 5 : 30) {
+                if statsDue || Date().timeIntervalSince(lastStatsPoll) >= (windowVisible ? 5 : 30) {
+                    statsDue = false
                     await sampleStats(api)
                     lastStatsPoll = Date()
                 }
