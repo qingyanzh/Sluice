@@ -57,11 +57,11 @@ import XCTest
 
     func testProfileEntriesAreComparedByTheirLine() throws {
         let host = try XCTUnwrap(DNSHostEntry(line: "example.com = 192.0.2.1"))
-        let opened = ProfileConfigEntrySheet.written(section: "Host", host: host, rule: DNSRuleEntry(), rewrite: RewriteEntry(kind: .url)).line
+        let opened = ProfileConfigEntrySheet.written(section: "Host", host: host, rule: DNSRuleEntry()).line
         var spaced = host; spaced.address = " 192.0.2.1 "
-        XCTAssertEqual(ProfileConfigEntrySheet.written(section: "Host", host: spaced, rule: DNSRuleEntry(), rewrite: RewriteEntry(kind: .url)).line, opened)
+        XCTAssertEqual(ProfileConfigEntrySheet.written(section: "Host", host: spaced, rule: DNSRuleEntry()).line, opened)
         var edited = host; edited.address = "192.0.2.2"
-        XCTAssertNotEqual(ProfileConfigEntrySheet.written(section: "Host", host: edited, rule: DNSRuleEntry(), rewrite: RewriteEntry(kind: .url)).line, opened)
+        XCTAssertNotEqual(ProfileConfigEntrySheet.written(section: "Host", host: edited, rule: DNSRuleEntry()).line, opened)
     }
 
     func testModuleArgumentsAreComparedAsSaved() {

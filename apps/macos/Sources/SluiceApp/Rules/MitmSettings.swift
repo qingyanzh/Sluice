@@ -1,5 +1,6 @@
 import AppKit
 import Security
+import SluiceMenuKit
 import SwiftUI
 
 /// The `[MITM]` section as the dashboard edits it: whether decryption is on, which hosts
@@ -25,51 +26,6 @@ struct MitmSettings: Equatable {
 
     /// Whether decryption actually runs: on, with at least one host.
     var active: Bool { enabled && !hostnames.isEmpty }
-
-    /// `text` with this section's three keys rewritten in place, or added to a new or
-    /// existing `[MITM]` section; nothing else changes.
-    func applied(to text: String) -> String {
-        var lines = text.components(separatedBy: "\n")
-        // One line per edited key: the reader takes the last occurrence, so a later duplicate
-        // (in this or another [MITM] section) would silently override the edit. Keep the first.
-        let edited: Set<String> = ["hostname", "enable", "http-capture"]
-        // (Only the first [MITM] section is written below, so occurrences in later ones go.)
-        var seen: Set<String> = []
-        var mitmSections = 0, inMITM = false
-        lines = lines.filter { line in
-            if let section = Self.section(of: line) {
-                inMITM = section == "mitm"
-                if inMITM { mitmSections += 1 }
-                return true
-            }
-            guard inMITM, let key = Self.key(of: line), edited.contains(key) else { return true }
-            return mitmSections == 1 && seen.insert(key).inserted
-        }
-        let values: [(String, String)] = [("hostname", hostnames.joined(separator: ", ")),
-                                          ("enable", enabled ? "true" : "false"),
-                                          ("http-capture", httpCapture ? "true" : "false")]
-        guard let header = lines.firstIndex(where: { Self.section(of: $0) == "mitm" }) else {
-            if lines.last?.isEmpty == false { lines.append("") }
-            lines.append("[MITM]")
-            for (key, value) in values where !(key == "hostname" && value.isEmpty) { lines.append("\(key) = \(value)") }
-            lines.append("")
-            return lines.joined(separator: "\n")
-        }
-        var end = lines.count
-        for i in (header + 1)..<lines.count where Self.section(of: lines[i]) != nil { end = i; break }
-        for (key, value) in values {
-            if let i = (header + 1..<end).first(where: { Self.key(of: lines[$0]) == key }) {
-                lines[i] = "\(key) = \(value)"
-            } else if !(key == "hostname" && value.isEmpty) {
-                // After the section's last entry, before any blank lines that separate it.
-                var at = end
-                while at > header + 1, lines[at - 1].trimmingCharacters(in: .whitespaces).isEmpty { at -= 1 }
-                lines.insert("\(key) = \(value)", at: at)
-                end += 1
-            }
-        }
-        return lines.joined(separator: "\n")
-    }
 
     /// Whether the list already decrypts `host`: an exact entry or a matching `*` glob,
     /// and no `-host` exclusion.
@@ -164,7 +120,7 @@ struct MitmSettings: Equatable {
 
 /// The CA that `sluice mitm gen-ca` writes, and whether macOS trusts it.
 enum MitmCertificate {
-    enum State: Equatable { case missing, untrusted, trusted }
+    enum State: Equatable { case missing, untrusted, trusted, expired(Date) }
 
     static var directory: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Sluice") }
     static var certificate: URL { directory.appendingPathComponent("ca.crt") }
@@ -173,8 +129,14 @@ enum MitmCertificate {
         guard let pem = try? String(contentsOf: certificate, encoding: .utf8), let der = der(fromPEM: pem),
               let cert = SecCertificateCreateWithData(nil, der as CFData) else { return .missing }
         var trust: SecTrust?
-        guard SecTrustCreateWithCertificates(cert, SecPolicyCreateBasicX509(), &trust) == errSecSuccess, let trust else { return .untrusted }
-        return SecTrustEvaluateWithError(trust, nil) ? .trusted : .untrusted
+        let evaluated = SecTrustCreateWithCertificates(cert, SecPolicyCreateBasicX509(), &trust) == errSecSuccess
+        return state(expires: SecCertificateCopyNotValidAfterDate(cert) as Date?, trusted: evaluated && trust.map { SecTrustEvaluateWithError($0, nil) } == true, now: Date())
+    }
+
+    /// An expired certificate is never trusted: said as expired, since trusting it again helps nothing.
+    static func state(expires: Date?, trusted: Bool, now: Date) -> State {
+        if let expires, expires <= now { return .expired(expires) }
+        return trusted ? .trusted : .untrusted
     }
 
     static func der(fromPEM pem: String) -> Data? {
@@ -207,7 +169,7 @@ extension Core {
     var mitmSettings: MitmSettings {
         let stamp = FileStamp(path: configPath)
         if let stamp, let cached = mitmCache, cached.stamp == stamp { return cached.settings }
-        let settings = MitmSettings(readConfig())
+        let settings = RewriteMitmConfig.settings(in: readConfig())
         mitmCache = stamp.map { ($0, settings) }
         return settings
     }
@@ -216,18 +178,107 @@ extension Core {
     func updateMitm(_ change: (inout MitmSettings) -> Void) async -> String? {
         guard canChangeProfile else { return L("内核正在启动或应用配置，稍后重试") }
         let original = readConfig()
-        var settings = MitmSettings(original)
+        var settings = RewriteMitmConfig.settings(in: original)
         change(&settings)
-        let text = settings.applied(to: original)
+        let text = RewriteMitmConfig.applying(settings, to: original)
         guard text != original else { return nil }
-        return await saveConfig(text, expected: original)
+        return await saveConfig(text, expected: original, undo: .named("修改 HTTPS 解密"))
     }
 
-    /// Runs `sluice mitm gen-ca`, which writes the CA without trusting it.
-    func generateMitmCertificate() async -> String? {
+    /// Runs `sluice mitm gen-ca`, which writes the CA without trusting it. An expired one is replaced,
+    /// and a running core reads the new one.
+    func generateMitmCertificate(replacing: Bool = false) async -> String? {
         guard let binary = coreBinary else { return L("找不到 Sluice 内核，重新安装完整的 Sluice.app") }
-        let (status, output) = await runTool(binary.path, ["mitm", "gen-ca"], timeout: 30)
-        return status == 0 ? nil : output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (status, output) = await runTool(binary.path, ["mitm", "gen-ca"] + (replacing ? ["--force"] : []), timeout: 30)
+        guard status == 0 else { return output.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if replacing, state == .running { reload() }
+        return nil
+    }
+}
+
+/// Where HTTPS decryption stands and the one thing to do next, for the page and the panel alike.
+struct MitmReadiness: Equatable {
+    enum Step: Equatable { case generate, renew, trust, enable, addHost, ready }
+    let step: Step
+    let title: String
+    let detail: String
+    /// The button that takes the step; nil when nothing is left to do.
+    let action: String?
+
+    /// The certificate comes first: with none, the core refuses a profile that decrypts.
+    init(_ settings: MitmSettings, certificate: MitmCertificate.State) {
+        let hosts = settings.hostnames.filter { !$0.hasPrefix("-") }.count
+        switch certificate {
+        case .missing where !settings.customCA:
+            (step, title, action) = (.generate, L("暂无证书"), L("生成证书"))
+            detail = L("解密 HTTPS 需要一张只保存在这台 Mac 上的证书")
+        case .expired(let date) where !settings.customCA:
+            (step, title, action) = (.renew, L("证书已过期"), L("重新生成证书"))
+            detail = String(format: L("证书于 %@ 过期，重新生成后需再次信任"), DisplayFormat.dateTime(date))
+        case .untrusted where !settings.customCA:
+            (step, title, action) = (.trust, L("证书未受信任"), L("信任证书…"))
+            detail = L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”")
+        default:
+            if !settings.enabled {
+                (step, title, action) = (.enable, L("HTTPS 解密未开启"), L("开启解密"))
+                detail = L("HTTPS 请求保持加密，下面的规则仅对 HTTP 请求生效")
+            } else if hosts == 0 {
+                (step, title, action) = (.addHost, L("暂无解密的主机"), L("添加主机…"))
+                detail = L("添加后，访问该主机的 HTTPS 请求将被解密")
+            } else {
+                (step, title, action) = (.ready, String(format: L("解密 %@ 个主机"), DisplayFormat.count(hosts)), nil)
+                detail = settings.customCA ? L("使用配置中指定的证书") : L("证书已生成并受信任")
+            }
+        }
+    }
+
+    var symbol: String {
+        switch step {
+        case .generate, .addHost: "seal"
+        case .renew, .trust: "exclamationmark.triangle.fill"
+        case .enable: "lock"
+        case .ready: "checkmark.seal"
+        }
+    }
+    var needsAttention: Bool { step == .renew || step == .trust }
+}
+
+/// The state and its button. Where the switch and the hosts are at hand (the popover), only the
+/// certificate's steps keep a button.
+struct MitmReadinessRow: View {
+    @Environment(Core.self) private var core
+    let readiness: MitmReadiness
+    let busy: Bool
+    var addHost: (() -> Void)?
+    /// Runs a change to the certificate or the settings, and reads both again.
+    let run: (@escaping @MainActor () async -> String?) -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: readiness.symbol).font(DS.heading)
+                .foregroundStyle(readiness.needsAttention ? Verdict.attention.color : DS.ink2).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: readiness.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
+                Text(verbatim: readiness.detail).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            if busy { ProgressView().controlSize(.small) }
+            if let title = readiness.action, addHost != nil || ![.enable, .addHost].contains(readiness.step) {
+                Button(title, action: act).glassButton().disabled(busy || (readiness.step == .enable && !core.canChangeProfile))
+            }
+        }
+    }
+
+    private func act() {
+        switch readiness.step {
+        case .generate: run { await core.generateMitmCertificate() }
+        case .renew: run { await core.generateMitmCertificate(replacing: true) }
+        case .trust: NSWorkspace.shared.open(MitmCertificate.certificate)
+        case .enable: run { await core.updateMitm { $0.enabled = true } }
+        case .addHost: addHost?()
+        case .ready: break
+        }
     }
 }
 
@@ -269,7 +320,10 @@ struct MitmPopover: View {
                     Text(L("暂无主机，添加后，访问该主机的 HTTPS 请求将被解密")).font(DS.footnote).foregroundStyle(DS.ink2)
                 } else {
                     let apis = settings.listedAPIExclusions
-                    HostChips(items: settings.hostnames.filter { !apis.contains($0) }) { host in apply { $0.hostnames.removeAll { $0 == host } } }
+                    let hosts = settings.hostnames.filter { !apis.contains($0) }
+                    let chips = HostChips(items: hosts) { host in apply { $0.hostnames.removeAll { $0 == host } } }
+                    // A long list scrolls: the popover stays on the screen.
+                    if hosts.count > 24 { ScrollView { chips }.frame(height: 240) } else { chips }
                     if !apis.isEmpty {
                         HStack(spacing: 8) {
                             Text(L("已排除 \(apis.count) 个常见 API 域名")).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -279,7 +333,7 @@ struct MitmPopover: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    TextField(L("例如 *.example.com"), text: $newHost).accessibilityLabel(L("解密的主机")).textFieldStyle(.sheetCode).onSubmit(addTyped)
+                    TextField(L("例如 *.example.com、-skip.example.com、host:8443"), text: $newHost).accessibilityLabel(L("解密的主机")).textFieldStyle(.sheetCode).onSubmit(addTyped)
                     Button(L("添加"), action: addTyped).disabled(newHost.trimmingCharacters(in: .whitespaces).isEmpty || busy)
                 }
                 if let host = suggestedHost, !settings.covers(host) {
@@ -299,41 +353,21 @@ struct MitmPopover: View {
                     .sluiceSwitch().labelsHidden().disabled(busy)
             }
             if let error { Text(verbatim: NoticeCatalog.sentence(error)).font(DS.footnote).foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true) }
-            if busy { ProgressView().controlSize(.small) }
         }
         .padding(16)
         .frame(width: 380)
-            }
+    }
 
-    @ViewBuilder private var certificateRow: some View {
-        let (icon, tone, text): (String, Color, String) = switch (settings.customCA, certificate) {
-        case (true, _): ("checkmark.seal", DS.ink2, L("使用配置中指定的证书"))
-        case (_, .trusted): ("checkmark.seal.fill", DS.ink2, L("证书已生成并受信任"))
-        case (_, .untrusted): ("exclamationmark.triangle.fill", Verdict.attention.color, L("证书未受信任，HTTPS 请求将出现证书错误"))
-        case (_, .missing): ("seal", DS.ink2, L("暂无证书"))
-        }
-        HStack(spacing: 12) {
-            Image(systemName: icon).foregroundStyle(tone)
-            Text(text).font(DS.body).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if !settings.customCA {
-                switch certificate {
-                case .missing:
-                    Button(L("生成证书")) {
-                        busy = true
-                        Task { error = await core.generateMitmCertificate(); busy = false; reload() }
-                    }.disabled(busy)
-                case .untrusted:
-                    Button(L("信任证书…")) { NSWorkspace.shared.open(MitmCertificate.certificate) }
-                        .appHelp(L("在“钥匙串访问”中打开证书，将“信任”中的 SSL 设为“始终信任”"))
-                    Button(L("重新检测")) { reload() }.inlineLink()
-                case .trusted: EmptyView()
-                }
-            }
+    private var certificateRow: some View {
+        MitmReadinessRow(readiness: MitmReadiness(settings, certificate: certificate), busy: busy) { change in
+            busy = true; error = nil
+            Task { error = await change(); busy = false; reload() }
         }
         .controlSize(.small)
         .padding(12)
         .background(DS.quotaTrack, in: RoundedRectangle(cornerRadius: DS.controlRadius, style: .continuous))
+        // Trusting happens in Keychain Access: read again when people come back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in certificate = MitmCertificate.state() }
     }
 
     private func reload() { settings = core.mitmSettings; certificate = MitmCertificate.state() }
