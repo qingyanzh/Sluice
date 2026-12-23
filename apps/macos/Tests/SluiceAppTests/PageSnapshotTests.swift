@@ -114,6 +114,7 @@ import SluiceMenuKit
         let (inUse, inUseCleanup) = try BusyPagesTests.core()
         defer { inUseCleanup() }
         try WindowTourTests.fillAsInUse(inUse)
+        try (inUse.readConfig() + "\n[Host]\nrouter.example = 192.168.1.1\n*.corp.example = server:10.0.0.53\n").write(toFile: inUse.configPath, atomically: true, encoding: .utf8)
         // A list as long as people's (118 nodes, a day of tests): the pictures of two nodes passed for
         // a month while the page in use looked nothing like them.
         let (many, manyDefaults, manyCleanup) = try RichPageSnapshotTests.fixture()
@@ -166,6 +167,7 @@ import SluiceMenuKit
             ("rules-selection", AnyView(RuleView(previewSelection: [3, 4, 6]))),
             ("guard", AnyView(EgressGuardPage())),
             ("logs", AnyView(PanelView(pinned: .logs))),
+            ("dns-entries", AnyView(DNSView().environment(inUse))),
             ("dns", AnyView(DNSView())),
             ("rule-sets", AnyView(RuleSetsView())),
             ("modules", AnyView(ModulesView())),

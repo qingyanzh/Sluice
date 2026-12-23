@@ -31,8 +31,9 @@ struct ProfileConfigSection: View {
     }
 
     /// A group of the page's form: one row per entry (it opens the entry's editor, right-click
-    /// edits or deletes, a deletion takes effect at once with an undo offer), and the add button
-    /// on the last row, as System Settings lists its items.
+    /// edits or deletes, a deletion takes effect at once with an undo offer). The add button is on
+    /// the title's line, empty or not (on a row of its own under the entries, it moved beside the
+    /// words of the empty list).
     var body: some View {
         Section {
             if let error { ErrorText(raw: error) }
@@ -44,13 +45,15 @@ struct ProfileConfigSection: View {
                 EntryRow(columns: row.columns, enabled: core.canChangeProfile && !busy,
                          edit: { editing = request(row.id) }, delete: { delete(row) })
             }
-            HStack {
-                if rows.isEmpty { Text(L("暂无条目")).foregroundStyle(DS.ink2) }
-                Spacer()
-                Button(L("添加…")) { editing = request(nil) }.disabled(!core.canChangeProfile || busy)
-            }
+            if entries.isEmpty { Text(L("暂无条目")).foregroundStyle(DS.ink2) }
         } header: {
-            Text(title)
+            HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
+                Text(title)
+                Spacer(minLength: DS.inline)
+                Button(L("添加…")) { editing = request(nil) }.controlSize(.small)
+                    .disabled(!core.canChangeProfile || busy)
+                    .accessibilityLabel(title + L("，") + L("添加…"))
+            }
         }
         .sheet(item: $editing) { request in
             ProfileConfigEntrySheet(request: request, title: title) { line in await save(line, request: request) }
