@@ -496,6 +496,8 @@ final class Core {
     @ObservationIgnored var undoneOfferRestores = false
     /// The last thing the window's undo manager should know (`UndoMenuBridge`).
     var undoSignal: UndoSignal?
+    /// The profile's last saved step, while nothing was saved over it or taken back.
+    @ObservationIgnored var lastEdit: UndoableEdit?
     /// Bumped when an undo writes the profile back, so pages that show it read it again.
     var configRevision = 0
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.
@@ -533,7 +535,10 @@ final class Core {
         didSet { defaults.set(autoStart, forKey: "autoStart") }
     }
     var configPath: String {
-        didSet { defaults.set(configPath, forKey: "configPath") }
+        didSet {
+            defaults.set(configPath, forKey: "configPath")
+            if configPath != oldValue { withdrawUndoOffer() }
+        }
     }
 
     var preferences: UserDefaults { defaults }

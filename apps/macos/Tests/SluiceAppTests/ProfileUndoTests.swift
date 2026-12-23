@@ -61,7 +61,97 @@ import XCTest
         await core.undo(offer)
         XCTAssertNil(core.undoOffer)
         XCTAssertEqual(core.undoFailure?.reason, "节点库已更改")
-        core.offerUndo("已删除规则")
+        core.offerUndo("已删除规则") { nil }
         XCTAssertNil(core.undoFailure, "the next offer takes its place")
+    }
+
+    // MARK: the toast's own deletion
+
+    private func deleting(_ core: Core) async throws -> (before: String, after: String, offer: UndoOffer) {
+        let before = "[Rule]\nDOMAIN,a.example,DIRECT\nFINAL,DIRECT\n", after = "[Rule]\nFINAL,DIRECT\n"
+        try before.write(toFile: core.configPath, atomically: true, encoding: .utf8)
+        let error = await core.saveConfig(after, expected: before, undo: .named("删除规则"))
+        XCTAssertNil(error)
+        core.offerUndo("已删除规则", after: after)
+        return (before, after, try XCTUnwrap(core.undoOffer))
+    }
+    private func checkedCore() throws -> Core {
+        try XCTSkipIf(Core.developmentCore == nil, "needs a built core (cargo build, or SLUICE_CORE)")
+        let core = makeCore()
+        core.findCore = { Core.developmentCore }
+        return core
+    }
+    private func settle(_ done: () -> Bool) async throws {
+        for _ in 0..<400 where !done() { try await Task.sleep(for: .milliseconds(25)) }
+    }
+
+    /// Another change, another profile or an undo from the menu: the toast's step is not the last
+    /// one any more, and it goes.
+    func testTheToastLeavesWhenItsDeletionIsNoLongerTheLastStep() async throws {
+        let core = try checkedCore()
+        let (before, after, offer) = try await deleting(core)
+        XCTAssertEqual(offer.edit?.after, after)
+        let later = "[Rule]\nDOMAIN,b.example,DIRECT\nFINAL,DIRECT\n"
+        let error = await core.saveConfig(later, expected: after, undo: .named("添加规则"))
+        XCTAssertNil(error)
+        XCTAssertNil(core.undoOffer, "it would take back the rule just added")
+        // Saved while the core was still applying the deletion: nothing to offer.
+        core.offerUndo("已删除规则", after: after)
+        XCTAssertNil(core.undoOffer)
+
+        let next = try await deleting(core)
+        await core.replay(try XCTUnwrap(next.offer.edit), undoing: true)
+        XCTAssertEqual(core.readConfig(), before)
+        XCTAssertNil(core.undoOffer)
+
+        _ = try await deleting(core)
+        core.configPath = directory.appendingPathComponent("other.conf").path
+        XCTAssertNil(core.undoOffer)
+    }
+
+    /// The window's fields share its undo manager. Typing after the deletion is what ⌘Z takes back
+    /// first; the toast takes back the deletion all the same, and leaves the typing.
+    func testTheToastNeverUndoesTyping() async throws {
+        let core = try checkedCore()
+        let (before, _, offer) = try await deleting(core)
+        let edit = try XCTUnwrap(offer.edit)
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let field = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        field.allowsUndo = true
+        window.contentView = field
+        let manager = try XCTUnwrap(window.undoManager)
+        XCTAssertTrue(field.undoManager === manager)
+        manager.groupsByEvent = false
+        func step(_ body: () -> Void) { manager.beginUndoGrouping(); body(); manager.endUndoGrouping() }
+
+        step { UndoMenuBridge.register(edit, undoing: true, core: core, in: manager) }
+        step { field.insertText("typed", replacementRange: NSRange(location: 0, length: 0)); field.breakUndoCoalescing() }
+        UndoMenuBridge.takeBack(edit, core: core, in: manager)
+        XCTAssertEqual(field.string, "typed")
+        try await settle { core.readConfig() == before }
+        XCTAssertEqual(core.readConfig(), before)
+        XCTAssertTrue(manager.canUndo, "the typing can still be undone")
+        manager.undo()
+        XCTAssertEqual(field.string, "")
+        XCTAssertFalse(manager.canUndo, "the deletion is not undone a second time")
+    }
+
+    /// With nothing over it, it goes through the manager, so 重做 has it.
+    func testTheToastLeavesARedo() async throws {
+        let core = try checkedCore()
+        let (before, after, offer) = try await deleting(core)
+        let edit = try XCTUnwrap(offer.edit), manager = UndoManager()
+        manager.groupsByEvent = false
+        manager.beginUndoGrouping()
+        UndoMenuBridge.register(edit, undoing: true, core: core, in: manager)
+        manager.endUndoGrouping()
+        UndoMenuBridge.takeBack(edit, core: core, in: manager)
+        try await settle { core.readConfig() == before }
+        XCTAssertEqual(core.readConfig(), before)
+        XCTAssertTrue(manager.canRedo)
+        manager.redo()
+        try await settle { core.readConfig() == after }
+        XCTAssertEqual(core.readConfig(), after)
     }
 }

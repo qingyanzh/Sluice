@@ -1783,6 +1783,13 @@
           "Button(\"撤销\") { Task { await core.undo(offer) } }",
           1,
           "d4cf4e906d9ece92063400f9ae95909527a06b1debd24f57c7f41c4d0e13483b"
+        ],
+        [
+          "async",
+          "takeBack",
+          "Task { @MainActor in await core.replay(edit, undoing: true) }",
+          1,
+          "bb7927e756b8ef09767012977bbe328be6b74eeca270531be5b0fca46915598a"
         ]
       ]
     },
@@ -3581,7 +3588,7 @@
           "delete",
           "Task {",
           1,
-          "1cc39e9ca8f144352cb8186f48e78f1a62f2b0ec8807844f4d12a4d804ad1258"
+          "917e0e130a51d7a6363d07419d5acaeb9557049a61a1bc9cc2c1099ce663539d"
         ],
         [
           "async",
@@ -3857,14 +3864,14 @@
           "delete",
           "Task {",
           1,
-          "314516d84496ba9bc33307e04176304e1cba76478f64fbb266c5a984ce57f428"
+          "7df584f4f67bf8be6b7f459db68be6b3340a41ac3a4ad4df9bcfa94ef392d504"
         ],
         [
           "async",
           "deleteRules",
           "Task {",
           1,
-          "4619e1da86e6cfe09de6507c2a582b314e1f5e539b31be613931ab6b83c68632"
+          "21a514946cdd61a5a9c1a0e35e0350b382fc85ee7da93f7bcf0518827b19d1be"
         ],
         [
           "async",

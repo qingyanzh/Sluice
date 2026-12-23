@@ -6,9 +6,11 @@ import SwiftUI
 struct UndoOffer: Identifiable, Equatable {
     let id = UUID()
     let title: String
-    /// Nil when the deletion was one edit of the current profile: 编辑 → 撤销 holds it already
-    /// (`UndoableEdit`), and the toast's button takes the same one back.
-    let restore: (@MainActor () async -> String?)?
+    /// The deletion as one edit of the current profile, which 编辑 → 撤销 holds already: the
+    /// toast's button takes back this one and no other.
+    var edit: UndoableEdit?
+    /// Puts back a deletion that reaches beyond the profile; nil with `edit`.
+    var restore: (@MainActor () async -> String?)?
     static func == (a: UndoOffer, b: UndoOffer) -> Bool { a.id == b.id }
 }
 
@@ -36,13 +38,22 @@ enum UndoSignal: Equatable {
     /// The profile changed in a way no undo covers (another profile chosen, a rename that moved
     /// saved selections with it, a failed undo): what was recorded no longer applies.
     case cleared(UUID)
-    /// The toast's 撤销, for an edit the undo manager holds.
-    case undo(UUID)
+    /// The toast's 撤销, for this edit.
+    case undo(UndoableEdit)
 }
 
 extension Core {
-    /// Offers to undo a deletion that was just saved as an edit of the current profile.
-    func offerUndo(_ title: String) { undoFailure = nil; undoOffer = UndoOffer(title: L(title), restore: nil) }
+    /// Offers to undo a deletion just saved as an edit of the current profile, which left it as
+    /// `after`. Not when something else was saved while the core applied it: the offer would be to
+    /// take back a step that is no longer the last.
+    func offerUndo(_ title: String, after: String) {
+        undoFailure = nil
+        guard let edit = lastEdit, edit.after == after, edit.path == configPath else { return }
+        undoOffer = UndoOffer(title: L(title), edit: edit)
+    }
+
+    /// The profile moved on: a deletion offered back is no longer its last step.
+    func withdrawUndoOffer() { if undoOffer?.edit != nil { undoOffer = nil } }
 
     func offerUndo(_ title: String, restore: @escaping @MainActor () async -> String?) {
         undoFailure = nil
@@ -54,7 +65,8 @@ extension Core {
         undoneOffer = offer.id
         undoneOfferRestores = offer.restore != nil
         if undoOffer?.id == offer.id { undoOffer = nil }
-        guard let restore = offer.restore else { undoSignal = .undo(UUID()); return }
+        if let edit = offer.edit { undoSignal = .undo(edit) }
+        guard let restore = offer.restore else { return }
         if let error = await restore() {
             undoFailed(undoing: true, offer.title, error)
         } else {
@@ -71,6 +83,7 @@ extension Core {
     /// Writes one side of an edit back (`undoing`: the text before it), if the profile is still as
     /// the other side left it.
     func replay(_ edit: UndoableEdit, undoing: Bool) async {
+        withdrawUndoOffer()
         let (from, to) = undoing ? (edit.after, edit.before) : (edit.before, edit.after)
         let error: String? = if configPath != edit.path {
             L("已切换到其他配置")
@@ -182,7 +195,7 @@ struct UndoMenuBridge: ViewModifier {
                 switch signal {
                 case .edited(let edit): Self.register(edit, undoing: true, core: core, in: undoManager)
                 case .cleared: undoManager.removeAllActions(withTarget: core)
-                case .undo: if undoManager.canUndo { undoManager.undo() }
+                case .undo(let edit): Self.takeBack(edit, core: core, in: undoManager)
                 }
             }
             .onChange(of: core.configPath) { undoManager?.removeAllActions(withTarget: core) }
@@ -209,5 +222,19 @@ struct UndoMenuBridge: ViewModifier {
             Task { @MainActor in await core.replay(edit, undoing: undoing) }
         }
         manager.setActionName(L(edit.title))
+        manager.setActionUserInfoValue(edit.id, forKey: editKey)
+    }
+
+    /// Which edit an action of the undo manager is.
+    private static let editKey = UndoManager.UserInfoKey(rawValue: "sluice.edit")
+
+    /// The toast's 撤销: through the manager, so 重做 has it, when the edit is what the manager
+    /// would undo next. The window's fields share the manager: with typing on top of the edit, the
+    /// edit alone is taken back and the typing left. The manager cannot drop one action from its
+    /// middle, so the profile's other steps go with it.
+    static func takeBack(_ edit: UndoableEdit, core: Core, in manager: UndoManager) {
+        if manager.canUndo, manager.undoActionUserInfoValue(forKey: editKey) as? UUID == edit.id { manager.undo(); return }
+        manager.removeAllActions(withTarget: core)
+        Task { @MainActor in await core.replay(edit, undoing: true) }
     }
 }

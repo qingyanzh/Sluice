@@ -252,8 +252,9 @@ struct RewriteView: View {
     }
 
     private func delete(_ rows: [RewriteRow]) {
-        save(RewriteRules.removing(rows, in: text), undo: "删除重写") {
-            core.offerUndo(rows.count == 1 ? "已删除重写" : L("已删除 \(rows.count) 条重写"))
+        let after = RewriteRules.removing(rows, in: text)
+        save(after, undo: "删除重写") {
+            core.offerUndo(rows.count == 1 ? "已删除重写" : L("已删除 \(rows.count) 条重写"), after: after)
         }
     }
 

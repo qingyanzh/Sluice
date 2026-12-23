@@ -506,7 +506,7 @@ struct RuleView: View {
             else {
                 rulesLoadError = nil
                 await load()
-                core.offerUndo(String(format: L("已删除 %lld 条规则"), edits.count))
+                core.offerUndo(String(format: L("已删除 %lld 条规则"), edits.count), after: after)
             }
         }
     }
@@ -661,7 +661,7 @@ struct RuleView: View {
             else {
                 rulesLoadError = nil
                 await load()
-                core.offerUndo("已删除规则 \(edit.rule.type)")
+                core.offerUndo("已删除规则 \(edit.rule.type)", after: after)
             }
         }
     }

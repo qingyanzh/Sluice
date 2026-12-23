@@ -117,7 +117,7 @@ extension Core {
         do {
             let text = try PolicyChanges.removing(name, in: expected)
             if let error = await saveConfig(text, expected: expected, undo: .named("删除策略组")) { return error }
-            offerUndo(String(format: L("已删除策略组「%@」"), name))
+            offerUndo(String(format: L("已删除策略组「%@」"), name), after: text)
             await loadNodeCatalog(force: true)
             return nil
         } catch { return error.localizedDescription }
@@ -606,8 +606,14 @@ extension Core {
         } catch {
             return error.localizedDescription
         }
+        if before != text { lastEdit = nil; withdrawUndoOffer() }
         switch undo {
-        case .named(let title): if before != text { undoSignal = .edited(UndoableEdit(title: title, path: configPath, before: before, after: text)) }
+        case .named(let title):
+            if before != text {
+                let edit = UndoableEdit(title: title, path: configPath, before: before, after: text)
+                lastEdit = edit
+                undoSignal = .edited(edit)
+            }
         case .keep: break
         case .none: undoSignal = .cleared(UUID())
         }
@@ -902,7 +908,7 @@ extension Core {
                                  as: "「\(name)」未删除，仍有规则直接引用它，需先在配置中修改这些规则")
         if error == nil {
             if isSubscription { forgetSubscription(name) }
-            offerUndo("已删除「\(name)」")
+            offerUndo("已删除「\(name)」", after: updated)
         }
         return error
     }
