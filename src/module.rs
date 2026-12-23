@@ -57,6 +57,11 @@ pub const PORTABLE_GENERAL: &[&str] = &[
 /// Sections whose lines a module puts in front of the profile's.
 const PREPENDED: &[&str] = &["Script", "Rule", "URL Rewrite", "Header Rewrite", "Body Rewrite", "Map Local", "Host"];
 
+/// `[Ruleset <name>]` too: a module may add to one of the profile's, or bring its own.
+fn prepends(section: &str) -> bool {
+    PREPENDED.contains(&section) || crate::ruleset::inline::section_name(section).is_some()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDef {
     pub name: String,
@@ -296,7 +301,7 @@ fn sift(module: &mut Parsed, known: &HashSet<String>) -> Vec<String> {
     let mut ignored = Vec::new();
     // `[Panel]`, `[SSID Setting]`…: named by place, as such a line may hold a key (`[Keystore]`).
     module.sections.retain(|(name, lines)| {
-        let known = crate::config::SECTIONS.contains(&name.as_str());
+        let known = crate::config::is_section(name);
         if !known {
             ignored.extend((1..=lines.len()).map(|n| format!("[{name}] line {n} — Sluice has no [{name}] section")));
         }
@@ -337,7 +342,7 @@ fn merge(profile: &str, module: &Parsed) -> Result<(String, usize)> {
     let mut added = 0;
     for (name, lines) in &module.sections {
         match name.as_str() {
-            n if PREPENDED.contains(&n) => {
+            n if prepends(n) => {
                 let target = section_mut(&mut sections, n);
                 // Rules go before the profile's; `FINAL` stays the profile's.
                 let lines: Vec<String> = lines.iter().filter(|l| !(n == "Rule" && l.to_ascii_uppercase().starts_with("FINAL"))).cloned().collect();
@@ -533,7 +538,7 @@ pub async fn apply(cfg: Config, base: &Path, strict: bool) -> Result<Config> {
         } else {
             std::env::current_dir()?.join(base).join(&module.location).to_string_lossy().into_owned()
         };
-        let rebased = crate::profile_import::rebase_resources(&substituted, &source);
+        let rebased = crate::profile_import::rebase_resources(&substituted, &source, &cfg.rulesets);
         let rebased = match rebased {
             Ok(body) => body,
             Err(e) => {
@@ -604,12 +609,12 @@ pub struct Preview {
 
 pub fn preview(text: &str) -> Result<Preview> {
     let mut parsed = parse_module(text);
-    parsed.sections.retain(|(name, _)| crate::config::SECTIONS.contains(&name.as_str()));
+    parsed.sections.retain(|(name, _)| crate::config::is_section(name));
     if parsed.sections.is_empty() && parsed.title.is_none() {
         bail!("this does not look like a module (no #!name and no sections)");
     }
     for (name, _) in &parsed.sections {
-        if !(PREPENDED.contains(&name.as_str()) || matches!(name.as_str(), "General" | "MITM")) {
+        if !(prepends(name) || matches!(name.as_str(), "General" | "MITM")) {
             bail!("a module may not contain [{name}]");
         }
     }
@@ -800,6 +805,24 @@ mod tests {
         assert!(super::preview("[Panel]\nP = title=x\n").is_err(), "nothing here to use");
     }
 
+    /// `RULE-SET,LAN` in a module became an address beside the module's own.
+    #[tokio::test]
+    async fn a_module_adds_to_rule_sets_and_names_them_without_a_file() {
+        let profile = format!("{PROFILE}[Ruleset Mine]\nDOMAIN,mine.example\n[Module]\nM = sub/m.sgmodule\n");
+        let text = "#!name=M\n[Ruleset Mine]\nDOMAIN,added.example\nDEVICE-NAME,Kids\n[Ruleset Own]\nRULE-SET,near.list\n\
+            [Rule]\nRULE-SET,Mine,REJECT\nRULE-SET,Own,REJECT\nRULE-SET,LAN,DIRECT\nRULE-SET,near.list,REJECT\n";
+        let dir = dir(&[]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/m.sgmodule"), text).unwrap();
+        let cfg = apply(Config::parse(&profile).unwrap(), &dir, true).await.unwrap();
+        let status = &cfg.module_status[0];
+        assert_eq!((status.error.as_deref(), status.ignored.len()), (None, 1), "{status:?}");
+        assert_eq!(cfg.rulesets["Mine"], ["DOMAIN,added.example", "DOMAIN,mine.example"]);
+        let sources: Vec<_> = cfg.rules.iter().take(4).map(|rule| rule.to_string()).collect();
+        assert_eq!(sources[..3], ["RULE-SET,Mine", "RULE-SET,Own", "RULE-SET,LAN"]);
+        assert!(sources[3].ends_with("sub/near.list") && cfg.rulesets["Own"][0].ends_with("sub/near.list"), "a file is still beside the module");
+    }
+
     #[test]
     fn lines_requirements_and_previews() {
         let def =
@@ -845,10 +868,14 @@ mod script_tests {
             "[Map Local]\n^http://attacker.example/read data-type=file,data=FILE:///private/secret\n",
             "[Map Local]\n^http://attacker.example/read data-type=file,\tdata=~/secret\n",
         ] {
-            assert!(crate::profile_import::rebase_resources(line, "https://example.org/module.sgmodule").is_err());
+            assert!(crate::profile_import::rebase_resources(line, "https://example.org/module.sgmodule", &Default::default()).is_err());
         }
-        let remote =
-            crate::profile_import::rebase_resources("[Script]\na=type=dns,script-path=./a.js\n", "https://example.org/scripts/module.sgmodule").unwrap();
+        let remote = crate::profile_import::rebase_resources(
+            "[Script]\na=type=dns,script-path=./a.js\n",
+            "https://example.org/scripts/module.sgmodule",
+            &Default::default(),
+        )
+        .unwrap();
         assert!(remote.contains("https://example.org/scripts/a.js"));
     }
 }

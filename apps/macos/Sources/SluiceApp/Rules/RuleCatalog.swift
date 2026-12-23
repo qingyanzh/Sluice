@@ -198,7 +198,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "192.168.1.20", examples: ["192.168.1.20", "192.168.1.0/24"]),
         .init(id: "RULE-SET", category: .set, title: "规则集",
               summary: "规则列表中任一规则命中",
-              detail: "填写 https 地址或本机文件路径，文件每行一条规则（不含策略），定期自动更新。填写 LAN 使用内置的局域网地址，SYSTEM 使用内置的 macOS 系统服务",
+              detail: "填写 https 地址或本机文件路径，文件每行一条规则（不含策略），定期自动更新。填写 LAN 使用内置的局域网地址，SYSTEM 使用内置的 macOS 系统服务，也可填写配置中 [Ruleset 名称] 段的名称",
               placeholder: "https://example.com/rules.list", examples: [], resolves: true, nestable: false),
         .init(id: "DOMAIN-SET", category: .set, title: "域名列表",
               summary: "域名列表中的任一域名",

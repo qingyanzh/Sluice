@@ -2210,7 +2210,7 @@
 "域名正则" = "Domain Regex";
 "域名通配" = "Domain Wildcard";
 "填写 https 地址或本机文件路径" = "An https address or a local file path";
-"填写 https 地址或本机文件路径，文件每行一条规则（不含策略），定期自动更新。填写 LAN 使用内置的局域网地址，SYSTEM 使用内置的 macOS 系统服务" = "An https address or a local path. One rule per line without a policy; updated regularly. LAN is the built-in list of local addresses, SYSTEM the built-in list of macOS services";
+"填写 https 地址或本机文件路径，文件每行一条规则（不含策略），定期自动更新。填写 LAN 使用内置的局域网地址，SYSTEM 使用内置的 macOS 系统服务，也可填写配置中 [Ruleset 名称] 段的名称" = "An https address or a local path. One rule per line without a policy; updated regularly. LAN is the built-in list of local addresses, SYSTEM the built-in list of macOS services; the name of a [Ruleset name] section in the profile works too";
 "填写数据库地址、竖线和地区代码" = "The database address, a bar and the region code.";
 "外部 IP 地区库" = "External IP region database";
 "如 /usr/bin/curl。需开启增强模式或应用使用系统代理才能识别来源" = "Such as /usr/bin/curl. The source is known only in enhanced mode or when the app uses the system proxy";
@@ -4421,3 +4421,4 @@
 "静默拒绝" = "Drop";
 "REJECT-DROP · 静默拒绝" = "REJECT-DROP · Drop";
 "不作应答，让对方等到超时，用于被拒后立刻重试的程序" = "Gives no answer and leaves the program waiting; for programs that retry the moment they are refused";
+"写在配置中" = "In the profile";

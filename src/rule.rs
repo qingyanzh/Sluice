@@ -600,6 +600,11 @@ impl Matcher {
                 if !sets.iter().any(|other| Arc::ptr_eq(other, set)) {
                     sets.push(set.clone());
                 }
+                // Only a set written in the profile may name others.
+                if set.inline.is_some() {
+                    let rules = set.data.read().others();
+                    rules.iter().for_each(|rule| rule.collect_rule_sets(sets));
+                }
             }
             Matcher::And(rules) | Matcher::Or(rules) => {
                 for rule in rules {
@@ -655,8 +660,8 @@ impl Matcher {
             (Self::Script { requires_resolve: a, .. }, Self::Script { requires_resolve: b, .. }) => a == b,
             (Self::IpCidr { no_resolve: a, .. }, Self::IpCidr { no_resolve: b, .. })
             | (Self::GeoIp { no_resolve: a, .. }, Self::GeoIp { no_resolve: b, .. })
-            | (Self::IpAsn { no_resolve: a, .. }, Self::IpAsn { no_resolve: b, .. })
-            | (Self::RuleSet { no_resolve: a, .. }, Self::RuleSet { no_resolve: b, .. }) => a == b,
+            | (Self::IpAsn { no_resolve: a, .. }, Self::IpAsn { no_resolve: b, .. }) => a == b,
+            (Self::RuleSet { no_resolve: a, set: x }, Self::RuleSet { no_resolve: b, set: y }) => a == b && x.inline == y.inline,
             (Self::And(a), Self::And(b)) | (Self::Or(a), Self::Or(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same_definition(b)),
             (Self::Not(a), Self::Not(b)) => a.same_definition(b),
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),

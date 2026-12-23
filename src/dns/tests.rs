@@ -657,3 +657,16 @@ fn enhanced_mode_takes_every_dns_server_the_profile_may_name() {
     assert_eq!(servers("192.0.2.53:5353, 1.1.1.1"), [at("192.0.2.53:5353"), at("1.1.1.1:53")]);
     assert_eq!(servers("https://1.1.1.1/dns-query, 8.8.8.8"), [at("8.8.8.8:53")]);
 }
+
+/// A `[Ruleset]` section, and what it names, chooses DNS servers by its domains.
+#[test]
+fn a_section_of_rules_can_name_its_dns_servers() {
+    let cfg = Config::parse(
+        "[Host]\nRULE-SET:Work = server:9.9.9.9\n[Ruleset Work]\nDOMAIN-SUFFIX,work.test\nRULE-SET,More\nDEST-PORT,22\n[Ruleset More]\nDOMAIN,more.test\n[Rule]\nFINAL,DIRECT\n",
+    )
+    .unwrap();
+    let resolver = Resolver::new(&cfg).unwrap();
+    for (name, chosen) in [("a.work.test", true), ("more.test", true), ("other.test", false)] {
+        assert_eq!(domain_rule_matches(&resolver.rules[0].matcher, name), Some(chosen), "{name}");
+    }
+}

@@ -315,7 +315,8 @@ fn domain_rule_matches(rule: &crate::rule::Matcher, name: &str) -> Option<bool> 
         }
         Matcher::RuleSet { set, .. } => {
             let data = set.data.read();
-            data.loaded.then(|| data.match_domain(name))
+            let listed = |rule: &Matcher| is_dns_matcher(rule) && domain_rule_matches(rule, name) == Some(true);
+            data.loaded.then(|| data.match_domain(name) || data.others().iter().any(listed))
         }
         Matcher::And(rules) => rules.iter().try_fold(true, |matched, rule| Some(matched && domain_rule_matches(rule, name)?)),
         Matcher::Or(rules) => rules.iter().try_fold(false, |matched, rule| Some(matched || domain_rule_matches(rule, name)?)),
@@ -406,6 +407,8 @@ impl Resolver {
                 bail!("DNS rule requires a server");
             }
             let parsed = crate::rule::Rule::parse(&format!("{},DIRECT", config.matcher))?;
+            let mut parsed = parsed;
+            crate::ruleset::inline::link(&mut parsed.matcher, &cfg.rulesets)?;
             let matcher = crate::geosite::configure_rules(&[parsed], g.geosite_db.as_deref()).remove(0).matcher;
             if !is_dns_matcher(&matcher) {
                 bail!("[DNS Rule] requires a domain condition or FINAL");

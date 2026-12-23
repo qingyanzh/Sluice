@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 mod builtin;
+pub(crate) mod inline;
 
 use crate::problem::{Cause, Code, Failure, ResultExt};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -334,6 +335,8 @@ pub struct RuleSet {
     pub geosite_tag: Option<String>,
     pub download_via: Option<String>,
     pub geoip_tag: Option<String>,
+    /// What a `[Ruleset <name>]` section holds: its rules are here already, nothing is loaded.
+    pub(crate) inline: Option<Arc<str>>,
     pub data: RwLock<SetData>,
     /// Times a rule matched through this set since it was loaded.
     pub hits: std::sync::atomic::AtomicU64,
@@ -368,6 +371,7 @@ impl RuleSet {
             geosite_tag: None,
             download_via,
             geoip_tag,
+            inline: None,
             data: RwLock::new(SetData::default()),
             hits: Default::default(),
             status: Default::default(),
@@ -381,10 +385,32 @@ impl RuleSet {
             geosite_tag: Some(tag.into()),
             download_via: None,
             geoip_tag: None,
+            inline: None,
             data: RwLock::new(SetData::default()),
             hits: Default::default(),
             status: Default::default(),
         })
+    }
+
+    fn with_inline(name: &str, inline: Option<Arc<str>>) -> Arc<Self> {
+        Arc::new(RuleSet {
+            source: name.into(),
+            kind: SetKind::Rules,
+            geosite_tag: None,
+            download_via: None,
+            geoip_tag: None,
+            inline,
+            data: RwLock::new(SetData::default()),
+            hits: Default::default(),
+            status: Default::default(),
+        })
+    }
+
+    /// Runs `change` on each rule of an inline set that is kept as a matcher.
+    pub(crate) fn change_inline(&self, mut change: impl FnMut(&mut Matcher)) {
+        if self.inline.is_some() {
+            Arc::make_mut(&mut self.data.write().others).iter_mut().for_each(&mut change);
+        }
     }
 
     pub fn hit(&self) {
@@ -398,6 +424,7 @@ impl RuleSet {
             && self.geosite_tag == other.geosite_tag
             && self.geoip_tag == other.geoip_tag
             && self.download_via == other.download_via
+            && self.inline == other.inline
     }
 
     /// After a reload, each set takes the hits of the running router's copy of the same
@@ -459,6 +486,11 @@ impl RuleSet {
         info!("rule set {}: {n} entries from {from}{note}", self.source);
         n
     }
+}
+
+/// Whether `RULE-SET,<name>` is a list that comes with Sluice.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    builtin::list(name).is_some()
 }
 
 fn cache_dir() -> PathBuf {
@@ -1066,6 +1098,9 @@ async fn load_reporting(set: &RuleSet, base: &Path, max_age: Duration, router: O
 }
 
 async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<(usize, String)> {
+    if set.inline.is_some() {
+        return Ok((set.data.read().len(), "inline".into()));
+    }
     if let Some(tag) = &set.geosite_tag {
         let data = fetch_binary(&set.source, base, max_age, None, |bytes| crate::geosite::parse(bytes, tag))
             .await

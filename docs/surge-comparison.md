@@ -90,7 +90,7 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | URL-REGEX | 有；含逗号时加引号 | 相同（`rule.rs` 的 `split_top`） | 原来不认引号，逗号后面的部分被当成策略 | 已补 |
 | AND、OR、NOT、SCRIPT | 有 | 有 | — | 有 |
 | `RULE-SET,LAN`、`SYSTEM` | 内置 | 内置（`ruleset/builtin.rs`）；旁边有同名文件时用文件 | 原来当成文件名，读不到 | 已补 |
-| `[Ruleset 名称]` | 写在配置里的规则集，可嵌套 | 没有；可用本地文件 | 手写配置多时方便，模块也会带 | 待做 |
+| `[Ruleset 名称]` | 写在配置里的规则集，可嵌套 8 层，模块可追加 | 相同（`ruleset/inline.rs`）；段内可引用其他段、文件和地址，互相包含时报错并指出是哪几段；`[Host]` 的 `RULE-SET:名称` 也可用 | 写错的行 Surge 跳过，Sluice 指出行号（模块里的只跳过该行） | 已补 |
 | 外部规则集 | 下载、缓存、逐条选项、行尾注释 | 相同，另支持 sing-box 和 mihomo 的二进制格式（`ruleset.rs`） | 行尾注释原来并进域名，静默不命中。不支持的行原来只写日志 | 已补：检查器显示不支持的行数 |
 | 每个规则集的 `update-interval` | 有 | 只有全局的 `rule-set-update-interval` | 少见 | 不做，提示该选项未生效 |
 | `no-resolve` | 有 | 有；行尾注释不再让它失效 | — | 有 |
@@ -184,7 +184,6 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 1. Map Local 认 Surge 的空格分隔写法和 `tiny-gif`；URL 重写允许省略类型；`header-replace-regex`。Surge 模块里最常见。
 2. 正文重写的 jq。
 4. 组级前置（整组经一个节点）；自动组临时指定或避开某节点。
-5. `[Ruleset 名称]` 段。
 7. SS 的 `udp-port`、WireGuard 的 `section-name`、VLESS Encryption。
 8. `include-children`；`/etc/hosts`；`use-application-dns.net`。
 9. fallback 的 `timeout`；`block-quic` 自动判断。
