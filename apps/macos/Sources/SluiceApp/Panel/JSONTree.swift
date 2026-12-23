@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The rows of a JSON tree as drawn: a pure function of the value, what is open and what is searched.
 struct JSONTreeRow: Identifiable, Equatable {
-    /// The way to it from the root ("/items/0/name"), its members' names escaped.
+    /// The way to it from the root ("/items/0/name"), its members' names escaped; a name repeated in
+    /// one object says which time it is ("/item~#2").
     let id: String
     let depth: Int
     let label: String?
@@ -27,8 +28,16 @@ struct JSONTreeRow: Identifiable, Equatable {
             let open = children.isEmpty ? nil : (startsOpen(node, depth: depth) != toggled.contains(id)) || (!query.isEmpty && holds(node))
             out.append(JSONTreeRow(id: id, depth: depth, label: label, value: node, open: open, matches: matches(label, node)))
             guard open == true else { return }
+            // Protocol Buffers repeat a field for each item of a list, and JSON does not forbid it.
+            var seen: [String: Int] = [:]
+            let repeats = if case .object = node { true } else { false }
             for child in children {
-                let step = child.label.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")
+                var step = child.label.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")
+                if repeats {
+                    let times = seen[child.label, default: 0] + 1
+                    seen[child.label] = times
+                    if times > 1 { step += "~#\(times)" }
+                }
                 add(child.value, child.label, id + "/" + step, depth + 1)
             }
         }
