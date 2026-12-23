@@ -577,6 +577,7 @@ async fn at_breakpoint(url: &str, json: &str) -> serde_json::Value {
 
 #[tokio::test]
 async fn a_message_at_a_breakpoint_goes_on_as_a_person_left_it() {
+    let _turn = crate::breakpoint::TURN.lock().await;
     let url = "http://pause.example/a";
     shared().set(br#"{"points":[{"pattern":"pause.example","request":true,"response":true}]}"#).unwrap();
     // "changed" as the request's body, "mine" as the response's.
@@ -655,6 +656,7 @@ async fn a_websocket_is_relayed_and_its_messages_are_listed() {
 
 #[tokio::test]
 async fn a_poor_network_slows_and_fails_the_requests_it_is_set_for() {
+    let _turn = crate::breakpoint::TURN.lock().await;
     let slow = "http://poor.example/slow";
     // The answer is some 30 bytes: a third of a second at 100 a second.
     crate::conditions::shared().set(br#"{"pattern":"poor.example","latency_ms":200,"down":100}"#).unwrap();

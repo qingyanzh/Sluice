@@ -4,7 +4,7 @@
 mod answered;
 
 use super::*;
-use crate::breakpoint::{header_list, header_map, shared, Answer, Message, Phase};
+use crate::breakpoint::{header_list, header_map, shared, Answer, Message, Phase, Place};
 use crate::conns::HttpExchange;
 use crate::map_local::MapLocal;
 use crate::rewrite::Rejection;
@@ -385,8 +385,30 @@ fn replaced(before: Option<Vec<u8>>, after: Option<Vec<u8>>, headers: &mut Heade
     }
 }
 
+/// The request as a person left it at a breakpoint, with the address they gave it in `url`;
+/// `None` when they stopped it.
+async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) -> Result<Option<Request<Body>>> {
+    let (mut parts, body) = req.into_parts();
+    let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
+    let message =
+        Message { method: parts.method.to_string(), url: url.clone(), status: None, headers: crate::conns::header_pairs(&parts.headers), body: bytes };
+    Ok(match place.hold(message.clone()).await {
+        Answer::Unchanged => Some(Request::from_parts(parts, body)),
+        Answer::Abort => None,
+        Answer::Changed(changed) => {
+            parts.method = http::Method::from_bytes(changed.method.as_bytes())?;
+            *url = changed.url;
+            if changed.headers != message.headers {
+                parts.headers = header_map(&changed.headers)?;
+            }
+            let body = replaced(message.body, changed.body, &mut parts.headers, body);
+            Some(Request::from_parts(parts, body))
+        }
+    })
+}
+
 /// The response as a person left it at a breakpoint; `None` when they stopped it.
-async fn hold_response(flow: &Flow, mut parts: http::response::Parts, body: Body) -> Result<Option<Response<Body>>> {
+async fn hold_response(flow: &Flow, place: Place<'_>, mut parts: http::response::Parts, body: Body) -> Result<Option<Response<Body>>> {
     let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
     let message = Message {
         method: flow.exchange.method.clone(),
@@ -395,7 +417,7 @@ async fn hold_response(flow: &Flow, mut parts: http::response::Parts, body: Body
         headers: header_list(&parts.headers),
         body: bytes,
     };
-    Ok(match shared().hold(Phase::Response, message.clone()).await {
+    Ok(match place.hold(message.clone()).await {
         Answer::Unchanged => Some(Response::from_parts(parts, body)),
         Answer::Abort => None,
         Answer::Changed(changed) => {
@@ -504,8 +526,9 @@ impl Session {
                 return Err(error);
             }
         };
-        if !self.internal() && !is_upgrade(req.headers()) && shared().wants(&url, Phase::Request) {
-            req = match self.hold_request(req, &mut url).await? {
+        let place = if self.internal() || is_upgrade(req.headers()) { None } else { shared().place(&url, Phase::Request) };
+        if let Some(place) = place {
+            req = match hold_request(place, req, &mut url).await? {
                 Some(req) => req,
                 None => return Ok(simple(StatusCode::FORBIDDEN, None)),
             };
@@ -662,8 +685,9 @@ impl Session {
         if rewrites.has_body(true, &url) && !encoded {
             body = rewrite_body(&self.router, &rewrites, true, &url, &mut parts.headers, body).await?;
         }
-        if !self.internal() && shared().wants(&url, Phase::Response) {
-            let Some(response) = hold_response(&flow, parts, body).await? else {
+        let place = if self.internal() { None } else { shared().place(&url, Phase::Response) };
+        if let Some(place) = place {
+            let Some(response) = hold_response(&flow, place, parts, body).await? else {
                 flow.fail("stopped at a breakpoint".into());
                 return Ok(simple(StatusCode::BAD_GATEWAY, None));
             };
@@ -671,27 +695,6 @@ impl Session {
             flow.answered(parts.status, &parts.headers);
         }
         Ok(Response::from_parts(parts, observed(body, flow.exchange.response_body)))
-    }
-
-    /// The request as a person left it at a breakpoint; `None` when they stopped it.
-    async fn hold_request(&self, req: Request<Body>, url: &mut String) -> Result<Option<Request<Body>>> {
-        let (mut parts, body) = req.into_parts();
-        let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
-        let message =
-            Message { method: parts.method.to_string(), url: url.clone(), status: None, headers: crate::conns::header_pairs(&parts.headers), body: bytes };
-        Ok(match shared().hold(Phase::Request, message.clone()).await {
-            Answer::Unchanged => Some(Request::from_parts(parts, body)),
-            Answer::Abort => None,
-            Answer::Changed(changed) => {
-                parts.method = http::Method::from_bytes(changed.method.as_bytes())?;
-                *url = changed.url;
-                if changed.headers != message.headers {
-                    parts.headers = header_map(&changed.headers)?;
-                }
-                let body = replaced(message.body, changed.body, &mut parts.headers, body);
-                Some(Request::from_parts(parts, body))
-            }
-        })
     }
 
     /// As `deliver`, for the response a request script gave instead of asking the origin.
