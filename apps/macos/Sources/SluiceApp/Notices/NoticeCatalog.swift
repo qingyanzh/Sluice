@@ -150,7 +150,7 @@ enum NoticeCatalog {
         case .moduleFailed:
             notice.set(.warning, L("模块「\(name)」未生效"), L("模块内容未合并到配置"), .showModules)
         case .configLine:
-            notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), CoreReason.words(problem.raw) ?? L("内核未载入此配置"), .openProfile)
+            notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), CoreReason.text(problem.raw) ?? L("内核未载入此配置"), .openProfile)
         case .configUnknownPolicy:
             // Which group or rule, and the name it gives that the profile does not have.
             let missing = problem.other ?? "?"
@@ -281,7 +281,7 @@ enum NoticeCatalog {
             return AppNotice(code: .actionFailed, subject: action, level: .error, title: title, reason: reason, action: .showLogs, raw: raw ?? problem?.raw)
         }
         return AppNotice(code: .actionFailed, subject: action, level: .error, title: title,
-                      reason: readable ? lines.first : nil, action: readable ? nil : .showLogs,
+                      reason: readable ? raw.map(sentence) : raw.flatMap { CoreProblem.said(in: $0) }.map(why), action: readable ? nil : .showLogs,
                       raw: readable ? lines.dropFirst().first : raw)
     }
 
@@ -296,11 +296,16 @@ enum NoticeCatalog {
         }.joined(separator: "\n")
     }
 
+    /// Why the core refused something, in one phrase; what it is about is said by the caller.
+    static func why(_ problem: CoreProblem) -> String {
+        cause(problem) ?? (problem.code == NoticeCode.failed.rawValue ? CoreReason.text(problem.raw) : nil) ?? notice(for: problem).title
+    }
+
     /// A form's failure in one line: what the app says of it and, when the core classified it, why
     /// (“配置检查未通过，未保存 · 安全连接失败”). The guard page showed the core's whole output.
     static func sentence(_ raw: String) -> String {
         guard let first = raw.split(separator: "\n").first.map(String.init), isReadable(first) else { return shortReason(raw) }
-        let cause = raw.split(separator: "\n").lazy.compactMap { CoreProblem.fatal(fromLine: String($0)) }.first.flatMap(Self.cause)
+        let cause = CoreProblem.said(in: raw).map(why)
         return ([L(first)] + (cause.map { [$0] } ?? [])).joined(separator: " · ")
     }
 
@@ -309,7 +314,7 @@ enum NoticeCatalog {
     /// HTML error page at times), never the bare “操作未完成”.
     static func shortReason(_ raw: String) -> String {
         // A classified failure by its cause alone: the caller names the object.
-        if let cause = raw.split(separator: "\n").lazy.compactMap({ CoreProblem.fatal(fromLine: String($0)) }).first.flatMap(Self.cause) { return cause }
+        if let cause = CoreProblem.said(in: raw).flatMap(Self.cause) { return cause }
         let known = explain(raw)
         if known.code != .failed { return known.title }
         if let words = CoreReason.words(raw) { return words }
@@ -346,7 +351,8 @@ enum NoticeCatalog {
         case .fetchInvalid: L("内容无法解析")
         case .fileProtected: L("文件位于受隐私保护的文件夹")
         case .fileMissing: L("文件已被移动或删除")
-        case .configLine, .failed: CoreReason.words(problem.raw)
+        case .configLine: CoreReason.text(problem.raw)
+        case .failed: CoreReason.words(problem.raw)
         default: nil
         }
     }
@@ -368,7 +374,7 @@ enum NoticeCatalog {
                     notice.title = first
                     notice.raw = rest.dropFirst().joined(separator: "\n")
                 }
-                notice.reason = CoreReason.words(problem.raw) ?? problem.raw.map { String($0.split(separator: "\n").first ?? "").trimmingCharacters(in: .whitespaces) }
+                notice.reason = CoreReason.text(problem.raw)
             }
             return notice
         }

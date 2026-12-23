@@ -246,9 +246,8 @@ struct ConfigView: View {
         let lines = message.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard var first = lines.first else { return message }
         if !saved { first = first.replacingOccurrences(of: "，配置未保存", with: "").replacingOccurrences(of: "，未保存", with: "") }
-        // The core repeats “line N:” the first line already says (“第 36 行”).
-        let reason = lines.count > 1 ? lines[1].replacingOccurrences(of: #"^(line \d+:\s*)+"#, with: "", options: .regularExpression) : ""
-        return reason.isEmpty ? first : first + L("：") + reason
+        let reason = CoreProblem.said(in: message).map(NoticeCatalog.why) ?? (lines.count > 1 ? CoreReason.text(lines.dropFirst().joined(separator: "\n")) : nil)
+        return reason.map { first + L("：") + $0 } ?? first
     }
 
     private func load() {

@@ -87,7 +87,7 @@ final class NoticeCatalogTests: XCTestCase {
         let error = APIError(message: "line 7: unknown policy", problem: CoreProblem(code: "config.line", line: 7, raw: "line 7: unknown policy"))
         let notice = NoticeCatalog.actionFailed("切换配置", error)
         XCTAssertEqual(notice.title, "切换配置未完成")
-        XCTAssertEqual(notice.reason, "配置第 7 行有误，内核未载入此配置")
+        XCTAssertEqual(notice.reason, "配置第 7 行有误，unknown policy")
         XCTAssertEqual(notice.raw, "line 7: unknown policy")
         // The app's own words keep their first line as the reason.
         XCTAssertEqual(NoticeCatalog.actionFailed("删除", raw: "规则仍在使用这条订阅").reason, "规则仍在使用这条订阅")
@@ -100,7 +100,7 @@ final class NoticeCatalogTests: XCTestCase {
     func testCoreCommandOutputIsWordedByItsProblemLine() {
         let output = "error: load config: line 3: bad\n@problem {\"code\":\"config.line\",\"line\":3,\"raw\":\"line 3: bad\"}"
         let notice = NoticeCatalog.actionFailed("启动", coreOutput: output)
-        XCTAssertEqual(notice.reason, "配置第 3 行有误，内核未载入此配置")
+        XCTAssertEqual(notice.reason, "配置第 3 行有误，bad")
         XCTAssertEqual(notice.raw, "error: load config: line 3: bad")
         XCTAssertEqual(NoticeCatalog.explain(output).title, "配置第 3 行有误")
     }
@@ -173,6 +173,33 @@ final class UnknownPolicyNoticeTests: XCTestCase {
         XCTAssertEqual(notice.reason, "DNS 服务器“x y”格式不正确")
         XCTAssertFalse(notice.raw?.contains("@problem") ?? true)
         XCTAssertTrue(notice.raw?.contains("must be an IP address") == true, "the core's own words stay in the details")
+    }
+
+    /// A mistyped pattern: the reason is the first thing read, in every place a failed save shows.
+    @MainActor func testAMistypedPatternSaysWhatIsWrongWithIt() throws {
+        let output = """
+        第 52 行有错误，配置未保存
+        error: line 52: line 52: regex parse error:
+            ^http://a/(bad
+                      ^
+        error: unclosed group
+        @problem {"code":"config.line","line":52,"raw":"line 52: regex parse error:\\n    ^http://host-1.invalid/[REDACTED]\\n              ^\\nerror: unclosed group","since_ms":0}
+        """
+        let words = "正则表达式无效：左括号“(”没有对应的右括号"
+        let notice = NoticeCatalog.explain(output)
+        XCTAssertEqual([notice.title, notice.reason], ["配置第 52 行有误", words])
+        XCTAssertEqual(NoticeCatalog.sentence(output), "第 52 行有错误，配置未保存 · " + words)
+        XCTAssertEqual(NoticeCatalog.actionFailed("移动规则", raw: output).reason, "第 52 行有错误，配置未保存 · " + words)
+        XCTAssertEqual(ConfigView.statusSummary(output, saved: true), "第 52 行有错误，配置未保存：" + words)
+        try EnglishFixture.run {
+            XCTAssertEqual(NoticeCatalog.explain(output).reason, "Invalid regular expression: unclosed group")
+        }
+        // One the list does not know stays in the core's words, not “内核未载入此配置”.
+        let unknown = "@problem {\"code\":\"config.line\",\"line\":3,\"raw\":\"line 3: line 3: odd thing\",\"since_ms\":0}"
+        XCTAssertEqual(NoticeCatalog.explain(unknown).reason, "odd thing")
+        for (fault, _) in [("unclosed character class", 0), ("repetition operator missing expression", 0), ("something new", 0)] {
+            XCTAssertTrue(CoreReason.words("line 1: regex parse error:\n    x\n    ^\nerror: \(fault)")?.hasPrefix("正则表达式无效：") == true, fault)
+        }
     }
 
     /// The core's line for the app (`@problem {…}`) is in no text people see, also when a message

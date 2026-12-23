@@ -6,8 +6,27 @@ import Foundation
 /// ones are worded here; one this list does not know stays as the core wrote it, and the original
 /// is always in the details. An English interface keeps the core's words.
 enum CoreReason {
+    /// The reason to show at first sight: worded here, else the core's own first line without the
+    /// line number the title already gives.
+    static func text(_ raw: String?) -> String? {
+        if let words = words(raw) { return words }
+        guard let raw else { return nil }
+        if let fault = regexFault(raw) { return "Invalid regular expression: " + fault }
+        let line = raw.split(separator: "\n").first.map { $0.replacing(#/^(?:error: |line \d+: )+/#, with: "").trimmingCharacters(in: .whitespaces) } ?? ""
+        return line.isEmpty ? nil : line
+    }
+
+    /// What the core's regex parser says, at the end of a drawing of the pattern over several lines.
+    private static func regexFault(_ raw: String) -> String? {
+        guard raw.contains("regex parse error") else { return nil }
+        return raw.split(separator: "\n").last { $0.hasPrefix("error: ") && !$0.contains("regex parse error") }.map { String($0.dropFirst("error: ".count)) }
+    }
+
     static func words(_ raw: String?) -> String? {
-        guard !Localization.isEnglish, let line = raw?.split(separator: "\n").first.map(String.init) else { return nil }
+        guard !Localization.isEnglish, let raw, let line = raw.split(separator: "\n").first.map(String.init) else { return nil }
+        if let fault = regexFault(raw) {
+            return "正则表达式无效：" + (regexFaults.first { fault.hasPrefix($0.0) }?.1 ?? fault)
+        }
         let range = NSRange(line.startIndex..., in: line)
         for (pattern, template) in known {
             guard let match = pattern.firstMatch(in: line, range: range) else { continue }
@@ -20,11 +39,36 @@ enum CoreReason {
     }
 
     /// Longer before shorter: the first that matches is used. `~` stands for a quoted value.
-    private static let known: [(NSRegularExpression, String)] = sentences.map { pattern, template in
+    private static let known: [(NSRegularExpression, String)] = (libraries + sentences).map { pattern, template in
         (try! NSRegularExpression(pattern: pattern.replacingOccurrences(of: "~", with: #""((?:[^"\\]|\\.)*)""#)), template)
     }
 
+    /// Said by a library the core uses, so not found in its source.
+    private static let libraries: [(String, String)] = [
+        (#"Pattern must have between 5 and 7 fields"#, "计划需包含 5 到 7 段，例如 0 9 * * *"),
+    ]
+    private static let regexFaults: [(String, String)] = [
+        ("unclosed group", "左括号“(”没有对应的右括号"),
+        ("unopened group", "右括号“)”没有对应的左括号"),
+        ("unclosed character class", "方括号“[”未闭合"),
+        ("unclosed counted repetition", "花括号“{”未闭合"),
+        ("repetition operator missing expression", "“*”、“+”、“?”或“{}”前缺少内容"),
+        ("invalid repetition count range", "“{}”中的次数范围无效"),
+        ("invalid character class range", "方括号中的范围起始大于结束"),
+        ("incomplete escape sequence", "末尾的反斜杠后缺少字符"),
+        ("unrecognized escape sequence", "反斜杠后的字符不需要或不支持转义"),
+        ("look-around", "不支持前后断言（如 (?=…)、(?!…)）"),
+        ("backreferences are not supported", "不支持反向引用（如 \\1）"),
+    ]
+
     static let sentences: [(String, String)] = [
+        // Rewrites and scripts
+        (#"jq syntax error in ~"#, "jq 过滤器“$1”有语法错误"),
+        (#"script target is loopback, link-local or reserved"#, "脚本不能访问本机、链路本地或保留地址"),
+        (#"script cannot access kernel listeners"#, "脚本不能访问 Sluice 自己的监听端口"),
+        (#"network access is off in this trial run"#, "未开启“允许联网”"),
+        (#"HTTP request rejected by policy"#, "被规则拒绝"),
+        (#"^HTTP timeout"#, "请求超时"),
         // DNS
         (#"DNS server ~ must be an IP address"#, "DNS 服务器“$1”不是有效的 IP 地址"),
         (#"unsupported DNS server ~"#, "不支持 DNS 服务器“$1”，需填写 IP 地址，或以 https://、h3://、tls://、quic:// 开头"),
