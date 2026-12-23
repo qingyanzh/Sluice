@@ -263,13 +263,13 @@ struct ConfigView: View {
         guard !draft.busy else { return }
         lastRunSaved = save
         let submitted = draft.text
-        let expected = draft.saved
+        let expected = draft.saved, path = draft.path
         draft.busy = true
         draft.message = nil
         Task {
             defer { draft.busy = false }
             if save {
-                let error = await core.saveConfig(submitted, expected: expected, undo: .none)
+                let error = await core.saveConfig(submitted, expected: expected, path: path, undo: .none)
                 let disk = core.readConfig()
                 if disk == submitted { draft.saved = submitted }
                 draft.changedOnDisk = disk != draft.saved

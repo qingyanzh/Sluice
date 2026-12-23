@@ -9,6 +9,8 @@ struct EgressGuardEditor: View {
     @PrivacySetting private var privacy
     @State var entry: EgressGuardSettings.Entry
     let isNew: Bool
+    /// The profile the guard belongs to; nil in a picture of the form.
+    let path: String?
     let existing: [String]
     /// Whether the companion mail guard exists now.
     let guardsMail: Bool
@@ -40,7 +42,7 @@ struct EgressGuardEditor: View {
     /// Whether the exit family was picked by hand; until then a new guard follows its allowed exits.
     @State private var familyPicked = false
 
-    init(entry: EgressGuardSettings.Entry, isNew: Bool, existing: [String], guardsMail: Bool = false,
+    init(entry: EgressGuardSettings.Entry, isNew: Bool, path: String? = nil, existing: [String], guardsMail: Bool = false,
          save: @escaping (EgressGuardSettings.Entry, Bool?) -> Void, cancel: @escaping () -> Void) {
         var entry = entry
         // Not chosen yet (new, or saved before the choice existed): the family the allowed
@@ -48,7 +50,7 @@ struct EgressGuardEditor: View {
         if entry.exitFamily == nil { entry.exitFamily = entry.allowedFamily ?? "any" }
         _entry = State(initialValue: entry)
         _advanced = State(initialValue: entry.udp)
-        self.isNew = isNew; self.existing = existing; self.guardsMail = guardsMail; self.save = save; self.cancel = cancel
+        self.isNew = isNew; self.path = path; self.existing = existing; self.guardsMail = guardsMail; self.save = save; self.cancel = cancel
         _includeMail = State(initialValue: false)
         _probeText = State(initialValue: entry.probe ?? "")
         _portsText = State(initialValue: entry.ports.map(String.init).joined(separator: ", "))
@@ -74,6 +76,7 @@ struct EgressGuardEditor: View {
             footer
         }
         .frame(width: 620)
+        .disabled(saving).interactiveDismissDisabled(saving)
         .background(DS.sheet).environment(\.onCard, true)
         .motion(DS.spring, value: entry.expect.isEmpty)
         // A new guard whose allowed exits are all of one family leaves over that family, until
@@ -404,7 +407,8 @@ struct EgressGuardEditor: View {
     /// Writes the guard's own group for nodes picked here, then saves the guard through it.
     private func commit() async {
         var r = result
-        saveError = nil
+        saveError = core.movedOn(from: path)
+        guard saveError == nil else { return }
         if r.route, currentExit == .custom {
             saving = true
             defer { saving = false }
@@ -422,7 +426,7 @@ struct EgressGuardEditor: View {
                 if group.interval.isEmpty { group.interval = "300" }
             }
             if existing != group || renaming, let message = await core.savePolicyGroup(group, originalName: existing == nil ? nil : (renaming ? previous : ownGroupName),
-                                                                           usage: PolicyGroupUse(), path: core.configPath,
+                                                                           usage: PolicyGroupUse(), path: path ?? core.configPath,
                                                                            expected: core.readConfig(), knownGroups: core.policyGroups) {
                 saveError = message
                 return
@@ -746,5 +750,7 @@ extension EgressGuardSettings {
 struct GuardEditRequest: Identifiable {
     let entry: EgressGuardSettings.Entry
     let isNew: Bool
+    /// The profile in use when it was opened.
+    let path: String
     var id: String { (isNew ? "new:" : "edit:") + entry.id }
 }

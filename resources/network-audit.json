@@ -1765,24 +1765,24 @@
         ],
         [
           "async",
-          "register",
-          "Task { @MainActor in await core.replay(edit, undoing: undoing) }",
-          1,
-          "e4bd31712bea429e161a7fbea47ee58eed1e4418e8125c355b1d4e63be695d4d"
-        ],
-        [
-          "async",
-          "replay",
+          "forget",
           ".task(id: failure.id) { AccessibilityNotification.Announcement(failure.title + L(\"，\") + failure.reason).post() }",
           1,
           "cc83d31e93a988196fce050c08028be00cce6790102d0559dd2586026538ee16"
         ],
         [
           "async",
-          "replay",
+          "forget",
           "Button(\"撤销\") { Task { await core.undo(offer) } }",
           1,
           "d4cf4e906d9ece92063400f9ae95909527a06b1debd24f57c7f41c4d0e13483b"
+        ],
+        [
+          "async",
+          "queueReplay",
+          "Task {",
+          1,
+          "3482d27c5f907e0122d81baf1ab7f232a34ca973c6c3ee2b1111c6f5fe32f984"
         ]
       ]
     },
@@ -2027,14 +2027,14 @@
           "file",
           "Task {",
           1,
-          "e3c239edccff5b9c91f358d98865cecc72c79265c386467aa28adebb5a0e3713"
+          "8edacf6ec4fcaab6ab8329d1318d8401d7de22215d6706e83f594c739876a20c"
         ],
         [
           "async",
           "file",
-          "if let entry = removing { Task { error = await core.updateGuard { $0.entries.removeAll { $0.name == entry.name } } } }",
+          "if let request = removing { Task { error = await core.updateGuard(path: request.path) { $0.entries.removeAll { $0.name == request.entry.name } } } }",
           1,
-          "df0eb5d170945d43781ea8ab12a017d7655ff6aa89a239ba2265b6d2c81fca66"
+          "5bd398835727ac51058301a7d369f79350d66a9e914629d81a1a020d8f2bd7e4"
         ],
         [
           "async",
@@ -2740,7 +2740,7 @@
           "delete",
           "Task {",
           1,
-          "af6e20025c6bc20168c29c45cf2c46f562dfc650a354e9d8990538997550da9d"
+          "549fd5e5d85580bc9f7eefc56b0c8f8708ef2678c038b48f8ce1162d896dc404"
         ],
         [
           "async",
@@ -2773,9 +2773,9 @@
         [
           "async",
           "sourceCommands",
-          "Task { removeError = await core.removeEntry(name, isSubscription: true); refresh() }",
+          "Task { removeError = await core.removeEntry(name, isSubscription: true, path: path); refresh() }",
           1,
-          "273e2d6b86dbe369920a0627f9c0dd4fb0fb88eec57a8e0113589e297e26e0d5"
+          "d1ad079bbdeddbaf90ab53c285cf6d134d4bf57cb0e7f45ce5da03c356ab5348"
         ]
       ]
     },
@@ -2996,9 +2996,9 @@
         [
           "async",
           "sheets",
-          "Task { error = await core.removeEntry(source.name, isSubscription: true); refresh() }",
+          "Task { error = await core.removeEntry(source.name, isSubscription: true, path: core.configPath); refresh() }",
           1,
-          "25544e1e73eb836fb3a9241b184aa59b8746969c29417d2f29a2ce85a2a2da88"
+          "34a232f2baeee20fa61e7a209241f8c6c4705632fba761927866d17fdd90bdf4"
         ],
         [
           "async",
@@ -3534,7 +3534,7 @@
           "run",
           "Task {",
           1,
-          "cd17d090351c081b1156be0839aa3481f2b550d56b7f437e02e15bd7341e46e3"
+          "0ff380b0c6274c45f5e751ab6b8d33af6620595eed1060ae5d59a66228efd187"
         ],
         [
           "async",
@@ -3609,7 +3609,7 @@
           "delete",
           "Task {",
           1,
-          "1cc39e9ca8f144352cb8186f48e78f1a62f2b0ec8807844f4d12a4d804ad1258"
+          "917e0e130a51d7a6363d07419d5acaeb9557049a61a1bc9cc2c1099ce663539d"
         ],
         [
           "async",
@@ -3663,7 +3663,7 @@
           "restore",
           "Task {",
           1,
-          "cb8f322b253248f1ead6c8a3b1c81598a09654edbdf07d2b7fe956f063952271"
+          "3c9dcf872a7d0aa6e3dc53a0858b6f7c3b5667701f071af8ad00c082b382a075"
         ]
       ]
     },
@@ -3714,6 +3714,13 @@
         [
           "async",
           "read",
+          "Button { Task { await core.refreshModules() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
+          1,
+          "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
+        ],
+        [
+          "async",
+          "read",
           "Task {",
           1,
           "0c3881f21823b316396abe749e8c1064e6bca0c474e54b8d95f6a9c80f8325cf"
@@ -3723,21 +3730,14 @@
           "save",
           "Task {",
           1,
-          "d644e7c82d32c6cbebc318a39827a70ea1adb927bb1388c50e742c3834410e2e"
+          "e3bb9f8d233f957a2860992aee513bc8e0c1ede9b1e3a50a24ed19b6efefbd82"
         ],
         [
           "async",
           "status",
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") {",
           1,
-          "55a388a8db21c1c9b297932d47fc5fe905cadf235d060ecdcefdf5a8d53e806a"
-        ],
-        [
-          "async",
-          "status",
-          "Button { Task { await core.refreshModules() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
-          1,
-          "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
+          "903eec99afd8363112de4fcc325779c125863054b78debb9e115d3a651b7053f"
         ]
       ]
     },
@@ -3885,21 +3885,21 @@
           "delete",
           "Task {",
           1,
-          "314516d84496ba9bc33307e04176304e1cba76478f64fbb266c5a984ce57f428"
+          "192b007ae4c168fc03b0ed5818255b471db1f191855c08ead2dc3237e95c4ec3"
         ],
         [
           "async",
           "deleteRules",
           "Task {",
           1,
-          "4619e1da86e6cfe09de6507c2a582b314e1f5e539b31be613931ab6b83c68632"
+          "05b5d90ebda0b709a5033f283853267025f7448b2e1f898534cc74dcaecdb2ec"
         ],
         [
           "async",
           "dropRules",
           "Task {",
           1,
-          "e274904d54f4a3ddd3c2b258d3e08888d1017a261c1e6588cdeb87d04f1f8b32"
+          "7a789a112242a4ab1a43a7f76528afe144068c97305cb61d76be346b0934d4ab"
         ],
         [
           "async",
@@ -3913,14 +3913,14 @@
           "save",
           "Task {",
           1,
-          "b956d66b85322523f217e37dc0f2a3ed85fdf55c16278182dc404ceb0a32dfcb"
+          "0d854a82d65a735d292da0c97a0cb84b9fb4f97d036efd25d31bc37cf71da179"
         ],
         [
           "async",
           "saveRules",
           "Task {",
           1,
-          "e3b021807e883303202cee9485225eb055fa2abfe2aecec81d766d5f1810609c"
+          "6fe4962be518aff43e9b7f223af2063a555dfde05e71d22e55d76937863b1316"
         ],
         [
           "async",
@@ -4159,7 +4159,7 @@
           "save",
           "Task {",
           1,
-          "bce5bb827926c238980830828d99a41ae00f8bcc6de57687ce5e8e4579cff844"
+          "6a96b8d9f46d5b540b395870bdfd06784c5c4a751ce873b916b2fc515fd4cef4"
         ]
       ]
     },
@@ -4239,7 +4239,7 @@
           "save",
           "Task {",
           1,
-          "094d9f9485b268aa45cff15924b4c50f89bdd8d3be5666a4e4f633dd2c128fc4"
+          "0b62420f9f971c36982de149d16f68de31012c3ce23003c7f2fb31b36189e730"
         ],
         [
           "async",

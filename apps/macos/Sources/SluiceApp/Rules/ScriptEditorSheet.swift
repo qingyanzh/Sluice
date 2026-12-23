@@ -332,6 +332,10 @@ struct ScriptOptionsForm: View {
                 Button(L("选择…")) { choose() }.glassButton().appHelp("使用这台 Mac 上已有的脚本文件")
             }
         }
+        .alert(L("放弃未保存的源码"), isPresented: Binding(get: { model.replacement != nil }, set: { if !$0 { model.answerReplacement(false) } })) {
+            Button(L("放弃并载入"), role: .destructive) { model.answerReplacement(true) }
+            Button(L("取消"), role: .cancel) { model.answerReplacement(false) }
+        } message: { Text(String(format: L("将载入“%@”，编辑器中未保存的源码将丢失"), model.replacement?.lastPathComponent ?? "")) }
     }
     private func choose() {
         let panel = NSOpenPanel()

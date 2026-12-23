@@ -692,7 +692,7 @@ struct NodesView: View {
         if node.canDelete {
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除节点"),
                     confirm: node.libraryItem != nil ? .sheet : .alert(.init(title: String(format: L("删除节点「%@」"), node.displayName),
-                                                                             message: L("将从当前配置中移除此节点。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { delete(node) }
+                                                                             message: L("将从当前配置中移除此节点。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { [path = core.configPath] in delete(node, in: path) }
         } else {
             // Shown, not left out: a subscription's node comes and goes with the subscription.
             set.set(.delete, enabled: false, title: L("删除节点（订阅中的节点随订阅更新）")) {}
@@ -743,24 +743,24 @@ struct NodesView: View {
             set.set(.rename, enabled: core.canChangeProfile) { sheet = .rename(.subscription(name)) }
             set.copyAddress(source.url, privacy)
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除订阅"), confirm: .sheet) { sheet = .removal(LibraryRemoval(item: .subscription(name), core: core)) }
-        } else if let own = SubscriptionSource.all(in: core.readConfig(), statuses: core.subscriptions).first(where: { $0.name == name }) {
+        } else if case let path = core.configPath, let own = SubscriptionSource.all(in: core.readConfig(), statuses: core.subscriptions).first(where: { $0.name == name }) {
             set.copyAddress(own.url, privacy)
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除订阅"),
                     confirm: .alert(.init(title: String(format: L("删除订阅「%@」"), subscriptionNodeLabel(name)),
                                           message: L("将从当前配置中移除此订阅及其节点。可通过“编辑 > 撤销”恢复"), button: L("删除")))) {
-                Task { removeError = await core.removeEntry(name, isSubscription: true); refresh() }
+                Task { removeError = await core.removeEntry(name, isSubscription: true, path: path); refresh() }
             }
         }
         return set
     }
 
     /// A library node is removed after its impact is shown; a profile's own at once, with undo.
-    private func delete(_ node: NodeRecord) {
+    private func delete(_ node: NodeRecord, in path: String) {
         if let item = node.libraryItem {
             sheet = .removal(LibraryRemoval(item: item, core: core))
         } else if node.canDelete {
             Task {
-                removeError = await core.removeEntry(node.name, isSubscription: false)
+                removeError = await core.removeEntry(node.name, isSubscription: false, path: path)
                 if removeError == nil { selection.remove(node.id) }
                 refresh()
             }

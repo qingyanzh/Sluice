@@ -65,6 +65,13 @@ extension Core {
     /// (a page left and come back to keeps what was typed). Nil when nothing is changed.
     func formDraft(_ page: String) -> [String: String]? { formDrafts["\(page)|\(configPath)"] }
     func setFormDraft(_ page: String, _ values: [String: String]?) { formDrafts["\(page)|\(configPath)"] = values }
+    /// A page's settings were saved in the profile at `path` as `value` gives them: only what was
+    /// typed since stays a draft. The page stays usable while it saves, and another profile may be
+    /// in use by the end.
+    func formSaved(_ page: String, path: String, as value: (String) -> String?) {
+        let left = formDrafts["\(page)|\(path)"]?.filter { value($0.key) != $0.value } ?? [:]
+        formDrafts["\(page)|\(path)"] = left.isEmpty ? nil : left
+    }
 }
 
 /// A table's column choices as stored data, in the app's store (`core.preferences`, as

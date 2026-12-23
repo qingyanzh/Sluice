@@ -134,7 +134,7 @@ struct SubscriptionsView: View {
         .onChange(of: deleting?.id) {
             guard let source = deleting else { return }
             deleting = nil
-            Task { error = await core.removeEntry(source.name, isSubscription: true); refresh() }
+            Task { error = await core.removeEntry(source.name, isSubscription: true, path: core.configPath); refresh() }
         }
         .onAppear { refresh() }
         .onChange(of: core.configPath) { refresh() }

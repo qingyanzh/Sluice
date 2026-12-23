@@ -424,6 +424,6 @@ struct AddSubscriptionSheet: View {
             }
         }
         .fittedSheet(width: 600)
-        .interactiveDismissDisabled(saving)
+        .disabled(saving).interactiveDismissDisabled(saving)
     }
 }

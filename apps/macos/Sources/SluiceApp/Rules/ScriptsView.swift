@@ -296,8 +296,9 @@ struct ScriptsView: View {
     }
     private func delete(_ scripts: [ScriptStatus]) {
         let text = core.readConfig(), names = Set(scripts.map(\.name))
-        save(ScriptProfile.removing(names, from: text), of: text, undo: "删除脚本") {
-            core.offerUndo(scripts.count == 1 ? String(format: L("已删除脚本 %@"), scripts[0].name) : String(format: L("已删除 %lld 个脚本"), scripts.count))
+        let after = ScriptProfile.removing(names, from: text)
+        save(after, of: text, undo: "删除脚本") {
+            core.offerUndo(scripts.count == 1 ? String(format: L("已删除脚本 %@"), scripts[0].name) : String(format: L("已删除 %lld 个脚本"), scripts.count), after: after)
         }
     }
     private func save(_ updated: String, of text: String, undo: String, then done: @escaping () -> Void) {

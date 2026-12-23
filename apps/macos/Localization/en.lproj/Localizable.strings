@@ -4489,3 +4489,9 @@
 "近 1 分钟 1 个应用联网" = "1 app in the last minute";
 "Cookie、令牌、API 密钥等可用于冒用登录。移除会处理头与地址参数中的此类内容，正文中的仍会保留" = "Cookies, tokens, API keys and the like can be used to sign in as you. Removing covers them in headers and address parameters; those in bodies stay.";
 "此行已截断，共 %@ 个字符" = "This line is cut; it has %@ characters";
+"放弃未保存的源码" = "Discard unsaved source?";
+"放弃并载入" = "Discard and Load";
+"将载入“%@”，编辑器中未保存的源码将丢失" = "“%@” will be loaded and the unsaved source in the editor will be lost";
+"已切换到其他配置，脚本未保存。切换回“%@”后再保存" = "Another profile is in use now, so the script was not saved. Switch back to “%@” to save it";
+"已撤销“%@”，但未能应用" = "Undid “%@”, but it could not be applied";
+"已重做“%@”，但未能应用" = "Redid “%@”, but it could not be applied";

@@ -167,6 +167,11 @@ final class ScriptTrialTests: XCTestCase {
         var undos: [String] = []
         var reloads = 0
         var remote: String?
+        /// What the person does while the script is being checked, and while the profile is being saved.
+        var whileChecking: (() -> Void)?
+        var whileSaving: (() -> Void)?
+        /// The profile in use; nil is the one the script belongs to.
+        var switched: String?
         init(_ text: String) throws {
             folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -178,16 +183,17 @@ final class ScriptTrialTests: XCTestCase {
         func write(_ name: String, _ text: String) throws { try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
         var services: ScriptEditorServices {
             ScriptEditorServices(
-                profile: profile.path, readConfig: { self.text }, names: { Set(ScriptProfile.entries(in: self.text).map(\.name)) },
-                check: { _, _ in self.check }, trial: { _, _, _, _, _ in throw APIError(message: "unused") },
+                profile: profile.path, current: { self.switched ?? self.profile.path }, readConfig: { self.text }, names: { Set(ScriptProfile.entries(in: self.text).map(\.name)) },
+                check: { _, _ in self.whileChecking?(); return self.check }, trial: { _, _, _, _, _ in throw APIError(message: "unused") },
                 save: { text, over, undo in
+                    self.whileSaving?()
                     if let refusal = self.refusal { return refusal }
                     XCTAssertEqual(over, self.text)
                     try? text.write(to: self.profile, atomically: true, encoding: .utf8)
                     self.undos.append(undo)
                     return nil
                 },
-                reload: { self.reloads += 1; return nil }, remoteSource: { _ in self.remote })
+                reload: { self.whileSaving?(); self.reloads += 1; return nil }, remoteSource: { _ in self.remote })
         }
         func model(_ subject: ScriptEditorRequest.Subject) async -> ScriptEditorModel {
             let model = ScriptEditorModel(ScriptEditorRequest(subject: subject), services: services)
@@ -235,6 +241,122 @@ final class ScriptTrialTests: XCTestCase {
         XCTAssertTrue(renamed)
         XCTAssertTrue(app.text.contains("SCRIPT,B,DIRECT"))
         XCTAssertEqual(app.undos, ["重命名脚本"])
+    }
+
+    /// Typed while a save was under way: what was there when it began is saved, the rest stays, unsaved.
+    func testWhatIsTypedDuringASaveIsKept() async throws {
+        for (step, options) in [("check", false), ("check", true), ("save", false), ("save", true)] {
+            let app = try App(one), place = "\(step), options \(options)"
+            try app.write("a.js", "one")
+            let model = await app.model(.profile("A"))
+            model.source = "two"
+            if options { model.script["timeout"] = "9" }
+            let type = { model.source = "two and more"; model.script["argument"] = "x" }
+            if step == "check" { app.whileChecking = type } else { app.whileSaving = type }
+            var saved = await model.save()
+            app.whileChecking = nil; app.whileSaving = nil
+            XCTAssertTrue(saved, place)
+            XCTAssertEqual(app.file("a.js"), "two", place)
+            XCTAssertEqual(ScriptProfile.definition("A", in: app.text)?["timeout"], options ? "9" : nil, place)
+            XCTAssertTrue(model.dirty, place)
+            model.compareWithDisk()
+            XCTAssertEqual([model.source, model.script["argument"]], ["two and more", "x"], place)
+            XCTAssertNil(model.conflict, place)
+            saved = await model.save()
+            XCTAssertTrue(saved, place)
+            XCTAssertFalse(model.dirty, place)
+            XCTAssertEqual([app.file("a.js"), ScriptProfile.definition("A", in: app.text)?["argument"]], ["two and more", "x"], place)
+        }
+        // A new script typed on: its file is the one just made, not a second.
+        let app = try App(one), new = await app.model(.new(.rule))
+        new.script.name = "N"
+        app.whileSaving = { new.source = "more" }
+        _ = await new.save()
+        app.whileSaving = nil
+        XCTAssertTrue(new.dirty && !new.isNew)
+        XCTAssertEqual(new.script.path, "scripts/N.js")
+        _ = await new.save()
+        XCTAssertEqual(app.file("scripts/N.js"), "more")
+    }
+
+    /// Moved by its path alone: the source goes to the new place, which has no file yet.
+    func testANewPathTakesTheSourceAlong() async throws {
+        let app = try App(one)
+        try app.write("a.js", "one")
+        let model = await app.model(.profile("A"))
+        model.script.path = "moved/b.js"
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual([app.file("moved/b.js"), app.file("a.js")], ["one", "one"], "the old file is not the editor's to delete")
+        XCTAssertEqual(ScriptProfile.definition("A", in: app.text)?.path, "moved/b.js")
+        // Refused by the core: the file made for it is gone again.
+        model.script.path = "c.js"
+        app.refusal = "no"
+        let refused = await model.save()
+        XCTAssertFalse(refused)
+        XCTAssertNil(app.file("c.js"))
+    }
+
+    /// The menu bar can switch profiles while the editor is open, even to a copy that reads the same.
+    func testNothingIsSavedIntoAnotherProfile() async throws {
+        let app = try App(one)
+        try app.write("a.js", "one")
+        for before in [true, false] {
+            let model = await app.model(.profile("A"))
+            model.source = "two"; model.script["timeout"] = "9"
+            if before { app.switched = "/other.conf" } else { app.whileChecking = { app.switched = "/other.conf" } }
+            var saved = await model.save()
+            XCTAssertFalse(saved)
+            XCTAssertTrue(model.failure?.contains("“p”") == true, model.failure ?? "no reason given")
+            XCTAssertEqual([app.file("a.js"), app.text], ["one", one])
+            XCTAssertTrue(app.undos.isEmpty && app.reloads == 0)
+            XCTAssertTrue(model.dirty, "the edits stay")
+            app.switched = nil; app.whileChecking = nil
+            if !before {
+                saved = await model.save()
+                XCTAssertTrue(saved)
+                XCTAssertEqual(app.file("a.js"), "two")
+            }
+        }
+    }
+
+    /// The app's own services: they read the profile the editor opened on, and know which is in use.
+    func testTheEditorKeepsToItsProfile() throws {
+        let app = try App(one)
+        try app.write("other.conf", "[Rule]\nFINAL,DIRECT\n")
+        let suite = "ScriptEditorModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(app.profile.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: app.folder.appendingPathComponent("profiles"), discoverExisting: false)
+        core.configPath = app.profile.path
+        let services = ScriptEditorServices.live(core)
+        core.configPath = app.folder.appendingPathComponent("other.conf").path
+        XCTAssertEqual(services.readConfig(), one)
+        XCTAssertNotEqual(services.current(), services.profile)
+    }
+
+    func testAChosenFileReplacesUnsavedSourceOnlyWhenAsked() async throws {
+        let app = try App(one)
+        try app.write("a.js", "one")
+        try app.write("other.js", "other")
+        let other = app.folder.appendingPathComponent("other.js")
+        let model = await app.model(.profile("A"))
+        model.source = "mine"
+        model.use(file: other)
+        XCTAssertEqual([model.source, model.script.path], ["mine", "a.js"], "nothing changes before the answer")
+        XCTAssertEqual(model.replacement, other)
+        model.answerReplacement(false)
+        XCTAssertEqual([model.source, model.script.path], ["mine", "a.js"])
+        XCTAssertNil(model.replacement)
+        model.use(file: other)
+        model.answerReplacement(true)
+        XCTAssertEqual([model.source, model.script.path], ["other", "other.js"])
+        // Nothing of the person's to lose: at once.
+        let new = await app.model(.new(.rule))
+        new.use(file: other)
+        XCTAssertNil(new.replacement)
+        XCTAssertEqual(new.source, "other")
     }
 
     func testAFileChangedElsewhereIsNeverOverwrittenUnasked() async throws {

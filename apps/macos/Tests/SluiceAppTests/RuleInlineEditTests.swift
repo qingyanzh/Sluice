@@ -19,7 +19,7 @@ import SwiftUI
             RuleRow(id: 3, type: "DOMAIN-SUFFIX", value: "a.com", policy: "Proxy", options: ""),
             RuleRow(id: 4, type: "FINAL", value: "", policy: "Proxy", options: ""),
         ]
-        let map = RuleView.localLines(rows: rows, text: text)
+        let map = RuleView.localLines(rows: rows, text: text, path: "")
         XCTAssertEqual(map[1]?.line, 2)
         XCTAssertNil(map[2])
         XCTAssertEqual(map[3]?.line, 4)

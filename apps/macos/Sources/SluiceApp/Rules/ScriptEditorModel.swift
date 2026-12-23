@@ -21,7 +21,11 @@ struct ScriptEditorRequest: Identifiable, Equatable {
 
 /// What the editor needs of the app, so its rules are tested without a core.
 @MainActor struct ScriptEditorServices {
+    /// The profile the script belongs to: the one in use when the editor opened.
     var profile: String
+    /// The profile in use now, which the menu bar can change while the editor is open.
+    var current: () -> String
+    /// The text of `profile`, whichever is in use.
     var readConfig: () -> String
     /// Every script's name, a module's too.
     var names: () -> Set<String>
@@ -34,9 +38,11 @@ struct ScriptEditorRequest: Identifiable, Equatable {
     var remoteSource: (_ name: String) async throws -> String?
 
     static func live(_ core: Core) -> ScriptEditorServices {
-        ScriptEditorServices(
-            profile: core.configPath, readConfig: { core.readConfig() },
-            names: { Set(core.scriptStatus.map(\.name)).union(ScriptProfile.entries(in: core.readConfig()).map(\.name)) },
+        let profile = core.configPath
+        let read = { (try? String(contentsOfFile: profile, encoding: .utf8)) ?? "" }
+        return ScriptEditorServices(
+            profile: profile, current: { core.configPath }, readConfig: read,
+            names: { Set(core.scriptStatus.map(\.name)).union(ScriptProfile.entries(in: read()).map(\.name)) },
             check: { await core.checkScript($0, source: $1) },
             trial: { try await core.tryScript($0, source: $1, sample: $2, network: $3, limit: $4) },
             save: { text, over, undo in
@@ -169,7 +175,9 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         return error
     }
     private static let fields: Set = ["name", "script-path", "pattern", "cronexp", "event-name", "timeout", "max-size", "argument", "script-update-interval"]
-    private var optionsFit: Bool { script.unwritable == nil && (check?.error == nil || check?.option == "script-path") }
+    private var optionsFit: Bool { script.unwritable == nil && accepted }
+    /// The core has nothing against the entry it was last asked about. A missing file is no objection.
+    private var accepted: Bool { check?.error == nil || check?.option == "script-path" }
     var canSave: Bool { !saving && !isModule && state != .loading && nameProblem == nil && optionsFit && (dirty || isNew) }
     var canTry: Bool { !trying && !source.isEmpty && optionsFit && sample.problem(for: script.kind) == nil }
 
@@ -234,8 +242,22 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         conflict = nil
     }
 
-    /// Points the script at a file already on this Mac and shows it.
+    /// Source that only this editor holds. A template nobody touched is nothing to lose.
+    private var sourceUnsaved: Bool { sourceChanged && (untouched == nil || source != untouched) }
+    /// The file chosen in place of unsaved source, until the person has answered.
+    private(set) var replacement: URL?
+
+    /// Points the script at a file already on this Mac and shows it; asks first when that would
+    /// drop unsaved source.
     func use(file url: URL) {
+        if sourceUnsaved { replacement = url } else { take(url) }
+    }
+    func answerReplacement(_ replace: Bool) {
+        guard let url = replacement else { return }
+        replacement = nil
+        if replace { take(url) }
+    }
+    private func take(_ url: URL) {
         let folder = URL(fileURLWithPath: services.profile).deletingLastPathComponent().path + "/"
         script.path = url.path.hasPrefix(folder) ? String(url.path.dropFirst(folder.count)) : url.path
         readFile()
@@ -310,19 +332,28 @@ struct ScriptEditorRequest: Identifiable, Equatable {
     func stopTrial() { running?.cancel() }
 
     /// Writes the file, then the profile. The profile is checked by the core with the file in
-    /// place, so a refusal puts the file back as it was.
+    /// place, so a refusal puts the file back as it was. What is saved is what was there when it
+    /// began: the editor stays usable meanwhile, and anything typed since stays, unsaved.
     @discardableResult func save(despiteSyntax: Bool = false) async -> Bool {
         guard canSave else { return false }
+        let script = script, source = source, base = base, readOnly = sourceReadOnly, ready = state == .ready
         saving = true; failure = nil; note = nil
         defer { saving = false }
         check = await services.check(line, source) ?? check
-        guard optionsFit else { return false }
-        if !sourceReadOnly, !despiteSyntax, let syntax = check?.syntax {
-            stoppedAtSyntax = true
+        guard accepted else { return false }
+        if !readOnly, !despiteSyntax, let syntax = check?.syntax {
+            // Another source by now: not the one that may be saved anyway.
+            stoppedAtSyntax = self.source == source
             if let line = syntax.line { go(to: line) }
             return false
         }
         stoppedAtSyntax = false
+        // Saving goes to the profile in use, which another one may have become meanwhile.
+        guard services.current() == services.profile else {
+            let name = URL(fileURLWithPath: services.profile).deletingPathExtension().lastPathComponent
+            failure = String(format: L("已切换到其他配置，脚本未保存。切换回“%@”后再保存"), name)
+            return false
+        }
 
         var entry = script
         entry.name = entry.name.trimmingCharacters(in: .whitespaces)
@@ -335,7 +366,9 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         let text = saved.map { ScriptProfile.replacing($0.name, with: entry, in: config) ?? config } ?? ScriptProfile.adding(entry, to: config)
 
         let file = ScriptFiles.url(entry.path, beside: services.profile)
-        let writes = !entry.isRemote && state == .ready && source != base
+        // A place without a file takes the source even when it was not edited (moved by its path).
+        let vacant = file.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let writes = !entry.isRemote && ready && (source != base || vacant)
         let before = file.flatMap { try? ScriptFiles.read($0) }
         if writes, let file {
             // One that cannot be read as a script is somebody else's file.
@@ -358,14 +391,17 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         } else if writes {
             failure = await services.reload()
         }
-        script = entry; saved = entry; untouched = nil; conflict = nil
-        base = entry.isRemote ? nil : source
+        // The name and place it was given, unless those are what was typed since.
+        if self.script.name == script.name { self.script.name = entry.name }
+        if self.script.path == script.path { self.script.path = entry.path }
+        saved = entry; untouched = nil; conflict = nil
+        self.base = entry.isRemote ? nil : source
         if entry.isRemote { await refreshRemote() }
         remember()
         return true
     }
     private func refreshRemote() async {
-        guard let text = try? await services.remoteSource(script.name) else { return }
+        guard let text = try? await services.remoteSource(script.name), script.isRemote else { return }
         source = text
         state = .ready
     }

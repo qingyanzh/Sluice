@@ -63,7 +63,9 @@ extension Core {
         await refreshGuardStatus()
     }
 
-    func updateGuard(_ change: (inout EgressGuardSettings) -> Void) async -> String? {
+    /// `path`: the profile a form was opened on.
+    func updateGuard(path: String? = nil, _ change: (inout EgressGuardSettings) -> Void) async -> String? {
+        if let moved = movedOn(from: path) { return moved }
         guard canChangeProfile else { return L("内核正在启动或应用配置，稍后重试") }
         let original = readConfig()
         var settings = EgressGuardSettings(original)
