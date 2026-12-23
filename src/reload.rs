@@ -45,13 +45,16 @@ fn rule_set_interval(cfg: &Config) -> Duration {
     Duration::from_secs(cfg.general.rule_set_update_interval.unwrap_or(86400).max(60))
 }
 
-/// Shortest `update-interval` among subscriptions, modules and scripts, if there are any.
+/// Shortest `update-interval` among subscriptions, modules, scripts and mapped files, if there are any.
 fn subscription_interval(cfg: &Config) -> Option<Duration> {
     cfg.providers
         .iter()
         .map(|p| if p.template { p.update_interval_secs.min(crate::subscription::TEMPLATE_CHECK_SECS) } else { p.update_interval_secs })
         .chain(cfg.modules.iter().filter(|m| m.enabled && m.location.starts_with("http")).map(|m| m.update_interval))
         .chain(cfg.scripts.iter().filter(|s| s.enabled && s.path.starts_with("http")).map(|s| s.update_interval.max(60)))
+        .chain(
+            cfg.rewrites.local.iter().filter(|m| m.is_remote()).filter_map(|m| m.refresh).filter(|every| *every != Duration::MAX).map(|every| every.as_secs()),
+        )
         .min()
         .map(Duration::from_secs)
 }

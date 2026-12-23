@@ -609,6 +609,6 @@ extension View {
     func onTableCard(width: CGFloat) -> some View {
         clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
             .formCardSurface()
-            .padding(.horizontal, DS.pageMargin(width)).padding(.bottom, DS.pageMargin(width))
+            .padding(.horizontal, DS.pageMargin).padding(.bottom, DS.pageMargin)
     }
 }

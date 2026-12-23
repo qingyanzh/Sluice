@@ -154,6 +154,9 @@ struct SheetField: View {
     /// The text as the system's secure field draws it (a hidden subscription address, `PrivacyDisplay`):
     /// still pasted and edited, never shown.
     var secure = false
+    /// The sheet opens with the keyboard here; otherwise the system gives it to the first control.
+    var startsFocused = false
+    @FocusState private var focused: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SheetLabel(label)
@@ -166,7 +169,9 @@ struct SheetField: View {
                     .lineLimit(4...8).textFieldStyle(SheetTextFieldStyle(code: !text.isEmpty))
             } else {
                 TextField(L(label), text: $text, prompt: Text(L(prompt)).foregroundStyle(DS.ink2)).accessibilityLabel(L(label))
-                    .textFieldStyle(.sheet)
+                    .textFieldStyle(.sheet).focused($focused)
+                    // Not in `onAppear`: the sheet's window then gives the keyboard away once more.
+                    .task { if startsFocused { focused = true } }
             }
         }
     }

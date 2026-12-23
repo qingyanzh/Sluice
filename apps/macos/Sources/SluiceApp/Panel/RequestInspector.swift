@@ -100,7 +100,8 @@ struct RuleReading: Equatable {
     /// Where the rule lives: the profile's [Rule] list, or the core's own routing that no profile
     /// line holds (the egress guard's `GUARD,<service>`). Only a profile rule can be missing from
     /// the profile (a guarded app's rule read “已不在当前配置中”).
-    enum Origin: Equatable { case profile, guarded(String) }
+    /// Or neither: a rewrite answered the request here, before any rule (`answered`).
+    enum Origin: Equatable { case profile, guarded(String), answered }
     let origin: Origin
     /// Whether the profile's rule list should hold it (the final rule is always there, as its
     /// last line or the core's default).
@@ -127,6 +128,9 @@ struct RuleReading: Equatable {
             // The egress guard's own routing for a guarded service, ahead of every profile rule.
             title = String(format: L("出口守护 · %@"), guardTitles[value] ?? value)
             detail = L("经守护的出口连接，先于配置中的规则")
+        case _ where origin == .answered:
+            title = RewriteEntry.Kind(rawValue: rule)?.title ?? rule
+            detail = L("在这台 Mac 上应答，未经过规则")
         case "FINAL", "MATCH":
             title = L("最终规则"); detail = joined(L("无其他规则命中"), place)
         case "GEOIP-DAT":
@@ -159,6 +163,7 @@ struct RuleReading: Equatable {
 
     /// Where a rule the core reported lives (`Origin`), without reading it for people.
     static func origin(of rule: String) -> Origin {
+        if RewriteEntry.Kind(rawValue: rule) != nil { return .answered }
         let parts = rule.split(separator: ",", maxSplits: 1).map(String.init)
         return (parts.first ?? "").uppercased() == "GUARD" ? .guarded(parts.count > 1 ? parts[1] : "") : .profile
     }
@@ -332,7 +337,7 @@ struct RequestInspector: View {
         // Only a rule the profile should hold can be gone from it (`RuleReading.inProfileList`).
         let ruleGone = profileRules != nil && position == nil && reading.inProfileList
         var rule = RouteStep(label: L("规则"), value: reading.title, detail: ruleGone ? L("已不在当前配置中") : reading.detail,
-                             icon: reading.origin == .profile ? "list.bullet.rectangle" : "checkmark.shield") {
+                             icon: reading.origin == .profile ? "list.bullet.rectangle" : reading.origin == .answered ? Pane.rewrite.icon : "checkmark.shield") {
             // `.showRule` takes a guard's rule to the egress guard page, the rest to the rules page.
             core.perform(.showRule(row.rule))
         }

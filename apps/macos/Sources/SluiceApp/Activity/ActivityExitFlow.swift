@@ -314,7 +314,7 @@ extension ExitFlowTracker.Input {
     /// recent connections; DIRECT and REJECT are no node.
     static func attempts(_ connections: [Connection], now: Date) -> [String: Date] {
         var out: [String: Date] = [:]
-        for c in connections where !Outbound.isDirect(c.outbound) && !Outbound.isReject(c.outbound) {
+        for c in connections where !Outbound.isDirect(c.outbound) && Outbound.leaves(c.outbound) {
             let at = Date(timeIntervalSince1970: Double(c.endMs ?? c.startMs) / 1000)
             guard now.timeIntervalSince(at) < ExitFlowTracker.leaveAfter else { continue }
             out[c.outbound] = max(out[c.outbound] ?? .distantPast, min(at, now))

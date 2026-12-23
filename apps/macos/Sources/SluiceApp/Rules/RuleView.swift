@@ -89,7 +89,7 @@ struct RuleView: View {
         let rows = shownRules
         VStack(spacing: 0) {
             if let rulesLoadError {
-                ErrorText(raw: rulesLoadError).padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap)
+                ErrorText(raw: rulesLoadError).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap)
             }
             table(rows)
                 .overlay { if rows.isEmpty { emptyState.transition(.opacity) } }

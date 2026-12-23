@@ -4,6 +4,7 @@ mod config;
 pub(crate) mod dns;
 mod events;
 mod http_client;
+pub mod jq;
 mod store;
 pub mod trial;
 mod worker;
@@ -204,6 +205,7 @@ impl ScriptHost {
                                     },
                                 }
                             }),
+                            None if job.script.kind == jq::KIND => skipped(&job.script, "jq needs the script worker process, which is not available here"),
                             None => {
                                 let runtime = rt.get_or_insert_with(|| {
                                     let runtime = Runtime::new().expect("QuickJS runtime");

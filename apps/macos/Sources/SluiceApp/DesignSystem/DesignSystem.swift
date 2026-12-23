@@ -27,8 +27,9 @@ enum DS {
     static let panelRowHeight: CGFloat = 26
     /// How far a row's stripe, hover and selection stay from the card's edge.
     static let cardRowInset: CGFloat = 8
-    /// A page's margin beside its cards, tighter where the inspector leaves it little room.
-    static func pageMargin(_ width: CGFloat) -> CGFloat { width < 700 ? 16 : 24 }
+    /// A page's margin beside its cards. The same with and without an inspector: with two, the
+    /// title jumped sideways from page to page.
+    static let pageMargin: CGFloat = 20
     /// What a table row adds around its cells (SwiftUI's `Table`, measured): a cell this much
     /// shorter than a row height makes the row that high.
     static let tableRowPadding: CGFloat = 8

@@ -321,7 +321,7 @@ struct ServiceProblem: Equatable {
             // The verdict, the exit or the guard changed since the core skipped it: its reason is old.
             if result.current, answeredUnder[service.id] != look.exitState { return true }
             // REJECT (a guard's refusal) went through no node to compare.
-            if let route = result.route, !Outbound.isReject(route.outbound), let leaf = look.leaf(route.policy), leaf != route.outbound { return true }
+            if let route = result.route, Outbound.leaves(route.outbound), let leaf = look.leaf(route.policy), leaf != route.outbound { return true }
             guard trigger == .appeared else { return false }
             guard let at = result.checkedDate else { return true }
             if look.now.timeIntervalSince(at) >= Self.staleAfter { return true }

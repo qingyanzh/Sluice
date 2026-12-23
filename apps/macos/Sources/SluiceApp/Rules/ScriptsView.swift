@@ -39,7 +39,7 @@ struct ScriptsView: View {
         let configured = configured
         let rows = shown
         VStack(spacing: 0) {
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap) }
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap) }
             table(rows, configured: configured)
                 .overlay { if rows.isEmpty { emptyState } }
                 .onTableCard(width: pageWidth)
@@ -524,7 +524,7 @@ struct ScriptsInspectorPane: View {
 
     private func problem(_ title: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label(title, systemImage: "xmark.octagon.fill").font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
+            Label(title, systemImage: Verdict.problem.mark).font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
             Text(verbatim: detail).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }

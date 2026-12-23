@@ -234,11 +234,11 @@ impl BodyCapture {
             trim_bodies(&HTTP.lock(), BODY_BUDGET);
         }
     }
-    /// A body of `size` bytes that nobody will read.
-    pub fn unread(&self, size: u64) {
+    /// The body was not read to its end: it counts as longer than what is kept, by its declared
+    /// `size` when it had one.
+    pub fn cut(&self, size: Option<u64>) {
         let mut held = self.0.lock();
-        held.0.total = size;
-        held.0.dropped = true;
+        held.0.total = size.unwrap_or(0).max(held.0.total).max(held.0.bytes.len() as u64 + 1);
     }
     pub fn snapshot(&self) -> BodyPreview {
         self.0.lock().0.clone()

@@ -315,7 +315,7 @@ extension Core {
                         traffic: Traffic(up: event.totalUp, down: event.totalDown, active: event.active),
                         at: time, statsSample: TrafficStatsSample(timeMs: event.timeMs, up: event.up,
                                                                 down: event.down, policies: event.policies, nodes: event.nodes))
-            if !recentRateObservers.isEmpty, connections.contains(where: { $0.endMs == nil && !Outbound.isReject($0.outbound) }) {
+            if !recentRateObservers.isEmpty, connections.contains(where: { $0.endMs == nil && Outbound.leaves($0.outbound) }) {
                 requestsDirty = true
             }
             refreshEventSnapshots(api)

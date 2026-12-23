@@ -193,7 +193,7 @@ struct RuleSetsView: View {
         let all = allRows
         let rows = all.filter(\.shown)
         VStack(spacing: 0) {
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap) }
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap) }
             table(rows)
                 .overlay { if rows.isEmpty { emptyState } }
                 .onTableCard(width: pageWidth)

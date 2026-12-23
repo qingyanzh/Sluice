@@ -168,9 +168,32 @@ async fn an_answer_given_here_is_listed_with_its_entry_and_no_route() {
     assert!(record.remote.address.is_none() && record.traffic.rates().is_none(), "nothing was dialled, and it is over");
     let exchange = crate::conns::http(record.id).unwrap();
     assert_eq!(exchange.rewrites.iter().map(|r| r.entry.split(' ').next().unwrap()).collect::<Vec<_>>(), ["^http://a1\\.example/(.*)", "/text"]);
-    // The upload was not read: it is not taken for an empty one.
-    let body = exchange.request_body.snapshot();
-    assert_eq!((body.total, body.dropped), (2, true));
+    // The upload is read beside the answer.
+    while exchange.request_body.total() < 2 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(exchange.request_body.snapshot().bytes, b"in");
+}
+
+/// A chunked upload has no length to go by, so it can only be told by reading it.
+#[tokio::test]
+async fn an_unread_upload_is_never_shown_as_empty_or_whole() {
+    let chunks = |chunks: Vec<&'static str>| {
+        let frames = chunks.into_iter().map(|c| Ok::<_, hyper::Error>(hyper::body::Frame::data(Bytes::from(c))));
+        futures_util::stream::iter(frames.collect::<Vec<_>>())
+    };
+    let kept = crate::conns::BodyCapture::default();
+    answered::read_upload(http_body_util::StreamBody::new(chunks(vec!["a=1", "&b=2"])).boxed(), kept.clone(), Duration::from_secs(5)).await;
+    let body = kept.snapshot();
+    assert_eq!((body.bytes.as_slice(), body.truncated()), (&b"a=1&b=2"[..], false));
+
+    let stalled = |sent| http_body_util::StreamBody::new(futures_util::StreamExt::chain(chunks(sent), futures_util::stream::pending())).boxed();
+    for (sent, seen) in [(vec!["a=1"], 3), (vec![], 0)] {
+        let kept = crate::conns::BodyCapture::default();
+        answered::read_upload(stalled(sent), kept.clone(), Duration::from_millis(20)).await;
+        let body = kept.snapshot();
+        assert_eq!((body.bytes.len(), body.truncated()), (seen, true));
+    }
 }
 
 #[tokio::test]

@@ -395,6 +395,13 @@ pub(super) fn serve(mut input: impl Read + Send + 'static, output: impl Write + 
             Err(_) => return,
         };
         let ToWorker::Start { run, job } = message else { continue };
+        if job.kind == super::jq::KIND {
+            let Output { value, run } = super::jq::serve(&job);
+            if write_frame(&mut **out.lock(), &FromWorker::Done { value, run }).is_err() {
+                return;
+            }
+            continue;
+        }
         let rt = runtime.get_or_insert_with(|| {
             let rt = rquickjs::Runtime::new().expect("QuickJS runtime");
             rt.set_memory_limit(memory_mb * 1024 * 1024);
@@ -430,6 +437,7 @@ pub fn worker_main() -> ! {
         let _ = writeln!(std::io::stderr(), "script worker: {e:#}");
         std::process::exit(3);
     }
+    super::jq::watch();
     let memory_mb = std::env::var("SLUICE_SCRIPT_MEMORY_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
     serve(std::io::stdin(), std::io::stdout(), memory_mb);
     std::process::exit(0)

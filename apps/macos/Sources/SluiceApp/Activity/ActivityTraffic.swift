@@ -119,7 +119,7 @@ enum RunTraffic {
     /// The apps by what they moved, most first; refused requests moved nothing.
     static func apps(_ totals: [AppTrafficTotal]) -> [App] {
         var sums: [String?: [String: UInt64]] = [:]
-        for total in totals where !Outbound.isReject(total.outbound) {
+        for total in totals where Outbound.leaves(total.outbound) {
             let bytes = ByteCount.adding(total.up, total.down)
             guard bytes > 0 else { continue }
             let key = total.process.flatMap { $0.isEmpty ? nil : $0 }
