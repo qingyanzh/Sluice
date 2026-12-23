@@ -72,6 +72,50 @@ import XCTest
         XCTAssertEqual(RewriteView.count(RewriteView.shown(rows, search: "nowhere"), of: rows), "显示 0 / 5 条重写")
     }
 
+    private func scrolls(in view: NSView) -> [NSScrollView] { ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap { scrolls(in: $0) } }
+
+    private struct Group: View {
+        @State var open = false
+        var body: some View {
+            VStack(alignment: .leading) { DisclosureGroup("请求头与正文", isExpanded: $open) { Color.red.frame(height: 120) }.disclosureGroupStyle(.words); Spacer(minLength: 0) }
+        }
+    }
+    func testAGroupOpensByItsWords() throws {
+        let window = FrontWindow(contentRect: NSRect(x: -10000, y: -10000, width: 300, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.front = true
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: Group())
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let closed = host.fittingSize.height
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 60, y: host.bounds.height - 8), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertGreaterThan(host.fittingSize.height, closed + 100)
+    }
+
+    /// With the request's fields open the answer was under the edge, and the button seemed dead.
+    func testTheTestsAnswerComesIntoView() throws {
+        let (core, cleanup) = try Self.core()
+        defer { cleanup() }
+        for (more, moves) in [(true, true), (false, false)] {
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 680, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: RewriteTestSheet(sample: Self.sample, result: (Self.sample, Self.result), more: more).environment(core))
+            window.contentView = host
+            window.orderBack(nil)
+            defer { window.close() }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            let scroll = try XCTUnwrap(scrolls(in: host).max { $0.frame.height < $1.frame.height })
+            // Three fields of text stand before it.
+            if moves { XCTAssertGreaterThan(scroll.contentView.bounds.minY, 150) } else { XCTAssertLessThan(scroll.contentView.bounds.minY, 10, "nothing is moved that is in view") }
+        }
+    }
+
     func testASwitchTouchesOnlyItsLineAndGoesBackToTheSameWords() throws {
         for row in RewriteRules.rows(in: Self.profile) where !row.isHead {
             let other = RewriteRules.setting([row], on: !row.enabled, in: Self.profile)

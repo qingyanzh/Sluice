@@ -143,14 +143,15 @@ struct RewriteTestSheet: View {
     @State var sample = RewriteSample()
     /// What the answer on show was asked with.
     @State var result: (sample: RewriteSample, answer: RewriteTestResult)?
-    @State private var more = false
+    @State var more = false
     @State private var error: String?
     @State private var testing = false
+    @State private var answers = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: AppCommand.testRewrite.icon, title: "测试重写", detail: sample.draft == nil ? "由内核按运行中的配置判断，不发出请求" : "按运行中的配置加上这条未保存的重写判断，不发出请求")
-            ScrollView {
+            ScrollViewReader { proxy in ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .bottom, spacing: 8) {
                         SheetPicker(label: "方法", selection: $sample.method, choices: (RewriteSample.methods + (RewriteSample.methods.contains(sample.method) ? [] : [sample.method])).map { SheetChoice(value: $0, title: $0) }).frame(width: 120, alignment: .leading)
@@ -163,11 +164,13 @@ struct RewriteTestSheet: View {
                             SheetField(label: "响应正文（可选）", prompt: "用来查看响应正文重写的结果", text: $sample.responseBody, multiline: true)
                         }.padding(.top, 8)
                     }
-                    .font(DS.body)
-                    if let result { answer(result.answer, sent: result.sample.headers) }
+                    .disclosureGroupStyle(.words).font(DS.body)
+                    if let result { VStack(alignment: .leading, spacing: 12) { answer(result.answer, sent: result.sample.headers) }.id("answer") }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // With the fields open the answer is under the edge, and the button seemed to do nothing.
+            .task(id: answers) { if more, result != nil { withMotion(DS.highlight) { proxy.scrollTo("answer", anchor: .top) } } } }
             if core.state != .running { Text(L("启动 Sluice 后可测试")).font(DS.footnote).foregroundStyle(DS.ink2) }
             SheetFooter(error: error, primary: testing ? L("正在测试…") : L("测试"),
                         enabled: !testing && core.state == .running && !sample.address.isEmpty, cancel: { dismiss() }, action: test)
@@ -230,7 +233,7 @@ struct RewriteTestSheet: View {
             do {
                 let answer = try await api.testRewrite(asked)
                 guard core.acceptsControlReply(path: path, generation: generation), sample == asked else { return }
-                result = (asked, answer)
+                result = (asked, answer); answers += 1
             } catch {
                 result = nil
                 self.error = L("重写测试失败") + "\n" + error.localizedDescription
