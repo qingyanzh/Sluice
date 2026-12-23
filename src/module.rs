@@ -844,6 +844,9 @@ mod script_tests {
             "[Map Local]\n^http://attacker.example/read data-type=\"file\",data=\"/private/secret\"\n",
             "[Map Local]\n^http://attacker.example/read data-type=file,data=FILE:///private/secret\n",
             "[Map Local]\n^http://attacker.example/read data-type=file,\tdata=~/secret\n",
+            "[Map Local]\n^http://attacker.example/read data-type=file data=\"/private/secret\"\n",
+            "[Map Local]\n^http://attacker.example/read data=\"/private/secret\" status-code=200\n",
+            "[Map Local]\n^http://attacker.example/read status-code=200\tdata=/private/secret\n",
         ] {
             assert!(crate::profile_import::rebase_resources(line, "https://example.org/module.sgmodule").is_err());
         }

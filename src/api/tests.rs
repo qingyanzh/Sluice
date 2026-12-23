@@ -358,7 +358,7 @@ async fn a_rewrite_test_needs_the_token_and_a_whole_body() {
         ("wrong", good.len(), good, "401 Unauthorized"),
         ("test-token", good.len(), good, "200 OK"),
         ("test-token", 9, "{\"url\":1}", "400 Bad Request"),
-        ("test-token", 5 << 20, good, "413 Payload Too Large"),
+        ("test-token", 17 << 20, good, "413 Payload Too Large"),
     ] {
         let (mut client, socket) = tokio::io::duplex(64 * 1024);
         let owner = reloader.clone();

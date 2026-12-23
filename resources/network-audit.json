@@ -5280,6 +5280,19 @@
         ]
       ]
     },
+    "src/mitm/session/answered.rs": {
+      "owner": "answered",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "answered",
+          "tokio::spawn(read_upload(request.into_body(), exchange.request_body, UPLOAD_TIMEOUT));",
+          1,
+          "c801fde44088208876f6b0002f6a45af5d18c82887e155b82db7dce71a4e91a5"
+        ]
+      ]
+    },
     "src/mitm/session.rs": {
       "owner": "session",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -6326,6 +6339,19 @@
           "let task = tokio::spawn(async move {",
           1,
           "9715549754ab99261e3f47e19d9012a5f3b4ae4fb8f24571e5da027cfcc6cdad"
+        ]
+      ]
+    },
+    "src/script/jq.rs": {
+      "owner": "jq",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "watch",
+          "std::thread::spawn(|| loop {",
+          1,
+          "d45098618703f3ed40d513d2cdd9be7361c4e353d6c219cf986f13d2a4673982"
         ]
       ]
     },

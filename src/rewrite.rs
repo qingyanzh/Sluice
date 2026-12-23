@@ -4,11 +4,14 @@
 //! ```text
 //! [URL Rewrite]
 //! ^https?://old\.example\.com/(.*) https://new.example.com/$1 302    # 302 | 307 | reject | header
+//! # without a type: header
 //! [Header Rewrite]
 //! http-request ^https://example\.com/ header-add X-Sluice yes        # header-add | header-del | header-replace
 //! http-response ^https://example\.com/ header-del Server
+//! ^https://example\.com/ header-replace-regex User-Agent "Safari/(\d+)" Chrome/$1
 //! [Body Rewrite]
 //! http-response ^https://example\.com/ "Example Domain" "Sluice Domain"
+//! http-response-jq ^https://example\.com/api 'del(.ads)'
 //! ```
 //!
 //! An entry written after `enabled=false` is kept and checked but not used. The switch leads the
@@ -56,11 +59,13 @@ pub struct UrlRewrite {
     pub action: UrlAction,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum HeaderOp {
     Add(String, String),
     Del(String),
     Replace(String, String),
+    /// Every match in the header's value.
+    ReplaceRegex(String, Regex, String),
 }
 
 #[derive(Debug, Clone)]
@@ -76,7 +81,14 @@ pub struct BodyRewrite {
     pub entry: Entry,
     pub response: bool,
     pub re: Regex,
-    pub pairs: Vec<(Regex, String)>,
+    pub op: BodyOp,
+}
+
+#[derive(Debug, Clone)]
+pub enum BodyOp {
+    Replace(Vec<(Regex, String)>),
+    /// A jq filter over a JSON body (`crate::script::jq`).
+    Jq(String),
 }
 
 #[derive(Debug, Default, Clone)]
@@ -208,7 +220,12 @@ impl UrlRewrite {
     pub fn parse(line: &str) -> Result<Self> {
         let (entry, text) = Entry::split(line);
         let t = tokens(text)?;
-        let [re, replacement, kind] = t.as_slice() else { bail!("expected `regex replacement 302|307|reject|header`") };
+        let (re, replacement, kind) = match t.as_slice() {
+            [re, replacement, kind] => (re, replacement, kind.as_str()),
+            // Surge's default. Only an address can be meant: `^x reject` has forgotten something.
+            [re, replacement] if replacement.contains("://") || replacement.contains('$') => (re, replacement, "header"),
+            _ => bail!("expected `regex replacement [header|302|307|reject]`"),
+        };
         let kind = kind.to_ascii_lowercase();
         let action = match kind.as_str() {
             "302" => UrlAction::Found,
@@ -235,6 +252,16 @@ impl HeaderOp {
             HeaderOp::Del(n) => {
                 headers.remove(n.as_str());
             }
+            HeaderOp::ReplaceRegex(n, re, to) => {
+                if let Ok(http::header::Entry::Occupied(mut values)) = headers.try_entry(n) {
+                    for value in values.iter_mut() {
+                        let next = value.to_str().ok().map(|text| re.replace_all(text, to.as_str()).into_owned());
+                        if let Some(next) = next.and_then(|text| HeaderValue::from_str(&text).ok()) {
+                            *value = next;
+                        }
+                    }
+                }
+            }
             HeaderOp::Replace(n, v) => {
                 if let Some((n, v)) = pair(n, v).filter(|(n, _)| headers.contains_key(n)) {
                     headers.insert(n, v);
@@ -250,7 +277,7 @@ impl HeaderRewrite {
         let mut t = tokens(text)?;
         let response = direction(&mut t);
         if t.len() < 3 {
-            bail!("expected `[http-request|http-response] regex header-add|header-del|header-replace name [value]`");
+            bail!("expected `[http-request|http-response] regex header-add|header-del|header-replace|header-replace-regex name [value]`");
         }
         let (re, op, name) = (regex(&t[0])?, t[1].to_ascii_lowercase(), t[2].clone());
         HeaderName::from_bytes(name.as_bytes()).map_err(|_| anyhow!("bad header name {name:?}"))?;
@@ -259,9 +286,13 @@ impl HeaderRewrite {
             "header-add" => HeaderOp::Add(name, value),
             "header-del" => HeaderOp::Del(name),
             "header-replace" => HeaderOp::Replace(name, value),
+            "header-replace-regex" => {
+                let pattern = t.get(3).ok_or_else(|| anyhow!("header-replace-regex needs a pattern"))?;
+                HeaderOp::ReplaceRegex(name, regex(pattern)?, t[4..].join(" "))
+            }
             o => bail!("unknown header operation {o:?}"),
         };
-        if let HeaderOp::Add(_, v) | HeaderOp::Replace(_, v) = &op {
+        if let HeaderOp::Add(_, v) | HeaderOp::Replace(_, v) | HeaderOp::ReplaceRegex(_, _, v) = &op {
             HeaderValue::from_str(v).map_err(|_| anyhow!("bad header value {v:?}"))?;
         }
         Ok(HeaderRewrite { entry, response, re, op })
@@ -271,20 +302,44 @@ impl HeaderRewrite {
 impl BodyRewrite {
     pub fn parse(line: &str) -> Result<Self> {
         let (entry, text) = Entry::split(line);
+        let word = text.split_whitespace().next().unwrap_or_default();
+        if let "http-request-jq" | "http-response-jq" = word {
+            // The filter is the rest of the line, its own quotes and spaces included.
+            let rest = text.trim_start()[word.len()..].trim_start();
+            let (pattern, filter) = rest.split_once(char::is_whitespace).ok_or_else(|| anyhow!("expected `{word} url-regex 'filter'`"))?;
+            let filter = unquoted(filter.trim())?;
+            crate::script::jq::check(&filter)?;
+            return Ok(BodyRewrite { entry, response: word == "http-response-jq", re: regex(&tokens(pattern)?.concat())?, op: BodyOp::Jq(filter) });
+        }
         let mut t = tokens(text)?;
         let response = direction(&mut t);
         if t.len() < 3 || t.len() % 2 == 0 {
             bail!("expected `http-request|http-response url-regex pattern replacement [pattern replacement...]`");
         }
         let pairs = t[1..].chunks(2).map(|p| Ok((regex(&p[0])?, p[1].clone()))).collect::<Result<_>>()?;
-        Ok(BodyRewrite { entry, response, re: regex(&t[0])?, pairs })
+        Ok(BodyRewrite { entry, response, re: regex(&t[0])?, op: BodyOp::Replace(pairs) })
+    }
+
+    /// The body after this entry, or why it is left as it was.
+    pub async fn apply(&self, scripts: &crate::script::ScriptHost, text: &str) -> Result<String> {
+        match &self.op {
+            BodyOp::Replace(pairs) => Ok(pairs.iter().fold(text.to_string(), |text, (re, to)| re.replace_all(&text, to.as_str()).into_owned())),
+            BodyOp::Jq(filter) => Ok(scripts.jq(filter, text).await?.unwrap_or_else(|| text.to_string())),
+        }
     }
 }
 
-impl BodyRewrite {
-    pub fn apply(&self, text: String) -> String {
-        self.pairs.iter().fold(text, |text, (re, to)| re.replace_all(&text, to.as_str()).into_owned())
+/// A filter without the quotes around it: single ones keep what is inside, double ones escape `\"`.
+fn unquoted(filter: &str) -> Result<String> {
+    if let Some(inner) = filter.strip_prefix('\'').and_then(|f| f.strip_suffix('\'')) {
+        return Ok(inner.to_string());
     }
+    if filter.len() > 1 && filter.starts_with('"') && filter.ends_with('"') {
+        if let [whole] = tokens(filter)?.as_slice() {
+            return Ok(whole.clone());
+        }
+    }
+    Ok(filter.to_string())
 }
 
 impl Rewrites {
@@ -325,9 +380,19 @@ impl Rewrites {
         self.body_matches(response, url).next().is_some()
     }
 
-    pub fn rewrite_body(&self, response: bool, url: &str, body: &[u8]) -> Vec<u8> {
-        let text = String::from_utf8_lossy(body).into_owned();
-        self.body_matches(response, url).fold(text, |text, r| r.apply(text)).into_bytes()
+    /// The body after every entry that applies, in order. One that is not text is left alone.
+    pub async fn rewrite_body(&self, scripts: &crate::script::ScriptHost, response: bool, url: &str, body: Vec<u8>) -> Vec<u8> {
+        let mut text = match String::from_utf8(body) {
+            Ok(text) => text,
+            Err(binary) => return binary.into_bytes(),
+        };
+        for r in self.body_matches(response, url) {
+            match r.apply(scripts, &text).await {
+                Ok(next) => text = next,
+                Err(error) => log::warn!("{url}: body rewrite skipped: {error:#}"),
+            }
+        }
+        text.into_bytes()
     }
 }
 
@@ -410,16 +475,49 @@ mod tests {
         assert!(HeaderRewrite::parse("^a header-add").is_err());
     }
 
-    #[test]
-    fn body_rewrites() {
-        let rw = Rewrites {
-            body: vec![BodyRewrite::parse(r#"http-response ^https://e\.test/ "Example (\w+)" "Sluice $1" foo bar"#).unwrap()],
-            ..Default::default()
-        };
+    #[tokio::test]
+    async fn body_rewrites() {
+        let line = r#"http-response ^https://e\.test/ "Example (\w+)" "Sluice $1" foo bar"#;
+        let rw = Rewrites { body: vec![BodyRewrite::parse(line).unwrap()], ..Default::default() };
+        let scripts = crate::script::ScriptHost::new(&crate::config::Config::default());
         assert!(rw.has_body(true, "https://e.test/"));
         assert!(!rw.has_body(false, "https://e.test/"));
-        assert_eq!(rw.rewrite_body(true, "https://e.test/", b"<h1>Example Domain foo</h1>"), b"<h1>Sluice Domain bar</h1>");
+        let body = |bytes: &[u8]| rw.rewrite_body(&scripts, true, "https://e.test/", bytes.to_vec());
+        assert_eq!(body(b"<h1>Example Domain foo</h1>").await, b"<h1>Sluice Domain bar</h1>");
+        assert_eq!(body(b"\xff\x00foo").await, b"\xff\x00foo", "an image is not text with mistakes in it");
         assert!(BodyRewrite::parse("http-response ^a only").is_err());
+    }
+
+    #[test]
+    fn surge_lines() {
+        for line in ["^http://www\\.google\\.cn http://www.google.com", "^http://a\\.test/(.*) $1"] {
+            assert_eq!(UrlRewrite::parse(line).unwrap().action, UrlAction::Header, "{line}");
+        }
+        assert!(UrlRewrite::parse("^http://a reject").is_err() && UrlRewrite::parse("^http://a").is_err());
+
+        let mut headers = HeaderMap::new();
+        for value in ["Version/10.1 Safari/603 Safari/604", "Safari/1"] {
+            headers.append("user-agent", value.parse().unwrap());
+        }
+        HeaderRewrite::parse("http-request ^http://e header-replace-regex User-Agent Safari/(\\d) Chrome/$1").unwrap().op.apply(&mut headers);
+        HeaderRewrite::parse("^http://e header-replace-regex X-Absent a b").unwrap().op.apply(&mut headers);
+        assert_eq!(headers.get_all("user-agent").iter().collect::<Vec<_>>(), ["Version/10.1 Chrome/603 Chrome/604", "Chrome/1"]);
+        assert_eq!(headers.len(), 2);
+        for line in ["^a header-replace-regex Date", "^a header-replace-regex Date ( b"] {
+            assert!(HeaderRewrite::parse(line).is_err(), "{line}");
+        }
+
+        let jq = |line: &str| match BodyRewrite::parse(line).unwrap() {
+            BodyRewrite { op: BodyOp::Jq(filter), response, .. } => (response, filter),
+            other => panic!("{other:?}"),
+        };
+        let manual = r#"http-response-jq ^http://httpbingo.org/anything '.headers |= with_entries(select(.key | test("^X-") | not))'"#;
+        assert_eq!(jq(manual), (true, r#".headers |= with_entries(select(.key | test("^X-") | not))"#.into()));
+        assert_eq!(jq(r#"http-request-jq ^a ".a = \"b\"""#), (false, r#".a = "b""#.into()));
+        assert_eq!(jq(r#"enabled=false http-response-jq ^a del(.ads) | .n = 1"#).1, "del(.ads) | .n = 1");
+        for line in ["http-response-jq ^a", "http-response-jq ^a '.a |'", "http-response-jq ( '.a'"] {
+            assert!(BodyRewrite::parse(line).is_err(), "{line}");
+        }
     }
 
     #[test]
@@ -434,7 +532,7 @@ mod tests {
         // The words belong to the value here, as they always did.
         let header = HeaderRewrite::parse("^a header-add Cookie a=1; enabled=false").unwrap();
         assert!(header.entry.enabled);
-        assert_eq!(header.op, HeaderOp::Add("Cookie".into(), "a=1; enabled=false".into()));
+        assert!(matches!(&header.op, HeaderOp::Add(name, value) if name == "Cookie" && value == "a=1; enabled=false"));
         // A switched-off entry is still checked.
         assert!(UrlRewrite::parse("enabled=false ^a b 301").is_err());
     }
