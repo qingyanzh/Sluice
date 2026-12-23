@@ -115,7 +115,7 @@ struct RuleKind: Identifiable, Equatable {
               examples: ["cn", "geolocation-!cn", "category-ads-all", "openai", "google", "apple", "telegram", "netflix"]),
         .init(id: "URL-REGEX", category: .domain, title: "URL 正则",
               summary: "完整 URL 符合此正则表达式",
-              detail: "仅对可获取完整 URL 的请求生效：明文 HTTP，或已启用 MITM 解密的 HTTPS。普通 HTTPS 仅能获取域名，改用域名类规则",
+              detail: "仅对可获取完整 URL 的请求生效：明文 HTTP，或已解密的 HTTPS。普通 HTTPS 仅能获取域名，改用域名类规则",
               placeholder: "^https?://ads\\.example\\.com/", examples: ["^http://ad\\.", "\\.(jpg|png)$"]),
         .init(id: "SCRIPT", category: .logic, title: "脚本",
               summary: "由 [Script] 中的 rule 脚本判断是否命中",

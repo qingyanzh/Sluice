@@ -47,7 +47,7 @@ struct RewriteEditorSheet: View {
                 fields
                 if edit.awaitsAddress { Text(L("将替换 URL 改为新的地址")).font(DS.footnote).foregroundStyle(DS.ink2) }
                 HStack(spacing: 8) {
-                    Text(L("HTTPS 主机需启用 MITM，且客户端须信任证书")).font(DS.footnote).foregroundStyle(DS.ink2)
+                    Text(L("HTTPS 主机需启用解密，且客户端须信任证书")).font(DS.footnote).foregroundStyle(DS.ink2)
                     Spacer(minLength: 8)
                     Button(L(AppCommand.testRewrite.title)) { testing = true }.glassButton()
                         .disabled(edit.problem != nil || core.state != .running)

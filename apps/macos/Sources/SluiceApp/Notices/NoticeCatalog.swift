@@ -484,7 +484,7 @@ enum NoticeCatalog {
     }
     static func mitmNeedsCertificate(_ host: String) -> AppNotice {
         AppNotice(code: .mitmNeedsCertificate, subject: host, level: .warning, title: L("已将 \(host) 加入解密列表"),
-                  reason: L("生成并信任 MITM 证书后解密生效"))
+                  reason: L("生成并信任解密证书后生效"))
     }
     static func regionsRechecked(_ summary: String) -> AppNotice {
         AppNotice(code: .regionsRechecked, level: .info, title: L("已自动复查出口地区"), fields: [.init(label: L("结果"), value: summary)])

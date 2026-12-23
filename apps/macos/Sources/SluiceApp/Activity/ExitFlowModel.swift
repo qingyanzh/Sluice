@@ -46,6 +46,12 @@ struct ExitFlowModel: Equatable {
         case all
     }
 
+    /// The apps the rows show leaving, folded ones counted: a refused one leaves nowhere.
+    var leavingApps: Int {
+        let leaving = Set(flows.filter { !$0.blocked }.map(\.app))
+        return apps.filter { leaving.contains($0.id) }.reduce(0) { $0 + max(1, $1.folded) }
+    }
+
     struct App: Equatable, Identifiable {
         var id: String
         var rateDown: UInt64

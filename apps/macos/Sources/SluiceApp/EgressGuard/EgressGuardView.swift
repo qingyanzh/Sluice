@@ -60,14 +60,14 @@ struct EgressGuardView: View {
             Section {
                 conclusion(settings)
                 notices
-                LabeledContent("本机 IP") { realAddress }
+                LabeledContent("公网 IP") { realAddress }
                 statusProblems
             }
             if settings.entries.isEmpty {
                 // The services to pick are the toolbar's 添加守护 list: the page only says there
                 // are none yet.
                 Section {
-                    EmptyState(icon: Pane.egressGuard.icon, title: "尚未守护任何服务", detail: "选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接") {
+                    EmptyState(icon: "shield", title: "尚未守护任何服务", detail: "选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接") {
                         Button(L("添加守护…")) { adding = .page }.disabled(!core.canChangeProfile)
                             .background { addPopovers(settings, from: .page) }
                     }

@@ -30,7 +30,7 @@ enum HelperStatus: Equatable {
         case .needsApproval: "待批准"
         case .needsUpdate: "需要更新"
         case .ready: "已就绪"
-        case .failed: "错误"
+        case .failed: "无法使用"
         }
     }
 
@@ -52,6 +52,15 @@ enum HelperStatus: Equatable {
         case .ready: "辅助程序已获授权，可切换系统代理和增强模式，无需重复输入密码"
         case .failed(let message): message
         }
+    }
+}
+
+extension HelperStatus {
+    /// What the settings row says after the state: what the helper is for, or why it does not work
+    /// and what that costs.
+    var explanation: String {
+        guard case .failed(let message) = self else { return L("为系统代理和增强模式提供权限") }
+        return NoticeCatalog.sentence(message) + L("。") + L("恢复前无法开启系统代理和增强模式")
     }
 }
 

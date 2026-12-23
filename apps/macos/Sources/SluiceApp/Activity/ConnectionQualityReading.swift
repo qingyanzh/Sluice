@@ -56,15 +56,15 @@ struct ConnectionQualityReading: Equatable {
     }
 }
 
-/// The inspector's row “近 5 分钟真实连接” (exit inspector's node group, this Mac's default route):
+/// The inspector's row “近 5 分钟经此节点” (exit inspector's node group, this Mac's default route):
 /// the reading coloured by the core's verdict (one object: no dot), the counts on hover.
 struct ConnectionQualityRow: View {
     let reading: ConnectionQualityReading
     var body: some View {
-        LabeledContent(L("近 5 分钟真实连接")) {
+        LabeledContent(L("近 5 分钟经此节点")) {
             Text(verbatim: reading.text).monospacedDigit()
                 .foregroundStyle(reading.hasConnections ? (reading.verdict == .neutral ? DS.ink2 : reading.verdict.color) : DS.ink2)
         }
-        .appHelp(reading.hasConnections ? reading.help : "")
+        .appHelp(reading.hasConnections ? reading.help : L("近 5 分钟内没有应用的连接经过此节点"))
     }
 }

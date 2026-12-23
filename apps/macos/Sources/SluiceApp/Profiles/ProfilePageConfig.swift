@@ -84,6 +84,15 @@ struct DNSGeneralSettings: Equatable {
             return ProfilePageConfig(text: result).setting(key: key, value: self[key].isEmpty ? nil : self[key])
         }
     }
+    /// The field a refusal of the core is about: the setting it names, else the one holding the
+    /// value it quotes. Nil when it is about something else in the profile.
+    func field(refusedBy raw: String) -> String? {
+        // The longer name first: `encrypted-dns-server` holds `dns-server`.
+        if let named = Self.keys.sorted(by: { $0.count > $1.count }).first(where: raw.contains) { return named }
+        return Self.keys.first { key in
+            self[key].split(separator: ",").contains { raw.contains("\"\($0.trimmingCharacters(in: .whitespaces))\"") }
+        }
+    }
     var problem: String? {
         values.values.allSatisfy(ProfilePageConfig.singleLine) ? nil : L("每项设置只能填写一行，多台服务器用逗号分隔")
     }

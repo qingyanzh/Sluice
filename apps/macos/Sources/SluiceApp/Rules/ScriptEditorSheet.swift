@@ -201,15 +201,22 @@ struct ScriptEditorSheet: View {
             }
             Toggle(L("允许联网"), isOn: $model.network).toggleStyle(.checkbox).disabled(core.state != .running)
                 .appHelp(core.state == .running ? "开启后，试运行中的 $httpClient 请求会真实发出" : "Sluice 未运行时，试运行无法访问网络、策略组和已保存的数据")
-            Text(model.network ? L("网络请求将真实发出，其余不影响真实数据") : L("试运行不影响真实数据")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+            // One line, for one thing at a time: why the save stopped, or what a trial touches.
+            if !model.stoppedAtSyntax {
+                Text(model.network ? L("网络请求将真实发出，其余不影响真实数据") : L("试运行不影响真实数据")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+            }
             Spacer()
             if model.stoppedAtSyntax {
-                Button(L("仍然保存")) { Task { await model.save(despiteSyntax: true) } }.glassButton()
-                    .appHelp("源码有语法错误，保存后此脚本运行时会失败")
+                Text(L("有语法错误，尚未保存；仍然保存时，脚本运行会失败")).font(DS.footnote).foregroundStyle(Verdict.problem.color)
+                    .lineLimit(2).multilineTextAlignment(.trailing)
             }
             Button(L("关闭")) { if model.dirty { asking = true } else { dismiss() } }.glassButton()
                 .keyboardShortcut(finding ? nil : .cancelAction).disabled(model.saving)
-            if !model.isModule {
+            if model.stoppedAtSyntax {
+                // In place of 保存, without its key: ⌘S pressed again does not save a broken script.
+                Button(L("仍然保存")) { Task { await model.save(despiteSyntax: true) } }.glassButton()
+                    .disabled(!model.canSave || !core.canChangeProfile)
+            } else if !model.isModule {
                 Button(L("保存")) { Task { await model.save() } }.glassButton(prominent: true)
                     .keyboardShortcut("s", modifiers: .command)
                     .disabled(!model.canSave || !core.canChangeProfile)

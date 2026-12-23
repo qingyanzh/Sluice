@@ -22,7 +22,7 @@ struct NodesGauge: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 16) {
                     reading(L("中位延迟"), facts.median.map { DisplayFormat.latency(milliseconds: $0) } ?? DisplayFormat.none)
-                    reading(L("较慢"), DisplayFormat.count(facts.slow))
+                    reading(L("较慢"), DisplayFormat.count(facts.slow)).appHelp(L("往返延迟 200 ms 及以上"))
                 }
             }
             .lineLimit(1).fixedSize(horizontal: true, vertical: false)

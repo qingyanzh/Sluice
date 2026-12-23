@@ -177,9 +177,16 @@ struct TokenUsageSection: View {
         } else {
             // Under the chart at its width: alone in a half column it left the other half empty.
             Section {
-                Text(L(loaded ? "此期间无用量" : "正在读取会话记录…")).foregroundStyle(DS.ink2)
+                Text(verbatim: loaded ? Self.emptyWords(current?.start, scale: scale, others: buckets.contains { $0.breakdown.total.total > 0 })
+                     : L("正在读取会话记录…")).foregroundStyle(DS.ink2)
             }
         }
+    }
+
+    /// Which period is empty, and how to see one that is not when the chart has any.
+    static func emptyWords(_ start: Date?, scale: TokenReport.Scale, others: Bool) -> String {
+        let empty = start.map { String(format: L("%@ 无用量"), TokenReport.title($0, scale: scale)) } ?? L("此期间无用量")
+        return others ? empty + L("。") + L("点按图中的柱子查看其他日期") : empty
     }
 
     /// The period's readings in one strip (`StatFigure`): the total largest, then each kind of token

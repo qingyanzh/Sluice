@@ -314,7 +314,9 @@ struct RuleSetsView: View {
                 }
                 .appHelp(row.health.reason ?? "")
             } else {
-                Text(row.updated ?? DisplayFormat.none).foregroundStyle(row.updated == nil ? DS.inkFaint : DS.ink2).lineLimit(1)
+                // Without figures this column, which never hides, says why: “—” alone could be a set
+                // that did not load.
+                Text(row.updated ?? row.absence.word).foregroundStyle(DS.ink2).lineLimit(1).appHelp(row.updated == nil ? row.absence.reason : "")
             }
         },
         CardColumn("uses", "规则与策略", width: 160, min: 120, max: 360, hide: 3) { row in
@@ -411,6 +413,11 @@ struct RuleSetRowModel: Identifiable, Hashable {
     var shown = true
     /// Only other profiles name it: it is not in effect here (no numbers), and the page says so.
     var otherProfiles: Bool { id.hasPrefix("o|") }
+    /// Why it has no figures: another profile's, or the core that would count them does not run.
+    var absence: (word: String, reason: String) {
+        otherProfiles ? (L("未使用"), L("当前配置未使用此规则集，没有载入，也不统计命中"))
+            : (L("未运行"), L("Sluice 未运行，启动后载入并统计命中"))
+    }
     /// A copy was loaded once, so a failed update still leaves content in use.
     var hasContent = true
     /// Lines of the list that are not used: a type Sluice does not support, or not a rule.
@@ -505,6 +512,9 @@ struct RuleSetsInspectorPane: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: RuleSetLabel.file(row.source)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
                         Text(verbatim: row.kind).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                        if row.entries == nil {
+                            Text(verbatim: row.absence.reason).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .padding(.vertical, 4)

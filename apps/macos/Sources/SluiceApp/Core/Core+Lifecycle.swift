@@ -445,6 +445,8 @@ extension Core {
     private func resetStats() {
         setEventsConnected(false)
         stats = nil
+        statsBeforeTraffic = true
+        statsDue = false
         statsFallback = false
         statsHistory = []
         trafficPollTask?.cancel()

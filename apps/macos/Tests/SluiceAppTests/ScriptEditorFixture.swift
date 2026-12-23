@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 @testable import SluiceApp
 
 /// The script editor in the states people meet, without a core.
@@ -57,6 +57,13 @@ import Foundation
         Task { await broken.load(); broken.tryOut(); broken.script["timeout"] = "900"; await broken.runCheck() }
         return ScriptEditorSheet(model: broken)
     }
+    /// Saving stopped at a syntax error.
+    static func stopped(in folder: URL) throws -> ScriptEditorSheet {
+        let check = ScriptCheck(syntax: .init(error: "SyntaxError: unexpected token in expression: ';'", line: 3, column: 16))
+        let model = model(try services(in: folder, check: check))
+        Task { await model.load(); model.source += "\n"; await model.save() }
+        return ScriptEditorSheet(model: model)
+    }
     static func runs(in folder: URL) throws -> ScriptEditorSheet {
         let decoder = JSONDecoder()
         struct Holder: Decodable { let run: ScriptRunStatus }
@@ -110,5 +117,19 @@ import Foundation
             return set
         }
         return model
+    }
+
+    /// The activity page's lead at the page's narrowest: the takeover off, then not to be turned on now.
+    static func idle() -> some View {
+        var facts = ActivitySummary.Facts(state: .running, listening: "HTTP 1")
+        let free = ActivitySummary.make(facts)
+        facts.obstacle = L("Sluice 正在启动或应用配置，完成后可开启")
+        let held = ActivitySummary.make(facts)
+        return VStack(spacing: 24) {
+            ForEach([free, held], id: \.next) { summary in
+                ActivityLead(summary: summary) { Button("开启系统代理") {}.glassButton(prominent: true).disabled(summary == held) }
+            }
+        }
+        .padding(DS.pageMargin).frame(maxHeight: .infinity, alignment: .top).background(DS.page)
     }
 }

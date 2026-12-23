@@ -43,7 +43,7 @@ final class ConfigurationPagesLocalizationTests: XCTestCase {
             "DNS 规则",
             "DNS 设置",
             "Fake IP 地址段",
-            "HTTPS 主机需启用 MITM，且客户端须信任证书",
+            "HTTPS 主机需启用解密，且客户端须信任证书",
             "URL 正则",
             "URL 重写",
             "https://、h3://、tls:// 或 quic://，多台用逗号分隔",

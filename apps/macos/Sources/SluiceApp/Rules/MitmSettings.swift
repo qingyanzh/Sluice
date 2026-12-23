@@ -305,7 +305,7 @@ struct MitmPopover: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L("HTTPS 解密（MITM）")).font(DS.heading)
+                    Text(L("HTTPS 解密")).font(DS.heading)
                     Text(L("仅可查看解密列表中主机的 HTTPS 请求头和正文")).font(DS.footnote).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
