@@ -333,17 +333,47 @@ impl BodyRewrite {
 /// each double every character would otherwise take all the memory there is.
 const MAX_REPLACED: usize = 32 << 20;
 
+/// `to` in pieces that name one group at most, so that expanding one adds no more than a match.
+fn expansion_steps(to: &str) -> Vec<&str> {
+    let mut steps = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while let Some(found) = to[at..].find('$') {
+        let dollar = at + found;
+        let after = &to[dollar + 1..];
+        if dollar > start {
+            steps.push(&to[start..dollar]);
+        }
+        start = dollar;
+        // `$$` is one dollar, and what is in braces is a name whatever it contains.
+        at = dollar
+            + 1
+            + if after.starts_with('$') {
+                1
+            } else if after.starts_with('{') {
+                after.find('}').unwrap_or(0)
+            } else {
+                0
+            };
+    }
+    steps.push(&to[start..]);
+    steps
+}
+
 /// As `Regex::replace_all`, but a result over `MAX_REPLACED` is an error.
 fn replace_all(re: &regex::Regex, text: &str, to: &str) -> Result<String> {
+    let steps = expansion_steps(to);
     let mut out = String::new();
     let mut end = 0;
     for found in re.captures_iter(text) {
         let whole = found.get(0).expect("the whole match");
         out.push_str(&text[end..whole.start()]);
-        found.expand(to, &mut out);
         end = whole.end();
-        if out.len() + (text.len() - end) > MAX_REPLACED {
-            bail!("the replaced body would be over {} MB", MAX_REPLACED >> 20);
+        // Step by step: one match of the whole body, named a hundred times, is a hundred bodies.
+        for step in &steps {
+            found.expand(step, &mut out);
+            if out.len() + (text.len() - end) > MAX_REPLACED {
+                bail!("the replaced body would be over {} MB", MAX_REPLACED >> 20);
+            }
         }
     }
     out.push_str(&text[end..]);
@@ -428,6 +458,19 @@ mod tests {
         assert_eq!(replace_all(&regex::Regex::new("x").unwrap(), "ab", "y").unwrap(), "ab");
         assert_eq!(replace_all(&regex::Regex::new("$").unwrap(), "ab", "!").unwrap(), "ab!");
         assert!(replace_all(&every, &"a".repeat(1 << 20), &"$0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn one_match_expands_in_steps_that_mean_the_same() {
+        let re = regex::Regex::new("(?s)^(?P<all>.*)$").unwrap();
+        for to in ["", "$", "$$", "a$$1b", "$0$1$all", "${all}x${a$b}$9", "${open$1", "é$1é$$$0", "$1x${1}x", "$$$$1", "$ $1 {$0}"] {
+            assert_eq!(replace_all(&re, "text", to).unwrap(), re.replace_all("text", to), "{to}");
+            assert!(expansion_steps(to).iter().all(|step| step.matches('$').count() <= 1 || step.contains("$$") || step.contains("${")), "{to}");
+        }
+        // Expanded whole, this one match would first take a hundred times the body.
+        let steps = expansion_steps("$0$1-$all").len();
+        assert_eq!(steps, 3);
+        assert!(replace_all(&re, &"a".repeat(1 << 20), &"$0".repeat(100)).is_err());
     }
 
     #[test]
