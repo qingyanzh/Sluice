@@ -52,7 +52,7 @@ type Body = BoxBody<Bytes, hyper::Error>;
 mod ca;
 mod http3;
 pub mod quic_sni;
-mod scripts;
+pub(crate) mod scripts;
 mod session;
 
 pub use ca::{default_dir, gen_ca, Ca};

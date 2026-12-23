@@ -130,6 +130,15 @@ pub(super) async fn answer(method: &str, path: &str, query: &str, authorized: bo
 async fn answer_named(method: &str, path: &str, query: &str, router: &Arc<Router>, reloader: &Reloader) -> Result<Option<Reply>> {
     let between = |prefix: &str, suffix: &str| path.strip_prefix(prefix)?.strip_suffix(suffix);
     let named = |prefix: &str, suffix: &str| between(prefix, suffix).filter(|name| !name.is_empty());
+    if method == "GET" {
+        let found = |answer: Option<serde_json::Value>| Ok(Some(answer.map_or_else(|| refuse(NOT_FOUND, "script not found"), |v| ok(v.to_string()))));
+        if let Some(name) = named("/v1/scripts/", "/runs") {
+            return found(router.scripts.runs(&percent_decode(name)));
+        }
+        if let Some(name) = named("/v1/scripts/", "/source") {
+            return found(router.scripts.source(&percent_decode(name)));
+        }
+    }
     if method == "POST" {
         if let Some(name) = named("/v1/scripts/", "/enabled") {
             return Ok(Some(enable_script(router, &percent_decode(name), query)));
