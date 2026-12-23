@@ -375,8 +375,12 @@ final class ScriptTrialTests: XCTestCase {
         try app.write("a.js", "theirs")
         model.compareWithDisk()
         XCTAssertEqual(model.source, "theirs", "nothing edited here: taken as it is")
+        XCTAssertNotNil(model.note, "said that it was loaded")
         model.source = "mine"
         try app.write("a.js", "theirs again")
+        model.compareWithDisk()
+        XCTAssertEqual(model.conflict, .changed)
+        XCTAssertNil(model.note, "only the latest is said: this time nothing was loaded")
         var saved = await model.save()
         XCTAssertFalse(saved)
         XCTAssertEqual(model.conflict, .changed)
