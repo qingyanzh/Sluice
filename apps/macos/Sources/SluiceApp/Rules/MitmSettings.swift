@@ -167,6 +167,7 @@ struct FileStamp: Equatable {
 extension Core {
     /// Read again only when the config file changed: views read this while they redraw.
     var mitmSettings: MitmSettings {
+        _ = summary // as `guardSettings`
         let stamp = FileStamp(path: configPath)
         if let stamp, let cached = mitmCache, cached.stamp == stamp { return cached.settings }
         let settings = RewriteMitmConfig.settings(in: readConfig())

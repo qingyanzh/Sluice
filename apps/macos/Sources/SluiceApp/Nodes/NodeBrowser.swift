@@ -15,6 +15,8 @@ struct NodesView: View {
     @State private var regionResult: String?
     @State private var records: [NodeRecord] = []
     @State private var loaded = false
+    /// Counts the reads of `records`, for the inspector (`InspectorKey`).
+    @State private var reading = 0
     @State private var loadError: String?
     @State private var search = ""
     /// The source shown: every node, one subscription, manual nodes or chains.
@@ -242,7 +244,8 @@ struct NodesView: View {
         // split view's detail column so its switch sits above it): the plan, the nodes by verdict,
         // the dates and the source's commands.
         .onChange(of: InspectorKey(active: pageActive, selection: selection.sorted(),
-                                   running: core.state == .running, updating: core.updatingSubscriptions), initial: true) { _, key in
+                                   running: core.state == .running, updating: core.updatingSubscriptions, reading: reading,
+                                   catalog: core.catalogLoadedAt, editable: core.canChangeProfile, canTest: canTest), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
             guard key.active else { inspector.detach("nodes"); return }
             // One content for as long as the page shows, its view never swapped: a new view would
@@ -265,7 +268,7 @@ struct NodesView: View {
             inspection.subscriptionCommands = subscription.map(sourceCommands)
             inspection.node = nodes.count == 1 ? nodes.first : nil
             inspection.nodes = nodes.count > 1 ? nodes : []
-            inspection.nodeCommands = nodes.isEmpty ? nil : rowCommands(nodes)
+            inspection.nodeCommands = nodes.isEmpty ? nil : { rowCommands(nodes) }
         }
         .alert("确认出口地区", isPresented: $confirmingRegions) {
             Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
@@ -810,6 +813,7 @@ struct NodesView: View {
         }
         loaded = true
         loadError = nil
+        reading += 1
         records = ["Subscription", "Proxy"].flatMap { section in
             ConfigText.lines(of: section, in: text).compactMap { line in
                 let name = line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? line
@@ -876,6 +880,12 @@ private struct InspectorKey: Equatable {
     let selection: [String]
     let running: Bool
     let updating: Bool
+    /// The nodes were read again, from the files or by the core: an edit keeps the selection.
+    let reading: Int
+    let catalog: Date?
+    /// A subscription's commands read the library, so they are made once, not when shown.
+    let editable: Bool
+    let canTest: Bool
 }
 
 /// What the nodes page's inspector shows: the subscription or the node selected, or several
@@ -886,7 +896,8 @@ private struct InspectorKey: Equatable {
     var node: NodeRecord?
     /// Several nodes selected (Finder's Get Info for several items: how many, how they answer).
     var nodes: [NodeRecord] = []
-    var nodeCommands: CommandSet?
+    /// Asked for when shown: whether they can run changes while the selection stays.
+    var nodeCommands: (() -> CommandSet)?
     /// With nothing selected: every node in short.
     var overview = NodesOverview()
     /// Shows a node of the overview in the table.
