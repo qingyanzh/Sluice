@@ -160,6 +160,8 @@ struct MessagePane: View {
     @ViewBuilder private var formatted: some View {
         switch content {
         case .none: note(side == .response && exchange.error != nil ? exchange.error! : L("无正文"), "tray")
+        // A request answered on this Mac was not read to its end; nothing was given up.
+        case .dropped where side == .request && !exchange.rewrites.isEmpty: note(L("由本机应答，未读取请求正文"), "tray")
         case .dropped: note(L("正文已让给更新的请求，不再保留"), "clock.arrow.circlepath")
         case .opaque(let encoding): note(String(format: L("以 %@ 压缩，内核不解码此格式"), encoding), "archivebox")
         case .json(let node), .protobuf(let node): JSONTree(root: node, query: search, current: current, matches: $matches)

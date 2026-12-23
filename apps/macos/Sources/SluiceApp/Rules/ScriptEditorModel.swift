@@ -300,8 +300,9 @@ struct ScriptEditorRequest: Identifiable, Equatable {
                 tried = source
                 if let line = result.run.line { go(to: line) }
             } catch {
-                guard !Task.isCancelled else { return }
+                // Stopped: the answer of the run before is not this source's.
                 trial = nil
+                guard !Task.isCancelled else { return }
                 trialFailure = error.localizedDescription
             }
         }

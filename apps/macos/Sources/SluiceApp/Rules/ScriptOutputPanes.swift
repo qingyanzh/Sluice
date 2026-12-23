@@ -199,22 +199,20 @@ struct ScriptRunsPane: View {
             ScriptOutputHint(text: !recorded ? L("保存后，运行记录会出现在这里") : running ? L("暂无运行记录") : L("Sluice 未运行，暂无运行记录"))
         } else {
             HStack(spacing: 0) {
-                List(selection: $chosen) {
-                    ForEach(runs, id: \.key) { run in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                Text(verbatim: DisplayFormat.moment(run.date)).font(DS.body).monospacedDigit()
-                                Spacer(minLength: 0)
-                                ScriptRunSummary(run: run)
-                            }
-                            if let trigger = run.trigger {
-                                Text(verbatim: privacy.redact(trigger)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
-                            }
+                PickList(items: runs, id: \.key, selection: $chosen) { run in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 4) {
+                            Text(verbatim: DisplayFormat.moment(run.date)).font(DS.body).monospacedDigit()
+                            Spacer(minLength: 0)
+                            ScriptRunSummary(run: run)
                         }
-                        .tag(run.key).appHelp(run.trigger ?? "")
+                        if let trigger = run.trigger {
+                            Text(verbatim: privacy.redact(trigger)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+                        }
                     }
+                    .appHelp(run.trigger ?? "")
                 }
-                .scrollContentBackground(.hidden).frame(width: 260).accessibilityLabel(L("运行记录"))
+                .frame(width: 260).accessibilityLabel(L("运行记录"))
                 Divider()
                 ScrollView {
                     if let run = runs.first(where: { $0.key == chosen }) { detail(run).padding(DS.gap) }

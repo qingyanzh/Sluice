@@ -4401,3 +4401,4 @@
 "需要网络条件，如 SSID:Home 或 TYPE:WIRED" = "A network condition, such as SSID:Home or TYPE:WIRED";
 "不支持的行" = "Unsupported lines";
 "这些行的规则类型不受支持或格式有误，已跳过，其余条目照常匹配" = "These lines have a rule type Sluice does not support or are malformed. They are skipped; the other entries match as usual";
+"由本机应答，未读取请求正文" = "Answered on this Mac; the request body was not read";
