@@ -27,6 +27,8 @@ usage:
   sluice smart-profile <base.conf> <smart-cn|smart-global> [name=address]...  print a smart profile (nodes from the node library)
   sluice import-nodes <file|->              read pasted nodes as node library lines and chains (JSON)
   sluice module-preview <path|url> <dir>    a module's name, arguments and sections (JSON)
+  sluice script-check                        check a script's options and syntax (JSON on stdin and stdout)
+  sluice script-trial <dir>                  run a script on a sample without lasting effect (JSON on stdin and stdout)
   sluice probe <config.conf> <node> [url]     test one outbound without starting the proxy
   sluice ip-info --direct                       show public IP and location without starting proxy
   sluice probe-group <config.conf> <group> [--stream] test members without starting the proxy
@@ -55,6 +57,15 @@ pub async fn run(args: &[&str]) -> Result<()> {
         ["import-nodes", source] => {
             let text = if *source == "-" { std::io::read_to_string(std::io::stdin())? } else { std::fs::read_to_string(source)? };
             outln!("{}", serde_json::to_string(&subscription::manual_nodes(&text))?);
+        }
+        ["script-check"] => {
+            let request = serde_json::from_reader(std::io::stdin())?;
+            outln!("{}", serde_json::to_string(&sluice::script::trial::check(&request))?);
+        }
+        ["script-trial", base] => {
+            let request = serde_json::from_reader(std::io::stdin())?;
+            let host = sluice::script::ScriptHost::new(&config::Config::parse("")?);
+            outln!("{}", host.trial(&request, Path::new(base)).await?);
         }
         ["convert", link] => {
             let (name, def) = subscription::parse_link(link)?;

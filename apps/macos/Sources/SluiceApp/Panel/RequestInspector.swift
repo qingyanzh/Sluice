@@ -276,6 +276,8 @@ struct RequestInspector: View {
             let editable = core.canChangeProfile
             set.set(.mapLocal, enabled: editable) { rewriteEdit = .mapLocal(exchange, snapshot: core.readConfig(), path: core.configPath) }
             set.set(.mapRemote, enabled: editable) { rewriteEdit = .mapRemote(exchange, snapshot: core.readConfig(), path: core.configPath) }
+            set.set(.requestScript, enabled: editable) { core.newScript(from: exchange, kind: .httpRequest) }
+            set.set(.responseScript, enabled: editable && exchange.status != nil) { core.newScript(from: exchange, kind: .httpResponse) }
             set.set(.compareBase, checked: core.compareBase == exchange) { core.compareBase = exchange }
             set.set(.compare, enabled: core.compareBase != nil && core.compareBase != exchange) { comparing = true }
         }
@@ -414,7 +416,7 @@ struct RequestInspector: View {
                 }
                 Menu {
                     RequestMenuItems(entries: collapsed(more)) { core.perform($0, filter: filter ?? { _ in }) }
-                    ContextCommands([.separator, .command(.copyCurl), .command(.replay), .command(.editRequest), .separator, .command(.compareBase), .command(.compare), .separator, .command(.mapLocal), .command(.mapRemote)], exchangeCommands)
+                    ContextCommands([.separator, .command(.copyCurl), .command(.replay), .command(.editRequest), .separator, .command(.compareBase), .command(.compare), .separator, .command(.mapLocal), .command(.mapRemote), .command(.requestScript), .command(.responseScript)], exchangeCommands)
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu().actionHelp("更多", detail: "拷贝、筛选、路由追踪、解密与出口守护")
                 Spacer(minLength: 0)

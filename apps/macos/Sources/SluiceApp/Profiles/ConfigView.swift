@@ -329,20 +329,30 @@ final class LineNumberRuler: NSRulerView {
 
     /// TextKit lays out visual fragments, while numbers belong to logical lines.
     /// Start at each logical line's UTF-16 offset and use only its first fragment.
-    static func markers(in tv: NSTextView) -> [(number: Int, rect: NSRect)] {
+    /// With `visible`, only the lines that reach it: a long script draws its gutter as it scrolls.
+    static func markers(in tv: NSTextView, visible: NSRect? = nil) -> [(number: Int, rect: NSRect)] {
         guard let lm = tv.layoutManager, let tc = tv.textContainer else { return [] }
-        lm.ensureLayout(for: tc)
         let text = tv.string as NSString
         var markers: [(number: Int, rect: NSRect)] = []
-        var index = 0
-        while index < text.length {
+        var index = 0, end = text.length, number = 0
+        if let visible {
+            let area = visible.offsetBy(dx: -tv.textContainerOrigin.x, dy: -tv.textContainerOrigin.y)
+            let shown = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: area, in: tc), actualGlyphRange: nil)
+            index = text.lineRange(for: NSRange(location: min(shown.location, text.length), length: 0)).location
+            end = min(end, NSMaxRange(shown) + 1)
+            text.enumerateSubstrings(in: NSRange(location: 0, length: index), options: [.byLines, .substringNotRequired]) { _, _, _, _ in number += 1 }
+        } else {
+            lm.ensureLayout(for: tc)
+        }
+        while index < end {
             let glyph = lm.glyphIndexForCharacter(at: index)
             let fragment = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            markers.append((markers.count + 1, fragment.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
+            number += 1
+            markers.append((number, fragment.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
             index = NSMaxRange(text.lineRange(for: NSRange(location: index, length: 0)))
         }
-        if text.length == 0 || text.hasSuffix("\n") || text.hasSuffix("\r") {
-            markers.append((markers.count + 1, lm.extraLineFragmentRect.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
+        if index >= text.length, text.length == 0 || text.hasSuffix("\n") || text.hasSuffix("\r") {
+            markers.append((number + 1, lm.extraLineFragmentRect.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
         }
         return markers
     }
@@ -350,7 +360,7 @@ final class LineNumberRuler: NSRulerView {
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let tv = clientView as? NSTextView else { return }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(DS.ink2)]
-        for marker in Self.markers(in: tv) where marker.rect.intersects(tv.visibleRect) {
+        for marker in Self.markers(in: tv, visible: tv.visibleRect) where marker.rect.intersects(tv.visibleRect) {
             // Convert the whole fragment, including the text inset and scroll offset.
             let fragment = convert(marker.rect, from: tv)
             let label = "\(marker.number)" as NSString
@@ -424,18 +434,22 @@ struct ConfigEditor: NSViewRepresentable {
         var shownJump = 0
         init(_ parent: ConfigEditor) { self.parent = parent }
 
-        static func markError(_ line: Int?, in tv: NSTextView) {
-            guard let lm = tv.layoutManager else { return }
-            let s = tv.string as NSString
-            lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: s.length))
-            guard let line, line >= 1 else { return }
+        /// The characters of a line, counted from 1.
+        static func range(ofLine line: Int, in s: NSString) -> NSRange? {
+            guard line >= 1 else { return nil }
             var n = 1, location = 0
             while n < line && location < s.length {
                 location = NSMaxRange(s.lineRange(for: NSRange(location: location, length: 0)))
                 n += 1
             }
-            guard n == line, location <= s.length else { return }
-            let range = s.lineRange(for: NSRange(location: location, length: 0))
+            return n == line ? s.lineRange(for: NSRange(location: location, length: 0)) : nil
+        }
+
+        static func markError(_ line: Int?, in tv: NSTextView) {
+            guard let lm = tv.layoutManager else { return }
+            let s = tv.string as NSString
+            lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: s.length))
+            guard let line, let range = range(ofLine: line, in: s) else { return }
             lm.addTemporaryAttribute(.backgroundColor, value: NSColor(Verdict.problem.color).withAlphaComponent(0.16), forCharacterRange: range)
             tv.setSelectedRange(NSRange(location: range.location, length: 0))
             tv.scrollRangeToVisible(range)

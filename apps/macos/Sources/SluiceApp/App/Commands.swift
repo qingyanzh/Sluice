@@ -70,6 +70,7 @@ extension AppCommand {
     // 规则与策略：新建
     static let addRule = AppCommand(id: "rules.add", title: "添加规则…", icon: "plus")
     static let testRule = AppCommand(id: "rules.test", title: "测试规则…", icon: "scope", shortcut: KeyboardShortcut("t", modifiers: [.command, .control]))
+    static let addScript = AppCommand(id: "scripts.add", title: "新建脚本…", icon: "plus")
     static let batchEditRules = AppCommand(id: "rules.batch", title: "批量编辑规则…", icon: "square.and.pencil")
     static let testRewrite = AppCommand(id: "rewrite.test", title: "测试重写…", icon: "scope")
     static let mapLocal = AppCommand(id: "rewrite.mapLocal", title: "添加本地映射…", icon: "doc")
@@ -135,6 +136,8 @@ extension AppCommand {
     static let editRequest = AppCommand(id: "request.edit", title: "编辑并重发…", icon: "square.and.pencil")
     static let compareBase = AppCommand(id: "request.compareBase", title: "设为对比基准", icon: "flag")
     static let compare = AppCommand(id: "request.compare", title: "与基准对比…", icon: "arrow.left.arrow.right")
+    static let requestScript = AppCommand(id: "request.requestScript", title: "新建请求脚本…", icon: "curlybraces")
+    static let responseScript = AppCommand(id: "request.responseScript", title: "新建响应脚本…", icon: "curlybraces")
     static let copyValue = AppCommand(id: "body.copyValue", title: "拷贝值", icon: "doc.on.doc")
     static let copyKey = AppCommand(id: "body.copyKey", title: "拷贝名称", icon: "doc.on.doc")
     static let revealApp = AppCommand(id: "request.revealApp", title: "在访达中显示应用", icon: "folder")
@@ -173,13 +176,13 @@ extension AppCommand {
     static let catalog: [AppCommand] = [
         newItem, newProfile, restoreBundle, exportBundle, exportDiagnostics, find, commandPalette,
         systemProxy, enhancedMode, switchProfile, testLatency, updateSubscriptions, reload,
-        addRule, testRule, batchEditRules, testRewrite, mapLocal, mapRemote, addURLRewrite, addHeaderRewrite, addBodyRewrite, newGroup, addSubscription, addNode, newChain,
+        addRule, testRule, batchEditRules, addScript, testRewrite, mapLocal, mapRemote, addURLRewrite, addHeaderRewrite, addBodyRewrite, newGroup, addSubscription, addNode, newChain,
         edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
         delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         checkService, stopCheckingService, copyAllowedExits, removeGuard,
-        copyValue, copyKey, replay, editRequest, compareBase, compare, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress, updateNow,
+        copyValue, copyKey, replay, editRequest, compareBase, compare, requestScript, responseScript, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress, updateNow,
         openPanel, userGuide, reportProblem, runScript, checkGuard, events,
         showMainWindow, copyTerminalProxy, inspector,
     ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)

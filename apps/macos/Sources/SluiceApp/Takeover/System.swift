@@ -6,8 +6,9 @@ func shellQuote(_ s: String) -> String {
     "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
 
-/// Runs a command and returns (status, combined output).
-func runTool(_ path: String, _ args: [String], environment: [String: String] = [:], timeout: TimeInterval? = nil) async -> (Int32, String) {
+/// Runs a command and returns (status, combined output). `input` is given on its standard input:
+/// what must not be read in the process list or left in a file.
+func runTool(_ path: String, _ args: [String], environment: [String: String] = [:], timeout: TimeInterval? = nil, input: Data? = nil) async -> (Int32, String) {
     let cancellation = ToolCancellation()
     // The wait blocks a thread for the child's whole run, so it runs on a dispatch queue, not in
     // a task: Swift's cooperative pool is one pool about as wide as the core count, shared by
@@ -22,8 +23,19 @@ func runTool(_ path: String, _ args: [String], environment: [String: String] = [
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
+        let feed = input.map { _ in Pipe() }
+        if let feed { p.standardInput = feed }
         do {
             try cancellation.launch(p)
+            if let feed, let input {
+                // Beside the read below: a tool may answer before it has read everything. One that
+                // ends early must fail the write, not end this app with SIGPIPE.
+                _ = fcntl(feed.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                DispatchQueue.global(qos: .utility).async {
+                    try? feed.fileHandleForWriting.write(contentsOf: input)
+                    try? feed.fileHandleForWriting.close()
+                }
+            }
             let expiry = ToolExpiry()
             let watchdog = DispatchWorkItem {
                 guard p.isRunning else { return }

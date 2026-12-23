@@ -163,6 +163,8 @@ private struct RequestMenuBarItems: View {
         MenuCommandButton(.compare, commands[.compare])
         MenuCommandButton(.mapLocal, commands[.mapLocal])
         MenuCommandButton(.mapRemote, commands[.mapRemote])
+        MenuCommandButton(.requestScript, commands[.requestScript])
+        MenuCommandButton(.responseScript, commands[.responseScript])
         Divider()
         action(.decrypt, entries, perform)
         submenu(.addToGuard, entries, perform)

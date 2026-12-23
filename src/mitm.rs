@@ -53,7 +53,7 @@ mod ca;
 mod http3;
 mod preview;
 pub mod quic_sni;
-mod scripts;
+pub(crate) mod scripts;
 mod session;
 pub use preview::{preview, Sample};
 

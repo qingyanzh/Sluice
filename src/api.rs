@@ -3,6 +3,9 @@
 //!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change (full URLs need the token)
 //!   POST /v1/subscriptions/update[?name=<n>] download every subscription (or the one named) now and reload
 //!   GET  /v1/scripts                        global switch, script sources/hashes, latest execution (`last`) and the latest 20 (`history`, newest first)
+//!   GET  /v1/scripts/<name>/runs            its latest 20 runs, newest first, with what set each off and its console
+//!   GET  /v1/scripts/<name>/source          the source it runs with, as loaded
+//!   POST /v1/scripts/trial                  run a script that need not be saved on a sample, without lasting effect (`script::trial`)
 //!   GET  /v1/scripts/notifications          most recent 50 buffered script notifications
 //!   POST /v1/scripts/<name>/run             run one enabled cron script
 //!   POST /v1/scripts/<name>/enabled?enabled=true|false  toggle a script for this core lifetime
@@ -195,6 +198,7 @@ use crate::rule::{ConnInfo, Proto};
 use crate::util::Target;
 
 mod routes;
+mod script_trial;
 
 /// An error answer: the text, and the classified problem the app names it by.
 fn error_json(error: &anyhow::Error) -> serde_json::Value {
@@ -635,6 +639,10 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         };
         return respond(&mut sock, status, &body).await;
     }
+    if (method, path) == ("POST", "/v1/scripts/trial") {
+        let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        return script_trial::answer(sock, &req[..head_end], &buf[head_end..n], &router, &reloader).await;
+    }
     if (method, path) == ("POST", "/v1/guard/flows") {
         let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         let length: usize = req
@@ -998,6 +1006,9 @@ mod script_tests {
         assert!(call(core.clone(), "GET", "/v1/scripts", true).await.contains("\"type\":\"cron\""));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/run", false).await.starts_with("HTTP/1.1 401"));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/run", true).await.contains("\"outcome\":\"done\""));
+        assert!(call(core.clone(), "GET", "/v1/scripts/job/runs", true).await.contains("\"outcome\":\"done\""));
+        assert!(call(core.clone(), "GET", "/v1/scripts/job/source", true).await.contains("api-fixture"));
+        assert!(call(core.clone(), "GET", "/v1/scripts/missing/source", true).await.starts_with("HTTP/1.1 404"));
         assert!(call(core.clone(), "GET", "/v1/scripts/notifications", true).await.contains("api-fixture"));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/enabled?enabled=false", true).await.starts_with("HTTP/1.1 200"));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/run", true).await.starts_with("HTTP/1.1 409"));
@@ -1047,6 +1058,9 @@ mod script_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod script_trial_tests;
 
 #[cfg(test)]
 mod connection_failure_tests;

@@ -18,7 +18,8 @@ fn buffer() -> &'static Mutex<VecDeque<Notification>> {
 pub fn notifications() -> Value {
     json!(*buffer().lock())
 }
-pub(super) fn post(script: &ScriptConfig, router: Weak<Router>, payload: &str) -> Result<()> {
+/// The notification a script asks for, or why it may not post it.
+pub(super) fn requested(script: &ScriptConfig, payload: &str) -> Result<Notification> {
     anyhow::ensure!(script.event_name.as_deref() != Some("notification"), "notification event scripts cannot post notifications");
     anyhow::ensure!(payload.len() <= 64 * 1024, "notification too large");
     let value: Value = serde_json::from_str(payload)?;
@@ -26,7 +27,7 @@ pub(super) fn post(script: &ScriptConfig, router: Weak<Router>, payload: &str) -
     for key in ["url", "action", "text"] {
         anyhow::ensure!(value["options"].get(key).is_none_or(Value::is_string), "notification {key} must be text");
     }
-    let note = Notification {
+    Ok(Notification {
         id: format!("{:016x}", rand::random::<u64>()),
         time_ms: crate::live::now_ms(),
         script: script.name.clone(),
@@ -34,7 +35,10 @@ pub(super) fn post(script: &ScriptConfig, router: Weak<Router>, payload: &str) -
         subtitle: value["subtitle"].as_str().unwrap_or("").into(),
         body: value["body"].as_str().unwrap_or("").into(),
         options: value["options"].clone(),
-    };
+    })
+}
+pub(super) fn post(script: &ScriptConfig, router: Weak<Router>, payload: &str) -> Result<()> {
+    let note = requested(script, payload)?;
     let data = json!({"title":note.title,"subtitle":note.subtitle,"body":note.body,"script-options":note.options});
     {
         let mut notes = buffer().lock();

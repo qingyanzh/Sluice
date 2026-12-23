@@ -32,3 +32,17 @@ fn scripts_keep_their_latest_runs_across_a_reload() {
     renamed.inherit_overrides(&host);
     assert!(renamed.status()["scripts"][0]["history"].as_array().unwrap().is_empty());
 }
+
+/// A script that logs without end leaves a bounded record.
+#[tokio::test]
+async fn a_record_keeps_a_bounded_console() {
+    let mut script = ScriptConfig::parse("loud = type=dns, script-path=loud.js").unwrap();
+    script.source = Some("for (let i = 0; i < 300; i++) console.log(i); console.error('x'.repeat(5000)); $done();".into());
+    let cfg = crate::config::Config { scripts: vec![script.clone()], ..Default::default() };
+    let host = ScriptHost::new(&cfg);
+    host.execute(&script, json!({"$domain": "a.example"})).await;
+    let run = &host.runs("loud").unwrap()[0];
+    assert_eq!((run["console"].as_array().unwrap().len(), run["console_dropped"].as_u64()), (CONSOLE_LINES, Some(101)));
+    assert_eq!(run["trigger"], "a.example");
+    assert!(host.runs("missing").is_none());
+}

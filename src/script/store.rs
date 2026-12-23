@@ -42,9 +42,14 @@ impl Store {
     pub fn read(&self, scope: &str, key: &str) -> Option<String> {
         self.values.lock().get(scope)?.get(key).cloned()
     }
-    pub fn write(&self, scope: &str, key: &str, value: Option<String>) -> Result<()> {
+    /// The limits of one entry.
+    pub fn accepts(key: &str, value: Option<&str>) -> Result<()> {
         ensure!(key.len() <= 1024, "store key too long");
-        ensure!(value.as_ref().is_none_or(|v| v.len() <= 1024 * 1024), "store value exceeds 1 MB");
+        ensure!(value.is_none_or(|v| v.len() <= 1024 * 1024), "store value exceeds 1 MB");
+        Ok(())
+    }
+    pub fn write(&self, scope: &str, key: &str, value: Option<String>) -> Result<()> {
+        Self::accepts(key, value.as_deref())?;
         let mut values = self.values.lock();
         let Some(value) = value else {
             if let Some(entries) = values.get_mut(scope) {
