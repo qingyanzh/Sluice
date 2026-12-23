@@ -471,6 +471,53 @@ fn ipv6_refresh_repairs_stale_gateways_without_claiming_existing_routes() {
     .is_err());
 }
 
+/// The route was added once per run, so a VPN that reconnected kept its policy failing.
+#[test]
+fn a_bound_interface_that_comes_back_gets_its_route_again() {
+    let with_route = "Destination Gateway Flags Netif\ndefault link#20 UCSIg utun4\n";
+    let mut added = Vec::new();
+    let mut routes = 0;
+    for table in ["", with_route, "", with_route] {
+        bound_scoped_default("utun4", &mut added, &mut |program, _| {
+            routes += usize::from(program == "route");
+            Ok(table.to_string())
+        })
+        .unwrap();
+    }
+    assert_eq!((routes, added), (2, vec!["utun4".to_string()]), "added when missing, removed once at the end");
+}
+
+/// Joining another Wi-Fi left them on the first network's router: every excluded address was
+/// unreachable until enhanced mode was started again.
+#[test]
+fn excluded_routes_move_to_the_new_networks_router() {
+    let (first, second): (IpAddr, IpAddr) = ("192.168.1.1".parse().unwrap(), "10.0.0.1".parse().unwrap());
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut routes = Excluded4 { nets: vec!["203.0.113.0/24".into(), "198.51.100.0/24".into()], gateway: Some(first), cancelled: cancelled.clone() };
+    let follow = |routes: &mut Excluded4, gateway, lost, fail: bool| {
+        let mut calls = Vec::new();
+        routes.follow(gateway, lost, &mut |program, args| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            crate::privileged::check(program, &args, None).expect("netops allows it");
+            calls.push(args[1..].join(" "));
+            anyhow::ensure!(!fail || args[1] != "add", "injected");
+            Ok(String::new())
+        });
+        calls
+    };
+    let moved = |via: &str| {
+        ["203.0.113.0/24", "198.51.100.0/24"].iter().flat_map(|net| [format!("delete -net {net}"), format!("add -net {net} {via}")]).collect::<Vec<_>>()
+    };
+    assert!(follow(&mut routes, first, false, false).is_empty(), "the same network changes nothing");
+    assert_eq!(follow(&mut routes, second, false, false), moved("10.0.0.1"));
+    assert!(follow(&mut routes, second, false, false).is_empty());
+    assert_eq!(follow(&mut routes, second, true, false), moved("10.0.0.1"), "losing the link removed them");
+    assert_eq!(follow(&mut routes, first, false, true).len(), 4);
+    assert_eq!(follow(&mut routes, first, false, false), moved("192.168.1.1"), "a failure is tried again");
+    cancelled.store(true, Ordering::Release);
+    assert!(follow(&mut routes, second, false, false).is_empty(), "stopping: nothing is added after the cleanup");
+}
+
 #[test]
 fn a_partial_gateway_setup_restores_forwarding_without_touching_the_system() {
     for fail_read in [true, false] {

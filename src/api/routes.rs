@@ -74,7 +74,7 @@ pub(super) async fn answer(method: &str, path: &str, query: &str, authorized: bo
             ok(format!("{{\"selected\":{},\"options\":[{}]}}", json_str(&router.global_policy()), options.join(",")))
         }
         ("POST" | "PUT", "/v1/global") => match param("select") {
-            Some(name) => match router.select_global(&name) {
+            Some(name) => match reloader.on_live(|live| live.select_global(&name)).await {
                 Ok(()) => ok(format!("{{\"selected\":{}}}", json_str(&name))),
                 Err(error) => refuse(BAD_REQUEST, &error.to_string()),
             },
@@ -83,7 +83,7 @@ pub(super) async fn answer(method: &str, path: &str, query: &str, authorized: bo
         ("GET", "/v1/mode") => ok(format!("{{\"mode\":\"{}\"}}", router.mode().name())),
         ("POST" | "PUT", "/v1/mode") => match param("set").as_deref().and_then(Mode::parse) {
             Some(mode) => {
-                router.set_mode(mode);
+                reloader.on_live(|live| live.set_mode(mode)).await;
                 info!("outbound mode: {}", mode.name());
                 ok(format!("{{\"mode\":\"{}\"}}", mode.name()))
             }
@@ -143,7 +143,7 @@ async fn answer_named(method: &str, path: &str, query: &str, router: &Arc<Router
     }
     if method == "POST" {
         if let Some(name) = named("/v1/scripts/", "/enabled") {
-            return Ok(Some(enable_script(router, &percent_decode(name), query)));
+            return Ok(Some(reloader.on_live(|live| enable_script(live, &percent_decode(name), query)).await));
         }
         if let Some(name) = named("/v1/scripts/", "/run") {
             return run_script(router, &percent_decode(name)).await.map(Some);
@@ -308,7 +308,7 @@ fn rule_sets(router: &Router) -> Result<Reply> {
         let rules: Vec<_> = rules.into_iter().map(|(index, rule, policy)| serde_json::json!({"index": index, "rule": rule, "policy": policy})).collect();
         items.push(serde_json::json!({
             "source": set.source, "kind": set.kind.name(), "geosite": set.geosite_tag,
-            "remote": set.is_remote(), "entries": status.entries, "updated_at": status.updated_at,
+            "remote": set.is_remote(), "entries": status.entries, "skipped": set.data.read().skipped, "updated_at": status.updated_at,
             "from": status.from, "error": status.error.map(|e| e.raw), "hits": hits, "rules": rules,
         }));
     }

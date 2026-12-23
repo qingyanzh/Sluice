@@ -14,7 +14,8 @@
 //! `[Map Local]` and `[Host]` lines go in front of the profile's own, so a module comes
 //! first; between modules the one listed first comes first. `[General]` may set only
 //! portable keys and `[MITM]` only `hostname`, each optionally with `%APPEND%` or
-//! `%INSERT%`. Anything else (nodes, groups, subscriptions, listeners, the CA) is refused.
+//! `%INSERT%`. Nodes, groups, subscriptions, listeners and the CA are refused; a section
+//! Sluice does not have (`[Panel]`) is left out and reported, and the rest applies.
 //! Rules may name only policies the profile already has.
 //!
 //! The profile file itself never changes: `apply` builds the effective text before the
@@ -293,6 +294,14 @@ fn substitute(text: &str, declared: &[(String, String)], given: &[(String, Strin
 /// leaves the rest of the module working; each is reported with its reason.
 fn sift(module: &mut Parsed, known: &HashSet<String>) -> Vec<String> {
     let mut ignored = Vec::new();
+    // `[Panel]`, `[SSID Setting]`…: named by place, as such a line may hold a key (`[Keystore]`).
+    module.sections.retain(|(name, lines)| {
+        let known = crate::config::SECTIONS.contains(&name.as_str());
+        if !known {
+            ignored.extend((1..=lines.len()).map(|n| format!("[{name}] line {n} — Sluice has no [{name}] section")));
+        }
+        known
+    });
     for (name, lines) in &mut module.sections {
         lines.retain(|line| {
             let problem = match name.as_str() {
@@ -594,7 +603,8 @@ pub struct Preview {
 }
 
 pub fn preview(text: &str) -> Result<Preview> {
-    let parsed = parse_module(text);
+    let mut parsed = parse_module(text);
+    parsed.sections.retain(|(name, _)| crate::config::SECTIONS.contains(&name.as_str()));
     if parsed.sections.is_empty() && parsed.title.is_none() {
         bail!("this does not look like a module (no #!name and no sections)");
     }
@@ -776,6 +786,18 @@ mod tests {
         }
         assert!(cfg.rules.iter().any(|r| format!("{:?}", r.matcher).contains("ok.example")));
         assert_eq!(cfg.rewrites.url.len(), 1);
+    }
+
+    /// Many modules carry a `[Panel]` beside their rules; the whole module was refused for it.
+    #[tokio::test]
+    async fn sections_sluice_does_not_have_are_left_out_without_refusing_the_module() {
+        let text = "#!name=Mixed\n[Panel]\nP = title=\"x\", script-name=s\n[Keystore]\nk = base64=c2VjcmV0\n[Rule]\nDOMAIN,ok.example,REJECT\n";
+        let cfg = effective(&format!("{PROFILE}[Module]\nMixed = mixed.sgmodule\n"), &[("mixed.sgmodule", text)], true).await.unwrap();
+        let status = &cfg.module_status[0];
+        assert_eq!((status.error.as_deref(), status.lines, status.ignored.len()), (None, 1, 2), "{status:?}");
+        assert!(status.ignored[0].contains("[Panel]") && !format!("{:?}", status.ignored).contains("c2VjcmV0"));
+        assert_eq!(super::preview(text).unwrap().sections, ["Rule"]);
+        assert!(super::preview("[Panel]\nP = title=x\n").is_err(), "nothing here to use");
     }
 
     #[test]

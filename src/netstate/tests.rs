@@ -189,6 +189,27 @@ fn no_router_is_offline_and_an_unreadable_store_changes_nothing() {
     assert_eq!(m.state, State::Connected);
 }
 
+/// What the reload loop renews sessions on: a link that came back or another one, never the first
+/// reading, a wake (renewed on its own) or a change of DNS servers alone.
+#[test]
+fn joining_a_network_while_awake_is_counted() {
+    let t = Instant::now();
+    let mut m = Machine::new(t, Duration::ZERO);
+    let mut seen = Vec::new();
+    for (i, reading) in [net("en0|a|x|d1"), net("en0|a|x|d2"), net("en0|a|y|d2"), Some(None), net("en0|a|x|d1"), net("en0|b|x|d1"), NET, net("en1|b|x|d1")]
+        .into_iter()
+        .enumerate()
+    {
+        m.observe_network(reading, at(t, i as u64));
+        seen.push(m.joins);
+    }
+    assert_eq!(seen, [0, 0, 0, 0, 1, 2, 2, 3]);
+    assert_eq!(m.joined_at, at(t, 7));
+    assert!(m.observe_clock(Duration::from_secs(600), at(t, 8)));
+    m.observe_network(net("en1|b|x|d1"), at(t, 9));
+    assert_eq!(m.joins, 3, "the same network after a wake");
+}
+
 #[test]
 fn a_wake_starts_a_generation_that_must_be_proven_and_the_same_network_does_not_start_another() {
     let t = Instant::now();

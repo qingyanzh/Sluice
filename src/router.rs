@@ -1151,10 +1151,11 @@ impl Router {
         self.maintenance.run(self.scripts.execute(script, globals)).await;
     }
 
-    /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
+    /// `subnet` groups, `SUBNET` rules and `[Network DNS]` follow the outgoing network.
     fn watches_network(&self) -> bool {
         self.scripts.scripts.iter().any(|s| s.enabled && s.kind == "event" && s.event_name.as_deref() == Some("network-changed"))
             || self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. }))
+            || self.rules.iter().any(|rule| rule.matcher.needs_network())
             || crate::dns::resolver().follows_network()
             || !self.guard.is_empty()
     }

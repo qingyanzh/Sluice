@@ -104,7 +104,8 @@ impl MitmConfig {
     }
 }
 
-/// One `hostname` entry: a glob (`*` wildcard) with an optional `:port` (default 443).
+/// One `hostname` entry: a glob (`*` wildcard) or a kind of host (`<ip-address>`), with an
+/// optional `:port` (default 443; `:0` is every port).
 #[derive(Debug, Clone)]
 struct HostPat {
     glob: String,
@@ -121,7 +122,16 @@ impl HostPat {
 
     fn matches(&self, host: &str, port: u16) -> bool {
         // Without a port an entry covers 443; an exclusion covers any port.
-        self.port.is_none_or(|p| p == port) && glob(&self.glob, host)
+        let form = || crate::rule::HostnameType::of(&crate::util::Target::new(host, port).host);
+        use crate::rule::HostnameType::{Ipv4, Ipv6, Simple};
+        self.port.is_none_or(|p| p == port || p == 0)
+            && match self.glob.as_str() {
+                "<ip-address>" => matches!(form(), Ipv4 | Ipv6),
+                "<ipv4-address>" => form() == Ipv4,
+                "<ipv6-address>" => form() == Ipv6,
+                "<simple-hostname>" => form() == Simple,
+                pattern => glob(pattern, host),
+            }
     }
 }
 
@@ -205,7 +215,7 @@ impl Mitm {
     }
 
     pub fn may_match_port(&self, port: u16) -> bool {
-        self.include.iter().any(|p| p.port.unwrap_or(443) == port)
+        self.include.iter().map(|p| p.port.unwrap_or(443)).any(|own| own == port || own == 0)
     }
 
     /// TLS server config presenting a leaf for `host`, cached per host.

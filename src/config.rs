@@ -6,9 +6,11 @@ use std::collections::HashMap;
 
 mod group;
 mod proxy;
+mod surge;
 
 pub use group::*;
 pub use proxy::*;
+pub(crate) use surge::{underlying_proxy, without_comment};
 
 #[derive(Debug, Default)]
 pub struct General {
@@ -163,7 +165,8 @@ impl NodeScope {
     }
 }
 
-const SECTIONS: [&str; 18] = [
+/// The sections a profile may have. A module may bring others along; they are left out.
+pub(crate) const SECTIONS: [&str; 18] = [
     "General",
     "Proxy",
     "Proxy Group",
@@ -279,6 +282,11 @@ impl General {
     }
 }
 
+/// `DOMAIN-SET:<list>` or `RULE-SET:<list>` in place of a host name in `[Host]`.
+fn is_set_key(key: &str) -> bool {
+    key.split_once(':').is_some_and(|(kind, _)| kind.eq_ignore_ascii_case("DOMAIN-SET") || kind.eq_ignore_ascii_case("RULE-SET"))
+}
+
 fn split_kv(line: &str) -> Result<(&str, &str)> {
     let (k, v) = line.split_once('=').ok_or_else(|| anyhow!("expected `key = value`"))?;
     Ok((k.trim(), v.trim()))
@@ -374,8 +382,19 @@ impl Config {
             }
             "Subscription" => self.add_subscription(line)?,
             "Host" => {
-                let (key, value) = line.pair()?;
-                self.hosts.push((key.to_string(), value.to_string()));
+                // A set's address may hold `=` itself; the value begins at ` = ` or `=server:`.
+                let (key, value) = match text.rsplit_once("server:").filter(|_| is_set_key(text)) {
+                    Some((key, servers)) => (key.trim_end().trim_end_matches('=').trim_end(), format!("server:{servers}")),
+                    None => line.pair().map(|(key, value)| (key, value.to_string()))?,
+                };
+                match (key.split_once(':').filter(|_| is_set_key(key)), value.strip_prefix("server:")) {
+                    (Some((kind, source)), Some(servers)) => self.dns_rules.push(crate::dns::RuleConfig {
+                        matcher: format!("{},{}", kind.to_ascii_uppercase(), source.trim()),
+                        servers: list(servers),
+                        outbound: None,
+                    }),
+                    _ => self.hosts.push((key.to_string(), value)),
+                }
             }
             "Node Scope" => self.add_node_scope(line)?,
             "Network DNS" => self.add_network_dns(line)?,
