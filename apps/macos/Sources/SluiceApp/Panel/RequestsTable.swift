@@ -231,7 +231,9 @@ struct DashboardRequestsView: View {
         }
         .onChange(of: core.requestFocus) { _, focus in applyFocus(focus) }
         // The main menu's 请求 acts on the selected request, as its row's menu does.
-        .focusedSceneValue(\.requestCommands, menuContext(rows: rows, source: source))
+        // Only from the view on screen: all six are kept, and 活动 left the menu acting on what was
+        // chosen in 最近.
+        .focusedSceneValue(\.requestCommands, pageActive ? menuContext(rows: rows, source: source) : nil)
         // Esc clears the selection as on every table page (it did not here).
         .escapeClearsSelection(selection != nil) { selection = nil }
 
