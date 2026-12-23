@@ -104,6 +104,7 @@ private struct PanelCommandsAttach: ViewModifier {
 struct PanelToolbarItems: ToolbarContent {
     let commands: PanelCommands
     let search: WindowSearch
+    let fit: PanelToolbarFit
     var body: some ToolbarContent {
         if let toggle = commands.toggle {
             ToolbarItem(id: "panel.toggle.\(toggle.title)", placement: .primaryAction) {
@@ -121,13 +122,63 @@ struct PanelToolbarItems: ToolbarContent {
             }
         }
         ToolbarItem(id: "panel.search", placement: .primaryAction) {
-            SystemSearchField(prompt: search.searchesPage ? search.prompt : "搜索",
-                              text: Binding(get: { search.text }, set: { search.type($0) }),
-                              focusRequest: search.focusRequest)
-                .frame(width: DS.toolbarSearchWidth)
-                .disabled(!search.searchesPage)
-                .modifier(BandControls())
+            Group {
+                if fit == .full {
+                    SystemSearchField(prompt: search.searchesPage ? search.prompt : "搜索",
+                                      text: Binding(get: { search.text }, set: { search.type($0) }),
+                                      focusRequest: search.focusRequest)
+                        .frame(width: DS.toolbarSearchWidth)
+                } else { PanelSearchButton(search: search) }
+            }
+            .disabled(!search.searchesPage)
+            .modifier(BandControls())
         }
+    }
+}
+
+/// How much of the panel's toolbar stands beside the inspector. Left to the toolbar, what did not
+/// fit went into its overflow menu without a word: the search first, then every item at once, the
+/// views' names among them, and nothing said which view was on screen. The search gives way first,
+/// to its button; then the views, to a menu that names the one shown.
+enum PanelToolbarFit: Equatable {
+    case full, searchButton, viewsMenu
+
+    /// `segments` as wide as the views' names make them. Judged for the most buttons any view has,
+    /// so that nothing moves under the pointer from one view to the next.
+    static func fitting(_ width: CGFloat, segments: CGFloat, sidebarFolded: Bool, inspectorHidden: Bool) -> PanelToolbarFit {
+        // Read from the toolbar on macOS 27: a button, and what the groups keep around their items.
+        let button: CGFloat = 36, edges: CGFloat = 32
+        let buttons = 4 * button + (inspectorHidden ? button + 16 : 0)
+        // The window's own buttons and the sidebar's switch stand here once the sidebar is folded.
+        let room = width - edges - buttons - (sidebarFolded ? 140 : 0)
+        if room >= segments + DS.toolbarSearchWidth + 8 { return .full }
+        return room >= segments + button ? .searchButton : .viewsMenu
+    }
+
+    /// The segmented control's width for these names, in the interface's language.
+    @MainActor static var segmentsWidth: CGFloat {
+        RequestsViewKind.allCases.reduce(0) { $0 + NSAttributedString(string: L($1.title), attributes: [.font: DS.appKitFont(.body)]).size().width + 32 }
+    }
+}
+
+/// The search as a button where its field does not fit: the same field, opened under it. Tinted
+/// while it narrows the list, as the other state buttons are.
+private struct PanelSearchButton: View {
+    let search: WindowSearch
+    @State private var shown = false
+    @State private var focus = 0
+    var body: some View {
+        Button { shown.toggle() } label: { Label(L("搜索"), systemImage: "magnifyingglass") }
+            .foregroundStyle(search.text.isEmpty ? AnyShapeStyle(.primary) : AnyShapeStyle(AccentRole.on.color))
+            .help(search.text.isEmpty ? L(search.prompt) : String(format: L("搜索“%@”"), search.text))
+            .accessibilityValue(search.text)
+            .solidPopover(isPresented: $shown, arrowEdge: .bottom) {
+                SystemSearchField(prompt: search.prompt, text: Binding(get: { search.text }, set: { search.type($0) }), onSubmit: { shown = false }, focusRequest: focus)
+                    .frame(width: 260).padding(12)
+                    .onAppear { focus += 1 }
+            }
+            // ⌘F, as it puts the caret in the field where there is one.
+            .onChange(of: search.focusRequest) { shown = true }
     }
 }
 

@@ -177,7 +177,9 @@ struct SheetField: View {
     }
 }
 
-/// The button that leaves a dialog as it was, by Esc too.
+/// The button that leaves a dialog as it was, by Esc too. Its word says what leaving does: 取消
+/// where what was typed or chosen is dropped, 关闭 where the dialog's action can be run again and
+/// again and has taken effect already, 完成 (`SheetDoneFooter`) where there was only something to see.
 struct SheetCancelButton: View {
     var title = "取消"
     let action: () -> Void
@@ -213,6 +215,8 @@ struct SheetFooter<Leading: View>: View {
     let primary: String
     let enabled: Bool
     var cancelEnabled = true
+    /// 关闭 for a dialog whose action leaves it open (`SheetCancelButton`).
+    var cancelTitle = "取消"
     /// The action deletes: red words and no Return, as in every question that deletes
     /// (`Confirmation.ask`).
     var destructive = false
@@ -223,7 +227,7 @@ struct SheetFooter<Leading: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             if let error { ErrorText(raw: error, example: example) }
             SheetButtons { leading } buttons: {
-                SheetCancelButton(action: cancel).disabled(!cancelEnabled)
+                SheetCancelButton(title: cancelTitle, action: cancel).disabled(!cancelEnabled)
                 if destructive { Button(L(primary), role: .destructive, action: action).glassButton().disabled(!enabled) }
                 else { SheetMainButton(primary, action: action).disabled(!enabled) }
             }
@@ -232,8 +236,8 @@ struct SheetFooter<Leading: View>: View {
 }
 
 extension SheetFooter where Leading == EmptyView {
-    init(error: String?, example: String? = nil, primary: String, enabled: Bool, cancelEnabled: Bool = true, destructive: Bool = false, cancel: @escaping () -> Void, action: @escaping () -> Void) {
-        self.init(error: error, example: example, primary: primary, enabled: enabled, cancelEnabled: cancelEnabled, destructive: destructive, cancel: cancel, action: action) { EmptyView() }
+    init(error: String?, example: String? = nil, primary: String, enabled: Bool, cancelEnabled: Bool = true, cancelTitle: String = "取消", destructive: Bool = false, cancel: @escaping () -> Void, action: @escaping () -> Void) {
+        self.init(error: error, example: example, primary: primary, enabled: enabled, cancelEnabled: cancelEnabled, cancelTitle: cancelTitle, destructive: destructive, cancel: cancel, action: action) { EmptyView() }
     }
 }
 

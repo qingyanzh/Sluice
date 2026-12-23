@@ -453,8 +453,14 @@ import XCTest
                 let count = try sidebar(window).numberOfRows
                 for row in 0..<count {
                     let table = try sidebar(window)
-                    // Titles are not pages; a row out of sight cannot be clicked.
-                    let visible = table.enclosingScrollView.map { table.convert($0.contentView.bounds, from: $0.contentView) } ?? table.visibleRect
+                    // Titles are not pages; a row out of sight, or under the bars over the list, cannot
+                    // be clicked (chosen another way it is brought out:
+                    // `testTheChosenSidebarRowIsNeverUnderTheTakeoverBar`).
+                    let visible = table.enclosingScrollView.map { scroll in
+                        var seen = scroll.contentView.bounds
+                        seen.origin.y += scroll.contentInsets.top; seen.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+                        return table.convert(seen, from: scroll.contentView)
+                    } ?? table.visibleRect
                     guard table.delegate?.tableView?(table, isGroupRow: row) != true,
                           (table as? NSOutlineView).map({ !$0.isExpandable($0.item(atRow: row)) }) ?? true,
                           visible.contains(table.rect(ofRow: row)) else { continue }
@@ -584,5 +590,101 @@ import XCTest
             settle(window) { columns() }
             XCTAssertEqual(columns(), before)
         }
+    }
+
+    /// The chosen page's row is clear of the takeover bar however it was chosen, and stays so as the
+    /// window gets shorter: one chosen in the list itself was left under the bar.
+    func testTheChosenSidebarRowIsNeverUnderTheTakeoverBar() throws {
+        let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1120, height: 640))
+        defer { tour.cleanup() }
+        let window = tour.window
+        settle(window) { rowPlaces(window) }
+        let table = try sidebar(window), scroll = try XCTUnwrap(table.enclosingScrollView)
+        func check(_ how: String) {
+            settle(window) { rowPlaces(window) }
+            XCTAssertGreaterThan(scroll.contentInsets.bottom, 60, "the bar's room")
+            let row = table.rect(ofRow: table.selectedRow), seen = scroll.contentView.bounds
+            XCTAssertGreaterThanOrEqual(row.minY, seen.minY + scroll.contentInsets.top - 1, how)
+            XCTAssertLessThanOrEqual(row.maxY, seen.maxY - scroll.contentInsets.bottom + 1, how)
+        }
+        tour.core.requestedPane = .service
+        check("asked for")
+        tour.core.requestedPane = .activity
+        check("the first page")
+        for row in [table.numberOfRows - 2, table.numberOfRows - 1] { try click(row, of: table); check("chosen in the list, row \(row)") }
+        window.setContentSize(NSSize(width: 1120, height: 760))
+        check("taller")
+        window.setContentSize(NSSize(width: 1120, height: 640))
+        check("shorter again")
+    }
+
+    /// At every width and in both languages the panel shows which view it is on, every view can be
+    /// chosen, and the search is there: nothing goes into the toolbar's overflow menu.
+    func testThePanelsToolbarFitsAtEveryWidth() throws {
+        for english in [false, true] {
+            func run() throws {
+                let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 640))
+                defer { tour.cleanup() }
+                let window = tour.window
+                func check(_ kind: RequestsViewKind, _ how: String) throws {
+                    let how = "\(english ? "en" : "zh") \(kind) \(how)"
+                    settle(window) { toolbar(window) + (window.toolbar?.visibleItems ?? []).map(\.itemIdentifier.rawValue) }
+                    // Not the split view's own separator, which has nothing to press.
+                    let items = (window.toolbar?.items ?? []).filter { !$0.isHidden && !($0 is NSTrackingSeparatorToolbarItem) }, seen = Set((window.toolbar?.visibleItems ?? []).map(ObjectIdentifier.init))
+                    XCTAssertEqual(items.filter { !seen.contains(ObjectIdentifier($0)) }.map { "\($0.itemIdentifier.rawValue) \($0.label)" }, [], "\(how): in the overflow menu")
+                    let segments = views(NSSegmentedControl.self, in: try XCTUnwrap(window.contentView?.superview)).filter(isShown)
+                        .first { $0.segmentCount == RequestsViewKind.allCases.count }
+                    if let segments {
+                        XCTAssertEqual(segments.selectedSegment, RequestsViewKind.allCases.firstIndex(of: kind), how)
+                        XCTAssertGreaterThanOrEqual(PanelToolbarFit.segmentsWidth, segments.frame.width, "\(how): the estimate")
+                    } else {
+                        XCTAssertTrue(items.contains { $0.menuFormRepresentation?.title == L(kind.title) }, "\(how): the menu names the view")
+                    }
+                    XCTAssertTrue(toolbarSearchPrompt(window) != nil || items.contains { $0.label == L("搜索") }, "\(how): the search")
+                }
+                for width in [1280, 1180, 1100, 1020, 960, 880] {
+                    window.setContentSize(NSSize(width: CGFloat(width), height: 640))
+                    tour.core.requestedPanelView = .recent
+                    try check(.recent, "\(width)")
+                    try shoot(window, "fit-\(english ? "en" : "zh")-\(width)")
+                }
+                for kind in RequestsViewKind.allCases { tour.core.requestedPanelView = kind; try check(kind, "narrowest") }
+                // The room the sidebar leaves goes to the window's own buttons.
+                let split = try XCTUnwrap(SplitColumnsKeepWindow.controllers(in: window).first { $0.splitViewItems.contains { $0.behavior == .sidebar } })
+                split.toggleSidebar(nil)
+                for width in [880, 960, 1040, 1100] {
+                    window.setContentSize(NSSize(width: CGFloat(width), height: 640))
+                    try check(.logs, "\(width), sidebar folded")
+                }
+                try shoot(window, "fit-\(english ? "en" : "zh")-folded")
+            }
+            if english { try EnglishFixture.run(run) } else { try run() }
+        }
+    }
+
+    /// The pane under the list never leaves it fewer than six rows, however tall it was dragged in a
+    /// larger window.
+    func testTheListKeepsSixRowsOverATallDetailPane() throws {
+        let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1100, height: 900))
+        defer { tour.cleanup() }
+        let window = tour.window, core = tour.core
+        core.preferences.set(700.0, forKey: "pane.height.panel.exchange")
+        let rows = (1...20).map { #"{"id":\#($0),"time_ms":\#(1_800_000_000_000 + $0),"end_ms":\#(1_800_000_001_000 + $0),"network":"http","target":"a.test:80","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1,"http":true,"url":"http://a-long-host.example.com:18110/v1/collections/items/\#($0)/details.json"}"# }
+        core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+        core.connectionsLoaded = true
+        core.requestedPanelView = .recent
+        settle(window) { toolbar(window) }
+        let table = try XCTUnwrap(views(RequestTableView.self, in: try XCTUnwrap(window.contentView)).first { isShown($0) && $0.numberOfRows == 20 })
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        func seen() -> CGFloat { scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom }
+        let alone = seen()
+        table.selectRowIndexes([3], byExtendingSelection: false)
+        for height in [900, 640, 532] {
+            window.setContentSize(NSSize(width: 1100, height: CGFloat(height)))
+            settle(window) { [seen()] }
+            XCTAssertLessThan(seen(), alone, "the pane is there")
+            XCTAssertGreaterThanOrEqual(seen(), 6 * DS.panelRowHeight, "\(height)")
+        }
+        try shoot(window, "six-rows")
     }
 }

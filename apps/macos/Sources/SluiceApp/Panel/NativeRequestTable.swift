@@ -37,6 +37,15 @@ struct NativeRequestTable: NSViewRepresentable {
         ("time", "时间"), ("client", "客户端"), ("method", "方法"), ("status", "状态"), ("url", "URL"), ("type", "类型"), ("size", "大小"), ("wait", "响应耗时"), ("rule", "规则"), ("policy", "策略"), ("protocol", "协议"),
         ("up", "上传"), ("upRate", "上传速率"), ("down", "下载"), ("downRate", "下载速率"), ("duration", "时长"),
     ]
+    /// A row's client is one app, where the view's name lists them all: two words in English.
+    static func title(_ id: String, _ title: String) -> String { id == "client" && Localization.has("客户端（列）") ? "客户端（列）" : title }
+    /// The fit with room for each title in the interface's language: “Download Rate” was cut.
+    @MainActor static func titled(_ fit: TableColumnFit) -> TableColumnFit {
+        TableColumnFit(columns: fit.columns.map { column in
+            guard column.hide != nil || column.id == "downRate", let title = titlesByID.first(where: { $0.id == column.id })?.title else { return column }
+            return .init(id: column.id, ideal: max(column.ideal, CardHeaderCell.width(of: title, sorts: true)), hide: column.hide)
+        }, between: fit.between, ends: fit.ends)
+    }
     static let fixed: Set<String> = ["time", "client", "url"]
     static let figures: Set<String> = ["size", "wait", "up", "upRate", "down", "downRate", "duration"]
     static let minimum: [String: CGFloat] = ["time": 76, "client": 80, "method": 52, "status": 44, "url": 120, "type": 48, "size": 56, "wait": 60, "rule": 96, "policy": 72, "protocol": 48,
@@ -52,11 +61,17 @@ struct NativeRequestTable: NSViewRepresentable {
     }
     /// Truncated with an ellipsis, in the column's alignment: set on the text itself, which
     /// otherwise overrides the field's own truncation and was clipped mid-letter.
-    static func paragraph(_ alignment: NSTextAlignment) -> NSParagraphStyle {
+    static func paragraph(_ alignment: NSTextAlignment) -> NSMutableParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         style.alignment = alignment
         return style
+    }
+
+    /// An answer's status as every list of requests writes it.
+    static func status(_ status: Int?, failed: Bool) -> (words: String, colour: Color) {
+        guard let status else { return failed ? (L("失败"), Verdict.problem.color) : ("…", DS.ink) }
+        return (String(status), status >= 500 ? Verdict.problem.color : status >= 400 ? Verdict.attention.color : DS.ink)
     }
 
     /// The comparator a column sorts by; the same keys the SwiftUI table sorted by.
@@ -108,14 +123,17 @@ struct NativeRequestTable: NSViewRepresentable {
         // Only the URL column takes up the room left (`resizingMask` below).
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.autoresizingMask = [.width]
+        let fit = Self.titled(fit)
         for (id, title) in Self.titlesByID {
+            let title = Self.title(id, title)
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
             let header = CardHeaderCell.titled(title, trailing: Self.figures.contains(id))
             column.headerCell = header
             let ideal = fit.columns.first { $0.id == id }?.ideal ?? 60
+            let least = max(Self.minimum[id] ?? 48, CardHeaderCell.width(of: title, sorts: true))
             // The time column as SwiftUI's table had it, wider only if a whole time would not fit.
             column.width = id == "time" ? max(ideal, Self.timeWidth) : ideal
-            column.minWidth = id == "time" ? max(Self.minimum[id] ?? 76, Self.timeWidth) : Self.minimum[id] ?? 48
+            column.minWidth = id == "time" ? max(least, Self.timeWidth) : id == "client" ? Self.minimum[id] ?? 80 : least
             column.maxWidth = id == "url" ? .greatestFiniteMagnitude : 1000
             column.resizingMask = id == "url" ? [.userResizingMask, .autoresizingMask] : [.userResizingMask]
             column.sortDescriptorPrototype = NSSortDescriptor(key: id, ascending: id != "time" && !Self.figures.contains(id))
@@ -123,12 +141,14 @@ struct NativeRequestTable: NSViewRepresentable {
         }
         table.autosaveName = autosaveName
         table.autosaveTableColumns = true
+        // Widths saved in another language, or before a title asked for more.
+        for column in table.tableColumns where column.width < column.minWidth { column.width = column.minWidth }
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         let chooser = NSMenu()
         chooser.delegate = context.coordinator
         for (id, title) in Self.titlesByID where !Self.fixed.contains(id) {
-            let item = NSMenuItem(title: L(title), action: #selector(Coordinator.toggleColumn(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: L(Self.title(id, title)), action: #selector(Coordinator.toggleColumn(_:)), keyEquivalent: "")
             item.target = context.coordinator
             item.representedObject = id
             chooser.addItem(item)
@@ -257,6 +277,8 @@ struct NativeRequestTable: NSViewRepresentable {
                          icon: AppNames.icon(request.clientIdentity))
             case "url":
                 let parts = URLText.split(request.displayURL)
+                // Cut in the middle: the end of the path tells one request from the next.
+                paragraph.lineBreakMode = .byTruncatingMiddle
                 let text = NSMutableAttributedString(attributedString: plain(parts.0, quiet))
                 text.append(plain(parts.1, ink))
                 text.append(plain(parts.2, quiet))
@@ -278,12 +300,8 @@ struct NativeRequestTable: NSViewRepresentable {
                 cell.set(text: plain(request.exchange?.method ?? DisplayFormat.none, request.exchange == nil ? faint : ink), help: "")
             case "status":
                 // Only a failure takes a colour: success is the normal case.
-                let (words, colour): (String, NSColor) = switch request.exchange {
-                case nil: (DisplayFormat.none, faint)
-                case let http? where http.failed && http.status == nil: (L("失败"), NSColor(Verdict.problem.color))
-                case let http?: (http.status.map(String.init) ?? "…", (http.status ?? 0) >= 500 ? NSColor(Verdict.problem.color) : (http.status ?? 0) >= 400 ? NSColor(Verdict.attention.color) : ink)
-                }
-                cell.set(text: plain(words, colour), help: "")
+                let (words, colour) = request.exchange.map { NativeRequestTable.status($0.status, failed: $0.failed) } ?? (DisplayFormat.none, DS.inkFaint)
+                cell.set(text: plain(words, NSColor(colour)), help: "")
             case "type":
                 cell.set(text: plain(request.exchange?.kind?.title ?? DisplayFormat.none, request.exchange?.kind == nil ? faint : quiet), help: request.exchange?.type ?? "")
             case "size":
@@ -374,10 +392,10 @@ struct NativeRequestTable: NSViewRepresentable {
             guard !applyingColumns, let table, let scroll, let parent else { return }
             applyingColumns = true
             defer { applyingColumns = false }
-            let stored = customization
+            let stored = customization, fit = NativeRequestTable.titled(parent.fit)
             let width = scroll.contentView.bounds.width - scroll.contentInsets.left - scroll.contentInsets.right
             guard width > 0 else { return }
-            let fitted = parent.fit.hidden(width: width) { stored[visibility: $0] }
+            let fitted = fit.hidden(width: width) { stored[visibility: $0] }
             var changed = false
             for column in table.tableColumns {
                 let id = column.identifier.rawValue
@@ -393,7 +411,7 @@ struct NativeRequestTable: NSViewRepresentable {
             let inset = Self.trail
             if let url = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("url")),
                let client = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("client")) {
-                let ideal = { (id: String) in parent.fit.columns.first { $0.id == id }?.ideal ?? 0 }
+                let ideal = { (id: String) in fit.columns.first { $0.id == id }?.ideal ?? 0 }
                 let others = table.tableColumns.filter { !$0.isHidden && !["url", "client"].contains($0.identifier.rawValue) }
                 let room = (width - others.reduce(0) { $0 + $1.width } - spacing - inset).rounded(.down)
                 let extra = max(0, room - ideal("url") - ideal("client"))

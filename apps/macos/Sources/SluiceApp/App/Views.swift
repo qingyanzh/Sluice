@@ -226,18 +226,14 @@ struct Sidebar: View {
     }
 }
 
-/// macOS 26 draws no hard edge in a sidebar: the last rows showed through the takeover switches,
-/// two names on one line (GitHub's macOS 26 runner). There the list itself is cut at the bar.
+/// The list is cut at the bar: macOS 26 draws no hard edge in a sidebar, and the hard edge of
+/// macOS 27 still lets a blurred ghost of the row under it through beside 接管.
 private struct ListCutAtBar: ViewModifier {
     let height: CGFloat
 
     func body(content: Content) -> some View {
-        if #available(macOS 27, *) {
-            content
-        } else {
-            content.mask {
-                Rectangle().padding(.bottom, height).ignoresSafeArea()
-            }
+        content.mask {
+            Rectangle().padding(.bottom, height).ignoresSafeArea()
         }
     }
 }
@@ -258,6 +254,7 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
             List(selection: Binding(get: { selection }, set: { chosenInList = $0; selection = $0 })) { content }
                 .listStyle(.sidebar)
                 .background(SidebarStartsUnfocused())
+                .background(SelectedRowStaysVisible(selection: selection.map(AnyHashable.init)))
                 // A sidebar is a short list that just overruns the window: its bar ran nearly the
                 // window's height, as the page bars did before
                 // `pageScroll`. Scrolling still works; selection keeps the chosen row in view.
@@ -274,6 +271,58 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
                     DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }
                 }
         }
+    }
+}
+
+/// Keeps the chosen row clear of the bars over the list, however it was chosen and when the window
+/// gets shorter. The list calls a row under the takeover bar visible, so one chosen with the arrow
+/// keys, or half shown and clicked, stayed under it. Moves by what is covered and no more.
+private struct SelectedRowStaysVisible: NSViewRepresentable {
+    let selection: AnyHashable?
+    func makeNSView(context: Context) -> Keeper { Keeper() }
+    func updateNSView(_ view: Keeper, context: Context) { if view.selection != selection { view.selection = selection; view.check() } }
+
+    final class Keeper: NSView {
+        var selection: AnyHashable?
+        private weak var table: NSTableView?
+        private var resized: (any NSObjectProtocol)?
+
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { check() } }
+        /// After the list's own update and layout.
+        func check() { DispatchQueue.main.async { [weak self] in self?.reveal() } }
+
+        private func reveal() {
+            guard let table = table ?? find(), let scroll = table.enclosingScrollView, table.selectedRow >= 0 else { return }
+            let row = table.rect(ofRow: table.selectedRow), clip = scroll.contentView
+            let top = clip.bounds.minY + scroll.contentInsets.top, bottom = clip.bounds.maxY - scroll.contentInsets.bottom
+            let move = row.maxY > bottom ? row.maxY - bottom : row.minY < top ? row.minY - top : 0
+            guard abs(move) > 0.5, bottom - top > row.height else { return }
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + move))
+            scroll.reflectScrolledClipView(clip)
+        }
+        /// The list beside this view, in the nearest ancestor that holds one.
+        private func find() -> NSTableView? {
+            func list(in view: NSView) -> NSTableView? {
+                if let table = view as? NSTableView { return table }
+                return view.subviews.lazy.compactMap { list(in: $0) }.first
+            }
+            var parent = superview
+            while let view = parent {
+                if let found = list(in: view) {
+                    table = found
+                    if let clip = found.enclosingScrollView?.contentView {
+                        clip.postsFrameChangedNotifications = true
+                        resized = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                            MainActor.assumeIsolated { self?.check() }
+                        }
+                    }
+                    return found
+                }
+                parent = view.superview
+            }
+            return nil
+        }
+        isolated deinit { if let resized { NotificationCenter.default.removeObserver(resized) } }
     }
 }
 

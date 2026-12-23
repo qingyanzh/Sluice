@@ -138,8 +138,9 @@ struct DashboardRequestsView: View {
             VStack(spacing: 0) {
                 HeldBar { breakpointsShown = true }
                 ShapingBar { shapingShown = true }
+                // Its titles and six rows, whatever the pane under it was dragged to.
                 table(rows, titles: titles)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, minHeight: 28 + 6 * DS.panelRowHeight, maxHeight: .infinity)
                 // What was asked and answered, under the list, for a request the core has read. Not
                 // the system's `VSplitView`: with it the table never settled on a width.
                 if let row = rows.first(where: { $0.id == selection }), row.httpID != nil {
@@ -331,9 +332,9 @@ struct DashboardRequestsView: View {
         // The three that never hide fit the narrowest table (the panel at 680 pt with the
         // inspector open leaves it about 380 pt): a table first laid out wider keeps scrolling.
         .init(id: "client", ideal: 90),
-        // Leave space for a legacy scroller beside the inspector at the panel's 680 pt minimum.
-        // `filling` grows this column when there is room; its base must fit the narrow case.
-        .init(id: "url", ideal: 120),
+        // Room for a host and the end of a path before any column that can give way: what was asked
+        // for is what people read first. Narrower than this, it takes what the two before it leave.
+        .init(id: "url", ideal: 220),
         // What an HTTP request was, where the core reads one: before the routing figures give way.
         .init(id: "method", ideal: 56, hide: 11),
         .init(id: "status", ideal: 48, hide: 12),

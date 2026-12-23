@@ -55,8 +55,31 @@ import XCTest
         let hidden = fit.hidden(width: width) { _ in .automatic }
         let shown = fit.columns.filter { !hidden.contains($0.id) }
         XCTAssertEqual(shown.map(\.id), ["time", "client", "url"])
-        XCTAssertLessThanOrEqual(shown.reduce(TableColumnFit.margins) { $0 + $1.ideal + TableColumnFit.spacing }, width,
+        // The address then takes what is left, no less than its minimum.
+        XCTAssertLessThanOrEqual(shown.reduce(TableColumnFit.margins) { $0 + ($1.id == "url" ? NativeRequestTable.minimum["url"]! : $1.ideal) + TableColumnFit.spacing }, width,
                                  "the required columns must leave room for an always-visible scroller")
+    }
+
+    /// The address has room for a host and a path's end before any column that can give way shows,
+    /// and in English no title of a column shown is wider than the column.
+    @MainActor func testTheAddressComesBeforeTheOtherColumnsAndTitlesFit() throws {
+        for width: CGFloat in [500, 668, 800, 970, 1200] {
+            let fit = DashboardRequestsView.columns, hidden = fit.hidden(width: width) { _ in .automatic }
+            let others = fit.columns.filter { !hidden.contains($0.id) && $0.id != "url" }
+            guard others.count > 2 else { continue }
+            let room = width - fit.ends - fit.between - others.reduce(0) { $0 + $1.ideal + fit.between }
+            XCTAssertGreaterThanOrEqual(room, 220, "\(width)")
+        }
+        try EnglishFixture.run {
+            for fit in [DashboardRequestsView.columns, DashboardRequestsView.activeColumns].map(NativeRequestTable.titled) {
+                for column in fit.columns where column.hide != nil || column.id == "downRate" {
+                    let title = try XCTUnwrap(NativeRequestTable.titlesByID.first { $0.id == column.id }).title
+                    XCTAssertGreaterThanOrEqual(column.ideal, CardHeaderCell.width(of: title, sorts: true), title)
+                }
+            }
+            XCTAssertEqual(L(NativeRequestTable.title("client", "客户端")), "Client")
+            XCTAssertEqual(L("客户端"), "Clients")
+        }
     }
 
     func testTheHeaderMenuKeepsWhatPeopleAskedFor() {

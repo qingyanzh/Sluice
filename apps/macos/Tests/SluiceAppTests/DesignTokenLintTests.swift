@@ -1,4 +1,6 @@
+import AppKit
 import XCTest
+@testable import SluiceApp
 
 /// The design standard says every radius, button style and text
 /// style comes from `DS`. This reads the app's sources and fails on a new exception, so the
@@ -494,6 +496,50 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "use EmptyState and its named forms")
     }
 
+    /// English: an empty state's title is a sentence, not a headline, everywhere, and a prompt fits
+    /// the search field it is in (“Search pages, nodes and”).
+    @MainActor func testEnglishEmptyStatesAndPromptsReadAlike() throws {
+        let title = try NSRegularExpression(pattern: #"(?:EmptyState\(icon: [^"]*(?:"[^"]*")?, title: |\.(?:noMatch|noSearchMatch|noSelection|loading)\()(.*)"#)
+        let words = try NSRegularExpression(pattern: #""([^"]*\p{Han}[^"]*)""#)
+        let prompt = try NSRegularExpression(pattern: #"PageSearch\(id: "([^"]+)", prompt: "([^"]+)""#)
+        let names: Set<String> = ["Sluice", "DNS", "HTTP", "HTTPS", "API"]
+        var found: [String] = []
+        let files = try sources()
+        try EnglishFixture.run {
+            for (name, text) in files {
+                for line in text.components(separatedBy: "\n") {
+                    let all = NSRange(line.startIndex..., in: line)
+                    if let match = title.firstMatch(in: line, range: all) {
+                        let rest = (line as NSString).substring(with: match.range(at: 1)).components(separatedBy: "detail:")[0]
+                        for one in words.matches(in: rest, range: NSRange(rest.startIndex..., in: rest)) {
+                            let english = L((rest as NSString).substring(with: one.range(at: 1)))
+                            if english.split(separator: " ").dropFirst().contains(where: { $0.first!.isUppercase && !names.contains(String($0)) }) { found.append("\(name): \(english)") }
+                        }
+                    }
+                    if let match = prompt.firstMatch(in: line, range: all) {
+                        let panel = (line as NSString).substring(with: match.range(at: 1)).hasPrefix("panel.")
+                        let english = L((line as NSString).substring(with: match.range(at: 2)))
+                        // The field less its magnifier and its clear button.
+                        let room = (panel ? DS.toolbarSearchWidth : DS.sidebarWidth - 24) - 40
+                        if NSAttributedString(string: english, attributes: [.font: DS.appKitFont(.body)]).size().width > room { found.append("\(name): “\(english)” is cut") }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(found, [])
+    }
+
+    /// Leaving a dialog is 取消 where something typed is dropped, 关闭 where its action is run again
+    /// and again, 稍后 for an update, 完成 where there was only something to see.
+    func testLeavingADialogSaysWhatItDoes() throws {
+        let title = try NSRegularExpression(pattern: #"(?:SheetCancelButton\(title|cancelTitle): "([^"]+)""#)
+        for (name, text) in try sources() where name != "Sheets.swift" {
+            for match in title.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                XCTAssertTrue(["取消", "关闭", "稍后", "完成"].contains((text as NSString).substring(with: match.range(at: 1))), name)
+            }
+        }
+    }
+
     /// A dialog's buttons are `SheetFooter`, `SheetDoneFooter` or `SheetButtons` with
     /// `SheetCancelButton` and `SheetMainButton`: 取消 before the main button, which is last, one
     /// distance between them, Esc and Return. A sheet's parts stand `spacing: 16` apart.
@@ -692,7 +738,7 @@ final class DesignTokenLintTests: XCTestCase {
             "current": ["NodeInspector.swift": 1, "NodesTableCells.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
             "on": ["EgressGuardEditor.swift": 3,
-                   "NodePicker.swift": 1, "PanelCommands.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
+                   "NodePicker.swift": 1, "PanelCommands.swift": 2, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
             // The filled part of a share or progress bar.

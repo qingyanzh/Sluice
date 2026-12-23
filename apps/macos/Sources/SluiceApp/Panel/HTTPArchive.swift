@@ -148,6 +148,16 @@ struct ArchiveSheet: View {
     @Environment(\.dismiss) private var dismiss
     let archive: HTTPArchive
     @State private var selection: Int?
+    private let columns: (status: CGFloat, method: CGFloat)
+
+    /// Each as wide as its widest word, so the addresses start in one line.
+    init(archive: HTTPArchive) {
+        self.archive = archive
+        func width(_ words: [String]) -> CGFloat {
+            TableColumnFit.width(fitting: Set(words).map { NSAttributedString(string: $0, attributes: [.font: DS.appKitFont(.body, monospacedDigits: true)]) }, extra: 0)
+        }
+        columns = (width(archive.entries.map { NativeRequestTable.status($0.exchange.status, failed: true).words }), width(archive.entries.map(\.exchange.method)))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -162,8 +172,9 @@ struct ArchiveSheet: View {
             HStack(spacing: 0) {
                 PickList(items: archive.entries, id: \.id, selection: $selection) { entry in
                     HStack(spacing: DS.inline) {
-                        Text(verbatim: entry.exchange.status.map(String.init) ?? L("失败")).monospacedDigit().foregroundStyle(DS.ink2).frame(width: 36, alignment: .leading)
-                        Text(verbatim: entry.exchange.method).foregroundStyle(DS.ink2)
+                        let status = NativeRequestTable.status(entry.exchange.status, failed: true)
+                        Text(verbatim: status.words).monospacedDigit().foregroundStyle(status.colour).fixedSize().frame(width: columns.status, alignment: .leading)
+                        Text(verbatim: entry.exchange.method).foregroundStyle(DS.ink2).fixedSize().frame(width: columns.method, alignment: .leading)
                         Text(verbatim: entry.exchange.url).lineLimit(1).truncationMode(.middle).appHelp(entry.exchange.url)
                     }
                     .font(DS.body)

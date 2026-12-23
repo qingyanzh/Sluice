@@ -167,7 +167,7 @@ struct BreakpointsSheet: View {
                     Text(L(model.held.isEmpty ? "暂无停住的消息" : "选择一条消息以查看和修改")).font(DS.body).foregroundStyle(DS.ink2).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            SheetButtons {} buttons: { SheetCancelButton(title: "完成") { dismiss() } }
+            SheetButtons {} buttons: { SheetCancelButton(title: "关闭") { dismiss() } }
         }
         .resizableSheet(width: 860, minWidth: 720, minHeight: 480, idealHeight: 620)
         .onChange(of: model.held.map(\.id), initial: true) { _, ids in

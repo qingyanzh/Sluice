@@ -96,6 +96,8 @@ struct PanelView: View {
     var body: some View {
         let current = current
         let shown = opened.contains(current) ? opened : opened + [current]
+        let fit = PanelToolbarFit.fitting(contentWidth, segments: PanelToolbarFit.segmentsWidth, sidebarFolded: sidebar.visibility == .detailOnly,
+                                          inspectorHidden: column.owner != nil && !column.isPresented)
         // The system's sidebar column, as the main window's: the request view's apps or hosts
         // (`PanelSourcesColumn`); the six views are the toolbar's segments.
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
@@ -131,10 +133,13 @@ struct PanelView: View {
                 // own items need. At the leading edge: centred, they moved sideways whenever the
                 // trailing items hid or showed on a switch, under the pointer that chose them.
                 ToolbarItem(placement: .navigation) {
-                    Picker(L("视图"), selection: selection) {
+                    let views = Picker(L("视图"), selection: selection) {
                         ForEach(RequestsViewKind.allCases) { kind in Text(L(kind.title)).tag(kind) }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Group {
+                        if fit == .viewsMenu { views.pickerStyle(.menu) } else { views.pickerStyle(.segmented) }
+                    }
+                    .labelsHidden().fixedSize()
                     .help(L(current.destinationTitle))
                 }
                 // One set of items for every view, never rebuilt on a switch (`PanelCommands`).
@@ -143,7 +148,7 @@ struct PanelView: View {
                 ToolbarItem(id: "panel.notices", placement: .primaryAction) {
                     NoticeStrip(events: core.events, toolbarButton: true).modifier(BandControls())
                 }
-                PanelToolbarItems(commands: commands, search: search)
+                PanelToolbarItems(commands: commands, search: search, fit: fit)
                 ToolbarItem(id: "panel.inspector", placement: .primaryAction) {
                     InspectorSwitchButton(inspector: column)
                 }
@@ -422,7 +427,7 @@ private struct RequestsClientsView: View {
     // The address takes the room; the figures keep a reading's width at the trailing edge, as
     // Activity Monitor's (four equal columns left wide gaps).
     private static let columns: [CardColumn<Client>] = [
-        CardColumn("source", "来源", width: 200, min: 140, fills: true, sorts: true) { client in
+        CardColumn("source", "来源", width: 160, min: 140, fills: true, sorts: true) { client in
             Text(verbatim: client.id).monospacedDigit().foregroundStyle(DS.ink).lineLimit(1).appHelp(client.id)
         },
         CardColumn("connections", "活动连接", width: 96, min: 76, max: 140, trailing: true, hide: 1, sorts: true, largestFirst: true) { figure("\($0.count)") },

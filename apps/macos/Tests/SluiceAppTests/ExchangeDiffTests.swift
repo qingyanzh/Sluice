@@ -45,4 +45,21 @@ final class ProtobufTests: XCTestCase {
     func testOtherBytesAreRefused() {
         for bytes in [[0x07], [0x08], [0x12, 0x05, 0x01], [0x00, 0x01], Array(repeating: 0xFF, count: 40)] as [[UInt8]] { XCTAssertNil(Protobuf.read(Data(bytes)), "\(bytes)") }
     }
+
+    /// With only the differences shown, equal lines are counted, not left out without a word, and a
+    /// section with nothing in it says so.
+    func testEqualLinesFoldIntoTheirNumber() {
+        let section = ExchangeDiff.section("x", ["a", "b", "c", "d", "e"], ["a", "b", "C", "d", "e"])
+        let shown = section.rows(onlyChanges: true)
+        XCTAssertEqual(shown.count, 4)
+        XCTAssertEqual(shown.first, .same(2))
+        XCTAssertEqual(shown.last, .same(2))
+        XCTAssertEqual(section.rows(onlyChanges: false).count, 6)
+        XCTAssertEqual(ExchangeDiff.section("x", ["a", "b"], ["a", "b"]).rows(onlyChanges: true), [.same(2)])
+        XCTAssertEqual(ExchangeDiff.section("x", [], []).rows(onlyChanges: true), [.empty])
+        let long = Array(repeating: "a", count: ExchangeDiff.limit + 7)
+        XCTAssertEqual(ExchangeDiff.section("x", long, long).rows(onlyChanges: true), [.same(long.count)])
+        XCTAssertEqual(ExchangeDiff.section("x", long, long).rows(onlyChanges: false).last, .same(7))
+        XCTAssertEqual(ExchangeDiff.section("x", long, long + ["b"]).rows(onlyChanges: true), [.tooLong])
+    }
 }

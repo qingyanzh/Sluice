@@ -117,21 +117,24 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         table.allowsEmptySelection = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.setAccessibilityLabel(L(parent.name))
+        needs = Dictionary(parent.columns.map { ($0.id, CardHeaderCell.width(of: $0.title, sorts: $0.sorts && parent.sortKey != nil) + CardCell.inset + ($0.trailing ? CardCell.edge : CardCell.inset)) }, uniquingKeysWith: { $1 })
         for (index, column) in parent.columns.enumerated() {
             let made = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
             let header = CardHeaderCell.titled(column.title, trailing: column.trailing)
             header.lead = (index == 0 ? CardCell.edge : CardCell.inset) - CardHeaderCell.own
             header.trail = column.trailing ? CardCell.inset - CardHeaderCell.own : 0
             made.headerCell = header
-            made.width = column.width
-            made.minWidth = column.min
-            made.maxWidth = column.fills ? .greatestFiniteMagnitude : column.max
+            made.width = max(column.width, least(column))
+            made.minWidth = least(column)
+            made.maxWidth = column.fills ? .greatestFiniteMagnitude : max(column.max, least(column))
             made.resizingMask = column.fills ? [] : .userResizingMask
             if column.sorts, parent.sortKey != nil { made.sortDescriptorPrototype = NSSortDescriptor(key: column.id, ascending: !column.largestFirst) }
             table.addTableColumn(made)
         }
         table.autosaveName = "card." + parent.name
         table.autosaveTableColumns = true
+        // Widths saved in another language, or before a column asked for more.
+        for column in table.tableColumns where column.width < column.minWidth { column.width = column.minWidth }
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -321,6 +324,10 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
 
     // MARK: columns
 
+    /// What each column's title takes in the interface's language, a trailing one at the card's edge:
+    /// no column is narrower.
+    private var needs: [String: CGFloat] = [:]
+    private func least(_ column: CardColumn<Row>) -> CGFloat { max(column.min, needs[column.id] ?? 0) }
     private var choices: TableColumnCustomization<Row> { FittedColumns.decode(parent.savedColumns) }
     private var fitting = false
     private(set) var fitted = false
@@ -350,20 +357,22 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         guard let filling = parent.columns.first(where: \.fills), let column = made(filling.id) else { return }
         // The page may ask for another width than it did (a policy's name grew).
         for other in parent.columns where !other.fills {
-            guard let view = made(other.id), view.minWidth != other.min else { continue }
-            view.minWidth = other.min
-            if view.width < other.min { view.width = other.min }
+            let least = least(other)
+            guard let view = made(other.id), view.minWidth != least else { continue }
+            view.minWidth = least
+            if view.width < least { view.width = least }
         }
         let others = table.tableColumns.filter { !$0.isHidden && $0 !== column }
         var rest = (width - others.reduce(0) { $0 + $1.width }).rounded(.down)
         // Too narrow for the widths people gave: the others go back towards their minimums.
-        if rest < filling.min {
-            for other in others.reversed() where rest < filling.min {
-                let give = min(other.width - other.minWidth, filling.min - rest)
+        let filled = least(filling)
+        if rest < filled {
+            for other in others.reversed() where rest < filled {
+                let give = min(other.width - other.minWidth, filled - rest)
                 if give > 0 { other.width -= give; rest += give }
             }
         }
-        rest = max(filling.min, rest)
+        rest = max(filled, rest)
         if abs(column.width - rest) > 0.5 { column.width = rest }
         let end = table.tableColumns.last { !$0.isHidden }?.identifier.rawValue ?? ""
         let moved = end != last
@@ -484,6 +493,13 @@ struct RowDisclosure: View {
         } else {
             Color.clear.frame(width: member ? 28 : 16, height: 1)
         }
+    }
+}
+
+extension CardHeaderCell {
+    /// The room a title takes in the interface's language, with the sign of a sorted column beside it.
+    @MainActor static func width(of title: String, sorts: Bool) -> CGFloat {
+        ceil(NSAttributedString(string: L(title), attributes: [.font: RowInk.note]).size().width) + own * 2 + (sorts ? 18 : 0)
     }
 }
 
