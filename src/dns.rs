@@ -289,7 +289,8 @@ fn is_dns_matcher(rule: &crate::rule::Matcher) -> bool {
         | Matcher::DomainWildcard { .. }
         | Matcher::GeoSite { .. } => true,
         Matcher::RuleSet { set, .. } => {
-            matches!(set.kind, crate::ruleset::SetKind::Domains | crate::ruleset::SetKind::SingBoxBinary | crate::ruleset::SetKind::MihomoBinary)
+            // Of a list with other conditions too, its domains are what a lookup can meet.
+            !matches!(set.kind, crate::ruleset::SetKind::IpCidrs | crate::ruleset::SetKind::GeoIpDat)
         }
         Matcher::And(rules) | Matcher::Or(rules) => rules.iter().all(is_dns_matcher),
         Matcher::Not(rule) => is_dns_matcher(rule),
@@ -354,6 +355,18 @@ struct NetworkDns {
     encrypted: Vec<Arc<Upstream>>,
 }
 
+/// The addresses in `dns-server`, which enhanced mode asks before the resolver runs. Encrypted
+/// servers there are the resolver's alone.
+pub fn plain_servers(list: &[String]) -> Result<Vec<SocketAddr>> {
+    let mut plain = Vec::new();
+    for server in list {
+        if let Server::Udp(address) = Server::parse(server).with_context(|| format!("bad dns-server {server:?}"))? {
+            plain.push(address);
+        }
+    }
+    Ok(plain)
+}
+
 fn parse_hijack(s: &str) -> Result<(Option<IpAddr>, u16)> {
     let (h, port) = host_port(s.trim(), 53)?;
     if h == "*" {
@@ -402,7 +415,7 @@ impl Resolver {
         let hosts = Hosts::parse(&cfg.hosts)?;
         let mut per_domain = HashMap::new();
         for v in hosts.exact.values().chain(hosts.patterns.iter().map(|(_, v)| v)) {
-            if let HostValue::Server(list) = v {
+            if let HostValue::Server(list) | HostValue::Alias(_, list) = v {
                 for s in list {
                     per_domain.entry(s.to_string()).or_insert_with(|| Upstream::new(s.clone()));
                 }
@@ -613,6 +626,13 @@ impl Resolver {
         if let Some(resp) = cached {
             return Ok(resp);
         }
+        if let Some(HostValue::Alias(name, servers)) = self.hosts.lookup(&q.name) {
+            let response = self.query_alias(query, &q, name, servers, proxy_endpoint).await?;
+            if !proxy_endpoint && !bootstrapping() {
+                store(&response);
+            }
+            return Ok(response);
+        }
         let mut script_servers = None;
         if script_allowed(proxy_endpoint) {
             if let Some(HostValue::Script(name)) = self.hosts.lookup(&q.name) {
@@ -679,6 +699,32 @@ impl Resolver {
             store(&response);
         }
         Ok(response)
+    }
+
+    /// `[Host] a = b`: `b`'s addresses under `a`'s name. `[Host]` is not read again for `b`'s own
+    /// addresses, so `*.example.com = www.example.com` does not go round.
+    async fn query_alias(&self, query: &[u8], q: &Question, name: &str, servers: &[Server], proxy_endpoint: bool) -> Result<Vec<u8>> {
+        if !matches!(q.qtype, TYPE_A | TYPE_AAAA) {
+            return Ok(build_response(query, q, &[], STATIC_TTL));
+        }
+        let (_, mut wire) = build_query(name, q.qtype)?;
+        wire[..2].copy_from_slice(&[0, 0]);
+        let target = parse_question(&wire).ok_or_else(|| anyhow!("malformed DNS query"))?;
+        let rule = (servers.is_empty() && !bootstrapping())
+            .then(|| self.rules.iter().find(|rule| domain_rule_matches(&rule.matcher, &target.name) == Some(true)))
+            .flatten();
+        let ups = match rule {
+            _ if !servers.is_empty() => servers.iter().filter_map(|s| self.per_domain.get(&s.to_string()).cloned()).collect(),
+            Some(rule) => rule.servers.clone(),
+            None => self.upstreams_for(&target.name),
+        };
+        let outbound = rule.and_then(|rule| rule.outbound.clone());
+        let reply = self.query_upstreams(&target, ups, wire.into(), outbound, proxy_endpoint, privacy::Cause::new("host", &q.name)).await?;
+        if matches!(reply[3] & 0x0f, 2 | 5) {
+            bail!("{name}: the DNS server refused or failed");
+        }
+        let ips = answer_ips(&reply);
+        Ok(build_response(query, q, &ips, if ips.is_empty() { NEGATIVE_TTL } else { STATIC_TTL }))
     }
 
     fn fallback_for(&self, q: &Question, selected: Option<&DnsRule>) -> Option<&Fallback> {

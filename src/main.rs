@@ -37,11 +37,7 @@ async fn start_tun(
     }
 
     let probe = dns::FakeDns::new(net, prefix, Vec::new());
-    let mut upstream: Vec<SocketAddr> = g
-        .dns_server
-        .iter()
-        .map(|s| s.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, 53)).with_context(|| format!("bad dns-server {s:?}")))
-        .collect::<Result<_>>()?;
+    let mut upstream = dns::plain_servers(&g.dns_server)?;
     let from_system = upstream.is_empty();
     if from_system {
         upstream = sysnet::system_dns(|ip| matches!(ip, IpAddr::V4(v4) if probe.contains(v4)));
