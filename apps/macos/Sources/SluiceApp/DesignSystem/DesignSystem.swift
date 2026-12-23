@@ -173,11 +173,8 @@ enum DS {
     static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
     /// Chart marks that are not chosen: a neutral grey, so the chosen one in the accent is the only
     /// colour. A colour is not faded into a second one (a red faded to pink, a blue
-    /// faded to pale blue, both rejected), but for `chartUnchosen`.
+    /// faded to pale blue, both rejected).
     static let chartRest = Color.primary.opacity(0.16)
-    /// The bars beside the chosen one where every bar can be chosen (Token 用量): the accent at 35%
-    /// over the card. Mixed here rather than drawn translucent, so grid lines never show through.
-    static let chartUnchosen = tone(light: 0xB8C9E9, dark: 0x495574)
     /// A bar's or ring's empty track: neutral grey, the same under every fill colour.
     static let barTrack = quotaTrack
 

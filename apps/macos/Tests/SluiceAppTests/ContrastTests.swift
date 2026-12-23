@@ -63,17 +63,6 @@ final class ContrastTests: XCTestCase {
         }
     }
 
-    /// The bars not chosen are the accent at 35% over the card, written out as an opaque tone.
-    func testUnchosenBarsAreTheAccentOverTheCard() {
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            let card = over(resolved(DS.formCard, appearance), resolved(DS.formPage, appearance))
-            let wanted = over(resolved(DS.accent, appearance), card, by: 0.35), drawn = resolved(DS.chartUnchosen, appearance)
-            for (a, b) in [(wanted.redComponent, drawn.redComponent), (wanted.greenComponent, drawn.greenComponent), (wanted.blueComponent, drawn.blueComponent)] {
-                XCTAssertEqual(a, b, accuracy: 0.01, appearance.rawValue)
-            }
-        }
-    }
-
     func testTheWindowIsTheSystemColour() {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {

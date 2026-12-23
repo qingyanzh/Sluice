@@ -249,7 +249,7 @@ struct TokenUsageSection: View {
         return Chart {
             ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
                 BarMark(x: .value("时间", labels[index]), y: .value("Token", loaded ? bucket.breakdown.total.total : 0))
-                    .foregroundStyle(bucket.start == current?.start ? AccentRole.data.color : DS.chartUnchosen)
+                    .foregroundStyle(bucket.start == current?.start ? AccentRole.data.color : DS.mark)
                     .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
             }
         }
