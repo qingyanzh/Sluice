@@ -236,8 +236,22 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         conflict = nil
     }
 
-    /// Points the script at a file already on this Mac and shows it.
+    /// Source that only this editor holds. A template nobody touched is nothing to lose.
+    private var sourceUnsaved: Bool { sourceChanged && (untouched == nil || source != untouched) }
+    /// The file chosen in place of unsaved source, until the person has answered.
+    private(set) var replacement: URL?
+
+    /// Points the script at a file already on this Mac and shows it; asks first when that would
+    /// drop unsaved source.
     func use(file url: URL) {
+        if sourceUnsaved { replacement = url } else { take(url) }
+    }
+    func answerReplacement(_ replace: Bool) {
+        guard let url = replacement else { return }
+        replacement = nil
+        if replace { take(url) }
+    }
+    private func take(_ url: URL) {
         let folder = URL(fileURLWithPath: services.profile).deletingLastPathComponent().path + "/"
         script.path = url.path.hasPrefix(folder) ? String(url.path.dropFirst(folder.count)) : url.path
         readFile()

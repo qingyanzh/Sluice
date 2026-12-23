@@ -295,6 +295,29 @@ final class ScriptTrialTests: XCTestCase {
         XCTAssertNil(app.file("c.js"))
     }
 
+    func testAChosenFileReplacesUnsavedSourceOnlyWhenAsked() async throws {
+        let app = try App(one)
+        try app.write("a.js", "one")
+        try app.write("other.js", "other")
+        let other = app.folder.appendingPathComponent("other.js")
+        let model = await app.model(.profile("A"))
+        model.source = "mine"
+        model.use(file: other)
+        XCTAssertEqual([model.source, model.script.path], ["mine", "a.js"], "nothing changes before the answer")
+        XCTAssertEqual(model.replacement, other)
+        model.answerReplacement(false)
+        XCTAssertEqual([model.source, model.script.path], ["mine", "a.js"])
+        XCTAssertNil(model.replacement)
+        model.use(file: other)
+        model.answerReplacement(true)
+        XCTAssertEqual([model.source, model.script.path], ["other", "other.js"])
+        // Nothing of the person's to lose: at once.
+        let new = await app.model(.new(.rule))
+        new.use(file: other)
+        XCTAssertNil(new.replacement)
+        XCTAssertEqual(new.source, "other")
+    }
+
     func testAFileChangedElsewhereIsNeverOverwrittenUnasked() async throws {
         let app = try App(one)
         try app.write("a.js", "one")

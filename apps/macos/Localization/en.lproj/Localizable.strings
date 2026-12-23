@@ -4488,3 +4488,6 @@
 "直接选中该项的规则数量" = "How many rules choose it directly";
 "点按以固定经过此项的路径，再次点按取消；连线也可单独点按" = "Click to pin the paths through it; click again to release. A line can be clicked on its own";
 "近 1 分钟 1 个应用联网" = "1 app in the last minute";
+"放弃未保存的源码" = "Discard unsaved source?";
+"放弃并载入" = "Discard and Load";
+"将载入“%@”，编辑器中未保存的源码将丢失" = "“%@” will be loaded and the unsaved source in the editor will be lost";
