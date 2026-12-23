@@ -140,6 +140,9 @@ struct ConfigView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { core.refreshProfilesInBackground(); load() }
+        // Another profile in use (one just created, a switch from the menu bar), one reloaded or
+        // undone: the overview's figures are of the text on disk.
+        .onChange(of: "\(core.configPath)|\(core.reloading)|\(core.configRevision)") { if !core.reloading, !draft.busy { load() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             core.refreshProfilesInBackground()
             if !draft.busy { load() }
@@ -169,7 +172,7 @@ struct ConfigView: View {
             if let name = pendingDetach {
                 Button(pendingDetachIsSmart ? L("取消托管") : L("停止跟随")) {
                     pendingDetach = nil
-                    Task { do { try await core.detachProfile(name) } catch { core.fail(L("取消托管"), error) } }
+                    Task { do { try await core.detachProfile(name); if !draft.busy { load() } } catch { core.fail(L("取消托管"), error) } }
                 }
             }
             Button("取消", role: .cancel) { pendingDetach = nil }
@@ -191,7 +194,7 @@ struct ConfigView: View {
         } message: {
             Text("配置文件将从本地永久删除")
         }
-        .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
+        .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } }), onDismiss: load) {
             if let scoping { NodeScopeSheet(profile: scoping) }
         }
         .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
@@ -203,6 +206,9 @@ struct ConfigView: View {
                     try core.duplicateProfile(source, as: name)
                 case .rename(let source):
                     let active = core.activeProfileName == source
+                    // The page must not read the new path as another profile meanwhile.
+                    if active { draft.busy = true }
+                    defer { if active { draft.busy = false } }
                     try await core.renameProfile(source, to: name)
                     // Renaming the active file preserves its unsaved editor contents.
                     if active { draft.path = core.configPath }
@@ -269,7 +275,7 @@ struct ConfigView: View {
             defer { draft.busy = false }
             if save {
                 let error = await core.saveConfig(submitted, expected: expected, path: path, undo: .none)
-                let disk = core.readConfig()
+                let disk = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
                 if disk == submitted { draft.saved = submitted }
                 draft.changedOnDisk = disk != draft.saved
                 draft.message = error.map { ($0, false) } ?? (draft.text == submitted
@@ -278,6 +284,8 @@ struct ConfigView: View {
                 let error = await core.validate(submitted)
                 if draft.text == submitted { draft.message = error.map { ($0, false) } ?? ("配置有效", true) }
             }
+            // Switched while this one was busy.
+            if draft.path != core.configPath { load() }
         }
     }
 

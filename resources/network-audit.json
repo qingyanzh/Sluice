@@ -3534,7 +3534,7 @@
           "run",
           "Task {",
           1,
-          "0ff380b0c6274c45f5e751ab6b8d33af6620595eed1060ae5d59a66228efd187"
+          "b4807b8594ddd0d4e377aeea43b147d225783770c2045262a849324e1d81dfae"
         ],
         [
           "async",
@@ -3560,9 +3560,9 @@
         [
           "async",
           "toolbarItems",
-          "Task { do { try await core.detachProfile(name) } catch { core.fail(L(\"取消托管\"), error) } }",
+          "Task { do { try await core.detachProfile(name); if !draft.busy { load() } } catch { core.fail(L(\"取消托管\"), error) } }",
           1,
-          "06c6dcf0381a8f6fa66edcf5cdce5eb9d1e3c1c93e224777a05eb37f0eea70d2"
+          "c2b18a3c25102f02158c425b52c3b06fde7c2ca21caaa338285db3349fcfa4c7"
         ],
         [
           "callback",
