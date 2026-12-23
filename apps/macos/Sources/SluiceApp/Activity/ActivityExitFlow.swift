@@ -298,7 +298,7 @@ enum ExitReading {
         switch exit.kind {
         case .direct: Symbols.direct
         case .folded: nil
-        default: flag(exit) == nil ? "globe" : nil
+        default: flag(exit) == nil ? Symbols.unknownRegion : nil
         }
     }
 }

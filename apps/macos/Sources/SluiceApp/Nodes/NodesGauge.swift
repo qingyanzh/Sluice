@@ -82,7 +82,8 @@ struct NodesGaugeFacts: Equatable {
 /// Where each dot goes: a column by its latency, stacked up from the base line; the failed ones apart
 /// at the right. Many nodes make smaller dots, and past that a denser stack; none is left out.
 struct NodesPlotLayout: Equatable {
-    static let failedWidth: CGFloat = 46, axis: CGFloat = 20
+    /// The failed ones' room at the right, and how much of it keeps them apart from the scale.
+    static let failedWidth: CGFloat = 58, failedGap: CGFloat = 24, axis: CGFloat = 20
     var diameter: CGFloat = 7
     var points: [CGPoint] = []
 
@@ -94,7 +95,7 @@ struct NodesPlotLayout: Equatable {
         // By latency, so a column fills in one order whatever the table's.
         let order = dots.indices.sorted { (dots[$0].milliseconds ?? .max, dots[$0].id) < (dots[$1].milliseconds ?? .max, dots[$1].id) }
         for diameter in [7, 6, 5, 4, 3] as [CGFloat] {
-            let step = diameter + 1.5, columns = max(1, Int(width / step)), across = max(1, Int((Self.failedWidth - 14) / step))
+            let step = diameter + 1.5, columns = max(1, Int(width / step)), across = max(1, Int((Self.failedWidth - Self.failedGap - 2) / step))
             var column = [Int](repeating: 0, count: dots.count), row = column, filled: [Int: Int] = [:]
             for index in order {
                 // The failed ones fill rows across, the rest a column each.
@@ -113,7 +114,7 @@ struct NodesPlotLayout: Equatable {
             let rise = fits || tallest == 0 ? step : max(0, base - diameter) / tallest
             self.diameter = diameter
             points = dots.indices.map { index in
-                let x = column[index] < 0 ? width + 14 + (CGFloat(-1 - column[index]) + 0.5) * step : (CGFloat(column[index]) + 0.5) * step
+                let x = column[index] < 0 ? width + Self.failedGap + 2 + (CGFloat(-1 - column[index]) + 0.5) * step : (CGFloat(column[index]) + 0.5) * step
                 return CGPoint(x: x, y: base - diameter / 2 - CGFloat(row[index]) * rise)
             }
             return
@@ -237,22 +238,33 @@ final class NodesPlotView: NSView {
             : NSRect(x: point.x + 10 + size.width <= bounds.width ? point.x + 10 : max(0, point.x - 10 - size.width), y: max(-6, point.y - size.height / 2), width: size.width, height: size.height)
     }
 
+    struct Tick { let line: CGFloat, label: CGFloat, text: NSAttributedString }
+    private static var tickStyle: [NSAttributedString.Key: Any] { [.font: DS.appKitFont(.subheadline, monospacedDigits: true), .foregroundColor: RowInk.quiet] }
+    /// The scale's values: each label starts at its line, moved left where a narrow chart would bring
+    /// it close to 失败.
+    static func ticks(width: CGFloat) -> [Tick] {
+        [20, 50, 100, 200, 500].map { value in
+            let line = (LatencyScale.position(value) * width).rounded(.down)
+            // Everything faster is drawn at the scale's low end too.
+            let text = NSAttributedString(string: Double(value) == LatencyScale.low ? "≤ " + DisplayFormat.latency(milliseconds: value) : DisplayFormat.count(value), attributes: tickStyle)
+            return Tick(line: line, label: min(line, (width + NodesPlotLayout.failedGap - 24 - text.size().width).rounded(.down)), text: text)
+        }
+    }
+
     /// The scale: its lines and their values, the base line, the failed ones' own.
     override func draw(_ dirtyRect: NSRect) {
         let width = NodesPlotLayout.plotWidth(bounds.size), base = NodesPlotLayout.base(bounds.size)
-        let style: [NSAttributedString.Key: Any] = [.font: DS.appKitFont(.subheadline, monospacedDigits: true), .foregroundColor: RowInk.quiet]
-        for value in [20, 50, 100, 200, 500] {
-            let x = (LatencyScale.position(value) * width).rounded(.down)
+        for tick in Self.ticks(width: width) {
             // Set again for each: drawing the text changes it.
             RowInk.line.setFill()
-            NSRect(x: x, y: 0, width: 1, height: base).fill(using: .sourceOver)
-            let text = NSAttributedString(string: value == 20 ? DisplayFormat.latency(milliseconds: value) : DisplayFormat.count(value), attributes: style)
-            text.draw(at: NSPoint(x: x, y: base + 4))
+            NSRect(x: tick.line, y: 0, width: 1, height: base).fill(using: .sourceOver)
+            tick.text.draw(at: NSPoint(x: tick.label, y: base + 4))
         }
         RowInk.line.setFill()
         NSRect(x: 0, y: base, width: width, height: 1).fill(using: .sourceOver)
-        NSRect(x: width + 12, y: base, width: NodesPlotLayout.failedWidth - 12, height: 1).fill(using: .sourceOver)
-        NSAttributedString(string: L("失败"), attributes: style).draw(at: NSPoint(x: width + 12, y: base + 4))
+        let failed = width + NodesPlotLayout.failedGap
+        NSRect(x: failed, y: base, width: bounds.width - failed, height: 1).fill(using: .sourceOver)
+        NSAttributedString(string: L("失败"), attributes: Self.tickStyle).draw(at: NSPoint(x: failed, y: base + 4))
     }
 
     // MARK: the pointer
