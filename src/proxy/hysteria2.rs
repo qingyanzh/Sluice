@@ -216,12 +216,14 @@ impl Hy2Server {
         obfs: Option<String>,
         ports: Option<String>,
         hop_interval: Option<u64>,
+        check: &crate::proxy::server_check::ServerCheck,
     ) -> Result<Self> {
         let hop = match ports {
             Some(spec) => Some((crate::proxy::udphop::parse_ports(&spec)?, hop_interval.map_or(crate::proxy::udphop::DEFAULT_INTERVAL, Duration::from_secs))),
             None => None,
         };
         let mut tls = quic_tls_config(skip_cert_verify, b"h3")?;
+        check.apply(&mut tls, skip_cert_verify)?;
         tls.enable_sni = !crate::transport::sni_off(sni.as_deref());
         let mut client_config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
         let mut transport = quinn::TransportConfig::default();
@@ -450,7 +452,8 @@ mod tests {
             peer_tx.send(conn.clone()).unwrap();
             tokio::select! { _ = conn.closed() => {}, _ = http.accept() => {} }
         });
-        let server = super::Hy2Server::new("127.0.0.1".into(), 4444, "secret".into(), Some("localhost".into()), true, None, None, None).unwrap();
+        let server =
+            super::Hy2Server::new("127.0.0.1".into(), 4444, "secret".into(), Some("localhost".into()), true, None, None, None, &Default::default()).unwrap();
         let pipe = tokio::time::timeout(std::time::Duration::from_secs(2), crate::quic_pipe::through(network, server.open_udp())).await.unwrap().unwrap();
         let peer = peer_rx.await.unwrap();
         let (_, demux) = server.current().await.unwrap();

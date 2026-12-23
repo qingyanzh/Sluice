@@ -105,6 +105,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
         "ss" => &["cipher", "password", "plugin", "plugin-opts", "client-fingerprint", "smux"],
         "ssr" => &["cipher", "password", "protocol", "protocol-param", "obfs", "obfs-param"],
         "trojan" => &[
+            "fingerprint",
             "password",
             "tls",
             "sni",
@@ -122,6 +123,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
             "smux",
         ],
         "vmess" => &[
+            "fingerprint",
             "uuid",
             "alterId",
             "cipher",
@@ -142,6 +144,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
             "smux",
         ],
         "vless" => &[
+            "fingerprint",
             "uuid",
             "flow",
             "tls",
@@ -160,9 +163,11 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
             "client-fingerprint",
             "smux",
         ],
-        "anytls" => &["password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
-        "hysteria2" => &["password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval", "up", "down"],
-        "hysteria" => &["auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"],
+        "anytls" => &["fingerprint", "password", "tls", "sni", "servername", "skip-cert-verify", "tfo", "alpn", "client-fingerprint", "padding-scheme"],
+        "hysteria2" => &["fingerprint", "password", "sni", "servername", "skip-cert-verify", "obfs", "obfs-password", "ports", "hop-interval", "up", "down"],
+        "hysteria" => {
+            &["fingerprint", "auth-str", "auth_str", "auth", "obfs", "alpn", "up", "down", "sni", "servername", "skip-cert-verify", "ports", "hop-interval"]
+        }
         // `multiplexing`, `handshake-mode` and `traffic-pattern` only shape how sessions are
         // shared and padded; the server accepts this client without them.
         "mieru" => &["username", "password", "transport", "port-range", "multiplexing", "handshake-mode", "traffic-pattern"],
@@ -179,6 +184,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
             "pinned_certchain_sha256",
         ],
         "tuic" => &[
+            "fingerprint",
             "uuid",
             "password",
             "sni",
@@ -207,7 +213,7 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
         ],
         "snell" => &["psk", "version", "reuse", "udp-port", "obfs-opts"],
         "ssh" => &["username", "password", "private-key", "host-key", "known-hosts"],
-        "trusttunnel" | "trust-tunnel" => &["username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
+        "trusttunnel" | "trust-tunnel" => &["fingerprint", "username", "password", "sni", "servername", "skip-cert-verify", "http-version"],
         "masque" => &[
             "username",
             "password",
@@ -224,7 +230,9 @@ fn specific_options(kind: &str) -> Option<&'static [&'static str]> {
             "client-key",
             "ca-cert",
         ],
-        "socks5" | "http" | "https" | "http2" => &["username", "password", "tls", "sni", "servername", "skip-cert-verify", "alpn", "client-fingerprint"],
+        "socks5" | "http" | "https" | "http2" => {
+            &["fingerprint", "username", "password", "tls", "sni", "servername", "skip-cert-verify", "alpn", "client-fingerprint"]
+        }
         "direct" => &["interface-name"],
         _ => return None,
     })
@@ -794,8 +802,10 @@ fn hop_interval(v: &Value) -> Result<Option<u64>> {
 /// `alpn` and `client-fingerprint` for the types that run over a TLS stream.
 fn tls_options(kind: &str, v: &Value) -> Result<Option<crate::transport::TlsOptions>> {
     let over_tls = matches!(kind, "trojan" | "vmess" | "vless" | "socks5" | "http" | "https" | "http2");
+    let check =
+        crate::proxy::server_check::ServerCheck::new("fingerprint", s(v, "fingerprint").filter(|_| crate::config::checks_certificate(kind)).as_deref(), None)?;
     if !over_tls || (v.get("alpn").is_none() && v.get("client-fingerprint").is_none()) {
-        return Ok(None);
+        return Ok((!check.is_default()).then(|| crate::transport::TlsOptions { check, ..Default::default() }));
     }
     let alpn = v
         .get("alpn")
@@ -818,7 +828,7 @@ fn tls_options(kind: &str, v: &Value) -> Result<Option<crate::transport::TlsOpti
         .filter(|value| !value.is_null())
         .map(|value| value.as_str().map(String::from).ok_or_else(|| anyhow!("client-fingerprint must be text")))
         .transpose()?;
-    Ok(Some(crate::transport::TlsOptions { alpn, client_fingerprint: fingerprint }))
+    Ok(Some(crate::transport::TlsOptions { alpn, client_fingerprint: fingerprint, check }))
 }
 
 /// mihomo's node options per type (`resources/mihomo-node-options.json`, generated from its

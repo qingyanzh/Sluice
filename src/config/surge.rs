@@ -10,7 +10,7 @@ use std::borrow::Cow;
 /// subscription's other unknown options are left off and reported; one of these skips the node.
 ///
 /// `underlying-proxy` is not one: `subscription::dialers_of` makes a chain of it.
-const REQUIRED: [&str; 5] = ["shadow-tls-password", "gecko-password", "encryption", "client-cert", "ech-config"];
+const REQUIRED: [&str; 6] = [crate::proxy::server_check::PIN, "shadow-tls-password", "gecko-password", "encryption", "client-cert", "ech-config"];
 
 /// Takes a comment off the end of a line: ` //` or a condition such as ` #!MACOS-ONLY`, outside
 /// quotes. Surge also reads ` #` and ` ;`
@@ -121,10 +121,6 @@ pub(super) fn translate(kind: &str, options: &mut Options) -> Result<()> {
             _ => bail!("unsupported proxy parameter(s): sni=off for this proxy type"),
         }
     }
-    // Without verification the pinned certificate is the only check there is.
-    if options.has("server-cert-fingerprint-sha256") && options.is("skip-cert-verify", ["true", "1"]) {
-        bail!("unsupported proxy parameter(s): server-cert-fingerprint-sha256 with skip-cert-verify");
-    }
     Ok(())
 }
 
@@ -199,6 +195,7 @@ mod tests {
             (format!("A = vless, h.example, 1, username={UUID}, encryption=mlkem768x25519plus.native"), "encryption"),
             ("A = trojan, h.example, 1, password=p, shadow-tls-password=s".into(), "shadow-tls-password"),
             ("A = trojan, h.example, 1, password=p, skip-cert-verify=true, server-cert-fingerprint-sha256=00".into(), "server-cert-fingerprint-sha256"),
+            ("A = snell, h.example, 1, psk=p, server-cert-fingerprint-sha256=00".into(), "server-cert-fingerprint-sha256"),
             ("A = wireguard, section-name=home".into(), "section-name"),
         ] {
             let error = format!("{:#}", parse_subscription_proxy(&line).unwrap_err());

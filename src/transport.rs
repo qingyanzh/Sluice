@@ -49,6 +49,7 @@ impl Drop for StreamTasks {
 pub struct TlsOptions {
     pub alpn: Option<Vec<String>>,
     pub client_fingerprint: Option<String>,
+    pub check: crate::proxy::server_check::ServerCheck,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -174,6 +175,7 @@ pub struct Transport {
     tls: Option<(Arc<ClientConfig>, ServerName<'static>)>,
     tls_verifier: Option<Arc<dyn rustls::client::danger::ServerCertVerifier>>,
     custom_identity: bool,
+    skip_verify: bool,
     requires_http2: bool,
     /// Replaces `tls` when set.
     reality: Option<crate::proxy::reality::RealityOpts>,
@@ -220,6 +222,7 @@ impl Transport {
             tls,
             tls_verifier,
             custom_identity: false,
+            skip_verify: skip_cert_verify,
             requires_http2,
             reality,
             layer,
@@ -266,6 +269,7 @@ impl Transport {
             tls,
             tls_verifier: Some(tls_verifier),
             custom_identity: false,
+            skip_verify: skip,
             requires_http2: false,
             reality: None,
             layer: None,
@@ -292,14 +296,24 @@ impl Transport {
             if options.alpn.as_ref().is_some_and(|alpn| alpn != &["h2", "http/1.1"]) {
                 bail!("REALITY currently offers ALPN h2,http/1.1");
             }
+            if !options.check.is_default() {
+                bail!("REALITY checks the server by its public key, not by a certificate fingerprint or name");
+            }
             return Ok(self);
         }
         let Some((config, _)) = &mut self.tls else {
-            if options.alpn.as_ref().is_some_and(|alpn| !alpn.is_empty()) || fingerprint.is_some_and(|value| !matches!(value, "" | "none")) {
+            if options.alpn.as_ref().is_some_and(|alpn| !alpn.is_empty())
+                || fingerprint.is_some_and(|value| !matches!(value, "" | "none"))
+                || !options.check.is_default()
+            {
                 bail!("TLS settings require TLS to be enabled");
             }
             return Ok(self);
         };
+        if let Some(verifier) = options.check.verifier(self.skip_verify)? {
+            Arc::make_mut(config).dangerous().set_certificate_verifier(verifier.clone());
+            self.tls_verifier = Some(verifier);
+        }
         if fingerprint.is_some() {
             if self.custom_identity {
                 bail!("changing the TLS profile after a custom certificate identity is unsupported");

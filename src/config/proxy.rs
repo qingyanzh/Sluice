@@ -279,6 +279,9 @@ impl ProxyDef {
                 if let Some(fingerprint) = &options.client_fingerprint {
                     line.push_str(&format!(", client-fingerprint={}", quoted(fingerprint)));
                 }
+                for part in options.check.parts() {
+                    line.push_str(&format!(", {part}"));
+                }
                 line
             }
             _ => format!("{name} = {}", self.parts().into_iter().map(quoted_part).collect::<Vec<_>>().join(", ")),
@@ -622,10 +625,15 @@ fn parse_server_proxy(kind: &str, parts: &[&str], lenient: bool) -> Result<(Prox
     check_switches(kind, &options)?;
     // AnyTLS keeps the switch as a field of its own.
     let udp_disabled = kind != "anytls" && options.udp_disabled()?;
-    let tls = matches!(kind, "trojan" | "vmess" | "vless" | "socks5" | "socks5-tls" | "http" | "https" | "http2").then(|| crate::transport::TlsOptions {
-        alpn: options.take("alpn").map(|value| value.split('|').map(String::from).collect()),
-        client_fingerprint: options.take("client-fingerprint"),
-    });
+    let mut tls = crate::transport::TlsOptions::default();
+    if matches!(kind, "trojan" | "vmess" | "vless" | "socks5" | "socks5-tls" | "http" | "https" | "http2") {
+        tls.alpn = options.take("alpn").map(|value| value.split('|').map(String::from).collect());
+        tls.client_fingerprint = options.take("client-fingerprint");
+    }
+    if checks_certificate(kind) {
+        use crate::proxy::server_check::{ServerCheck, NAME, PIN};
+        tls.check = ServerCheck::new(PIN, options.take(PIN).as_deref(), options.take(NAME).as_deref())?;
+    }
     let layer = take_layer(&mut options)?;
     if let Some(why) = refused_layer(kind).filter(|_| layer.is_some()) {
         bail!(why);
@@ -640,13 +648,38 @@ fn parse_server_proxy(kind: &str, parts: &[&str], lenient: bool) -> Result<(Prox
     surge::refuse_missing(&left)?;
     // Around the protocol, from the inside out.
     let mut def = with_mux(def, mux)?;
-    if let Some(options) = tls.filter(|options| options.alpn.is_some() || options.client_fingerprint.is_some()) {
-        def = ProxyDef::TlsConfigured { inner: Box::new(def), options };
+    if tls != Default::default() {
+        def = ProxyDef::TlsConfigured { inner: Box::new(def), options: tls };
     }
     if let Some(egress) = egress {
         def = ProxyDef::Egress { inner: Box::new(def), egress };
     }
     Ok((with_udp(def, udp_disabled), left))
+}
+
+/// The kinds whose own TLS or QUIC handshake shows a server certificate. Juicity pins its chain in
+/// its own way; the certificate under ShadowTLS or REALITY is another site's.
+pub(crate) fn checks_certificate(kind: &str) -> bool {
+    matches!(
+        kind,
+        "trojan"
+            | "vmess"
+            | "vless"
+            | "socks5"
+            | "socks5-tls"
+            | "http"
+            | "https"
+            | "http2"
+            | "anytls"
+            | "hysteria"
+            | "hysteria2"
+            | "hy2"
+            | "tuic"
+            | "tuic-v5"
+            | "trust-tunnel"
+            | "trusttunnel"
+            | "masque"
+    )
 }
 
 /// Switches hold true or false, and none asks for what its protocol cannot do.

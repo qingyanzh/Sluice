@@ -282,6 +282,7 @@ fn parse_vless(body: &str) -> Result<LinkNode> {
         server: l.host,
         port: l.port,
     };
+    let def = pinned(def, q)?;
     Ok((l.name, def, l.query.unread()))
 }
 
@@ -300,6 +301,7 @@ fn parse_trojan(body: &str) -> Result<LinkNode> {
         server: l.host,
         port: l.port,
     };
+    let def = pinned(def, q)?;
     Ok((l.name, def, l.query.unread()))
 }
 
@@ -322,7 +324,16 @@ fn parse_anytls(body: &str) -> Result<LinkNode> {
         alpn: q.get("alpn").map_or_else(Vec::new, |s| s.split([',', '|']).filter(|s| !s.is_empty()).map(str::to_string).collect()),
         udp: !matches!(q.get("udp").map(String::as_str), Some("false" | "0")),
     };
+    let def = pinned(def, q)?;
     Ok((l.name, def, l.query.unread()))
+}
+
+/// The certificate a link pins (`pinSHA256`, Xray's `pcs`), around its node: without it a link
+/// that also says `insecure=1` would accept any server.
+fn pinned(def: ProxyDef, q: &Query) -> Result<ProxyDef> {
+    let Some((key, pin)) = ["pinsha256", "pcs"].into_iter().find_map(|key| Some((key, q.get(key).filter(|pin| !pin.is_empty())?))) else { return Ok(def) };
+    let check = crate::proxy::server_check::ServerCheck::new(key, Some(pin), None)?;
+    Ok(ProxyDef::TlsConfigured { inner: Box::new(def), options: crate::transport::TlsOptions { check, ..Default::default() } })
 }
 
 /// `host:20000-50000` / `host:443,8443` is a port-hopping spec; the first port stands in
@@ -398,6 +409,7 @@ fn parse_hy2(body: &str) -> Result<LinkNode> {
         server: l.host,
         port: l.port,
     };
+    let def = pinned(def, q)?;
     Ok((l.name, def, l.query.unread()))
 }
 

@@ -39,9 +39,9 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | VMess 旧头部 | 不写 `vmess-aead` 时用旧头部 | 不写时用 AEAD，旧头部要写 `alter-id` | 现在的服务端都要求 AEAD，按 Surge 的缺省反而连不上 | 不跟随 |
 | VLESS | Vision、REALITY、XHTTP、VLESS Encryption | 前三项有 | 加密是新功能，忽略它等于连不上 | Encryption 待做；遇到时跳过节点 |
 | `sni=off` | 不发送 SNI | TLS、Hysteria 2、TUIC 都支持（`transport.rs` 的 `sni_off`） | 原来把 `off` 当成域名发出去 | 已补 |
-| `server-cert-fingerprint-sha256` | 固定服务器证书 | 只有 Juicity 能固定证书链 | 自签证书的 Hysteria 2、TUIC 常用。只忽略时照常校验（连不上，但不会放宽）；与 `skip-cert-verify` 同写时忽略等于不校验，所以跳过节点 | 待做 |
-| `server-cert-verify-name` | 用另一个名字校验证书 | 忽略并说明，按 SNI 校验 | 少见；忽略后是更严 | 待做 |
-| `client-cert`、`ech-config` | 客户端证书、ECH | 没有；遇到时跳过节点 | 少见；忽略会连不上或暴露 SNI | 待需求 |
+| `server-cert-fingerprint-sha256` | 固定服务器证书，取代常规校验 | 相同，写法一致；另认 Clash 的 `fingerprint`、分享链接的 `pinSHA256` 与 `pcs`（`proxy/server_check.rs`）。只比对服务器自己的证书，不比对签发者 | 自签证书的 Hysteria 2、TUIC 常用。指纹不符一律拒绝，同时写了 `skip-cert-verify` 也不放宽；握手签名照常校验 | 已补 |
+| `server-cert-verify-name` | 用另一个名字校验证书 | 相同；写了 `skip-cert-verify` 时不起作用 | — | 已补 |
+| `client-cert`、`ech-config` | 客户端证书、ECH | 没有；遇到时跳过节点，节点页的订阅行写跳过数量，检查器写原因和节点名 | 少见；忽略会连不上或暴露 SNI | 待需求 |
 | `client-fingerprint` | 复刻 Safari 26、Chromium 155 的 ClientHello | `none` 或近似 Chrome（`transport.rs` 的 `tls_crypto_provider`） | `chromium-*` 按近似 Chrome 处理。逐字节复刻要换 TLS 库 | 不做 |
 | `alpn` | 逗号分隔 | 竖线分隔，两者都认 | 写法 | 已补 |
 | `block-quic` | `auto`、`on`、`off`、`adaptive`，缺省自动判断；另有全局开关 | `true`、`false`，缺省不拦（`NodeEgress`） | 写法已兼容。自适应可省去手动判断，但会让每个域名的首个 QUIC 请求失败一次 | 写法已补；自动判断待做 |
@@ -183,7 +183,6 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 
 1. Map Local 认 Surge 的空格分隔写法和 `tiny-gif`；URL 重写允许省略类型；`header-replace-regex`。Surge 模块里最常见。
 2. 正文重写的 jq。
-3. 证书指纹固定（`server-cert-fingerprint-sha256`），连同 `server-cert-verify-name`。
 4. 组级前置（整组经一个节点）；自动组临时指定或避开某节点。
 5. `[Ruleset 名称]` 段。
 6. REJECT-DROP，压住被拒后立刻重试的程序。

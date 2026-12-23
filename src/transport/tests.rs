@@ -77,7 +77,7 @@ fn imported_tls_options_offer_requested_alpn_without_replacing_the_verifier() {
     for skip in [false, true] {
         let transport = Transport::new("proxy.example".into(), 443, true, Some("tls.example".into()), skip, None).unwrap();
         let verifier = transport.tls_verifier.clone().unwrap();
-        let options = TlsOptions { alpn: Some(vec!["http/1.1".into(), "h2".into()]), client_fingerprint: Some("chrome".into()) };
+        let options = TlsOptions { alpn: Some(vec!["http/1.1".into(), "h2".into()]), client_fingerprint: Some("chrome".into()), ..Default::default() };
         let transport = transport.with_tls_options(&options).unwrap();
         assert!(Arc::ptr_eq(&verifier, transport.tls_verifier.as_ref().unwrap()));
         let (config, name) = transport.tls.unwrap();

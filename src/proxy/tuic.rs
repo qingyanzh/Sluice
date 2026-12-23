@@ -20,6 +20,8 @@ pub struct Tuic {
     password: String,
     sni: Option<String>,
     skip: bool,
+    /// Set by the router from the options around the node (`TlsOptions`).
+    pub check: crate::proxy::server_check::ServerCheck,
     alpn: Vec<String>,
     disable_sni: bool,
     heartbeat: Duration,
@@ -111,6 +113,7 @@ impl Tuic {
             password,
             sni: options.remove("sni"),
             skip: boolean(options.remove("skip-cert-verify"), "skip-cert-verify")?,
+            check: Default::default(),
             alpn,
             disable_sni: boolean(options.remove("disable-sni"), "disable-sni")?,
             heartbeat,
@@ -157,6 +160,7 @@ impl Tuic {
         };
         let mut tls = crate::proxy::trojan::quic_tls_config(self.skip, b"h3")?;
         tls.alpn_protocols = self.alpn.iter().map(|protocol| protocol.as_bytes().to_vec()).collect();
+        self.check.apply(&mut tls, self.skip)?;
         tls.enable_sni = !self.disable_sni;
         let mut client = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(tls)?));
         let mut transport = quinn::TransportConfig::default();
