@@ -233,10 +233,12 @@ struct RequestDuration<Content: View>: View {
     var held = false
     @ViewBuilder let content: (String) -> Content
     @Environment(\.pageActive) private var pageActive
+    private var now: Content { content(DashboardRequest.durationText(row.duration())) }
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1, paused: !row.open || held || !pageActive)) { _ in
-            content(DashboardRequest.durationText(row.duration()))
-        }
+        if row.open, !held, pageActive {
+            // From its start, so it turns with its own seconds and an update does not restart it.
+            TimelineView(.periodic(from: Date(timeIntervalSince1970: Double(row.startMs) / 1000), by: 1)) { _ in now }
+        } else { now }
     }
 }
 
