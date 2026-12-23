@@ -82,8 +82,8 @@ struct ConfigView: View {
                 Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
                 Button("历史版本…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                 Divider()
-                Button { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } } label: { CommandLabel(.exportBundle, inMenu: true) }
-                Button { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } } label: { CommandLabel(.restoreBundle, inMenu: true) }
+                Button { Task { await ProfileBundle.exportInteractively(core: core) } } label: { CommandLabel(.exportBundle, inMenu: true) }
+                Button { Task { await ProfileBundle.restoreInteractively(core: core); load() } } label: { CommandLabel(.restoreBundle, inMenu: true) }
                 Divider()
                 Button("刷新配置列表", systemImage: "arrow.clockwise") { core.refreshProfiles() }
             } label: { Label("更多", systemImage: "ellipsis") }

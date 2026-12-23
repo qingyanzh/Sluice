@@ -19,7 +19,11 @@ import SluiceMenuKit
 /// Restoring replaces the whole set rather than merging it: node, chain and group names are
 /// unique across all profiles, so two sets cannot simply be added together. Before anything
 /// changes, every profile in the bundle is checked by the core against the bundle's own node
-/// library, and the current set is copied to `.backup-<time>` beside the profiles.
+/// library, and the current set is copied to `.backup-<id>` beside the profiles.
+///
+/// The files are replaced all or none. A profile that fails the check does not stop that once the
+/// person has been told: it is restored as it was exported, only not opened. Leaving it out would
+/// lose it, from the set and often from this Mac, since the bundle is a copy of what is here.
 enum ProfileBundle {
     struct Manifest: Codable, Equatable {
         var format = 1
@@ -295,10 +299,11 @@ enum ProfileBundle {
     }
 
     /// Replaces the current set with `bundle`: `check` runs on each bundled profile first (an
-    /// error message stops everything), then the current files go to `.backup-<time>`.
+    /// error message stops everything, but for the profiles in `accepting`, known to fail), then
+    /// the current files go to `.backup-<id>`.
     /// Returns the backup folder.
     @discardableResult
-    nonisolated(nonsending) static func restore(_ bundle: Opened, into store: ProfileStore,
+    nonisolated(nonsending) static func restore(_ bundle: Opened, into store: ProfileStore, accepting: Set<String> = [],
                         publish: (Data?, URL) throws -> Void = { try ProfileFileEdits.write($0, to: $1) },
                         check: (URL) async -> String?) async throws -> URL {
         // Snapshot both sets before the first suspension. A check validates these
@@ -322,8 +327,8 @@ enum ProfileBundle {
             throw Failure(errorDescription: L("配置文件夹中已有内容不同的同名文件，未作任何修改。移走或改名后重试：") + taken.joined(separator: L("、")))
         }
         for name in bundle.manifest.profiles {
-            if let problem = await check(bundle.folder.appendingPathComponent(name + ".conf")) {
-                throw Failure(errorDescription: String(format: L("配置「%@」未通过检查，未作任何修改：%@"), name, problem))
+            if let problem = await check(bundle.folder.appendingPathComponent(name + ".conf")), !accepting.contains(name) {
+                throw Failure(errorDescription: String(format: L("配置「%@」未通过检查，未作任何修改：%@"), name, reason(problem)))
             }
         }
         let checkedEntries = try FileManager.default.contentsOfDirectory(at: bundle.folder, includingPropertiesForKeys: nil)
@@ -447,64 +452,145 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension ProfileBundle {
-    /// “导出配置包…”: asks where, then writes the bundle.
-    @MainActor static func exportInteractively(core: Core) async -> String? {
+    /// “导出配置包…”: asks where, writes the bundle, then says what it lacks and which of its
+    /// profiles do not pass the core's check now, rather than leave that to the day it is needed.
+    @MainActor static func exportInteractively(core: Core) async {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.zip]
         // A file name is a machine format (ISO 8601), not DisplayFormat's.
         let day = MachineFormat.isoDay(Date())
         panel.nameFieldStringValue = "Sluice 配置包 \(day).zip"
         panel.message = L("包含全部配置、节点库、节点选择、本地订阅文件，以及配置旁被引用的脚本、Map Local 文件、规则集、模块和密钥，不含 HTTPS 解密证书的私钥。其中有节点密码，脚本等文件也可能含私密内容，须妥善保管")
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        guard let binary = core.coreBinary else { return L("找不到 Sluice 内核") }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let leftOut = try await export(try core.profiles(), active: core.activeProfileName, to: url, references: references(by: binary))
+            guard let binary = core.coreBinary else { throw Failure(errorDescription: L("找不到 Sluice 内核")) }
+            let store = try core.profiles()
+            let leftOut = try await export(store, active: core.activeProfileName, to: url, references: references(by: binary))
             NSWorkspace.shared.activateFileViewerSelecting([url])
-            if !leftOut.isEmpty {
-                let alert = NSAlert()
-                alert.messageText = String(format: L("配置包已导出，%lld 个文件未包含"), leftOut.count)
-                alert.informativeText = L("仅包含配置文件夹内的文件。以下文件不在其中、不存在或过大，恢复到其他 Mac 后需自行放回：") + "\n" + leftOut.joined(separator: "\n")
-                alert.addButton(withTitle: L("好"))
-                alert.runModal()
-            }
-            return nil
-        } catch { return error.localizedDescription }
+            let unusable = await unusable(try store.names(), in: store.baseDirectory, check: check(by: binary))
+            if let report = exportReport(leftOut: leftOut, unusable: unusable) { say(report.title, report.text) }
+        } catch { failed(L("导出配置包"), error, core: core) }
     }
 
-    /// “从配置包恢复…”: asks for the file, says what will happen, checks and restores, then
-    /// moves the core to the restored set.
-    @MainActor static func restoreInteractively(core: Core) async -> String? {
+    /// “从配置包恢复…”: asks for the file, checks it, says what will happen, restores, then moves the
+    /// core to the restored set. Whatever stops it is said in a dialog: the bell alone left a click
+    /// on 替换 without an answer.
+    @MainActor static func restoreInteractively(core: Core) async {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.zip]
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        guard let binary = core.coreBinary else { return L("找不到 Sluice 内核") }
-        guard core.canChangeProfile else { return L("内核正在应用配置，稍后重试") }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
+            guard let binary = core.coreBinary else { throw Failure(errorDescription: L("找不到 Sluice 内核")) }
+            guard core.canChangeProfile else { throw Failure(errorDescription: L("内核正在应用配置，稍后重试")) }
             let bundle = try await open(url)
             defer { try? FileManager.default.removeItem(at: bundle.folder) }
-            let missing = try await missingFiles(bundle, in: try core.profiles(), references: references(by: binary))
+            let store = try core.profiles()
+            let missing = try await missingFiles(bundle, in: store, references: references(by: binary))
+            let unusable = await unusable(bundle.manifest.profiles, in: bundle.folder, check: check(by: binary))
+            let candidates = try usable(bundle.manifest, without: unusable)
             let alert = NSAlert()
             alert.messageText = L("用配置包替换全部配置")
-            alert.informativeText = String(format: L("配置包含 %lld 份配置（%@），创建于 %@。当前全部配置和节点库将先备份到配置文件夹的 .backup 文件夹，再被替换"),
-                                           bundle.manifest.profiles.count, bundle.manifest.profiles.joined(separator: L("，")),
-                                           DisplayFormat.dateTime(bundle.manifest.created))
-                + (missing.isEmpty ? "" : "\n\n" + L("配置引用的以下文件不在配置包和本机中，放回之前相关配置可能无法载入：") + "\n" + missing.joined(separator: "\n"))
+            alert.informativeText = question(bundle.manifest, missing: missing, unusable: unusable, opening: candidates[0])
             // Replacing every profile is destructive: 取消 is the default, 替换 marked destructive.
             alert.alertStyle = .warning
             alert.addButton(withTitle: L("替换")).hasDestructiveAction = true
             alert.addButton(withTitle: L("取消")).keyEquivalent = "\r"
             alert.buttons.first?.keyEquivalent = ""
-            guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-            let store = try core.profiles()
-            let backup = try await restore(bundle, into: store) { profile in
-                let (status, output) = await runTool(binary.path, ["check", "--structure", profile.path], timeout: 30)
-                return status == 0 ? nil : output.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let backup = try await restore(bundle, into: store, accepting: Set(unusable.map(\.name)), check: check(by: binary))
             _ = core.appendLog(level: "INFO", message: "已从配置包恢复配置，原配置已备份至 \(backup.path)")
-            let target = bundle.manifest.active.flatMap { bundle.manifest.profiles.contains($0) ? $0 : nil } ?? bundle.manifest.profiles[0]
-            if target == store.activeName { core.reload() } else { try await core.switchProfile(to: target) }
-            return nil
-        } catch { return error.localizedDescription }
+            core.refreshProfiles()
+            if candidates[0] == store.activeName { core.reload(); return }
+            // The profile in use may be gone with the old set: then any that opens will do.
+            let choices = bundle.manifest.profiles.contains(store.activeName) ? [candidates[0]] : candidates
+            var refusal: Error?
+            for name in choices {
+                do { try await core.switchProfile(to: name); break } catch { refusal = refusal ?? error }
+            }
+            if let refusal {
+                throw Failure(errorDescription: String(format: L("配置已恢复，但未能启用「%@」"), candidates[0]) + "\n" + refusal.localizedDescription)
+            }
+        } catch { failed(L("从配置包恢复"), error, core: core) }
     }
+
+    @MainActor private static func say(_ title: String, _ text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: L("好"))
+        alert.runModal()
+    }
+    /// In a dialog now, and on the bell for later.
+    @MainActor private static func failed(_ action: String, _ error: Error, core: Core) {
+        core.fail(action, message: error.localizedDescription)
+        say(NoticeCatalog.actionFailed(action, raw: nil).title, explanation(error.localizedDescription))
+    }
+    /// The core's refusal in words; the app's own message whole, with the profiles it lists.
+    static func explanation(_ raw: String) -> String {
+        CoreProblem.said(in: raw) == nil ? NoticeCatalog.peopleLines(raw) : NoticeCatalog.sentence(raw)
+    }
+
+    // MARK: profiles that do not pass the check
+
+    struct Unusable: Equatable {
+        let name: String
+        /// Why, in words.
+        let reason: String
+    }
+
+    /// The core's check of one profile file beside its node library: its output when it fails.
+    static func check(by binary: URL) -> (URL) async -> String? {
+        { profile in
+            let (status, output) = await runTool(binary.path, ["check", "--structure", profile.path], timeout: 30)
+            return status == 0 ? nil : output.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    nonisolated(nonsending) static func unusable(_ names: [String], in folder: URL, check: (URL) async -> String?) async -> [Unusable] {
+        var found: [Unusable] = []
+        for name in names {
+            if let output = await check(folder.appendingPathComponent(name + ".conf")) { found.append(.init(name: name, reason: reason(output))) }
+        }
+        return found
+    }
+
+    static func reason(_ output: String) -> String {
+        guard let problem = CoreProblem.said(in: output) else { return NoticeCatalog.shortReason(output) }
+        return (problem.line.map { String(format: L("第 %lld 行"), $0) + L("：") } ?? "") + NoticeCatalog.why(problem)
+    }
+
+    /// The profiles that can be opened after a restore, the one that was in use first. With none the
+    /// restore would leave nothing to run, so it does not begin.
+    static func usable(_ manifest: Manifest, without unusable: [Unusable]) throws -> [String] {
+        let broken = Set(unusable.map(\.name))
+        let names = manifest.profiles.filter { !broken.contains($0) }
+        guard !names.isEmpty else { throw Failure(errorDescription: L("配置包中没有能通过检查的配置，未作任何修改") + "\n" + list(unusable)) }
+        return names.filter { $0 == manifest.active } + names.filter { $0 != manifest.active }
+    }
+
+    static func question(_ manifest: Manifest, missing: [String], unusable: [Unusable], opening: String) -> String {
+        var parts = [String(format: L("配置包含 %lld 份配置（%@），创建于 %@。当前全部配置和节点库将先备份到配置文件夹的 .backup 文件夹，再被替换"),
+                            manifest.profiles.count, manifest.profiles.joined(separator: L("，")), DisplayFormat.dateTime(manifest.created))]
+        if !unusable.isEmpty {
+            parts.append(L("以下配置未通过检查，将原样恢复，修正后才能启用：") + "\n" + list(unusable))
+            if let active = manifest.active, active != opening { parts.append(String(format: L("导出时使用的「%@」不能启用，恢复后改用「%@」"), active, opening)) }
+        }
+        if !missing.isEmpty { parts.append(L("配置引用的以下文件不在配置包和本机中，放回之前相关配置可能无法载入：") + "\n" + missing.joined(separator: "\n")) }
+        return parts.joined(separator: "\n\n")
+    }
+
+    static func exportReport(leftOut: [String], unusable: [Unusable]) -> (title: String, text: String)? {
+        var parts: [String] = []
+        if !unusable.isEmpty { parts.append(L("以下配置未通过检查，已原样放入配置包，恢复后需修正才能启用：") + "\n" + list(unusable)) }
+        if !leftOut.isEmpty {
+            parts.append(L("仅包含配置文件夹内的文件。以下文件不在其中、不存在或过大，恢复到其他 Mac 后需自行放回：") + "\n" + leftOut.joined(separator: "\n"))
+        }
+        guard !parts.isEmpty else { return nil }
+        let title = unusable.isEmpty ? String(format: L("配置包已导出，%lld 个文件未包含"), leftOut.count)
+            : Localization.count("配置包已导出，%lld 份配置未通过检查", unusable.count)
+        return (title, parts.joined(separator: "\n\n"))
+    }
+
+    private static func list(_ unusable: [Unusable]) -> String { unusable.map { $0.name + L("：") + $0.reason }.joined(separator: "\n") }
 }
