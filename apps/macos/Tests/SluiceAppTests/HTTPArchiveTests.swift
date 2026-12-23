@@ -30,6 +30,41 @@ final class HTTPArchiveTests: XCTestCase {
         XCTAssertTrue(text.contains("Cookie"), "that there was one is still told")
     }
 
+    private func archive(_ url: String = "https://a.test/", request: [(String, String)] = [], response: [(String, String)] = []) -> HTTPArchive {
+        HTTPArchive(entries: [.init(id: 0, started: .distantPast, exchange: HTTPExchange(method: "GET", url: url, requestHeaders: request, status: 200, responseHeaders: response))])
+    }
+
+    func testEveryKindOfSignInHeaderIsFound() throws {
+        for name in ["api-key", "X-Goog-Api-Key", "X-Amz-Security-Token", "X-Access-Token", "X-XSRF-Token", "X-Amz-Signature", "Ocp-Apim-Subscription-Key", "X-Session-Id",
+                     "X-Client-Secret", "X-Password", "Private-Token", "apikey", "X-JWT-Assertion", "Authentication-Info"] {
+            for archive in [archive(request: [(name, "hunter2")]), archive(response: [(name, "hunter2")])] {
+                XCTAssertTrue(archive.hasSecrets, name)
+                XCTAssertFalse(String(decoding: try archive.json(redacting: true), as: UTF8.self).contains("hunter2"), name)
+                XCTAssertTrue(String(decoding: try archive.json(redacting: false), as: UTF8.self).contains("hunter2"), name)
+            }
+        }
+        let plain = archive("https://a.test/?q=1&page=2", request: [("Accept", "*/*"), (":authority", "a.test"), ("Sec-WebSocket-Key", "x"), ("Referer", "https://a.test/?q=2")],
+                            response: [("Access-Control-Allow-Credentials", "true"), ("Cache-Control", "no-store"), ("ETag", "x")])
+        XCTAssertFalse(plain.hasSecrets, "asked at every export, the question would be answered unread")
+    }
+
+    func testSignInDetailsInAddressesAreFoundAndLeftOut() throws {
+        for name in ["access_token", "api_key", "key", "X-Amz-Signature", "sig", "code", "client%5Fsecret"] {
+            let url = "https://a.test/x?a=%20b&\(name)=hunter2&c=d|e#top"
+            let archive = archive(url)
+            XCTAssertTrue(archive.hasSecrets, name)
+            let text = String(decoding: try archive.json(redacting: true), as: UTF8.self)
+            XCTAssertFalse(text.contains("hunter2"), name)
+            XCTAssertEqual(try HTTPArchive.read(Data(text.utf8)).entries[0].exchange.url, url.replacingOccurrences(of: "hunter2", with: "(removed)"), "the rest stays as it was")
+        }
+        // An address in a header, its fragment too.
+        for (name, value) in [("Referer", "https://a.test/?token=hunter2"), ("Location", "app://back#access_token=hunter2&state=1"), (":path", "/x?key=hunter2")] {
+            let archive = archive(request: [(name, value)])
+            XCTAssertTrue(archive.hasSecrets, name)
+            XCTAssertFalse(String(decoding: try archive.json(redacting: true), as: UTF8.self).contains("hunter2"), name)
+        }
+    }
+
     func testOtherFilesAreRefusedAndOddEntriesSkipped() throws {
         for text in ["", "[]", "{\"log\":{}}"] { XCTAssertThrowsError(try HTTPArchive.read(Data(text.utf8)), text) }
         let odd = #"{"log":{"entries":[{},{"request":{"method":"GET","url":"http://a/"},"time":1e99,"response":{"status":200,"content":{"size":9}}}]}}"#
