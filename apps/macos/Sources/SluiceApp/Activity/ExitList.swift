@@ -59,7 +59,6 @@ struct ExitList: View {
     /// Only what matches is listed (the page's search); empty lists everything.
     var filter = ""
     let showConnections: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(Core.self) private var core
     @PrivacySetting private var privacy
     @AppStorage("activity.flow.pinned") private var pinnedRaw = ""
@@ -102,7 +101,8 @@ struct ExitList: View {
         .accessibilityHidden(true)
     }
 
-    /// An exit nothing goes through and nothing is wrong with: kept in its place, faded, so the
+    /// An exit nothing goes through and nothing is wrong with: kept in its place, its figures and
+    /// bar faded (its name is still what one looks for), so the
     /// list does not jump as traffic comes and goes (leaving it out moved the rest).
     private func idle(_ exit: ExitFlowModel.Exit) -> Bool {
         let apps = leaving(exit)
@@ -138,18 +138,18 @@ struct ExitList: View {
                 speed(exit).frame(width: ExitColumns.speed, alignment: .trailing)
             }
             .font(DS.body).foregroundStyle(DS.ink).monospacedDigit().lineLimit(1)
+            .opacity(idle(exit) ? 0.5 : 1)
             .allowsHitTesting(false)
         }
         .padding(.horizontal, DS.cardPadding)
         .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
-        .opacity(idle(exit) ? 0.5 : 1)
         // The whole row chooses the exit; the apps in front of it choose themselves.
         .background {
             Button { pick(.exit(exit.id)) } label: {
                 Rectangle().fill(selected ? SystemMark.selection(activeWindow: false) : .clear).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(ExitReading.help(exit))
+            .appHelp(ExitReading.help(exit))
             .accessibilityLabel(ExitReading.spoken(exit, privacy: privacy))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
@@ -183,7 +183,9 @@ struct ExitList: View {
                 }
                 title.truncationMode(.middle)
             }
-            Text(verbatim: ExitReading.line(exit)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+            if let line = ExitReading.subtitle(exit) {
+                Text(verbatim: line).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+            }
         }
     }
 
@@ -216,56 +218,53 @@ struct ExitList: View {
         if let flag = ExitReading.flag(exit) {
             Text(verbatim: flag).font(DS.heroFigure).fixedSize()
         } else {
-            Image(systemName: ExitReading.symbol(exit) ?? "square.stack").font(DS.usageLead).foregroundStyle(DS.ink2).accessibilityHidden(true)
+            Image(systemName: ExitReading.symbol(exit) ?? Symbols.group).font(DS.usageLead).foregroundStyle(DS.ink2).accessibilityHidden(true)
         }
     }
 
     // MARK: menus
 
-    @ViewBuilder private func exitMenu(_ exit: ExitFlowModel.Exit) -> some View {
-        // One copy rule (`PrivacyDisplay`): a hidden kind is not copied, the item says why.
+    private func exitMenu(_ exit: ExitFlowModel.Exit) -> some View {
+        var set = CommandSet()
+        if exit.isDefault { set.set(.checkGuard) { Task { await core.refreshIPInfo(force: true) } } }
+        set.set(.showConnections) { showConnections() }
+        if case .guarded = exit.kind { set.set(.openGuard) { core.requestedPane = .egressGuard } }
+        if exit.id != ExitFlowModel.directID { set.set(.openPolicy) { core.requestedPane = .policy } }
         if let ip = exit.ip {
-            if privacy.isHidden(.exitIP) { Button(L("拷贝出口 IP（出口 IP 已隐藏）")) {}.disabled(true) }
-            else { Button(L("拷贝出口 IP")) { copyText(ip) } }
+            // One copy rule (`PrivacyDisplay`): a hidden kind is not copied, the item says why.
+            let hidden = privacy.isHidden(.exitIP)
+            set.set(.copyExit, enabled: !hidden, title: hidden ? "拷贝出口 IP（出口 IP 已隐藏）" : nil) { copyText(ip) }
         }
-        if exit.isDefault {
-            Button(L("重新检测出口")) { Task { await core.refreshIPInfo(force: true) } }
-        }
-        Button(L("在面板中查看连接")) { showConnections() }
-        if case .guarded = exit.kind {
-            Divider()
-            Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
-        }
-        if exit.id != ExitFlowModel.directID {
-            Button(L("在策略页打开")) { core.requestedPane = .policy }
-        }
+        return ContextCommands([.command(.checkGuard), .separator, .command(.showConnections), .command(.openGuard), .command(.openPolicy), .separator, .command(.copyExit)], set)
     }
 
-    @ViewBuilder private func appMenu(_ app: ExitFlowModel.App) -> some View {
-        Button(L("在面板中查看连接")) { showConnections() }
+    private func appMenu(_ app: ExitFlowModel.App) -> some View {
+        var set = CommandSet()
+        set.set(.showConnections) { showConnections() }
         if app.guarded {
-            Button(L("打开出口守护")) { core.requestedPane = .egressGuard }
+            set.set(.openGuard) { core.requestedPane = .egressGuard }
         } else if app.id != ExitFlowModel.unknownApp {
-            Divider()
             let pinned = ActivityExitFlowSection.set(pinnedRaw).contains(app.id)
-            Button(pinned ? L("取消始终显示") : L("始终显示")) {
+            set.set(.pinApp, title: pinned ? "取消始终显示" : nil) {
                 ActivityExitFlowSection.toggle(app.id, in: &pinnedRaw)
                 var hidden = ActivityExitFlowSection.set(hiddenRaw); hidden.remove(app.id)
                 hiddenRaw = hidden.sorted().joined(separator: "\n")
             }
-            Button(L("不再显示")) {
+            set.set(.hideApp) {
                 var hidden = ActivityExitFlowSection.set(hiddenRaw); hidden.insert(app.id)
                 hiddenRaw = hidden.sorted().joined(separator: "\n")
                 var pinned = ActivityExitFlowSection.set(pinnedRaw); pinned.remove(app.id)
                 pinnedRaw = pinned.sorted().joined(separator: "\n")
             }
         }
+        return ContextCommands([.command(.showConnections), .command(.openGuard), .separator, .command(.pinApp), .command(.hideApp)], set)
     }
 
     // MARK: apps
 
-    /// The apps' icons, at most three places: past three the last is a count that opens the panel.
-    /// Their names follow where the card has the room.
+    /// The apps' icons, at most three places, their names where the card has the room, then how
+    /// many are left out, which opens the panel. The count is in words; only between two icons and
+    /// the column's edge, where no words fit, is it “+3”.
     @ViewBuilder private func apps(_ exit: ExitFlowModel.Exit, columns: ExitColumns) -> some View {
         let all = leaving(exit)
         let count = all.named.count + all.folded
@@ -273,13 +272,18 @@ struct ExitList: View {
         let more = count - shown
         HStack(spacing: 4) {
             ForEach(all.named.prefix(shown), id: \.app.id) { item in chip(item.app, blocked: item.blocked) }
-            if more > 0 {
-                Button { showConnections() } label: { Text(verbatim: "+\(more)").font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit() }
-                    .buttonStyle(.plain).help(L("在面板中查看全部活动连接"))
-            }
             if columns.named, !all.named.isEmpty {
                 Text(verbatim: all.named.prefix(shown).map { ExitApp.name($0.app) }.joined(separator: L("、")))
                     .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 4).allowsHitTesting(false)
+            }
+            if more > 0 {
+                let words = shown > 0 ? Localization.count("其他 %lld 个应用", more) : Localization.count("%lld 个应用", more)
+                Button { showConnections() } label: {
+                    Text(verbatim: shown > 0 && !columns.named ? "+\(more)" : words)
+                        .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1).fixedSize()
+                }
+                .buttonStyle(.plain).padding(.leading, columns.named && shown > 0 ? 4 : 0).accessibilityLabel(Text(verbatim: words))
+                .appHelp(words + "\n" + L("在面板中查看全部活动连接"))
             }
         }
     }
@@ -296,7 +300,7 @@ struct ExitList: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .help(ExitApp.name(app) + "\n" + (blocked ? L("已被出口守护拦截") : L("在检查器中查看此应用")))
+        .appHelp(ExitApp.name(app) + "\n" + (blocked ? L("已被出口守护拦截") : L("在检查器中查看此应用")))
         .accessibilityLabel(Text(verbatim: ExitApp.name(app)))
         .contextMenu { appMenu(app) }
     }
@@ -313,7 +317,7 @@ struct ExitList: View {
     }
 
     private func pick(_ item: ActivitySelection) {
-        withAnimation(reduceMotion ? nil : DS.spring) { selection = selection == item ? nil : item }
+        withMotion(DS.spring) { selection = selection == item ? nil : item }
     }
 }
 

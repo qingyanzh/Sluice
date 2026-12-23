@@ -3,7 +3,14 @@ import Foundation
 import AppKit
 import UserNotifications
 
+struct ScriptConsoleLine: Decodable, Equatable {
+    let level: String
+    let text: String
+}
+
 struct ScriptRunStatus: Decodable, Equatable {
+    /// Tells a run from the others while the core lives; older cores send none, nor what follows `notes`.
+    var id: UInt64?
     let name: String
     let type: String
     let time_ms: UInt64
@@ -11,9 +18,30 @@ struct ScriptRunStatus: Decodable, Equatable {
     let outcome: String
     var error: String?
     var notes: [String] = []
+    /// What set it off: a request's address, a host, an event.
+    var trigger: String?
+    /// Where in the source `error` was thrown, counted from 1.
+    var line: Int?
+    var column: Int?
+    var console: [ScriptConsoleLine]?
+    var console_dropped: Int?
+    /// Its place in a list of runs.
+    var key: UInt64 { id ?? time_ms }
+    var date: Date { Date(timeIntervalSince1970: Double(time_ms) / 1000) }
+    /// The core's reasons people meet, in the app's language; a script's own words as they are.
+    var reason: String? {
+        switch error {
+        case "script timed out": L("超过时间上限，已停止")
+        case "scripting disabled": L("脚本已停用")
+        case "script queue full": L("等待运行的脚本过多")
+        case "request exceeds script max-size", "response exceeds script max-size": L("正文超过此脚本的上限")
+        case "request aborted by script", "response aborted by script": L("由脚本中止")
+        default: error
+        }
+    }
     var detailTitle: String { "\(name) · \(type) · \(DisplayFormat.elapsed(milliseconds: Int64(clamping: ms))) · \(outcomeLabel)" }
     var accessibilityDetails: String { ([detailTitle] + [error].compactMap { $0 } + notes).joined(separator: "\n") }
-    var outcomeLabel: String { switch outcome { case "done": L("已完成"); case "skipped": L("已跳过"); case "error": L("失败"); default: outcome } }
+    var outcomeLabel: String { switch outcome { case "done": L("已完成"); case "skipped": L("已跳过"); case "error": L("失败"); case "aborted": L("已中止"); default: outcome } }
 }
 
 struct ScriptStatus: Decodable, Identifiable, Equatable {
@@ -24,27 +52,26 @@ struct ScriptStatus: Decodable, Identifiable, Equatable {
     var pattern: String?
     var cronexp: String?
     var event_name: String?
+    var requires_body: Bool?
+    var binary_body_mode: Bool?
+    var full_header_mode: Bool?
+    var max_size: Int?
+    var timeout: Double?
+    var argument: String?
     var hash: String?
     var error: String?
     var last: ScriptRunStatus?
     /// Its latest runs, newest first (at most 20, kept across reloads; older cores send none).
     var history: [ScriptRunStatus]? = nil
+    /// The runs before the last one, newest first. The two come from one reading, yet the last is
+    /// left out by what it is, not by its place.
+    var earlierRuns: [ScriptRunStatus] { (history ?? []).filter { $0.key != last?.key } }
     var id: String { name }
     var condition: String { pattern ?? cronexp ?? event_name ?? "" }
     var canRun: Bool { type == "cron" && enabled }
     var lastError: String? { last?.error ?? error }
     var lastDate: Date? { last.map { Date(timeIntervalSince1970: Double($0.time_ms) / 1000) } }
-    var typeLabel: String {
-        switch type {
-        case "http-request": L("HTTP 请求")
-        case "http-response": L("HTTP 响应")
-        case "rule": L("规则脚本")
-        case "dns": "DNS"
-        case "event": L("事件")
-        case "cron": L("定时")
-        default: type
-        }
-    }
+    var typeLabel: String { ScriptKind(rawValue: type)?.title ?? type }
 }
 struct ScriptCatalog: Decodable { let enabled: Bool; let scripts: [ScriptStatus] }
 
@@ -93,15 +120,17 @@ extension APIClient {
 }
 
 extension Core {
-    func refreshScripts() async {
+    /// `quietly`: read again on a timer, where a missed reading is not worth a notice each time.
+    func refreshScripts(quietly: Bool = false) async {
         if state == .running, let api {
             let path = configPath, generation = controlGeneration
             do {
                 let catalog = try await api.scripts()
                 guard acceptsControlReply(path: path, generation: generation) else { return }
-                scriptStatus = catalog.scripts; scriptingEnabled = catalog.enabled
+                if scriptStatus != catalog.scripts { scriptStatus = catalog.scripts }
+                scriptingEnabled = catalog.enabled
             } catch {
-                guard acceptsControlReply(path: path, generation: generation) else { return }
+                guard !quietly, acceptsControlReply(path: path, generation: generation) else { return }
                 fail(L("读取脚本"), error)
             }
         } else {
@@ -111,18 +140,39 @@ extension Core {
     }
     func setScripting(_ on: Bool) async -> String? {
         let text = readConfig()
-        let error = Core.explain(await saveConfig(ConfigText.setGeneral("scripting", String(on), in: text), expected: text), as: "脚本设置未保存")
+        let error = Core.explain(await saveConfig(ConfigText.setGeneral("scripting", String(on), in: text), expected: text, undo: .named(on ? "启用全部脚本" : "停用全部脚本")), as: "脚本设置未保存")
         await refreshScripts(); return error
     }
-    func setScript(_ name: String, enabled: Bool) async -> String? {
+    /// The profile's scripts are switched in one edit; a module's in the core, until it restarts.
+    func setScripts(_ names: [String], enabled: Bool) async -> String? {
         let text = readConfig()
-        if let updated = ScriptProfile.setting(name, enabled: enabled, in: text) {
-            let error = Core.explain(await saveConfig(updated, expected: text), as: "脚本设置未保存")
-            await refreshScripts(); return error
+        let configured = Set(ScriptProfile.entries(in: text).map(\.name))
+        var failure: String?
+        let ours = names.filter(configured.contains), modules = names.filter { !configured.contains($0) }
+        if !ours.isEmpty {
+            failure = await editScripts(ScriptProfile.setting(ours, enabled: enabled, in: text), of: text, undo: enabled ? "启用脚本" : "停用脚本")
         }
-        guard let api, state == .running else { return L("模块脚本的开关在内核运行时可用") }
-        do { try await api.setScript(name, enabled: enabled); await refreshScripts(); return nil }
-        catch { return error.localizedDescription }
+        for name in modules {
+            guard let api, state == .running else { failure = L("模块脚本的开关在内核运行时可用"); break }
+            do { try await api.setScript(name, enabled: enabled) } catch { failure = error.localizedDescription }
+        }
+        await refreshScripts()
+        return failure
+    }
+    /// Saves an edit of the profile's scripts, which 编辑 → 撤销 takes back under `undo`.
+    func editScripts(_ updated: String, of text: String, undo: String) async -> String? {
+        guard updated != text else { return nil }
+        return Core.explain(await saveConfig(updated, expected: text, undo: .named(undo)), as: "脚本设置未保存")
+    }
+    /// Opens the script editor on the scripts page, whatever window asked.
+    func openScriptEditor(_ subject: ScriptEditorRequest.Subject) {
+        requestedScript = ScriptEditorRequest(subject: subject)
+        if let show = AppWindows.showPane { show(.scripts) } else { requestedPane = .scripts }
+    }
+    /// A new script for a captured request: its address as the pattern, the request as the sample.
+    /// `kind` is `.httpRequest` or `.httpResponse`; nothing is saved until the person does.
+    func newScript(from exchange: HTTPExchange, kind: ScriptKind) {
+        openScriptEditor(.fromRequest(ScriptFromRequest(exchange, kind: kind)))
     }
     func runScript(_ name: String) async -> String? {
         guard state == .running, let api else { return L("脚本在内核运行时执行") }

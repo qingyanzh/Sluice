@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The last row of a settings group edited in place (DNS, 代理服务, HTTPS 解密): how many settings
+/// The save bar of a page edited in place (DNS, 代理服务; `formSaveBar`): how many settings
 /// are changed, 还原, and 保存并应用 (⌘S; “保存” while the core is not running, since nothing is
 /// applied then). One batch of changes is written, and the core reloaded, once. Shown only while
 /// something is changed.
@@ -13,6 +13,7 @@ struct FormSaveRow: View {
     let running: Bool
     let revert: () -> Void
     let save: () -> Void
+    @Environment(Core.self) private var core
     /// Only the page on screen answers ⌘S: a page kept alive out of sight must not (a kept page's
     /// section saved its own stale copy of the profile).
     @Environment(\.pageActive) private var pageActive
@@ -20,7 +21,7 @@ struct FormSaveRow: View {
     var body: some View {
         HStack(spacing: DS.inline) {
             if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
+                Label(problem, systemImage: Verdict.attention.mark).foregroundStyle(Verdict.attention.color)
                     .font(DS.footnote).lineLimit(2)
             } else {
                 Text(verbatim: String(format: L("已修改 %@ 项"), DisplayFormat.count(changes))).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -28,13 +29,45 @@ struct FormSaveRow: View {
             Spacer(minLength: DS.inline)
             if saving { ProgressView().controlSize(.small) }
             Button(L("还原"), action: revert).disabled(saving)
-            Button(running ? L("保存并应用") : L("保存"), action: save)
+            Button(running ? L("保存并应用") : L("保存"), action: commit)
                 .keyboardShortcut(pageActive ? KeyboardShortcut("s", modifiers: .command) : nil)
                 .buttonStyle(ThemeButtonStyle(prominent: true))
-                .disabled(saving || problem != nil)
+                .disabled(saving || problem != nil || !core.canChangeProfile)
                 .appHelp(running ? L("写入当前配置并让内核重新载入") : L("写入当前配置，内核运行时生效"))
         }
         .transition(.opacity)
+    }
+
+    /// The field being typed in is finished first: left with the keyboard, it kept its own undo, and
+    /// ⌘Z took back the typing instead of the change just saved.
+    private func commit() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        save()
+    }
+}
+
+extension View {
+    /// `FormSaveRow` at the foot of a `WideForm`, over whatever part of the page is in view, while
+    /// something is unsaved or was refused. As the form's last row it was below the window's edge
+    /// just when a switch near the top read as if it were already in effect.
+    func formSaveBar(_ shown: Bool, error: String?, @ViewBuilder row: () -> FormSaveRow) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if shown || error != nil {
+                VStack(alignment: .leading, spacing: DS.gap) {
+                    if let error { ErrorText(raw: error) }
+                    if shown { row() }
+                }
+                // Its words and buttons on the lines of the cards' own.
+                .padding(.horizontal, DS.pageMargin + DS.formCardInset).padding(.vertical, DS.formRowInset)
+                .frame(maxWidth: DS.formMaxWidth)
+                .frame(maxWidth: .infinity)
+                .background(DS.tableGround)
+                .overlay(alignment: .top) { DS.hairline.frame(height: 1) }
+                .themeButtons()
+                .transition(.opacity)
+            }
+        }
+        .motion(DS.spring, value: shown)
     }
 }
 
@@ -58,6 +91,13 @@ extension Core {
     /// (a page left and come back to keeps what was typed). Nil when nothing is changed.
     func formDraft(_ page: String) -> [String: String]? { formDrafts["\(page)|\(configPath)"] }
     func setFormDraft(_ page: String, _ values: [String: String]?) { formDrafts["\(page)|\(configPath)"] = values }
+    /// A page's settings were saved in the profile at `path` as `value` gives them: only what was
+    /// typed since stays a draft. The page stays usable while it saves, and another profile may be
+    /// in use by the end.
+    func formSaved(_ page: String, path: String, as value: (String) -> String?) {
+        let left = formDrafts["\(page)|\(path)"]?.filter { value($0.key) != $0.value } ?? [:]
+        formDrafts["\(page)|\(path)"] = left.isEmpty ? nil : left
+    }
 }
 
 /// A table's column choices as stored data, in the app's store (`core.preferences`, as
@@ -99,16 +139,5 @@ extension Core {
             defaults.set(new, forKey: key)
             revision += 1
         }
-    }
-}
-
-/// A table's column choices (shown, order, widths) kept as stored data (`StoredData`), one key per
-/// view, for tables that do not fit columns to the width.
-enum StoredColumns {
-    static func binding<Row: Sendable>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
-        Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },
-                // Only a change: a table writes its customization back on its updates, and an equal
-                // write still changed the stored value and re-evaluated the view holding it.
-                set: { let next = (try? JSONEncoder().encode($0)) ?? Data(); if next != data.wrappedValue { data.wrappedValue = next } })
     }
 }

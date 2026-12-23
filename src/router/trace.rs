@@ -43,7 +43,7 @@ impl Router {
             json!({
                 "url": url,
                 "url_rewrite": rewrite,
-                "map_local": rewrites.local.iter().any(|map| map.matches(url)),
+                "map_local": rewrites.local_matches(url).next().is_some(),
                 "request_script": self.scripts.first_http("http-request", url).map(|s| s.name.clone()),
                 "response_script": self.scripts.first_http("http-response", url).map(|s| s.name.clone()),
             })

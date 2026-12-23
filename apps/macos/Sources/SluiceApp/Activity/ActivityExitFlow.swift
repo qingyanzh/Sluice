@@ -228,6 +228,12 @@ enum ExitReading {
             return route(plain) ?? nodeName(exit)
         }
     }
+    /// `line` where it adds to the name: an exit known only by its node's name is not named twice.
+    static func subtitle(_ exit: ExitFlowModel.Exit) -> String? {
+        let line = line(exit)
+        // Compared with the same spaces: a route's are unbreakable, a title's are not.
+        return unbroken(line) == unbroken(title(exit)) ? nil : line
+    }
     /// The core's names for what this row stands for: its node, or every folded one.
     static func nodes(_ exit: ExitFlowModel.Exit) -> [String] {
         if case .folded = exit.kind { exit.foldedIDs } else { [exit.id] }
@@ -296,9 +302,9 @@ enum ExitReading {
     /// flow), a node of no known region a globe.
     static func symbol(_ exit: ExitFlowModel.Exit) -> String? {
         switch exit.kind {
-        case .direct: "arrow.left.and.right"
+        case .direct: Symbols.direct
         case .folded: nil
-        default: flag(exit) == nil ? "globe" : nil
+        default: flag(exit) == nil ? Symbols.unknownRegion : nil
         }
     }
 }
@@ -314,7 +320,7 @@ extension ExitFlowTracker.Input {
     /// recent connections; DIRECT and REJECT are no node.
     static func attempts(_ connections: [Connection], now: Date) -> [String: Date] {
         var out: [String: Date] = [:]
-        for c in connections where !Outbound.isDirect(c.outbound) && !Outbound.isReject(c.outbound) {
+        for c in connections where !Outbound.isDirect(c.outbound) && Outbound.leaves(c.outbound) {
             let at = Date(timeIntervalSince1970: Double(c.endMs ?? c.startMs) / 1000)
             guard now.timeIntervalSince(at) < ExitFlowTracker.leaveAfter else { continue }
             out[c.outbound] = max(out[c.outbound] ?? .distantPast, min(at, now))

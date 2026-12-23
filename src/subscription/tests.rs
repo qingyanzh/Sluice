@@ -149,6 +149,27 @@ fn options<'a>(cfg: &'a Config, group: &str) -> Vec<&'a str> {
     cfg.groups.iter().find(|g| g.name == group).unwrap().options.iter().map(String::as_str).collect()
 }
 
+/// Surge's `underlying-proxy` was left off, and the node dialed straight from this Mac.
+#[tokio::test]
+async fn surge_nodes_keep_the_node_they_are_reached_through() {
+    let dir = library_dir("");
+    let surge = "[Proxy]\n前置 = trojan, f.example, 443, password=x\n\
+        落地 = ss, l.example, 443, encrypt-method=aes-128-gcm, password=x, underlying-proxy=前置 // exit\n\
+        经组 = trojan, g.example, 443, password=x, underlying-proxy=自动选择\n[Proxy Group]\n自动选择 = url-test, 前置\n";
+    std::fs::write(dir.join("c.conf"), surge).unwrap();
+    let cfg = load(&dir, "[Subscription]\nC = policy-path=c.conf\n[Proxy Group]\nP = select, use=C\n[Rule]\nFINAL,P\n").await.unwrap();
+    assert_eq!(options(&cfg, "P"), ["@C/前置", "@C/落地"]);
+    let chain = cfg.groups.iter().find(|g| g.name == "@C/落地").expect("reached through the other node");
+    assert_eq!((chain.kind.clone(), chain.options.clone()), (GroupKind::Relay, vec!["@C/前置".to_string(), "@C/落地#direct".to_string()]));
+    let skipped: Vec<_> = cfg.subscriptions[0].skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
+    assert_eq!(skipped, [("经组", "node-option:dialer-proxy")], "a policy group is not imported");
+    crate::router::Router::new(&cfg).unwrap().resolve("@C/落地").unwrap();
+
+    let pasted = manual_nodes(surge);
+    assert_eq!(pasted.chains, ["落地 = relay, 前置, 落地 直连"]);
+    assert_eq!(pasted.skipped.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["经组"]);
+}
+
 #[tokio::test]
 async fn a_subscription_keeps_its_dialer_chains_and_never_drops_one_silently() {
     let dir = library_dir("");
@@ -718,6 +739,26 @@ fn local_subscriptions_keep_loopback_nodes() {
             assert!(parse(&body).0.is_empty());
         }
     }
+}
+
+/// A pasted node on this Mac is taken, as a profile's own line is; a notice is told apart from
+/// text that holds nothing.
+#[test]
+fn pasted_loopback_nodes_are_taken_and_notices_named() {
+    for (text, line) in [
+        ("Local = socks5, 127.0.0.1, 1080\n", "Local = socks5, 127.0.0.1, 1080"),
+        ("trojan://p@localhost:8443#Relay\n", "Relay = trojan, localhost, 8443"),
+        ("proxies:\n- {name: V6, type: socks5, server: '::1', port: 1080}\n", "V6 = socks5, ::1, 1080"),
+    ] {
+        let out = manual_nodes(text);
+        assert!(out.nodes.len() == 1 && out.nodes[0].starts_with(line), "{:?}", out.nodes);
+        assert!(out.skipped.is_empty() && out.notices.is_empty());
+        let own = Config::parse(&format!("[Proxy]\n{}\n[Rule]\nFINAL,DIRECT\n", out.nodes[0])).unwrap();
+        assert_eq!(own.proxies.len(), 1);
+    }
+    let out = manual_nodes("剩余流量 10 GB = trojan, 127.0.0.1, 443, password=p\n");
+    assert!(out.nodes.is_empty() && out.skipped.is_empty());
+    assert_eq!(out.notices, ["剩余流量 10 GB"]);
 }
 
 #[tokio::test]

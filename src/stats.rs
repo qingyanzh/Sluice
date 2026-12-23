@@ -64,13 +64,49 @@ pub enum Kind {
     App,
 }
 
-/// The [`Kind::App`] key: the process name ("" when unknown), the node it left through and the
-/// policy that chose it, joined by a unit separator (no name contains one).
-pub fn app_key(process: &str, outbound: &str, policy: &str) -> String {
-    format!("{process}\u{1F}{outbound}\u{1F}{policy}")
+/// Whose bytes they are, told apart as the records of requests tell their clients: counted
+/// together under no name, Sluice's own requests were listed with no bytes.
+#[derive(Debug, PartialEq)]
+pub enum AppClient<'a> {
+    App(&'a str),
+    /// Sluice's own request.
+    Internal,
+    /// Another user's process on this Mac, which this core may not see.
+    Hidden,
+    /// Another device, by its address.
+    Device(&'a str),
+    Unknown,
+}
+impl<'a> AppClient<'a> {
+    /// Its part of the key: the process name, or a mark no name contains.
+    fn write(&self) -> String {
+        match self {
+            Self::App(name) => name.to_string(),
+            Self::Internal => "\u{1E}internal".into(),
+            Self::Hidden => "\u{1E}hidden".into(),
+            Self::Device(ip) => format!("\u{1E}device:{ip}"),
+            Self::Unknown => String::new(),
+        }
+    }
+    pub fn read(written: &'a str) -> Self {
+        match written.strip_prefix('\u{1E}') {
+            Some("internal") => Self::Internal,
+            Some("hidden") => Self::Hidden,
+            Some(rest) => rest.strip_prefix("device:").map_or(Self::Unknown, Self::Device),
+            None if written.is_empty() => Self::Unknown,
+            None => Self::App(written),
+        }
+    }
 }
 
-/// (process, node, policy, up, down) for every app seen so far, since the core started.
+/// The [`Kind::App`] key: the client, the node it left through and the policy that chose it,
+/// joined by a unit separator (no name contains one).
+pub fn app_key(client: &AppClient, outbound: &str, policy: &str) -> String {
+    format!("{}\u{1F}{outbound}\u{1F}{policy}", client.write())
+}
+
+/// (client as [`AppClient::read`] reads it, node, policy, up, down) for every app seen so far,
+/// since the core started.
 pub fn app_totals() -> Vec<(String, String, String, u64, u64)> {
     totals(Kind::App)
         .into_iter()

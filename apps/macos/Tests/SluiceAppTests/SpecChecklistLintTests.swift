@@ -25,6 +25,22 @@ final class SpecChecklistLintTests: XCTestCase {
         return types
     }
 
+    /// A sheet closes once its save is done, and what was typed during the save goes with it: a
+    /// sheet that cannot be closed while it saves cannot be typed in either. (The script editor
+    /// stays open and keeps such edits, `ScriptEditorModel.save`.)
+    func testSheetsAreNotEditableWhileTheySave() throws {
+        let flag = try NSRegularExpression(pattern: #"interactiveDismissDisabled\((\w+)\)"#)
+        var found: [String] = []
+        for (name, type) in try viewTypes(texts()) {
+            let body = String(type.body)
+            for match in flag.matches(in: body, range: NSRange(body.startIndex..., in: body)) {
+                let busy = String(body[Range(match.range(at: 1), in: body)!])
+                if !body.contains(".disabled(\(busy))") { found.append("\(name): \(busy)") }
+            }
+        }
+        XCTAssertEqual(found, [], "add .disabled(…) for the time of the save")
+    }
+
     // MARK: 6.9 崩溃
 
     /// Table rows a `Table` inserts (expanding a group, searching) and menu items are built

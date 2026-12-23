@@ -41,34 +41,37 @@ import XCTest
         XCTAssertEqual(columns.hidden(width: full - 1) { $0 == "b" ? .hidden : .automatic }, [], "a column people hid makes room")
     }
 
-    /// Widths recorded at another table width are dropped when the table is built again, so it fills.
-    func testWidthsRecordedAtAnotherWidthAreStale() {
-        XCTAssertFalse(FittedColumns<DashboardRequest>.isStale(recordedAt: 860, width: 860))
-        XCTAssertFalse(FittedColumns<DashboardRequest>.isStale(recordedAt: 860, width: 845), "a scroller's width does not rebuild the table")
-        XCTAssertTrue(FittedColumns<DashboardRequest>.isStale(recordedAt: 460, width: 860))
-        XCTAssertTrue(FittedColumns<DashboardRequest>.isStale(recordedAt: 0, width: 860), "unknown counts as stale")
-    }
-
     func testRequestsFitBesideTheInspectorAtTheMinimumPanelWidth() {
         let width: CGFloat = 680 - DS.panelInspectorWidth
         let fit = DashboardRequestsView.columns
         let hidden = fit.hidden(width: width) { _ in .automatic }
         let shown = fit.columns.filter { !hidden.contains($0.id) }
         XCTAssertEqual(shown.map(\.id), ["time", "client", "url"])
-        XCTAssertLessThanOrEqual(shown.reduce(TableColumnFit.margins) { $0 + $1.ideal + TableColumnFit.spacing }, width,
+        // The address then takes what is left, no less than its minimum.
+        XCTAssertLessThanOrEqual(shown.reduce(TableColumnFit.margins) { $0 + ($1.id == "url" ? NativeRequestTable.minimum["url"]! : $1.ideal) + TableColumnFit.spacing }, width,
                                  "the required columns must leave room for an always-visible scroller")
     }
 
-    func testTheHeaderMenuKeepsWhatPeopleAskedFor() {
-        var stored = TableColumnCustomization<DashboardRequest>()
-        stored[visibility: "rule"] = .hidden
-        let fit = FittedColumns(stored: stored, fitted: ["downRate"])
-        XCTAssertEqual(fit.shown[visibility: "downRate"], .hidden)
-        var shownByName = fit.shown
-        shownByName[visibility: "downRate"] = .automatic
-        XCTAssertEqual(fit.receiving(shownByName)[visibility: "downRate"], .visible, "shown from the menu while fitted: kept shown")
-        XCTAssertEqual(fit.receiving(fit.shown)[visibility: "downRate"], .automatic, "still fitted: people's choice unchanged")
-        XCTAssertEqual(fit.receiving(fit.shown)[visibility: "rule"], .hidden)
+    /// The address has room for a host and a path's end before any column that can give way shows,
+    /// and in English no title of a column shown is wider than the column.
+    @MainActor func testTheAddressComesBeforeTheOtherColumnsAndTitlesFit() throws {
+        for width: CGFloat in [500, 668, 800, 970, 1200] {
+            let fit = DashboardRequestsView.columns, hidden = fit.hidden(width: width) { _ in .automatic }
+            let others = fit.columns.filter { !hidden.contains($0.id) && $0.id != "url" }
+            guard others.count > 2 else { continue }
+            let room = width - fit.ends - fit.between - others.reduce(0) { $0 + $1.ideal + fit.between }
+            XCTAssertGreaterThanOrEqual(room, 220, "\(width)")
+        }
+        try EnglishFixture.run {
+            for fit in [DashboardRequestsView.columns, DashboardRequestsView.activeColumns].map(NativeRequestTable.titled) {
+                for column in fit.columns where column.hide != nil || column.id == "downRate" {
+                    let title = try XCTUnwrap(NativeRequestTable.titlesByID.first { $0.id == column.id }).title
+                    XCTAssertGreaterThanOrEqual(column.ideal, CardHeaderCell.width(of: title, sorts: true), title)
+                }
+            }
+            XCTAssertEqual(L(NativeRequestTable.title("client", "客户端")), "Client")
+            XCTAssertEqual(L("客户端"), "Clients")
+        }
     }
 
     /// The clip view's frame changes while AppKit lays the scroll view out; the table changes its

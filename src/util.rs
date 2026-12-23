@@ -275,6 +275,17 @@ pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
         .map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Dns, crate::connection_failure::Stage::Target).wrap(e))
 }
 
+/// A name's addresses with its IPv4 ones always among them, when it has any. Connecting takes
+/// whichever family answers first and gives the other a moment; a rule on IPv4 ranges that
+/// depended on that moment sent the same name different ways. Empty when nothing resolved.
+pub(crate) async fn resolve_both(host: &str, port: u16) -> Vec<IpAddr> {
+    let mut found: Vec<IpAddr> = resolve(host, port).await.unwrap_or_default().into_iter().map(|address| address.ip()).collect();
+    if !found.is_empty() && !found.iter().any(IpAddr::is_ipv4) && (crate::dns::active() || !egress_dns().is_empty()) {
+        found.extend(crate::dns::resolver().lookup_v4(host).await.unwrap_or_default());
+    }
+    found
+}
+
 async fn resolve_inner(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     if let Some(ip) = crate::script::pinned(host, port) {
         return Ok(vec![SocketAddr::new(ip, port)]);
@@ -333,19 +344,35 @@ pub(crate) async fn connect_proxy_tcp(host: &str, port: u16) -> Result<TcpStream
     connect_tcp_addresses(host, port, addrs, true).await.map_err(|e| tag(e, Stage::Node, Code::Connect))
 }
 
+/// A socket ready to connect to `dest`. One to this core's own proxy port is given its local
+/// address before it connects, so the listener can already recognise it as it accepts.
+fn first_hop_socket(dest: &SocketAddr) -> std::io::Result<TcpSocket> {
+    let socket = egress_tcp(dest)?;
+    bind_egress(SockRef::from(&socket), dest)?;
+    if crate::self_dial::is_own(dest) {
+        socket.bind(SocketAddr::new(dest.ip(), 0))?;
+        crate::self_dial::dialing(socket.local_addr()?);
+    }
+    Ok(socket)
+}
+
 /// `node`: the destination is a node server (a first hop every proxied connection shares).
 async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>, node: bool) -> Result<TcpStream> {
     // Unreachable IPv6 would only fail; with IPv4 there too, start IPv4 without the stagger.
     if addrs.iter().any(|a| a.is_ipv4() || !ipv6_unroutable(a)) {
         addrs.retain(|a| !ipv6_unroutable(a));
     }
+    if addrs.iter().any(crate::self_dial::loops) {
+        use crate::connection_failure::{Code, Failure, Stage};
+        let stage = if node { Stage::Node } else { Stage::Target };
+        return Err(Failure::new(Code::Denied, stage).error(format!("{host}:{port} is Sluice's own proxy port: the connection loops back")));
+    }
     if addrs.iter().any(SocketAddr::is_ipv4) && addrs.iter().any(SocketAddr::is_ipv6) {
         let mut attempts = tokio::task::JoinSet::new();
         for (index, address) in addrs.iter().copied().take(16).enumerate() {
             attempts.spawn(with_binding(binding(), async move {
                 tokio::time::sleep(Duration::from_millis(index as u64 * 200)).await;
-                let socket = egress_tcp(&address)?;
-                bind_egress(SockRef::from(&socket), &address)?;
+                let socket = first_hop_socket(&address)?;
                 tokio::time::timeout(CONNECT_TIMEOUT, socket.connect(address))
                     .await
                     .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "connection timed out"))?
@@ -374,8 +401,7 @@ async fn connect_tcp_addresses(host: &str, port: u16, mut addrs: Vec<SocketAddr>
     }
     let mut last = anyhow!("{host}: no addresses");
     for addr in addrs {
-        let sock = egress_tcp(&addr)?;
-        bind_egress(SockRef::from(&sock), &addr)?;
+        let sock = first_hop_socket(&addr)?;
         match tokio::time::timeout(CONNECT_TIMEOUT, sock.connect(addr)).await {
             Ok(Ok(s)) => {
                 note_first_hop_reached(&addr);

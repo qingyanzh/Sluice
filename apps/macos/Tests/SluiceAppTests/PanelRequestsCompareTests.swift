@@ -134,7 +134,6 @@ final class PanelRequestsCompareTests: XCTestCase {
                     if let id = item.selected { core.requestFocus = RequestFocus(requestID: id, host: "") }
                     let page = PanelView(pinned: .recent)
                         .environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN"))
-                        .environment(\.pageWidth, width)
                         .foregroundStyle(DS.ink).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still)
                     let host = NSHostingView(rootView: page)
                     let window = SnapshotBaseline.window(width: width, height: 640)
@@ -252,7 +251,7 @@ final class PanelRequestsCompareTests: XCTestCase {
             .background(Backdrop())
             .navigationTitle("面板").hidingSystemToolbarTitle().themeRoot().tint(DS.accent)
             .frame(minWidth: 680, minHeight: 480)
-            .modifier(PanelWidthReader())
+            
             .environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")))
         controller.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: controller)
@@ -298,12 +297,3 @@ final class PanelRequestsCompareTests: XCTestCase {
     }
 }
 
-/// The panel window's width, as `PanelWindow` passes it down.
-private struct PanelWidthReader: ViewModifier {
-    @State private var pageWidth: CGFloat = .infinity
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
-            .environment(\.pageWidth, pageWidth)
-    }
-}

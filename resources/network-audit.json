@@ -26,6 +26,13 @@
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
+          "async",
+          "actions",
+          "Task {",
+          1,
+          "2d4866b2c9518748c57b4da03dccb1da26241aa84caa971341bcb8fc70a58c3f"
+        ],
+        [
           "system-write",
           "actions",
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)",
@@ -122,7 +129,7 @@
         [
           "async",
           "exitMenu",
-          "Button(L(\"重新检测出口\")) { Task { await core.refreshIPInfo(force: true) } }",
+          "if exit.isDefault { set.set(.checkGuard) { Task { await core.refreshIPInfo(force: true) } } }",
           1,
           "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
         ]
@@ -271,16 +278,16 @@
         [
           "async",
           "revealNode",
-          "Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L(\"导出配置包\"), message: error) } }",
+          "Task { await ProfileBundle.exportInteractively(core: self) }",
           1,
-          "6fd09e5605f69ae87a69d841a2bb6b7d44e4ac5632f1a2ab9abefc94a73e3d75"
+          "58b5ee931c7b2d52b03453c12a0f182aa260f618b7442faaf3d13c33c7538dfe"
         ],
         [
           "async",
           "revealNode",
-          "Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L(\"从配置包恢复\"), message: error) } }",
+          "Task { await ProfileBundle.restoreInteractively(core: self) }",
           1,
-          "b591e525d5e94050cd503c80bda4e7faa03c37105abdf4117c41b0ae560d2a21"
+          "f6da9e9be9856d2cee708fd0739ca2a992557cc077a5ef7542a46082f7516812"
         ],
         [
           "async",
@@ -754,6 +761,20 @@
         ],
         [
           "callback",
+          "check",
+          "func check() { DispatchQueue.main.async { [weak self] in self?.reveal() } }",
+          1,
+          "554dbf333b33835e837d2532e2600cfe1c1126f1de74c859e3baa39986a21c6b"
+        ],
+        [
+          "callback",
+          "list",
+          "resized = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
+          1,
+          "24ae6d9780a984b5ba2402363b153d8e42ce0d22de54380241a249d736f621a5"
+        ],
+        [
+          "callback",
           "viewDidMoveToWindow",
           "firstKey = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in",
           1,
@@ -808,10 +829,10 @@
       "sites": [
         [
           "callback",
-          "resized",
+          "changed",
           "DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in",
           1,
-          "ed2657d78c9b748beffa430eb641cc1011774afcb2ff73e2841d012715484f0e"
+          "98e06242e043f9f297ea883eff7a36d8a06fd139fa95ad16860436b458885906"
         ],
         [
           "callback",
@@ -837,16 +858,23 @@
         [
           "callback",
           "viewDidMoveToWindow",
-          "NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in",
+          "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in",
           1,
-          "cfa0e5cbc93e254d67f3fa14d501c19c496e50b9767dba2b271042695e563ce5"
+          "1b54d63c5bc6c2cbc3eec835aa729818758061ca628954c98990001aebb3a9e5"
         ],
         [
           "callback",
           "viewDidMoveToWindow",
-          "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in",
+          "tokens.append(NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main) { [weak self] note in",
           1,
-          "8acfb7abae7d113845754607660e065691c557e8379ac229c4676d7f727fa915"
+          "9149522443568d894fa3358667a4f0724a9bcea9a3ae6bb0fe578841bbd946bf"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "tokens.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in",
+          1,
+          "78236ce6b8d4d728bd02217ab433d26f2b43d20399d0b876cecf49b0ba1b19c1"
         ]
       ]
     },
@@ -1176,7 +1204,7 @@
           "followTemplateRenames",
           "Task { @MainActor in",
           1,
-          "ccd375d052963da2d8fc7c06a1b3de6df91b1f0494ef9eabd5439a0fa0bcc3b0"
+          "6f05f77cc2554b7e14d668408eb5ba838c1636fed1e40e5fdc5c2940fc756f4a"
         ],
         [
           "async",
@@ -1311,6 +1339,13 @@
       "sites": [
         [
           "async",
+          "finishAdoptedTakeover",
+          "Task {",
+          1,
+          "7e6e11c4032f948c3f8498956a60291129451cbff813614aaff3b7b67e6beb3e"
+        ],
+        [
+          "async",
           "recoverTakeover",
           "let attempt = Task { () -> String? in",
           1,
@@ -1398,19 +1433,6 @@
           "ipRegionTranslationTasks[family] = Task { [weak self] in",
           1,
           "ff7b379b8686a95833ae9a6e7fa3b98bb9059bb51562f6ba3ae7f19dbb8c5697"
-        ]
-      ]
-    },
-    "apps/macos/Sources/SluiceApp/Core/HTTPExchange.swift": {
-      "owner": "HTTPExchange",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "network-request",
-          "replay",
-          "let (bytes, response) = try await session.bytes(for: request)",
-          1,
-          "e06b119a94e89f01f6a5093f0b3b70867d5ff85c2eab019479ebdca2830f434d"
         ]
       ]
     },
@@ -1514,6 +1536,88 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/DesignSystem/CardTable.swift": {
+      "owner": "CardTable",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "reloadData",
+          "DispatchQueue.main.async { [weak self] in self?.hover(self?.window?.mouseLocationOutsideOfEventStream) }",
+          1,
+          "67306a2076538876debd0932cd724ea204b7538c1c294b25d591dea523f255c9"
+        ],
+        [
+          "callback",
+          "tableView",
+          "DispatchQueue.main.async { [weak self] in if let self, carried.isEmpty { bringBack(); measure() } }",
+          1,
+          "d28ec0a61a81df97f160925ea7ecb86ac36f5deff384a835442a624bf7900441"
+        ],
+        [
+          "callback",
+          "tableView",
+          "DispatchQueue.main.async { [weak self] in self?.parent.sortKey?.wrappedValue = first.ascending ? key : key + \"-desc\" }",
+          1,
+          "125f650a2e80b6feac2d6171ac9f4a6cc960066a369e08a4ed2c4ed47983c2b1"
+        ],
+        [
+          "callback",
+          "tableViewColumnDidResize",
+          "DispatchQueue.main.async { [weak self] in self?.fitColumns() }",
+          1,
+          "45bac19579515696d296d3b334f6effdd37f818a7409799d94a37acb859a8242"
+        ],
+        [
+          "callback",
+          "tableViewSelectionDidChange",
+          "DispatchQueue.main.async { [weak self] in",
+          1,
+          "17fba77b1a64fd4f2313ded28c6f1460a576b2e2b27928ca8fbc32c7fc32789d"
+        ],
+        [
+          "callback",
+          "update",
+          "DispatchQueue.main.async { [weak self] in self?.reveal(row); binding.wrappedValue = nil }",
+          1,
+          "9383177b9e78267d0efcc279f0e597fae6a4e4fb2aba772ef81d1ad61a283a01"
+        ],
+        [
+          "callback",
+          "update",
+          "else if !scroll.isHidden { DispatchQueue.main.async { [weak self] in self?.leave() } }",
+          1,
+          "37f232991d0f818277c89ffa92926a564d341193be291702c397604df55deb6b"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "clipObservers = [NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in",
+          1,
+          "f0ee5590df936970dcda7d49061b812ecca99e112d190fcfb3f5df78ade401e1"
+        ],
+        [
+          "callback",
+          "viewDidMoveToSuperview",
+          "else { DispatchQueue.main.async { self?.owner?.fitColumns() } }",
+          1,
+          "4428cad05725a4b0c6fa47a6b3a54a008a50195fe71a611d0970893dd2106f45"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/DesignSystem/DesignSystem.swift": {
+      "owner": "DesignSystem",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "system-write",
+          "notRunning",
+          ": Self(icon: Symbols.notRunning, title: \"Sluice 未运行\", detail: detail, action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
+          1,
+          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/DesignSystem/ListReorder.swift": {
       "owner": "ListReorder",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -1588,9 +1692,9 @@
         [
           "async",
           "_body",
-          "Task {",
+          ".task { if startsFocused { focused = true } }",
           1,
-          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
+          "b5654acf6ec948d6e1cc56fc44fc4f037554eb08edab482a51ab34ad9a77f82a"
         ],
         [
           "async",
@@ -1612,6 +1716,13 @@
           "let text = await Task.detached { () -> String? in",
           1,
           "9a0e92caac6e9f50de38b4599f660c4b6abb2dc1720239be649f9fd7e0fcbe8a"
+        ],
+        [
+          "async",
+          "sheetFooterEdges",
+          "Task {",
+          1,
+          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
         ]
       ]
     },
@@ -1654,6 +1765,13 @@
       "sites": [
         [
           "async",
+          "bar",
+          ".task(id: id) {",
+          1,
+          "97e8d0097dab3b71b6efe726c7237966a286e82f3093fea418a4c2a9e9cd6f22"
+        ],
+        [
+          "async",
           "body",
           "Task { @MainActor in await core.undo(offer) }",
           1,
@@ -1661,17 +1779,24 @@
         ],
         [
           "async",
-          "undo",
-          ".task(id: offer.id) {",
+          "forget",
+          ".task(id: failure.id) { AccessibilityNotification.Announcement(failure.title + L(\"，\") + failure.reason).post() }",
           1,
-          "227d3142de5469a6c8bc5357a49dd2cdcf520f14758de8fce05af64fe34be0e4"
+          "cc83d31e93a988196fce050c08028be00cce6790102d0559dd2586026538ee16"
         ],
         [
           "async",
-          "undo",
+          "forget",
           "Button(\"撤销\") { Task { await core.undo(offer) } }",
           1,
           "d4cf4e906d9ece92063400f9ae95909527a06b1debd24f57c7f41c4d0e13483b"
+        ],
+        [
+          "async",
+          "queueReplay",
+          "Task {",
+          1,
+          "3482d27c5f907e0122d81baf1ab7f232a34ca973c6c3ee2b1111c6f5fe32f984"
         ]
       ]
     },
@@ -1770,7 +1895,7 @@
         [
           "async",
           "addDomain",
-          "Button(saving ? L(\"正在保存…\") : L(isNew ? \"添加\" : \"保存\")) { Task { await commit() } }",
+          "enabled: problem == nil && !saving, cancel: cancel) { Task { await commit() } }",
           1,
           "f19ff5e3b9809a3b5d18bb4cba75229ebfa0869d568d72d3d1b0fb458fb7b1bd"
         ]
@@ -1916,14 +2041,14 @@
           "file",
           "Task {",
           1,
-          "e3c239edccff5b9c91f358d98865cecc72c79265c386467aa28adebb5a0e3713"
+          "8edacf6ec4fcaab6ab8329d1318d8401d7de22215d6706e83f594c739876a20c"
         ],
         [
           "async",
           "file",
-          "if let entry = removing { Task { error = await core.updateGuard { $0.entries.removeAll { $0.name == entry.name } } } }",
+          "if let request = removing { Task { error = await core.updateGuard(path: request.path) { $0.entries.removeAll { $0.name == request.entry.name } } } }",
           1,
-          "df0eb5d170945d43781ea8ab12a017d7655ff6aa89a239ba2265b6d2c81fca66"
+          "5bd398835727ac51058301a7d369f79350d66a9e914629d81a1a020d8f2bd7e4"
         ],
         [
           "async",
@@ -1941,10 +2066,10 @@
         ],
         [
           "callback",
-          "toolbarItems",
-          "pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },",
+          "shown",
+          "pickApp: { adding = nil; DispatchQueue.main.async { picking = anchor } },",
           1,
-          "01ae1d49a0c74ee5a366514cca258ac8c4e16fdef36c8fd23ba123a601caf081"
+          "dc6b122886639563aefb9329824b34927882334c10e07252280509455bf02b00"
         ]
       ]
     },
@@ -2629,7 +2754,7 @@
           "delete",
           "Task {",
           1,
-          "af6e20025c6bc20168c29c45cf2c46f562dfc650a354e9d8990538997550da9d"
+          "549fd5e5d85580bc9f7eefc56b0c8f8708ef2678c038b48f8ce1162d896dc404"
         ],
         [
           "async",
@@ -2662,9 +2787,9 @@
         [
           "async",
           "sourceCommands",
-          "Task { removeError = await core.removeEntry(name, isSubscription: true); refresh() }",
+          "Task { removeError = await core.removeEntry(name, isSubscription: true, path: path); refresh() }",
           1,
-          "273e2d6b86dbe369920a0627f9c0dd4fb0fb88eec57a8e0113589e297e26e0d5"
+          "d1ad079bbdeddbaf90ab53c285cf6d134d4bf57cb0e7f45ce5da03c356ab5348"
         ]
       ]
     },
@@ -2742,7 +2867,7 @@
         [
           "async",
           "section",
-          "Button(selection.selected.isEmpty ? L(\"检测\") : L(\"检测 \\(selection.selected.count) 个节点\")) { measuring?.cancel(); measuring = Task { await measure() } }",
+          "SheetMainButton(selection.selected.isEmpty ? L(\"检测\") : L(\"检测 \\(selection.selected.count) 个节点\")) { measuring?.cancel(); measuring = Task { await measure() } }",
           1,
           "d17ed9ee3633ac89892b6d823aeacf75351e3ac8dad7ac94b45ff48dd51e7fea"
         ],
@@ -2796,9 +2921,9 @@
         [
           "callback",
           "tableViewSelectionDidChange",
-          "DispatchQueue.main.async { [weak self] in if let self, self.parent.selection != ids { self.parent.selection = ids } }",
+          "DispatchQueue.main.async { [weak self] in",
           1,
-          "53e4c9bd5a3b960b80fb91bdc43bf1e47ec7d47a4d90177b0c3f871d0a2d9564"
+          "d406a966a1ed3929628ca7d855d9c7cee9d2ac8ef996536c40e36e867d422e74"
         ],
         [
           "callback",
@@ -2885,16 +3010,16 @@
         [
           "async",
           "sheets",
-          "Task { error = await core.removeEntry(source.name, isSubscription: true); refresh() }",
+          "Task { error = await core.removeEntry(source.name, isSubscription: true, path: core.configPath); refresh() }",
           1,
-          "25544e1e73eb836fb3a9241b184aa59b8746969c29417d2f29a2ce85a2a2da88"
+          "34a232f2baeee20fa61e7a209241f8c6c4705632fba761927866d17fdd90bdf4"
         ],
         [
           "async",
           "update",
           "Task {",
           1,
-          "cf9b693114bc4f6a852c0314e4d89375308b936067640628f260153eb6716684"
+          "37bfb6217ceec4372e64c92a124e6fcba18990bbfe17e683712952f9d0d39f67"
         ]
       ]
     },
@@ -2907,7 +3032,7 @@
           "shown",
           ".task(id: items.map(\\.id)) {",
           1,
-          "744144f0be047dbd0879bc18c3bc129c237bc9b022702ce436c22026a0864647"
+          "7abaa4bbd293b798366e78198cac30d3b027ea3f001bb5e5b3c7a99a003dcda1"
         ],
         [
           "async",
@@ -2931,10 +3056,137 @@
       "sites": [
         [
           "async",
-          "sorted",
+          "quiet",
           ".task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\\.name)) }",
           1,
           "ac245c5f9a2a5cec0cfac7032635144fe423dce73cf4dbed2c078f7d0cbbe2a3"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/Breakpoints.swift": {
+      "owner": "Breakpoints",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "change",
+          "private func change(_ points: [Breakpoint]) { Task { await model.set(points) { core.api } } }",
+          1,
+          "8d0fa7d8644b1694b04f8fe6bc85e6b65e1a13f2544472b0dd78d1ce1deb0318"
+        ],
+        [
+          "async",
+          "send",
+          "private func send(_ held: HeldMessage, _ body: [String: Any]) { Task { _ = await model.answer(held, body, api: core.api) } }",
+          1,
+          "3781702ceeaf07ed7fced739922cfaedbda04bdba3fb5c0037016b54edbf48b7"
+        ],
+        [
+          "async",
+          "set",
+          "reading = Task { [weak self] in",
+          1,
+          "860e55c034341431d15a991c298afcad5638b228c2d23899470a219292867c05"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/CodeText.swift": {
+      "owner": "CodeText",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "show",
+          "DispatchQueue.main.async { if binding.wrappedValue != count { binding.wrappedValue = count } }",
+          1,
+          "2d2f695ee20701e2df7cb0468b3a2caafebd455118f9f51ec1446aacd5d72332"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/ExchangeDiff.swift": {
+      "owner": "ExchangeDiff",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "add",
+          ".task {",
+          1,
+          "73ecd7f10837701ed6a176945ed54c2648de4a92d5c76fc86a349bacf20f3d2e"
+        ],
+        [
+          "async",
+          "add",
+          "diff = await Task.detached(priority: .userInitiated) { ExchangeDiff(first, second) }.value",
+          1,
+          "13fe016463d065e92bf8d9d312d788c1125766e04528381fbe32299985e788a7"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/ExchangePane.swift": {
+      "owner": "ExchangePane",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: \"\\(row.id)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
+          1,
+          "93160ce05d71dcc9a83fd97af44cb8d81d42c837be32d7f34730aba3f306b383"
+        ],
+        [
+          "async",
+          "grows",
+          ".task(id: ReadBody.Source(body: message)) {",
+          1,
+          "aa2712e7ad946afc4611fc7d7b18c14f5cb11a374ed31fc62bb437d865281f30"
+        ],
+        [
+          "async",
+          "grows",
+          "let done = await Task.detached(priority: .userInitiated) { [typed] in ReadBody(source, headers: typed) }.value",
+          1,
+          "ccb86c0c0f69b76311060e901deaf71b144627e8a503eca946024c6d3f8598ed"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/HTTPArchive.swift": {
+      "owner": "HTTPArchive",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "save",
+          "DispatchQueue.main.async { archive.save(redacting: redacting, core: core) }",
+          1,
+          "7e8029171bb33fe6d0f74e8c0c7147e444dd9fa513fac931f3cdf8489d3eacfe"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/JSONTree.swift": {
+      "owner": "JSONTree",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "add",
+          ".task(id: Asked(version: version, query: query)) { await look() }",
+          1,
+          "92a5403e29b7b6eb976d98def784ba502cc9a35e4654c54e4490e6a2289af59c"
+        ],
+        [
+          "async",
+          "add",
+          ".task(id: Goal(searches: searches, current: current)) {",
+          1,
+          "ce12297c97e33315d2c4fd560a36c9a3b7ac926554cbe0b0791e7001380e8e41"
+        ],
+        [
+          "async",
+          "look",
+          "let work = Task.detached(priority: .userInitiated) { [root, query, toggled] in",
+          1,
+          "6a95d1b5aa2e13a2ad7f8b564934901474cdb4d64995f6d4646922301459f01c"
         ]
       ]
     },
@@ -2969,6 +3221,13 @@
       "owner": "NativeRequestTable",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
+        [
+          "callback",
+          "released",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in",
+          1,
+          "a6265e201ae5a9c79a70ad49f8bc1b38ba79939eca5c21de02dc455962dc92c9"
+        ],
         [
           "callback",
           "scheduleWidthChange",
@@ -3013,6 +3272,33 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/NetworkConditions.swift": {
+      "owner": "NetworkConditions",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "apply",
+          "Button(\"停止模拟\") { Task { await core.shaping.set(nil) { core.api } } }.glassButton().controlSize(.small)",
+          1,
+          "5206f94212e15080367c9fd38dc3de26703d6ed8f4e8828cdea1402ed7fcf2ad"
+        ],
+        [
+          "async",
+          "apply",
+          "Task { await core.shaping.set(conditions) { core.api }; if core.shaping.error == nil { dismiss() } }",
+          1,
+          "65b309db7f1312ebef6b9ed6d764a105ea58e26688235cc1a337036058d771e9"
+        ],
+        [
+          "async",
+          "set",
+          "keeping = Task { [weak self] in",
+          1,
+          "79b3882990d0813571e593acdd2b3cbfb168f0bbf37533ebae7e32da1ee7dce2"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/PanelView.swift": {
       "owner": "PanelView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3046,30 +3332,56 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/RequestDraft.swift": {
+      "owner": "RequestDraft",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "send",
+          "Task {",
+          1,
+          "f321848eea6285bd67e631fccb44a47230a73db1a3c3a778573c4027cdf97f9f"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/RequestInspector.swift": {
       "owner": "RequestInspector",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
           "async",
-          "position",
+          "body",
           ".task(id: \"\\(core.configPath)|\\(core.configRevision)|\\(core.reloading)\") {",
           1,
           "61ec2b0d07fc5373ce2d789424fe7580ae9b2e30c76c58ee2cbc5b91727395cd"
         ],
         [
           "async",
-          "position",
+          "body",
           ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
-          "cc9e2571adcb216174ecb6f4df1726185f50d1711232a00d27a39da1caf42fb0"
+          "6cc9783ff1968f916f7786d81fdb4bb130d7b2c00a1043d65eb5869e4958a459"
         ],
         [
           "async",
-          "position",
+          "body",
           "set.set(.replay) { Task { replayNote = await core.replay(exchange) } }",
           1,
           "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/RequestsTable.swift": {
+      "owner": "RequestsTable",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "apply",
+          "Task { exporting = await HTTPArchive.collect(rows, core: core) }",
+          1,
+          "070e9114df5706e16e0e924b6b88264371f2ee8fbe28defd96425edf98ddca95"
         ]
       ]
     },
@@ -3140,15 +3452,8 @@
         ],
         [
           "async",
-          "matches",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
-        ],
-        [
-          "async",
           "primary",
-          "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()",
+          "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }",
           1,
           "dcd20db145357ef4b63d8df71cf71990552802a16f712ea74358cf3c9da65a79"
         ],
@@ -3158,41 +3463,6 @@
           "Task {",
           1,
           "aeb896474b6ea621034ac8fc9547d71d7c6758f575230a92cdf60c6efb213da5"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "matches",
-          "DispatchQueue.main.async { currentWidth = width; refit() }",
-          1,
-          "5e1e924db5e4033fdf6671e946b425b611efcbe87b6f77e1504d22d3fa33d851"
-        ],
-        [
-          "callback",
-          "matches",
-          "DispatchQueue.main.async { nameWidth = width; refit() }",
-          1,
-          "6ae5da255bf25ec728d1ae915f89e36a666d62f25524e15565ab4929b57d1df1"
-        ],
-        [
-          "callback",
-          "policyTable",
-          "DispatchQueue.main.async {",
-          1,
-          "4fbd4539c8ee379796c95530c04cc5cfa640b6e0723f5d33a8968709ee23b3f0"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },
@@ -3285,7 +3555,7 @@
           "run",
           "Task {",
           1,
-          "a35344b534033257831280c24e233affbecc2d0cf9d375ca999c2c74e0e423a1"
+          "b4807b8594ddd0d4e377aeea43b147d225783770c2045262a849324e1d81dfae"
         ],
         [
           "async",
@@ -3297,23 +3567,23 @@
         [
           "async",
           "toolbarItems",
-          "Button { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } } label: { CommandLabel(.exportBundle, inMenu: true) }",
+          "Button { Task { await ProfileBundle.exportInteractively(core: core) } } label: { CommandLabel(.exportBundle, inMenu: true) }",
           1,
-          "c5f5ab71e1761c3c2bd14483c55275f20dbb03a51f42e19aded711d91ec0e659"
+          "b8585757f7a20c38b79974dadbccdd7b26b9999aab61b5a7cf8b3bb4d66f3f9b"
         ],
         [
           "async",
           "toolbarItems",
-          "Button { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } } label: { CommandLabel(.restoreBundle, inMenu: true) }",
+          "Button { Task { await ProfileBundle.restoreInteractively(core: core); load() } } label: { CommandLabel(.restoreBundle, inMenu: true) }",
           1,
-          "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
+          "e1c2526987a4801dec5fdb4bbecc7e4cbdf2c6a4f04579e0c732dcb14921e381"
         ],
         [
           "async",
           "toolbarItems",
-          "Task { do { try await core.detachProfile(name) } catch { core.fail(L(\"取消托管\"), error) } }",
+          "Task { do { try await core.detachProfile(name); if !draft.busy { load() } } catch { core.fail(L(\"取消托管\"), error) } }",
           1,
-          "06c6dcf0381a8f6fa66edcf5cdce5eb9d1e3c1c93e224777a05eb37f0eea70d2"
+          "c2b18a3c25102f02158c425b52c3b06fde7c2ca21caaa338285db3349fcfa4c7"
         ],
         [
           "callback",
@@ -3360,7 +3630,7 @@
           "delete",
           "Task {",
           1,
-          "b2a9d1e87f24468824e088c5454375e96ed31e97c3917debc7eed97a601d19d2"
+          "917e0e130a51d7a6363d07419d5acaeb9557049a61a1bc9cc2c1099ce663539d"
         ],
         [
           "async",
@@ -3414,7 +3684,7 @@
           "restore",
           "Task {",
           1,
-          "ecc412fc58c87cf3e1f75f9b5452d930481229b026370b222a84315e657d9f20"
+          "3c9dcf872a7d0aa6e3dc53a0858b6f7c3b5667701f071af8ad00c082b382a075"
         ]
       ]
     },
@@ -3437,17 +3707,17 @@
       "sites": [
         [
           "async",
+          "act",
+          "Task { error = await change(); busy = false; reload() }",
+          1,
+          "b98ef45c010d2703951433ba5d9022e99e1e281df9af014bb2ef0827a3f7c487"
+        ],
+        [
+          "async",
           "apply",
           "Task {",
           1,
           "f61af31ea883a9c1349c4da95fc6f5720cdca45cb259444be3578528ec362c46"
-        ],
-        [
-          "async",
-          "generateMitmCertificate",
-          "Task { error = await core.generateMitmCertificate(); busy = false; reload() }",
-          1,
-          "b3d4b6e59ac51cdb4b9deddb2d1b3749f4c5c62acaaae12d8667df5cf2fe5af5"
         ]
       ]
     },
@@ -3465,6 +3735,13 @@
         [
           "async",
           "read",
+          "Button { Task { await core.refreshModules() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
+          1,
+          "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
+        ],
+        [
+          "async",
+          "read",
           "Task {",
           1,
           "0c3881f21823b316396abe749e8c1064e6bca0c474e54b8d95f6a9c80f8325cf"
@@ -3474,21 +3751,47 @@
           "save",
           "Task {",
           1,
-          "d644e7c82d32c6cbebc318a39827a70ea1adb927bb1388c50e742c3834410e2e"
+          "e3bb9f8d233f957a2860992aee513bc8e0c1ede9b1e3a50a24ed19b6efefbd82"
         ],
         [
           "async",
           "status",
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") {",
           1,
-          "55a388a8db21c1c9b297932d47fc5fe905cadf235d060ecdcefdf5a8d53e806a"
+          "903eec99afd8363112de4fcc325779c125863054b78debb9e115d3a651b7053f"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Rules/RewriteEditor.swift": {
+      "owner": "RewriteEditor",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "submit",
+          "Task {",
+          1,
+          "090648ee0b7f4ed276b865cf1169dc7c0ac06d97cae34ace0e45bb4ae1f8d0c5"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Rules/RewriteTest.swift": {
+      "owner": "RewriteTest",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "test",
+          "Task {",
+          1,
+          "405a9dc9eea2cb48ef3bd5207de6c7700de76ce234db0a8112572590fafc9825"
         ],
         [
           "async",
-          "status",
-          "Button { Task { await core.refreshModules() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
+          "testRewrite",
+          ".task(id: answers) { if more, result != nil { withMotion(DS.highlight) { proxy.scrollTo(\"answer\", anchor: .top) } } } }",
           1,
-          "79660a97a462a2c895c2c4a75ef4221d967799469da7210bb9f5041d55abe98f"
+          "598a12e873e92c6437a72cd14ec0eaeae01f6b98a4c8da4d74546bfdc9b401c1"
         ]
       ]
     },
@@ -3498,31 +3801,17 @@
       "sites": [
         [
           "async",
-          "certificateRow",
-          "Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }",
+          "reload",
+          "Task { error = await change(); busy = false; reload() }",
           1,
-          "e887ad6ea339e49e96e83a86a010ce932629dbccb0d815eed5599e0a86fddbe6"
-        ],
-        [
-          "async",
-          "change",
-          ".task(id: core.configPath) { certificate = certificateState() }",
-          1,
-          "29a5ff7d098e817d7d6fa8b4002cfdd3490be16469a117e4622fad76a40320a5"
-        ],
-        [
-          "async",
-          "file",
-          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") { if !core.reloading { reload() } }",
-          1,
-          "f0a12d105b34de8bd94ce0dc86ddbeb484c228935d2c0b869757e51d3d8c875c"
+          "b98ef45c010d2703951433ba5d9022e99e1e281df9af014bb2ef0827a3f7c487"
         ],
         [
           "async",
           "save",
           "Task {",
           1,
-          "2209ed2c8ae557519de1239ebecb9ff9d5788766df018d63cc8edc4055b99d0e"
+          "05fe2e3c7868965755b3565b87c8a4384c11539bfaa634c83d7ccb0ffc0b4879"
         ]
       ]
     },
@@ -3553,9 +3842,9 @@
         [
           "async",
           "loadElsewhere",
-          "let (others, own) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)]) in",
+          "let (others, own, inline) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)], Set<String>) in",
           1,
-          "50c6c9ceb64fbe75ce5f1a274ff59d55bbe2dc97e44614c51e4d2d2a308f06a2"
+          "e9104b82f2550927ea41fd1d839f31e66b89b5ee1f8688220fafb2b2e81724b8"
         ],
         [
           "async",
@@ -3573,31 +3862,10 @@
         ],
         [
           "async",
-          "matches",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
-        ],
-        [
-          "async",
           "updateAll",
           "Task {",
           1,
           "aeddc8a7d0a3e0dd3477798fbd572ec1a8f5f0ea47f2fec2196eaa7ca377295c"
-        ],
-        [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
         ]
       ]
     },
@@ -3642,87 +3910,133 @@
         ],
         [
           "async",
-          "decided",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
-          1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
-        ],
-        [
-          "async",
           "delete",
           "Task {",
           1,
-          "760f49482899c2d2249fe331575ebc8416e70e9a09319065f49aef55b8e8b00d"
+          "192b007ae4c168fc03b0ed5818255b471db1f191855c08ead2dc3237e95c4ec3"
         ],
         [
           "async",
           "deleteRules",
           "Task {",
           1,
-          "eb838c2b0b1fb303d95038c2c2d6776edee5fb6a92ea7f155b7ba6585b2d5cbc"
+          "05b5d90ebda0b709a5033f283853267025f7448b2e1f898534cc74dcaecdb2ec"
         ],
         [
           "async",
           "dropRules",
           "Task {",
           1,
-          "154f6b091b5e9e24c2544abf8a9725e3acf678e3765ad5ce4c272e76a7a00ba8"
+          "7a789a112242a4ab1a43a7f76528afe144068c97305cb61d76be346b0934d4ab"
         ],
         [
           "async",
           "restoreSkipped",
           "Task {",
           1,
-          "eb172136a9a53b8f8bf61fb3784fc2266b6daf625bbec86a8057e8979024a742"
+          "88a3a4dd71ae5a626b34f5a14a4eb62f530e0ffc7e4ddadac0496766ecd31359"
         ],
         [
           "async",
           "save",
           "Task {",
           1,
-          "950fc703d6386ad2cde01a51aa642a1eef49b146445a9c9a97c8a8d91f7109e7"
+          "0d854a82d65a735d292da0c97a0cb84b9fb4f97d036efd25d31bc37cf71da179"
         ],
         [
           "async",
           "saveRules",
           "Task {",
           1,
-          "ee086e47f3df4b091ca6391ce2e327047bea29264dcca103c194b7c08164681d"
+          "6fe4962be518aff43e9b7f223af2063a555dfde05e71d22e55d76937863b1316"
         ],
         [
           "async",
           "setSkipped",
           "Task {",
           1,
-          "eb172136a9a53b8f8bf61fb3784fc2266b6daf625bbec86a8057e8979024a742"
+          "88a3a4dd71ae5a626b34f5a14a4eb62f530e0ffc7e4ddadac0496766ecd31359"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Rules/ScriptCodeEditor.swift": {
+      "owner": "ScriptCodeEditor",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "findBar",
+          "DispatchQueue.main.async { [self] in if parent.finding != shown { parent.finding = shown } }",
+          1,
+          "11e59e606c4f0497a3df5a026d81b953baaf73069964649d2186cd17128961c4"
         ],
         [
           "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          "textViewDidChangeSelection",
+          "DispatchQueue.main.async { [self] in if parent.place != place { parent.place = place } }",
           1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+          "696ce47d986bc7b58861983e9882d979311acc0f9b905924401bf0559ebeeeef"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Rules/ScriptEditorModel.swift": {
+      "owner": "ScriptEditorModel",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "tryOut",
+          "running = Task {",
+          1,
+          "6985f4e54241da0a1781824148c9872690d7c0c4ab0270bb323b8eaa8868e71d"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Rules/ScriptEditorSheet.swift": {
+      "owner": "ScriptEditorSheet",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task {",
+          1,
+          "e0bb11e1cd381d01a69afc3568ebb5d335d9866ba2006755a9098467f6d0443a"
         ],
         [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          "async",
+          "file",
+          ".task { await model.load() }",
           1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+          "b840178af11b919b4fa52c38e21575c64160c47a52511e6b9979b7f5ec6280c1"
         ],
         [
-          "callback",
-          "rulesTable",
-          "DispatchQueue.main.async {",
+          "async",
+          "file",
+          ".task(id: RunsKey(shown: output == .runs, name: model.saved?.name ?? model.script.name, running: core.state == .running)) { await followRuns() }",
           1,
-          "a356f5ed14d6eaade81ba1c6573d514fc0442064d6ac4a0caa897bfceff7a6a2"
+          "2686e4ffa6eac7d13582417786a05fbe312af7989f83a421daf4e3ccb3d98de4"
         ],
         [
-          "callback",
-          "table",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          "async",
+          "file",
+          ".task(id: model.checked) {",
           1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+          "96c3ccf0c5ec22678ba3fd78a00d9388e6a4898df241b5e266fdda668f073567"
+        ],
+        [
+          "async",
+          "followRuns",
+          "Button(L(\"仍然保存\")) { Task { await model.save(despiteSyntax: true) } }.glassButton()",
+          1,
+          "05316345cb33869553edac131b9b3ce8d087f4185e980456bea9123fbb92aea9"
+        ],
+        [
+          "async",
+          "followRuns",
+          "Button(L(\"保存\")) { Task { await model.save() } }.glassButton(prominent: true)",
+          1,
+          "72ef4c6310affb2131a7ae837fb5d5a47673e31dac98f380ca6301026aca3d07"
         ]
       ]
     },
@@ -3787,38 +4101,45 @@
       "sites": [
         [
           "async",
-          "footer",
+          "count",
           "Button { Task { await refresh() } } label: { Label(\"刷新\", systemImage: \"arrow.clockwise\") }",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
         ],
         [
           "async",
-          "footer",
-          "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
+          "file",
+          ".onChange(of: core.configRevision) { Task { await refresh() } }",
           1,
-          "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
+          "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
         ],
         [
           "async",
-          "refit",
+          "file",
           ".onPageVisibility { active in if active { Task { await refresh() } } }",
           1,
           "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
         ],
         [
           "async",
-          "refit",
+          "file",
+          ".sheet(item: $editing, onDismiss: { Task { await refresh() }; openRequested() }) { request in",
+          1,
+          "c99121e3946a82429503d882bf758af5ed34f55c62ce2f731d8eb2c446e59881"
+        ],
+        [
+          "async",
+          "file",
           ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)\") { guard !core.reloading else { return }; await refresh() }",
           1,
           "befa3fde7bfadf4dcd0ead74873d6f97b9e6e6326b085a5d76494966e37f194c"
         ],
         [
           "async",
-          "refit",
-          ".task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }",
+          "file",
+          ".task(id: \"\\(pageActive)|\\(core.state)\") {",
           1,
-          "fc6d589cf172b651de7ac60f151c23fdb53d62d304478a516d8796cfd29da9ef"
+          "f5998cf1f12e01e39a57d232e662eef959c43f9bd32afbaf4b266245b747dfbb"
         ],
         [
           "async",
@@ -3829,24 +4150,24 @@
         ],
         [
           "async",
+          "save",
+          "Task {",
+          1,
+          "2ae3eb62858098c0fad343d9d269497d240b34473607135177ee9033eab960a4"
+        ],
+        [
+          "async",
           "set",
           "Task {",
           1,
-          "b1e59e1f0470d0079c0ea5fdcbb78c79154a3b1ff1e22790c0962dc293ba10e5"
+          "742250f2cf5ba003b020978b57f74b2fea917c413e954c3f2d13ae0994ab7cb7"
         ],
         [
-          "callback",
-          "dropStaleWidths",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
+          "async",
+          "setAll",
+          "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
           1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
-        ],
-        [
-          "callback",
-          "refit",
-          "DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }",
-          1,
-          "e830845f0de09414177aaa63926562438812726131155e9b28a9c5e38e0caf84"
+          "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
         ]
       ]
     },
@@ -3866,7 +4187,7 @@
           "save",
           "Task {",
           1,
-          "cc5cf045456212dddf3836c1dc8ceb5ad461905e81e8130105f83b3695c7f6c5"
+          "6a96b8d9f46d5b540b395870bdfd06784c5c4a751ce873b916b2fc515fd4cef4"
         ]
       ]
     },
@@ -3880,13 +4201,6 @@
           ".task(id: RefreshContext(running: core.state == .running, active: pageActive, port: core.summary.apiPort, requestID: requestID)) {",
           1,
           "bcb961b6da9554d14961a8584ff06d237e87a85b3da99ad892e87e21f66f8589"
-        ],
-        [
-          "system-write",
-          "types",
-          "action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
-          1,
-          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
         ]
       ]
     },
@@ -3953,14 +4267,14 @@
           "save",
           "Task {",
           1,
-          "7d47cca124ad88fd7b7d81fb8cc7719002b17a968788cef22f802fdc95ab549c"
+          "0b62420f9f971c36982de149d16f68de31012c3ce23003c7f2fb31b36189e730"
         ],
         [
           "async",
           "saveProxyService",
           ".task(id: copied) {",
           1,
-          "77488f1407bd19c9ec0d64c30d9c8cf7aee9d7dfab7fd802c195a161917e4035"
+          "504d3292e39ab8a9642a2d77dbe36907f6010ea0ead6d2fc8936ac90e20b5311"
         ]
       ]
     },
@@ -4032,7 +4346,7 @@
           "set",
           ".task(id: copied) {",
           1,
-          "7609d14cc591775f9fae3fb6c1aa6a58b92c45c41fe1588c2afeb606f14fa5b0"
+          "bbb9fc2e5e7996b90401157e4c986c558127db050b6d32b8801da0c776025e4d"
         ]
       ]
     },
@@ -5028,6 +5342,13 @@
           "5c235bb501ccc37403b77454ac9fc0f778dc2ce4a9636d2cdcb619d485f59849"
         ],
         [
+          "async",
+          "start_tun",
+          "tokio::spawn(async move {",
+          1,
+          "28fdb8fa53319393676e4b123ce8871a687638c12ddc4f363519286b630c95fb"
+        ],
+        [
           "socket-create",
           "start_tun",
           "None => tokio::net::UdpSocket::bind(addr).await.context(\"gateway mode: listen for DNS on port 53\")?,",
@@ -5046,6 +5367,19 @@
           "tokio::spawn(async move {",
           1,
           "5706e23172ab5088e24ced2bd6c44636866fca969b6ee20c2138f77b74112550"
+        ]
+      ]
+    },
+    "src/mitm/session/answered.rs": {
+      "owner": "answered",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "answered",
+          "tokio::spawn(read_upload(request.into_body(), exchange.request_body, UPLOAD_TIMEOUT));",
+          1,
+          "c801fde44088208876f6b0002f6a45af5d18c82887e155b82db7dce71a4e91a5"
         ]
       ]
     },
@@ -5072,7 +5406,7 @@
           "switch_protocols",
           "tokio::spawn(async move {",
           1,
-          "dc8e5b4b47ecd8cb654cf707ecbb7f89d5d6a429d0d4aaa1bfa4dcbb069e5f8c"
+          "32272894d7313c7131eade644c39eab1768b3948ad472056dc724e11cb72de33"
         ]
       ]
     },
@@ -5812,10 +6146,17 @@
       "sites": [
         [
           "async",
-          "renew_after_sleep",
-          "if let Ok(Some(crate::sysnet::NetworkVerdict::Restart)) = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await {",
+          "follow_interface",
+          "let verdict = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await;",
           1,
           "60bd6bf73901f8dfea82c840af52adc54e44ab48bd342b17fff7fe5f80f953ce"
+        ],
+        [
+          "async",
+          "physical_addresses",
+          "tokio::task::spawn_blocking(read).await.ok().flatten().unwrap_or_default()",
+          1,
+          "5b44ac8865ac9a5623645ccd4398d7e777a901e61dddd58989e6345807526118"
         ],
         [
           "async",
@@ -5836,7 +6177,14 @@
           "spawn_triggers",
           "tokio::spawn(async move {",
           1,
-          "6160e63ca4a5e6aee0c9401d5c57dcf33fad30830345b55d94849e456782ba59"
+          "ee153c6daedc3c7731df94ea990d6b912466ce94a133e68a206080c3c76bf378"
+        ],
+        [
+          "network-read",
+          "physical_addresses",
+          "let interface = crate::policy::read_physical_network()?.interface;",
+          1,
+          "d871314a7acd3e590541f287bbc11d5d7d07c953c2d391a2ee9eff1380445639"
         ],
         [
           "network-read",
@@ -6084,6 +6432,19 @@
         ]
       ]
     },
+    "src/script/jq.rs": {
+      "owner": "jq",
+      "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "watch",
+          "std::thread::spawn(|| loop {",
+          1,
+          "d45098618703f3ed40d513d2cdd9be7361c4e353d6c219cf986f13d2a4673982"
+        ]
+      ]
+    },
     "src/script/worker.rs": {
       "owner": "worker",
       "lifecycle": "stream/runtime/resource lifecycle; sockets via util; network gate for background resources; lexical inventory only, detailed semantic review is not asserted",
@@ -6093,7 +6454,7 @@
           "http",
           "let task = self.handle.spawn(async move {",
           1,
-          "4831f852f575d730ca84f0f2d12f5a7215d90b9fa7bc342b00bec9a056e31418"
+          "5df75f180852aebd06d764adabe82460ad0f733c5b05967e77385554df1252cf"
         ],
         [
           "async",
@@ -6564,7 +6925,7 @@
           "connect_tcp_addresses",
           "attempts.spawn(with_binding(binding(), async move {",
           1,
-          "67c181af3f0204ddcb9a84434a50e939d0b4a0db02d31d6e99bfbdd86dffbbd8"
+          "69e76e3457b2fa7312ab315f9ebc19fcad5cf1bafe650459b416d2072fad3f37"
         ],
         [
           "socket-create",

@@ -4,6 +4,37 @@ import XCTest
 final class PolicyFlowLayoutTests: XCTestCase {
     private let template = "@Sluice%20模板/group/"
 
+    /// A link that skips a column crosses it between that column's boxes, never under one, and links
+    /// through the same gap run beside each other.
+    @MainActor func testLinksGoAroundTheBoxesTheyPass() {
+        let layout = PolicyFlowLayout(groups: [("手选", "select", ["自动", "HK", "JP"]), ("备用", "select", ["HK"]), ("自动", "url-test", ["HK", "JP"])],
+                                      rules: [(1, "DOMAIN", "手选"), (2, "FINAL", "备用")])
+        let columns = layout.columns.map { $0.map(\.id) }
+        var frames: [String: CGRect] = [:]
+        for (x, column) in columns.enumerated() { for (y, id) in column.enumerated() { frames[id] = CGRect(x: x * 268, y: y * 62, width: 236, height: 50) } }
+        let routes = PolicyFlowCanvas.routes(layout.links, columns: columns, frames: frames)
+        XCTAssertEqual(routes.count, layout.links.count)
+        var crossings: [CGPoint] = []
+        for (link, route) in routes {
+            XCTAssertEqual(route.first?.x, frames[link.from]?.maxX)
+            XCTAssertEqual(route.last?.x, frames[link.to]?.minX)
+            for index in stride(from: 1, to: route.count - 1, by: 2) {
+                let line = CGRect(x: route[index].x, y: route[index].y, width: route[index + 1].x - route[index].x, height: 0.5)
+                XCTAssertNil(frames.first { $0.value.insetBy(dx: 1, dy: 0).intersects(line) }, "\(link) runs under a box")
+                crossings.append(route[index])
+            }
+        }
+        // Each line can be pointed at on its own, those side by side in one gap too; none over a box.
+        for (link, route) in routes where route.count > 2 {
+            let middle = CGPoint(x: (route[1].x + route[2].x) / 2, y: route[1].y)
+            XCTAssertEqual(PolicyFlowCanvas.link(at: middle, routes: routes, frames: frames), link)
+        }
+        for frame in frames.values { XCTAssertNil(PolicyFlowCanvas.link(at: CGPoint(x: frame.midX, y: frame.midY), routes: routes, frames: frames)) }
+        XCTAssertNil(PolicyFlowCanvas.link(at: CGPoint(x: 250, y: 900), routes: routes, frames: frames))
+        XCTAssertEqual(crossings.count, 3, "手选 → HK, 手选 → JP and 备用 → HK pass 自动")
+        XCTAssertEqual(Set(crossings.map(\.y)).count, 3, "no two of them on one line")
+    }
+
     private func layout() -> PolicyFlowLayout {
         let nodes = (1...6).map { "@Air/HK%2001-\($0)" }
         let groups: [(name: String, type: String, members: [String])] = [

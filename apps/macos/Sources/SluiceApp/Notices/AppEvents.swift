@@ -252,7 +252,6 @@ struct AppEventsView: View {
     /// toolbar bell shows only their badge, so the list is where they are read.
     var standing: [NoticeStrip.Item] = []
     let showLogs: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var contentHeight: CGFloat = 340
     /// Events whose details are open (the word opens them too, not only the arrow).
     @State private var expanded: Set<UUID> = []
@@ -368,7 +367,7 @@ struct AppEventsView: View {
                                     Spacer(minLength: 8)
                                     // Each event can be closed; a standing problem stays closed until it clears.
                                     if events.canClose(event) {
-                                        Button { withAnimation(reduceMotion ? nil : DS.spring) { events.remove(event.id) } } label: {
+                                        Button { withMotion(DS.spring) { events.remove(event.id) } } label: {
                                             Image(systemName: "xmark").font(DS.footnote).fontWeight(.semibold)
                                         }
                                         .buttonStyle(.borderless).foregroundStyle(DS.ink2)
@@ -423,7 +422,7 @@ struct AppEventsView: View {
                 // the focus into its content).
                 .onChange(of: focus) { _, stop in
                     guard let id = stop?.event else { return }
-                    withAnimation(reduceMotion ? nil : DS.spring) { proxy.scrollTo(id) }
+                    withMotion(DS.spring) { proxy.scrollTo(id) }
                 }
                 }
             }
@@ -572,10 +571,10 @@ struct NoticeStrip: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.turnInterval)
                 guard !Task.isCancelled else { return }
-                if !hovering && !events.listShown { withAnimation(.easeInOut(duration: 0.3)) { turn += 1 } }
+                if !hovering && !events.listShown { withMotion(DS.highlight) { turn += 1 } }
             }
         }
-        .animation(.easeOut(duration: 0.2), value: top.id)
+        .motion(DS.highlight, value: top.id)
     }
 
     private func strip(_ top: Item, position: String?) -> some View {
@@ -677,9 +676,9 @@ struct NoticeStrip: View {
 
     private func icon(_ level: AppEventLevel) -> String {
         switch level {
-        case .error, .critical: "xmark.octagon.fill"
-        case .warning: "exclamationmark.circle.fill"
-        case .info: "checkmark.circle.fill"
+        case .error, .critical: Verdict.problem.mark
+        case .warning: Verdict.attention.mark
+        case .info: Verdict.ok.mark
         case .status: "bell.badge"
         }
     }

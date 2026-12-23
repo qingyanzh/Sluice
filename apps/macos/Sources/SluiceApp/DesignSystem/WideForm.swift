@@ -15,7 +15,7 @@ struct WideForm<Content: View>: View {
                     WideSectionCard(section: section)
                 }
             }
-            .padding(.horizontal, DS.gutter).padding(.vertical, DS.wideGap)
+            .padding(.horizontal, DS.pageMargin).padding(.top, DS.cardPadding).padding(.bottom, DS.wideGap)
             .frame(maxWidth: DS.formMaxWidth)
             .frame(maxWidth: .infinity)
         }
@@ -53,6 +53,10 @@ extension Core {
 extension DS {
     /// The space between a form's groups, and above the first.
     static let wideGap: CGFloat = 20
+    /// Above and below a row's content in a form's card.
+    static let formRowInset: CGFloat = 12
+    /// From a page's card to its rows' words.
+    static let formCardInset: CGFloat = 16
 }
 
 /// One group: its header, its rows in one white card with separators between them, its footer.
@@ -62,7 +66,7 @@ private struct WideSectionCard: View {
     var compact = false
 
     var body: some View {
-        let inset: CGFloat = compact ? 12 : 16
+        let inset: CGFloat = compact ? 12 : DS.formCardInset
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             if !section.header.isEmpty {
                 section.header
@@ -79,7 +83,7 @@ private struct WideSectionCard: View {
                         }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, inset).padding(.vertical, compact ? 10 : 12)
+                            .padding(.horizontal, inset).padding(.vertical, compact ? 10 : DS.formRowInset)
                     }
                 }
                 .formCardSurface()
@@ -137,7 +141,9 @@ extension FormStyle where Self == CardFormStyle {
 /// second text) at the left, the value at the right in the secondary ink.
 struct WideRowLabeledContent: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        // The value centred on the whole row, as the switches (`WideRowToggle`): on the title's
+        // line a field and its copy button sat high beside a title with a description.
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 configuration.label.wideRowDescriptions()
             }

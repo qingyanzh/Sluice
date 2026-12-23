@@ -99,7 +99,7 @@ struct ActivityColumns: View {
     /// The page's own width: the scroll view's, which its content cannot widen.
     @State private var width: CGFloat = 0
     /// The page's narrowest (beside the inspector) takes the tighter margin.
-    private var margin: CGFloat { DS.pageMargin(width) }
+    private var margin: CGFloat { DS.pageMargin }
     @AppStorage("activity.chart.span") private var spanRaw = TrafficSpan.minute.rawValue
 
     var body: some View {
@@ -118,7 +118,7 @@ struct ActivityColumns: View {
                 if readings != nil { RunCard(stats: stats, filter: filter) }
             }
             .environment(\.activityCardWidth, max(0, min(width, Self.widest) - margin * 2))
-            .padding(.horizontal, margin).padding(.top, 8).padding(.bottom, 16)
+            .padding(.horizontal, margin).padding(.vertical, DS.cardPadding)
             .frame(maxWidth: Self.widest)
             .frame(maxWidth: .infinity)
         }
@@ -126,11 +126,14 @@ struct ActivityColumns: View {
         // own (a bare ScrollView here got none: cards and the title overlapped).
         .scrollEdgeEffectStyle(.hard, for: .top)
         .pageScroll()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded(.down) } action: { width = $0 }
+        // The first at once, later ones once the layout that made them is over (`onTableWidthChange`):
+        // taken within it, the cards and the split view laid each other out in turn for six seconds
+        // as the sidebar came back.
+        .onTableWidthChange { width = $0 }
         .background(PageSurface())
     }
 
-    private static let widest: CGFloat = 1320
+    static let widest: CGFloat = 1320
 
     private var span: Binding<TrafficSpan> {
         Binding { TrafficSpan(rawValue: spanRaw) ?? .minute } set: { spanRaw = $0.rawValue }
@@ -155,11 +158,12 @@ struct ActivityColumns: View {
         let exits = inspection.model.exits.count
         guard exits > 0 else { return "" }
         let count = Localization.count("共 %lld 个", exits)
-        guard let apps = readings?.apps, apps > 0 else { return count }
-        return count + L("，") + Localization.count("%lld 个应用在联网", apps)
+        let apps = inspection.model.leavingApps
+        guard apps > 0 else { return count }
+        return count + L("，") + Localization.count("近 1 分钟 %lld 个应用联网", apps)
     }
 
-    /// The rates and apps from the exit flow's tracker (its smoothed readings), so the figure, the
+    /// The rates from the exit flow's tracker (its smoothed readings), so the figure, the
     /// rows and the shares say the same; read from the open connections of one moment, the total
     /// fell to nearly zero each time connections were rebuilt. The connection count is the
     /// connections' own.
@@ -169,13 +173,12 @@ struct ActivityColumns: View {
         // Not taken over: the conclusion already says so; no takeover reading.
         let shown = takeover.on || takeover.problem != nil
         // REJECT is a policy action, not traffic that leaves: counted as the exit flow counts.
-        let leaving = connections.filter { !Outbound.isReject($0.outbound) }
+        let leaving = connections.filter { Outbound.leaves($0.outbound) }
         let rates = inspection.model.rates.values
         return ActivityReadings(down: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateDown }),
                                 up: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateUp }),
                                 total: ByteCount.adding(stats?.up ?? 0, stats?.down ?? 0),
-                                // Moving real traffic (as a row needs, 1 KB/s): a reconnect's few bytes are not activity.
-                                apps: rates.filter { Double($0.rate) >= ExitFlowTracker.runBytes }.count, connections: leaving.count,
+                                connections: leaving.count,
                                 takeover: shown ? takeover.title : nil)
     }
 }

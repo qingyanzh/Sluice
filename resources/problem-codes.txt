@@ -23,6 +23,8 @@ config.listen_missing
 config.unknown_policy
 listen.in_use
 rule.no_database
+rule.option_ignored
+host.line_ignored
 dns.server_refused
 network.not_ready
 tun.no_default_route

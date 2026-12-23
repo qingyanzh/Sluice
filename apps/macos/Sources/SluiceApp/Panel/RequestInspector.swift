@@ -17,7 +17,13 @@ struct RequestDecision: Equatable {
         /// Members a manual group can switch to now.
         let choices: [String]
     }
-    enum Ending: Equatable { case node(String), direct, reject }
+    enum Ending: Equatable {
+        case node(String), direct, reject
+        /// Answered on this Mac, by a rewrite or a local file.
+        case local
+        /// Something was connected to: a node's server or the target.
+        var connects: Bool { self != .reject && self != .local }
+    }
 
     let ruleType: String
     let ruleValue: String
@@ -40,7 +46,8 @@ struct RequestDecision: Equatable {
             groups.append(Group(name: name, type: group?.type ?? "", took: took, nowSelected: now,
                                 choices: group?.isSelectable == true ? group!.options.map(\.name) : []))
         }
-        let ending: Ending = Outbound.isReject(outbound) ? .reject : Outbound.isDirect(outbound) ? .direct : .node(outbound)
+        let ending: Ending = Outbound.isReject(outbound) ? .reject : Outbound.isDirect(outbound) ? .direct
+            : outbound == Outbound.localAnswer ? .local : .node(outbound)
         var place: String?
         if let code = row.country, code.count == 2 {
             let flag = code.uppercased().unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }.map(String.init).joined()
@@ -48,7 +55,7 @@ struct RequestDecision: Equatable {
             place = "\(flag) \(name)" + (row.asn.map { " · AS\($0)" } ?? "")
         } else if let asn = row.asn { place = "AS\(asn)" }
         return RequestDecision(ruleType: row.ruleType, ruleValue: row.ruleValue, groups: groups, ending: ending,
-                               server: ending == .reject ? nil : row.remote, place: place)
+                               server: ending.connects ? row.remote : nil, place: place)
     }
 
     /// A recent request records only the rule's policy and the outbound. Where a group's current
@@ -100,7 +107,8 @@ struct RuleReading: Equatable {
     /// Where the rule lives: the profile's [Rule] list, or the core's own routing that no profile
     /// line holds (the egress guard's `GUARD,<service>`). Only a profile rule can be missing from
     /// the profile (a guarded app's rule read “已不在当前配置中”).
-    enum Origin: Equatable { case profile, guarded(String) }
+    /// Or neither: a rewrite answered the request here, before any rule (`answered`).
+    enum Origin: Equatable { case profile, guarded(String), answered }
     let origin: Origin
     /// Whether the profile's rule list should hold it (the final rule is always there, as its
     /// last line or the core's default).
@@ -127,6 +135,9 @@ struct RuleReading: Equatable {
             // The egress guard's own routing for a guarded service, ahead of every profile rule.
             title = String(format: L("出口守护 · %@"), guardTitles[value] ?? value)
             detail = L("经守护的出口连接，先于配置中的规则")
+        case _ where origin == .answered:
+            title = RewriteEntry.Kind(rawValue: rule)?.title ?? rule
+            detail = L("在这台 Mac 上应答，未经过规则")
         case "FINAL", "MATCH":
             title = L("最终规则"); detail = joined(L("无其他规则命中"), place)
         case "GEOIP-DAT":
@@ -159,6 +170,7 @@ struct RuleReading: Equatable {
 
     /// Where a rule the core reported lives (`Origin`), without reading it for people.
     static func origin(of rule: String) -> Origin {
+        if RewriteEntry.Kind(rawValue: rule) != nil { return .answered }
         let parts = rule.split(separator: ",", maxSplits: 1).map(String.init)
         return (parts.first ?? "").uppercased() == "GUARD" ? .guarded(parts.count > 1 ? parts[1] : "") : .profile
     }
@@ -188,18 +200,59 @@ struct RuleReading: Equatable {
     }
 }
 
+/// A sheet opened from a request, with all it shows and changes taken when it is opened: the request
+/// ends, rolls out or is filtered away under it, or the core starts again, and what was typed stays.
+struct RequestSheet: Identifiable {
+    enum Content { case edit(RequestDraft), compare(HTTPExchange, HTTPExchange), rewrite(RewriteEdit) }
+    let id = UUID()
+    let content: Content
+    static func edit(_ draft: RequestDraft) -> Self { .init(content: .edit(draft)) }
+    static func compare(_ first: HTTPExchange, _ second: HTTPExchange) -> Self { .init(content: .compare(first, second)) }
+    static func rewrite(_ edit: RewriteEdit) -> Self { .init(content: .rewrite(edit)) }
+}
+
+/// Where those sheets hang: on the request view, which stays while the panel is open. The inspector's
+/// content is made anew for every row.
+struct RequestSheets: ViewModifier {
+    @Bindable var model: RequestInspection
+    func body(content: Content) -> some View {
+        content.sheet(item: $model.sheet) { sheet in
+            switch sheet.content {
+            case .edit(let draft): EditRequestSheet(draft: draft)
+            case .compare(let first, let second): ExchangeDiffSheet(first: first, second: second)
+            case .rewrite(let edit): RewriteEditorSheet(edit: edit)
+            }
+        }
+    }
+}
+
+/// How long a request has taken, counted on by itself while it is open: its record changes only as
+/// it moves data, so an idle connection's time stood still.
+struct RequestDuration<Content: View>: View {
+    let row: DashboardRequest
+    var held = false
+    @ViewBuilder let content: (String) -> Content
+    @Environment(\.pageActive) private var pageActive
+    private var now: Content { content(DashboardRequest.durationText(row.duration())) }
+    var body: some View {
+        if row.open, !held, pageActive {
+            // From its start, so it turns with its own seconds and an update does not restart it.
+            TimelineView(.periodic(from: Date(timeIntervalSince1970: Double(row.startMs) / 1000), by: 1)) { _ in now }
+        } else { now }
+    }
+}
+
 /// The request page's inspector: what the request is, the decision chain that answers "how did it
 /// go and where do I change it", then its details.
 struct RequestInspector: View {
     @Environment(\.pageActive) private var pageActive
     enum Tab: String, CaseIterable, Identifiable {
-        case general, timing, http
+        case general, timing
         var id: Self { self }
         var title: String {
             switch self {
             case .general: "概要"
             case .timing: "处理过程"
-            case .http: "HTTP"
             }
         }
     }
@@ -208,17 +261,21 @@ struct RequestInspector: View {
     @PrivacySetting private var privacy
     let row: DashboardRequest
     let active: Bool
+    /// The list is paused: what it shows stands still.
+    let held: Bool
     var filter: ((RequestIntent) -> Void)?
+    /// Opens a sheet over the request view, which outlives the row it was opened from.
+    let present: (RequestSheet) -> Void
     @State private var tab: Tab
     @State private var exchange: HTTPExchange?
-    @State private var exchangeError: String?
     /// What a replay answered.
     @State private var replayNote: String?
     /// The profile's rules, to place the matched rule (nil until read, or when they cannot be).
     @State private var profileRules: [RuleRow]?
 
-    init(row: DashboardRequest, active: Bool, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil) {
-        self.row = row; self.active = active; self.filter = filter
+    init(row: DashboardRequest, active: Bool, held: Bool = false, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil,
+         present: @escaping (RequestSheet) -> Void = { _ in }) {
+        self.row = row; self.active = active; self.held = held; self.filter = filter; self.present = present
         _tab = State(initialValue: initialTab)
         _exchange = State(initialValue: initialExchange)
     }
@@ -238,17 +295,16 @@ struct RequestInspector: View {
             switch tab {
             case .general: general(facts)
             case .timing: timing
-            case .http: http
             }
         }
         .formStyle(.cards)
         .task(id: "\(row.id)|\(row.httpID ?? -1)|\(row.open)|\(pageActive)|\(core.controlGeneration)") {
             guard pageActive else { return }
-            exchange = nil; exchangeError = nil
+            exchange = nil
             guard let id = row.httpID else { return }
             await HTTPExchangeRefresh.run(fetch: { try await core.httpExchange(connection: id) },
-                                          keepRefreshing: { row.open }, receive: { exchange = $0; exchangeError = nil },
-                                          failed: { exchangeError = ($0 as? APIError)?.status == 404 ? L("内核已不再保留此请求的 HTTP 详情") : $0.localizedDescription })
+                                          keepRefreshing: { row.open }, receive: { if exchange != $0 { exchange = $0 } },
+                                          failed: { _ in exchange = nil })
         }
         .task(id: "\(core.configPath)|\(core.configRevision)|\(core.reloading)") {
             guard !core.reloading else { return }
@@ -256,7 +312,7 @@ struct RequestInspector: View {
             let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             profileRules = try? await core.browserRules(path: path, text: text)
         }
-        // The same two in the main menu's 请求 while this request is selected.
+        // The same in the main menu's 请求 while this request is selected.
         .focusedSceneValue(\.exchangeCommands, exchangeCommands)
     }
 
@@ -266,6 +322,16 @@ struct RequestInspector: View {
         if let exchange, exchange.canReplay {
             set.set(.copyCurl) { copyText(exchange.curlCommand) }
             set.set(.replay) { Task { replayNote = await core.replay(exchange) } }
+        }
+        if let exchange {
+            set.set(.editRequest) { present(.edit(RequestDraft(exchange))) }
+            let editable = core.canChangeProfile
+            set.set(.mapLocal, enabled: editable) { present(.rewrite(.mapLocal(exchange, snapshot: core.readConfig(), path: core.configPath))) }
+            set.set(.mapRemote, enabled: editable) { present(.rewrite(.mapRemote(exchange, snapshot: core.readConfig(), path: core.configPath))) }
+            set.set(.requestScript, enabled: editable) { core.newScript(from: exchange, kind: .httpRequest) }
+            set.set(.responseScript, enabled: editable && exchange.status != nil) { core.newScript(from: exchange, kind: .httpResponse) }
+            set.set(.compareBase, checked: core.compareBase == exchange) { core.compareBase = exchange }
+            set.set(.compare, enabled: core.compareBase != nil && core.compareBase != exchange) { if let base = core.compareBase { present(.compare(base, exchange)) } }
         }
         return set
     }
@@ -300,8 +366,10 @@ struct RequestInspector: View {
         // One text, so a narrow inspector wraps it after a whole part instead of cutting each part.
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let tone { Circle().fill(tone.fill).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 } }
-            Text("\(Text(verbatim: text).foregroundStyle(DS.ink)) · \(Text(verbatim: row.time).monospacedDigit()) · \(Text(verbatim: DashboardRequest.durationText(row.duration())).monospacedDigit())" as LocalizedStringKey)
-                .fixedSize(horizontal: false, vertical: true)
+            RequestDuration(row: row, held: held) { duration in
+                Text("\(Text(verbatim: text).foregroundStyle(DS.ink)) · \(Text(verbatim: row.time).monospacedDigit()) · \(Text(verbatim: duration).monospacedDigit())" as LocalizedStringKey)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2)
     }
@@ -318,7 +386,7 @@ struct RequestInspector: View {
         // Only a rule the profile should hold can be gone from it (`RuleReading.inProfileList`).
         let ruleGone = profileRules != nil && position == nil && reading.inProfileList
         var rule = RouteStep(label: L("规则"), value: reading.title, detail: ruleGone ? L("已不在当前配置中") : reading.detail,
-                             icon: reading.origin == .profile ? "list.bullet.rectangle" : "checkmark.shield") {
+                             icon: reading.origin == .profile ? "list.bullet.rectangle" : reading.origin == .answered ? Pane.rewrite.icon : "checkmark.shield") {
             // `.showRule` takes a guard's rule to the egress guard page, the rest to the rules page.
             core.perform(.showRule(row.rule))
         }
@@ -335,7 +403,7 @@ struct RequestInspector: View {
             let detail = facts.flatMap { facts in group.nowSelected.map { _ in String(format: L("%@ · 当前选择 %@"), kind, facts.current) } } ?? kind
             // The group's name as the policy page and the activity page write it (`facts.title`).
             var step = RouteStep(label: L("策略组"), value: facts?.title ?? subscriptionShortLabel(group.name), detail: detail,
-                                 icon: gone ? "square.stack" : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
+                                 icon: gone ? Symbols.group : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
             // A group the profile no longer has: noticed, not greyed out (attention).
             if gone { step.verdict = .attention }
             if !group.choices.isEmpty, core.state == .running {
@@ -349,9 +417,11 @@ struct RequestInspector: View {
         }
         switch decision.ending {
         case .node(let name):
-            steps.append(RouteStep(label: L("节点"), value: subscriptionNodeLabel(name), icon: "server.rack") { AppWindows.showPane?(.nodes) })
+            steps.append(RouteStep(label: L("节点"), value: subscriptionNodeLabel(name), icon: Symbols.node) { AppWindows.showPane?(.nodes) })
         case .direct:
-            steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.direct), icon: "arrow.right"))
+            steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.direct), icon: Symbols.direct))
+        case .local:
+            steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.localAnswer), detail: L("未建立连接"), icon: Pane.rewrite.icon))
         case .reject:
             // Refused by a guard: its reason (the core notes it on the request), not just the fact.
             let refusal = row.notes.first { $0.kind == "guard" && $0.node == nil }
@@ -361,7 +431,7 @@ struct RequestInspector: View {
             if refusal != nil { step.verdict = .problem }
             steps.append(step)
         }
-        if decision.ending != .reject {
+        if decision.ending.connects {
             steps.append(RouteStep(label: decision.ending == .direct ? L("目标服务器") : L("节点服务器"),
                                    // A node's server masked while 节点服务器 is hidden; the direct target is the request's own.
                                    value: decision.server.map { decision.ending == .direct ? $0 : privacy.server($0) } ?? "—",
@@ -373,7 +443,7 @@ struct RequestInspector: View {
             HStack(spacing: DS.inline) {
                 Text(L("决定链")).font(DS.bodyStrong).foregroundStyle(DS.ink)
                 Spacer(minLength: DS.inline)
-                if decision.ending != .direct && decision.ending != .reject { PrivacyEyeButton(kind: .server) }
+                if decision.ending != .direct && decision.ending.connects { PrivacyEyeButton(kind: .server) }
             }
             RouteChain(steps: steps).padding(.horizontal, -8)
         }
@@ -402,7 +472,7 @@ struct RequestInspector: View {
                 }
                 Menu {
                     RequestMenuItems(entries: collapsed(more)) { core.perform($0, filter: filter ?? { _ in }) }
-                    ContextCommands([.separator, .command(.copyCurl), .command(.replay)], exchangeCommands)
+                    ContextCommands([.separator, .command(.copyCurl), .command(.replay), .command(.editRequest), .separator, .command(.compareBase), .command(.compare), .separator, .command(.mapLocal), .command(.mapRemote), .command(.requestScript), .command(.responseScript)], exchangeCommands)
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu().actionHelp("更多", detail: "拷贝、筛选、路由追踪、解密与出口守护")
                 Spacer(minLength: 0)
@@ -432,8 +502,17 @@ struct RequestInspector: View {
                 field("协议") { Text(row.network.uppercased()) }
                 if row.httpID != nil {
                     field("HTTP") { HStack(spacing: 8) { Text(exchange?.method ?? "…"); httpStatus; Text(exchange?.durationMs.map { DisplayFormat.elapsed(milliseconds: Int64($0)) } ?? "").foregroundStyle(DS.ink2) } }
+                } else {
+                    field("HTTP") { Text(L("仅明文 HTTP 或经 MITM 解密的请求提供 HTTP 详情")).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
                 }
             } }
+            if let rewrites = exchange?.rewrites, !rewrites.isEmpty {
+                section("重写") { fields {
+                    ForEach(Array(rewrites.enumerated()), id: \.offset) { _, rewrite in
+                        field(rewrite.section) { Text(verbatim: rewrite.entry).font(DS.code).fixedSize(horizontal: false, vertical: true) }
+                    }
+                } }
+            }
             section("来源") { fields {
                 field("应用") { Text(verbatim: facts.applicationName) }
                 field("进程") { Text((row.process?.split(separator: "/").last.map(String.init) ?? "—") + (row.pid.map { " · PID \($0)" } ?? "")).monospacedDigit() }
@@ -448,7 +527,7 @@ struct RequestInspector: View {
                     field("当前") { Text("↑ \(DashboardRequest.rateText(row.rateUp, open: true, precision: .detail)) · ↓ \(DashboardRequest.rateText(row.rateDown, open: true, precision: .detail))").monospacedDigit() }
                 }
                 field("开始") { Text(startText).monospacedDigit() }
-                field("时长") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() }
+                field("时长") { RequestDuration(row: row, held: held) { Text(verbatim: $0).monospacedDigit() } }
             } }
         }
     }
@@ -501,7 +580,7 @@ struct RequestInspector: View {
         let longest = max(1, steps.compactMap(\.1).max() ?? 1)
         return Group {
             section("耗时") {
-                fields { field("总计") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() } }
+                fields { field("总计") { RequestDuration(row: row, held: held) { Text(verbatim: $0).monospacedDigit() } } }
                 ForEach(steps.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -548,63 +627,5 @@ struct RequestInspector: View {
         case "warn": return .attention
         default: return .ok
         }
-    }
-
-    // MARK: HTTP
-
-    @ViewBuilder private var http: some View {
-        if row.httpID == nil {
-            Text(L("仅明文 HTTP 或经 MITM 解密的请求提供 HTTP 详情"))
-                .font(DS.body).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
-        } else if let exchange {
-            Group {
-                section("请求头") { headers(exchange.requestHeaders) }
-                section("响应头") { headers(exchange.responseHeaders) }
-                section("请求正文") { bodyView(exchange.requestBody, exchange: exchange) }
-                section("响应正文") { bodyView(exchange.responseBody, exchange: exchange) }
-            }
-        } else { pending }
-    }
-
-    @ViewBuilder private func headers(_ list: [HTTPExchange.Header]?) -> some View {
-        let list = list ?? []
-        if list.isEmpty { Text(L("无")).font(DS.body).foregroundStyle(DS.ink2) }
-        else {
-            ForEach(list) { header in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(header.name).font(DS.code).foregroundStyle(DS.ink2)
-                    Text(header.value).font(DS.code).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
-                }
-                .textSelection(.enabled).padding(.vertical, 4)
-            }
-            // Done in place: a system button, not a link.
-            Button(L("拷贝全部")) { copyText(list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
-                .glassButton().controlSize(.small).padding(.top, 4)
-        }
-    }
-
-    @ViewBuilder private func bodyView(_ body: HTTPExchange.Body?, exchange: HTTPExchange) -> some View {
-        if let body, !body.isEmpty {
-            if let text = body.displayText {
-                Text(text).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
-                    .lineLimit(40).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: DS.inline) {
-                    Button(L("拷贝正文")) { copyText(text) }.glassButton()
-                    if exchange.canReplay { Button(L("拷贝为 cURL")) { copyText(exchange.curlCommand) }.glassButton() }
-                }.controlSize(.small).padding(.top, 4)
-            } else {
-                Text(body.isOpaque ? String(format: L("以 %@ 压缩，内核不解码此格式"), body.encoding ?? "") : L("非文本内容，无法显示"))
-                    .font(DS.body).foregroundStyle(DS.ink2)
-            }
-            Text(String(format: L("正文共 %@"), DisplayFormat.bytes(Int64(body.size), precision: .detail)) + (body.truncated ? L("，仅记录前 32 KB") : ""))
-                .font(DS.footnote).foregroundStyle(DS.ink2)
-        } else {
-            Text(L("无正文")).font(DS.body).foregroundStyle(DS.ink2)
-        }
-    }
-
-    @ViewBuilder private var pending: some View {
-        if let exchangeError { Text(exchangeError).font(DS.body).foregroundStyle(DS.ink2) }
-        else { ProgressView().controlSize(.small) }
     }
 }

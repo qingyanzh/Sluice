@@ -148,8 +148,7 @@ struct LanguageCard: View {
                            selection: Binding(get: { pending ?? current }, set: { if $0 != current { pending = $0 } }))
                 .fixedSize().frame(maxWidth: 260, alignment: .trailing)
         }
-        .confirmationDialog("切换语言需要重新打开 Sluice", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-                            titleVisibility: .visible) {
+        .alert("切换语言需要重新打开 Sluice", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             Button("立即重新打开") { pending?.apply() }
             Button("取消", role: .cancel) { pending = nil }
         } message: { Text("代理将短暂中断，重新打开后按「打开应用时开启代理」设置恢复") }
@@ -491,7 +490,7 @@ struct AppearancePicker: View {
         HStack(spacing: 16) {
             ForEach(Appearance.allCases, id: \.self) { item in
                 let on = item == appearance
-                Button { withAnimation(DS.spring) { appearance = item } } label: {
+                Button { withMotion(DS.spring) { appearance = item } } label: {
                     VStack(spacing: 8) {
                         thumbnail(item)
                             .frame(width: 128, height: 84)

@@ -14,7 +14,9 @@ enum NoticeCode: String, CaseIterable {
     case groupEmpty = "group.empty", scopeMissing = "scope.missing", moduleFailed = "module.failed"
     case configLine = "config.line", configMissing = "config.missing", configListenMissing = "config.listen_missing"
     case configUnknownPolicy = "config.unknown_policy"
-    case listenInUse = "listen.in_use", ruleNoDatabase = "rule.no_database", dnsServerRefused = "dns.server_refused"
+    case listenInUse = "listen.in_use", ruleNoDatabase = "rule.no_database", ruleOptionIgnored = "rule.option_ignored"
+    case hostLineIgnored = "host.line_ignored"
+    case dnsServerRefused = "dns.server_refused"
     case networkNotReady = "network.not_ready", tunNoDefaultRoute = "tun.no_default_route"
     case tunConflict = "tun.conflict", tunInterfaceGone = "tun.interface_gone"
     case vpnPresent = "vpn.present", fakeIpMemoryOnly = "fakeip.memory_only", gatewayNeedsHelper = "gateway.needs_helper"
@@ -148,7 +150,7 @@ enum NoticeCatalog {
         case .moduleFailed:
             notice.set(.warning, L("模块「\(name)」未生效"), L("模块内容未合并到配置"), .showModules)
         case .configLine:
-            notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), L("内核未载入此配置"), .openProfile)
+            notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), CoreReason.text(problem.raw) ?? L("内核未载入此配置"), .openProfile)
         case .configUnknownPolicy:
             // Which group or rule, and the name it gives that the profile does not have.
             let missing = problem.other ?? "?"
@@ -168,6 +170,11 @@ enum NoticeCatalog {
             notice.set(.error, problem.port.map { L("端口 \($0) 已被占用") } ?? L("监听端口已被占用"), L("另一程序正在使用该端口"), .showProxyService)
         case .ruleNoDatabase:
             notice.set(.warning, L("\(name) 规则缺少数据库"), L("这些规则将无法命中"), .openProfile)
+        case .ruleOptionIgnored:
+            notice.set(.warning, String(format: L("%lld 条规则的选项不受支持"), problem.count ?? 1),
+                       String(format: L("规则照常匹配，已忽略 %@"), problem.other ?? "?"), .showRules)
+        case .hostLineIgnored:
+            notice.set(.warning, String(format: L("%lld 条 [Host] 记录未生效"), problem.count ?? 1), L("\(name) 不是主机名"), .openProfile)
         case .dnsServerRefused:
             notice.set(.warning, L("DNS 服务器 \(name) 被规则拒绝"), L("该服务器负责的域名无法解析"), .showRules)
         case .networkNotReady where problem.subject != nil:
@@ -270,21 +277,35 @@ enum NoticeCatalog {
         // The app's own messages are already worded for people: the first line is the reason.
         let lines = (raw ?? "").split(separator: "\n", maxSplits: 1).map(String.init)
         let readable = lines.first.map(isReadable) ?? false
+        if !readable, let reason = CoreReason.words(problem?.raw ?? raw) {
+            return AppNotice(code: .actionFailed, subject: action, level: .error, title: title, reason: reason, action: .showLogs, raw: raw ?? problem?.raw)
+        }
         return AppNotice(code: .actionFailed, subject: action, level: .error, title: title,
-                      reason: readable ? lines.first : nil, action: readable ? nil : .showLogs,
+                      reason: readable ? raw.map(sentence) : raw.flatMap { CoreProblem.said(in: $0) }.map(why), action: readable ? nil : .showLogs,
                       raw: readable ? lines.dropFirst().first : raw)
     }
 
-    /// A failure's text for people: without the core's machine line (`@problem {…}`), which the app reads.
+    /// A failure's text for people: without the core's machine line (`@problem {…}`), which the app
+    /// reads, wherever in the text a message quoted it.
     static func peopleLines(_ raw: String) -> String {
-        raw.split(separator: "\n").filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }.joined(separator: "\n")
+        guard raw.contains(CoreProblem.fatalPrefix) else { return raw }
+        return raw.split(separator: "\n").compactMap { line -> String? in
+            guard let machine = line.range(of: CoreProblem.fatalPrefix) else { return String(line) }
+            let before = line[..<machine.lowerBound].trimmingCharacters(in: .whitespaces)
+            return before.isEmpty ? nil : before
+        }.joined(separator: "\n")
+    }
+
+    /// Why the core refused something, in one phrase; what it is about is said by the caller.
+    static func why(_ problem: CoreProblem) -> String {
+        cause(problem) ?? (problem.code == NoticeCode.failed.rawValue ? CoreReason.text(problem.raw) : nil) ?? notice(for: problem).title
     }
 
     /// A form's failure in one line: what the app says of it and, when the core classified it, why
     /// (“配置检查未通过，未保存 · 安全连接失败”). The guard page showed the core's whole output.
     static func sentence(_ raw: String) -> String {
         guard let first = raw.split(separator: "\n").first.map(String.init), isReadable(first) else { return shortReason(raw) }
-        let cause = raw.split(separator: "\n").lazy.compactMap { CoreProblem.fatal(fromLine: String($0)) }.first.flatMap(Self.cause)
+        let cause = CoreProblem.said(in: raw).map(why)
         return ([L(first)] + (cause.map { [$0] } ?? [])).joined(separator: " · ")
     }
 
@@ -293,9 +314,10 @@ enum NoticeCatalog {
     /// HTML error page at times), never the bare “操作未完成”.
     static func shortReason(_ raw: String) -> String {
         // A classified failure by its cause alone: the caller names the object.
-        if let cause = raw.split(separator: "\n").lazy.compactMap({ CoreProblem.fatal(fromLine: String($0)) }).first.flatMap(Self.cause) { return cause }
+        if let cause = CoreProblem.said(in: raw).flatMap(Self.cause) { return cause }
         let known = explain(raw)
         if known.code != .failed { return known.title }
+        if let words = CoreReason.words(raw) { return words }
         // A download's usual failures, worded as the catalogue words them (a module's
         // refused connection showed the whole raw chain).
         let lower = raw.lowercased()
@@ -329,6 +351,8 @@ enum NoticeCatalog {
         case .fetchInvalid: L("内容无法解析")
         case .fileProtected: L("文件位于受隐私保护的文件夹")
         case .fileMissing: L("文件已被移动或删除")
+        case .configLine: CoreReason.text(problem.raw)
+        case .failed: CoreReason.words(problem.raw)
         default: nil
         }
     }
@@ -340,13 +364,24 @@ enum NoticeCatalog {
         let lines = raw.split(separator: "\n").map(String.init)
         if let problem = lines.lazy.compactMap(CoreProblem.fatal(fromLine:)).first {
             var notice = notice(for: problem)
-            notice.raw = lines.filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }.joined(separator: "\n")
+            let rest = lines.filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }
+            notice.raw = rest.joined(separator: "\n")
+            // A failure the core has no code for: what the app was doing, then the core's own words.
+            // They name the value it refused; folded away, a mistyped setting said only that
+            // something had failed.
+            if notice.code == .failed {
+                if let first = rest.first, isReadable(first) {
+                    notice.title = first
+                    notice.raw = rest.dropFirst().joined(separator: "\n")
+                }
+                notice.reason = CoreReason.text(problem.raw)
+            }
             return notice
         }
         if let first = lines.first, isReadable(first) {
             return AppNotice(code: .actionFailed, level: .error, title: first, raw: lines.count > 1 ? lines.dropFirst().joined(separator: "\n") : nil)
         }
-        return AppNotice(code: .failed, level: .error, title: L("操作未完成"), raw: raw)
+        return AppNotice(code: .failed, level: .error, title: L("操作未完成"), reason: CoreReason.words(raw), raw: raw)
     }
 
     /// A failed run of the core's command line: its `@problem` line words it, the other
@@ -464,7 +499,7 @@ enum NoticeCatalog {
     }
     static func mitmNeedsCertificate(_ host: String) -> AppNotice {
         AppNotice(code: .mitmNeedsCertificate, subject: host, level: .warning, title: L("已将 \(host) 加入解密列表"),
-                  reason: L("生成并信任 MITM 证书后解密生效"))
+                  reason: L("生成并信任解密证书后生效"))
     }
     static func regionsRechecked(_ summary: String) -> AppNotice {
         AppNotice(code: .regionsRechecked, level: .info, title: L("已自动复查出口地区"), fields: [.init(label: L("结果"), value: summary)])

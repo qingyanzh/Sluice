@@ -9,6 +9,8 @@ struct EgressGuardEditor: View {
     @PrivacySetting private var privacy
     @State var entry: EgressGuardSettings.Entry
     let isNew: Bool
+    /// The profile the guard belongs to; nil in a picture of the form.
+    let path: String?
     let existing: [String]
     /// Whether the companion mail guard exists now.
     let guardsMail: Bool
@@ -40,7 +42,7 @@ struct EgressGuardEditor: View {
     /// Whether the exit family was picked by hand; until then a new guard follows its allowed exits.
     @State private var familyPicked = false
 
-    init(entry: EgressGuardSettings.Entry, isNew: Bool, existing: [String], guardsMail: Bool = false,
+    init(entry: EgressGuardSettings.Entry, isNew: Bool, path: String? = nil, existing: [String], guardsMail: Bool = false,
          save: @escaping (EgressGuardSettings.Entry, Bool?) -> Void, cancel: @escaping () -> Void) {
         var entry = entry
         // Not chosen yet (new, or saved before the choice existed): the family the allowed
@@ -48,7 +50,7 @@ struct EgressGuardEditor: View {
         if entry.exitFamily == nil { entry.exitFamily = entry.allowedFamily ?? "any" }
         _entry = State(initialValue: entry)
         _advanced = State(initialValue: entry.udp)
-        self.isNew = isNew; self.existing = existing; self.guardsMail = guardsMail; self.save = save; self.cancel = cancel
+        self.isNew = isNew; self.path = path; self.existing = existing; self.guardsMail = guardsMail; self.save = save; self.cancel = cancel
         _includeMail = State(initialValue: false)
         _probeText = State(initialValue: entry.probe ?? "")
         _portsText = State(initialValue: entry.ports.map(String.init).joined(separator: ", "))
@@ -74,8 +76,9 @@ struct EgressGuardEditor: View {
             footer
         }
         .frame(width: 620)
+        .disabled(saving).interactiveDismissDisabled(saving)
         .background(DS.sheet).environment(\.onCard, true)
-        .animation(DS.spring, value: entry.expect.isEmpty)
+        .motion(DS.spring, value: entry.expect.isEmpty)
         // A new guard whose allowed exits are all of one family leaves over that family, until
         // the choice is made by hand.
         .onChange(of: entry.expect) { _, _ in
@@ -109,7 +112,7 @@ struct EgressGuardEditor: View {
 
     private func pickFamily(_ family: String) {
         familyPicked = true
-        withAnimation(DS.spring) { entry.exitFamily = family }
+        withMotion(DS.spring) { entry.exitFamily = family }
     }
 
     // MARK: Header
@@ -121,7 +124,7 @@ struct EgressGuardEditor: View {
             GuardIcon(entry: entry, size: 36)
             VStack(alignment: .leading, spacing: 4) {
                 if entry.preset == nil && isNew {
-                    TextField(L("名称"), text: $entry.name).textFieldStyle(.plain).font(DS.toolbarTitle)
+                    TextField(L("名称"), text: $entry.name).accessibilityLabel(L("名称")).textFieldStyle(.plain).font(DS.toolbarTitle)
                         .appHelp(L("字母、数字、短横线和下划线"))
                 } else {
                     Text(verbatim: L(entry.title)).font(DS.toolbarTitle)
@@ -146,7 +149,7 @@ struct EgressGuardEditor: View {
                                 // A single address is an exit IP: masked while hidden (`PrivacyDisplay.exitRange`).
                                 Text(verbatim: privacy.exitRange(range)).font(DS.code).textSelection(.enabled)
                                 Spacer()
-                                Button { entry.expect.removeAll { $0 == range } } label: { Image(systemName: "minus.circle.fill") }
+                                Button { entry.expect.removeAll { $0 == range } } label: { Image(systemName: Symbols.removeRow) }
                                     .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                             }
                             .padding(.vertical, 8)
@@ -164,7 +167,7 @@ struct EgressGuardEditor: View {
                     }.padding(.top, 8)
                 }
                 HStack(spacing: 8) {
-                    TextField(L("IP 或网段，如 203.0.113.7"), text: $newExit)
+                    TextField(L("IP 或网段，如 203.0.113.7"), text: $newExit).accessibilityLabel(L("允许的出口"))
                         .textFieldStyle(.plain).codeInput(newExit).onSubmit(addExit)
                     Button("添加", action: addExit).glassButton().disabled(normalisedExit == nil)
                     Button { findingExits = true } label: { Label("检测出口 IP…", systemImage: "network") }
@@ -176,7 +179,7 @@ struct EgressGuardEditor: View {
                                        domain: entry.domains.first, allowed: entry.expect,
                                        guardName: isNew ? nil : entry.name, family: entry.exitFamily) { ranges in
                                 findingExits = false
-                                withAnimation(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
+                                withMotion(DS.spring) { for range in ranges where !entry.expect.contains(range) { entry.expect.append(range) } }
                             }
                             .environment(core)
                         }
@@ -262,7 +265,7 @@ struct EgressGuardEditor: View {
                     .transition(.reveal)
             }
         }
-        .animation(DS.spring, value: entry.route)
+        .motion(DS.spring, value: entry.route)
         .onAppear { deriveExitChoice() }
     }
 
@@ -275,15 +278,15 @@ struct EgressGuardEditor: View {
             VStack(spacing: 0) {
                 exitOption(selected: currentExit == .custom, icon: "rectangle.stack.badge.plus", title: L("自定义节点组"),
                            detail: customNodes.isEmpty ? L("选择节点与调度方式") : L("\(customNodes.count) 项 · \(PolicyGroupKind.label(customType))")) {
-                    withAnimation(DS.spring) { exitChoice = .custom }
+                    withMotion(DS.spring) { exitChoice = .custom }
                 }
                 ForEach(groups) { g in
                     Divider().padding(.leading, 32).opacity(0.6)
-                    exitOption(selected: currentExit == .group(g.name), icon: "square.stack.3d.up", title: subscriptionNodeLabel(g.name),
+                    exitOption(selected: currentExit == .group(g.name), icon: Symbols.group, title: subscriptionNodeLabel(g.name),
                                detail: [L(PolicyGroupKind.label(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \($0)") }]
                                 .compactMap { $0 }.joined(separator: " · "),
                                badge: g.hasDirect ? L("含直连") : nil) {
-                        withAnimation(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }
+                        withMotion(DS.spring) { exitChoice = .group(g.name); entry.nodes = [g.name] }
                     }
                 }
             }
@@ -331,7 +334,7 @@ struct EgressGuardEditor: View {
                     .solidPopover(isPresented: $pickingNodes, arrowEdge: .bottom) {
                         RouteNodePicker(catalog: catalog, taken: Set(customNodes)) { names in
                             pickingNodes = false
-                            withAnimation(DS.spring) { for name in names where !customNodes.contains(name) { customNodes.append(name) } }
+                            withMotion(DS.spring) { for name in names where !customNodes.contains(name) { customNodes.append(name) } }
                         }
                     }
             }
@@ -342,7 +345,7 @@ struct EgressGuardEditor: View {
                 HStack(spacing: 12) {
                     // The order only matters for 故障转移; the other ways pick among them.
                     if ordered { Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).frame(width: 14) }
-                    Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
+                    Image(systemName: group == nil ? "circle.hexagongrid" : Symbols.group)
                         .font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2).frame(width: 16)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(subscriptionNodeLabel(name)).font(DS.body).lineLimit(2).truncationMode(.middle)
@@ -356,7 +359,7 @@ struct EgressGuardEditor: View {
                             Button { moveCustom(index, by: 1) } label: { Image(systemName: "chevron.down") }
                                 .disabled(index == customNodes.count - 1).actionHelp("靠后使用", detail: "")
                         }
-                        Button { customNodes.remove(at: index) } label: { Image(systemName: "minus.circle") }.actionHelp("移除", detail: "")
+                        Button { customNodes.remove(at: index) } label: { Image(systemName: Symbols.removeRow) }.actionHelp("移除", detail: "")
                     }
                     .buttonStyle(.borderless).font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
                 }
@@ -386,7 +389,7 @@ struct EgressGuardEditor: View {
                     Text("写入配置，可在策略页查看").font(DS.footnote).foregroundStyle(DS.ink2)
                 }
                 Spacer(minLength: 8)
-                TextField(defaultGroupName, text: $customName)
+                TextField(defaultGroupName, text: $customName).accessibilityLabel(L("组名"))
                     .textFieldStyle(.sheet).frame(width: 236)
             }
             .padding(.vertical, 12)
@@ -404,7 +407,8 @@ struct EgressGuardEditor: View {
     /// Writes the guard's own group for nodes picked here, then saves the guard through it.
     private func commit() async {
         var r = result
-        saveError = nil
+        saveError = core.movedOn(from: path)
+        guard saveError == nil else { return }
         if r.route, currentExit == .custom {
             saving = true
             defer { saving = false }
@@ -422,7 +426,7 @@ struct EgressGuardEditor: View {
                 if group.interval.isEmpty { group.interval = "300" }
             }
             if existing != group || renaming, let message = await core.savePolicyGroup(group, originalName: existing == nil ? nil : (renaming ? previous : ownGroupName),
-                                                                           usage: PolicyGroupUse(), path: core.configPath,
+                                                                           usage: PolicyGroupUse(), path: path ?? core.configPath,
                                                                            expected: core.readConfig(), knownGroups: core.policyGroups) {
                 saveError = message
                 return
@@ -477,7 +481,7 @@ struct EgressGuardEditor: View {
                             }
                         }
                         Spacer()
-                        Button { entry.apps.removeAll { $0 == app.id } } label: { Image(systemName: "minus.circle.fill") }
+                        Button { entry.apps.removeAll { $0 == app.id } } label: { Image(systemName: Symbols.removeRow) }
                             .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
@@ -491,7 +495,7 @@ struct EgressGuardEditor: View {
                             Text("\(tool.id) · \(tool.how)").font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                         Spacer()
-                        Button { entry.apps.removeAll { $0 == tool.id } } label: { Image(systemName: "minus.circle.fill") }
+                        Button { entry.apps.removeAll { $0 == tool.id } } label: { Image(systemName: Symbols.removeRow) }
                             .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
@@ -533,7 +537,7 @@ struct EgressGuardEditor: View {
                         .solidPopover(isPresented: $pickingApps, arrowEdge: .bottom) {
                             AppPicker(title: "添加要守护的应用", multiple: true, taken: Set(entry.apps)) { apps in
                                 pickingApps = false
-                                withAnimation(DS.spring) { for app in apps where !entry.apps.contains(app.bundleID) { entry.apps.append(app.bundleID) } }
+                                withMotion(DS.spring) { for app in apps where !entry.apps.contains(app.bundleID) { entry.apps.append(app.bundleID) } }
                             }
                         }
                     Spacer()
@@ -558,7 +562,7 @@ struct EgressGuardEditor: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    TextField(L("添加域名，如 openai.com"), text: $newDomain).textFieldStyle(.plain).codeInput(newDomain).onSubmit(addDomain)
+                    TextField(L("添加域名，如 openai.com"), text: $newDomain).accessibilityLabel(L("添加域名")).textFieldStyle(.plain).codeInput(newDomain).onSubmit(addDomain)
                     Button("添加", action: addDomain).glassButton().disabled(normalisedDomain == nil)
                 }
                 // A guard made from an older preset: offer the apps and domains it learned since.
@@ -569,7 +573,7 @@ struct EgressGuardEditor: View {
                         }.joined(separator: "、"))
                             .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 6)
-                        Button(L("全部加入")) { withAnimation(DS.spring) { entry.apps += missing } }
+                        Button(L("全部加入")) { withMotion(DS.spring) { entry.apps += missing } }
                             .inlineLink()
                     }
                 }
@@ -578,7 +582,7 @@ struct EgressGuardEditor: View {
                         Text(L("建议同时守护 \(missing.count) 个域名：") + missing.joined(separator: "、"))
                             .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 6)
-                        Button(L("全部加入")) { withAnimation(DS.spring) { entry.domains += missing } }
+                        Button(L("全部加入")) { withMotion(DS.spring) { entry.domains += missing } }
                             .inlineLink()
                     }
                 }
@@ -623,10 +627,10 @@ struct EgressGuardEditor: View {
         DisclosureGroup(isExpanded: $advanced) {
             VStack(alignment: .leading, spacing: 12) {
                 field("检测地址", hint: "返回调用方 IP 的 HTTPS URL，留空使用 ipify") {
-                    TextField(EgressGuardSettings.defaultProbe, text: $probeText).textFieldStyle(.sheetCode)
+                    TextField(EgressGuardSettings.defaultProbe, text: $probeText).accessibilityLabel(L("检测地址")).textFieldStyle(.sheetCode)
                 }
                 field("应用端口", hint: "仅守护发往这些端口的连接，留空为全部") {
-                    TextField(L("全部端口"), text: $portsText).textFieldStyle(.sheetCode)
+                    TextField(L("全部端口"), text: $portsText).accessibilityLabel(L("应用端口")).textFieldStyle(.sheetCode)
                 }
                 field("UDP 与 HTTP/3", hint: "UDP 出口独立验证，与 TCP 不一致时拦截") {
                     GuardUDPModePicker(mode: $entry.udpMode)
@@ -634,21 +638,15 @@ struct EgressGuardEditor: View {
             }
             .padding(.top, 12)
         } label: { Text("高级").font(DS.bodyStrong).foregroundStyle(DS.ink) }
+        .disclosureGroupStyle(.words)
     }
 
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            if let message = saveError ?? (touched || !isNew ? problem : nil) {
-                Label(L(message), systemImage: "exclamationmark.circle").font(DS.body).foregroundStyle(Verdict.problem.color).lineLimit(2)
-            }
-            Spacer()
-            Button("取消", action: cancel).glassButton().keyboardShortcut(.cancelAction)
-            Button(saving ? L("正在保存…") : L(isNew ? "添加" : "保存")) { Task { await commit() } }
-                .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(problem != nil || saving)
-        }
-        .padding(.horizontal, DS.sheetInset).padding(.top, 8).padding(.bottom, 12)
+        SheetFooter(error: saveError ?? (touched || !isNew ? problem.map(L) : nil), primary: saving ? "正在保存…" : isNew ? "添加" : "保存",
+                    enabled: problem == nil && !saving, cancel: cancel) { Task { await commit() } }
+        .sheetFooterEdges()
         .onChange(of: result) { touched = true }
     }
 
@@ -753,5 +751,7 @@ extension EgressGuardSettings {
 struct GuardEditRequest: Identifiable {
     let entry: EgressGuardSettings.Entry
     let isNew: Bool
+    /// The profile in use when it was opened.
+    let path: String
     var id: String { (isNew ? "new:" : "edit:") + entry.id }
 }

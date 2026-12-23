@@ -82,8 +82,8 @@ struct ConfigView: View {
                 Button("在访达中显示", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: core.configPath)]) }
                 Button("历史版本…", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                 Divider()
-                Button { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } } label: { CommandLabel(.exportBundle, inMenu: true) }
-                Button { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } } label: { CommandLabel(.restoreBundle, inMenu: true) }
+                Button { Task { await ProfileBundle.exportInteractively(core: core) } } label: { CommandLabel(.exportBundle, inMenu: true) }
+                Button { Task { await ProfileBundle.restoreInteractively(core: core); load() } } label: { CommandLabel(.restoreBundle, inMenu: true) }
                 Divider()
                 Button("刷新配置列表", systemImage: "arrow.clockwise") { core.refreshProfiles() }
             } label: { Label("更多", systemImage: "ellipsis") }
@@ -140,13 +140,16 @@ struct ConfigView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { core.refreshProfilesInBackground(); load() }
+        // Another profile in use (one just created, a switch from the menu bar), one reloaded or
+        // undone: the overview's figures are of the text on disk.
+        .onChange(of: "\(core.configPath)|\(core.reloading)|\(core.configRevision)") { if !core.reloading, !draft.busy { load() } }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             core.refreshProfilesInBackground()
             if !draft.busy { load() }
         }
         // Validation feedback belongs to the submitted version of the text.
         .onChange(of: draft.text) { if !draft.busy { draft.message = nil } }
-        .confirmationDialog("放弃未保存的修改", isPresented: $confirmRestore) {
+        .alert("放弃未保存的修改", isPresented: $confirmRestore) {
             // The toolbar's word when it is the toolbar's 还原; the notice's when the disk changed.
             Button(draft.changedOnDisk ? L("载入磁盘版本") : L("还原"), role: .destructive) {
                 do { draft.restore(try String(contentsOfFile: core.configPath, encoding: .utf8)) }
@@ -154,22 +157,22 @@ struct ConfigView: View {
             }
             Button("取消", role: .cancel) {}
         }
-        .confirmationDialog("切换配置会放弃当前未保存的修改", isPresented: Binding(
+        .alert(String(format: L("切换到「%@」"), pendingSwitch ?? ""), isPresented: Binding(
             get: { pendingSwitch != nil }, set: { if !$0 { pendingSwitch = nil } })) {
             if let name = pendingSwitch {
-                Button("放弃修改并切换到「\(name)」", role: .destructive) { draft.restore(draft.saved); switchProfile(name) }
-                Button("复制草稿并切换到「\(name)」") { switchProfile(name, copyingDraft: true) }
+                Button("放弃修改并切换", role: .destructive) { draft.restore(draft.saved); switchProfile(name) }
+                Button("复制草稿并切换") { switchProfile(name, copyingDraft: true) }
             }
             Button("取消", role: .cancel) { pendingSwitch = nil }
         } message: {
-            Text("复制草稿会覆盖目标配置，原配置文件保持不变")
+            Text("当前配置有未保存的修改。复制草稿会用它覆盖目标配置，当前配置文件保持不变")
         }
-        .confirmationDialog(pendingDetachIsSmart ? String(format: L("取消「%@」的托管"), pendingDetach ?? "") : "「\(pendingDetach ?? "")」停止跟随来源", isPresented: Binding(
+        .alert(pendingDetachIsSmart ? String(format: L("取消「%@」的托管"), pendingDetach ?? "") : "「\(pendingDetach ?? "")」停止跟随来源", isPresented: Binding(
             get: { pendingDetach != nil }, set: { if !$0 { pendingDetach = nil } })) {
             if let name = pendingDetach {
                 Button(pendingDetachIsSmart ? L("取消托管") : L("停止跟随")) {
                     pendingDetach = nil
-                    Task { do { try await core.detachProfile(name) } catch { core.fail(L("取消托管"), error) } }
+                    Task { do { try await core.detachProfile(name); if !draft.busy { load() } } catch { core.fail(L("取消托管"), error) } }
                 }
             }
             Button("取消", role: .cancel) { pendingDetach = nil }
@@ -178,7 +181,7 @@ struct ConfigView: View {
                  ? L("策略组和规则将写入此配置，转为自定义配置后可自由编辑，但不再随模板更新。节点和节点选择保持不变。此操作无法撤销")
                  : L("策略组和规则将转为本地条目，可自由编辑，但不再随来源更新。节点仍随订阅更新，节点选择保持不变。此操作无法撤销"))
         }
-        .confirmationDialog("删除「\(pendingDelete ?? "")」", isPresented: Binding(
+        .alert("删除「\(pendingDelete ?? "")」", isPresented: Binding(
             get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })) {
             if let name = pendingDelete {
                 Button("删除配置", role: .destructive) {
@@ -191,7 +194,7 @@ struct ConfigView: View {
         } message: {
             Text("配置文件将从本地永久删除")
         }
-        .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } })) {
+        .sheet(isPresented: Binding(get: { scoping != nil }, set: { if !$0 { scoping = nil } }), onDismiss: load) {
             if let scoping { NodeScopeSheet(profile: scoping) }
         }
         .sheet(isPresented: $creatingProfile) { NewProfileSheet() }
@@ -203,6 +206,9 @@ struct ConfigView: View {
                     try core.duplicateProfile(source, as: name)
                 case .rename(let source):
                     let active = core.activeProfileName == source
+                    // The page must not read the new path as another profile meanwhile.
+                    if active { draft.busy = true }
+                    defer { if active { draft.busy = false } }
                     try await core.renameProfile(source, to: name)
                     // Renaming the active file preserves its unsaved editor contents.
                     if active { draft.path = core.configPath }
@@ -221,14 +227,14 @@ struct ConfigView: View {
             if let (message, ok) = draft.message {
                 let summary = Self.statusSummary(message, saved: lastRunSaved)
                 if ok {
-                    Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(Verdict.ok.color).lineLimit(1)
+                    Label(message, systemImage: Verdict.ok.mark).foregroundStyle(Verdict.ok.color).lineLimit(1)
                 } else if errorLine != nil {
                     Button { errorJump += 1 } label: {
-                        Label(summary, systemImage: "xmark.octagon.fill").foregroundStyle(Verdict.problem.color).lineLimit(1)
+                        Label(summary, systemImage: Verdict.problem.mark).foregroundStyle(Verdict.problem.color).lineLimit(1)
                     }
                     .buttonStyle(.plain).appHelp(message)
                 } else {
-                    Label(summary, systemImage: "xmark.octagon.fill").foregroundStyle(Verdict.problem.color).lineLimit(1)
+                    Label(summary, systemImage: Verdict.problem.mark).foregroundStyle(Verdict.problem.color).lineLimit(1)
                         .appHelp(message)
                 }
             }
@@ -246,9 +252,8 @@ struct ConfigView: View {
         let lines = message.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         guard var first = lines.first else { return message }
         if !saved { first = first.replacingOccurrences(of: "，配置未保存", with: "").replacingOccurrences(of: "，未保存", with: "") }
-        // The core repeats “line N:” the first line already says (“第 36 行”).
-        let reason = lines.count > 1 ? lines[1].replacingOccurrences(of: #"^(line \d+:\s*)+"#, with: "", options: .regularExpression) : ""
-        return reason.isEmpty ? first : first + L("：") + reason
+        let reason = CoreProblem.said(in: message).map(NoticeCatalog.why) ?? (lines.count > 1 ? CoreReason.text(lines.dropFirst().joined(separator: "\n")) : nil)
+        return reason.map { first + L("：") + $0 } ?? first
     }
 
     private func load() {
@@ -263,14 +268,14 @@ struct ConfigView: View {
         guard !draft.busy else { return }
         lastRunSaved = save
         let submitted = draft.text
-        let expected = draft.saved
+        let expected = draft.saved, path = draft.path
         draft.busy = true
         draft.message = nil
         Task {
             defer { draft.busy = false }
             if save {
-                let error = await core.saveConfig(submitted, expected: expected)
-                let disk = core.readConfig()
+                let error = await core.saveConfig(submitted, expected: expected, path: path, undo: .none)
+                let disk = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
                 if disk == submitted { draft.saved = submitted }
                 draft.changedOnDisk = disk != draft.saved
                 draft.message = error.map { ($0, false) } ?? (draft.text == submitted
@@ -279,6 +284,8 @@ struct ConfigView: View {
                 let error = await core.validate(submitted)
                 if draft.text == submitted { draft.message = error.map { ($0, false) } ?? ("配置有效", true) }
             }
+            // Switched while this one was busy.
+            if draft.path != core.configPath { load() }
         }
     }
 
@@ -329,20 +336,30 @@ final class LineNumberRuler: NSRulerView {
 
     /// TextKit lays out visual fragments, while numbers belong to logical lines.
     /// Start at each logical line's UTF-16 offset and use only its first fragment.
-    static func markers(in tv: NSTextView) -> [(number: Int, rect: NSRect)] {
+    /// With `visible`, only the lines that reach it: a long script draws its gutter as it scrolls.
+    static func markers(in tv: NSTextView, visible: NSRect? = nil) -> [(number: Int, rect: NSRect)] {
         guard let lm = tv.layoutManager, let tc = tv.textContainer else { return [] }
-        lm.ensureLayout(for: tc)
         let text = tv.string as NSString
         var markers: [(number: Int, rect: NSRect)] = []
-        var index = 0
-        while index < text.length {
+        var index = 0, end = text.length, number = 0
+        if let visible {
+            let area = visible.offsetBy(dx: -tv.textContainerOrigin.x, dy: -tv.textContainerOrigin.y)
+            let shown = lm.characterRange(forGlyphRange: lm.glyphRange(forBoundingRect: area, in: tc), actualGlyphRange: nil)
+            index = text.lineRange(for: NSRange(location: min(shown.location, text.length), length: 0)).location
+            end = min(end, NSMaxRange(shown) + 1)
+            text.enumerateSubstrings(in: NSRange(location: 0, length: index), options: [.byLines, .substringNotRequired]) { _, _, _, _ in number += 1 }
+        } else {
+            lm.ensureLayout(for: tc)
+        }
+        while index < end {
             let glyph = lm.glyphIndexForCharacter(at: index)
             let fragment = lm.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            markers.append((markers.count + 1, fragment.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
+            number += 1
+            markers.append((number, fragment.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
             index = NSMaxRange(text.lineRange(for: NSRange(location: index, length: 0)))
         }
-        if text.length == 0 || text.hasSuffix("\n") || text.hasSuffix("\r") {
-            markers.append((markers.count + 1, lm.extraLineFragmentRect.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
+        if index >= text.length, text.length == 0 || text.hasSuffix("\n") || text.hasSuffix("\r") {
+            markers.append((number + 1, lm.extraLineFragmentRect.offsetBy(dx: tv.textContainerOrigin.x, dy: tv.textContainerOrigin.y)))
         }
         return markers
     }
@@ -350,7 +367,7 @@ final class LineNumberRuler: NSRulerView {
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let tv = clientView as? NSTextView else { return }
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(DS.ink2)]
-        for marker in Self.markers(in: tv) where marker.rect.intersects(tv.visibleRect) {
+        for marker in Self.markers(in: tv, visible: tv.visibleRect) where marker.rect.intersects(tv.visibleRect) {
             // Convert the whole fragment, including the text inset and scroll offset.
             let fragment = convert(marker.rect, from: tv)
             let label = "\(marker.number)" as NSString
@@ -378,17 +395,11 @@ struct ConfigEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
-        scroll.drawsBackground = false
-        let tv = scroll.documentView as! NSTextView
+        let scroll = NSScrollView()
+        let tv = SourceTextView(frame: .zero)
+        tv.setUp(in: scroll)
         tv.delegate = context.coordinator
-        tv.isRichText = false
-        tv.allowsUndo = true
-        tv.isAutomaticQuoteSubstitutionEnabled = false
-        tv.isAutomaticDashSubstitutionEnabled = false
-        tv.isAutomaticTextReplacementEnabled = false
-        tv.isContinuousSpellCheckingEnabled = false
-        tv.drawsBackground = false
+        tv.setAccessibilityLabel(L("配置文本"))
         tv.textContainerInset = NSSize(width: 6, height: 12)
         tv.string = text
         Coordinator.highlight(tv)
@@ -404,6 +415,7 @@ struct ConfigEditor: NSViewRepresentable {
         let tv = scroll.documentView as! NSTextView
         if tv.string != text {
             tv.string = text
+            context.coordinator.forgetTyping()
             Coordinator.highlight(tv)
             scroll.verticalRulerView?.needsDisplay = true
         }
@@ -420,20 +432,30 @@ struct ConfigEditor: NSViewRepresentable {
         var parent: ConfigEditor
         var shownError: Int?
         var shownJump = 0
+        private let undo = UndoManager()
         init(_ parent: ConfigEditor) { self.parent = parent }
 
-        static func markError(_ line: Int?, in tv: NSTextView) {
-            guard let lm = tv.layoutManager else { return }
-            let s = tv.string as NSString
-            lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: s.length))
-            guard let line, line >= 1 else { return }
+        /// Its own: in the window's, ⌘Z on another page went on undoing the typing here, unseen.
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
+        /// The text was replaced from outside: what was typed is no longer in it to be undone.
+        func forgetTyping() { undo.removeAllActions() }
+
+        /// The characters of a line, counted from 1.
+        static func range(ofLine line: Int, in s: NSString) -> NSRange? {
+            guard line >= 1 else { return nil }
             var n = 1, location = 0
             while n < line && location < s.length {
                 location = NSMaxRange(s.lineRange(for: NSRange(location: location, length: 0)))
                 n += 1
             }
-            guard n == line, location <= s.length else { return }
-            let range = s.lineRange(for: NSRange(location: location, length: 0))
+            return n == line ? s.lineRange(for: NSRange(location: location, length: 0)) : nil
+        }
+
+        static func markError(_ line: Int?, in tv: NSTextView) {
+            guard let lm = tv.layoutManager else { return }
+            let s = tv.string as NSString
+            lm.removeTemporaryAttribute(.backgroundColor, forCharacterRange: NSRange(location: 0, length: s.length))
+            guard let line, let range = range(ofLine: line, in: s) else { return }
             lm.addTemporaryAttribute(.backgroundColor, value: NSColor(Verdict.problem.color).withAlphaComponent(0.16), forCharacterRange: range)
             tv.setSelectedRange(NSRange(location: range.location, length: 0))
             tv.scrollRangeToVisible(range)
@@ -523,7 +545,7 @@ private struct ConfigPageProfileList: View {
                             }
                             Menu { actions(name, active: active) } label: {
                                 // The selection-aware ink: white on the selected row.
-                                Label(L("配置操作"), systemImage: "ellipsis.circle").labelStyle(.iconOnly).foregroundStyle(DS.ink2)
+                                Label(L("配置操作"), systemImage: "ellipsis").labelStyle(.iconOnly).foregroundStyle(DS.ink2)
                             }
                             .roundMenu()
                             .actionHelp("配置操作", detail: "复制、重命名或删除本地配置")
@@ -564,7 +586,7 @@ private struct ConfigPageProfileList: View {
         }
         Divider()
         // The reason in the title, as every disabled menu item says it (a menu shows no help).
-        Button(active ? "删除（正在使用）" : "删除…", role: .destructive) { delete(name) }.disabled(active)
+        Button(active ? "删除（正在使用）" : "删除", role: .destructive) { delete(name) }.disabled(active)
             .appHelp(active ? L("正在使用的配置不能删除") : "")
     }
 }
@@ -632,8 +654,10 @@ private struct OtherProfileRow<Commands: View>: View {
                 }
             }
         }
-        .frame(minHeight: 26)
-        .contentShape(Rectangle())
+        // 40 with the form's own space around it, as the rows with a value; the badge is taller than
+        // the line and stands in that space, which answers the pointer too.
+        .frame(height: 40 - 2 * DS.formRowInset)
+        .contentShape(Rectangle().inset(by: -DS.formRowInset))
         .onHover { hovered = $0 }
         .onTapGesture(count: 2) { if !busy { switchProfile() } }
         .contextMenu { commands() }
@@ -665,6 +689,6 @@ private struct ProfileCommands: View {
         }
         Divider()
         // The reason in the title, as every disabled menu item says it (a menu shows no help).
-        Button(active ? "删除（正在使用）" : "删除…", role: .destructive) { delete(name) }.disabled(active)
+        Button(active ? "删除（正在使用）" : "删除", role: .destructive) { delete(name) }.disabled(active)
     }
 }

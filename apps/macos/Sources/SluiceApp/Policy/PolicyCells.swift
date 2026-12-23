@@ -43,9 +43,12 @@ struct PolicyCurrentCell: View {
                     } label: { EmptyView() }
                     .pickerStyle(.inline).labelsHidden()
                 } label: {
-                    Text(verbatim: facts.compactCurrent).lineLimit(1).truncationMode(.tail)
+                    // The system sets its arrow right after the title and takes no padding there; a space
+                    // in the title is the one room it keeps.
+                    Text(verbatim: facts.compactCurrent + "\u{00A0}").lineLimit(1).truncationMode(.tail)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, -DS.borderlessMenuInset)
                 // A borderless menu, as `SystemGlass`'s: it draws its title in the tint, so the name stays text colour,
                 // the selected row's on the selection.
                 .tint(OnSelection.ink(DS.ink, prominence))
@@ -67,9 +70,6 @@ struct PolicyCurrentCell: View {
 struct PolicyGroupCell: View {
     /// The group's facts (`PolicyGroupFacts`): the row only lays them out.
     let facts: PolicyGroupFacts
-    /// A narrow table: every row gives its exceptions as coloured dots (their words in the help
-    /// and the inspector), so the names keep the room.
-    var compact = false
     @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
@@ -80,32 +80,19 @@ struct PolicyGroupCell: View {
         // One run of text (the selected row's text colour on the selection).
         let full = Text("\(coloured(details, DS.ink2))\(exceptionRun(parts, leading: true))\(coloured(tail, DS.ink2))" as LocalizedStringKey)
         let exceptionsOnly = exceptionRun(parts, leading: false)
-        let name = Text(verbatim: facts.title).font(DS.groupTitle).cellForeground(DS.ink).lineLimit(1)
+        let name = Text(verbatim: facts.title).font(DS.bodyStrong).cellForeground(DS.ink).lineLimit(1)
         HStack(spacing: DS.inline) {
             ObjectSymbol(symbol: PolicyGroupKind.icon(facts.type))
-            // The description gives way whole; then the exceptions become dots and the name is cut
-            // from the middle (the last form ViewThatFits falls back to). The exceptions stay in
-            // colour: they are what the row is for when narrow.
-            if compact {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.inline) { name.fixedSize(); full.font(DS.body).monospacedDigit().lineLimit(1).fixedSize() }
+                // The description gives way; the exceptions stay in words, the name cut first.
                 HStack(spacing: DS.inline) {
                     name.truncationMode(.middle)
-                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                        Circle().fill(part.verdict.latencyFill).frame(width: 6, height: 6).accessibilityLabel(Text(verbatim: part.text))
-                    }
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DS.inline) { name.fixedSize(); full.font(DS.body).monospacedDigit().lineLimit(1).fixedSize() }
-                    // The description gives way; the exceptions stay in words, the name cut first.
-                    HStack(spacing: DS.inline) {
-                        name.truncationMode(.middle)
-                        if !parts.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize() }
-                    }
+                    if !parts.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize() }
                 }
             }
         }
-        .frame(height: DS.tableGroupRowHeight - DS.tableRowPadding)
-        .appHelp([subscriptionNodeLabel(facts.name), details, facts.usage?.sentence, facts.problem?.detail].compactMap { $0 }.joined(separator: "\n"))
+        .appHelp(([subscriptionNodeLabel(facts.name), details, facts.usage?.sentence, facts.problem?.detail].compactMap { $0 } + facts.exceptions.map(\.text)).joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
 
@@ -117,7 +104,7 @@ struct PolicyGroupCell: View {
     private func exceptionRun(_ parts: [PolicyGroupFacts.Exception], leading: Bool) -> Text {
         parts.enumerated().reduce(Text(verbatim: "")) { run, item in
             let separator = item.offset > 0 || leading ? coloured(" · ", DS.ink2) : Text(verbatim: "")
-            return Text("\(run)\(separator)\(coloured(item.element.text, item.element.verdict.latencyColor))" as LocalizedStringKey)
+            return Text("\(run)\(separator)\(coloured(item.element.text, item.element.verdict.color))" as LocalizedStringKey)
         }
     }
 }
@@ -143,7 +130,7 @@ struct PolicyMemberCell: View {
                 } else if let flag {
                     Text(verbatim: flag).accessibilityHidden(true)
                 } else {
-                    Image(systemName: Outbound.isDirect(name) ? "arrow.left.and.right" : Outbound.isReject(name) ? "nosign" : "globe")
+                    Image(systemName: Outbound.isDirect(name) ? Symbols.direct : Outbound.isReject(name) ? "nosign" : Symbols.unknownRegion)
                         .cellForeground(DS.ink2).accessibilityHidden(true)
                 }
             }

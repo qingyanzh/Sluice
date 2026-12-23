@@ -73,15 +73,17 @@ struct AccountExtensionCard: View {
                 Label(L(feedback), systemImage: "checkmark.circle").foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             }
             if manager.installed && !inSheet {
-                DisclosureGroup("扩展设置", isExpanded: $showingExtensionSettings) { settingsRows }
+                DisclosureGroup("扩展设置", isExpanded: $showingExtensionSettings) {
+                    VStack(alignment: .leading, spacing: 12) { settingsRows }.padding(.top, 12)
+                }
+                .disclosureGroupStyle(.words)
             } else {
                 settingsRows
             }
         }
         .sheet(isPresented: $uninstalling) { uninstallSheet }
-        .confirmationDialog(Text(L(manager.kind.consentTitle)),
-                            isPresented: Binding(get: { pendingInstall != nil }, set: { if !$0 { pendingInstall = nil } }),
-                            titleVisibility: .visible) {
+        .alert(Text(L(manager.kind.consentTitle)),
+                            isPresented: Binding(get: { pendingInstall != nil }, set: { if !$0 { pendingInstall = nil } })) {
             Button("继续安装") {
                 manager.recordCredentialConsent()
                 if let action = pendingInstall { pendingInstall = nil; Task { await action() } }
@@ -106,7 +108,9 @@ struct AccountExtensionCard: View {
         LabeledContent("权限", value: L("登录文件、钥匙串、官方账号服务"))
         installationLocation
         HStack(spacing: DS.inline) {
+            // Until it is installed this is the page's one main action.
             Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { install { await manager.download() } }
+                .buttonStyle(ThemeButtonStyle(prominent: !manager.installed))
             Button("从文件安装…") { install { await manager.installFromFile() } }
             Spacer(minLength: DS.inline)
             if manager.installed {
@@ -119,7 +123,7 @@ struct AccountExtensionCard: View {
     private var installationLocation: some View {
         LabeledContent("安装位置") {
             HStack(spacing: DS.inline) {
-                Text(manager.installationDirectory.path).foregroundStyle(DS.ink2)
+                Text(verbatim: (manager.installationDirectory.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .appHelp(manager.installationDirectory.path)
                 Button("更改…") { Task { await manager.chooseInstallationDirectory() } }
@@ -136,13 +140,13 @@ struct AccountExtensionCard: View {
             SheetHeader(icon: "trash", title: manager.kind == .codex ? "卸载 ChatGPT 账号管理" : "卸载 Claude 账号管理", detail: "删除扩展，默认保留账号")
             if manager.kind == .codex { Toggle("同时清除账号与凭据", isOn: $eraseAccounts) }
             Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.body).foregroundStyle(DS.ink2)
-            HStack {
-                Spacer()
-                Button("取消") { uninstalling = false }.keyboardShortcut(.cancelAction)
+            // No Return for a deletion, as in every question that deletes (`Confirmation.ask`).
+            SheetButtons {} buttons: {
+                SheetCancelButton { uninstalling = false }
                 Button("卸载扩展", role: .destructive) {
                     uninstalling = false
                     Task { await manager.uninstall(eraseAccounts: eraseAccounts) }
-                }
+                }.glassButton()
             }
         }.fittedSheet(width: 480)
     }
@@ -158,11 +162,7 @@ struct AccountExtensionSettingsSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             Form { AccountExtensionCard(manager: manager, tool: tool, inSheet: true) }
                 .formStyle(.cards).themeButtons()
-            HStack {
-                Spacer()
-                Button("完成", action: done).glassButton(prominent: true).keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 20).padding(.bottom, 16)
+            SheetDoneFooter(done: done).sheetFooterEdges()
         }
         .frame(width: 560)
         .background(PageSurface())

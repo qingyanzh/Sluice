@@ -408,3 +408,36 @@ async fn a_fake_address_of_a_guarded_name_is_guarded_on_the_proxy_listeners() {
     }
     assert!(crate::conns::recent().iter().any(|c| c.target == format!("{name}:443") && c.rule == "GUARD,chatgpt"), "judged by the guard under its name");
 }
+
+/// Through the proxy ports a dropped connection hears nothing where a rejected one is told at once.
+#[tokio::test]
+async fn a_dropped_connection_through_the_proxy_ports_is_not_answered() {
+    let cfg = crate::config::Config::parse("[Rule]\nDOMAIN,drop.test,REJECT-DROP\nFINAL,REJECT\n").unwrap();
+    let router = Arc::new(Router::new(&cfg).unwrap());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    for (host, answered) in [("drop.test", false), ("no.test", true)] {
+        let mut socks = vec![5, 1, 0, 5, 1, 0, 3, host.len() as u8];
+        socks.extend_from_slice(host.as_bytes());
+        socks.extend_from_slice(&443u16.to_be_bytes());
+        for (greeting, request) in
+            [(0, format!("CONNECT {host}:443 HTTP/1.1\r\n\r\n").into_bytes()), (0, format!("GET http://{host}/ HTTP/1.1\r\n\r\n").into_bytes()), (2, socks)]
+        {
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+            let (sock, _) = listener.accept().await.unwrap();
+            let router = router.clone();
+            let served = tokio::spawn(async move {
+                if greeting == 2 {
+                    socks5_conn(sock, router).await
+                } else {
+                    http_conn(sock, router).await
+                }
+            });
+            client.write_all(&request).await.unwrap();
+            client.read_exact(&mut vec![0; greeting]).await.unwrap();
+            let wait = Duration::from_millis(if answered { 5000 } else { 300 });
+            let heard = tokio::time::timeout(wait, client.read(&mut [0; 1])).await;
+            assert_eq!(heard.is_ok(), answered, "{host}, {}", String::from_utf8_lossy(&request));
+            served.abort();
+        }
+    }
+}

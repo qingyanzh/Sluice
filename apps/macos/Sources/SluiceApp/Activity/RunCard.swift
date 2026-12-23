@@ -11,12 +11,13 @@ struct RunCard: View {
     private var wide: Bool { width >= ExitColumns.fullWidth }
 
     static let rows = 3
+    static let narrowQuality: CGFloat = 200
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             apps.frame(maxWidth: .infinity, alignment: .leading)
             Rectangle().fill(DS.hairline).frame(width: 1)
-            quality.frame(width: wide ? 330 : 200)
+            quality.frame(width: wide ? 330 : Self.narrowQuality)
         }
         .fixedSize(horizontal: false, vertical: true)
         .activityCard()
@@ -32,7 +33,8 @@ struct RunCard: View {
         return VStack(alignment: .leading, spacing: 0) {
             ActivityCardHead(title: Localization.isEnglish ? "Apps" : "应用", note: note, link: (L("面板"), { core.showPanel(.traffic) }))
             if found.isEmpty {
-                Text(all.isEmpty ? "暂无流量" : "没有匹配的应用").font(DS.body).foregroundStyle(DS.ink2).modifier(RunRow())
+                // Sluice's own requests (exit lookups, downloads) are in the run's total and are no app's.
+                Text(all.isEmpty ? "暂无应用流量" : "没有匹配的应用").font(DS.body).foregroundStyle(DS.ink2).modifier(RunRow())
             }
             ForEach(found.prefix(Self.rows)) { app in
                 HStack(spacing: 8) {
@@ -69,7 +71,7 @@ struct RunCard: View {
     private var note: String {
         guard wide, let start = stats?.run.first?.timeMs else { return L("本次流量") }
         let running = Date().timeIntervalSince(Date(timeIntervalSince1970: Double(start) / 1000))
-        return String(format: L("本次流量最多，已运行 %@"), DisplayFormat.remaining(max(0, running)))
+        return String(format: L("本次流量最多，已运行%@"), DisplayFormat.remaining(max(0, running)))
     }
 
     private func name(_ app: RunTraffic.App) -> String { app.process.map { AppNames.display($0) } ?? L("未知应用") }
@@ -87,13 +89,13 @@ struct RunCard: View {
         let total = stats?.qualityTotal.flatMap { $0.total > 0 ? $0 : nil }
         let verdict = total.map { ConnectionQualityReading(quality: $0, judged: core.networkVerdict.networkWorks).verdict }
         return VStack(alignment: .leading, spacing: 0) {
-            ActivityCardHead(title: L("连接质量"), note: wide ? L("最近 5 分钟") : "", link: (L("面板"), {
+            ActivityCardHead(title: L("连接质量"), note: wide ? L("最近 5 分钟") : L("5 分钟内"), link: (L("面板"), {
                 core.requestFocus = RequestFocus(requestID: nil, host: "", failedOnly: true)
                 core.showPanel(.recent)
             }))
             line(L("成功率"), DisplayFormat.percent(total?.successRate, rounding: .down), verdict: verdict)
                 .appHelp(L("不计目标自身的失败"))
-            line(L("失败请求"), total.map { Localization.count("%lld 次", $0.total - $0.success) } ?? DisplayFormat.none)
+            line(L("失败"), total.map { Localization.count("%lld 个请求", $0.total - $0.success) } ?? DisplayFormat.none)
             line(L("建立耗时"), DisplayFormat.latency(milliseconds: total?.connectMs.map { Int($0.rounded()) }))
                 .appHelp(L("成功连接的中位数"))
         }

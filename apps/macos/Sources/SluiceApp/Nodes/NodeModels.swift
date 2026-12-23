@@ -198,6 +198,9 @@ struct NodeTableSection: Identifiable {
     /// Why its last update failed, in a few words (`Core.subscriptionFailureReason`); the cell
     /// takes no core of its own.
     var failure: String? = nil
+    /// A search or a region leaves only some of the source's nodes: the count is theirs, not the plan's.
+    var filtered = false
+    var count: Int { filtered ? rows.count : status?.nodeCount ?? rows.count }
 }
 
 /// The one sheet the nodes page shows.

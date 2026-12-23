@@ -97,7 +97,7 @@ impl Router {
             OPEN_TIMEOUT,
             crate::dns::privacy::because(
                 crate::dns::privacy::Cause::new("rule", format!("{},{}", d.rule, d.policy)),
-                self.open_as(&d.outbound, target, self.exit_family(d)),
+                crate::self_dial::serving(ctx.src, self.open_as(&d.outbound, target, self.exit_family(d))),
             ),
         )
         .await;
@@ -112,6 +112,7 @@ impl Router {
                 }
                 if opened.is_none() {
                     d.traffic.end();
+                    d.wait_if_dropped(ctx).await;
                 }
                 Ok(opened.map(|s| self.counted_live(s, self.live_meta(d, target, ctx))))
             }

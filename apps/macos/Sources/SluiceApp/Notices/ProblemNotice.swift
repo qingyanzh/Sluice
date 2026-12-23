@@ -19,26 +19,35 @@ struct ProblemNoticeView: View {
     @PrivacySetting private var privacy
 
     var body: some View {
+        Group {
+            // The raw error takes the room the window has and scrolls inside its card; without one
+            // the dialog is as tall as its words.
+            if let detail = privacy.redact(notice.notice.detail) {
+                content(detail).resizableSheet(width: 600, minWidth: 460, minHeight: 360, idealHeight: 440)
+            } else { content(nil).fittedSheet(width: 480) }
+        }
+        // It reports; it holds nothing unsaved. A sheet refuses to let the app quit otherwise.
+        .background(HostWindow { $0?.preventsApplicationTerminationWhenModal = false })
+    }
+
+    private func content(_ detail: String?) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             header
             remedy
-            // The raw error takes the room the window has: no blank band under a short one, and a
-            // long one scrolls inside its card down to the smallest window.
-            if let detail = privacy.redact(notice.notice.detail) { details(detail) } else { Spacer(minLength: 0) }
-            HStack(spacing: 8) {
+            if let detail { details(detail) }
+            SheetButtons {
                 Button("查看日志", systemImage: "doc.text.magnifyingglass", action: showLogs).glassButton()
-                Spacer()
-                Button("好", action: dismiss).keyboardShortcut(.defaultAction).glassButton(prominent: true)
+            } buttons: {
+                SheetMainButton("好", action: dismiss)
             }
         }
-        .resizableSheet(width: 600, minWidth: 460, minHeight: 360, idealHeight: 440)
     }
 
     /// `SheetHeader`'s layout with the tile in the warning tone: the dialog says something went
     /// wrong before a word is read.
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: Verdict.attention.color)
+            IconTile(symbol: Verdict.attention.mark, on: true, size: 36, tone: Verdict.attention.color)
             VStack(alignment: .leading, spacing: 4) {
                 Text(privacy.redact(notice.notice.title)).font(DS.toolbarTitle).fixedSize(horizontal: false, vertical: true)
                 Text("Sluice 未能完成此步骤，网络可能仍处于接管状态").font(DS.body).foregroundStyle(DS.ink2)
@@ -72,7 +81,7 @@ struct ProblemNoticeView: View {
                 Spacer()
                 Button {
                     copyText(detail)
-                    withAnimation(DS.spring) { copied = true }
+                    withMotion(DS.spring) { copied = true }
                 } label: {
                     Label(copied ? L("已拷贝") : L("拷贝"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(DS.footnote)

@@ -132,7 +132,11 @@ fn stream_tls_options_and_udp_policy_survive_every_supported_layer() {
                 assert_eq!(proxy.udp_enabled(), udp, "{kind} {transport}");
                 assert_eq!(
                     proxy.tls_options(),
-                    crate::transport::TlsOptions { alpn: Some(vec!["h2".into(), "http/1.1".into()]), client_fingerprint: Some("chrome".into()) }
+                    crate::transport::TlsOptions {
+                        alpn: Some(vec!["h2".into(), "http/1.1".into()]),
+                        client_fingerprint: Some("chrome".into()),
+                        ..Default::default()
+                    }
                 );
                 let layer = match proxy.underlying() {
                     ProxyDef::Trojan { layer, .. } | ProxyDef::Vmess { layer, .. } | ProxyDef::Vless { layer, .. } => layer,

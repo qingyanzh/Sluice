@@ -1,4 +1,6 @@
+import AppKit
 import XCTest
+@testable import SluiceApp
 
 /// The design standard says every radius, button style and text
 /// style comes from `DS`. This reads the app's sources and fails on a new exception, so the
@@ -205,6 +207,23 @@ final class DesignTokenLintTests: XCTestCase {
         }
     }
 
+    /// Every table draws the app's rows (`CardRowView`: stripes to the last row, hover, a wash for the
+    /// selection) under the app's titles (`CardHeaderCell`). SwiftUI's `Table` can draw neither, and
+    /// a table with the system's own stripes or titles is another app's.
+    func testEveryTableDrawsTheSharedRowsAndTitles() throws {
+        let forbidden = try NSRegularExpression(pattern: #"(^|[^\w.])Table\(|TableColumn\("[^"]*"|alternatingRowBackgrounds|usesAlternatingRowBackgroundColors|: NSTableHeaderCell|: NSTableRowView"#)
+        var found: [String] = []
+        // `Localization.Table` is a table of words.
+        for (name, text) in try sources() where name != "Localization.swift" {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if line.contains("class CardHeaderCell") || line.contains("class CardRowView") { continue }
+                if forbidden.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil { found.append("\(name):\(number + 1)") }
+            }
+            if text.contains("NSTableViewDelegate"), !text.contains("CardRowView()") { found.append("\(name): no CardRowView") }
+        }
+        XCTAssertEqual(found, [], "use CardTable, or CardRowView and CardHeaderCell in a native table")
+    }
+
     /// Table headers are the system's, translucent as Finder's:
     /// no header cell draws its own background or highlight, and no header gets its own height.
     func testTableHeadersAreDrawnByTheSystem() throws {
@@ -286,6 +305,21 @@ final class DesignTokenLintTests: XCTestCase {
             }
         }
         XCTAssertEqual(found, [], "name icon-only buttons with actionHelp or accessibilityLabel")
+    }
+
+    /// A field's title is not drawn, and VoiceOver does not read it once the field has a prompt or
+    /// a style of its own (seen in the test VM: the ports, the decryption host and every sheet's
+    /// fields had no name).
+    func testTextFieldsHaveAName() throws {
+        let field = try NSRegularExpression(pattern: #"\b(Quiet)?(Text|Secure)Field\((L\(|"|text:|EgressGuardSettings|defaultGroupName)"#)
+        var found: [String] = []
+        for (name, text) in try sources() where name != "Components.swift" {
+            let lines = text.components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() where field.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                if !lines[number...min(number + 4, lines.count - 1)].joined().contains(".accessibilityLabel(") { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "give the field an accessibilityLabel")
     }
 
     /// Popovers open on the sheet surface with `onCard` set (`solidPopover`). A bare `.popover`
@@ -408,6 +442,155 @@ final class DesignTokenLintTests: XCTestCase {
             }
         }
         XCTAssertEqual(found, [], "use pressFeedback for presses and DS.highlight for hover and selection")
+    }
+
+    /// One word and one symbol for one thing:
+    /// - 刷新 reads a list or a figure again; 重新检测 tests again (an exit, the network, a certificate).
+    /// - 删除 ends the thing itself; 移除 takes it out of a list or a group that goes on.
+    /// - A question over a window is the system alert (`.alert`, `Confirmation.ask`): the title says the
+    ///   action and its object, the button repeats the verb, 取消 comes last. `NSAlert` by hand only
+    ///   where no window may be there: quitting, a link, the Helper, the status menu, a restore.
+    /// - “…” means a window or a sheet to fill in follows, not that a question does.
+    /// - 更多 is `ellipsis`; the circled one read as another control.
+    /// The system's disclosure group opens by its arrow alone: a click on its words did nothing.
+    func testDisclosureGroupsOpenByTheirWords() throws {
+        for (name, text) in try sources() where text.contains("DisclosureGroup(") {
+            XCTAssertEqual(text.components(separatedBy: "DisclosureGroup(").count, text.components(separatedBy: ".disclosureGroupStyle(.words)").count, name)
+        }
+    }
+
+    func testOneWordAndOneSymbolForOneThing() throws {
+        let forbidden = ["立即检测", "重新检查", ".confirmationDialog(", "ellipsis.circle", "\"移除…\"", "\"取消授权…\"", "\"移除账号…\"", "\"移除模块…\"", "\"删除…\""]
+        let ownAlerts: Set<String> = ["Commands.swift", "URLCommand.swift", "SluiceApp.swift", "Helper.swift", "ProfileBundle.swift", "ClaudeQuotaAlert.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if forbidden.contains(where: line.contains) || (line.contains("NSAlert()") && !ownAlerts.contains(name)) { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "see the rules above")
+    }
+
+    /// A thing or an action has one symbol everywhere (`Symbols`), a judgement its verdict's own
+    /// (`Verdict.mark`): a warning was drawn with four signs, a node with two, 更新 with two.
+    func testOneSymbolForOneThing() throws {
+        let owned = [#""server.rack""#, #""square.stack""#, #""square.stack.3d.up""#, #""arrow.triangle.2.circlepath""#, #""arrow.down.circle""#, #""line.3.horizontal.decrease"#,
+                     #""minus.circle.fill""#, #""exclamationmark.triangle"#, #""exclamationmark.circle"#, #""exclamationmark.octagon"#, #""xmark.octagon"#,
+                     #"icon: "globe", section: "节点""#, #"EmptyState(icon: "magnifyingglass""#, #""sidebar.right""#, #""arrow.left.and.right""#, #"icon: "arrow.right""#]
+        // `Verdict` itself; the log's sidebar names its kinds.
+        let allowed: Set<String> = ["Symbols.swift", "ActivityOverview.swift", "LogsView.swift"]
+        // Not moved to the shared names yet: being rewritten elsewhere. Take a file out as it is done.
+        let pending: Set<String> = ["RewriteView.swift", "MitmSettings.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !allowed.contains(name) && !pending.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated()
+            where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") && owned.contains(where: line.contains) { found.append("\(name):\(number + 1)") }
+        }
+        XCTAssertEqual(found, [], "take the symbol from Symbols, or a judgement's from Verdict.mark")
+    }
+
+    /// Every empty pane, list and inspector is an `EmptyState`, the usual reasons through its named
+    /// forms, so loading, nothing yet, no match, nothing selected and not running read alike.
+    /// “暂无” is for what is not there yet; what a search hides is “无匹配的…”.
+    func testEmptyStatesUseTheSharedView() throws {
+        let pending: Set<String> = ["RewriteView.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !pending.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if ["ContentUnavailableView", "EmptyLabel(", "暂无匹配"].contains(where: line.contains) { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "use EmptyState and its named forms")
+    }
+
+    /// English: an empty state's title is a sentence, not a headline, everywhere, and a prompt fits
+    /// the search field it is in (“Search pages, nodes and”).
+    @MainActor func testEnglishEmptyStatesAndPromptsReadAlike() throws {
+        let title = try NSRegularExpression(pattern: #"(?:EmptyState\(icon: [^"]*(?:"[^"]*")?, title: |\.(?:noMatch|noSearchMatch|noSelection|loading)\()(.*)"#)
+        let words = try NSRegularExpression(pattern: #""([^"]*\p{Han}[^"]*)""#)
+        let prompt = try NSRegularExpression(pattern: #"PageSearch\(id: "([^"]+)", prompt: "([^"]+)""#)
+        let names: Set<String> = ["Sluice", "DNS", "HTTP", "HTTPS", "API"]
+        var found: [String] = []
+        let files = try sources()
+        try EnglishFixture.run {
+            for (name, text) in files {
+                for line in text.components(separatedBy: "\n") {
+                    let all = NSRange(line.startIndex..., in: line)
+                    if let match = title.firstMatch(in: line, range: all) {
+                        let rest = (line as NSString).substring(with: match.range(at: 1)).components(separatedBy: "detail:")[0]
+                        for one in words.matches(in: rest, range: NSRange(rest.startIndex..., in: rest)) {
+                            let english = L((rest as NSString).substring(with: one.range(at: 1)))
+                            if english.split(separator: " ").dropFirst().contains(where: { $0.first!.isUppercase && !names.contains(String($0)) }) { found.append("\(name): \(english)") }
+                        }
+                    }
+                    if let match = prompt.firstMatch(in: line, range: all) {
+                        let panel = (line as NSString).substring(with: match.range(at: 1)).hasPrefix("panel.")
+                        let english = L((line as NSString).substring(with: match.range(at: 2)))
+                        // The field less its magnifier and its clear button.
+                        let room = (panel ? DS.toolbarSearchWidth : DS.sidebarWidth - 24) - 40
+                        if NSAttributedString(string: english, attributes: [.font: DS.appKitFont(.body)]).size().width > room { found.append("\(name): “\(english)” is cut") }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(found, [])
+    }
+
+    /// Leaving a dialog is 取消 where something typed is dropped, 关闭 where its action is run again
+    /// and again, 稍后 for an update, 完成 where there was only something to see.
+    func testLeavingADialogSaysWhatItDoes() throws {
+        let title = try NSRegularExpression(pattern: #"(?:SheetCancelButton\(title|cancelTitle): "([^"]+)""#)
+        for (name, text) in try sources() where name != "Sheets.swift" {
+            for match in title.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                XCTAssertTrue(["取消", "关闭", "稍后", "完成"].contains((text as NSString).substring(with: match.range(at: 1))), name)
+            }
+        }
+    }
+
+    /// A dialog's buttons are `SheetFooter`, `SheetDoneFooter` or `SheetButtons` with
+    /// `SheetCancelButton` and `SheetMainButton`: 取消 before the main button, which is last, one
+    /// distance between them, Esc and Return. A sheet's parts stand `spacing: 16` apart.
+    func testDialogsShareTheirButtonsAndSpacing() throws {
+        // The sign-in window's one wide button is its page's; the palette closes on Esc and has no
+        // buttons; the archive names the default button of a system alert.
+        let allowed: Set<String> = ["Sheets.swift", "License.swift", "CommandPalette.swift", "HTTPArchive.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() {
+            let lines = text.components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if !allowed.contains(name), line.contains(".keyboardShortcut(.cancelAction)") || line.contains(".keyboardShortcut(.defaultAction)") { found.append("\(name):\(number + 1)") }
+                if line.contains("SheetHeader("), let stack = lines[max(0, number - 3)..<number].last(where: { $0.contains("VStack(") }),
+                   !stack.contains("spacing: 16"), !stack.contains("spacing: 0") { found.append("\(name):\(number + 1) spacing") }
+            }
+        }
+        XCTAssertEqual(found, [], "use the shared dialog buttons, and 16 between a sheet's parts")
+    }
+
+    /// Hover help is the app's (`appHelp`, `actionHelp`): one delay, one look, and what the person
+    /// hid stays hidden in it, which the system's own does not know. The system's stays on window
+    /// toolbar items and menu items, which cannot hold the app's.
+    func testHoverHelpIsTheApps() throws {
+        let allowed: Set<String> = ["PanelView.swift", "PanelCommands.swift", "SystemGlass.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !allowed.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated()
+            where line.range(of: #"(^\s*|[)}])\.help\("#, options: .regularExpression) != nil { found.append("\(name):\(number + 1)") }
+        }
+        XCTAssertEqual(found, [], "use appHelp or actionHelp")
+    }
+
+    /// Everything moves with `DS.spring` or fades with `DS.highlight`, through `withMotion` and
+    /// `.motion`, which stay still with Reduce Motion: six durations were written by hand and most
+    /// calls ignored the setting.
+    func testMotionGoesThroughTheTwoTokens() throws {
+        let forbidden = try NSRegularExpression(pattern: #"withAnimation\(|\.animation\((?!DS\.motion|group\.members\.count)|\.ease(In|Out|InOut)\(duration|\.linear\(duration|context\.duration = [^\n]*0?\.\d"#)
+        var found: [String] = []
+        for (name, text) in try sources() where name != "DesignSystem.swift" {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if forbidden.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "use withMotion(DS.spring or DS.highlight) or .motion(_:value:)")
     }
 
     /// Reorderable lists all drag the same way, and live figures all move the same way
@@ -562,7 +745,7 @@ final class DesignTokenLintTests: XCTestCase {
             "current": ["NodeInspector.swift": 1, "NodesTableCells.swift": 1],
             // Switches, states and hand-drawn choices that are on (radios, checks, chosen cards).
             "on": ["EgressGuardEditor.swift": 3,
-                   "NodePicker.swift": 1, "PanelCommands.swift": 1, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
+                   "NodePicker.swift": 1, "PanelCommands.swift": 2, "PolicyGroupEditor.swift": 1, "SettingsViews.swift": 1, "ToolbarControls.swift": 1],
             // The notifications' unread mark.
             "unread": ["AppEvents.swift": 2],
             // The filled part of a share or progress bar.

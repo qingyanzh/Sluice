@@ -40,13 +40,18 @@ extension AppCommand {
     static let commandPalette = AppCommand(id: "view.palette", title: "命令面板…", icon: "command", shortcut: KeyboardShortcut("k"))
     /// Ours, not SwiftUI's `InspectorCommands`: that one joined the system's English verb to the
     /// toolbar item's name (“Hide检查器”). The title follows the state where offered.
-    static let inspector = AppCommand(id: "view.inspector", title: "显示检查器", icon: "sidebar.right", shortcut: KeyboardShortcut("i", modifiers: [.control, .command]))
+    static let inspector = AppCommand(id: "view.inspector", title: "显示检查器", icon: Symbols.inspector, shortcut: KeyboardShortcut("i", modifiers: [.control, .command]))
     static func page(_ pane: Pane) -> AppCommand {
         let number = Pane.numbered.firstIndex(of: pane).map { KeyboardShortcut(KeyEquivalent(Character("\($0 + 1)"))) }
         return AppCommand(id: "view.page." + pane.rawValue, title: pane.title, icon: pane.icon, shortcut: number)
     }
     static func panelView(_ view: RequestsViewKind) -> AppCommand {
         AppCommand(id: "view.panel." + view.rawValue, title: view.destinationTitle, icon: "rectangle.split.3x1")
+    }
+    /// ⌘1…⌘6 for the panel's views, in the order of its switch. Only while the panel is in front,
+    /// where the pages give the numbers up (`ViewMenuItems`): the command itself has none.
+    static func panelShortcut(_ view: RequestsViewKind) -> KeyboardShortcut? {
+        RequestsViewKind.allCases.firstIndex(of: view).map { KeyboardShortcut(KeyEquivalent(Character("\($0 + 1)"))) }
     }
 
     // 代理
@@ -59,13 +64,20 @@ extension AppCommand {
     }
     static let switchProfile = AppCommand(id: "proxy.switchProfile", title: "切换配置", icon: "doc.on.doc")
     static let testLatency = AppCommand(id: "proxy.testLatency", title: "测试延迟", icon: "speedometer", shortcut: KeyboardShortcut("t", modifiers: [.command, .shift]))
-    static let updateSubscriptions = AppCommand(id: "proxy.updateSubscriptions", title: "更新全部订阅", icon: "arrow.down.circle", shortcut: KeyboardShortcut("u", modifiers: [.command, .shift]))
-    static let reload = AppCommand(id: "proxy.reload", title: "重载配置", icon: "arrow.triangle.2.circlepath", shortcut: KeyboardShortcut("r"))
+    static let updateSubscriptions = AppCommand(id: "proxy.updateSubscriptions", title: "更新全部订阅", icon: Symbols.refresh, shortcut: KeyboardShortcut("u", modifiers: [.command, .shift]))
+    static let reload = AppCommand(id: "proxy.reload", title: "重载配置", icon: Symbols.reload, shortcut: KeyboardShortcut("r"))
 
     // 规则与策略：新建
     static let addRule = AppCommand(id: "rules.add", title: "添加规则…", icon: "plus")
     static let testRule = AppCommand(id: "rules.test", title: "测试规则…", icon: "scope", shortcut: KeyboardShortcut("t", modifiers: [.command, .control]))
+    static let addScript = AppCommand(id: "scripts.add", title: "新建脚本…", icon: "plus")
     static let batchEditRules = AppCommand(id: "rules.batch", title: "批量编辑规则…", icon: "square.and.pencil")
+    static let testRewrite = AppCommand(id: "rewrite.test", title: "测试重写…", icon: "scope")
+    static let mapLocal = AppCommand(id: "rewrite.mapLocal", title: "添加本地映射…", icon: "doc")
+    static let mapRemote = AppCommand(id: "rewrite.mapRemote", title: "添加远程映射…", icon: "arrow.triangle.branch")
+    static let addURLRewrite = AppCommand(id: "rewrite.addURL", title: "添加 URL 重写…", icon: "link")
+    static let addHeaderRewrite = AppCommand(id: "rewrite.addHeader", title: "添加头重写…", icon: "list.bullet.rectangle")
+    static let addBodyRewrite = AppCommand(id: "rewrite.addBody", title: "添加正文重写…", icon: "text.quote")
     static let newGroup = AppCommand(id: "groups.new", title: "新建策略组…", icon: "plus")
     static let addSubscription = AppCommand(id: "nodes.addSubscription", title: "添加订阅…", icon: "link.badge.plus")
     static let addNode = AppCommand(id: "nodes.add", title: "添加节点…", icon: "plus.circle")
@@ -89,9 +101,9 @@ extension AppCommand {
     /// A submenu of the manual groups that list the node: choosing one selects the node there.
     static let useInGroup = AppCommand(id: "nodes.useInGroup", title: "用于策略组", icon: "checkmark.circle")
     static let setGlobalExit = AppCommand(id: "nodes.setGlobalExit", title: "设为全局出口", icon: "globe")
-    static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "仅显示此订阅的节点", icon: "line.3.horizontal.decrease")
+    static let showSourceOnly = AppCommand(id: "subscriptions.only", title: "仅显示此订阅的节点", icon: Symbols.filter)
     static let copyAddress = AppCommand(id: "subscriptions.copyAddress", title: "拷贝订阅地址", icon: "doc.on.doc")
-    static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新此订阅", icon: "arrow.down.circle")
+    static let updateSubscription = AppCommand(id: "subscriptions.update", title: "更新此订阅", icon: Symbols.refresh)
     static let selectNode = AppCommand(id: "groups.select", title: "选择节点", icon: "checkmark.circle")
     /// A policy group's member on the nodes page, its one home: the row selected there, its
     /// details in that page's inspector.
@@ -99,15 +111,15 @@ extension AppCommand {
     static let duplicateGroup = AppCommand(id: "groups.duplicate", title: "复制为本地策略组…", icon: "plus.square.on.square")
     static let overrideGroup = AppCommand(id: "groups.override", title: "在本地修改此组…", icon: "pencil")
     static let setDefaultExit = AppCommand(id: "groups.defaultExit", title: "设为默认出口", icon: "flag")
-    static let relatedRule = AppCommand(id: "groups.rule", title: "关联专用规则…", icon: "line.3.horizontal.decrease.circle")
+    static let relatedRule = AppCommand(id: "groups.rule", title: "关联专用规则…", icon: Symbols.rule)
     static let groupReferences = AppCommand(id: "groups.references", title: "查看引用与执行链", icon: "point.3.connected.trianglepath.dotted")
     static let policyFlow = AppCommand(id: "groups.flow", title: "引用关系", icon: "point.3.connected.trianglepath.dotted")
 
     // 请求
     static let newRuleFromRequest = AppCommand(id: "request.newRule", title: "新建规则", icon: "plus")
     static let copyRequest = AppCommand(id: "request.copy", title: "拷贝", icon: "doc.on.doc")
-    static let filterHost = AppCommand(id: "request.filterHost", title: "仅显示此主机的请求", icon: "line.3.horizontal.decrease")
-    static let filterApplication = AppCommand(id: "request.filterApp", title: "仅显示此应用的请求", icon: "line.3.horizontal.decrease")
+    static let filterHost = AppCommand(id: "request.filterHost", title: "仅显示此主机的请求", icon: Symbols.filter)
+    static let filterApplication = AppCommand(id: "request.filterApp", title: "仅显示此应用的请求", icon: Symbols.filter)
     static let showRule = AppCommand(id: "request.showRule", title: "在规则页查看", icon: "arrow.right.circle")
     static let trace = AppCommand(id: "request.trace", title: "路由追踪…", icon: "point.topleft.down.to.point.bottomright.curvepath")
     static let decrypt = AppCommand(id: "request.decrypt", title: "解密此主机的 HTTPS（MITM）", icon: "lock.open")
@@ -118,9 +130,16 @@ extension AppCommand {
     /// The activity page's service row: stop checking it (K3; a choice of what to show).
     static let stopCheckingService = AppCommand(id: "activity.stopService", title: "不再检测", icon: "minus.circle")
     static let copyAllowedExits = AppCommand(id: "guard.copyExits", title: "拷贝允许的出口", icon: "doc.on.doc")
-    static let removeGuard = AppCommand(id: "guard.remove", title: "移除…", icon: "trash")
+    static let removeGuard = AppCommand(id: "guard.remove", title: "移除", icon: "trash")
     static let copyCurl = AppCommand(id: "request.curl", title: "拷贝为 cURL", icon: "terminal")
     static let replay = AppCommand(id: "request.replay", title: "重放", icon: "arrow.clockwise")
+    static let editRequest = AppCommand(id: "request.edit", title: "编辑并重发…", icon: "square.and.pencil")
+    static let compareBase = AppCommand(id: "request.compareBase", title: "设为对比基准", icon: "flag")
+    static let compare = AppCommand(id: "request.compare", title: "与基准对比…", icon: "arrow.left.arrow.right")
+    static let requestScript = AppCommand(id: "request.requestScript", title: "新建请求脚本…", icon: "curlybraces")
+    static let responseScript = AppCommand(id: "request.responseScript", title: "新建响应脚本…", icon: "curlybraces")
+    static let copyValue = AppCommand(id: "body.copyValue", title: "拷贝值", icon: "doc.on.doc")
+    static let copyKey = AppCommand(id: "body.copyKey", title: "拷贝名称", icon: "doc.on.doc")
     static let revealApp = AppCommand(id: "request.revealApp", title: "在访达中显示应用", icon: "folder")
     static let disconnect = AppCommand(id: "request.disconnect", title: "断开连接", icon: "xmark.circle",
                                        shortcut: KeyboardShortcut(.delete, modifiers: .command),
@@ -132,7 +151,17 @@ extension AppCommand {
     static let showInRuleSets = AppCommand(id: "ruleSets.show", title: "在规则集页查看", icon: "arrow.right.circle")
     static let copyRuleSetAddress = AppCommand(id: "ruleSets.copyAddress", title: "拷贝规则集地址", icon: "doc.on.doc")
     /// One remote rule set or module downloaded now, whatever its interval.
-    static let updateNow = AppCommand(id: "source.updateNow", title: "立即更新", icon: "arrow.down.circle")
+    static let updateNow = AppCommand(id: "source.updateNow", title: "立即更新", icon: Symbols.refresh)
+    static let copyExit = AppCommand(id: "activity.copyExit", title: "拷贝出口 IP", icon: "doc.on.doc")
+    static let showConnections = AppCommand(id: "activity.connections", title: "在面板中查看连接", icon: "arrow.right.circle")
+    static let openGuard = AppCommand(id: "activity.openGuard", title: "打开出口守护", icon: "arrow.right.circle")
+    static let openPolicy = AppCommand(id: "activity.openPolicy", title: "在策略页打开", icon: "arrow.right.circle")
+    static let pinApp = AppCommand(id: "activity.pin", title: "始终显示", icon: "pin")
+    static let hideApp = AppCommand(id: "activity.hide", title: "不再显示", icon: "minus.circle")
+    static let refreshUsage = AppCommand(id: "accounts.refresh", title: "刷新用量", icon: "arrow.clockwise")
+    static let editNote = AppCommand(id: "accounts.note", title: "修改备注…", icon: "pencil")
+    static let removeAccount = AppCommand(id: "accounts.remove", title: "移除账号", icon: "trash")
+    static let copyLog = AppCommand(id: "logs.copy", title: "拷贝完整日志", icon: "doc.on.doc")
     static let copyAnswers = AppCommand(id: "dns.copyAnswers", title: "拷贝解析结果", icon: "doc.on.doc")
 
     // 代理（续）、窗口：⌘K 也有的
@@ -140,7 +169,7 @@ extension AppCommand {
     static let copyLocation = AppCommand(id: "object.copyLocation", title: "拷贝地址", icon: "doc.on.doc")
     static let copyPath = AppCommand(id: "object.copyPath", title: "拷贝路径", icon: "doc.on.doc")
     static let runScript = AppCommand(id: "proxy.runScript", title: "运行脚本", icon: "play.circle")
-    static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "立即检测出口", icon: "checkmark.shield")
+    static let checkGuard = AppCommand(id: "proxy.checkGuard", title: "重新检测出口", icon: "checkmark.shield")
     static let events = AppCommand(id: "window.events", title: "查看事件", icon: "bell")
 
     // 菜单栏状态菜单：只在那里有的两项（主窗口在“窗口”菜单里由系统列出；⌘M 是系统的“最小化”，
@@ -157,13 +186,13 @@ extension AppCommand {
     static let catalog: [AppCommand] = [
         newItem, newProfile, restoreBundle, exportBundle, exportDiagnostics, find, commandPalette,
         systemProxy, enhancedMode, switchProfile, testLatency, updateSubscriptions, reload,
-        addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain,
+        addRule, testRule, batchEditRules, addScript, testRewrite, mapLocal, mapRemote, addURLRewrite, addHeaderRewrite, addBodyRewrite, newGroup, addSubscription, addNode, newChain,
         edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
         delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,
         newRuleFromRequest, copyRequest, filterHost, filterApplication, showRule, trace, decrypt, addToGuard, copyCurl,
         checkService, stopCheckingService, copyAllowedExits, removeGuard,
-        replay, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyRuleSetAddress, updateNow,
+        copyValue, copyKey, replay, editRequest, compareBase, compare, requestScript, responseScript, revealApp, disconnect, pauseUpdates, clearRequests, copyDomain, copyAnswers, copyLog, copyExit, showConnections, openGuard, openPolicy, pinApp, hideApp, refreshUsage, editNote, removeAccount, copyRuleSetAddress, updateNow,
         openPanel, userGuide, reportProblem, runScript, checkGuard, events,
         showMainWindow, copyTerminalProxy, inspector,
     ] + Pane.numbered.map(page) + Pane.extensions.map(page) + Pane.advanced.map(page) + RequestsViewKind.allCases.map(panelView) + OutboundMode.allCases.map(mode)
@@ -320,10 +349,15 @@ struct MenuCommandButton: View {
     let action: CommandAction?
     /// Offered by a window's page (its selection, its sheets): it waits while a sheet is open on
     /// that window, as the page behind a sheet takes no commands (HIG, Sheets).
-    var pageScoped = false
+    let pageScoped: Bool
+    /// The command's own, unless the window in front gives the keys another meaning.
+    let shortcut: KeyboardShortcut?
 
     init(_ command: AppCommand, _ action: CommandAction?, pageScoped: Bool = false) {
-        self.command = command; self.action = action; self.pageScoped = pageScoped
+        self.init(command, action, pageScoped: pageScoped, shortcut: command.shortcut)
+    }
+    init(_ command: AppCommand, _ action: CommandAction?, pageScoped: Bool = false, shortcut: KeyboardShortcut?) {
+        self.command = command; self.action = action; self.pageScoped = pageScoped; self.shortcut = shortcut
     }
 
     var body: some View {
@@ -337,7 +371,7 @@ struct MenuCommandButton: View {
                 Button(title, role: action?.destructive == true ? .destructive : nil) { run() }
             }
         }
-        .keyboardShortcut(command.shortcut)
+        .keyboardShortcut(shortcut)
         .disabled(!(action?.enabled ?? false))
     }
 
@@ -538,10 +572,10 @@ extension Core {
             if let show = AppWindows.showPane { show(nil) }
         }
         set.set(.restoreBundle, enabled: canChangeProfile) { [self] in
-            Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L("从配置包恢复"), message: error) } }
+            Task { await ProfileBundle.restoreInteractively(core: self) }
         }
         set.set(.exportBundle) { [self] in
-            Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L("导出配置包"), message: error) } }
+            Task { await ProfileBundle.exportInteractively(core: self) }
         }
         set.set(.exportDiagnostics, enabled: !DiagnosticsExporter.shared.state.isExporting) { [self] in
             Task { if let error = await exportDiagnostics() { fail(L("导出诊断信息"), message: error) } }
@@ -567,7 +601,7 @@ extension Core {
             if let show = AppWindows.showPane { show(nil) }
         }
         set.set(.find) {
-            guard let window = NSApp.keyWindow, let field = SearchFieldFinder.first(in: window) else { return }
+            guard let window = NSApp.keyWindow, !SourceTextView.find(in: window), let field = SearchFieldFinder.first(in: window) else { return }
             window.makeFirstResponder(field)
         }
         return set

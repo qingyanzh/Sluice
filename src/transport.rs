@@ -49,6 +49,7 @@ impl Drop for StreamTasks {
 pub struct TlsOptions {
     pub alpn: Option<Vec<String>>,
     pub client_fingerprint: Option<String>,
+    pub check: crate::proxy::server_check::ServerCheck,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -174,6 +175,7 @@ pub struct Transport {
     tls: Option<(Arc<ClientConfig>, ServerName<'static>)>,
     tls_verifier: Option<Arc<dyn rustls::client::danger::ServerCertVerifier>>,
     custom_identity: bool,
+    skip_verify: bool,
     requires_http2: bool,
     /// Replaces `tls` when set.
     reality: Option<crate::proxy::reality::RealityOpts>,
@@ -182,6 +184,15 @@ pub struct Transport {
     default_host: String,
     #[cfg(test)]
     test_wire: Option<tokio::sync::mpsc::UnboundedSender<BoxStream>>,
+}
+
+/// `sni=off`: no server name in the ClientHello; the certificate is checked for the server's own.
+pub(crate) fn sni_off(sni: Option<&str>) -> bool {
+    sni == Some("off")
+}
+
+fn named(sni: Option<&String>) -> Option<&String> {
+    sni.filter(|name| !name.is_empty() && !sni_off(Some(name)))
 }
 
 impl Transport {
@@ -198,7 +209,7 @@ impl Transport {
         layer: Option<Layer>,
         reality: Option<crate::proxy::reality::RealityOpts>,
     ) -> Result<Self> {
-        let default_host = sni.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| server.clone());
+        let default_host = named(sni.as_ref()).unwrap_or(&server).clone();
         let tls = tls && reality.is_none();
         // gRPC needs HTTP/2, which TLS servers only speak when the client offers ALPN h2.
         let requires_http2 = matches!(layer, Some(Layer::Grpc { .. } | Layer::Xhttp(_) | Layer::H2(_)));
@@ -211,6 +222,7 @@ impl Transport {
             tls,
             tls_verifier,
             custom_identity: false,
+            skip_verify: skip_cert_verify,
             requires_http2,
             reality,
             layer,
@@ -248,7 +260,7 @@ impl Transport {
             static NOTICE: std::sync::Once = std::sync::Once::new();
             NOTICE.call_once(|| log::info!("AnyTLS tfo is accepted for compatibility; outbound TCP uses a normal connect"));
         }
-        let default_host = sni.clone().filter(|name| !name.is_empty()).unwrap_or_else(|| server.clone());
+        let default_host = named(sni.as_ref()).unwrap_or(&server).clone();
         let tls_verifier = certificate_verifier(skip, true)?;
         let tls = Some(stream_tls_config(&server, sni, &protocols, fingerprint, tls_verifier.clone())?);
         Ok(Transport {
@@ -257,6 +269,7 @@ impl Transport {
             tls,
             tls_verifier: Some(tls_verifier),
             custom_identity: false,
+            skip_verify: skip,
             requires_http2: false,
             reality: None,
             layer: None,
@@ -283,14 +296,24 @@ impl Transport {
             if options.alpn.as_ref().is_some_and(|alpn| alpn != &["h2", "http/1.1"]) {
                 bail!("REALITY currently offers ALPN h2,http/1.1");
             }
+            if !options.check.is_default() {
+                bail!("REALITY checks the server by its public key, not by a certificate fingerprint or name");
+            }
             return Ok(self);
         }
         let Some((config, _)) = &mut self.tls else {
-            if options.alpn.as_ref().is_some_and(|alpn| !alpn.is_empty()) || fingerprint.is_some_and(|value| !matches!(value, "" | "none")) {
+            if options.alpn.as_ref().is_some_and(|alpn| !alpn.is_empty())
+                || fingerprint.is_some_and(|value| !matches!(value, "" | "none"))
+                || !options.check.is_default()
+            {
                 bail!("TLS settings require TLS to be enabled");
             }
             return Ok(self);
         };
+        if let Some(verifier) = options.check.verifier(self.skip_verify)? {
+            Arc::make_mut(config).dangerous().set_certificate_verifier(verifier.clone());
+            self.tls_verifier = Some(verifier);
+        }
         if fingerprint.is_some() {
             if self.custom_identity {
                 bail!("changing the TLS profile after a custom certificate identity is unsupported");
@@ -303,6 +326,7 @@ impl Transport {
                 .with_custom_certificate_verifier(verifier)
                 .with_client_cert_resolver(config.client_auth_cert_resolver.clone());
             updated.alpn_protocols = config.alpn_protocols.clone();
+            updated.enable_sni = config.enable_sni;
             *config = Arc::new(updated);
         }
         if let Some(alpn) = &options.alpn {
@@ -458,7 +482,8 @@ fn stream_tls_config(
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
-    let name = sni.filter(|s| !s.is_empty()).unwrap_or_else(|| server.to_string());
+    config.enable_sni = !sni_off(sni.as_deref());
+    let name = named(sni.as_ref()).cloned().unwrap_or_else(|| server.to_string());
     // ServerName::IpAddress suppresses the SNI extension, including explicit IP SNI.
     let name = name.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(&name);
     let name = ServerName::try_from(name.to_string()).map_err(|_| anyhow::anyhow!("invalid TLS sni {name:?}"))?;

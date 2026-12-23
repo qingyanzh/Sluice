@@ -176,8 +176,10 @@ struct ModulePreview: Decodable {
 }
 
 extension Core {
-    /// Saves the profile with `entries` as its `[Module]` section, checked by the core.
-    func saveModules(_ entries: [ModuleEntry]) async -> String? {
+    /// Saves the profile at `path`, which they were read from, with `entries` as its `[Module]`
+    /// section, checked by the core.
+    func saveModules(_ entries: [ModuleEntry], path: String) async -> String? {
+        if let moved = movedOn(from: path) { return moved }
         guard canChangeProfile else { return L("内核正在应用配置，稍后重试") }
         if let problem = entries.compactMap(\.problem).first { return problem }
         let text = readConfig()
@@ -223,13 +225,13 @@ enum RulesPage: String {
 struct ModulesView: View {
     @Environment(Core.self) var core
     @State private var entries: [ModuleEntry] = []
-    @State private var adding = false
-    @State private var editing: ModuleEntry?
+    /// The profile `entries` are read from.
+    @State private var path = ""
+    @State private var editing: Edit?
     @State private var error: String?
     @State private var busy = false
     /// A drag reordering the modules (`ListReorder`).
     @State private var drag = ReorderState()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func status(_ entry: ModuleEntry) -> ModuleStatus? { core.moduleStatus.first { $0.name == entry.name } }
 
@@ -238,16 +240,10 @@ struct ModulesView: View {
     var body: some View {
         Group {
             if entries.isEmpty {
-                ContentUnavailableView {
-                    EmptyLabel(L("暂无模块"), "puzzlepiece.extension")
-                } description: {
-                    Text(L("添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置")).foregroundStyle(DS.ink2)
-                } actions: {
-                    Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
+                EmptyState(icon: Pane.modules.icon, title: "暂无模块", detail: "添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置", mainAction: true) {
+                    Button(L("添加模块…")) { add() }.disabled(!core.canChangeProfile)
                 }
-                // In the middle of the page, as every other page's empty state (it sat at the top),
-                // on the grey the page has once it lists modules (it was white while empty).
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // On the grey the page has once it lists modules (it was white while empty).
                 .background(PageSurface())
             } else {
                 // One list across the window (`WideForm`), the order is its meaning; what modules
@@ -263,19 +259,37 @@ struct ModulesView: View {
             PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
         }
-        .sheet(isPresented: $adding) { AddModuleSheet(existing: entries) { entry in save(entries + [entry]) } }
-        .sheet(item: $editing) { entry in
-            ModuleArgumentsSheet(entry: entry, status: status(entry)) { updated in
-                guard let index = entries.firstIndex(where: { $0.name == entry.name }) else { return }
-                set(index) { $0 = updated }
+        .sheet(item: $editing) { edit in
+            if let entry = edit.entry {
+                ModuleArgumentsSheet(entry: entry, status: status(entry)) { updated in
+                    if let moved = core.movedOn(from: edit.path) { return moved }
+                    guard let index = entries.firstIndex(where: { $0.name == entry.name }) else { return L("配置已被修改，关闭后重新打开") }
+                    set(index) { $0 = updated }
+                    return nil
+                }
+            } else {
+                AddModuleSheet(existing: entries) { entry in
+                    if let moved = core.movedOn(from: edit.path) { return moved }
+                    save(entries + [entry])
+                    return nil
+                }
             }
         }
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") {
             guard !core.reloading else { return }
-            entries = ModuleConfig.entries(in: core.readConfig())
+            read()
             await core.refreshModules()
         }
     }
+
+    /// A module to add (nil) or to change, in the profile it was opened on.
+    private struct Edit: Identifiable {
+        let id = UUID()
+        let entry: ModuleEntry?
+        let path: String
+    }
+    private func add() { editing = Edit(entry: nil, path: core.configPath) }
+    private func read() { path = core.configPath; entries = ModuleConfig.entries(in: core.readConfig()) }
 
     @ViewBuilder private var moduleList: some View {
         Section {
@@ -291,7 +305,7 @@ struct ModulesView: View {
                                     perform: { ids, gap in
                                         guard let order = ListReorder.reordered(Array(entries.indices), moving: ids, gap: gap) else { return false }
                                         let current = entries
-                                        withAnimation(reduceMotion ? nil : DS.spring) { entries = order.map { current[$0] } }
+                                        withMotion(DS.spring) { entries = order.map { current[$0] } }
                                         save(entries)
                                         return true
                                     },
@@ -306,7 +320,7 @@ struct ModulesView: View {
                 .actionHelp("刷新", detail: "重新读取模块，远程模块按更新间隔下载")
         }
         PageItem("modules.add") {
-            Button { adding = true } label: { Label("添加模块", systemImage: "plus") }
+            Button { add() } label: { Label("添加模块", systemImage: "plus") }
                 .actionHelp("添加模块", detail: "从文件或地址添加 .sgmodule 模块")
                 .disabled(!core.canChangeProfile)
         }
@@ -322,8 +336,8 @@ struct ModulesView: View {
 
     private func commands(_ index: Int, _ entry: ModuleEntry) -> CommandSet {
         var set = CommandSet()
-        let editable = core.canChangeProfile && !busy
-        set.set(.edit, enabled: editable, title: L("参数和更新间隔…")) { editing = entry }
+        let editable = core.canChangeProfile && !busy, shown = path
+        set.set(.edit, enabled: editable, title: L("参数和更新间隔…")) { editing = Edit(entry: entry, path: path) }
         set.set(.moveUp, enabled: editable && index > 0) { move(index, by: -1) }
         set.set(.moveDown, enabled: editable && index < entries.count - 1) { move(index, by: 1) }
         set.set(.copyLocation) { copyText(entry.location) }
@@ -338,10 +352,12 @@ struct ModulesView: View {
                 busy = false
             }
         }
-        set.set(.delete, enabled: editable, title: L("移除模块…"),
+        set.set(.delete, enabled: editable, title: L("移除模块"),
                 confirm: .alert(.init(title: String(format: L("移除模块「%@」"), entry.name),
                                       message: L("模块添加的规则和重写将从此配置中移除，模块文件不会删除"), button: L("移除")))) {
-            save(entries.enumerated().filter { $0.offset != index }.map(\.element))
+            // Asked about this module in this profile: another may be in use by the answer.
+            error = core.movedOn(from: shown)
+            if error == nil { save(entries.filter { $0.id != entry.id }) }
         }
         return set
     }
@@ -361,10 +377,11 @@ struct ModulesView: View {
     }
 
     private func save(_ updated: [ModuleEntry]) {
+        let path = path
         busy = true
         Task {
-            error = await core.saveModules(updated)
-            entries = ModuleConfig.entries(in: core.readConfig())
+            error = await core.saveModules(updated, path: path)
+            read()
             busy = false
         }
     }
@@ -404,7 +421,7 @@ private struct ModuleCard: View {
                     .appHelp(entry.enabled ? "停用此模块" : "启用此模块")
                 Menu {
                     ContextCommands(ModulesView.rowMenu, commands)
-                } label: { Label(L("更多"), systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                } label: { Label(L("更多"), systemImage: "ellipsis").labelStyle(.iconOnly) }
                     .roundMenu()
                     .actionHelp("更多操作", detail: "调整参数、顺序，或移除模块")
             }
@@ -420,14 +437,14 @@ private struct ModuleCard: View {
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
                 let health = FetchHealth(failure: stale, hasContent: true)
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: health.symbol).foregroundStyle(health.verdict.fill)
+                    Image(systemName: health.verdict.mark).foregroundStyle(health.verdict.fill)
                     Text(String(format: L("%@，仍在使用上次下载的版本：%@"), health.word ?? "", health.reason ?? "")).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true).appHelp(stale)
                 }
             }
             if entry.enabled, status?.error == nil, let ignored = status?.ignored, !ignored.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Button { withAnimation(DS.spring) { showingIgnored.toggle() } } label: {
+                    Button { withMotion(DS.spring) { showingIgnored.toggle() } } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "info.circle").foregroundStyle(DS.ink2)
                             Text(String(format: L("已忽略 %lld 行，其余正常生效"), ignored.count)).font(DS.body).foregroundStyle(DS.ink2)
@@ -443,7 +460,7 @@ private struct ModuleCard: View {
             }
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink2)
+                    Image(systemName: status?.error != nil ? Verdict.problem.mark : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink2)
                     // The catalogue's sentence; the core's raw text (an HTML page at times) on hover.
                     Text(status?.error != nil ? NoticeCatalog.shortReason(message) : message).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true).appHelp(message)
@@ -461,7 +478,8 @@ struct AddModuleSheet: View {
     @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     let existing: [ModuleEntry]
-    let add: (ModuleEntry) -> Void
+    /// Why it was not taken, said in the sheet.
+    let add: (ModuleEntry) -> String?
     @State private var location = ""
     @State private var name = ""
     @State private var preview: ModulePreview?
@@ -526,8 +544,8 @@ struct AddModuleSheet: View {
             guard let key = argument.first, let value = values[key]?.trimmingCharacters(in: .whitespaces), !value.isEmpty else { return nil }
             return (key, value)
         }
-        add(ModuleEntry(name: finalName, location: location.trimmingCharacters(in: .whitespaces), arguments: arguments))
-        dismiss()
+        error = add(ModuleEntry(name: finalName, location: location.trimmingCharacters(in: .whitespaces), arguments: arguments))
+        if error == nil { dismiss() }
     }
 }
 
@@ -535,7 +553,9 @@ struct ModuleArgumentsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let entry: ModuleEntry
     let status: ModuleStatus?
-    let save: (ModuleEntry) -> Void
+    /// Why it was not taken, said in the sheet.
+    let save: (ModuleEntry) -> String?
+    @State private var error: String?
     @State private var values: [String: String] = [:]
     @State private var hours = 24
 
@@ -569,10 +589,10 @@ struct ModuleArgumentsSheet: View {
                            text: Binding(get: { values[argument[0]] ?? "" }, set: { values[argument[0]] = $0 }))
             }
             if entry.isRemote { SubscriptionIntervalPicker(hours: $hours) }
-            SheetFooter(error: nil, primary: L("保存"), enabled: EditedForm.canSave(edited, opened: opened, isNew: false, valid: true),
+            SheetFooter(error: error, primary: L("保存"), enabled: EditedForm.canSave(edited, opened: opened, isNew: false, valid: true),
                         cancel: { dismiss() }) {
-                save(edited)
-                dismiss()
+                error = save(edited)
+                if error == nil { dismiss() }
             }
         }
         .fittedSheet(width: 540)

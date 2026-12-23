@@ -33,6 +33,17 @@ struct SearchField: View {
 /// window giving it the keyboard on its own must not open anything.
 final class ClickReportingSearchField: NSSearchField {
     var onClick: (() -> Void)?
+    private var typed = Date.distantPast
+    override func textDidChange(_ notification: Notification) { typed = Date(); super.textDidChange(notification) }
+
+    /// The profile was changed with the keyboard still in a search: a switch or a menu does not take
+    /// it. ⌘Z undoes what was done last, which is no longer the typing, so the field lets go, unless
+    /// people have typed on meanwhile.
+    static func yield(in window: NSWindow) {
+        guard let editor = window.firstResponder as? NSTextView, let field = editor.delegate as? ClickReportingSearchField,
+              Date().timeIntervalSince(field.typed) > 1 else { return }
+        window.makeFirstResponder(nil)
+    }
     override func mouseDown(with event: NSEvent) {
         if let onClick { onClick() } else { super.mouseDown(with: event) }
     }
@@ -54,6 +65,8 @@ struct SystemSearchField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSSearchField {
         let field = ClickReportingSearchField()
         field.placeholderString = L(prompt)
+        // VoiceOver reads a placeholder only while the field is empty.
+        field.setAccessibilityLabel(L(prompt))
         field.sendsSearchStringImmediately = true
         field.delegate = context.coordinator
         context.coordinator.focus = focusRequest
@@ -66,7 +79,10 @@ struct SystemSearchField: NSViewRepresentable {
         coordinator.onSubmit = onSubmit
         coordinator.onBeginEditing = onBeginEditing
         (field as? ClickReportingSearchField)?.onClick = onBeginEditing
-        if field.placeholderString != L(prompt) { field.placeholderString = L(prompt) }
+        if field.placeholderString != L(prompt) {
+            field.placeholderString = L(prompt)
+            field.setAccessibilityLabel(L(prompt))
+        }
         if field.stringValue != text { field.stringValue = text }
         if coordinator.focus != focusRequest {
             coordinator.focus = focusRequest

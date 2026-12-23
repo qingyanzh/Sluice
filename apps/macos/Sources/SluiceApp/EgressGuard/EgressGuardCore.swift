@@ -8,6 +8,8 @@ extension Core {
     /// Parsed once per version of the config file: pages, the palette and the desktop card read
     /// it on every render, which must not mean a disk read and a parse each time.
     var guardSettings: EgressGuardSettings {
+        // The file is nothing a view can watch; the summary is made anew each time it is written.
+        _ = summary
         let attributes = try? FileManager.default.attributesOfItem(atPath: configPath)
         let stamp = GuardSettingsCache.Stamp(path: configPath, modified: attributes?[.modificationDate] as? Date,
                                              size: (attributes?[.size] as? NSNumber)?.intValue)
@@ -63,7 +65,9 @@ extension Core {
         await refreshGuardStatus()
     }
 
-    func updateGuard(_ change: (inout EgressGuardSettings) -> Void) async -> String? {
+    /// `path`: the profile a form was opened on.
+    func updateGuard(path: String? = nil, _ change: (inout EgressGuardSettings) -> Void) async -> String? {
+        if let moved = movedOn(from: path) { return moved }
         guard canChangeProfile else { return L("内核正在启动或应用配置，稍后重试") }
         let original = readConfig()
         var settings = EgressGuardSettings(original)
@@ -204,7 +208,7 @@ extension Core {
         }
     }
 
-    /// “立即检测” on the guard page: everything the page shows is read again, not only the
+    /// “重新检测” on the guard page: everything the page shows is read again, not only the
     /// exits. The kill switch state, a conflict with another proxy app (gone once it quits:
     /// the kill switch is tried again), leaks and notices about situations that no longer
     /// hold are cleared; whatever still holds is reported afresh.
@@ -275,7 +279,7 @@ extension Core {
         guard settings.strict, !settings.entries.isEmpty else { return nil }
         if !summary.enhancedMode { return L("严格模式需开启增强模式，否则部分应用将绕过 Sluice") }
         if settings.killSwitch, !summary.networkExtension, !EgressGuardState.shared.killSwitchOn, isActive {
-            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出后点按“立即检测”") }
+            if let other = EgressGuardState.shared.killSwitchConflict { return L("断网保护未开启：\(other) 正在运行，退出后点按“重新检测”") }
             return L("断网保护未开启")
         }
         return nil
@@ -326,7 +330,8 @@ extension Core {
     }
 
     /// Turns it off: the user stopped Sluice or enhanced mode, or nothing is guarded strictly.
-    func releaseKillSwitch(
+    /// Nil when it is off, else why it is not.
+    @discardableResult func releaseKillSwitch(
         disable: (String) async throws -> Void = {
             guard HelperClient.bundled else { return }
             try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0)
@@ -335,8 +340,8 @@ extension Core {
             guard HelperClient.bundled else { return false }
             return try await HelperClient.killSwitchStatus()
         }
-    ) async {
-        guard E2ELaunch.current == nil else { return }
+    ) async -> String? {
+        guard E2ELaunch.current == nil else { return nil }
         // Current enforcement can be false while persisted intent is still armed
         // (pf disabled or rules cleared). An explicit release must always reach
         // the owner; otherwise its maintenance timer would turn protection back on.
@@ -352,7 +357,11 @@ extension Core {
             AppEvents.shared.remove([.killSwitchConflict, .killSwitchFailed, .killSwitchHeld])
             appendLog(level: "APP", message: "egress guard kill switch off")
             if wasOn { events.post(NoticeCatalog.killSwitchOff) }
-        } catch { EgressGuardState.shared.killSwitchError = error.localizedDescription }
+            return nil
+        } catch {
+            EgressGuardState.shared.killSwitchError = error.localizedDescription
+            return error.localizedDescription
+        }
     }
 
     /// After a settings change: on while the helper core runs and strict mode wants it; off
@@ -386,11 +395,20 @@ extension Core {
     }
 
     /// The kill switch is on but no enhanced core carries traffic: say so, with the way out.
-    func announceHeldKillSwitch() {
+    ///
+    /// `quietly`: an event only, for a core about to be started again by itself. A dialog over the
+    /// window would be out of date seconds later, and is for a restart that failed.
+    func announceHeldKillSwitch(quietly: Bool = false) {
         let carrying = state == .running && privileged
         guard EgressGuardState.shared.killSwitchOn, !carrying else { return }
         appendLog(level: "WARN", message: "enhanced mode is not running; egress guard kill switch kept on")
-        report(NoticeCatalog.killSwitchHeld)
+        if quietly { events.post(NoticeCatalog.killSwitchHeld) } else { report(NoticeCatalog.killSwitchHeld) }
+    }
+
+    /// Enhanced mode is back: what said it was not running is no longer so.
+    func withdrawHeldKillSwitch() {
+        events.remove([.killSwitchHeld])
+        if problemNotice?.notice.code == .killSwitchHeld { problemNotice = nil }
     }
 
     func refreshKillSwitchStatus() async {

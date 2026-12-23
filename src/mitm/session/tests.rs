@@ -69,8 +69,10 @@ fn inspected(prefix: &str) -> String {
     let record = crate::conns::recent().into_iter().rev().find(|r| r.url.as_deref().is_some_and(|url| url.starts_with(prefix)));
     let Some(exchange) = record.and_then(|r| crate::conns::http(r.id)) else { return "-".into() };
     let text = |capture: &crate::conns::BodyCapture| String::from_utf8_lossy(&capture.snapshot().bytes).into_owned();
+    let by: Vec<_> = exchange.rewrites.iter().map(|r| r.section).collect();
     format!(
-        "{} {:?} {:?} req={:?} resp={:?} {:?}",
+        "{}{} {:?} {:?} req={:?} resp={:?} {:?}",
+        if by.is_empty() { String::new() } else { format!("{} > ", by.join(", ")) },
         exchange.url,
         exchange.status,
         exchange.scripts.iter().map(|s| s.outcome.as_str()).collect::<Vec<_>>(),
@@ -107,29 +109,91 @@ fn post(url: &str) -> Request<Body> {
 
 #[tokio::test]
 async fn a_rewrite_or_a_local_file_answers_without_an_origin() {
-    assert_eq!(ask(REWRITES, ["", ""], get("http://u1.example/found")).await, ["302 location=http://to.example/x | ", "-"], "found");
-    assert_eq!(ask(REWRITES, ["", ""], get("http://u2.example/gone")).await, ["404 content-length=0 | ", "-"], "gone");
-    assert_eq!(ask(REWRITES, ["", ""], head("http://u3.example/image")).await, ["200 content-length=43 content-type=image/gif | ", "-"], "image head");
-    assert_eq!(ask(REWRITES, ["", ""], get("http://u4.example/dict")).await, ["200 content-length=2 content-type=application/json | {}", "-"], "dict");
+    assert_eq!(
+        ask(REWRITES, ["", ""], get("http://u1.example/found")).await,
+        ["302 location=http://to.example/x | ", r#"URL Rewrite > http://u1.example/found Some(302) [] req="" resp="" None"#],
+        "found"
+    );
+    assert_eq!(
+        ask(REWRITES, ["", ""], get("http://u2.example/gone")).await,
+        ["404 content-length=0 | ", r#"URL Rewrite > http://u2.example/gone Some(404) [] req="" resp="" None"#],
+        "gone"
+    );
+    assert_eq!(
+        ask(REWRITES, ["", ""], head("http://u3.example/image")).await,
+        ["200 content-length=43 content-type=image/gif | ", r#"URL Rewrite > http://u3.example/image Some(200) [] req="" resp="" None"#],
+        "image head"
+    );
+    assert_eq!(
+        ask(REWRITES, ["", ""], get("http://u4.example/dict")).await,
+        ["200 content-length=2 content-type=application/json | {}", r#"URL Rewrite > http://u4.example/dict Some(200) [] req="" resp="{}" None"#],
+        "dict"
+    );
     assert_eq!(
         ask(REWRITES, ["", ""], get("http://u5.example/old")).await,
         [
             r#"200 content-length=25 server=origin | origin GET /new ["host"] "#,
-            r#"http://u5.example/new Some(200) [] req="" resp="origin GET /new [\"host\"] " None"#
+            r#"URL Rewrite > http://u5.example/new Some(200) [] req="" resp="origin GET /new [\"host\"] " None"#
         ],
         "old"
     );
     assert_eq!(
         ask(LOCAL, ["", ""], get("http://l1.example/text")).await,
-        ["200 content-length=5 content-type=text/plain x-added=yes x-local=1 | hello", "-"],
+        [
+            "200 content-length=5 content-type=text/plain x-added=yes x-local=1 | hello",
+            r#"Map Local > http://l1.example/text Some(200) [] req="" resp="hello" None"#
+        ],
         "local"
     );
     assert_eq!(
         ask(LOCAL, ["", ""], head("http://l2.example/text")).await,
-        ["200 content-length=5 content-type=text/plain x-added=yes x-local=1 | ", "-"],
+        ["200 content-length=5 content-type=text/plain x-added=yes x-local=1 | ", r#"Map Local > http://l2.example/text Some(200) [] req="" resp="" None"#],
         "local head"
     );
-    assert_eq!(ask(LOCAL, ["", ""], get("http://l3.example/none")).await, ["204 x-added=yes | ", "-"], "local none");
+    assert_eq!(
+        ask(LOCAL, ["", ""], get("http://l3.example/none")).await,
+        ["204 x-added=yes | ", r#"Map Local > http://l3.example/none Some(204) [] req="" resp="" None"#],
+        "local none"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_given_here_is_listed_with_its_entry_and_no_route() {
+    let config = format!("[URL Rewrite]\n^http://a1\\.example/(.*) http://a2.example/$1 header\nenabled=false . _ reject\n{LOCAL}");
+    let session = session(&config, ["", ""], "a1.example", 80);
+    let response = session.forward(post("http://a1.example/text")).await.unwrap();
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "hello");
+    let record = crate::conns::recent().into_iter().rev().find(|r| r.url.as_deref() == Some("http://a2.example/text")).unwrap();
+    assert_eq!((record.rule.as_str(), record.outbound.as_str(), record.target.as_str()), ("Map Local", "LOCAL-ANSWER", "a2.example:80"));
+    assert!(record.remote.address.is_none() && record.traffic.rates().is_none(), "nothing was dialled, and it is over");
+    let exchange = crate::conns::http(record.id).unwrap();
+    assert_eq!(exchange.rewrites.iter().map(|r| r.entry.split(' ').next().unwrap()).collect::<Vec<_>>(), ["^http://a1\\.example/(.*)", "/text"]);
+    // The upload is read beside the answer.
+    while exchange.request_body.total() < 2 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(exchange.request_body.snapshot().bytes, b"in");
+}
+
+/// A chunked upload has no length to go by, so it can only be told by reading it.
+#[tokio::test]
+async fn an_unread_upload_is_never_shown_as_empty_or_whole() {
+    let chunks = |chunks: Vec<&'static str>| {
+        let frames = chunks.into_iter().map(|c| Ok::<_, hyper::Error>(hyper::body::Frame::data(Bytes::from(c))));
+        futures_util::stream::iter(frames.collect::<Vec<_>>())
+    };
+    let kept = crate::conns::BodyCapture::default();
+    answered::read_upload(http_body_util::StreamBody::new(chunks(vec!["a=1", "&b=2"])).boxed(), kept.clone(), Duration::from_secs(5)).await;
+    let body = kept.snapshot();
+    assert_eq!((body.bytes.as_slice(), body.truncated()), (&b"a=1&b=2"[..], false));
+
+    let stalled = |sent| http_body_util::StreamBody::new(futures_util::StreamExt::chain(chunks(sent), futures_util::stream::pending())).boxed();
+    for (sent, seen) in [(vec!["a=1"], 3), (vec![], 0)] {
+        let kept = crate::conns::BodyCapture::default();
+        answered::read_upload(stalled(sent), kept.clone(), Duration::from_millis(20)).await;
+        let body = kept.snapshot();
+        assert_eq!((body.bytes.len(), body.truncated()), (seen, true));
+    }
 }
 
 #[tokio::test]
@@ -497,4 +561,186 @@ async fn early_response_does_not_wait_for_upload_completion() {
         drop(sender);
         peer.abort();
     }
+}
+
+/// Answers the next message held for `url` with `json`.
+async fn at_breakpoint(url: &str, json: &str) -> serde_json::Value {
+    loop {
+        let list: serde_json::Value = serde_json::from_str(&shared().json()).unwrap();
+        if let Some(held) = list["held"].as_array().unwrap().iter().find(|held| held["url"] == url) {
+            assert!(shared().answer(held["id"].as_u64().unwrap(), json.as_bytes()).unwrap());
+            return held.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_message_at_a_breakpoint_goes_on_as_a_person_left_it() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let url = "http://pause.example/a";
+    shared().set(br#"{"points":[{"pattern":"pause.example","request":true,"response":true}]}"#).unwrap();
+    // "changed" as the request's body, "mine" as the response's.
+    let person = async {
+        let held = at_breakpoint(url, r#"{"action":"continue","method":"PUT","headers":[["x-added","1"]],"base64":"Y2hhbmdlZA=="}"#).await;
+        assert_eq!((held["phase"].as_str(), held["method"].as_str()), (Some("request"), Some("POST")));
+        let held = at_breakpoint(url, r#"{"action":"continue","status":418,"headers":[["x-mine","1"]],"base64":"bWluZQ=="}"#).await;
+        assert_eq!((held["phase"].as_str(), held["status"].as_u64()), (Some("response"), Some(200)));
+        let seen = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, held["base64"].as_str().unwrap()).unwrap();
+        assert!(String::from_utf8(seen).unwrap().contains(r#"origin PUT /a ["x-added", "host"] changed"#), "{held}");
+    };
+    let ([answer, inspected], ()) = tokio::join!(ask("[Rule]\nFINAL,DIRECT", ["", ""], post(url)), person);
+    assert_eq!(answer, "418 content-length=4 x-mine=1 | mine");
+    assert!(inspected.contains("Some(418)") && inspected.contains("changed") && inspected.contains("mine"), "{inspected}");
+
+    let url = "http://pause.example/stopped";
+    let ([answer, record], _) = tokio::join!(ask("[Rule]\nFINAL,DIRECT", ["", ""], post(url)), at_breakpoint(url, r#"{"action":"abort"}"#));
+    assert!(answer.starts_with("403"), "{answer}");
+    assert_eq!(record, format!(r#"{url} Some(403) [] req="in" resp="" Some("stopped at a breakpoint")"#), "listed, though it was never sent");
+    shared().set(br#"{"points":[]}"#).unwrap();
+}
+
+/// What the inspector shows of a header is cut; what goes on is not.
+#[tokio::test]
+async fn headers_nobody_changed_leave_a_breakpoint_whole() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let mut url = "http://long.example/a".to_string();
+    shared().set(br#"{"points":[{"pattern":"long.example","request":true}]}"#).unwrap();
+    let long = "c".repeat(6000);
+    let request =
+        Request::get(&url).header("cookie", &long).header("x-raw", HeaderValue::from_bytes(b"\xe9").unwrap()).header("x-a", "1").body(full(vec![])).unwrap();
+    let held_url = url.clone();
+    let person = async {
+        loop {
+            let list: serde_json::Value = serde_json::from_str(&shared().json()).unwrap();
+            if let Some(held) = list["held"].as_array().unwrap().iter().find(|held| held["url"] == held_url) {
+                let mut headers = held["headers"].clone();
+                headers[2][1] = "2".into();
+                let answer = serde_json::json!({"action": "continue", "headers": headers}).to_string();
+                assert!(shared().answer(held["id"].as_u64().unwrap(), answer.as_bytes()).unwrap());
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let place = shared().place(&url, Phase::Request).unwrap();
+    let (paused, ()) = tokio::join!(hold_request(place, request, &mut url), person);
+    let Paused::GoesOn(request) = paused.unwrap() else { panic!("stopped") };
+    assert_eq!(
+        (request.headers()["cookie"].len(), request.headers()["x-raw"].as_bytes(), &request.headers()["x-a"]),
+        (6000, &b"\xe9"[..], &"2".parse().unwrap())
+    );
+    shared().set(br#"{"points":[]}"#).unwrap();
+}
+
+/// A long poll's answer or a slow upload may never be complete: it is held without its body, and
+/// loses nothing of it.
+#[tokio::test(start_paused = true)]
+async fn a_body_that_does_not_end_does_not_keep_its_message() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let points = br#"{"points":[{"pattern":"stream.example","response":true}]}"#;
+    let place = || shared().place("http://stream.example/", Phase::Response).unwrap();
+    let endless = |sent: &'static str| {
+        let first = futures_util::stream::iter([Ok::<_, hyper::Error>(hyper::body::Frame::data(Bytes::from(sent)))]);
+        http_body_util::StreamBody::new(futures_util::StreamExt::chain(first, futures_util::stream::pending())).boxed()
+    };
+    let read = |kind: &'static str| async move {
+        let headers = HeaderMap::from_iter([(header::CONTENT_TYPE, HeaderValue::from_static(kind))]);
+        let started = tokio::time::Instant::now();
+        let (bytes, mut body) =
+            tokio::time::timeout(Duration::from_secs(60), body_to_hold(&place(), &headers, endless("data: 1"))).await.expect("ends").unwrap();
+        assert!(bytes.is_none());
+        assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), "data: 1");
+        started.elapsed()
+    };
+    shared().set(points).unwrap();
+    assert_eq!(read("text/event-stream; charset=utf-8").await, Duration::ZERO);
+    assert!(read("application/json").await <= Duration::from_secs(6));
+    // Nobody reads the breakpoints any more: the same as removing them.
+    let removed = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        shared().set(br#"{"points":[]}"#).unwrap();
+    };
+    let (took, ()) = tokio::join!(read("application/json"), removed);
+    assert!(took < Duration::from_secs(1), "{took:?}");
+}
+
+/// The app sent these itself: the system refused every `http://` address, dropped a GET's body and
+/// followed redirects.
+#[tokio::test]
+async fn a_request_written_by_hand_is_sent_as_it_is() {
+    let session = session(DIRECT, ["", ""], "hand.example", 80);
+    let sender = origin().await;
+    session.pool.lock().insert("DIRECT|http|hand.example:80|any".into(), vec![sender]);
+    let request = with_body(Request::get("http://hand.example/x").header("x-added", "1").body(()).unwrap(), b"body".to_vec());
+    let exchange = session.send_once(request, 1 << 20).await;
+    assert_eq!((exchange.status, exchange.error.as_deref()), (Some(200), None));
+    let seen = String::from_utf8(exchange.response_body.snapshot().bytes.clone()).unwrap();
+    assert_eq!(seen, r#"origin GET /x ["x-added", "host"] body"#);
+    assert!(inspected("http://hand.example/").contains("Some(200)"), "listed like any other");
+
+    let failed = session.send_once(get("http://nowhere.example:1/"), 1 << 20).await;
+    assert!(failed.status.is_none() && failed.error.is_some());
+}
+
+#[tokio::test]
+async fn a_websocket_is_relayed_and_its_messages_are_listed() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: websocket\r\n\r\n").await.unwrap();
+        let mut data = [0; 8];
+        stream.read_exact(&mut data).await.unwrap();
+        stream.write_all(b"\x81\x03yes").await.unwrap();
+        let _ = stream.read_u8().await;
+    });
+    let session = Arc::new(session(DIRECT, ["", ""], "127.0.0.1", port));
+    let (client, server) = tokio::io::duplex(16 * 1024);
+    tokio::spawn(serve_http(TokioIo::new(server), session, false));
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(client)).await.unwrap();
+    tokio::spawn(connection.with_upgrades());
+    let url = format!("http://127.0.0.1:{port}/socket");
+    let request = Request::get(&url).header("connection", "upgrade").header("upgrade", "websocket").body(full(vec![])).unwrap();
+    let mut stream = TokioIo::new(hyper::upgrade::on(sender.send_request(request).await.unwrap()).await.unwrap());
+    // "hi", masked with 1 2 3 4.
+    let sent = [0x81, 0x82, 1, 2, 3, 4, b'h' ^ 1, b'i' ^ 2];
+    stream.write_all(&sent).await.unwrap();
+    let mut answer = [0; 5];
+    stream.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"\x81\x03yes", "relayed as it came");
+    let id = crate::conns::recent().into_iter().rev().find(|r| r.url.as_deref() == Some(&url)).unwrap().id;
+    let exchange = crate::conns::http(id).unwrap();
+    assert_eq!((exchange.request_body.snapshot().bytes, exchange.response_body.snapshot().bytes), (b"hi".to_vec(), b"yes".to_vec()));
+    let list = exchange.messages.unwrap().json();
+    let sides: Vec<_> = list["list"].as_array().unwrap().iter().map(|m| (m["client"].as_bool().unwrap(), m["size"].as_u64().unwrap())).collect();
+    assert_eq!(sides, [(true, 2), (false, 3)]);
+}
+
+#[tokio::test]
+async fn a_poor_network_slows_and_fails_the_requests_it_is_set_for() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let slow = "http://poor.example/slow";
+    // The answer is some 30 bytes: a third of a second at 100 a second.
+    crate::conditions::shared().set(br#"{"pattern":"poor.example","latency_ms":200,"down":100}"#).unwrap();
+    let started = std::time::Instant::now();
+    let [answer, _] = ask(DIRECT, ["", ""], get(slow)).await;
+    assert!(answer.contains("origin GET /slow"), "whole and unchanged: {answer}");
+    assert!(started.elapsed() > Duration::from_millis(400), "{:?}", started.elapsed());
+    // Turned off, what still waits goes at once: 16 KB would take over two minutes.
+    let mut body = paced(full(vec![7; 16 << 10]), true);
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(first.len(), 12, "in parts, not a frame at a time");
+    crate::conditions::shared().set(b"null").unwrap();
+    let rest = tokio::time::timeout(Duration::from_secs(2), body.collect()).await.expect("no wait is left").unwrap().to_bytes();
+    assert_eq!(first.len() + rest.len(), 16 << 10);
+    crate::conditions::shared().set(br#"{"pattern":"poor.example","fail_percent":100}"#).unwrap();
+    let [answer, inspected] = ask(DIRECT, ["", ""], get(slow)).await;
+    assert!(answer.starts_with("error: failed by") && inspected.contains("failed by"), "{answer} {inspected}");
+    assert!(ask(DIRECT, ["", ""], get("http://fine.example/")).await[0].starts_with("200"), "others are left alone");
+    crate::conditions::shared().set(b"null").unwrap();
 }

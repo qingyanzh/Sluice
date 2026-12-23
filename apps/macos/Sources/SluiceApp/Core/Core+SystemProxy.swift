@@ -123,6 +123,7 @@ extension Core {
             if let error {
                 let seconds = recoveryGate.noteFailure()
                 appendLog(level: "APP", message: "自动恢复代理失败，\(Int(seconds)) 秒后重试：\(error)")
+                announceHeldKillSwitch()
                 events.post(NoticeCatalog.recoveryRetrying(after: Int(seconds), raw: error))
             } else if resumeAfterWake == nil {
             }
@@ -294,6 +295,21 @@ extension Core {
         networkRecoveryTask = Task {
             defer { if networkRecoveryID == id { networkRecoveryTask = nil } }
             await recover()
+        }
+    }
+
+    /// An app that ended while it was turning enhanced mode on left a tunnel without the system
+    /// proxy that goes with it. The app that took the core over writes it. One that names another
+    /// program is the keeper's to take back.
+    func finishAdoptedTakeover() {
+        guard proxyClaimed == true, enhancedModeOn else { return }
+        Task {
+            let config = effectiveSummary
+            let status = await takeoverSystem.status(config.httpListen, config.socksListen, true)
+            guard status.isAvailable, !status.isSluice, canToggleTakeover else { return }
+            guard status.otherAddresses.isEmpty else { systemProxySettingsChanged(); return }
+            do { try await writeSystemProxy(true, using: takeoverSystem) }
+            catch { fail(L("设置系统代理"), error) }
         }
     }
 

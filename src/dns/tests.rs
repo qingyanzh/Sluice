@@ -142,8 +142,11 @@ async fn fake_answers() {
     assert_eq!(f.alloc("www.google.com"), Ipv4Addr::new(198, 18, 0, 3));
     assert!(f.contains(Ipv4Addr::new(198, 19, 255, 1)));
     assert!(!f.contains(Ipv4Addr::new(198, 20, 0, 1)));
-    let resp = f.handle(&query("a.com", TYPE_AAAA)).await.unwrap();
-    assert_eq!(be16(&resp, 6), Some(0));
+    // An SVCB or HTTPS record names the real addresses: with one, an app went round its fake one.
+    for kind in [TYPE_AAAA, TYPE_SVCB, TYPE_HTTPS] {
+        let resp = f.handle(&query("a.com", kind)).await.unwrap();
+        assert_eq!((be16(&resp, 6), resp[3] & 0x0f), (Some(0), 0), "type {kind}: no record, and the name exists");
+    }
 }
 
 #[tokio::test]
@@ -254,7 +257,12 @@ fn host_matching() {
     assert_eq!(h.lookup("corp.internal"), Some(&HostValue::Server(vec![Server::System])));
     assert_eq!(h.lookup("lan"), None);
     assert_eq!(h.lookup("example.org"), None);
-    assert!(Hosts::parse(&[("a.com".into(), "b.com".into())]).is_err());
+    for (name, value) in [("a.com", "1.2.3.4x"), ("a.com", "1.2.3"), ("a.com", "b.com, c.com"), ("a.com", "")] {
+        assert!(Hosts::parse(&[(name.into(), value.into())]).is_err(), "{name} = {value}");
+    }
+    for name in ["DOMAIN-SET:https://x.test/a", "example.com:443", "a.com/x"] {
+        assert!(Hosts::parse(&[(name.into(), "1.2.3.4".into())]).unwrap().is_empty(), "{name} is left out, with a notice");
+    }
     let mut big = build_response(&query("big.example", TYPE_A), &parse_question(&query("big.example", TYPE_A)).unwrap(), &["192.0.2.1".parse().unwrap()], 60);
     big.extend(std::iter::repeat_n(0, 2000));
     let mut cache = Cache::default();
@@ -590,4 +598,78 @@ fn network_dns_rejects_bad_lines() {
     }
     let cfg = Config::parse("[Network DNS]\nTYPE:WIRED = not a server!\n").unwrap();
     assert!(Resolver::new(&cfg).is_err());
+}
+
+/// `[Host] a = b`, which profiles and modules for Surge use, was refused.
+#[tokio::test]
+async fn a_host_can_stand_for_another_name() {
+    let cfg = Config::parse(
+        "[Host]\napi.alias.test = Real.alias.test, server:9.9.9.9\n*.loop.alias.test = www.loop.alias.test\nbroken.alias.test = refused.alias.test\n[Rule]\nFINAL,DIRECT\n",
+    )
+    .unwrap();
+    let mut resolver = Resolver::new(&cfg).unwrap();
+    let answering = |own: &'static str| {
+        test_upstream(move |wire| {
+            let question = parse_question(wire).unwrap();
+            let mut reply = build_response(wire, &question, &[v(if question.name == "real.alias.test" { "192.0.2.7" } else { own })], 60);
+            if question.name.starts_with("refused.") {
+                reply[3] |= 5;
+            }
+            Ok(reply)
+        })
+    };
+    assert_eq!(resolver.per_domain.keys().collect::<Vec<_>>(), ["9.9.9.9:53"]);
+    resolver.per_domain.insert("9.9.9.9:53".into(), answering("192.0.2.1"));
+    resolver.plain = vec![answering("192.0.2.2")];
+    let ask = |name: &'static str, kind: u16| {
+        let resolver = &resolver;
+        async move { resolver.query(&query(name, kind)).await }
+    };
+    let reply = ask("api.alias.test", TYPE_A).await.unwrap();
+    assert_eq!(answer_ips(&reply), [v("192.0.2.7")]);
+    assert!(same_question(&query("api.alias.test", TYPE_A), &reply), "answered under the name that was asked");
+    assert_eq!(answer_ips(&ask("a.loop.alias.test", TYPE_A).await.unwrap()), [v("192.0.2.2")], "the target matches the pattern itself");
+    assert!(answer_ips(&ask("api.alias.test", 65).await.unwrap()).is_empty(), "no HTTPS record with the other name's hints");
+    assert!(ask("broken.alias.test", TYPE_A).await.is_err());
+}
+
+/// Written this way the line was kept as a host name no lookup has.
+#[test]
+fn a_rule_set_can_name_its_dns_servers_in_host() {
+    let cfg = Config::parse(
+        "[Host]\nDOMAIN-SET:https://x.test/a?k=1 = server:https://1.1.1.1/dns-query, 8.8.8.8\nrule-set:lists/b.list = server:9.9.9.9\nc.test = server:1.1.1.1\n[Rule]\nFINAL,DIRECT\n",
+    )
+    .unwrap();
+    let rules: Vec<_> = cfg.dns_rules.iter().map(|rule| (rule.matcher.as_str(), rule.servers.len())).collect();
+    assert_eq!(rules, [("DOMAIN-SET,https://x.test/a?k=1", 2), ("RULE-SET,lists/b.list", 1)]);
+    assert_eq!(cfg.hosts.len(), 1);
+    let resolver = Resolver::new(&cfg).unwrap();
+    let list = &resolver.rule_sets()[1];
+    *list.data.write() = crate::ruleset::SetData::parse("DOMAIN-SUFFIX,b.test\nIP-CIDR,10.0.0.0/8\n", crate::ruleset::SetKind::Rules).0;
+    list.data.write().loaded = true;
+    assert_eq!(domain_rule_matches(&resolver.rules[1].matcher, "x.b.test"), Some(true));
+    assert_eq!(domain_rule_matches(&resolver.rules[1].matcher, "x.c.test"), Some(false));
+}
+
+/// Enhanced mode read `dns-server` by itself and refused to start with what the resolver takes.
+#[test]
+fn enhanced_mode_takes_every_dns_server_the_profile_may_name() {
+    let servers = |line: &str| plain_servers(&Config::parse(&format!("[General]\ndns-server = {line}\n")).unwrap().general.dns_server).unwrap();
+    let at = |text: &str| text.parse::<SocketAddr>().unwrap();
+    assert!(servers("system").is_empty());
+    assert_eq!(servers("192.0.2.53:5353, 1.1.1.1"), [at("192.0.2.53:5353"), at("1.1.1.1:53")]);
+    assert_eq!(servers("https://1.1.1.1/dns-query, 8.8.8.8"), [at("8.8.8.8:53")]);
+}
+
+/// A `[Ruleset]` section, and what it names, chooses DNS servers by its domains.
+#[test]
+fn a_section_of_rules_can_name_its_dns_servers() {
+    let cfg = Config::parse(
+        "[Host]\nRULE-SET:Work = server:9.9.9.9\n[Ruleset Work]\nDOMAIN-SUFFIX,work.test\nRULE-SET,More\nDEST-PORT,22\n[Ruleset More]\nDOMAIN,more.test\n[Rule]\nFINAL,DIRECT\n",
+    )
+    .unwrap();
+    let resolver = Resolver::new(&cfg).unwrap();
+    for (name, chosen) in [("a.work.test", true), ("more.test", true), ("other.test", false)] {
+        assert_eq!(domain_rule_matches(&resolver.rules[0].matcher, name), Some(chosen), "{name}");
+    }
 }

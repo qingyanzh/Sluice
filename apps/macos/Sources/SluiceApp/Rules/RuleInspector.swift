@@ -31,11 +31,8 @@ struct RulesInspectorPane: View {
         } else if model.rules.count > 1 {
             RulesSelectionInspector(rules: model.rules, local: model.local, commands: model.commands(model.rules))
         } else {
-            ContentUnavailableView {
-                EmptyLabel(model.hasRules ? L("未选择规则") : L("暂无规则"), "sidebar.right")
-            } description: {
-                Text(model.hasRules ? L("选择规则以查看匹配、出站与来源") : L("添加规则后，在此处查看其详情")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection(model.hasRules ? L("未选择规则") : L("暂无规则"),
+                                   detail: model.hasRules ? L("选择规则以查看匹配、出站与来源") : L("添加规则后，在此处查看其详情"))
         }
     }
 }
@@ -59,7 +56,7 @@ private struct RuleInspector: View {
         Form {
             Section {
                 HStack(spacing: DS.gap) {
-                    ObjectSymbol(symbol: kind?.category.icon ?? "line.3.horizontal.decrease.circle", header: true)
+                    ObjectSymbol(symbol: kind?.category.icon ?? Symbols.rule, header: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: title(reading)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
                             .textSelection(.enabled)
@@ -85,14 +82,14 @@ private struct RuleInspector: View {
                 if RuleSetSources.kinds.contains(rule.type.uppercased()) {
                     ruleSetRows
                 }
-            }
-            outbound
-            Section("来源") {
-                LabeledContent(L("出处"), value: origin.long).appHelp(origin.help)
                 LabeledContent(L("命中")) {
                     Text(verbatim: hits.map { String(format: L("%@ 次"), DisplayFormat.count(Int($0))) } ?? DisplayFormat.none).monospacedDigit()
                 }
                 .appHelp(L("内核本次运行以来由这条规则决定的连接数，重载后保留；规则测试与路由追踪不计"))
+            }
+            outbound
+            Section("定义") {
+                LabeledContent(L("来源"), value: origin.long).appHelp(origin.help)
                 LabeledContent("配置行") {
                     // Policies by their names, hyphens that do not break (“DOMAIN-SUFFIX” stays whole).
                     Text(verbatim: RuleInspector.readableLine(rule)).font(DS.codeSmall).lineLimit(4).truncationMode(.middle)

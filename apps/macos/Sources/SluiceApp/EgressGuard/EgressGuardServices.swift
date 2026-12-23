@@ -14,15 +14,10 @@ struct GuardServicesList: View {
     let remove: (EgressGuardSettings.Entry) -> Void
     @ObservedObject private var state = EgressGuardState.shared
 
-    /// The page's width, known from the first frame: below `foldsBelow` the route goes under the
-    /// service's name instead of its own column. The list measured itself after its first frame,
-    /// drew the wide columns and then folded them, so the services moved once the page had opened.
-    @Environment(\.pageWidth) private var pageWidth
+    /// The route goes under the service's name instead of its own column. The page's word, known
+    /// from the first frame: measuring itself, the list drew the wide columns and then folded them.
+    @Environment(\.pageNarrow) private var folded
     @FocusState private var focused: String?
-    static let foldsBelow: CGFloat = 620
-    /// The card's padding and the form's margins between the page's edge and the list.
-    static let inset: CGFloat = 80
-    private var folded: Bool { pageWidth.isFinite && pageWidth - Self.inset < Self.foldsBelow }
     private var columns: [RowColumns.Column] {
         folded ? [.flex(1.3), .flex(1.3), .fixed(48), .flex(1.1)] : [.flex(1.2), .flex(0.7), .flex(1.3), .fixed(48), .flex(1.1)]
     }
@@ -75,8 +70,10 @@ struct GuardServicesList: View {
         // selection away again; the inspector flashed and stayed only for a press held past the
         // tap.
         .onTapGesture { selected = selected == entry.name ? nil : entry.name; focused = entry.name }
-        // A list for the keyboard too: Tab reaches it, the arrows move the selection, ⌫ removes.
-        .focusable().focused($focused, equals: entry.name).focusEffectDisabled()
+        // A list for the keyboard too: Tab reaches it, the arrows move the selection, ↩ edits and ⌫
+        // removes what is chosen. `.edit`: a click gives it the keyboard whatever the system's
+        // 键盘导航 setting, as a table's.
+        .focusable(interactions: .edit).focused($focused, equals: entry.name).focusEffectDisabled()
         // Only focus from the keyboard (Tab) selects; a click selects through the tap alone.
         .onChange(of: focused) { _, now in
             if now == entry.name, selected == nil, Self.focusFromKeyboard(NSApp.currentEvent?.type) { selected = entry.name }
@@ -84,7 +81,9 @@ struct GuardServicesList: View {
         .onKeyPress(.upArrow) { move(-1, from: entry) }
         .onKeyPress(.downArrow) { move(1, from: entry) }
         .onKeyPress(.space) { selected = selected == entry.name ? nil : entry.name; return .handled }
-        .onKeyPress(.delete) { commands(entry)[.removeGuard].map { if $0.enabled { $0.perform() } }; return .handled }
+        .onKeyPress(.return) { run(.edit, on: entry) }
+        // The ⌫ key sends U+007F; `.delete` alone is U+0008 and never came.
+        .onKeyPress(keys: [.delete, "\u{7F}", .deleteForward], phases: .down) { _ in run(.removeGuard, on: entry) }
         // The form's rows take no row background: the selection is drawn behind the row, in the
         // system's colour for a selection whose list is not focused.
         .background {
@@ -101,6 +100,13 @@ struct GuardServicesList: View {
         .accessibilityAction { selected = selected == entry.name ? nil : entry.name }
     }
 
+    /// A key's command on the service chosen; the focused row may be one a second click let go.
+    private func run(_ command: AppCommand, on entry: EgressGuardSettings.Entry) -> KeyPress.Result {
+        guard selected == entry.name, let action = commands(entry)[command] else { return .ignored }
+        if action.enabled { action.perform() }
+        return .handled
+    }
+
     private func move(_ step: Int, from entry: EgressGuardSettings.Entry) -> KeyPress.Result {
         guard let next = Self.neighbour(of: entry.name, step: step, in: entries.map(\.name)) else { return .ignored }
         selected = next; focused = next
@@ -115,7 +121,7 @@ struct GuardServicesList: View {
         return names[index + step]
     }
 
-    static let rowMenu: [CommandEntry] = [.command(.checkService), .command(.edit), .command(.copyAllowedExits), .separator, .command(.removeGuard)]
+    static let rowMenu: [CommandEntry] = [.command(.checkService), .command(.edit), .separator, .command(.copyAllowedExits), .separator, .command(.removeGuard)]
 
     /// A service's commands: its right-click menu and its inspector buttons are this one set.
     @MainActor func commands(_ entry: EgressGuardSettings.Entry) -> CommandSet {
@@ -168,11 +174,7 @@ struct GuardInspectorPane: View {
             // The page's own empty state says what to do (two empty states side by side).
             Color.clear
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("未选择服务"), "sidebar.right")
-            } description: {
-                Text(L("选择服务以查看出口检测与最近拦截")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection("未选择服务", detail: "选择服务以查看出口检测与最近拦截")
         }
     }
 }
@@ -222,7 +224,7 @@ struct GuardServiceDetail: View {
             ForEach(shown) { node in nodeRow(node) }
             if nodes.count > Self.collapsed {
                 Button(allNodes ? L("收起") : L("显示其余 \(nodes.count - Self.collapsed) 个节点")) {
-                    withAnimation(DS.spring) { allNodes.toggle() }
+                    withMotion(DS.spring) { allNodes.toggle() }
                 }
             }
         } header: {
@@ -242,7 +244,7 @@ struct GuardServiceDetail: View {
             ForEach(shown, id: \.self) { range in exitRow(range, nodes: status?.nodes ?? []) }
             if entry.expect.count > Self.collapsed {
                 Button(allExits ? L("收起") : L("显示其余 \(entry.expect.count - Self.collapsed) 个出口")) {
-                    withAnimation(DS.spring) { allExits.toggle() }
+                    withMotion(DS.spring) { allExits.toggle() }
                 }
             }
         } header: {
@@ -283,7 +285,7 @@ struct GuardServiceDetail: View {
                     .disabled(core.state != .running || state.checking)
                 Button("编辑…") { edit(entry) }.disabled(!core.canChangeProfile)
                 Spacer()
-                Button("移除…", role: .destructive) { remove(entry) }.disabled(!core.canChangeProfile)
+                Button("移除", role: .destructive) { remove(entry) }.disabled(!core.canChangeProfile)
             }
         }
     }

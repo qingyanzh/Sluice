@@ -383,7 +383,7 @@ struct ReportsSettingsCard: View {
                 Label("已发送，编号 \(id)，后续邮件中附上此编号", systemImage: "checkmark.circle.fill")
                     .font(DS.body).foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             case .failed(let message):
-                Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
+                Label("发送失败：\(message)", systemImage: Verdict.problem.mark)
                     .font(DS.body).foregroundStyle(Verdict.problem.color).textSelection(.enabled)
             case .idle, .sending:
                 EmptyView()
@@ -438,7 +438,7 @@ struct SendDiagnosticsSheet: View {
                 // The system's multi-line field, bordered like the email field below (a bare
                 // TextEditor showed no edge at all, only its caret).
                 // The example is the prompt, not a line under the field (the prompt repeated the label).
-                TextField(L("问题描述"), text: $text, prompt: Text(L("例如：开始时间、执行的操作、受影响的网站或应用")).foregroundStyle(DS.inkFaint), axis: .vertical)
+                TextField(L("问题描述"), text: $text, prompt: Text(L("例如：开始时间、执行的操作、受影响的网站或应用")).foregroundStyle(DS.ink2), axis: .vertical)
                     .lineLimit(6...12).textFieldStyle(.sheet)
                     .focused($descriptionFocused).accessibilityLabel(L("问题描述"))
                     .disabled(sending)
@@ -469,7 +469,7 @@ struct SendDiagnosticsSheet: View {
                     HStack {
                         Label(url.lastPathComponent, systemImage: "doc").lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
-                        Button("移除附件", systemImage: "xmark.circle") {
+                        Button("移除附件", systemImage: Symbols.removeRow) {
                             attachments.removeAll { $0 == url }
                             attachmentError = nil
                             reports.resetDiagnostics()

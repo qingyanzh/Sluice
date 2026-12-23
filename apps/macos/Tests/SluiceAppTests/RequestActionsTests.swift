@@ -176,7 +176,7 @@ final class HTTPExchangeTests: XCTestCase {
         var long = HTTPExchange(method: "PUT", url: "https://e.test/", requestHeaders: [], status: 200)
         long.requestBody = cut
         XCTAssertFalse(long.canReplay)
-        XCTAssertEqual(long.replayObstacle, "请求正文超过 32 KB，仅记录前 32 KB，无法原样重放")
+        XCTAssertEqual(long.replayObstacle, "请求正文过大，仅记录了开头部分，无法原样重放")
         XCTAssertTrue(long.curlCommand.contains("只记录了开头"))
         var empty = HTTPExchange(method: "DELETE", url: "https://e.test/1", requestHeaders: [], status: 204)
         empty.requestBody = HTTPExchange.Body(size: 0, data: Data())

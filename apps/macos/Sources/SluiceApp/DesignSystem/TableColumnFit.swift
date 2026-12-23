@@ -51,69 +51,13 @@ struct TableColumnFit: Equatable {
     }
 }
 
-/// A table's remembered column customization with the columns that do not fit hidden on top.
-/// The table reads and writes `binding`; what people change goes to `stored` (`@AppStorage`).
-struct FittedColumns<Row: Identifiable> {
-    var stored: TableColumnCustomization<Row>
-    var fitted: Set<String>
-
-    /// Decoded from what `@AppStorage` keeps; a fresh customization when there is none.
+/// People's choice of columns, as `@AppStorage` keeps it.
+enum FittedColumns<Row: Identifiable> {
+    /// A fresh customization when there is none.
     static func decode(_ data: Data) -> TableColumnCustomization<Row> {
         (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data)) ?? TableColumnCustomization<Row>()
     }
     static func encode(_ value: TableColumnCustomization<Row>) -> Data { (try? JSONEncoder().encode(value)) ?? Data() }
-
-    /// Whether widths recorded at `recordedAt` (the table's width when it last reported its
-    /// columns; 0 when unknown) are stale at `width`, asked once the width has settled. A table
-    /// built while its window was still being sized (or restored from widths recorded in a
-    /// narrower window) keeps those widths when it widens and leaves an empty band at the right;
-    /// built again from the ideal widths, it fills. A table that did widen its own columns has
-    /// reported them at the new width, so it is not stale and is left alone.
-    /// A change under 24 pt (a scroller appearing, a rounding step) is not one: rebuilding the table
-    /// for it would flash the selection.
-    static func isStale(recordedAt: Double, width: CGFloat) -> Bool { abs(recordedAt - Double(width)) >= 24 }
-
-    /// What the table shows: people's customization, the unfitted columns hidden.
-    var shown: TableColumnCustomization<Row> {
-        var value = stored
-        for id in fitted { value[visibility: id] = .hidden }
-        return value
-    }
-
-    /// The ideal width for the one column that takes up the rest (`id`, a column with no maximum:
-    /// the name, the target, the URL) so the ideal widths fill a table `width` wide. A table is
-    /// built at its ideal widths and does not widen them to its own width (only a live resize
-    /// does), so without this a page opened in a wider window leaves an empty band at the right.
-    /// Never below the column's own ideal in `fit`.
-    func filling(_ id: String, in fit: TableColumnFit, width: CGFloat) -> CGFloat {
-        let own = fit.columns.first { $0.id == id }?.ideal ?? 0
-        guard width > 0 else { return own }
-        let others = fit.columns.filter { $0.id != id && !fitted.contains($0.id) && stored[visibility: $0.id] != .hidden }
-        let used = others.reduce(TableColumnFit.margins + TableColumnFit.spacing) { $0 + $1.ideal + TableColumnFit.spacing }
-        return max(own, (width - used - 2).rounded(.down))
-    }
-
-    /// The customization with people's visibility only: their widths dropped. Used when the
-    /// window crosses a fit point. A table keeps the widths it last had (it widens columns to fill
-    /// and records that), and with more columns shown those widths no longer fit; started again
-    /// from the ideal widths it fills the new width exactly. Order and widths people set are lost
-    /// at that moment (no public interface edits one column's width), visibility never is.
-    static func visibilityOnly(_ value: TableColumnCustomization<Row>, ids: [String]) -> TableColumnCustomization<Row> {
-        var fresh = TableColumnCustomization<Row>()
-        for id in ids where value[visibility: id] != .automatic { fresh[visibility: id] = value[visibility: id] }
-        return fresh
-    }
-
-    /// The table changed `value` (a column dragged, resized, hidden or shown from the header
-    /// menu): a column the fit had hidden and that is shown now was asked for by name, so it
-    /// stays (`.visible`); one still hidden keeps what people had chosen.
-    func receiving(_ value: TableColumnCustomization<Row>) -> TableColumnCustomization<Row> {
-        var next = value
-        for id in fitted {
-            next[visibility: id] = value[visibility: id] == .hidden ? stored[visibility: id] : .visible
-        }
-        return next
-    }
 }
 
 extension View {
@@ -151,37 +95,15 @@ extension View {
     }
 }
 
-/// What a fitted table is built for: a new set of hidden columns, widths rebuilt (`isStale`), or
-/// many rows changed at once (`TableBatch`).
-struct TableIdentity: Hashable {
-    let fitted: Set<String>
-    let generation: Int
-    var batch = 0
-}
-
-/// When many of a table's rows come, go or move at once, a new table is built instead of updating
-/// the one on screen. The system's table applies such a change row by row and measures each,
-/// holding every window meanwhile (2,000 requests arriving, or sorted from a header, took over a
-/// minute); a new one builds only the rows in view. A few rows changing still update in
-/// place, keeping the scroll position.
-///
-/// Read while the view is built, so the new identity arrives with the new rows; kept in `@State`
-/// and not observed: asking again with the same rows answers the same.
-@MainActor final class TableBatch {
+/// When many of a table's rows come, go or move at once, it is read again instead of sliding each
+/// row: the system applies such a change row by row, holding every window meanwhile (2,000
+/// requests arriving, or sorted from a header, took over a minute).
+enum TableBatch {
     static let limit = 60
-    private var rows: [String] = []
-    private var number = 0
-
-    func number(for next: [String]) -> Int {
-        guard next != rows else { return number }
-        if Self.isMany(from: rows, to: next) { number += 1 }
-        rows = next
-        return number
-    }
 
     /// Rows added and removed, or rows that now follow another one: a single row moved, however
     /// far, changes three places, not every place in between.
-    static func isMany(from old: [String], to new: [String]) -> Bool {
+    static func isMany<ID: Hashable>(from old: [ID], to new: [ID]) -> Bool {
         let before = Set(old), after = Set(new)
         if before.symmetricDifference(after).count > limit { return true }
         let kept = old.filter(after.contains)

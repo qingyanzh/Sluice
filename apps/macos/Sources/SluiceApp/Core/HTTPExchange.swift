@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 
 /// The HTTP side of a request the core could read: a plain HTTP request, or an HTTPS one
-/// decrypted by MITM. Headers only; the core streams bodies and does not keep them.
+/// decrypted by MITM. Bodies up to the core's limit (`conns::BODY_PREVIEW`).
 struct HTTPExchange: Decodable, Equatable {
     struct Header: Equatable, Identifiable {
         let id: Int
@@ -19,8 +19,18 @@ struct HTTPExchange: Decodable, Equatable {
     let error: String?
     /// The start of each body, when the core kept one (cores before body previews send none).
     var scripts: [ScriptRunStatus] = []
+    /// The rewrites that answered it or gave it another address, in order.
+    var rewrites: [AppliedRewrite] = []
     var requestBody: Body?
     var responseBody: Body?
+    /// The messages of a WebSocket; nil for any other request.
+    var messages: WebSocketLog?
+
+    /// A `[URL Rewrite]` or `[Map Local]` entry, as the profile writes it.
+    struct AppliedRewrite: Decodable, Equatable {
+        let section: String
+        let entry: String
+    }
 
     /// The first part of a body as it passed through the core.
     struct Body: Decodable, Equatable {
@@ -32,11 +42,13 @@ struct HTTPExchange: Decodable, Equatable {
         let encoding: String?
         /// Whether `data` is the decompressed content rather than the bytes on the wire.
         let decoded: Bool
+        /// The core kept it and gave it up for newer requests' bodies; the size stays.
+        var dropped = false
         let data: Data
 
-        enum CodingKeys: String, CodingKey { case size, truncated, encoding, decoded, base64 }
-        init(size: Int, truncated: Bool = false, encoding: String? = nil, decoded: Bool = false, data: Data) {
-            self.size = size; self.truncated = truncated; self.encoding = encoding; self.decoded = decoded; self.data = data
+        enum CodingKeys: String, CodingKey { case size, truncated, encoding, decoded, dropped, base64 }
+        init(size: Int, truncated: Bool = false, encoding: String? = nil, decoded: Bool = false, dropped: Bool = false, data: Data) {
+            self.size = size; self.truncated = truncated; self.encoding = encoding; self.decoded = decoded; self.dropped = dropped; self.data = data
         }
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -44,6 +56,7 @@ struct HTTPExchange: Decodable, Equatable {
             truncated = try fields.decode(Bool.self, forKey: .truncated)
             encoding = try fields.decodeIfPresent(String.self, forKey: .encoding)
             decoded = try fields.decodeIfPresent(Bool.self, forKey: .decoded) ?? false
+            dropped = try fields.decodeIfPresent(Bool.self, forKey: .dropped) ?? false
             data = Data(base64Encoded: try fields.decode(String.self, forKey: .base64)) ?? Data()
         }
 
@@ -75,7 +88,7 @@ struct HTTPExchange: Decodable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case method, url, status, error, scripts
+        case method, url, status, error, scripts, rewrites, messages
         case requestHeaders = "request_headers", responseHeaders = "response_headers", durationMs = "duration_ms"
         case requestBody = "request_body", responseBody = "response_body"
     }
@@ -97,8 +110,10 @@ struct HTTPExchange: Decodable, Equatable {
                   responseHeaders: try pairs(.responseHeaders), durationMs: try fields.decodeIfPresent(Int.self, forKey: .durationMs),
                   error: try fields.decodeIfPresent(String.self, forKey: .error))
         scripts = try fields.decodeIfPresent([ScriptRunStatus].self, forKey: .scripts) ?? []
+        rewrites = try fields.decodeIfPresent([AppliedRewrite].self, forKey: .rewrites) ?? []
         requestBody = try fields.decodeIfPresent(Body.self, forKey: .requestBody)
         responseBody = try fields.decodeIfPresent(Body.self, forKey: .responseBody)
+        messages = try fields.decodeIfPresent(WebSocketLog.self, forKey: .messages)
     }
 
     /// The request body to send again: none for a request without one, otherwise the exact
@@ -121,7 +136,7 @@ struct HTTPExchange: Decodable, Equatable {
         guard !canReplay else { return nil }
         if status == nil, error == nil { return "请求尚未完成，正文可能未完整上传" }
         guard let body = requestBody else { return "此内核未记录请求正文，仅能重放 GET、HEAD、OPTIONS" }
-        return body.truncated ? "请求正文超过 32 KB，仅记录前 32 KB，无法原样重放" : "请求正文经过压缩，无法原样重放"
+        return body.truncated ? "请求正文过大，仅记录了开头部分，无法原样重放" : "请求正文经过压缩，无法原样重放"
     }
 
     /// Headers a client sets for itself; repeating them in cURL or a replay would be wrong or refused.
@@ -167,44 +182,32 @@ extension Core {
         return try await api.httpExchange(connection: id)
     }
 
-    /// Sends a captured request again through Sluice's own HTTP listener, so it is routed,
-    /// decrypted and listed like the original. Returns a one-line result to show.
+    /// Sends a captured request again, so it is routed, decrypted and listed like the original.
+    /// Returns a one-line result to show.
     func replay(_ exchange: HTTPExchange) async -> String {
-        guard exchange.canReplay else { return exchange.replayObstacle ?? "无法重放此请求" }
-        guard state == .running, let listen = summary.httpListen,
-              let port = listen.split(separator: ":").last.flatMap({ Int($0) }), let url = URL(string: exchange.url) else {
-            return "需要内核运行并开启 HTTP 监听"
-        }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.connectionProxyDictionary = [
-            kCFNetworkProxiesHTTPEnable as String: 1, kCFNetworkProxiesHTTPProxy as String: "127.0.0.1", kCFNetworkProxiesHTTPPort as String: port,
-            kCFNetworkProxiesHTTPSEnable as String: 1, kCFNetworkProxiesHTTPSProxy as String: "127.0.0.1", kCFNetworkProxiesHTTPSPort as String: port,
-        ]
-        configuration.timeoutIntervalForRequest = 20
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        var request = URLRequest(url: url)
-        request.httpMethod = exchange.method.uppercased()
-        request.httpBody = exchange.replayData
-        for header in exchange.portableRequestHeaders { request.addValue(header.value, forHTTPHeaderField: header.name) }
-        let started = Date()
+        guard exchange.canReplay else { return L(exchange.replayObstacle ?? "无法重放此请求") }
         do {
-            // Counted as it streams, never kept: a replayed download or an endless stream must
-            // not fill memory. Reading stops after 64 MB or a minute; what arrived is reported.
-            let (bytes, response) = try await session.bytes(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            var count = 0
-            var cut = false
-            for try await _ in bytes {
-                count += 1
-                if count >= 64 << 20 || Date().timeIntervalSince(started) > 60 { cut = true; break }
-            }
-            let size = DisplayFormat.bytes(Int64(count), precision: .detail) + (cut ? "+" : "")
-            return "已重放：\(status) · \(DisplayFormat.elapsed(milliseconds: Int64(Date().timeIntervalSince(started) * 1000))) · \(size)"
-        } catch {
-            return "重放失败：\(error.localizedDescription)"
-        }
+            return try await send(method: exchange.method.uppercased(), url: exchange.url,
+                                  headers: exchange.portableRequestHeaders.map { ($0.name, $0.value) }, body: exchange.replayData).answerLine
+        } catch { return String(format: L("发送失败：%@"), error.localizedDescription) }
+    }
+
+    /// Sent by the core, as it is written. The app's own loader refuses `http://` addresses (App
+    /// Transport Security), drops a GET's body and follows redirects.
+    func send(method: String, url: String, headers: [(String, String)], body: Data?) async throws -> HTTPExchange {
+        struct Body: Encodable { let method: String, url: String, headers: [[String]], base64: String }
+        guard let api, state == .running else { throw APIError(message: L("Sluice 未运行")) }
+        let data = try JSONEncoder().encode(Body(method: method, url: url, headers: headers.map { [$0.0, $0.1] }, base64: body?.base64EncodedString() ?? ""))
+        return try JSONDecoder().decode(HTTPExchange.self, from: await api.requestData("POST", "/v1/requests/send", body: data, timeout: 90))
+    }
+}
+
+extension HTTPExchange {
+    /// What came back, in one line.
+    var answerLine: String {
+        guard let status else { return String(format: L("发送失败：%@"), error ?? "") }
+        return String(format: L("已收到响应：%lld · %@ · %@"), status, DisplayFormat.elapsed(milliseconds: Int64(durationMs ?? 0)),
+                      DisplayFormat.bytes(Int64(responseBody?.size ?? 0), precision: .detail))
     }
 }
 

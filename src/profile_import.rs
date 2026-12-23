@@ -77,7 +77,12 @@ fn resource_reference(source: &str, reference: &str, remote: bool) -> Result<Str
 
 /// References remain relative to the source profile, rather than silently
 /// changing meaning when the app saves it into its own profiles directory.
-pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
+/// `RULE-SET` may also name a built-in list or a `[Ruleset]` section, of `body` or in `rulesets`;
+/// such a name is no file.
+pub(crate) fn rebase_resources(body: &str, source: &str, rulesets: &crate::ruleset::inline::Sections) -> Result<String> {
+    use crate::ruleset::inline::section_name;
+    let own: HashSet<&str> = body.lines().filter_map(|line| section_name(line.trim().strip_prefix('[')?.strip_suffix(']')?.trim())).collect();
+    let named = |set: &str| crate::ruleset::is_builtin(set) || own.contains(set) || rulesets.contains_key(set);
     let options = regex::Regex::new(
         r#"(?P<prefix>(?:^|,)\s*(?:private-key|known-hosts|client-cert|client-key|ca-cert)\s*=\s*)(?:"(?P<quoted>[^"]*)"|(?P<plain>[^,]*))"#,
     )?;
@@ -110,9 +115,9 @@ pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
                     rewritten = format!("{key} = {}", resource_reference(source, value, binary_db)?);
                 }
             }
-        } else if current == "[Rule]" {
+        } else if current == "[Rule]" || current.starts_with("[Ruleset ") {
             let mut fields: Vec<String> = crate::rule::split_top(line).into_iter().map(String::from).collect();
-            if fields.len() > 1 && matches!(fields[0].as_str(), "RULE-SET" | "DOMAIN-SET") {
+            if fields.len() > 1 && matches!(fields[0].as_str(), "RULE-SET" | "DOMAIN-SET") && !(fields[0] == "RULE-SET" && named(&fields[1])) {
                 fields[1] = resource_reference(source, &fields[1], true)?;
                 rewritten = fields.join(",");
             }
@@ -154,37 +159,13 @@ pub(crate) fn rebase_resources(body: &str, source: &str) -> Result<String> {
     Ok(output.join("\n"))
 }
 
-/// A `[Map Local]` line with its file `data` rebased, read with the grammar of
-/// `MapLocal::parse` (options after the first whitespace, comma separated, quotes keep commas,
-/// keys and values trimmed, quotes around values dropped), so no spelling or order of the
-/// options keeps a file reference from being checked.
+/// A `[Map Local]` line with its file `data` rebased, read as `MapLocal::parse` reads it, so no
+/// spelling or order of the options, and no option left out, keeps a file reference from being checked.
 fn rebase_map_local(line: &str, source: &str) -> Result<String> {
-    let Some((pattern, rest)) = line.split_once(char::is_whitespace) else { return Ok(line.into()) };
-    let mut parts = Vec::new();
-    let (mut quoted, mut start) = (false, 0);
-    for (index, c) in rest.char_indices() {
-        if c == '"' {
-            quoted = !quoted;
-        }
-        if c == ',' && !quoted {
-            parts.push(&rest[start..index]);
-            start = index + 1;
-        }
+    match crate::map_local::Options::read(line) {
+        Ok(options) if options.kind().eq_ignore_ascii_case("file") => options.with_data(|data| resource_reference(source, data, true)),
+        _ => Ok(line.into()),
     }
-    parts.push(&rest[start..]);
-    let option = |part: &str| part.trim().split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().trim_matches('"').to_string()));
-    let file = parts.iter().filter_map(|p| option(p)).any(|(k, v)| k.eq_ignore_ascii_case("data-type") && v.eq_ignore_ascii_case("file"));
-    if !file {
-        return Ok(line.into());
-    }
-    let mut out = Vec::new();
-    for part in parts {
-        match option(part) {
-            Some((key, value)) if key == "data" => out.push(format!("data=\"{}\"", resource_reference(source, &value, true)?)),
-            _ => out.push(part.trim().to_string()),
-        }
-    }
-    Ok(format!("{pattern} {}", out.join(",")))
 }
 
 pub(crate) fn local_general(local: &str) -> Vec<String> {
@@ -832,7 +813,7 @@ pub fn detach_reserving(local: &str, sources: &std::collections::HashMap<String,
         .collect();
     for provider in config.providers.iter().filter(|p| p.template) {
         let body = decoded(sources.get(&provider.name).ok_or_else(|| anyhow!("template {:?} has not been downloaded yet", provider.name))?);
-        let body = rebase_resources(&body, &provider.path)?;
+        let body = rebase_resources(&body, &provider.path, &Default::default())?;
         let yaml = if crate::yaml_nodes::looks_like(&body) { Some(crate::yaml_nodes::load(&body)?) } else { None };
         let mut issues = Vec::new();
         let (parsed, _, notices) = crate::subscription::parse_with_metadata(&body, &provider.path);

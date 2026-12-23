@@ -56,14 +56,14 @@ import XCTest
     }
 
     func testALocalRuleMovesDownOneRow() throws {
-        let local = RuleView.localLines(rows: rows, text: profile)
+        let local = RuleView.localLines(rows: rows, text: profile, path: "")
         let text = try XCTUnwrap(RuleView.reordered(rows: rows, local: local, moving: [1], gap: 2))
         XCTAssertEqual(ruleLines(text), ["DOMAIN-SUFFIX,b.com,Proxy", "DOMAIN-SUFFIX,a.com,Proxy", "SUBSCRIPTION-RULES,Feed",
                                          "DOMAIN-SUFFIX,c.com,DIRECT", "DOMAIN-SUFFIX,d.com,DIRECT", "FINAL,Proxy"])
     }
 
     func testSeveralRulesMoveTogetherPastTheSource() throws {
-        let local = RuleView.localLines(rows: rows, text: profile)
+        let local = RuleView.localLines(rows: rows, text: profile, path: "")
         // a.com and b.com dropped between c.com and d.com.
         let text = try XCTUnwrap(RuleView.reordered(rows: rows, local: local, moving: [1, 2], gap: 5))
         XCTAssertEqual(ruleLines(text), ["SUBSCRIPTION-RULES,Feed", "DOMAIN-SUFFIX,c.com,DIRECT", "DOMAIN-SUFFIX,a.com,Proxy",
@@ -71,7 +71,7 @@ import XCTest
     }
 
     func testTheSlotsAroundSourceRulesAndFinal() throws {
-        let local = RuleView.localLines(rows: rows, text: profile)
+        let local = RuleView.localLines(rows: rows, text: profile, path: "")
         // Between the source's two rules: no line of its own to go to.
         XCTAssertNil(RuleView.reordered(rows: rows, local: local, moving: [5], gap: 3))
         // Just after the source's last rule: in front of c.com, which is where it is already.
@@ -87,7 +87,7 @@ import XCTest
     }
 
     func testRulesMoveToTheTopAheadOfSourcesAndToTheEndBeforeFinal() throws {
-        let local = RuleView.localLines(rows: rows, text: profile)
+        let local = RuleView.localLines(rows: rows, text: profile, path: "")
         let top = try XCTUnwrap(RuleView.movedToEdge(rows: rows, local: local, moving: [5, 6], top: true))
         XCTAssertEqual(ruleLines(top), ["DOMAIN-SUFFIX,c.com,DIRECT", "DOMAIN-SUFFIX,d.com,DIRECT", "DOMAIN-SUFFIX,a.com,Proxy",
                                         "DOMAIN-SUFFIX,b.com,Proxy", "SUBSCRIPTION-RULES,Feed", "FINAL,Proxy"])
@@ -101,22 +101,16 @@ import XCTest
         XCTAssertNil(RuleView.movedToEdge(rows: rows, local: local, moving: [3], top: true))
     }
 
-    /// The system table hands a drop the dragged rows' profile lines; they map back to the rows,
-    /// the selected ones first, and text that is not a movable local rule moves nothing.
-    func testDroppedLinesMapBackToTheDraggedRows() {
-        let local = RuleView.localLines(rows: rows, text: profile)
-        XCTAssertEqual(RuleView.dragged(["DOMAIN-SUFFIX,c.com,DIRECT"], rows: rows, local: local, selection: []), [5])
-        XCTAssertEqual(RuleView.dragged(["DOMAIN-SUFFIX,a.com,Proxy", "DOMAIN-SUFFIX,d.com,DIRECT"], rows: rows, local: local, selection: [1, 6]), [1, 6])
-        // A source rule, FINAL, or text from elsewhere.
-        XCTAssertNil(RuleView.dragged(["DOMAIN,s1.com,Proxy"], rows: rows, local: local, selection: []))
-        XCTAssertNil(RuleView.dragged(["FINAL,Proxy"], rows: rows, local: local, selection: []))
-        XCTAssertNil(RuleView.dragged(["DOMAIN,a.com,Proxy", "hello"], rows: rows, local: local, selection: []))
-        XCTAssertNil(RuleView.dragged([], rows: rows, local: local, selection: []))
-        // Two drops of the same line are two rows, never one twice.
-        let twice = rows + [RuleRow(id: 8, type: "DOMAIN-SUFFIX", value: "a.com", policy: "Proxy", options: "")]
-        let text = profile.replacingOccurrences(of: "FINAL,Proxy", with: "DOMAIN-SUFFIX,a.com,Proxy\nFINAL,Proxy")
-        let both = RuleView.localLines(rows: twice, text: text)
-        XCTAssertEqual(RuleView.dragged(["DOMAIN-SUFFIX,a.com,Proxy", "DOMAIN-SUFFIX,a.com,Proxy"], rows: twice, local: both, selection: [8]), [1, 8])
+    /// The slots the table shows an insertion line in: only where a local rule can go, never for
+    /// FINAL or a source's rule.
+    func testRowsMoveOnlyWhereLocalRulesCanGo() {
+        let local = RuleView.localLines(rows: rows, text: profile, path: "")
+        XCTAssertNotNil(RuleView.reordered(rows: rows, local: local, moving: [5], gap: 0))
+        XCTAssertNotNil(RuleView.reordered(rows: rows, local: local, moving: [1, 6], gap: 5))
+        XCTAssertNil(RuleView.reordered(rows: rows, local: local, moving: [3], gap: 0), "a source's rule")
+        XCTAssertNil(RuleView.reordered(rows: rows, local: local, moving: [7], gap: 0), "FINAL")
+        XCTAssertNil(RuleView.reordered(rows: rows, local: local, moving: [], gap: 0))
+        XCTAssertNil(RuleView.reordered(rows: rows, local: local, moving: [1], gap: 0), "where it is")
     }
 
     func testARuleKeyIgnoresSpacesAndCase() {

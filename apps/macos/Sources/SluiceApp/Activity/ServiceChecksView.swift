@@ -148,7 +148,7 @@ struct ServiceRow: View {
                 Menu {
                     PullDownCommands(Self.entries, .one(.stopCheckingService, stop))
                 } label: {
-                    Image(systemName: "ellipsis.circle").accessibilityLabel(L("更多"))
+                    Image(systemName: "ellipsis").accessibilityLabel(L("更多"))
                 }
                 .roundMenu()
             }

@@ -36,7 +36,7 @@ struct MenuClients: Equatable {
             apps[connection.process, default: Sum()].add(connection)
         }
         for total in totals where !Outbound.isReject(total.outbound) {
-            let app = total.process.flatMap { AppNames.client(name: $0, path: nil, ownRequest: false) }
+            let app = total.client
             apps[app, default: Sum()].total = ByteCount.adding(apps[app]?.total ?? 0, ByteCount.adding(total.up, total.down))
         }
         // The totals are read less often than the connections: never less than what is open now.

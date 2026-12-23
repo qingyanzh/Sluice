@@ -48,6 +48,32 @@ import XCTest
         XCTAssertFalse(filters.failedOnly, "清除筛选 clears the failures-only filter too")
     }
 
+    /// Method, status and type narrow together; a connection the core did not read passes only
+    /// while none of them is set.
+    @MainActor func testHTTPFiltersNarrowTogether() throws {
+        func row(_ id: Int, _ exchange: String) throws -> DashboardRequest {
+            DashboardRequest(try JSONDecoder().decode(Connection.self, from: Data("""
+            {"id":\(id),"time_ms":1800000000000,"network":"http","target":"a.example:80","policy":"P","rule":"FINAL","outbound":"P","exchange":\(exchange)}
+            """.utf8)))
+        }
+        func http(_ method: String, _ status: String, _ type: String, failed: Bool = false) -> String {
+            #"{"method":"\#(method)","status":\#(status),"type":\#(type),"request_bytes":0,"response_bytes":9,"duration_ms":1,"failed":\#(failed)}"#
+        }
+        let rows = [try row(1, http("GET", "200", #""application/json""#)), try row(2, http("POST", "200", #""application/json""#)),
+                    try row(3, http("GET", "404", #""text/html""#)), try row(4, http("GET", "null", "null", failed: true)), try row(5, "null")]
+        func shown(_ change: (inout DashboardRequestFilters) -> Void) -> [UInt64] {
+            var filters = DashboardRequestFilters(); change(&filters)
+            return filters.apply(to: rows, sortedBy: [KeyPathComparator(\.number)]).rows.map(\.number)
+        }
+        XCTAssertEqual(shown { _ in }, [1, 2, 3, 4, 5])
+        XCTAssertEqual(shown { $0.method = "GET" }, [1, 3, 4])
+        XCTAssertEqual(shown { $0.method = "GET"; $0.type = .json }, [1])
+        XCTAssertEqual(shown { $0.status = .client }, [3])
+        XCTAssertEqual(shown { $0.status = .failed }, [4])
+        XCTAssertEqual(shown { $0.method = "POST"; $0.status = .success; $0.query = "a.example" }, [2])
+        XCTAssertEqual(rows.map { $0.exchange?.kind }, [.json, .json, .html, nil, nil])
+    }
+
     @MainActor func testPanelStaysLiveWhenMainWindowClosesAndFitsResizing() async throws {
         if try SnapshotBaseline.runIsolated("DashboardTests/testPanelStaysLiveWhenMainWindowClosesAndFitsResizing",
                                             in: Self.self, scrollbars: "Always") { return }
@@ -95,7 +121,7 @@ import XCTest
             XCTAssertLessThanOrEqual(tableView.frame.width, Self.visibleWidth(scroll) + 1, "at \(width): " +
                                      "populated tables must fit after growing and shrinking, including the vertical scroller")
             XCTAssertEqual(tableView.tableColumns.map(\.headerCell.stringValue),
-                           ["时间", "客户端", "URL", "规则", "策略", "协议", "上传", "上传速率", "下载", "下载速率", "时长"].map(L),
+                           ["时间", "客户端", "方法", "状态", "URL", "类型", "大小", "响应耗时", "规则", "策略", "协议", "上传", "上传速率", "下载", "下载速率", "时长"].map(L),
                            "the request table's columns, in order")
             XCTAssertGreaterThan(try XCTUnwrap(tableView.enclosingScrollView).bounds.height, controller.view.bounds.height * 0.7,
                                  "Inspection controls must leave most of the window to requests")

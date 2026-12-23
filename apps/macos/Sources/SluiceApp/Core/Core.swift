@@ -25,6 +25,12 @@ final class LiveFeed: ObservableObject {
 @MainActor
 @Observable
 final class Core {
+    /// Where the panel stops requests and responses (`Breakpoints`).
+    let breakpoints = Breakpoints()
+    /// The poor network the panel simulates (`NetworkShaping`).
+    let shaping = NetworkShaping()
+    /// The request others are compared with, chosen in the panel; kept though its row goes.
+    var compareBase: HTTPExchange?
     var updatingProxyChain = false
     enum State: Equatable {
         case stopped, starting, running
@@ -404,7 +410,15 @@ final class Core {
     var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
     var canToggleTakeover: Bool { canBeginTakeover && pendingTakeover == nil }
     var canRequestTakeover: Bool { attachment == nil && (takeoverWorker != nil || canToggleTakeover) }
-    var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
+    /// Why the takeover switches cannot be used now, in one sentence; nil when they can.
+    var takeoverObstacle: String? {
+        if canRequestTakeover { return nil }
+        if attachment != nil { return L("当前连接的内核不由此应用管理，无法在此开启") }
+        if takeoverBusy { return L("正在切换接管方式，完成后可开启") }
+        return L("Sluice 正在启动或应用配置，完成后可开启")
+    }
+    /// By the tunnel alone, which carries the traffic whether or not the system proxy names Sluice.
+    var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged }
     var displayedSystemProxyOn: Bool { pendingTakeover.map { $0.target != .off } ?? systemProxyOn }
     var displayedEnhancedModeOn: Bool { pendingTakeover.map { $0.target == .enhanced } ?? enhancedModeOn }
     var displayedCoreState: State {
@@ -475,8 +489,19 @@ final class Core {
     var requestedPane: Pane?
     /// The last deletion, which the window offers to undo for a few seconds (`UndoToast`).
     var undoOffer: UndoOffer?
+    /// Why the last undo or redo could not be done, shown in the same place.
+    var undoFailure: UndoFailure?
     /// The last offer taken back, from the toast or 编辑 → 撤销: neither runs it twice.
     var undoneOffer: UUID?
+    @ObservationIgnored var undoneOfferRestores = false
+    /// The last thing the window's undo manager should know (`UndoMenuBridge`).
+    var undoSignal: UndoSignal?
+    /// The profile's last saved step, while nothing was saved over it or taken back.
+    @ObservationIgnored var lastEdit: UndoableEdit?
+    /// Undos and redos asked for and not done yet, the one under way first (`queueReplay`).
+    @ObservationIgnored var replays: [UndoReplay] = []
+    /// The undo manager is being set right (`UndoMenuBridge.putBack`): its steps write nothing.
+    @ObservationIgnored var puttingBack = false
     /// Bumped when an undo writes the profile back, so pages that show it read it again.
     var configRevision = 0
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.
@@ -485,6 +510,8 @@ final class Core {
     var requestedProfileSheet: ProfileSheetRequest?
     /// A main-menu or ⌘K command that opens a page's sheet (`requestPageAction`), consumed by that page.
     var requestedPageAction: PageAction?
+    /// A script the scripts page should open in its editor (`openScriptEditor`), consumed by that page.
+    var requestedScript: ScriptEditorRequest?
     /// A notice's “编辑策略组”: the policy page opens this group's editor, not just the page.
     var requestedGroupEdit: String?
     /// A policy group to select on the policy page (a node inspector's 所属策略组 link).
@@ -512,7 +539,10 @@ final class Core {
         didSet { defaults.set(autoStart, forKey: "autoStart") }
     }
     var configPath: String {
-        didSet { defaults.set(configPath, forKey: "configPath") }
+        didSet {
+            defaults.set(configPath, forKey: "configPath")
+            if configPath != oldValue { withdrawUndoOffer() }
+        }
     }
 
     var preferences: UserDefaults { defaults }
@@ -565,6 +595,10 @@ final class Core {
     var policyEventTask: Task<Void, Never>?
     /// The poll loop's wait while events flow; ended early when the event stream drops.
     var pollNap: Task<Void, Never>?
+    /// The last counters read were still zero (`readStatsWithFirstTraffic`).
+    @ObservationIgnored var statsBeforeTraffic = true
+    /// The next poll reads the stats whatever its interval.
+    @ObservationIgnored var statsDue = false
     /// How long the poll loop waits between rounds while events carry the live state.
     static let eventPollInterval: Duration = .seconds(5)
     var monitoringID = UUID()
@@ -737,6 +771,10 @@ final class Core {
             state = .running; pollTask = Task { await self.poll() }; return
         }
         let helperPID = (try? await HelperClient.status()) ?? 0
+        // Kept from before (a quit that kept it, a crash, a reboot), it holds the whole Mac offline
+        // until a core runs: known from the first moment, not once one does.
+        await refreshKillSwitchStatus()
+        if helperPID <= 0 { announceHeldKillSwitch(quietly: true) }
         // A core the previous app instance left running (it crashed or was force-quit) keeps the
         // proxy the user turned on: take it over instead of restarting it, when it runs this
         // profile and answers on its control API.

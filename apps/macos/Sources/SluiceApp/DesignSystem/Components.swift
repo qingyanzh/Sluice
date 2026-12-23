@@ -48,7 +48,7 @@ struct IconTile: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: size, height: size)
-            .animation(DS.highlight, value: on)
+            .motion(DS.highlight, value: on)
             // Decorative: the label next to it already says what it is.
             .accessibilityHidden(true)
     }
@@ -93,21 +93,40 @@ struct TestAllLatencyButton: View {
     }
 }
 
+/// A group that opens with its words as well as its arrow: the system's own takes the click on the
+/// arrow alone, and the words beside it look as if they would answer.
+struct WordsDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withMotion(DS.highlight) { configuration.isExpanded.toggle() } } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0)).frame(width: 12).accessibilityHidden(true)
+                    configuration.label
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(L(configuration.isExpanded ? "已展开" : "已收起"))
+            if configuration.isExpanded { configuration.content }
+        }
+    }
+}
+extension DisclosureGroupStyle where Self == WordsDisclosureStyle {
+    static var words: WordsDisclosureStyle { WordsDisclosureStyle() }
+}
+
 /// A system background for standalone previews and surfaces without a system container.
 /// Main windows, sheets and their safe areas keep the backgrounds supplied by AppKit.
 struct Backdrop: View {
     var body: some View { Color(nsColor: .windowBackgroundColor) }
 }
 
-/// The width of the page area beside the sidebar, so the window toolbar can give way (shorter
-/// subtitle, notice as an icon) instead of macOS moving its items into an overflow menu.
-private struct PageWidthKey: EnvironmentKey { static let defaultValue: CGFloat = .infinity }
-
 extension EnvironmentValues {
-    var pageWidth: CGFloat {
-        get { self[PageWidthKey.self] }
-        set { self[PageWidthKey.self] = newValue }
-    }
+    /// The page is too narrow for a list's every column (`DS.pageNarrowBelow`). Not its width: that
+    /// changes with every frame of the sidebar's slide, and the whole window was worked out again
+    /// for each.
+    @Entry var pageNarrow = false
 }
 
 extension View {
@@ -213,7 +232,8 @@ extension View {
     /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow
     /// says it opens a choice (hidden for an actions menu such as 更多).
     func toolbarMenu(indicator: Bool = true) -> some View {
-        menuStyle(.automatic).menuIndicator(indicator ? .visible : .hidden)
+        // A menu's symbol came out a size smaller than the button's beside it.
+        menuStyle(.automatic).menuIndicator(indicator ? .visible : .hidden).imageScale(.large)
     }
 
     func roundMenu() -> some View {
@@ -308,7 +328,10 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
             // page keeps its filters and actions as its first row, or hands them to the toolbar.
             Group {
                 if inToolbar {
-                    // The page declares its items itself (`PageToolbar`).
+                    // The page declares its toolbar items itself (`PageToolbar`). The toolbar keeps the
+                    // system's own title and background: hidden, to show the page's ground, folding the
+                    // sidebar held the app for three to six seconds on one page or another (test VM,
+                    // macOS 27.2): AppKit laid the window out again and again.
                     Color.clear.frame(height: 0)
                 } else {
                     PageHeaderRow(hasLeading: Leading.self != EmptyView.self, hasActions: Trailing.self != EmptyView.self) { leading } actions: { trailing }
@@ -408,6 +431,47 @@ struct PaneResize {
     mutating func end() { origin = nil }
 }
 
+/// A pane at the bottom of a page, its height dragged at its top edge and remembered.
+struct BottomPane<Content: View>: View {
+    let defaultHeight: CGFloat
+    let minimum: CGFloat
+    @ViewBuilder var content: Content
+    @AppStorage private var stored: Double
+    @State private var resize = PaneResize()
+    @State private var hovering = false
+
+    init(key: String, defaultHeight: CGFloat, minimum: CGFloat, @ViewBuilder content: () -> Content) {
+        self.defaultHeight = defaultHeight; self.minimum = minimum
+        self.content = content()
+        _stored = AppStorage(wrappedValue: Double(defaultHeight), "pane.height.\(key)")
+    }
+
+    var body: some View {
+        let height = max(minimum, stored.isFinite ? CGFloat(stored) : defaultHeight)
+        content
+            .frame(minHeight: minimum, idealHeight: height, maxHeight: height)
+            .overlay(alignment: .top) {
+                Rectangle().fill(hovering || resize.isDragging ? DS.ink2 : DS.hairline).frame(height: 1)
+                    .overlay { Color.clear.frame(height: 9).contentShape(Rectangle())
+                        .onHover { inside in
+                            guard hovering != inside else { return }
+                            hovering = inside
+                            if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
+                        }
+                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { stored = resize.update(current: Double(height), translation: Double(-$0.translation.height), range: Double(minimum)...1200) }
+                            .onEnded { _ in resize.end() })
+                        .onTapGesture(count: 2) { withMotion(DS.spring) { stored = Double(defaultHeight) } }
+                    }
+            }
+            .layoutPriority(1)
+            .onDisappear {
+                resize.end()
+                if hovering { NSCursor.pop(); hovering = false }
+            }
+    }
+}
+
 /// A pane whose width the user drags from its leading or trailing edge; the width is
 /// remembered per `key`. Double-click the handle to restore the default.
 struct ResizablePane<Content: View>: View {
@@ -456,7 +520,7 @@ struct ResizablePane<Content: View>: View {
                         resize.end()
                         if hovering { NSCursor.pop(); hovering = false }
                     }
-                    .onTapGesture(count: 2) { withAnimation(DS.spring) { stored = Double(defaultWidth) } }
+                    .onTapGesture(count: 2) { withMotion(DS.spring) { stored = Double(defaultWidth) } }
                     .appHelp(L("拖动调整宽度，双击恢复默认"))
             }
     }
@@ -536,7 +600,6 @@ struct LoadingRows: View {
     /// The columns, as shares of the row's width (the list's own, so the bars sit under its
     /// headers); each bar fills part of its column.
     var columns: [CGFloat] = [0.06, 0.20, 0.50, 0.24]
-    var zebra = true
     /// Rows differ a little in length, as real ones do.
     private static let lengths: [CGFloat] = [1, 0.78, 0.92, 0.66, 0.86, 0.72, 0.95, 0.8]
 
@@ -562,7 +625,7 @@ struct LoadingRows: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 12).frame(height: rowHeight)
-                        .background(zebra && row % 2 == 1 ? DS.zebra : .clear)
+                        .background(row % 2 == 1 ? DS.rowStripe : .clear)
                     }
                 }
             }
@@ -620,23 +683,6 @@ private struct WindowMaterial: NSViewRepresentable {
     }
 }
 
-/// A page's name over its content, and what is going on at the right. A page that has it leaves its
-/// title out of the toolbar.
-struct PageTitleRow<Status: View>: View {
-    let title: String
-    @ViewBuilder var status: Status
-    static var height: CGFloat { 52 }
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(LocalizedStringKey(title)).font(DS.pageTitle).foregroundStyle(DS.ink).lineLimit(1).fixedSize()
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 12)
-            status
-        }
-        .frame(height: Self.height)
-    }
-}
-
 extension View {
     /// A field for a machine value: the code face once something is typed, the body face while it
     /// shows its prompt, which is words (“系统 DNS”, “IP 或网段”); the field's font is the prompt's
@@ -670,5 +716,55 @@ struct LeadMark: View {
             .contentTransition(.symbolEffect(.replace))
             .frame(width: Self.width, height: Self.width)
             .accessibilityHidden(true)
+    }
+}
+
+/// A short list to choose one row of, in a dialog or a pane, selected as the app's tables show it.
+/// The system's `List` draws its solid accent over whatever a row asks for.
+struct PickList<Item, ID: Hashable, Row: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, ID>
+    @Binding var selection: ID?
+    @ViewBuilder let row: (Item) -> Row
+    @FocusState private var focused: Bool
+    /// What the key handler reads: the system keeps the handler of the first drawing, whose own
+    /// `selection` and `items` never change.
+    @State private var latest = Latest()
+
+    private final class Latest { var ids: [ID] = []; var selection: ID? }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(items, id: id) { item in
+                        let own = item[keyPath: id]
+                        row(item).padding(.horizontal, 8).padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                            .background(selection == own ? DS.rowSelected : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                            .contentShape(Rectangle())
+                            .onTapGesture { selection = own; focused = true }
+                            .accessibilityElement(children: .combine).accessibilityAddTraits(selection == own ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { selection = own }
+                    }
+                }
+                .padding(4)
+            }
+            .focusable(interactions: .edit).focusEffectDisabled().focused($focused)
+            // Not `onMoveCommand`: the scroll view takes the arrows to scroll before it is asked.
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                guard let next = Self.moved(latest.ids, from: latest.selection, down: press.key == .downArrow) else { return .ignored }
+                selection = next
+                proxy.scrollTo(next)
+                return .handled
+            }
+            .onChange(of: selection, initial: true) { latest.selection = selection }
+            .onChange(of: items.map { $0[keyPath: id] }, initial: true) { _, ids in latest.ids = ids }
+        }
+    }
+
+    /// The row an arrow key goes to: the first or last one when none is chosen, none past the ends.
+    static func moved(_ ids: [ID], from: ID?, down: Bool) -> ID? {
+        guard let from, let at = ids.firstIndex(of: from) else { return down ? ids.first : ids.last }
+        return ids[min(max(at + (down ? 1 : -1), 0), ids.count - 1)]
     }
 }

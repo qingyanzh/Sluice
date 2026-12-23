@@ -22,7 +22,7 @@ enum PolicyGroupKind {
         case "load-balance": "scale.3d"
         case "smart": "cpu"
         case "subnet", "ssid": "network"
-        default: "square.stack"
+        default: Symbols.group
         }
     }
 

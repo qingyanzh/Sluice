@@ -279,6 +279,9 @@ impl ProxyDef {
                 if let Some(fingerprint) = &options.client_fingerprint {
                     line.push_str(&format!(", client-fingerprint={}", quoted(fingerprint)));
                 }
+                for part in options.check.parts() {
+                    line.push_str(&format!(", {part}"));
+                }
                 line
             }
             _ => format!("{name} = {}", self.parts().into_iter().map(quoted_part).collect::<Vec<_>>().join(", ")),
@@ -500,13 +503,13 @@ pub(super) fn parse_proxy_with(line: &str, lenient: bool) -> Result<(String, Pro
 }
 
 /// A line's `key=value` options, taken out as they are read: what is left at the end is unknown.
-struct Options(HashMap<String, String>);
+pub(super) struct Options(HashMap<String, String>);
 
 impl Options {
-    fn parse(fields: &[&str]) -> Result<Self> {
+    fn parse(fields: &[impl AsRef<str>]) -> Result<Self> {
         let mut options = HashMap::new();
         for field in fields {
-            let (key, value) = split_kv(field)?;
+            let (key, value) = split_kv(field.as_ref())?;
             options.insert(key.to_ascii_lowercase(), Self::value(value)?);
         }
         Ok(Self(options))
@@ -522,8 +525,33 @@ impl Options {
             .or_else(|_| text.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map(str::to_string).ok_or_else(|| anyhow!("invalid quoted proxy value")))
     }
 
-    fn take(&mut self, key: &str) -> Option<String> {
+    pub(super) fn take(&mut self, key: &str) -> Option<String> {
         self.0.remove(key)
+    }
+
+    pub(super) fn has(&self, key: &str) -> bool {
+        self.0.contains_key(key)
+    }
+
+    pub(super) fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(String::as_str)
+    }
+
+    pub(super) fn set(&mut self, key: &str, value: &str) {
+        self.0.insert(key.into(), value.into());
+    }
+
+    /// Gives `from`'s value to `to`; a value `to` already has stays.
+    pub(super) fn rename(&mut self, from: &str, to: &str) {
+        if let Some(value) = self.0.remove(from) {
+            self.0.entry(to.into()).or_insert(value);
+        }
+    }
+
+    pub(super) fn drop_if(&mut self, key: &str, values: &[&str]) {
+        if self.get(key).is_some_and(|value| values.contains(&value)) {
+            self.0.remove(key);
+        }
     }
 
     fn on(&mut self, key: &str) -> bool {
@@ -534,7 +562,7 @@ impl Options {
         self.take(key).ok_or_else(|| anyhow!(missing))
     }
 
-    fn is(&self, key: &str, values: [&str; 2]) -> bool {
+    pub(super) fn is(&self, key: &str, values: [&str; 2]) -> bool {
         self.0.get(key).is_some_and(|value| values.contains(&value.as_str()))
     }
 
@@ -583,19 +611,29 @@ fn parse_serverless(kind: &str, parts: &[&str], lenient: bool) -> Result<(ProxyD
 }
 
 fn parse_server_proxy(kind: &str, parts: &[&str], lenient: bool) -> Result<(ProxyDef, Vec<String>)> {
+    if kind == "wireguard" && parts.iter().any(|part| part.starts_with("section-name")) {
+        bail!("unsupported proxy parameter(s): section-name (write the tunnel's keys and addresses on the node's own line)");
+    }
     if parts.len() < 3 {
         bail!("proxy needs `type, server, port, ...`");
     }
     let server = parts[1].to_string();
     let port: u16 = parts[2].parse().with_context(|| format!("bad port {:?}", parts[2]))?;
-    let mut options = Options::parse(&parts[3..])?;
+    let kind = surge::kind(kind);
+    let mut options = Options::parse(&surge::named_credentials(kind, &parts[3..]))?;
+    surge::translate(kind, &mut options)?;
     check_switches(kind, &options)?;
     // AnyTLS keeps the switch as a field of its own.
     let udp_disabled = kind != "anytls" && options.udp_disabled()?;
-    let tls = matches!(kind, "trojan" | "vmess" | "vless" | "socks5" | "socks5-tls" | "http" | "https" | "http2").then(|| crate::transport::TlsOptions {
-        alpn: options.take("alpn").map(|value| value.split('|').map(String::from).collect()),
-        client_fingerprint: options.take("client-fingerprint"),
-    });
+    let mut tls = crate::transport::TlsOptions::default();
+    if matches!(kind, "trojan" | "vmess" | "vless" | "socks5" | "socks5-tls" | "http" | "https" | "http2") {
+        tls.alpn = options.take("alpn").map(|value| value.split('|').map(String::from).collect());
+        tls.client_fingerprint = options.take("client-fingerprint");
+    }
+    if checks_certificate(kind) {
+        use crate::proxy::server_check::{ServerCheck, NAME, PIN};
+        tls.check = ServerCheck::new(PIN, options.take(PIN).as_deref(), options.take(NAME).as_deref())?;
+    }
     let layer = take_layer(&mut options)?;
     if let Some(why) = refused_layer(kind).filter(|_| layer.is_some()) {
         bail!(why);
@@ -607,15 +645,41 @@ fn parse_server_proxy(kind: &str, parts: &[&str], lenient: bool) -> Result<(Prox
     if !left.is_empty() && !lenient {
         bail!("unsupported proxy parameter(s): {}", left.join(", "));
     }
+    surge::refuse_missing(&left)?;
     // Around the protocol, from the inside out.
     let mut def = with_mux(def, mux)?;
-    if let Some(options) = tls.filter(|options| options.alpn.is_some() || options.client_fingerprint.is_some()) {
-        def = ProxyDef::TlsConfigured { inner: Box::new(def), options };
+    if tls != Default::default() {
+        def = ProxyDef::TlsConfigured { inner: Box::new(def), options: tls };
     }
     if let Some(egress) = egress {
         def = ProxyDef::Egress { inner: Box::new(def), egress };
     }
     Ok((with_udp(def, udp_disabled), left))
+}
+
+/// The kinds whose own TLS or QUIC handshake shows a server certificate. Juicity pins its chain in
+/// its own way; the certificate under ShadowTLS or REALITY is another site's.
+pub(crate) fn checks_certificate(kind: &str) -> bool {
+    matches!(
+        kind,
+        "trojan"
+            | "vmess"
+            | "vless"
+            | "socks5"
+            | "socks5-tls"
+            | "http"
+            | "https"
+            | "http2"
+            | "anytls"
+            | "hysteria"
+            | "hysteria2"
+            | "hy2"
+            | "tuic"
+            | "tuic-v5"
+            | "trust-tunnel"
+            | "trusttunnel"
+            | "masque"
+    )
 }
 
 /// Switches hold true or false, and none asks for what its protocol cannot do.

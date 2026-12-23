@@ -69,6 +69,7 @@ struct SubscriptionInspector: View {
                 if verdicts.failed > 0 { NodeCountRow(title: "失败", count: verdicts.failed, verdict: .problem) }
                 if verdicts.untested > 0 { NodeCountRow(title: "未测试", count: verdicts.untested, verdict: nil) }
             }
+            if let status, !status.skipped.isEmpty { SkippedNodesSection(status: status) }
             Section("订阅") {
                 // A date that is close or past in its verdict's colour (the reading alone).
                 if let date = status?.expiryDate {
@@ -96,11 +97,42 @@ struct SubscriptionInspector: View {
 
     static func symbol(_ verdict: Verdict) -> String {
         switch verdict {
-        case .ok: "checkmark.circle.fill"
-        case .attention: "exclamationmark.triangle.fill"
-        case .problem: "xmark.octagon.fill"
+        case .ok, .attention, .problem: verdict.mark
         case .neutral, .checking: "clock"
         }
+    }
+}
+
+/// What the subscription holds that is not in the list, or not as written: nodes left out with the
+/// reason, then options left off nodes in use. The names are in each line's help and in the copy.
+struct SkippedNodesSection: View {
+    let status: SubscriptionStatus
+
+    var body: some View {
+        let leftOut = status.leftOut
+        let adjusted = SkippedNode.reasons(status.skipped.filter(\.kept))
+        Section(L("未使用的内容")) {
+            if !leftOut.isEmpty {
+                LabeledContent("已跳过的节点", value: L("\(DisplayFormat.count(leftOut.count)) 个"))
+                ForEach(SkippedNode.reasons(leftOut)) { line($0) }
+            }
+            if !adjusted.isEmpty {
+                LabeledContent("已忽略的参数", value: L("\(DisplayFormat.count(adjusted.count)) 个"))
+                    .appHelp(L("这些参数仅影响性能或不适用，节点可正常使用"))
+                ForEach(adjusted) { line($0) }
+            }
+            Button(L("拷贝详情")) { copyText(status.skipped.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")) }
+                .appHelp(L("拷贝每个节点的名称和原因"))
+        }
+    }
+
+    private func line(_ reason: SkippedNode.Reason) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: reason.text).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: reason.names.joined(separator: L("、"))).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).truncationMode(.tail)
+        }
+        .appHelp(reason.names.joined(separator: "\n"))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -119,9 +151,9 @@ struct NodesInspectorPane: View {
             SubscriptionInspector(section: NodeTableSection(id: "sub:" + subscription, title: subscription, subscription: subscription,
                                                             status: core.subscriptions.first { $0.group == subscription }, rows: rows),
                                   commands: commands)
-        } else if let node = model.node, let commands = model.nodeCommands {
+        } else if let node = model.node, let commands = model.nodeCommands?() {
             NodeInspector(node: node, latency: latency(node), commands: commands)
-        } else if !model.nodes.isEmpty, let commands = model.nodeCommands {
+        } else if !model.nodes.isEmpty, let commands = model.nodeCommands?() {
             NodesSelectionInspector(nodes: model.nodes, latencies: model.nodes.map(latency), commands: commands)
         } else {
             NodesOverviewInspector(overview: model.overview) { model.open($0) }
@@ -205,7 +237,7 @@ struct NodeInspector: View {
             }
             Section {
                 HStack(alignment: .firstTextBaseline, spacing: DS.inline) {
-                    Text(verbatim: reading.text).font(DS.cardFigure).foregroundStyle(reading.state == .none ? DS.inkFaint : reading.verdict == .problem ? Verdict.problem.latencyColor : DS.ink)
+                    Text(verbatim: reading.text).font(DS.cardFigure).foregroundStyle(reading.state == .none ? DS.inkFaint : reading.verdict == .problem ? Verdict.problem.color : DS.ink)
                         .lineLimit(1).latencyRefreshing(reading).accessibilityLabel(reading.spoken)
                     Spacer(minLength: DS.inline)
                     if let mean = day.total.averageMs {
@@ -366,7 +398,7 @@ struct NodeHourlyBars: View {
                 Text(verbatim: pointed.map(Self.when) ?? L("24 小时可用率")).foregroundStyle(DS.ink)
                 Spacer(minLength: DS.inline)
                 Text(verbatim: pointed.map { Self.reading(day.hours[$0]) } ?? figure).monospacedDigit()
-                    .foregroundStyle(pointed != nil || day.total.verdict == .ok || day.total.verdict == .neutral ? DS.ink2 : day.total.verdict.latencyColor)
+                    .foregroundStyle(pointed != nil || day.total.verdict == .ok || day.total.verdict == .neutral ? DS.ink2 : day.total.verdict.color)
             }
             .lineLimit(1)
             GeometryReader { geometry in
@@ -388,7 +420,7 @@ struct NodeHourlyBars: View {
             }
             .font(DS.footnote).foregroundStyle(DS.ink2)
         }
-        .animation(DS.highlight, value: pointed)
+        .motion(DS.highlight, value: pointed)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("24 小时可用率"))
         .accessibilityValue(figure + L("，") + Self.words(day, coreRunning: coreRunning))
@@ -403,10 +435,10 @@ struct NodeHourlyBars: View {
 
     @ViewBuilder private func cell(_ hour: NodeQualityLedger.Summary) -> some View {
         let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-        shape.fill(hour.samples == 0 ? DS.barTrack : Self.failed(hour) ? Verdict.problem.latencyFill : DS.hourPassed)
+        shape.fill(hour.samples == 0 ? DS.barTrack : Self.failed(hour) ? Verdict.problem.fill : DS.okFill)
             .overlay(alignment: .bottom) {
                 if hour.failures > 0, !Self.failed(hour) {
-                    Rectangle().fill(Verdict.problem.latencyFill)
+                    Rectangle().fill(Verdict.problem.fill)
                         .frame(height: max(5, Self.height * CGFloat(hour.failures) / CGFloat(max(1, hour.samples))))
                 }
             }

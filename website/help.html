@@ -66,7 +66,7 @@
           <h2>功能说明</h2>
           <div class="help-grid">
             <div><h3>活动</h3><p>运行状态和需要处理的事，下载速度曲线（1 分钟、10 分钟、本次运行），每个出口的应用、延迟、流量与占比，本次运行流量最多的应用和连接质量。点按出口，在右侧看它的 IP、归属地、守护和节点。</p></div>
-            <div><h3>面板：请求与日志</h3><p>请求和日志在单独的「面板」窗口（<code>⌥⌘R</code>，或活动页工具栏的「面板」）。每一个连接的去向：命中的规则、使用的策略和节点与流量。右键任一请求，或用右侧检查器的按钮，可以复制信息、只看该主机或该应用的请求、用它的域名或应用新建一条规则，活动连接还可以直接断开。明文 HTTP 和经 MITM 解密的 HTTPS 请求还会显示方法、URL、状态码、请求头与响应头，以及正文开头的 32 KB，可以复制为 cURL 或重放。表格上方可以按应用或主机筛选，也可以只看经代理、直连或被拒绝的请求。「日志」视图是内核与应用的运行日志，每行标明级别，可以只看警告和错误，或导出。</p></div>
+            <div><h3>面板：请求与日志</h3><p>请求和日志在单独的「面板」窗口（<code>⌥⌘R</code>，或活动页工具栏的「面板」）。每一个连接的去向：命中的规则、使用的策略和节点与流量。右键任一请求，或用右侧检查器的按钮，可以复制信息、只看该主机或该应用的请求、用它的域名或应用新建一条规则，活动连接还可以直接断开。明文 HTTP 和经 MITM 解密的 HTTPS 请求还会显示方法、URL、状态码、请求头与响应头，以及正文开头的 2 MB，可以复制为 cURL 或重放。表格上方可以按应用或主机筛选，也可以只看经代理、直连或被拒绝的请求。「日志」视图是内核与应用的运行日志，每行标明级别，可以只看警告和错误，或导出。</p></div>
             <div><h3>策略</h3><p>出站模式（规则、全局、直连）与策略组。每个组是一张卡片，可以直接切换节点、测速；点开卡片查看全部成员。「引用关系」窗口显示规则、策略组和节点之间的引用。</p></div>
             <div><h3>节点</h3><p>所有配置共用的节点库：左侧是来源（每个订阅、手动添加、链路），右侧按来源列出节点的地区、服务器、协议和延迟。在这里添加订阅、粘贴节点或新建链路。</p></div>
             <div><h3>规则</h3><p>按域名、IP、应用等条件决定流量走向，支持远程规则集，可以拖动排序。规则从上到下匹配，第一条命中的生效。</p></div>
@@ -105,7 +105,7 @@
           <ol class="steps">
             <li><div><b>添加守护</b><span>打开侧栏「出口守护」，选择要守护的服务。常用服务直接列出，其余在「更多服务」里；Sluice 内置它们的应用、域名和开发者签名，清单随服务器更新。</span></div></li>
             <li><div><b>选择出口</b><span>选择已有的策略组，或「自定义节点组」挑选几个节点，保存时写成一个策略组。</span></div></li>
-            <li><div><b>确认状态</b><span>页面顶部显示「守护中」和各服务的实际出口地址；点「立即检测」重新检查。</span></div></li>
+            <li><div><b>确认状态</b><span>页面顶部显示「守护中」和各服务的实际出口地址；点「重新检测」再查一次。</span></div></li>
           </ol>
           <ul class="help-list">
             <li><b>应用与网页都覆盖</b>：桌面应用、命令行工具和浏览器里的登录都走同一个出口。同一厂商新装的应用会自动加入；没有列出却访问守护域名的程序会被提示，你可以加入或忽略。</li>
@@ -191,7 +191,7 @@
           <h2>Features</h2>
           <div class="help-grid">
             <div><h3>Activity</h3><p>Status, outbound mode, default exit and takeover; exit IP and location; live traffic, active connections, subscription traffic and top requests.</p></div>
-            <div><h3>Requests</h3><p>Where each connection went: the rule it matched, its policy and node, timing and traffic. Right-click a request, or use the detail panel, to copy, filter by host or app, make a rule or close it. Decrypted HTTPS shows headers and the first 32 KB of the body, with cURL export and replay. The More menu in the toolbar shows or hides the app list.</p></div>
+            <div><h3>Requests</h3><p>Where each connection went: the rule it matched, its policy and node, timing and traffic. Right-click a request, or use the detail panel, to copy, filter by host or app, make a rule or close it. Decrypted HTTPS shows headers and the first 2 MB of the body, with cURL export and replay. The More menu in the toolbar shows or hides the app list.</p></div>
             <div><h3>Logs</h3><p>The core's and the app's log, every line with its level; show only warnings and errors, or export.</p></div>
             <div><h3>Policies</h3><p>Outbound mode (rule, global, direct) and policy groups as cards: switch nodes and test right there, or open a card for every member. The References window shows how rules, groups and nodes connect.</p></div>
             <div><h3>Nodes</h3><p>The node library every profile shares: sources on the left (each subscription, manual nodes, chains), their nodes on the right with region, server, protocol and latency. Add subscriptions, paste nodes or build chains here.</p></div>
@@ -230,7 +230,7 @@
           <ol class="steps">
             <li><div><b>Add a guard</b><span>Open Egress Guard in the sidebar and pick a service. Common ones are listed; the rest are under More services. Sluice knows their apps, domains and developer signatures, and the list updates from the server.</span></div></li>
             <li><div><b>Choose the exit</b><span>Pick an existing policy group, or a custom node group, which is saved as a policy group.</span></div></li>
-            <li><div><b>Check it</b><span>The top of the page says Guarding and shows each service's actual exit; Check Now runs the checks again.</span></div></li>
+            <li><div><b>Check it</b><span>The top of the page says Guarding and shows each service's actual exit; Check again runs the checks again.</span></div></li>
           </ol>
           <ul class="help-list">
             <li><b>Apps and the web</b>: desktop apps, command-line tools and browser sign-ins share the exit. New apps from the same vendor join automatically; an unlisted program reaching a guarded domain is flagged for you to add or dismiss.</li>

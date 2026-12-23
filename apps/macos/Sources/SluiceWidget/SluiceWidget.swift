@@ -1,4 +1,5 @@
 import SluiceWidgetShared
+import SluicePalette
 import SwiftUI
 import WidgetKit
 
@@ -52,21 +53,23 @@ enum Freshness {
 // Widgets are system glass with desktop tinting: text keeps the hierarchical system styles
 // (`.secondary`), which the system redraws in its vibrant and accented modes; DS inks would not follow.
 extension WidgetTone {
-    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let v = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
-        })
-    }
-    /// The app's verdict colours and theme blue, light and dark (`DS.ok`, `warn`, `fail`, `accent`).
-    /// Fine is green again (a card all in black and white did not say it protects).
+    /// The app's own colours (`StatusPalette`), for words and symbols.
     var color: Color {
         switch self {
-        case .ok: Self.pair(0x1E7B22, 0x62D860)
-        case .attention: Self.pair(0xD08A1E, 0xF1B866)
-        case .problem: Self.pair(0xC93B36, 0xF47A75)
+        case .ok: Color(nsColor: StatusPalette.okText.color)
+        case .attention: Color(nsColor: StatusPalette.warnText.color)
+        case .problem: Color(nsColor: StatusPalette.failText.color)
         case .neutral: .secondary
-        case .accent: Self.pair(0x3464C1, 0x7DA2FF)
+        case .accent: Color(nsColor: StatusPalette.accent.color)
+        }
+    }
+    /// The same as a fill: a quota's ring.
+    var fill: Color {
+        switch self {
+        case .ok: Color(nsColor: StatusPalette.okFill.color)
+        case .attention: Color(nsColor: StatusPalette.warnFill.color)
+        case .problem: Color(nsColor: StatusPalette.failFill.color)
+        case .neutral, .accent: color
         }
     }
     var mark: String {
@@ -432,7 +435,7 @@ private struct QuotaRing: View {
             // one.
             Circle().stroke(Color.primary.opacity(0.1), lineWidth: line)
             Circle().trim(from: 0, to: share)
-                .stroke(quota.remaining == nil ? Color.secondary : quota.tone.color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .stroke(quota.remaining == nil ? Color.secondary : quota.tone.fill, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .widgetAccentable()
             VStack(spacing: -1) {

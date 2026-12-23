@@ -1,4 +1,5 @@
 import AppKit
+import SluicePalette
 import SwiftUI
 
 public enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
@@ -309,7 +310,7 @@ public enum MenuPalette {
             return NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
         }
     }
-    public static let mode = dynamic(0x5A86DE, 0x8CB2F8)
+    public static let mode = StatusPalette.accent.color
     /// Policy values: secondary text, dark enough to read on the menu's vibrancy (a light
     /// grey such as #969AA2 washes out against the blurred desktop behind it).
     public static let proxy = dynamic(0x5C6068, 0xC9CDD4)
@@ -317,11 +318,11 @@ public enum MenuPalette {
     public static let latencyBackground = dynamic(0xD7D9DD, 0x666B73)
     public static let latencyForeground = dynamic(0x50545C, 0xF3F4F6)
     // Badge size and spacing, measured for two-digit and three-digit values (287 ms / 303 ms).
-    // Keep these opaque badge fills stable across menu appearances.
-    public static let latencyGood = dynamic(0x5DD600, 0x5DD600)
-    public static let latencyMedium = dynamic(0xFFA100, 0xFFA100)
-    public static let latencyPoor = dynamic(0xED5954, 0xD74F4B)
-    public static let reject = dynamic(0xC62828, 0xF0453D)
+    // Opaque, so they stay as they are across menu appearances.
+    public static let latencyGood = StatusPalette.okBadge.color
+    public static let latencyMedium = StatusPalette.warnBadge.color
+    public static let latencyPoor = StatusPalette.failBadge.color
+    public static let reject = StatusPalette.failText.color
     /// Warnings in the menu read as red too: a small orange on menu vibrancy looks brown.
     public static let attention = reject
     /// Untested latency and shortcuts: the system's secondary label colour; tertiary is too

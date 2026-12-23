@@ -338,6 +338,24 @@ pub(crate) fn decoded_body(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Whether a list of lines is a whole Surge-style profile rather than nodes alone.
+fn is_profile(text: &str) -> bool {
+    text.starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]"))
+}
+
+/// The node lines of such text: its `[Proxy]` section, or every line of a plain list.
+fn proxy_lines(text: &str) -> impl Iterator<Item = &str> {
+    let profile = is_profile(text);
+    let mut in_proxy = !profile;
+    text.lines().map(str::trim).filter(move |line| {
+        if profile && line.starts_with('[') && line.ends_with(']') {
+            in_proxy = line.eq_ignore_ascii_case("[Proxy]");
+            return false;
+        }
+        in_proxy && !(line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//"))
+    })
+}
+
 pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, ProxyDef)>, Vec<SkippedNode>, Vec<String>) {
     let local_source = match url::Url::parse(source) {
         Ok(url) => url.scheme() == "file" || url.host_str().is_some_and(is_loopback),
@@ -353,20 +371,12 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
         return crate::singbox_nodes::parse_with_metadata(text, local_source)
             .unwrap_or_else(|e| (Vec::new(), vec![SkippedNode::new("", "node:invalid".into(), &e)], Vec::new()));
     }
-    let profile = text.starts_with("#!MANAGED-CONFIG") || text.lines().any(|l| l.trim().eq_ignore_ascii_case("[Proxy]"));
-    let mut in_proxy = !profile;
+    let profile = is_profile(text);
     let (mut nodes, mut skipped, mut notices) = (Vec::new(), Vec::new(), Vec::new());
-    for line in text.lines().map(str::trim) {
-        if profile && line.starts_with('[') && line.ends_with(']') {
-            in_proxy = line.eq_ignore_ascii_case("[Proxy]");
-            continue;
-        }
-        if !in_proxy || line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") {
-            continue;
-        }
+    for line in proxy_lines(text) {
         if let Some((_, value)) = line.split_once('=') {
             let kind = value.split(',').next().unwrap_or_default().trim();
-            if matches!(kind.to_ascii_lowercase().as_str(), "direct" | "reject" | "reject-tinygif" | "reject-drop") {
+            if matches!(kind.to_ascii_lowercase().as_str(), "direct" | "reject" | "reject-tinygif" | "reject-drop" | "reject-no-drop") {
                 continue;
             }
         }
@@ -374,11 +384,13 @@ pub(crate) fn parse_with_metadata(text: &str, source: &str) -> (Vec<(String, Pro
         let parsed = if link {
             parse_link_reporting(line).map(|(name, def, ignored)| (name.unwrap_or_else(|| format!("node {}", nodes.len() + 1)), def, ignored))
         } else {
-            crate::config::parse_subscription_proxy(line)
+            crate::config::parse_subscription_proxy(crate::config::without_comment(line))
         };
         match parsed {
             Ok((name, def, _)) if node_is_metadata(&name, &def, local_source) => notices.push(name),
-            Ok((name, def, ignored)) => {
+            Ok((name, def, mut ignored)) => {
+                // Read apart, by `dialers_of`.
+                ignored.retain(|option| option != "underlying-proxy");
                 skipped.extend(SkippedNode::ignored_all(&name, &ignored));
                 nodes.push((name, def));
             }
@@ -611,7 +623,7 @@ pub async fn expand(cfg: &mut Config, base: &Path, strict: bool) -> Result<()> {
         if provider.template {
             let rules = import_template(cfg, &provider, &text)?;
             imported_rules.insert(provider.name, rules);
-        } else if crate::yaml_nodes::looks_like(&text) {
+        } else {
             add_config_nodes(cfg, &provider, &text, base, refresh.as_ref()).await?;
         }
     }
@@ -686,12 +698,13 @@ async fn load_source(cfg: &mut Config, provider: &SubscriptionDef, base: &Path, 
 }
 
 /// A full config is still only nodes here: its providers' nodes count under this
-/// subscription, and `dialer-proxy` becomes a chain inside it.
+/// subscription, and `dialer-proxy` (Surge: `underlying-proxy`) becomes a chain inside it.
 async fn add_config_nodes(cfg: &mut Config, provider: &SubscriptionDef, text: &str, base: &Path, refresh: Option<&Refresh>) -> Result<()> {
-    let mut extra = provider_nodes(cfg, provider, text, base, &|secs| max_age(refresh, &provider.name, secs)).await?;
-    if let Ok(doc) = crate::yaml_nodes::load(text) {
-        extra.extend(apply_dialers(cfg, &provider.name, &doc)?);
+    let mut extra = Vec::new();
+    if crate::yaml_nodes::looks_like(text) {
+        extra = provider_nodes(cfg, provider, text, base, &|secs| max_age(refresh, &provider.name, secs)).await?;
     }
+    extra.extend(apply_dialers(cfg, &provider.name, &dialers_of(text))?);
     if let Some(info) = cfg.subscriptions.last_mut() {
         for (name, skip) in extra {
             match skip {
@@ -933,10 +946,14 @@ pub struct ManualImport {
     pub nodes: Vec<String>,
     pub chains: Vec<String>,
     pub skipped: Vec<SkippedNode>,
+    /// Entries that are a provider's words, not nodes (`is_metadata`).
+    pub notices: Vec<String>,
 }
 
 pub fn manual_nodes(text: &str) -> ManualImport {
-    let (nodes, mut skipped, _) = parse_with_metadata(text, "");
+    // People's own text, as a local file's: a node on this Mac is one they run (a relay, another
+    // client), and works in a profile's own [Proxy] too. Only a remote subscription puts a notice there.
+    let (nodes, mut skipped, notices) = parse_with_metadata(text, "pasted");
     let nodes = usable_nodes("pasted", nodes, &mut skipped);
     let mut taken = HashSet::new();
     let mut unique = |raw: &str| {
@@ -953,14 +970,10 @@ pub fn manual_nodes(text: &str) -> ManualImport {
         }
         name
     };
-    let dialers: HashMap<String, String> = crate::yaml_nodes::looks_like(text)
-        .then(|| crate::yaml_nodes::load(text).ok())
-        .flatten()
-        .map(|doc| crate::yaml_nodes::dialer_chains(&doc).into_iter().collect())
-        .unwrap_or_default();
+    let dialers: HashMap<String, String> = dialers_of(&decoded_body(text)).into_iter().collect();
     let parsed: HashSet<&str> = nodes.iter().map(|(n, _)| n.as_str()).collect();
     let mut names: HashMap<String, String> = HashMap::new();
-    let mut out = ManualImport::default();
+    let mut out = ManualImport { notices, ..Default::default() };
     for (name, def) in &nodes {
         if let Some(dialer) = dialers.get(name) {
             let mut hop = dialer.as_str();
@@ -1094,12 +1107,10 @@ async fn provider_nodes(
         out.extend(skipped.into_iter().map(|s| (String::new(), Some(s))));
         // `dialer-proxy` inside the provider: its nodes keep their chains, as the
         // subscription's own nodes do.
-        if let Ok(provider_doc) = crate::yaml_nodes::load(&body) {
-            for (name, skip) in apply_dialers_in(cfg, &provider.name, &format!("{}/", spec.clash), &provider_doc)? {
-                if let Some(skip) = skip {
-                    out.retain(|(n, _)| n != &name);
-                    out.push((name, Some(skip)));
-                }
+        for (name, skip) in apply_dialers_in(cfg, &provider.name, &format!("{}/", spec.clash), &dialers_of(&body))? {
+            if let Some(skip) = skip {
+                out.retain(|(n, _)| n != &name);
+                out.push((name, Some(skip)));
             }
         }
     }
@@ -1110,15 +1121,23 @@ async fn provider_nodes(
 /// same source, so `@source/node` becomes a chain (dialer first) and the node itself
 /// stays as a hidden hop. A dialer that is not a node of this source (a policy group of
 /// the source config, which is not imported) or a loop skips the node with the reason.
-fn apply_dialers(cfg: &mut Config, source: &str, doc: &serde_norway::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
-    apply_dialers_in(cfg, source, "", doc)
+fn apply_dialers(cfg: &mut Config, source: &str, dialers: &[(String, String)]) -> Result<Vec<(String, Option<SkippedNode>)>> {
+    apply_dialers_in(cfg, source, "", dialers)
+}
+
+/// `(node, dialer)` for each node of a source reached through another one: `dialer-proxy` in
+/// YAML, `underlying-proxy` in Surge's lines.
+fn dialers_of(text: &str) -> Vec<(String, String)> {
+    if crate::yaml_nodes::looks_like(text) {
+        return crate::yaml_nodes::load(text).map(|doc| crate::yaml_nodes::dialer_chains(&doc)).unwrap_or_default();
+    }
+    proxy_lines(text).filter_map(crate::config::underlying_proxy).collect()
 }
 
 /// [`apply_dialers`] for the nodes of one provider of a full config, named `<provider>/<node>`
 /// inside the subscription (`prefix` is `<provider>/`): a dialer is a node of that provider.
-fn apply_dialers_in(cfg: &mut Config, source: &str, prefix: &str, doc: &serde_norway::Value) -> Result<Vec<(String, Option<SkippedNode>)>> {
-    let pairs: Vec<(String, String)> =
-        crate::yaml_nodes::dialer_chains(doc).into_iter().map(|(n, d)| (format!("{prefix}{n}"), format!("{prefix}{d}"))).collect();
+fn apply_dialers_in(cfg: &mut Config, source: &str, prefix: &str, dialers: &[(String, String)]) -> Result<Vec<(String, Option<SkippedNode>)>> {
+    let pairs: Vec<(String, String)> = dialers.iter().map(|(n, d)| (format!("{prefix}{n}"), format!("{prefix}{d}"))).collect();
     let mut out = Vec::new();
     let present = |cfg: &Config, name: &str| {
         let id = node_reference(source, name);

@@ -82,7 +82,7 @@ struct SubscriptionsView: View {
                 NodesPageSwitch()
             } trailing: {
                 Button { update() } label: {
-                    Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: "arrow.triangle.2.circlepath")
+                    Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: Symbols.refresh)
                 }.adaptiveAction(core.updatingSubscriptions ? "正在更新…" : "全部更新", help: "更新所有订阅，下载失败时保留旧节点").disabled(sources.isEmpty || core.updatingSubscriptions || !core.canChangeProfile)
                 Button { adding = true } label: { Label("添加订阅", systemImage: "plus") }.glassButton(prominent: true).adaptiveAction("添加订阅", help: "添加订阅地址以批量导入节点")
             }
@@ -90,7 +90,7 @@ struct SubscriptionsView: View {
                 VStack(alignment: .leading, spacing: DS.gap) {
                     if let error { ErrorText(raw: error).transition(.reveal) }
                     ForEach(core.subscriptionNotices) { notice in
-                        SubscriptionNoticeBanner(notice: notice) { withAnimation(DS.spring) { core.dismissSubscriptionNotice(notice) } }
+                        SubscriptionNoticeBanner(notice: notice) { withMotion(DS.spring) { core.dismissSubscriptionNotice(notice) } }
                             .transition(.reveal)
                     }
                     ForEach(sources) { source in
@@ -106,12 +106,12 @@ struct SubscriptionsView: View {
                 }
                 .padding(.horizontal, DS.gutter).padding(.bottom, DS.gutter)
                 .pageScrollContent()
-                .animation(DS.spring, value: core.subscriptionNotices)
-                .animation(DS.spring, value: sources.count)
+                .motion(DS.spring, value: core.subscriptionNotices)
+                .motion(DS.spring, value: sources.count)
             }
             .overlay {
                 if sources.isEmpty {
-                    EmptyState(icon: "link.badge.plus", title: "暂无订阅", detail: "订阅仅导入节点及流量和到期信息",
+                    EmptyState(icon: Pane.subscriptions.icon, title: "暂无订阅", detail: "订阅仅导入节点及流量和到期信息",
                                action: ("添加订阅", { adding = true }))
                 }
             }
@@ -134,7 +134,7 @@ struct SubscriptionsView: View {
         .onChange(of: deleting?.id) {
             guard let source = deleting else { return }
             deleting = nil
-            Task { error = await core.removeEntry(source.name, isSubscription: true); refresh() }
+            Task { error = await core.removeEntry(source.name, isSubscription: true, path: core.configPath); refresh() }
         }
         .onAppear { refresh() }
         .onChange(of: core.configPath) { refresh() }
@@ -149,9 +149,9 @@ struct SubscriptionsView: View {
 
     private func update() {
         Task {
-            withAnimation(DS.spring) { error = nil }
+            withMotion(DS.spring) { error = nil }
             let failure = await core.updateSubscriptions()
-            withAnimation(DS.spring) { error = failure }
+            withMotion(DS.spring) { error = failure }
             refresh()
         }
     }
@@ -170,7 +170,7 @@ private struct SubscriptionNoticeBanner: View {
                 Text(SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval(notice.change.at))))
                     .font(DS.footnote).foregroundStyle(DS.ink2)
                 Spacer(minLength: 8)
-                Button(expanded ? "收起" : "查看变动") { withAnimation(DS.spring) { expanded.toggle() } }
+                Button(expanded ? "收起" : "查看变动") { withMotion(DS.spring) { expanded.toggle() } }
                     .inlineLink()
                 Button(action: dismiss) { Image(systemName: "xmark").font(DS.footnote).fontWeight(.bold) }.buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("关闭提示", detail: "关闭本条订阅更新提示")
             }
@@ -255,7 +255,7 @@ private struct SubscriptionCard: View {
             }
             if let raw = status?.lastError, let notice = core.subscriptionFailure(source.name) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level.verdict.fill)
+                    Image(systemName: notice.level.verdict.mark).foregroundStyle(notice.level.verdict.fill)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(notice.title).font(DS.bodyStrong)
                         if let reason = notice.reason { Text(reason).font(DS.body).foregroundStyle(DS.ink2) }
@@ -271,12 +271,12 @@ private struct SubscriptionCard: View {
         .padding(DS.cardPadding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .glass(highlighted: hovering)
-        .animation(DS.highlight, value: hovering)
+        .motion(DS.highlight, value: hovering)
         .onHover { hovering = $0 }
         .contextMenu { ContextCommands(Self.menuEntries, commands) }
     }
 
-    static let menuEntries: [CommandEntry] = [.command(.rename), .command(.edit), .command(.copyAddress), .separator, .command(.delete)]
+    static let menuEntries: [CommandEntry] = [.command(.edit), .command(.rename), .separator, .command(.copyAddress), .separator, .command(.delete)]
 
     /// The card's right-click menu and its “…” menu: one list.
     private var commands: CommandSet {
@@ -291,7 +291,7 @@ private struct SubscriptionCard: View {
     }
 
     private var menu: some View {
-        Menu { PullDownCommands([.command(.rename), .command(.copyAddress), .separator, .command(.delete)], commands) } label: { Image(systemName: "ellipsis") }
+        Menu { PullDownCommands([.command(.rename), .separator, .command(.copyAddress), .separator, .command(.delete)], commands) } label: { Image(systemName: "ellipsis") }
             .roundMenu()
             .actionHelp("更多操作", detail: "修改订阅名称、拷贝地址或删除订阅")
     }
@@ -468,7 +468,7 @@ private struct SkippedNodesRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: leftOut.isEmpty ? "info.circle.fill" : "exclamationmark.circle.fill")
+                Image(systemName: leftOut.isEmpty ? "info.circle.fill" : Verdict.attention.mark)
                     .foregroundStyle(verdict.color)
                 VStack(alignment: .leading, spacing: 2) {
                     if !leftOut.isEmpty {
@@ -481,7 +481,7 @@ private struct SkippedNodesRow: View {
                     }
                 }
                 Spacer()
-                Button(expanded ? "收起" : "查看节点") { withAnimation(DS.spring) { expanded.toggle() } }.inlineLink()
+                Button(expanded ? "收起" : "查看节点") { withMotion(DS.spring) { expanded.toggle() } }.inlineLink()
                 Button("拷贝详情") { copyText(skipped.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")) }.inlineLink()
             }
             if expanded {

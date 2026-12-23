@@ -62,7 +62,7 @@ struct BlockFeed: View {
             .scrollIndicators(.never)
             .frame(height: min(CGFloat(rows.count), 3.5) * 46)
             .nestedScroll()
-            .animation(.easeOut(duration: 0.2), value: blocks.first?.id)
+            .motion(DS.highlight, value: blocks.first?.id)
         }
     }
 

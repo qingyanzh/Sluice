@@ -5,7 +5,11 @@ import SwiftUI
 struct PolicyInspectorKey: Equatable {
     let active: Bool
     let selection: String?
-    let groups: Int
+    /// The group and the member selected, nil once they are gone from the table.
+    let group: PolicyGroup?
+    let member: String?
+    /// The profile's text the page read last: who refers to the groups comes from it.
+    let reading: Int
 }
 
 /// What the policy page's inspector shows: the group selected (or the group a nested member is),
@@ -17,8 +21,9 @@ struct PolicyInspectorKey: Equatable {
     var memberGroup: String?
     /// Who refers to the groups (the profile as the page last read it), for the group's facts.
     var organization: PolicyOrganization?
-    var groupCommands: CommandSet?
-    var memberCommands: CommandSet?
+    /// Asked for when shown: whether they can run changes while the selection stays.
+    var groupCommands: (() -> CommandSet)?
+    var memberCommands: (() -> CommandSet)?
 }
 
 /// The window inspector's content on the policy page, one view for as long as the page shows.
@@ -27,21 +32,18 @@ struct PolicyInspectorPane: View {
     let model: PolicyInspection
 
     var body: some View {
-        if let member = model.member, let commands = model.memberCommands, let node = core.nodeRecords[member] {
+        if let member = model.member, let commands = model.memberCommands?(), let node = core.nodeRecords[member] {
             PolicyMemberInspector(node: node, group: model.memberGroup,
                                   latency: PolicyRows.latency(of: member, lookup: core.latencyLookup),
                                   commands: commands)
-        } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands {
+        } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands?() {
             PolicyGroupInspector(group: group, facts: core.groupContext(organization: model.organization).facts(group), commands: commands)
         } else {
             // With no group at all there is nothing to choose: say why (the profile could not be
             // read, or it has none), not "choose one".
             let unreadable = core.strategyGroups.isEmpty && core.catalogError != nil
-            ContentUnavailableView {
-                EmptyLabel(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"), "sidebar.right")
-            } description: {
-                Text(unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"),
+                                   detail: unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情"))
         }
     }
 }
@@ -71,7 +73,7 @@ struct PolicyGroupInspector: View {
                 .padding(.vertical, 4)
                 if let problem = facts.problem {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(problem.title, systemImage: problem.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        Label(problem.title, systemImage: problem.verdict.mark)
                             .font(DS.bodyStrong).foregroundStyle(problem.verdict.color)
                         Text(verbatim: problem.detail).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }
@@ -130,6 +132,8 @@ struct PolicyGroupMembersSection: View {
             if facts.members.available > 0 { NodeCountRow(title: "可用", count: facts.members.available, verdict: nil) }
             if facts.members.failed > 0 { NodeCountRow(title: "失败", count: facts.members.failed, verdict: .problem) }
             if facts.members.untested > 0 { NodeCountRow(title: "未测试", count: facts.members.untested, verdict: nil) }
+            // REJECT has no latency: said, so the parts add up to the total.
+            if facts.unmeasured > 0 { NodeCountRow(title: "不测试", count: facts.unmeasured, verdict: nil).appHelp(L("拒绝连接的成员没有延迟")) }
         }
     }
 }

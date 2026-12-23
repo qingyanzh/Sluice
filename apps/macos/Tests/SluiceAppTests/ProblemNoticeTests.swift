@@ -52,6 +52,24 @@ final class ProblemNoticeTests: XCTestCase {
         }
     }
 
+    /// A crashed core is started again by itself: a dialog said "not running" over a window that
+    /// ran again seconds later, and kept the app from quitting.
+    @MainActor func testAHeldKillSwitchOpensADialogOnlyWhenTheRestartFailed() throws {
+        try withCore { core in
+            let before = EgressGuardState.shared.killSwitchOn
+            defer { EgressGuardState.shared.killSwitchOn = before }
+            EgressGuardState.shared.killSwitchOn = true
+            core.announceHeldKillSwitch(quietly: true)
+            XCTAssertNil(core.problemNotice)
+            XCTAssertEqual(core.events.items.first?.title, NoticeCatalog.killSwitchHeld.title)
+            core.announceHeldKillSwitch()
+            XCTAssertEqual(core.problemNotice?.notice.code, .killSwitchHeld)
+            core.withdrawHeldKillSwitch()
+            XCTAssertNil(core.problemNotice, "enhanced mode is back")
+            XCTAssertFalse(core.events.items.contains { $0.title == NoticeCatalog.killSwitchHeld.title })
+        }
+    }
+
     @MainActor func testUnrestoredNetworkOpensOneDialog() throws {
         try withCore { core in
             let error = APIError(message: "switch failed\n恢复未完成：恢复系统代理：x",

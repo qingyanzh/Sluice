@@ -139,4 +139,13 @@ final class DisplayFormatTests: XCTestCase {
         english()
         XCTAssertEqual(DisplayFormat.large(9_200_000), "9.20M")
     }
+
+    /// The parts of one whole add up to it as written; none is 100% before it is all of it.
+    func testSharesAddUp() {
+        XCTAssertEqual(DisplayFormat.shares([337, 259], of: 596), ["57%", "43%"])
+        XCTAssertEqual(DisplayFormat.shares([1, 1, 1], of: 3), ["34%", "33%", "33%"])
+        XCTAssertEqual(DisplayFormat.shares([999, 1], of: 1000), ["99%", "<1%"])
+        XCTAssertEqual(DisplayFormat.shares([5], of: 5), ["100%"])
+        XCTAssertEqual(DisplayFormat.shares([0, 5], of: 5), ["0%", "100%"])
+    }
 }

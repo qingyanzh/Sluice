@@ -141,16 +141,15 @@ struct ClaudeAccountsView: View {
         }
         // The account's name (email, else its note), as the quota alert names it.
         .alert(String(format: L("切换到 %@"), switching.map { ClaudeAccountNames.label($0.storageKey, defaults: PrivacyDisplay.store) } ?? ""), isPresented: Binding(get: { switching != nil }, set: { if !$0 { switching = nil } })) {
-            Button("取消", role: .cancel) { switching = nil }
             Button("退出并切换") {
                 guard let destination = switching else { return }
                 switching = nil
                 Task { await openDesktop(destination, replacingCurrent: true) }
             }
+            Button("取消", role: .cancel) { switching = nil }
         } message: { Text("先保存工作，Sluice 将退出并重新打开 Claude") }
-        .alert("移除已保存账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+        .alert("移除账号", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { destination in
-            Button("取消", role: .cancel) {}
             Button("移除账号", role: .destructive) {
                 if let id = destination.id { save(profiles.filter { $0.id != id }) }
                 else { defaultSaved = false; defaultNote = "" }
@@ -160,6 +159,7 @@ struct ClaudeAccountsView: View {
                 refresher.clearError(destination.storageKey)
                 if lastOpened == destination.storageKey { lastOpened = "" }
             }
+            Button("取消", role: .cancel) {}
         } message: { _ in Text("移除列表入口，保留登录和会话文件") }
     }
 
@@ -168,14 +168,14 @@ struct ClaudeAccountsView: View {
             AccountExtensionCard(manager: extensionManager, tool: .claude, feedback: feedback, operationInProgress: opening)
             if let error = extensionManager.error {
                 Section {
-                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(error)) {
+                    FormNotice(verdict: .problem, title: L("扩展操作未完成"), detail: L(error)) {
                         Button("关闭") { extensionManager.error = nil }
                     }
                 }
             }
             if let launchError {
                 Section {
-                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(launchError)) {
+                    FormNotice(verdict: .problem, title: L("扩展操作未完成"), detail: L(launchError)) {
                         Button("关闭") { self.launchError = nil }
                     }
                 }

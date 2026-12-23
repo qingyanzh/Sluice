@@ -51,7 +51,7 @@ final class MaintenanceSettingsTests: XCTestCase {
         let error = "注册失败"
         let failed = HelperStatus.resolve(bundled: true, status: .notRegistered, error: error)
         XCTAssertEqual(failed, .failed(error))
-        XCTAssertEqual(failed.title, "错误")
+        XCTAssertEqual(failed.title, "无法使用")
         XCTAssertEqual(failed.action, "修复辅助程序")
         XCTAssertEqual(failed.detail, error)
         XCTAssertEqual(HelperStatus.resolve(bundled: true, status: .enabled, error: error), .ready)

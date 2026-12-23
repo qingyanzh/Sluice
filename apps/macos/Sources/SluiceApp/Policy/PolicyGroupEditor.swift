@@ -71,7 +71,6 @@ struct GroupConfigSheet: View {
     /// Drags reordering the members and the network conditions (`ListReorder`).
     @State private var memberDrag = ReorderState()
     @State private var conditionDrag = ReorderState()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var title: String { isNew ? "新建策略组" : "编辑策略组" }
 
@@ -136,7 +135,7 @@ struct GroupConfigSheet: View {
             // What the chosen type does, and when to pick it, under the title.
             // What a group is; how this type chooses is said once, under 类型 (it was said three
             // times: here, under the type and over the members).
-            SheetHeader(icon: "square.stack.3d.up", title: title,
+            SheetHeader(icon: Symbols.group, title: title,
                         detail: "从成员中选出流量的出口，保存后写入当前配置", trailing: summary)
             // Aligned by their labels (by their bottoms, the name's label sat 22 pt lower).
             HStack(alignment: .top, spacing: 12) {
@@ -211,12 +210,19 @@ struct GroupConfigSheet: View {
         let symbol: String
     }
 
+    /// The names `group` can refer to: none of them the group itself, by the name typed or the one
+    /// the profile still has it under (a renamed group was offered its old self, and the save refused).
+    static func offered(_ names: [String], to group: StructuredConfig.Group, openedAs original: String?) -> [String] {
+        let own = [StructuredConfig.trim(group.name), original]
+        return names.filter { !$0.isEmpty && !own.contains($0) }
+    }
+
     private var candidates: [Candidate] {
-        let builtIn = [Outbound.direct, Outbound.reject].map { Candidate(id: $0, title: Outbound.title($0), detail: $0, symbol: Outbound.isDirect($0) ? "arrow.right" : "nosign") }
-        let local = policies.filter { !Outbound.isBuiltIn($0) && $0 != group.name }.map {
-            Candidate(id: $0, title: $0, detail: chains.contains($0) ? "链路节点" : localGroups.contains($0) ? "策略组" : "本地节点", symbol: chains.contains($0) ? "link" : localGroups.contains($0) ? "square.stack.3d.up" : "server.rack")
+        let builtIn = [Outbound.direct, Outbound.reject].map { Candidate(id: $0, title: Outbound.title($0), detail: $0, symbol: Outbound.isDirect($0) ? Symbols.direct : "nosign") }
+        let local = Self.offered(policies, to: group, openedAs: originalName).filter { !Outbound.isBuiltIn($0) }.map {
+            Candidate(id: $0, title: $0, detail: chains.contains($0) ? "链路节点" : localGroups.contains($0) ? "策略组" : "本地节点", symbol: chains.contains($0) ? "link" : localGroups.contains($0) ? Symbols.group : Symbols.node)
         }
-        let remote = nodes.map { Candidate(id: $0.id, title: $0.name, detail: $0.source, symbol: "globe") }
+        let remote = nodes.map { Candidate(id: $0.id, title: $0.name, detail: $0.source, symbol: Symbols.node) }
         switch source {
         case .all: return builtIn + local + remote
         case .builtIn: return builtIn
@@ -235,8 +241,8 @@ struct GroupConfigSheet: View {
 
     private var networkPolicies: [String] {
         var seen: Set<String> = []
-        return (policies + nodes.map(\.id) + group.referencedPolicies)
-            .filter { !$0.isEmpty && $0 != group.name && seen.insert($0).inserted }
+        return Self.offered(policies + nodes.map(\.id) + group.referencedPolicies, to: group, openedAs: originalName)
+            .filter { seen.insert($0).inserted }
     }
 
     private var networkConditions: some View {
@@ -392,7 +398,7 @@ struct GroupConfigSheet: View {
                     } label: {
                       HStack(spacing: 12) {
                         // A name that starts with its flag shows it once, in the name (twice).
-                        if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title),
+                        if candidate.symbol == Symbols.node, let flag = NodeRegion.flag(for: candidate.title),
                            !candidate.title.hasPrefix(flag) {
                             Text(flag).font(DS.body).frame(width: 16)
                         } else {
@@ -419,7 +425,7 @@ struct GroupConfigSheet: View {
             .overlay {
                 if visible.isEmpty && !loadingNodes {
                     // The glossary's empty-list form (第 8 节: “暂无…”).
-                    Text(search.isEmpty ? "此来源暂无节点" : "暂无匹配的节点").font(DS.body).foregroundStyle(DS.ink2)
+                    Text(search.isEmpty ? "此来源暂无节点" : "无匹配的节点").font(DS.body).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -430,7 +436,7 @@ struct GroupConfigSheet: View {
     private func dynamicToggle(_ name: String) -> some View {
         let on = group.sources.contains(name)
         return Toggle(isOn: Binding(get: { on }, set: { include in
-            withAnimation(DS.spring) {
+            withMotion(DS.spring) {
                 if include { group.sources.append(name) } else { group.sources.removeAll { $0 == name } }
             }
         })) {
@@ -457,7 +463,7 @@ struct GroupConfigSheet: View {
                     .inlineLink().disabled(group.members.isEmpty)
                 if !group.members.isEmpty && !choosingMembers {
                     // The same link as 批量选择 beside it.
-                    Button("清空") { withAnimation(DS.spring) { group.members.removeAll() } }.inlineLink()
+                    Button("清空") { withMotion(DS.spring) { group.members.removeAll() } }.inlineLink()
                 }
             }
             if choosingMembers {
@@ -474,11 +480,11 @@ struct GroupConfigSheet: View {
             if !group.sources.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     FlowChips(items: group.sources) { name in
-                        withAnimation(DS.spring) { group.sources.removeAll { $0 == name } }
+                        withMotion(DS.spring) { group.sources.removeAll { $0 == name } }
                     }
                     HStack(spacing: 8) {
                         Text("节点过滤").font(DS.footnote).foregroundStyle(DS.ink2)
-                        QuietTextField(text: $group.nodeFilter, prompt: Text("正则，可选，例如 香港|HK").foregroundStyle(DS.inkFaint))
+                        QuietTextField(text: $group.nodeFilter, prompt: Text("正则，可选，例如 香港|HK").foregroundStyle(DS.ink2)).accessibilityLabel(L("节点过滤"))
                             .textFieldStyle(.sheet)
                     }
                 }
@@ -499,7 +505,7 @@ struct GroupConfigSheet: View {
                                         allows: { ids, gap in ListReorder.reordered(Array(members.indices), moving: ids, gap: gap) != nil },
                                         perform: { ids, gap in
                                             guard let order = ListReorder.reordered(Array(members.indices), moving: ids, gap: gap) else { return false }
-                                            withAnimation(reduceMotion ? nil : DS.spring) { group.members = order.map { members[$0] } }
+                                            withMotion(DS.spring) { group.members = order.map { members[$0] } }
                                             return true
                                         },
                                         preview: { ids in ReorderPreview(title: subscriptionNodeLabel(member), count: ids.count) })
@@ -516,8 +522,8 @@ struct GroupConfigSheet: View {
             }
         }
         .padding(12)
-        .animation(group.members.count < 20 ? DS.spring : nil, value: group.members)
-        .animation(DS.spring, value: group.sources)
+        .animation(group.members.count < 20 ? DS.motion(DS.spring) : nil, value: group.members)
+        .motion(DS.spring, value: group.sources)
     }
 
     /// What a drag started on a member moves: the chosen members when choosing several and it
@@ -557,30 +563,23 @@ struct GroupConfigSheet: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            if let error {
-                Label(error, systemImage: "exclamationmark.circle.fill").font(DS.body).foregroundStyle(Verdict.problem.color).lineLimit(2)
-            }
-            Spacer()
-            Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
-            Button(saving ? "正在保存…" : submitTitle ?? "保存") { submit() }
-                .keyboardShortcut(.defaultAction).glassButton(prominent: true)
-                .disabled(saving || !EditedForm.canSave(Self.written(group).serialised, opened: opened, isNew: isNew,
-                                                         valid: !group.name.trimmingCharacters(in: .whitespaces).isEmpty))
-        }
+        SheetFooter(error: error, primary: saving ? "正在保存…" : submitTitle ?? "保存",
+                    enabled: !saving && EditedForm.canSave(Self.written(group).serialised, opened: opened, isNew: isNew,
+                                                            valid: !group.name.trimmingCharacters(in: .whitespaces).isEmpty),
+                    cancel: { dismiss() }, action: submit)
     }
 
     // MARK: Actions
 
     private func add(_ ids: [String]) {
         var seen = Set(group.members)
-        let additions = ids.filter { $0 != group.name && seen.insert($0).inserted }
-        if additions.count < 20 { withAnimation(DS.spring) { group.members += additions } }
+        let additions = Self.offered(ids, to: group, openedAs: originalName).filter { seen.insert($0).inserted }
+        if additions.count < 20 { withMotion(DS.spring) { group.members += additions } }
         else { group.members += additions }
     }
 
     private func remove(_ id: String) {
-        withAnimation(DS.spring) { group.members.removeAll { $0 == id } }
+        withMotion(DS.spring) { group.members.removeAll { $0 == id } }
     }
 
     static func subscriptionSources(in catalog: SubscriptionCatalog) -> [String] {

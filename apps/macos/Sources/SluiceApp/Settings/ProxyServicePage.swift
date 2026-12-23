@@ -42,7 +42,12 @@ struct ProxyServicePage: View {
                         // One unbroken address (it wrapped into fragments at 1180).
                         if let port = core.summary.apiPort {
                             HStack(spacing: 8) {
-                                AddressText(text: "127.0.0.1:\(port)")
+                                HStack(spacing: Self.portGap) {
+                                    AddressText(text: "127.0.0.1:")
+                                    // In the fields' measures, so the three ports start on one line.
+                                    AddressText(text: String(port)).padding(.horizontal, FormCardField.inset)
+                                        .frame(width: Self.portWidth, alignment: .leading)
+                                }
                                 CopyValueButton(help: "拷贝地址", value: "127.0.0.1:\(port)")
                             }
                         } else {
@@ -52,7 +57,10 @@ struct ProxyServicePage: View {
                 }
                 SettingsGroup(title: L("局域网共享")) {
                     SettingsRow(title: L("允许局域网设备连接"),
-                                detail: L("同一网络的手机、电脑在代理设置中填写下面的地址")) {
+                                detail: lan.allowLan ? L("同一网络的手机、电脑在代理设置中填写下面的地址")
+                                    : L("开启后显示地址，供同一网络的手机、电脑在代理设置中填写"),
+                                // The addresses below answer only once it is saved.
+                                status: lan.allowLan && !saved.allowLan ? ("尚未保存", Verdict.attention.color) : nil) {
                         Toggle(L("允许局域网设备连接"), isOn: Binding(get: { lan.allowLan }, set: { on in
                             lan.allowLan = on
                             if !on { lan.gatewayMode = false }
@@ -72,13 +80,13 @@ struct ProxyServicePage: View {
                     SettingsGroup(title: L("访问控制")) {
                         SettingsRow(title: L("认证"), detail: L("留空则不认证；本机连接从不需要认证")) {
                             HStack(spacing: 8) {
-                                TextField(L("用户名"), text: $lan.user, prompt: Text(L("用户名")).foregroundStyle(DS.inkFaint)).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
-                                SecureField(L("密码"), text: $lan.password, prompt: Text(L("密码")).foregroundStyle(DS.inkFaint)).labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
+                                TextField(L("用户名"), text: $lan.user, prompt: Text(L("用户名")).foregroundStyle(DS.ink2)).labelsHidden().accessibilityLabel(L("用户名")).textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
+                                SecureField(L("密码"), text: $lan.password, prompt: Text(L("密码")).foregroundStyle(DS.ink2)).labelsHidden().accessibilityLabel(L("密码")).textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 120)
                             }
                         }
                         SettingsRow(title: L("允许的地址"),
                                     detail: L("留空时只接受局域网私有地址")) {
-                            TextField(L("允许的地址"), text: $lan.allowedIPs, prompt: Text(L("例如 192.168.1.0/24")).foregroundStyle(DS.inkFaint))
+                            TextField(L("允许的地址"), text: $lan.allowedIPs, prompt: Text(L("例如 192.168.1.0/24")).foregroundStyle(DS.ink2)).accessibilityLabel(L("允许的地址"))
                                 .labelsHidden().textFieldStyle(.sheet).multilineTextAlignment(.leading).frame(width: 248)
                         }
                         // Takes effect only with enhanced mode (`Core.enhancedModeOn` is the one
@@ -94,15 +102,9 @@ struct ProxyServicePage: View {
                     }
                     LANDevicesSection()
                 }
-                if changes > 0 || error != nil {
-                    Section {
-                        if let error { ErrorText(raw: error) }
-                        if changes > 0 {
-                            FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running,
-                                        revert: revert, save: save)
-                        }
-                    }
-                }
+        }
+        .formSaveBar(changes > 0, error: error) {
+            FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running, revert: revert, save: save)
         }
         .paneHeader {
             PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
@@ -126,6 +128,10 @@ struct ProxyServicePage: View {
     }
 
     // MARK: parts
+
+    /// Between an address and its port, and the port's own width, field or not.
+    private static let portGap: CGFloat = 2
+    private static let portWidth: CGFloat = 64
 
     /// The page's one line under the title: who can connect now, and whose settings these are.
     private var lead: String {
@@ -164,10 +170,10 @@ struct ProxyServicePage: View {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
                     // The host and the port read as one address: the prefix right against the
                     // field (it never wraps; it stacked "127.0.0.1" a character per line).
-                    HStack(spacing: 2) {
+                    HStack(spacing: Self.portGap) {
                         AddressText(text: host + ":")
-                        TextField(L("端口"), text: port, prompt: Text(L("端口")).foregroundStyle(DS.inkFaint)).labelsHidden().textFieldStyle(.sheet)
-                            .multilineTextAlignment(.leading).frame(width: 64).monospacedDigit()
+                        TextField(L("端口"), text: port, prompt: Text(L("端口")).foregroundStyle(DS.ink2)).labelsHidden().accessibilityLabel(L(title) + " " + L("端口")).textFieldStyle(.sheet)
+                            .multilineTextAlignment(.leading).frame(width: Self.portWidth).monospacedDigit()
                     }
                     CopyValueButton(help: "拷贝代理地址", value: "\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)")
                 } else {
@@ -212,17 +218,21 @@ struct ProxyServicePage: View {
     }
 
     static let draftPage = "service"
-    private func keepDraft() {
-        guard changes > 0 else { core.setFormDraft(Self.draftPage, nil); return }
-        var draft = lan.draft(over: saved)
-        if httpPort != currentPorts.0 { draft["http-port"] = httpPort }
-        if socksPort != currentPorts.1 { draft["socks-port"] = socksPort }
-        core.setFormDraft(Self.draftPage, draft)
+    private var draft: [String: String] {
+        Self.typedSince(lan, ports: [httpPort, socksPort], saved: saved, savedPorts: [currentPorts.0, currentPorts.1])
     }
+    /// The settings on the page that differ from the saved ones, as its draft keeps them.
+    static func typedSince(_ lan: LanSettings, ports: [String], saved: LanSettings, savedPorts: [String]) -> [String: String] {
+        var draft = lan.draft(over: saved)
+        for (key, port, saved) in [("http-port", ports[0], savedPorts[0]), ("socks-port", ports[1], savedPorts[1])] where port != saved { draft[key] = port }
+        return draft
+    }
+    private func keepDraft() { core.setFormDraft(Self.draftPage, changes > 0 ? draft : nil) }
     private func revert() { core.setFormDraft(Self.draftPage, nil); load() }
 
     private func save() {
         if let problem = lan.problem ?? portProblem { error = problem; return }
+        let path = core.configPath, sentPorts = [httpPort, socksPort], sent = draft
         let ports = [("http-listen", core.summary.httpListen, httpPort), ("socks5-listen", core.summary.socksListen, socksPort)]
         let next = lan
         busy = true
@@ -232,7 +242,11 @@ struct ProxyServicePage: View {
                 guard let listen, let (host, old) = SystemProxy.split(listen), String(old) != port else { return nil }
                 return (key, "\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)")
             })
-            if error == nil { saved = next; (httpPort, socksPort) = currentPorts; core.setFormDraft(Self.draftPage, nil) }
+            guard error == nil else { return }
+            guard core.configPath == path else { core.formSaved(Self.draftPage, path: path) { sent[$0] }; return }
+            let left = Self.typedSince(lan, ports: [httpPort, socksPort], saved: next, savedPorts: sentPorts)
+            core.setFormDraft(Self.draftPage, left.isEmpty ? nil : left)
+            load()
         }
     }
 }
@@ -271,18 +285,20 @@ struct CopyValueButton: View {
     var body: some View {
         Button {
             copyText(value)
-            withAnimation(.easeOut(duration: 0.15)) { copied = true }
+            withMotion(DS.highlight) { copied = true }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc").font(DS.footnote.weight(copied ? .semibold : .regular))
                 .foregroundStyle(copied ? Verdict.ok.color : hover ? DS.ink : DS.ink2)
                 .accessibilityLabel(L(help))
+                // One width for the symbol and its tick: the value beside it stays put on a copy.
+                .frame(width: 16)
         }
         .buttonStyle(.plain).onHover { hover = $0 }
         .actionHelp(help, detail: value)
         .task(id: copied) {
             guard copied else { return }
             try? await Task.sleep(for: .seconds(1.5))
-            withAnimation(.easeOut(duration: 0.15)) { copied = false }
+            withMotion(DS.highlight) { copied = false }
         }
     }
 }

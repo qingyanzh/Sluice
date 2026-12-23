@@ -33,6 +33,39 @@ struct PolicyRow: Identifiable {
     static func groupID(_ name: String) -> String { "g:" + name }
 }
 
+/// One line of the policy table as it is drawn: a group, a member of an open group, or the heading of
+/// the groups no rule uses.
+struct PolicyLine: Identifiable {
+    enum Kind { case group(PolicyRow, open: Bool), member(PolicyRow), unused(Int, open: Bool) }
+    static let unusedID = "unused"
+    let kind: Kind
+    var id: String { row?.id ?? Self.unusedID }
+    var row: PolicyRow? {
+        switch kind {
+        case .group(let row, _), .member(let row): row
+        case .unused: nil
+        }
+    }
+    var isHead: Bool { if case .member = kind { false } else { true } }
+    var isOpen: Bool? {
+        switch kind {
+        case .group(let row, let open): row.members.isEmpty ? nil : open
+        case .unused(_, let open): open
+        case .member: nil
+        }
+    }
+
+    static func make(used: [PolicyRow], unused: [PolicyRow], open: (String) -> Bool, showUnused: Bool) -> [PolicyLine] {
+        func lines(_ rows: [PolicyRow]) -> [PolicyLine] {
+            rows.flatMap { row in
+                let isOpen = open(row.group.group)
+                return [PolicyLine(kind: .group(row, open: isOpen))] + (isOpen ? row.members.map { PolicyLine(kind: .member($0)) } : [])
+            }
+        }
+        return lines(used) + (unused.isEmpty ? [] : [PolicyLine(kind: .unused(unused.count, open: showUnused))]) + (showUnused ? lines(unused) : [])
+    }
+}
+
 /// The rows of the policy table, from the core's groups: a pure function so the latency a
 /// group leads to and what a search keeps are testable.
 enum PolicyRows {
@@ -113,21 +146,21 @@ struct PolicyView: View {
     /// What the window's inspector shows for this page (`PolicyInspectorPane` reads it).
     @State private var inspection = PolicyInspection()
     @State private var scrollTarget: String?
-    @State private var sortOrder = [KeyPathComparator(\PolicyRow.place)]
+    /// A column's id (`CardTable.sortKey`); empty for the profile's own order.
+    @State private var sortKey = ""
+    private var sortOrder: [KeyPathComparator<PolicyRow>] {
+        let order: SortOrder = sortKey.hasSuffix("-desc") ? .reverse : .forward
+        return switch sortKey.replacingOccurrences(of: "-desc", with: "") {
+        case "name": [KeyPathComparator(\PolicyRow.name, comparator: .localizedStandard, order: order)]
+        case "latency": [KeyPathComparator(\PolicyRow.latencyKey, order: order)]
+        default: [KeyPathComparator(\PolicyRow.place)]
+        }
+    }
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("policy.columns") private var savedColumns
-    @AppStorage("policy.columns.width") private var savedColumnsWidth = 0.0
-    @State private var fitted: Set<String> = []
-    @State private var tableWidth: CGFloat = 0
-    @State private var nameWidth: CGFloat = 220
-    @State private var currentWidth: CGFloat = 170
-    @State private var settling = false
-    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
-    @State private var tableGeneration = 0
     /// Visual review only: the groups shown open and the row shown selected.
     var previewExpanded: Set<String> = []
     var previewSelection: String?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Built once per profile text and set of groups, not on every redraw: it indexes every rule
     /// by its policy, and a profile of thousands of rules redrawn with each latency reading kept
@@ -145,39 +178,18 @@ struct PolicyView: View {
         let rows = PolicyRows.make(core.strategyGroups, query: filter, sort: sortOrder, context: context)
         let used = rows.filter { !organization.isUnused($0.group.group) }
         let unused = rows.filter { organization.isUnused($0.group.group) }
+        let lines = PolicyLine.make(used: used, unused: unused, open: { expanded($0).wrappedValue }, showUnused: showUnused || !filter.isEmpty)
+        let chosen = selection.flatMap { find($0, in: rows) }
         VStack(spacing: 0) {
             route(organization)
-            Divider()
-            VStack(spacing: 0) {
-                // Built once its width is known, with only the columns that fit.
-                Group {
-                    if tableWidth > 0 { policyTable(used: used, unused: unused, organization: organization) } else { Color.clear }
+            policyTable(lines, organization: organization)
+                .overlay { if lines.isEmpty { emptyState.transition(.opacity) } }
+                .motion(DS.highlight, value: core.strategyGroups.isEmpty)
+                .tablePage { activity } count: {
+                    count(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder, context: context))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // The first width, before the table is built: widths it recorded at another width
-                // are dropped now, not 400 ms later. Built from widths saved in a wider window, the
-                // columns overflowed (延迟 past the right edge at 620 pt) until that rebuild; hiding
-                // the server column used to reset them first and hid this.
-                .onTableWidthChange { width in
-                    let first = tableWidth == 0
-                    tableWidth = width
-                    if first { dropStaleWidths() }
-                    refit()
-                }
-                // Once the width has settled: widths the table recorded at another width are rebuilt.
-                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-                .onChange(of: savedColumns) { refit() }
-                .onChange(of: hasSources) { refit() }
-                .onChange(of: Self.longestName(rows), initial: true) { _, width in
-                    DispatchQueue.main.async { nameWidth = width; refit() }
-                }
-                .onChange(of: Self.longestCurrent(rows), initial: true) { _, width in
-                    DispatchQueue.main.async { currentWidth = width; refit() }
-                }
-                Divider()
-                footer(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder, context: context))
-            }
         }
+        .background(PageSurface())
         .paneHeader {
             // The title alone; the actions are the window's toolbar items, as Finder's; the
             // outbound mode is the route's first step on the page.
@@ -189,20 +201,21 @@ struct PolicyView: View {
         .onPageVisibility { if $0 { refreshText() } }
         // The selected group or member in the window's inspector: one view for as long as the
         // page shows, only its data changes (a new view resizes the column, see the nodes page).
-        .onChange(of: PolicyInspectorKey(active: pageActive, selection: selection, groups: core.strategyGroups.count), initial: true) { _, key in
+        .onChange(of: PolicyInspectorKey(active: pageActive, selection: selection, group: chosen?.group, member: chosen?.option?.name,
+                                         reading: documentGeneration), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
             guard key.active else { inspector.detach("policy"); return }
             if inspector.owner != "policy" {
                 inspector.attach("policy", shown: showInspector, help: "在右侧显示选中策略组或成员的详情") { showInspector = $0 }
                 inspector.show("policy", PolicyInspectorPane(model: inspection))
             }
-            let row = key.selection.flatMap { find($0, in: rows) }
+            let row = chosen
             inspection.group = row?.isGroup == true ? row?.group.group : (row?.nested?.group)
             inspection.member = row?.isGroup == false && row?.nested == nil ? row?.option?.name : nil
             inspection.memberGroup = inspection.member == nil ? nil : row?.group.group
             inspection.organization = organization
-            inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { groupCommands($0, organization: organization) }
-            inspection.memberCommands = row.flatMap { $0.isGroup ? nil : memberCommands($0) }
+            inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { group in { groupCommands(group, organization: organization) } }
+            inspection.memberCommands = row.flatMap { row in row.isGroup ? nil : { memberCommands(row) } }
         }
         // A search that hides the selected row clears the selection: the inspector showed a row
         // that was no longer in the table.
@@ -290,7 +303,9 @@ struct PolicyView: View {
             Spacer(minLength: 0)
         }
         .font(DS.body)
-        .padding(.horizontal, DS.gutter).padding(.vertical, DS.inline)
+        .padding(.horizontal, DS.pageMargin).frame(height: 44)
+        .background(DS.tableGround)
+        .overlay(alignment: .bottom) { DS.hairline.frame(height: 1) }
     }
 
     private var separator: some View {
@@ -329,21 +344,6 @@ struct PolicyView: View {
 
     // MARK: table
 
-    /// Whether some group comes from a template or source: only then is 来源 offered.
-    private var hasSources: Bool { core.strategyGroups.contains { PolicyOrganization.importedSource(of: $0.group) != nil } }
-
-    /// The columns: what choosing and comparing need, nothing the nodes
-    /// page owns. This page answers "which node does each group use now, and is it fast": the
-    /// name, the current choice and the latency, none of which hides. A node's server, protocol
-    /// and transport are the nodes page's (“在节点页查看”); the server column here repeated them.
-    private var columns: TableColumnFit {
-        TableColumnFit(columns: [
-            .init(id: "name", ideal: nameWidth),
-            .init(id: "current", ideal: currentWidth),
-            .init(id: "latency", ideal: max(88, LatencyCell.minimumColumnWidth)),
-        ])
-    }
-
     /// The widest current choice, so a node's name is not cut while there is room.
     static func longestCurrent(_ rows: [PolicyRow]) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
@@ -352,149 +352,77 @@ struct PolicyView: View {
         return min(300, max(120, (widest + 48).rounded(.up)))
     }
 
-    /// The widest name in the table's font, with the room its icon, check and indent take (the
-    /// name is the outline column, the first: the system puts the disclosure and indent there).
-    static func longestName(_ rows: [PolicyRow]) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        // A group's row is its name and its description ("手动选择 · 3 个 · 默认出口"): measured by
-        // the name alone, the table thought the server column fitted, kept it, and the row then
-        // dropped its description at the default width.
-        let groupRows = rows.compactMap(\.facts).map { $0.title + "  " + $0.kind + " · " + L("\(DisplayFormat.count($0.total)) 个") + " · " + L("默认出口") }
-        let names = groupRows + rows.flatMap { $0.members.map(\.name) }
-        let widest = names.lazy.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
-        // At most 380: beyond that the row's description gives way (whole), then the name from
-        // the middle, not the current choice beside it.
-        return min(380, max(160, (widest + 60).rounded(.up)))
+    /// The columns: what choosing and comparing need, nothing the nodes page owns. This page answers
+    /// "which node does each group use now, and is it fast": the name, the current choice and the
+    /// latency, none of which hides. A node's server and protocol are one command away (“在节点页查看”).
+    private func columns(_ lines: [PolicyLine], organization: PolicyOrganization) -> [CardColumn<PolicyLine>] {
+        let catalog = core.nodeRecords, absence = core.coreAbsence, core = core
+        let current = Self.longestCurrent(lines.compactMap(\.row))
+        return [
+            CardColumn("name", "名称", width: 260, min: 160, fills: true, sorts: true, interactive: true) { line in
+                HStack(spacing: 4) {
+                    RowDisclosure(open: line.isOpen, member: !line.isHead) { toggle(line) }
+                    switch line.kind {
+                    case .group(let row, _): if let facts = row.facts { PolicyGroupCell(facts: facts) }
+                    case .member(let row): PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""])
+                    case .unused(let count, _):
+                        Text(verbatim: L("未被规则引用的组 · \(DisplayFormat.count(count))")).font(DS.bodyStrong).foregroundStyle(DS.ink2)
+                    }
+                }
+            },
+            // Node names are cut in the middle on a narrow page, whole on hover.
+            CardColumn("current", "当前", width: current, min: min(current, 140), max: 320, interactive: true) { line in
+                if let row = line.row { PolicyCurrentCell(core: core, row: row) }
+            },
+            // Never narrower than its widest reading (`LatencyCell.minimumColumnWidth`).
+            CardColumn("latency", "延迟", width: max(104, LatencyCell.minimumColumnWidth + 12), min: LatencyCell.minimumColumnWidth + 12, max: 150, trailing: true, sorts: true) { line in
+                if let row = line.row {
+                    if row.facts?.spreads == true { Text(verbatim: DisplayFormat.none).foregroundStyle(DS.inkFaint) }
+                    else { LatencyCell(milliseconds: row.latency, testing: row.testing, absence: absence) }
+                }
+            },
+        ]
     }
 
-    private var fittedColumns: FittedColumns<PolicyRow> {
-        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
-    }
-    private var columnCustomization: Binding<TableColumnCustomization<PolicyRow>> {
-        Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
-    }
-    /// Widths recorded at another table width (another window size, the sidebar shown or not)
-    /// no longer fill it: the table is built from the ideal widths instead (`FittedColumns.isStale`).
-    private func dropStaleWidths() {
-        guard tableWidth > 0, FittedColumns<PolicyRow>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<PolicyRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
-        savedColumnsWidth = tableWidth
-        tableGeneration += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-    private func refit() {
-        guard tableWidth > 0 else { return }
-        let stored = FittedColumns<PolicyRow>.decode(savedColumns)
-        let next = columns.hidden(width: tableWidth) { stored[visibility: $0] }
-        guard next != fitted else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: columns.columns.map(\.id)))
-        fitted = next
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-
-    private func policyTable(used: [PolicyRow], unused: [PolicyRow], organization: PolicyOrganization) -> some View {
-        let all = used + unused
-        let catalog = core.nodeRecords
-        let absence = core.coreAbsence
-        return ScrollViewReader { proxy in
-            Table(of: PolicyRow.self, selection: $selection, sortOrder: $sortOrder, columnCustomization: columnCustomization) {
-                TableColumn("名称", value: \.name, comparator: .localizedStandard) { (row: PolicyRow) in
-                    // One form for the whole table, decided by its width: per row, some said
-                    // “2 个失败” and others a bare dot.
-                    if let facts = row.facts { PolicyGroupCell(facts: facts, compact: tableWidth > 0 && tableWidth < 720) }
-                    else { PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""]) }
-                }
-                .width(min: 140, ideal: fittedColumns.filling("name", in: columns, width: tableWidth)).customizationID("name").disabledCustomizationBehavior(.visibility)
-                TableColumn("当前") { (row: PolicyRow) in
-                    PolicyCurrentCell(core: core, row: row)
-                }
-                // Its minimum follows its widest node name (capped): when the table narrows (the
-                // inspector opened), the system shrinks every column, and node names were cut.
-                // At the narrowest window with the inspector open the three columns could not all
-                // keep their minimums and ran under the inspector: 当前 gives way to
-                // 140 pt (node names cut in the middle, whole on hover) before anything is hidden.
-                .width(min: min(currentWidth, 140), ideal: currentWidth, max: 320).customizationID("current")
-                TableColumn("延迟", value: \.latencyKey) { (row: PolicyRow) in
-                    if row.facts?.spreads == true {
-                        Text(verbatim: DisplayFormat.none).cellForeground(DS.inkFaint)
-                    } else {
-                        LatencyCell(milliseconds: row.latency, testing: row.testing, absence: absence)
-                    }
-                }
-                // Never narrower than its widest reading (`LatencyCell.minimumColumnWidth`).
-                .width(min: LatencyCell.minimumColumnWidth, ideal: max(88, LatencyCell.minimumColumnWidth), max: max(120, LatencyCell.minimumColumnWidth)).alignment(.trailing)
-                .customizationID("latency").disabledCustomizationBehavior(.visibility)
-            } rows: {
-                ForEach(used) { row in
-                    DisclosureTableRow(row, isExpanded: expanded(row.group.group)) {
-                        ForEach(row.members) { TableRow($0) }
-                    }
-                }
-                if !unused.isEmpty {
-                    // The system's collapsible section. Its rows sit one outline level in, as
-                    // in any macOS outline table with sections: kept (a hand-made header
-                    // to avoid it still indented, and left an empty row under it).
-                    Section(isExpanded: Binding(get: { showUnused || !filter.isEmpty }, set: { showUnused = $0 })) {
-                        ForEach(unused) { row in
-                            DisclosureTableRow(row, isExpanded: expanded(row.group.group)) {
-                                ForEach(row.members) { TableRow($0) }
-                            }
-                        }
-                    } header: {
-                        // The system toggles a section only from its hover chevron; a click on the
-                        // title did nothing, so the title toggles it too.
-                        Text(verbatim: L("未被规则引用的组 · \(DisplayFormat.count(unused.count))"))
-                            .contentShape(Rectangle())
-                            .onTapGesture { if filter.isEmpty { showUnused.toggle() } }
-                            .accessibilityAddTraits(.isButton)
-                    }
-                }
-            }
-            .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(all.count))
-            // The base row height is a group's, so its disclosure triangle stays centred; member
-            // rows are taller (`DS.tableRowHeight`), as nodes on the nodes page.
-            .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-            // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-            .id(TableIdentity(fitted: fitted, generation: tableGeneration))
-            .contextMenu(forSelectionType: String.self) { ids in
-                if let id = ids.first, let row = find(id, in: all) {
-                    if row.isGroup {
-                        ContextCommands(Self.groupMenu, groupCommands(row.group, organization: organization))
-                    } else {
-                        ContextCommands(Self.memberMenu, memberCommands(row))
-                    }
-                } else {
-                    ContextCommands([.command(.newGroup)], .one(.newGroup) { edit(nil) })
-                }
-            } primaryAction: { ids in
-                guard let id = ids.first, let row = find(id, in: all) else { return }
-                primary(row)
-            }
-            .onDeleteCommand {
-                guard let id = selection, let row = find(id, in: all), row.isGroup else { return }
-                groupCommands(row.group, organization: organization)[.delete]?.perform()
-            }
-            // 编辑 → 拷贝: the selected group's or member's name.
-            .onCopyCommand {
-                guard let id = selection, let row = find(id, in: all) else { return [] }
-                return [NSItemProvider(object: subscriptionNodeLabel(row.option?.name ?? row.group.group) as NSString)]
-            }
+    private func policyTable(_ lines: [PolicyLine], organization: PolicyOrganization) -> some View {
+        func line(_ id: String?) -> PolicyLine? { id.flatMap { id in lines.first { $0.id == id } } }
+        return CardTable(name: "policy", label: "策略组", rows: lines, columns: columns(lines, organization: organization),
+                         selection: Binding(get: { selection.map { [$0] } ?? [] }, set: { selection = $0.first }),
+                         savedColumns: $savedColumns, active: pageActive, multiple: false, sortKey: $sortKey, scrollTarget: $scrollTarget,
+                         typeSelect: { $0.row?.name ?? "" },
+                         menu: { ids in
+                             guard let row = line(ids.first)?.row else { return ([.command(.newGroup)], .one(.newGroup) { edit(nil) }) }
+                             return row.isGroup ? (Self.groupMenu, groupCommands(row.group, organization: organization)) : (Self.memberMenu, memberCommands(row))
+                         },
+                         open: { ids in
+                             guard let line = line(ids.first) else { return }
+                             if let row = line.row { primary(row) } else { toggle(line) }
+                         },
+                         // ← and → as in Finder's list: a group closes and opens; from a member, ← goes to its group.
+                         arrow: { id, opens in
+                             guard let line = line(id) else { return false }
+                             if let isOpen = line.isOpen { if isOpen != opens { toggle(line) }; return true }
+                             guard !opens, case .member(let row) = line.kind else { return false }
+                             selection = PolicyRow.groupID(row.group.group)
+                             return true
+                         },
+                         delete: {
+                             guard let row = line(selection)?.row, row.isGroup else { return }
+                             groupCommands(row.group, organization: organization)[.delete]?.perform()
+                         },
+                         // 编辑 → 拷贝: the selected group's or member's name.
+                         copy: { line(selection)?.row.map { subscriptionNodeLabel($0.option?.name ?? $0.group.group) } })
             // Only over rows: over an empty table it told how to edit rows that are not there.
-            .appHelp(all.isEmpty ? "" : L("双击展开策略组，或切换到手动选择组中的节点；按回车编辑，右键查看更多操作"))
-            .overlay {
-                if all.isEmpty { emptyState.transition(.opacity) }
-            }
-            .animation(DS.highlight, value: core.strategyGroups.isEmpty)
-            .onChange(of: scrollTarget) { _, id in
-                guard let id else { return }
-                DispatchQueue.main.async {
-                    withAnimation(reduceMotion ? nil : DS.spring) { proxy.scrollTo(id, anchor: .center) }
-                    scrollTarget = nil
-                }
-            }
+            .appHelp(lines.isEmpty ? "" : L("双击展开策略组，或切换到手动选择组中的节点；按回车编辑，右键查看更多操作"))
+    }
+
+    /// A search holds every group open, so nothing closes while it does.
+    private func toggle(_ line: PolicyLine) {
+        guard filter.isEmpty else { return }
+        switch line.kind {
+        case .group(let row, _): expanded(row.group.group).wrappedValue.toggle()
+        case .unused: showUnused.toggle()
+        case .member: break
         }
     }
 
@@ -534,73 +462,57 @@ struct PolicyView: View {
     /// Why the table is empty, in the system's empty view.
     @ViewBuilder private var emptyState: some View {
         if core.loadingCatalog && core.strategyGroups.isEmpty {
-            ContentUnavailableView {
-                Label { Text(L("正在载入策略组")) } icon: { ProgressView().controlSize(.large) }
-            }
+            EmptyState.loading("正在载入策略组")
         } else if core.strategyGroups.isEmpty, let failure = core.catalogError {
-            ContentUnavailableView {
-                EmptyLabel(L("无法读取策略组"), "exclamationmark.triangle")
-            } description: {
-                // No group at all and an error: the profile itself could not be read. When the core
-                // did not classify why (a group naming a policy that does not exist comes as the
-                // generic `failed`), say that much; its own words are behind 拷贝详情 and on hover.
-                let notice = core.catalogFailureNotice(failure)
-                Text(verbatim: notice.code == .failed ? L("配置无法读取，原因见详情") : privacy.redact(notice.title)).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()
+            // No group at all and an error: the profile itself could not be read. When the core
+            // did not classify why (a group naming a policy that does not exist comes as the
+            // generic `failed`), say that much; its own words are behind 拷贝详情 and on hover.
+            let notice = core.catalogFailureNotice(failure)
+            EmptyState(icon: Symbols.unreadable, title: "无法读取策略组",
+                       detail: notice.code == .failed ? L("配置无法读取，原因见详情") : privacy.redact(notice.title)) {
+                Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }
                 // The core's words, without its machine line (`@problem {…}`).
                 // Masked by the choice made now, as every raw error (`PrivacyDisplay.redact`).
-                Button(L("拷贝详情")) { copyText(privacy.redact(readableNodeReferences(in: NoticeCatalog.peopleLines(failure)))) }.glassButton()
+                Button(L("拷贝详情")) { copyText(privacy.redact(readableNodeReferences(in: NoticeCatalog.peopleLines(failure)))) }
             }
             .appHelp(privacy.redact(NoticeCatalog.peopleLines(failure)))
         } else if core.strategyGroups.isEmpty {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无策略组"), "square.stack")
-            } description: {
-                Text(L("策略组决定规则分配的流量使用哪个节点")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button { edit(nil) } label: { CommandLabel(.newGroup) }.glassButton().disabled(!core.canChangeProfile)
+            EmptyState(icon: Symbols.group, title: "暂无策略组", detail: "策略组决定规则分配的流量使用哪个节点") {
+                Button { edit(nil) } label: { CommandLabel(.newGroup) }.disabled(!core.canChangeProfile)
             }
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无匹配的策略组"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除搜索")) { filter = "" }.glassButton()
-            }
+            EmptyState.noSearchMatch("无匹配的策略组") { filter = "" }
         }
     }
 
-    /// The status line, as Activity Monitor's: the count and the groups whose node does not
-    /// answer on the right, what is going on on the left.
-    /// `all`: every group, whatever the search shows: the groups that time out are a fact of the
-    /// profile, not of the search (it disappeared while searching).
-    private func footer(rows: [PolicyRow], all: [PolicyRow]) -> some View {
-        let total = core.strategyGroups.count
-        var shown = rows.count == total || filter.isEmpty ? L("\(DisplayFormat.count(total)) 个策略组")
-            : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个策略组")
-        let failing = all.filter { $0.facts?.timesOut == true }.count
-        // Singular for one in English (`Localization.count`).
-        if failing > 0 { shown += " · " + Localization.count("%lld 个组当前节点测试失败", failing) }
-        return HStack(spacing: DS.inline) {
-            if !core.testingGroups.isEmpty || !core.testingNodes.isEmpty {
-                ProgressView().controlSize(.mini)
-                Text(L("正在测试延迟"))
-            } else if core.loadingCatalog {
-                ProgressView().controlSize(.mini)
-                Text(L("正在读取策略组"))
-            } else if let failure = core.catalogError, total > 0 {
-                Circle().fill(Verdict.problem.fill).frame(width: 6, height: 6)
-                Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1).appHelp(NoticeCatalog.peopleLines(failure))
-            } else if let absence = core.coreAbsence {
-                CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
+    /// Beside the page's name: what is going on, then the count and the groups whose node does not
+    /// answer. `all`: every group, whatever the search shows: the groups that time out are a fact of
+    /// the profile, not of the search (it disappeared while searching).
+    @ViewBuilder private var activity: some View {
+        if !core.testingGroups.isEmpty || !core.testingNodes.isEmpty {
+            ProgressView().controlSize(.mini)
+            Text(L("正在测试延迟"))
+        } else if core.loadingCatalog {
+            ProgressView().controlSize(.mini)
+            Text(L("正在读取策略组"))
+        } else if let failure = core.catalogError, !core.strategyGroups.isEmpty {
+            HStack(spacing: 4) {
+                Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.color)
+                Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1)
             }
-            Spacer()
-            Text(verbatim: shown).monospacedDigit().lineLimit(1)
+            .appHelp(NoticeCatalog.peopleLines(failure))
+        } else if let absence = core.coreAbsence {
+            CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
         }
-        .font(DS.footnote).foregroundStyle(DS.ink2)
-        .padding(.horizontal, finderStyle ? DS.gutter : 12).frame(height: DashboardRequestsView.edgeHeight)
+    }
+
+    @ViewBuilder private func count(rows: [PolicyRow], all: [PolicyRow]) -> some View {
+        let total = core.strategyGroups.count
+        let failing = all.filter { $0.facts?.timesOut == true }.count
+        Text(verbatim: rows.count == total || filter.isEmpty ? L("\(DisplayFormat.count(total)) 个策略组")
+             : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个策略组")).monospacedDigit().lineLimit(1).fixedSize()
+        // Singular for one in English (`Localization.count`).
+        if failing > 0 { Text(verbatim: Localization.count("%lld 个组当前节点测试失败", failing)).foregroundStyle(Verdict.problem.color).monospacedDigit().lineLimit(1) }
     }
 
     // MARK: toolbar
@@ -622,19 +534,18 @@ struct PolicyView: View {
         }
     }
 
-    private var finderStyle: Bool { true }
-
     // MARK: commands
 
     static let groupMenu: [CommandEntry] = [
         .command(.selectNode), .command(.testLatency), .separator,
         .command(.edit), .command(.duplicateGroup), .command(.overrideGroup), .command(.setDefaultExit), .command(.relatedRule), .separator,
-        .command(.groupReferences), .command(.copyName), .separator,
+        .command(.groupReferences), .separator,
+        .command(.copyName), .separator,
         .command(.delete),
     ]
     /// A member is chosen, tested and copied here; what the node is (server, protocol, transport)
     /// is on the nodes page, one command away.
-    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .command(.edit), .separator, .command(.showInNodes), .command(.copyName)]
+    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .command(.edit), .separator, .command(.showInNodes), .separator, .command(.copyName)]
 
     /// What a group's menu does: choose and test (`Core.groupCommands`), then what this profile
     /// can do with it — edit and delete its own, copy or override a template's.
@@ -833,7 +744,7 @@ private struct PolicyReferencesSheet: View {
     @State private var busy = false
     @State private var error: String?
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "arrow.triangle.branch", title: subscriptionNodeLabel(request.name), detail: request.linkRule ? "关联专用规则" : "引用与执行链")
             if request.linkRule {
                 SheetPicker(label: "规则类型", selection: $usage.ruleType, choices: [
@@ -865,13 +776,7 @@ private struct PolicyReferencesSheet: View {
                 }
             } else {
                 // Read-only: one button that closes it, by Return or Esc (it had 取消 and 完成).
-                HStack {
-                    Spacer()
-                    Button("完成") { dismiss() }.glassButton(prominent: true)
-                        .keyboardShortcut(.defaultAction)
-                }
-                // Esc too: an invisible button (a hidden one takes no shortcut).
-                .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true) }
+                SheetDoneFooter { dismiss() }
             }
         }
         // As tall as what it says (two lines in a 480 pt sheet).

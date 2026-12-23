@@ -12,6 +12,20 @@ pub(super) fn test_ca() -> Ca {
     Ca::from_pem(&c, &k).unwrap()
 }
 
+/// Read as port 0 and as plain text, these entries matched nothing.
+#[test]
+fn every_port_and_kinds_of_host() {
+    let mitm = |hosts: &str| Mitm::with_ca(&cfg(hosts), test_ca()).unwrap();
+    let every = mitm("-<ip-address>, *.a.test:0, b.test");
+    assert!(every.matches("x.a.test", 443) && every.matches("x.a.test", 8443) && every.may_match_port(8443));
+    assert!(!every.matches("b.test", 8443));
+    let kinds = mitm("-<ip-address>, -<simple-hostname>, *");
+    for (host, decrypted) in [("a.test", true), ("192.0.2.1", false), ("2001:db8::1", false), ("nas", false)] {
+        assert_eq!(kinds.matches(host, 443), decrypted, "{host}");
+    }
+    assert!(mitm("<ipv6-address>").matches("2001:db8::1", 443) && !mitm("<ipv6-address>").matches("192.0.2.1", 443));
+}
+
 #[test]
 fn hostname_patterns() {
     let m = Mitm::with_ca(&cfg("*.example.com, example.org, -skip.example.com, alt.test:8443"), test_ca()).unwrap();

@@ -37,11 +37,7 @@ async fn start_tun(
     }
 
     let probe = dns::FakeDns::new(net, prefix, Vec::new());
-    let mut upstream: Vec<SocketAddr> = g
-        .dns_server
-        .iter()
-        .map(|s| s.parse::<IpAddr>().map(|ip| SocketAddr::new(ip, 53)).with_context(|| format!("bad dns-server {s:?}")))
-        .collect::<Result<_>>()?;
+    let mut upstream = dns::plain_servers(&g.dns_server)?;
     let from_system = upstream.is_empty();
     if from_system {
         upstream = sysnet::system_dns(|ip| matches!(ip, IpAddr::V4(v4) if probe.contains(v4)));
@@ -62,9 +58,12 @@ async fn start_tun(
     if from_system {
         sysnet::follow_dhcp_dns(&iface, &upstream, net, prefix);
     }
-    match egress_self_test(&upstream).await {
-        Ok(()) => log::info!("egress self-test via {iface} before routes: ok"),
-        Err(e) => log::warn!("egress self-test via {iface} before routes FAILED: {e:#}"),
+    // Only the log reads the answer, so the start waits no longer than a working network needs:
+    // both tests ran to their own ends here, and offline the tunnel took 20 s to be ready.
+    match tokio::time::timeout(std::time::Duration::from_millis(1500), egress_self_test(&upstream)).await {
+        Ok(Ok(())) => log::info!("egress self-test via {iface} before routes: ok"),
+        Ok(Err(e)) => log::warn!("egress self-test via {iface} before routes FAILED: {e:#}"),
+        Err(_) => log::warn!("egress self-test via {iface} before routes: no answer in 1.5 s; starting anyway"),
     }
 
     // The fake-IP table for this run, kept in the profile owner's cache across restarts and
@@ -97,13 +96,15 @@ async fn start_tun(
     let (dev, name) = tun::create(tun_ip, dns_ip, mtu)?;
     log::info!("enhanced mode on {name} ({tun_ip}), fake IPs from {range}");
     let guard = sysnet::SystemGuard::apply(&name, range, &dns_ip.to_string(), &iface, &routes)?;
-    match egress_self_test(&upstream).await {
-        Ok(()) => log::info!("egress self-test via {iface} after routes: ok"),
-        Err(e) => log::warn!(
-            "egress self-test via {iface} after routes FAILED: {e:#}; traffic bound to {iface} is being blocked \
-             (another VPN or network extension enforcing its tunnel?)"
-        ),
-    }
+    tokio::spawn(async move {
+        match egress_self_test(&upstream).await {
+            Ok(()) => log::info!("egress self-test via {iface} after routes: ok"),
+            Err(e) => log::warn!(
+                "egress self-test via {iface} after routes FAILED: {e:#}; traffic bound to {iface} is being blocked \
+                 (another VPN or network extension enforcing its tunnel?)"
+            ),
+        }
+    });
     let mut guard = guard;
     if g.gateway_mode {
         // Devices that point their router and DNS at this Mac: forward their packets into the

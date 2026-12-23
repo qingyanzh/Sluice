@@ -3,6 +3,9 @@
 //!   GET  /v1/subscriptions                  subscription usage, expiry, fetch status and last node change (full URLs need the token)
 //!   POST /v1/subscriptions/update[?name=<n>] download every subscription (or the one named) now and reload
 //!   GET  /v1/scripts                        global switch, script sources/hashes, latest execution (`last`) and the latest 20 (`history`, newest first)
+//!   GET  /v1/scripts/<name>/runs            its latest 20 runs, newest first, with what set each off and its console
+//!   GET  /v1/scripts/<name>/source          the source it runs with, as loaded
+//!   POST /v1/scripts/trial                  run a script that need not be saved on a sample, without lasting effect (`script::trial`)
 //!   GET  /v1/scripts/notifications          most recent 50 buffered script notifications
 //!   POST /v1/scripts/<name>/run             run one enabled cron script
 //!   POST /v1/scripts/<name>/enabled?enabled=true|false  toggle a script for this core lifetime
@@ -30,6 +33,11 @@
 //!   GET  /v1/trace?target=<host[:port]>[&url=<url>&process=<name>&src=<ip:port>&sniffed=<name>]
 //!                                           everything that decides one request: mode, rule and its place,
 //!                                           group chain, node and its server, guard, decryption, URL rewrite and scripts
+//!   POST /v1/rewrite/test                   {url, method?, headers?: [[name, value]], body?, response_body?,
+//!                                           draft?: {section, entry, replaces?}}: with `draft` in the profile, the rewrites and
+//!                                           local files that match, in order (`steps`: `section`, `entry`, `used`, `changed`, `note`),
+//!                                           and the result: `answer` given on this Mac, or the `request` sent on. `read` is
+//!                                           false for HTTPS that is not decrypted. Nothing is sent and no script runs
 //!   GET  /v1/status                         pid, uid, actual enhanced mode, startup readiness, `connectivity` and `path`, `version` and `started_ms`
 //!                                           (`netstate`: link, captive, internet and exit layers and one verdict;
 //!                                           names in `resources/network-path.txt`); `connectivity.ready` is the
@@ -52,8 +60,9 @@
 //!                                           in bytes per second while open, `null` once ended; `failure` and
 //!                                           `failure_stage` always present, `null` without a failure)
 //!   GET  /v1/connections/active             open TCP connections and UDP flows, oldest first
-//!   GET  /v1/connections/<id>/http          method, URL, headers and the first 32 KiB of each body of a decrypted
-//!                                           or plain HTTP request (needs the API token: they carry cookies and tokens)
+//!   GET  /v1/connections/<id>/http          method, URL, headers and up to 2 MiB of each body of a decrypted
+//!                                           or plain HTTP request (needs the API token: they carry cookies and tokens);
+//!                                           `rewrites` names the entries that answered it or changed its address
 //!   DELETE /v1/connections/<id>             close one open connection
 //!   DELETE /v1/connections                  close every open connection
 //!   GET  /v1/stats                          per-policy/per-node totals and the last 10 min of rates
@@ -99,8 +108,9 @@
 //! `rate_down` (bytes/s over the last second). Routed UDP flows are listed too.
 //!
 //! `/v1/stats` is `{"up","down","active","policies":[{name,up,down}],"nodes":[{name,up,down}],
-//! "apps":[{process,outbound,policy,up,down}] (per client process, exit and policy; process null
-//! when unknown),
+//! "apps":[{process,internal,hidden_owner,src,outbound,policy,up,down}] (per client, exit and
+//! policy; process null when unknown, and then `internal` for Sluice's own requests, `hidden_owner`
+//! for another user's process, `src` for the address of another device),
 //! "history":[{time_ms,up,down,policies:[{policy,up,down}],nodes:[{node,up,down}]}],
 //! "run":[{time_ms,secs,up,down,nodes:[{node,up,down}]}]}`: totals in bytes since start,
 //! history one sample per second (bytes/s, oldest first, at most 600), with only the policies
@@ -190,6 +200,7 @@ use crate::rule::{ConnInfo, Proto};
 use crate::util::Target;
 
 mod routes;
+mod script_trial;
 
 /// An error answer: the text, and the classified problem the app names it by.
 fn error_json(error: &anyhow::Error) -> serde_json::Value {
@@ -252,14 +263,24 @@ fn totals_json(kind: crate::stats::Kind) -> String {
     format!("[{}]", items.join(","))
 }
 
-/// `[{process, outbound, policy, up, down}]`: bytes per client process, exit and policy since the
-/// core started; `process` is null when the client was never identified.
+/// `[{process, internal, hidden_owner, src, outbound, policy, up, down}]`: bytes per client, exit and
+/// policy since the core started. `process` is null when the client was never identified; the next
+/// three then say what is known of it, as in a connection's record.
 fn app_totals_json() -> String {
     let items: Vec<String> = crate::stats::app_totals()
         .iter()
-        .map(|(process, outbound, policy, u, d)| {
-            let process = if process.is_empty() { "null".to_string() } else { json_str(process) };
-            format!("{{\"process\":{process},\"outbound\":{},\"policy\":{},\"up\":{u},\"down\":{d}}}", json_str(outbound), json_str(policy))
+        .map(|(client, outbound, policy, u, d)| {
+            use crate::stats::AppClient;
+            let client = AppClient::read(client);
+            let process = if let AppClient::App(name) = client { json_str(name) } else { "null".into() };
+            let src = if let AppClient::Device(ip) = client { json_str(ip) } else { "null".into() };
+            format!(
+                "{{\"process\":{process},\"internal\":{},\"hidden_owner\":{},\"src\":{src},\"outbound\":{},\"policy\":{},\"up\":{u},\"down\":{d}}}",
+                client == AppClient::Internal,
+                client == AppClient::Hidden,
+                json_str(outbound),
+                json_str(policy)
+            )
         })
         .collect();
     format!("[{}]", items.join(","))
@@ -528,6 +549,39 @@ async fn handle(sock: TcpStream, reloader: Arc<Reloader>, token: Arc<String>) ->
     handle_stream(sock, reloader, token, port).await
 }
 
+/// The body of a request whose head is in `read`, of at most `limit` bytes.
+async fn request_body<S: tokio::io::AsyncRead + Unpin>(sock: &mut S, read: &[u8], limit: usize) -> Result<Vec<u8>, (&'static str, String)> {
+    let head_end = read.windows(4).position(|w| w == b"\r\n\r\n").map_or(read.len(), |at| at + 4);
+    let head = String::from_utf8_lossy(&read[..head_end]);
+    let fields = || head.lines().filter_map(|l| l.split_once(':'));
+    let lengths: Vec<_> = fields().filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.trim().parse::<usize>()).collect();
+    let (false, [Ok(length)]) = (fields().any(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding")), lengths.as_slice()) else {
+        return Err(("400 Bad Request", "one Content-Length is required; Transfer-Encoding is unsupported".into()));
+    };
+    if *length > limit {
+        return Err(("413 Payload Too Large", format!("body exceeds {} KiB", limit >> 10)));
+    }
+    let mut data = read[head_end..].to_vec();
+    // One deadline for the entire body, not one timeout per byte.
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while data.len() < *length {
+            let mut more = vec![0; (length - data.len()).min(65536)];
+            let read = sock.read(&mut more).await?;
+            if read == 0 {
+                break;
+            }
+            data.extend_from_slice(&more[..read]);
+        }
+        Ok::<_, std::io::Error>(())
+    })
+    .await;
+    if matches!(received, Ok(Ok(()))) && data.len() == *length {
+        Ok(data)
+    } else {
+        Err(("400 Bad Request", "incomplete body".into()))
+    }
+}
+
 async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     mut sock: S,
     reloader: Arc<Reloader>,
@@ -578,48 +632,35 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         return Ok(());
     }
     if (method, path) == ("POST", "/v1/services/check") {
-        let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
-        let headers = &req[..head_end];
-        let lengths: Vec<_> = headers
-            .lines()
-            .filter_map(|l| l.split_once(':'))
-            .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-            .map(|(_, v)| v.trim().parse::<usize>())
-            .collect();
-        let length = if headers.lines().filter_map(|l| l.split_once(':')).any(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding")) || lengths.len() != 1 {
-            None
-        } else {
-            lengths.into_iter().next().and_then(Result::ok)
-        };
-        let (status, body) = match length {
-            None => ("400 Bad Request", serde_json::json!({"error":"one Content-Length is required; Transfer-Encoding is unsupported"}).to_string()),
-            Some(length) if length > 65536 => ("413 Payload Too Large", serde_json::json!({"error":"body exceeds 64 KiB"}).to_string()),
-            Some(length) => {
-                let mut data = buf[head_end..n].to_vec();
-                // One deadline for the entire body, not one timeout per byte.
-                let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                    while data.len() < length {
-                        let mut more = vec![0; (length - data.len()).min(8192)];
-                        let read = sock.read(&mut more).await?;
-                        if read == 0 {
-                            break;
-                        }
-                        data.extend_from_slice(&more[..read]);
-                    }
-                    Ok::<_, std::io::Error>(())
-                })
-                .await;
-                if !matches!(received, Ok(Ok(()))) || data.len() != length {
-                    ("400 Bad Request", serde_json::json!({"error":"incomplete body"}).to_string())
-                } else {
-                    match std::str::from_utf8(&data).map_err(anyhow::Error::from).and_then(crate::services::parse_request) {
-                        Ok(probes) => ("200 OK", serde_json::json!({"results": reloader.services.batch(&router,probes).await}).to_string()),
-                        Err(error) => ("400 Bad Request", serde_json::json!({"error":error.to_string()}).to_string()),
-                    }
-                }
-            }
+        let (status, body) = match request_body(&mut sock, &buf[..n], 64 << 10).await {
+            Ok(data) => match std::str::from_utf8(&data).map_err(anyhow::Error::from).and_then(crate::services::parse_request) {
+                Ok(probes) => ("200 OK", serde_json::json!({"results": reloader.services.batch(&router,probes).await}).to_string()),
+                Err(error) => ("400 Bad Request", serde_json::json!({"error":error.to_string()}).to_string()),
+            },
+            Err((status, reason)) => (status, serde_json::json!({ "error": reason }).to_string()),
         };
         return respond(&mut sock, status, &body).await;
+    }
+    if (method, path) == ("POST", "/v1/rewrite/test") {
+        let (status, body) = match request_body(&mut sock, &buf[..n], 16 << 20).await {
+            Ok(data) => {
+                let profile = reloader.path();
+                let result = match serde_json::from_slice(&data) {
+                    Ok(sample) => crate::mitm::preview(&router, sample, crate::reload::config_dir(&profile)).await,
+                    Err(error) => Err(error.into()),
+                };
+                match result {
+                    Ok(result) => ("200 OK", result.to_string()),
+                    Err(error) => ("400 Bad Request", serde_json::json!({"error": format!("{error:#}")}).to_string()),
+                }
+            }
+            Err((status, reason)) => (status, serde_json::json!({ "error": reason }).to_string()),
+        };
+        return respond(&mut sock, status, &body).await;
+    }
+    if (method, path) == ("POST", "/v1/scripts/trial") {
+        let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        return script_trial::answer(sock, &req[..head_end], &buf[head_end..n], &router, &reloader).await;
     }
     if (method, path) == ("POST", "/v1/guard/flows") {
         let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
@@ -653,6 +694,25 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         };
         return respond(&mut sock, status, &body).await;
     }
+    if (method, path) == ("POST", "/v1/requests/send") {
+        let (status, body) = match request_body(&mut sock, &buf[..n], crate::breakpoint::MAX_BODY * 2).await {
+            Ok(data) => send_request(router, &data).await,
+            Err((status, error)) => (status, format!("{{\"error\":{}}}", json_str(&error))),
+        };
+        return respond(&mut sock, status, &body).await;
+    }
+    if method == "POST" && (matches!(path, "/v1/breakpoints" | "/v1/conditions") || path.starts_with("/v1/breakpoints/")) {
+        // A body as base64, with the message's head beside it.
+        let (status, body) = match request_body(&mut sock, &buf[..n], crate::breakpoint::MAX_BODY * 2).await {
+            Ok(data) if path == "/v1/conditions" => match crate::conditions::shared().set(&data) {
+                Ok(()) => ("200 OK", "{\"ok\":true}".to_string()),
+                Err(error) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
+            },
+            Ok(data) => breakpoints(path, &data),
+            Err((status, error)) => (status, format!("{{\"error\":{}}}", json_str(&error))),
+        };
+        return respond(&mut sock, status, &body).await;
+    }
     if (method, path) == ("GET", "/v1/events") {
         return events(sock, query).await;
     }
@@ -668,6 +728,42 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 
     let (status, body) = routes::answer(method, path, query, caller_authorized, router, reloader).await?;
     respond(&mut sock, status, &body).await
+}
+
+/// `POST /v1/requests/send`: the exchange, as `GET /v1/connections/<id>/http` gives one.
+async fn send_request(router: Arc<crate::router::Router>, body: &[u8]) -> (&'static str, String) {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        method: String,
+        url: String,
+        headers: Vec<(String, String)>,
+        #[serde(default)]
+        base64: String,
+    }
+    let sent = async {
+        let body: Body = serde_json::from_slice(body).context("request")?;
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body.base64).context("body")?;
+        crate::mitm::send(router, &body.method, &body.url, &body.headers, bytes).await
+    };
+    match sent.await {
+        Ok(exchange) => ("200 OK", http_exchange_json(&exchange)),
+        Err(error) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
+    }
+}
+
+/// `POST /v1/breakpoints` sets them; `POST /v1/breakpoints/<id>` answers a held message.
+fn breakpoints(path: &str, body: &[u8]) -> (&'static str, String) {
+    let shared = crate::breakpoint::shared();
+    let result = match path.strip_prefix("/v1/breakpoints/").map(str::parse::<u64>) {
+        None => shared.set(body).map(|()| true),
+        Some(Ok(id)) => shared.answer(id, body),
+        Some(Err(_)) => Ok(false),
+    };
+    match result {
+        Ok(true) => ("200 OK", "{\"ok\":true}".to_string()),
+        Ok(false) => ("404 Not Found", "{\"error\":\"no longer held\"}".to_string()),
+        Err(error) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
+    }
 }
 
 pub async fn serve(addr: String, reloader: Arc<Reloader>) -> Result<()> {
@@ -730,23 +826,26 @@ fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
     let pairs =
         |headers: &[(String, String)]| headers.iter().map(|(name, value)| format!("[{},{}]", json_str(name), json_str(value))).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{},\"scripts\":{}}}",
+        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{},\"scripts\":{},\"rewrites\":{},\"messages\":{}}}",
         json_str(&e.method), json_str(&e.url), pairs(&e.request_headers),
         e.status.map_or("null".to_string(), |s| s.to_string()), pairs(&e.response_headers),
         e.duration_ms.map_or("null".to_string(), |d| d.to_string()), json_opt(e.error.as_deref()),
         body_preview_json(&e.request_body.snapshot(), &e.request_headers),
         body_preview_json(&e.response_body.snapshot(), &e.response_headers),
         serde_json::to_string(&e.scripts).unwrap(),
+        serde_json::to_string(&e.rewrites).unwrap(),
+        e.messages.as_ref().map_or("null".to_string(), |messages| messages.json().to_string()),
     )
 }
 
 /// Most a decompressed preview may grow to.
-const MAX_DECODED_PREVIEW: usize = 256 * 1024;
+const MAX_DECODED_PREVIEW: usize = 8 * 1024 * 1024;
 
 /// A body preview for the inspector: `size` bytes passed in total, of which the first
-/// part is given in `base64`. gzip and deflate previews are decompressed as far as the
+/// part is given in `base64`. gzip, deflate, br and zstd previews are decompressed as far as the
 /// captured bytes allow (`decoded` true); other encodings are returned as they were sent,
-/// named in `encoding`. `truncated` says the body is longer than what is given.
+/// named in `encoding`. `truncated` says the body is longer than what is given; `dropped` that
+/// it was kept and given up for newer requests' bodies.
 fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, String)]) -> String {
     use base64::Engine;
     use std::io::Read;
@@ -765,6 +864,13 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
     let (bytes, decoded) = match encoding.as_deref() {
         Some("gzip" | "x-gzip") => (inflate(&mut flate2::read::MultiGzDecoder::new(&preview.bytes[..])), true),
         Some("deflate") => (inflate(&mut flate2::read::ZlibDecoder::new(&preview.bytes[..])), true),
+        Some("br") => (inflate(&mut brotli_decompressor::Decompressor::new(&preview.bytes[..], 4096)), true),
+        Some("zstd") => (
+            ruzstd::decoding::StreamingDecoder::new_with_max_window_size(&preview.bytes[..], MAX_DECODED_PREVIEW as u64)
+                .map(|mut d| inflate(&mut d))
+                .unwrap_or_default(),
+            true,
+        ),
         _ => (preview.bytes.clone(), false),
     };
     // A compressed preview that yields nothing is more useful shown as it was sent.
@@ -774,11 +880,12 @@ fn body_preview_json(preview: &crate::conns::BodyPreview, headers: &[(String, St
         bytes.truncate(MAX_DECODED_PREVIEW);
     }
     format!(
-        "{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"base64\":\"{}\"}}",
+        "{{\"size\":{},\"truncated\":{},\"encoding\":{},\"decoded\":{},\"dropped\":{},\"base64\":\"{}\"}}",
         preview.total,
         preview.truncated() || cut,
         json_opt(encoding.as_deref()),
         decoded,
+        preview.dropped,
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
 }
@@ -793,12 +900,23 @@ fn note_json(n: &crate::conns::Note) -> String {
     )
 }
 
+/// The request as the list shows it; `null` where the core did not read one.
+fn http_summary_json(summary: Option<&crate::conns::HttpSummary>) -> String {
+    let Some(s) = summary else { return "null".into() };
+    serde_json::json!({
+        "method": s.method, "status": s.status, "type": s.content_type, "request_bytes": s.request_bytes,
+        "response_bytes": s.response_bytes, "duration_ms": s.duration_ms, "failed": s.failed,
+    })
+    .to_string()
+}
+
 fn recent_connections_json() -> String {
+    let http = crate::conns::http_summaries();
     let items: Vec<String> = crate::conns::recent()
         .iter()
         .map(|c| {
             format!(
-                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rate_up\":{},\"rate_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]{}}}",
+                "{{\"id\":{},\"time_ms\":{},\"network\":\"{}\",\"target\":{},\"src\":{},\"rule\":{},\"policy\":{},\"outbound\":{},\"process\":{},\"url\":{},\"mitm\":{},\"http\":{},\"exchange\":{},\"up\":{},\"down\":{},\"end_ms\":{},\"pid\":{},\"process_path\":{},\"internal\":{},\"hidden_owner\":{},\"remote\":{},\"country\":{},\"asn\":{},\"peak_up\":{},\"peak_down\":{},\"rate_up\":{},\"rate_down\":{},\"rule_ms\":{},\"connect_ms\":{},\"notes\":[{}]{}}}",
                 c.id,
                 c.time_ms,
                 c.network,
@@ -810,7 +928,8 @@ fn recent_connections_json() -> String {
                 json_opt(c.process.as_deref()),
                 json_opt(c.url.as_deref()),
                 c.mitm,
-                crate::conns::has_http(c.id),
+                http.contains_key(&c.id),
+                http_summary_json(http.get(&c.id)),
                 c.traffic.up.load(std::sync::atomic::Ordering::Relaxed),
                 c.traffic.down.load(std::sync::atomic::Ordering::Relaxed),
                 match c.traffic.ended_ms.load(std::sync::atomic::Ordering::Relaxed) { 0 => "null".to_string(), ms => ms.to_string() },
@@ -906,6 +1025,9 @@ mod script_tests {
         assert!(call(core.clone(), "GET", "/v1/scripts", true).await.contains("\"type\":\"cron\""));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/run", false).await.starts_with("HTTP/1.1 401"));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/run", true).await.contains("\"outcome\":\"done\""));
+        assert!(call(core.clone(), "GET", "/v1/scripts/job/runs", true).await.contains("\"outcome\":\"done\""));
+        assert!(call(core.clone(), "GET", "/v1/scripts/job/source", true).await.contains("api-fixture"));
+        assert!(call(core.clone(), "GET", "/v1/scripts/missing/source", true).await.starts_with("HTTP/1.1 404"));
         assert!(call(core.clone(), "GET", "/v1/scripts/notifications", true).await.contains("api-fixture"));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/enabled?enabled=false", true).await.starts_with("HTTP/1.1 200"));
         assert!(call(core.clone(), "POST", "/v1/scripts/job/run", true).await.starts_with("HTTP/1.1 409"));
@@ -955,6 +1077,9 @@ mod script_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod script_trial_tests;
 
 #[cfg(test)]
 mod connection_failure_tests;

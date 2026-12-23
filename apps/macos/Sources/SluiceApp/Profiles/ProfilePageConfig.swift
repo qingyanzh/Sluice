@@ -84,6 +84,15 @@ struct DNSGeneralSettings: Equatable {
             return ProfilePageConfig(text: result).setting(key: key, value: self[key].isEmpty ? nil : self[key])
         }
     }
+    /// The field a refusal of the core is about: the setting it names, else the one holding the
+    /// value it quotes. Nil when it is about something else in the profile.
+    func field(refusedBy raw: String) -> String? {
+        // The longer name first: `encrypted-dns-server` holds `dns-server`.
+        if let named = Self.keys.sorted(by: { $0.count > $1.count }).first(where: raw.contains) { return named }
+        return Self.keys.first { key in
+            self[key].split(separator: ",").contains { raw.contains("\"\($0.trimmingCharacters(in: .whitespaces))\"") }
+        }
+    }
     var problem: String? {
         values.values.allSatisfy(ProfilePageConfig.singleLine) ? nil : L("每项设置只能填写一行，多台服务器用逗号分隔")
     }
@@ -180,12 +189,92 @@ enum RewriteTokens {
     static func representable(_ value: String) -> Bool { ProfilePageConfig.singleLine(value) && parse(render(value)) == [value] }
 }
 
+/// A `[Map Local]` entry's options, read as the core does (`src/map_local.rs`): Sluice's spelling puts
+/// commas between them, Surge's spaces. A line with one option only is Sluice's.
+struct MapLocalOptions {
+    static let names: Set<String> = ["data-type", "data", "status-code", "header", "enabled", "update-interval"]
+    let spaced: Bool
+    /// Each option as written.
+    let parts: [String]
+
+    init?(_ text: String) {
+        let chars = Array(StructuredConfig.trim(text))
+        var quoted = false, commas = false, spaces = false
+        for (index, char) in chars.enumerated() {
+            if char == "\"" { quoted.toggle() }
+            guard !quoted, char == "," || char.isWhitespace, Self.opens(chars, index + 1) else { continue }
+            if char == "," { commas = true } else { spaces = true }
+        }
+        spaced = spaces && !commas
+        guard let parts = spaced ? Self.betweenSpaces(chars) : Self.betweenCommas(chars) else { return nil }
+        self.parts = parts
+    }
+
+    private static func opens(_ chars: [Character], _ start: Int) -> Bool {
+        let rest = chars[min(start, chars.count)...].drop(while: \.isWhitespace)
+        let name = rest.prefix { $0 != "=" && !$0.isWhitespace }
+        return names.contains(String(name)) && rest.dropFirst(name.count).first { !$0.isWhitespace } == "="
+    }
+    private static func betweenCommas(_ chars: [Character]) -> [String]? {
+        var quoted = false, part = "", parts: [String] = []
+        for char in chars {
+            if char == "\"" { quoted.toggle() }
+            if char == ",", !quoted { parts.append(part); part = "" } else { part.append(char) }
+        }
+        return quoted ? nil : parts + [part]
+    }
+    /// A quoted value ends at the quote another option or the end of the line follows.
+    private static func betweenSpaces(_ chars: [Character]) -> [String]? {
+        var parts: [String] = [], start = 0
+        while start < chars.count {
+            guard let equals = chars[start...].firstIndex(of: "=") else { return nil }
+            let value = chars[(equals + 1)...].firstIndex { !$0.isWhitespace } ?? chars.count
+            let end: Int
+            if value < chars.count, chars[value] == "\"" {
+                guard let close = chars.indices[(value + 1)...].first(where: { index in
+                    chars[index] == "\"" && (chars[(index + 1)...].allSatisfy(\.isWhitespace) || (chars[index + 1].isWhitespace && opens(chars, index + 1)))
+                }) else { return nil }
+                end = close + 1
+            } else {
+                end = chars[value...].firstIndex(where: \.isWhitespace) ?? chars.count
+            }
+            parts.append(String(chars[start..<end]))
+            start = chars[end...].firstIndex { !$0.isWhitespace } ?? chars.count
+        }
+        return parts
+    }
+
+    /// The options by name; nil when one is unknown or given twice.
+    var values: [String: String]? {
+        var values: [String: String] = [:]
+        for part in parts {
+            guard let (name, raw) = ProfilePageConfig.keyValue(part), Self.names.contains(name), values[name] == nil else { return nil }
+            values[name] = spaced ? Self.unquoted(raw) : raw.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+        }
+        return values
+    }
+    private static func unquoted(_ raw: String) -> String {
+        guard raw.count > 1, raw.hasPrefix("\""), raw.hasSuffix("\"") else { return raw }
+        let inner = raw.dropFirst().dropLast()
+        // Escaped throughout, or not at all: a `\"` among bare quotes is the JSON's own.
+        let bare = zip(["\0"] + Array(inner), inner).contains { $1 == "\"" && $0 != "\\" }
+        return bare ? String(inner) : inner.replacingOccurrences(of: "\\\"", with: "\"")
+    }
+
+    /// `value` between quotes, its own left as they are when they read back so.
+    static func quoted(_ value: String) -> String {
+        let raw = "\"\(value)\""
+        return unquoted(raw) == value ? raw : "\"\(value.replacingOccurrences(of: "\"", with: "\\\""))\""
+    }
+}
+
 struct RewriteEntry: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case url = "URL Rewrite", header = "Header Rewrite", body = "Body Rewrite", local = "Map Local"
+        // In the order a request meets them.
+        case url = "URL Rewrite", local = "Map Local", header = "Header Rewrite", body = "Body Rewrite"
         var id: String { rawValue }
         var title: String {
-            switch self { case .url: L("URL 重写"); case .header: L("请求头重写"); case .body: L("正文重写"); case .local: L("本地映射") }
+            switch self { case .url: L("URL 重写"); case .header: L("头重写"); case .body: L("正文重写"); case .local: L("本地映射") }
         }
     }
     struct Pair: Equatable, Identifiable {
@@ -197,47 +286,56 @@ struct RewriteEntry: Equatable {
         }
     }
     var kind: Kind
+    var enabled = true
     var pattern = ""
     var response = false
     var action = "302"
     var replacement = ""
     var headerName = ""
+    /// What `header-replace-regex` looks for in the header's value.
+    var headerPattern = ""
     var headerValue = ""
     var pairs: [Pair] = [.init()]
+    /// The jq filter of a body rewrite whose action is `jq`.
+    var filter = ""
     var dataType = "text"
     var data = ""
     var status = "200"
     var headers = ""
-    init(kind: Kind) { self.kind = kind; if kind == .header { action = "header-add" } }
+    var updateInterval = ""
+    /// Surge's spelling of a `[Map Local]` entry, kept when it is written back.
+    var spaced = false
+    init(kind: Kind) {
+        self.kind = kind
+        if kind == .header { action = "header-add" } else if kind == .body { action = "regex" }
+    }
     init?(kind: Kind, line: String) {
         self.init(kind: kind)
         if kind == .local {
             guard let space = line.firstIndex(where: \.isWhitespace) else { return nil }
             pattern = String(line[..<space])
-            let rest = String(line[space...])
-            var quoted = false, part = "", options: [String] = []
-            for char in rest {
-                if char == "\"" { quoted.toggle() }
-                if char == ",", !quoted { options.append(part); part = "" } else { part.append(char) }
-            }
-            guard !quoted else { return nil }
-            options.append(part)
-            var seen: Set<String> = []
-            for option in options {
-                guard let (key, raw) = ProfilePageConfig.keyValue(option), seen.insert(key).inserted else { return nil }
-                let value = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                switch key {
-                case "data-type": dataType = value
-                case "data": data = value
-                case "status-code": status = value
-                case "header": headers = value
-                default: return nil
-                }
-            }
-            guard seen.contains("data"), ["text", "file", "base64"].contains(dataType) else { return nil }
+            guard let options = MapLocalOptions(String(line[space...])), let values = options.values,
+                  ["true", "false"].contains(values["enabled"] ?? "true") else { return nil }
+            spaced = options.spaced
+            enabled = values["enabled"] != "false"
+            dataType = values["data-type"] ?? (spaced ? "file" : "text")
+            guard ["text", "file", "tiny-gif", "base64"].contains(dataType), values["data"] != nil || dataType == "tiny-gif" else { return nil }
+            data = values["data"] ?? ""; status = values["status-code"] ?? "200"
+            headers = values["header"] ?? ""; updateInterval = values["update-interval"] ?? ""
             return
         }
-        guard var tokens = RewriteTokens.parse(line) else { return nil }
+        let (on, rest) = Self.unswitched(line)
+        enabled = on
+        if kind == .body, let word = ["http-request-jq", "http-response-jq"].first(where: { rest.hasPrefix($0 + " ") || rest.hasPrefix($0 + "\t") }) {
+            let text = StructuredConfig.trim(String(rest.dropFirst(word.count)))
+            guard let space = text.firstIndex(where: \.isWhitespace), let address = RewriteTokens.parse(String(text[..<space])) else { return nil }
+            response = word == "http-response-jq"; action = "jq"; pattern = address.joined()
+            filter = StructuredConfig.trim(String(text[space...]))
+            if filter.count > 1, filter.hasPrefix("'"), filter.hasSuffix("'") { filter = String(filter.dropFirst().dropLast()) }
+            else if filter.hasPrefix("\""), let whole = RewriteTokens.parse(filter), whole.count == 1 { filter = whole[0] }
+            return
+        }
+        guard var tokens = RewriteTokens.parse(rest) else { return nil }
         if kind != .url, let first = tokens.first, ["http-request", "http-response"].contains(first) {
             response = first == "http-response"; tokens.removeFirst()
         }
@@ -245,34 +343,59 @@ struct RewriteEntry: Equatable {
         pattern = first
         switch kind {
         case .url:
+            // Without a type, `header`: only an address can be meant.
+            if tokens.count == 2, tokens[1].contains("://") || tokens[1].contains("$") { tokens.append("header") }
             guard tokens.count == 3, ["302", "307", "reject", "reject-200", "reject-img", "reject-dict", "reject-array", "header"].contains(tokens[2].lowercased()) else { return nil }
             replacement = tokens[1]; action = tokens[2].lowercased()
         case .header:
-            guard tokens.count >= 3, ["header-add", "header-del", "header-replace"].contains(tokens[1].lowercased()) else { return nil }
-            action = tokens[1].lowercased(); headerName = tokens[2]; headerValue = tokens.dropFirst(3).joined(separator: " ")
+            guard tokens.count >= 3, ["header-add", "header-del", "header-replace", "header-replace-regex"].contains(tokens[1].lowercased()) else { return nil }
+            action = tokens[1].lowercased(); headerName = tokens[2]
+            if action == "header-replace-regex" {
+                guard tokens.count > 3 else { return nil }
+                headerPattern = tokens.remove(at: 3)
+            }
+            headerValue = tokens.dropFirst(3).joined(separator: " ")
         case .body:
             guard tokens.count >= 3, tokens.count % 2 == 1 else { return nil }
             pairs = stride(from: 1, to: tokens.count, by: 2).map { Pair(pattern: tokens[$0], replacement: tokens[$0 + 1]) }
         case .local: break
         }
     }
+    /// The switch the other three kinds lead with, taken off the line.
+    static func unswitched(_ line: String) -> (enabled: Bool, rest: String) {
+        let word = line.prefix { !$0.isWhitespace }
+        guard ["enabled=false", "enabled=true"].contains(word) else { return (true, line) }
+        return (word == "enabled=true", StructuredConfig.trim(String(line.dropFirst(word.count))))
+    }
     var line: String {
+        RewriteRules.switched(written, kind: kind, on: enabled)
+    }
+    private var written: String {
         let render = RewriteTokens.render
         let direction = response ? "http-response" : "http-request"
         switch kind {
         case .url: return [pattern, action.hasPrefix("reject") && replacement.isEmpty ? "_" : replacement, action].map(render).joined(separator: " ")
-        case .header: return ([direction, pattern, action, headerName] + (action == "header-del" ? [] : [headerValue])).map(render).joined(separator: " ")
+        case .header: return ([direction, pattern, action, headerName] + (action == "header-replace-regex" ? [headerPattern] : []) + (action == "header-del" ? [] : [headerValue])).map(render).joined(separator: " ")
+        case .body where action == "jq": return "\(direction)-jq \(render(pattern)) '\(filter)'"
         case .body: return ([direction, pattern] + pairs.flatMap { [$0.pattern, $0.replacement] }).map(render).joined(separator: " ")
         case .local:
-            return "\(pattern) data-type=\(dataType), data=\"\(data)\", status-code=\(status)" + (headers.isEmpty ? "" : ", header=\"\(headers)\"")
+            // Only Surge's spelling can hold a quote in its text.
+            let spaced = spaced || data.contains("\"")
+            var options = ["data-type=\(dataType)"]
+            if dataType != "tiny-gif" { options.append("data=" + (spaced ? MapLocalOptions.quoted(data) : "\"\(data)\"")) }
+            options.append("status-code=\(status)")
+            if !headers.isEmpty { options.append("header=\"\(headers)\"") }
+            if !updateInterval.isEmpty { options.append("update-interval=\(updateInterval)") }
+            return "\(pattern) " + options.joined(separator: spaced ? " " : ", ")
         }
     }
     var detail: String {
         switch kind {
         case .url: action.hasPrefix("reject") ? L(action == "reject" ? "拒绝请求" : action == "reject-200" ? "拒绝：空响应" : action == "reject-dict" ? "拒绝：空 JSON 对象" : action == "reject-array" ? "拒绝：空 JSON 数组" : "拒绝：透明图片") : "\(action == "header" ? L("内部改写") : action) → \(replacement)"
-        case .header: "\(L(response ? "响应" : "请求")) · \(L(action == "header-add" ? "追加" : action == "header-del" ? "删除" : "替换")) · \(headerName) \(action == "header-del" ? "" : headerValue)"
+        case .header: "\(L(response ? "响应" : "请求")) · \(L(action == "header-add" ? "追加" : action == "header-del" ? "删除" : "替换")) · \(headerName) \(action == "header-replace-regex" ? "\(headerPattern) → " : "")\(action == "header-del" ? "" : headerValue)"
+        case .body where action == "jq": L(response ? "响应" : "请求") + " · jq · " + filter
         case .body: L(response ? "响应" : "请求") + " · " + pairs.map { "\($0.pattern) → \($0.replacement)" }.joined(separator: "；")
-        case .local: "\(status) · \(dataType) · \(data)"
+        case .local: [status, dataType, data].filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
     var problem: String? {
@@ -283,13 +406,20 @@ struct RewriteEntry: Equatable {
         case .header:
             guard !headerName.isEmpty, headerName.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || Array("!#$%&'*+-.^_`|~".utf8).contains($0) }),
                   !headerValue.contains(where: { $0.asciiValue.map { $0 < 32 && $0 != 9 || $0 == 127 } ?? false }) else { return L("HTTP 头名称或值无效") }
-            fields = [headerName, headerValue]
+            if action == "header-replace-regex", headerPattern.isEmpty { return L("正则不能为空") }
+            fields = [headerName, headerPattern, headerValue]
+        case .body where action == "jq":
+            return pattern.contains(where: \.isWhitespace) || StructuredConfig.trim(filter).isEmpty || !ProfilePageConfig.singleLine(filter)
+                ? L("jq 过滤器须为一行，URL 正则不能包含空格") : nil
         case .body:
             guard !pairs.isEmpty, pairs.allSatisfy({ !$0.pattern.isEmpty }) else { return L("至少需要一对正文匹配和替换内容") }
             fields = pairs.flatMap { [$0.pattern, $0.replacement] }
         case .local:
-            guard !pattern.contains(where: \.isWhitespace), !["\"", "#", ";", "//"].contains(where: pattern.hasPrefix), [data, headers].allSatisfy({ ProfilePageConfig.singleLine($0) && !$0.contains("\"") }),
-                  let code = Int(status), (200...999).contains(code) else { return L("本地映射需要 200–999 状态码，内容和响应头不能包含双引号或换行") }
+            guard !pattern.contains(where: \.isWhitespace), !["\"", "#", ";", "//"].contains(where: pattern.hasPrefix), ProfilePageConfig.singleLine(data), ProfilePageConfig.singleLine(headers), !headers.contains("\""),
+                  let code = Int(status), (200...999).contains(code) else { return L("本地映射需要 200–999 状态码，内容不能换行，响应头不能包含双引号") }
+            if !updateInterval.isEmpty, Int(updateInterval) == nil { return L("更新间隔须为整数秒") }
+            // A value the core would read as something else is not written.
+            guard let read = Self(kind: .local, line: line), read.data == (dataType == "tiny-gif" ? "" : data), read.headers == headers else { return L("内容包含无法保存的换行或引号组合，调整后重试") }
             if dataType == "base64", Data(base64Encoded: data) == nil { return L("Base64 数据无效") }
             if dataType == "file" && data.isEmpty { return L("文件路径或地址不能为空") }
             return nil
@@ -298,8 +428,7 @@ struct RewriteEntry: Equatable {
     }
 }
 
-/// Reuse the MITM model while keeping this page's writes lossless, including CRLF
-/// files. The existing popover's writer is left unchanged.
+/// Writes the MITM settings back, changing only the lines of the keys that differ, line endings kept.
 enum RewriteMitmConfig {
     static func settings(in text: String) -> MitmSettings {
         MitmSettings(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))

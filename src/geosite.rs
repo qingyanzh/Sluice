@@ -1,7 +1,7 @@
 //! Native V2Ray GeoSiteList protobuf decoding. Only the requested category is
 //! materialized; no dependency on a running proxy or a text-list conversion.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
@@ -24,20 +24,22 @@ pub fn normalize_tag(value: &str) -> Result<String> {
 }
 
 pub fn configure_rules(rules: &[Rule], source: Option<&str>) -> Vec<Rule> {
-    fn configure(m: &mut Matcher, source: &str, shared: &mut HashMap<String, Arc<RuleSet>>) {
+    fn configure(m: &mut Matcher, source: &str, shared: &mut HashMap<String, Arc<RuleSet>>, seen: &mut HashSet<*const RuleSet>) {
         match m {
             Matcher::GeoSite { tag, set } => {
                 *set = shared.entry(tag.clone()).or_insert_with(|| RuleSet::geosite(tag, source)).clone();
             }
-            Matcher::And(v) | Matcher::Or(v) => v.iter_mut().for_each(|m| configure(m, source, shared)),
-            Matcher::Not(m) => configure(m, source, shared),
+            Matcher::And(v) | Matcher::Or(v) => v.iter_mut().for_each(|m| configure(m, source, shared, seen)),
+            Matcher::Not(m) => configure(m, source, shared, seen),
+            // Sections name each other: each is changed once, however many lines lead to it.
+            Matcher::RuleSet { set, .. } if seen.insert(Arc::as_ptr(set)) => set.change_inline(|m| configure(m, source, shared, seen)),
             _ => {}
         }
     }
     let mut rules = rules.to_vec();
-    let mut shared = HashMap::new();
+    let (mut shared, mut seen) = (HashMap::new(), HashSet::new());
     for rule in &mut rules {
-        configure(&mut rule.matcher, source.unwrap_or(DEFAULT_DATABASE), &mut shared);
+        configure(&mut rule.matcher, source.unwrap_or(DEFAULT_DATABASE), &mut shared, &mut seen);
     }
     rules
 }

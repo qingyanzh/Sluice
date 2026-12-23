@@ -5,6 +5,12 @@ struct DNSSettingsView: View {
     @State private var text = ""
     @State private var saving = false
     @State private var error: String?
+    /// The field the core refused, and why, said under it until it is edited.
+    @State private var refused: (field: String, reason: String)?
+    @FocusState private var focused: String?
+
+    /// `refused`: a field drawn as the core refused it (visual review).
+    init(refused: (field: String, reason: String)? = nil) { _refused = State(initialValue: refused) }
 
     /// Each address setting, its label and its placeholder: what the core uses when it is left
     /// empty (`src/config.rs`, `src/dns.rs`), so an empty field reads as the value in effect.
@@ -27,6 +33,10 @@ struct DNSSettingsView: View {
             general
             ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
             ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
+        }
+        .formSaveBar(changes > 0, error: error) {
+            FormSaveRow(changes: changes, saving: saving, problem: edited.problem, running: core.state == .running,
+                        revert: { core.setFormDraft("dns", nil); error = nil; refused = nil }, save: save)
         }
         .paneHeader {
             PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
@@ -57,8 +67,10 @@ struct DNSSettingsView: View {
         Binding(get: { edited[key] }, set: { value in
             var draft = core.formDraft("dns") ?? [:]
             draft[key] = value
-            // Back to what is saved: no longer a change.
-            if DNSGeneralSettings.keys.allSatisfy({ (draft[$0] ?? saved[$0]) == saved[$0] }) { core.setFormDraft("dns", nil) }
+            if refused?.field == key { refused = nil }
+            // Back to what is saved: no longer a change. Not while a save is under way, which is
+            // about to replace what is saved.
+            if !saving, DNSGeneralSettings.keys.allSatisfy({ (draft[$0] ?? saved[$0]) == saved[$0] }) { core.setFormDraft("dns", nil) }
             else { core.setFormDraft("dns", draft) }
         })
     }
@@ -73,16 +85,24 @@ struct DNSSettingsView: View {
         Section {
             ForEach(Self.fields, id: \.0) { key, label, placeholder in
                 // The label in the body face, the address in the code face.
+                let reason = refused?.field == key ? refused?.reason : nil
                 LabeledContent {
-                    // The prompt is words (“系统 DNS”) in the body face; the address typed is code. Both start
-                    // at the leading edge, so the prompt never reads as a value.
-                    TextField(L(label), text: binding(key), prompt: Text(L(placeholder)).foregroundStyle(DS.inkFaint))
-                        .labelsHidden().codeInput(binding(key).wrappedValue)
-                        // One width for every address field, at the row's trailing edge: the
-                        // fields grew to the column (about 540 pt) and started wherever their
-                        // label ended, so Fake IP stood out of line.
-                        // One fixed width: flexible, each took what its label left (Fake IP wider).
-                        .frame(width: 240)
+                    VStack(alignment: .leading, spacing: 4) {
+                        // The prompt is words (“系统 DNS”) in the body face; the address typed is code. Both start
+                        // at the leading edge, so the prompt never reads as a value.
+                        TextField(L(label), text: binding(key), prompt: Text(L(placeholder)).foregroundStyle(DS.ink2)).accessibilityLabel(L(label))
+                            .labelsHidden().codeInput(binding(key).wrappedValue)
+                            // One width for every address field, at the row's trailing edge: the
+                            // fields grew to the column (about 540 pt) and started wherever their
+                            // label ended, so Fake IP stood out of line.
+                            // One fixed width: flexible, each took what its label left (Fake IP wider).
+                            .frame(width: 240)
+                            .focused($focused, equals: key).sheetInvalid(reason != nil)
+                        if let reason {
+                            Text(verbatim: reason).font(DS.footnote).foregroundStyle(Verdict.problem.color)
+                                .frame(width: 240, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 } label: {
                     Text(L(label))
                 }
@@ -104,30 +124,31 @@ struct DNSSettingsView: View {
             ThemePicker(title: L("DNS IPv6 查询"), label: true,
                         selection: Binding(get: { ipv6 }, set: { binding("dns-ipv6").wrappedValue = $0 }),
                         choices: ipv6Choices.map { ThemeChoice(value: $0.0, title: $0.1) }, placeholder: ipv6)
-            if let error { ErrorText(raw: error) }
-            if changes > 0 {
-                FormSaveRow(changes: changes, saving: saving, problem: edited.problem, running: core.state == .running,
-                            revert: { core.setFormDraft("dns", nil); error = nil }, save: save)
-            }
         } header: {
             Text(L("解析"))
         } footer: {
             Text(L("加密 DNS 被规则拒绝时可能无法解析；DoQ 仅支持直连，需经代理时使用 DoH 或 DoT"))
         }
         .disabled(!core.canChangeProfile && !saving)
-        .animation(DS.spring, value: changes > 0)
     }
 
     private func save() {
         // The profile as it is on disk now, never a copy this view read earlier.
-        let snapshot = core.readConfig()
+        let snapshot = core.readConfig(), path = core.configPath
         let next = edited
         if let problem = next.problem { error = problem; return }
-        saving = true; error = nil
+        saving = true; error = nil; refused = nil
         Task {
-            error = await core.saveConfig(next.applied(to: snapshot), expected: snapshot)
+            error = await core.saveConfig(next.applied(to: snapshot), expected: snapshot, undo: .named("修改 DNS 设置"))
             saving = false
-            if error == nil { core.setFormDraft("dns", nil) }
+            if error == nil { core.formSaved("dns", path: path) { next[$0] } }
+            // Not written: beside the field at fault, which takes the keyboard.
+            if let raw = error, core.readConfig() == snapshot, let field = next.field(refusedBy: raw), Self.fields.contains(where: { $0.0 == field }) {
+                let notice = NoticeCatalog.explain(raw)
+                refused = (field, notice.reason ?? notice.title)
+                error = nil
+                focused = field
+            }
             reload()
         }
     }

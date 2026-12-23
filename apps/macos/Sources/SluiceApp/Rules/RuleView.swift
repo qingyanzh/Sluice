@@ -47,21 +47,6 @@ struct RuleView: View {
     var previewSelection: Set<Int> = []
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("rules.columns") private var savedColumns
-    @AppStorage("rules.columns.width") private var savedColumnsWidth = 0.0
-    /// The columns the window is too narrow for (`TableColumnFit`).
-    @State private var fitted: Set<String> = []
-    @State private var tableWidth: CGFloat = 0
-    /// While the table is rebuilt for a new set of columns (see `DashboardRequestsView`).
-    @State private var settling = false
-    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
-    @State private var tableGeneration = 0
-    /// The policy column's width for the rules now (`policyWidth`); the table is built again when
-    /// it changes, as a table keeps the widths it was first built with (it stayed at
-    /// 100 pt, measured before the rules were read).
-    @State private var policyColumn: CGFloat = 140
-    /// The table takes the keyboard back when the test popover closes, so the rule it hit shows
-    /// as the active selection, not the grey one of an unfocused table.
-    @FocusState private var tableFocused: Bool
     /// The selected rules in the window's inspector (`RulesInspectorPane`).
     @State private var inspection = RulesInspection()
     @AppStorage("rules.inspector") private var showInspector = true
@@ -69,7 +54,6 @@ struct RuleView: View {
     @Environment(\.pageActive) private var pageActive
     /// The connections each rule decided, by row id, while the core runs and the page shows.
     @State private var hits: [Int: UInt64] = [:]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
     nonisolated private static func same(_ reported: String, _ key: String) -> Bool {
@@ -103,37 +87,15 @@ struct RuleView: View {
     var body: some View {
         let rows = shownRules
         VStack(spacing: 0) {
-            // Before macOS 26.1 the test is a card above the table.
-            if !finderStyle { routeTest.padding(.horizontal, DS.gutter).padding(.top, 12).padding(.bottom, DS.gap) }
             if let rulesLoadError {
-                ErrorText(raw: rulesLoadError).padding(.horizontal, DS.gutter).padding(.vertical, 8)
+                ErrorText(raw: rulesLoadError).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap)
             }
-            VStack(spacing: 0) {
-                // Built once its width is known, with only the columns that fit.
-                Group {
-                    if tableWidth > 0 { rulesTable(rows) } else { Color.clear }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onTableWidthChange { width in
-                    // Widths saved at another width are dropped with the first width, before the
-                    // table is built, not 400 ms after it showed (a second build moved the columns
-                    // once the page had opened).
-                    let first = tableWidth == 0
-                    tableWidth = width
-                    if first { dropStaleWidths() }
-                    refit()
-                }
-                // Once the width has settled: widths the table recorded at another width are rebuilt.
-                .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-                .onChange(of: savedColumns) { refit() }
-                .onChange(of: hasSources) { refit() }
-                Divider()
-                footer(shown: rows.count)
-            }
-            // Edge to edge under Finder's toolbar; a card before.
-            .modifier(RulesSurface(card: !finderStyle))
-            .padding(.horizontal, finderStyle ? 0 : DS.gutter).padding(.bottom, finderStyle ? 0 : DS.gutter)
+            table(rows)
+                .overlay { if rows.isEmpty { emptyState.transition(.opacity) } }
+                .motion(DS.highlight, value: rulesLoaded)
+                .tablePage { count(shown: rows.count) }
         }
+        .background(PageSurface())
         .onChange(of: core.focusedRule, initial: true) { _, rule in reveal(rule) }
         .onChange(of: rulesLoaded) { _, loaded in
             reveal(core.focusedRule)
@@ -151,6 +113,7 @@ struct RuleView: View {
             RuleConfigSheet(rule: edit.rule, isNew: edit.line == nil, policies: document.policies,
                             groups: document.groups.map(\.value.name),
                             hasFinal: document.rules.contains { $0.value.isFinal }) { rule, atTop in
+                if let moved = core.movedOn(from: edit.path) { return moved }
                 guard core.readConfig() == edit.snapshot else { return L("配置已被修改，关闭后重新打开") }
                 guard !document.secondFinal(rule, at: edit.line) else { return L(StructuredConfig.secondFinalReason) }
                 var updated = document
@@ -158,7 +121,7 @@ struct RuleView: View {
                 else if let before = edit.before { updated.insertRule(rule, before: before) }
                 else { updated.setRule(rule, at: edit.line) }
                 // The rule just added or changed is selected and scrolled to once it is in the list.
-                saveRules(updated.serialise(), expected: edit.snapshot,
+                saveRules(updated.serialise(), expected: edit.snapshot, path: edit.path, undo: edit.line == nil ? "添加规则" : "编辑规则",
                           select: [Self.key(type: rule.type, value: rule.isFinal ? "" : rule.value, policy: rule.policy)])
                 return nil
             }
@@ -173,7 +136,6 @@ struct RuleView: View {
             result = nil; error = nil
         }
         .onChange(of: target) { result = nil; error = nil }
-        .onChange(of: testShown) { _, shown in if !shown { tableFocused = true } }
         // The main menu acts on the selected rule.
         .escapeClearsSelection(!selection.isEmpty) { selection = [] }
         .focusedSceneValue(\.pageCommands, pageCommands)
@@ -239,220 +201,101 @@ struct RuleView: View {
     /// column was hidden and a module's rule read as local).
     private var hasSources: Bool { rules.contains { $0.source != nil || localLines[$0.id] == nil } }
 
-    /// The columns and the order they give way: the source first, then
-    /// the hits (narrow, and the one reading the core adds; hidden first, it kept the
-    /// source), then the type; the number, the target and the policy never hide. The four that stay at the
-    /// narrowest window (900 pt less the sidebar, about 680 pt of table) fit there with the
-    /// table's spacing; the target takes what the window adds (the other columns stop at a
-    /// maximum, so a wide window lengthens the target, not the empty end of the policy).
-    /// The policy column is as wide as the longest policy these rules use (100–280 pt): at a fixed
-    /// 140 pt “🚀 节点选择” was cut while the target column had 800 pt to spare.
-    static func columns(policy: CGFloat = 140) -> TableColumnFit {
-        TableColumnFit(columns: [
-            .init(id: "number", ideal: 44),
-            .init(id: "type", ideal: 112, hide: 3),
-            // Leaves room for the type in a 1180 pt window with the inspector open: without it `cn` and
-            // `CN` read alike.
-            .init(id: "target", ideal: 240),
-            .init(id: "policy", ideal: policy),
-            .init(id: "source", ideal: 120, hide: 1),
-            .init(id: "hits", ideal: 64, hide: 2),
-        ])
-    }
-    /// The widest policy name in the rules, as the column draws it (body face, cell margins).
+    /// The widest policy name in the rules, as the column draws it (body face, cell margins): at a
+    /// fixed 140 pt “🚀 节点选择” was cut while the target column had 800 pt to spare.
     nonisolated static func policyWidth(_ policies: some Sequence<String>) -> CGFloat {
         let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
         let widest = Set(policies).map { (Outbound.title($0) as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         return min(280, max(100, (widest + 20).rounded(.up)))
     }
-    private var columns: TableColumnFit { Self.columns(policy: policyColumn) }
-    /// The policy column's minimum: the longest name whole while the table has room for the
-    /// number, type and target columns' minimums beside it (36 + 104 + 160 pt and margins), else
-    /// what is left, never under 90 pt.
-    private var policyMinimum: CGFloat {
-        guard tableWidth > 0 else { return 90 }
-        return max(90, min(policyColumn, tableWidth - 36 - 104 - 160 - 48))
-    }
-    private func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
 
-    private var fittedColumns: FittedColumns<RuleRow> {
-        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
-    }
-    /// The table's customization: people's, with what does not fit (or does not apply) hidden.
-    private var columnCustomization: Binding<TableColumnCustomization<RuleRow>> {
-        Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
-    }
-    /// Widths recorded at another table width (another window size, the sidebar shown or not)
-    /// no longer fill it: the table is built from the ideal widths instead (`FittedColumns.isStale`).
-    private func dropStaleWidths() {
-        guard tableWidth > 0, FittedColumns<RuleRow>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
-        savedColumnsWidth = tableWidth
-        tableGeneration += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-    private func refit() {
-        guard tableWidth > 0 else { return }
-        let stored = FittedColumns<RuleRow>.decode(savedColumns)
-        // A profile written here has no sources: its 来源 column is not offered at all.
-        let fit = hasSources ? columns : TableColumnFit(columns: columns.columns.filter { $0.id != "source" })
-        var next = fit.hidden(width: tableWidth) { stored[visibility: $0] }
-        if !hasSources { next.insert("source") }
-        guard next != fitted else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: columns.columns.map(\.id)))
-        fitted = next
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-
-    private func rulesTable(_ rows: [RuleRow]) -> some View {
-        ScrollViewReader { proxy in
-            table(rows)
-                .onChange(of: scrollTarget) { _, id in
-                    guard let id else { return }
-                    DispatchQueue.main.async {
-                        withAnimation(reduceMotion ? nil : DS.spring) { proxy.scrollTo(id, anchor: .center) }
-                        scrollTarget = nil
-                    }
-                }
+    /// The columns; on a narrow page the source goes first, then the hits, then the type.
+    private var columns: [CardColumn<RuleRow>] {
+        // Numbered by place in the whole list, so a search keeps each rule's number and a rule
+        // moved by dragging is numbered for its new place at once.
+        let place = Dictionary(rules.enumerated().map { ($1.id, $0 + 1) }, uniquingKeysWith: { a, _ in a })
+        let hits = hits, local = localLines, policy = Self.policyWidth(rules.map(\.policy))
+        var columns: [CardColumn<RuleRow>] = [
+            CardColumn("number", "序号", width: 60, min: 60, max: 72, trailing: true) { rule in
+                Text(verbatim: "\(place[rule.id] ?? rule.id)").monospacedDigit().foregroundStyle(DS.ink2)
+            },
+            // As wide as the longest type (PROCESS-BUNDLE): the tag never wraps or cuts.
+            CardColumn("type", "类型", width: 136, min: 124, max: 170, hide: 3) { rule in RuleTypeTag(type: rule.type) },
+            CardColumn("target", "匹配目标", width: 220, min: 160, fills: true) { rule in RuleTargetCell(rule: rule) },
+            CardColumn("policy", "出站策略", width: policy, min: min(policy, 140), max: 320) { rule in OutboundTag(name: rule.policy) },
+        ]
+        // Not offered for a profile written here, whose every rule is this Mac's.
+        if hasSources {
+            columns.append(CardColumn("source", "来源", width: 120, min: 64, max: 200, hide: 1) { rule in
+                let origin = RuleOrigin(rule: rule, local: local[rule.id] != nil)
+                Text(verbatim: origin.short).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.tail).appHelp(origin.help)
+            })
         }
+        // The connections the rule decided while the core runs (`GET /v1/rules`).
+        columns.append(CardColumn("hits", "命中", width: 72, min: 56, max: 100, trailing: true, hide: 2) { rule in
+            Text(verbatim: hits[rule.id].map { DisplayFormat.count(Int($0)) } ?? DisplayFormat.none)
+                .monospacedDigit().foregroundStyle(hits[rule.id] == nil ? DS.inkFaint : (hits[rule.id] ?? 0) > 0 ? DS.ink : DS.ink2)
+        })
+        return columns
     }
 
     /// Rules match top to bottom, so their order is their meaning: no column sorts.
     private func table(_ rows: [RuleRow]) -> some View {
-        // Numbered by place in the whole list, so a search keeps each rule's number and a rule
-        // moved by dragging is numbered for its new place at once.
-        let place = Dictionary(uniqueKeysWithValues: rules.enumerated().map { ($1.id, $0 + 1) })
-        let reorderable = filter.isEmpty && core.canChangeProfile
-        return Table(of: RuleRow.self, selection: $selection, columnCustomization: columnCustomization) {
-            TableColumn("序号") { (rule: RuleRow) in
-                Text(verbatim: "\(place[rule.id] ?? rule.id)").monospacedDigit().cellForeground(DS.ink2, soft: true)
-            }
-            .width(min: 36, ideal: ideal("number"), max: 60).alignment(.trailing)
-            .customizationID("number").disabledCustomizationBehavior(.visibility)
-            // As wide as the longest type (PROCESS-BUNDLE): the tag never wraps or cuts, and a
-            // narrower column let it run over the target (seen in the test VM).
-            TableColumn("类型") { (rule: RuleRow) in
-                RuleTypeTag(type: rule.type).frame(maxWidth: .infinity, alignment: .leading).clipped()
-            }
-            .width(min: 104, ideal: ideal("type"), max: 150).customizationID("type")
-            TableColumn("匹配目标") { (rule: RuleRow) in RuleTargetCell(rule: rule) }
-                .width(min: 160, ideal: fittedColumns.filling("target", in: columns, width: tableWidth)).customizationID("target").disabledCustomizationBehavior(.visibility)
-            // Its minimum follows the longest policy (capped), as 策略's 当前 column: a table reads
-            // the ideal width only when it is built, but keeps to the minimum.
-            TableColumn("出站策略") { (rule: RuleRow) in OutboundTag(name: rule.policy) }
-                .width(min: policyMinimum, ideal: ideal("policy"), max: 320).customizationID("policy").disabledCustomizationBehavior(.visibility)
-            // Not offered for a profile written here, whose every rule is this Mac's.
-            TableColumn("来源") { (rule: RuleRow) in
-                let origin = RuleOrigin(rule: rule, local: localLines[rule.id] != nil)
-                Text(verbatim: origin.short).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.tail)
-                    .appHelp(origin.help)
-            }
-            .width(min: 64, ideal: ideal("source"), max: 160).customizationID("source")
-            .disabledCustomizationBehavior(hasSources ? [] : .visibility)
-            // The connections the rule decided while the core runs (`GET /v1/rules`).
-            TableColumn("命中") { (rule: RuleRow) in
-                Text(verbatim: hits[rule.id].map { DisplayFormat.count(Int($0)) } ?? DisplayFormat.none)
-                    .monospacedDigit().cellForeground(hits[rule.id] == nil ? DS.inkFaint : hits[rule.id].map { $0 > 0 } == true ? DS.ink : DS.ink2, soft: true)
-            }
-            .width(min: 48, ideal: ideal("hits"), max: 90).alignment(.trailing).customizationID("hits")
-        } rows: {
-            // Local rules other than FINAL move by dragging, the selection with them; the drop is
-            // placed and checked by `reordered` (a slot local rules cannot take changes nothing).
-            ForEach(rows) { rule in
-                if reorderable, let local = localLines[rule.id], !local.isFinal {
-                    TableRow(rule).draggable(Self.line(rule))
-                } else {
-                    TableRow(rule)
-                }
-            }
-            .dropDestination(for: String.self) { index, lines in dropLines(lines, at: index) }
-        }
-        .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
-        // A rule's row as a node's (`DS.tableRowHeight`); the table has no parent rows.
-        .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-        // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
-        .onChange(of: rules.map(\.policy), initial: true) { _, policies in
-            let width = Self.policyWidth(policies)
-            guard width != policyColumn else { return }
-            policyColumn = width
-            settling = true
-            savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleRow>.decode(savedColumns), ids: columns.columns.map(\.id)))
-            tableGeneration += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-        }
-        .focused($tableFocused)
-        .contextMenu(forSelectionType: Int.self) { ids in
-            if let id = ids.first, let rule = rules.first(where: { $0.id == id }) {
-                ContextCommands(Self.rowMenu, rowCommands(rule, targets: ids))
-            } else {
-                ContextCommands([.command(.addRule)], .one(.addRule) { ruleEdit = newRule() })
-            }
-        } primaryAction: { ids in
-            // Double-click and Return edit a local rule.
-            guard ids.count == 1, let id = ids.first, let local = localLines[id], core.canChangeProfile else { return }
-            ruleEdit = local
-        }
-        .onDeleteCommand {
-            // ⌫ runs the menu's delete, with its confirmation.
-            guard let first = rows.first(where: { selection.contains($0.id) }) else { return }
-            rowCommands(first, targets: selection)[.delete].map { if $0.enabled { $0.perform() } }
-        }
-        // 编辑 → 拷贝: the selected rules as profile lines.
-        .onCopyCommand {
-            let lines = rows.filter { selection.contains($0.id) }.map(Self.line)
-            return lines.isEmpty ? [] : [NSItemProvider(object: lines.joined(separator: "\n") as NSString)]
-        }
-        .appHelp(L(skipped.isEmpty && !hasSources ? "双击或按 Return 编辑本地规则，拖动本地规则排序，⌫ 删除" : "双击或按 Return 编辑本地规则，右键可停用来源规则"))
-        .overlay {
-            if rows.isEmpty { emptyState.transition(.opacity) }
-        }
-        .animation(DS.highlight, value: rulesLoaded)
+        CardTable(name: hasSources ? "rules.sources" : "rules", label: "规则", rows: rows, columns: columns, selection: $selection, savedColumns: $savedColumns, active: pageActive,
+                  scrollTarget: $scrollTarget,
+                  // Local rules other than FINAL move by dragging, the selection with them, where
+                  // local rules can go (`reordered`).
+                  move: CardRowMove(canDrag: { filter.isEmpty && core.canChangeProfile && localLines[$0].map { !$0.isFinal } ?? false },
+                                    text: { id in rules.first { $0.id == id }.map(Self.line) ?? "" },
+                                    accepts: { Self.reordered(rows: rules, local: localLines, moving: $0, gap: $1) != nil },
+                                    drop: { _ = dropRules($0, at: $1) }),
+                  typeSelect: { $0.value },
+                  menu: { ids in
+                      if let id = ids.min(), let rule = rules.first(where: { $0.id == id }) { return (Self.rowMenu, rowCommands(rule, targets: ids)) }
+                      return ([.command(.addRule)], .one(.addRule) { ruleEdit = newRule() })
+                  },
+                  // Double-click and Return edit a local rule.
+                  open: { ids in
+                      guard ids.count == 1, let id = ids.first, let local = localLines[id], core.canChangeProfile else { return }
+                      ruleEdit = local
+                  },
+                  // ⌫ runs the menu's delete, with its confirmation.
+                  delete: {
+                      guard let first = rows.first(where: { selection.contains($0.id) }) else { return }
+                      rowCommands(first, targets: selection)[.delete].map { if $0.enabled { $0.perform() } }
+                  },
+                  // 编辑 → 拷贝: the selected rules as profile lines.
+                  copy: {
+                      let lines = rows.filter { selection.contains($0.id) }.map(Self.line)
+                      return lines.isEmpty ? nil : lines.joined(separator: "\n")
+                  })
+            // Another set of columns is another table.
+            .id(hasSources)
+            .appHelp(L(skipped.isEmpty && !hasSources ? "双击或按 Return 编辑本地规则，拖动本地规则排序，⌫ 删除" : "双击或按 Return 编辑本地规则，右键可停用来源规则"))
     }
 
     /// Why the table is empty, in the system's empty view.
     @ViewBuilder private var emptyState: some View {
         if !rulesLoaded && rulesLoadError == nil {
-            ContentUnavailableView {
-                Label { Text(L("正在载入规则")) } icon: { ProgressView().controlSize(.large) }
-            }
+            EmptyState.loading("正在载入规则")
         } else if !rules.isEmpty {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无匹配的规则"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除搜索")) { filter = "" }.glassButton()
-            }
+            EmptyState.noSearchMatch("无匹配的规则") { filter = "" }
         } else if rulesLoaded {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无规则"), "line.3.horizontal.decrease.circle")
-            } description: {
-                Text(L("规则决定流量分配给哪个策略组")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }.glassButton().disabled(!core.canChangeProfile)
+            EmptyState(icon: Symbols.rule, title: "暂无规则", detail: "规则决定流量分配给哪个策略组") {
+                Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }.disabled(!core.canChangeProfile)
                     .appHelp(core.canChangeProfile ? "添加一条本地规则，放在最终规则之前" : "Sluice 正在启动或应用配置，完成后可添加规则")
             }
         }
     }
 
-    /// The status line: the count, and the count the search leaves.
-    private func footer(shown: Int) -> some View {
-        HStack {
-            Spacer()
-            Text(verbatim: shown == rules.count || filter.isEmpty
-                 ? L("\(DisplayFormat.count(rules.count)) 条规则")
-                 : L("显示 \(DisplayFormat.count(shown)) / \(DisplayFormat.count(rules.count)) 条规则"))
-                .monospacedDigit()
-        }
-        .font(DS.footnote).foregroundStyle(DS.ink2)
-        .padding(.horizontal, finderStyle ? DS.gutter : 12).frame(height: DashboardRequestsView.edgeHeight)
+    /// The count, and the count the search leaves.
+    private func count(shown: Int) -> some View {
+        Text(verbatim: shown == rules.count || filter.isEmpty
+             ? L("\(DisplayFormat.count(rules.count)) 条规则")
+             : L("显示 \(DisplayFormat.count(shown)) / \(DisplayFormat.count(rules.count)) 条规则"))
+            .monospacedDigit()
     }
 
-    private var finderStyle: Bool { true }
     @State private var testShown = false
 
     /// Mail's grouping: testing on its own; editing, adding and the
@@ -487,15 +330,6 @@ struct RuleView: View {
         }
     }
 
-    /// The rule test as one compact toolbar row; its answer sits on the same line.
-    private var routeTest: some View {
-        routeTestBody
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .glass()
-    }
-
-    /// The field, the test and its answer: a card above the table before macOS 26.1, the
-    /// toolbar's 测试规则 popover after. The answer's rule is also selected in the table.
     private var routeTestBody: some View {
         let running = core.state == .running
         return VStack(alignment: .leading, spacing: 8) {
@@ -504,7 +338,7 @@ struct RuleView: View {
                     .accessibilityHidden(true)
                 // The field's own prompt, hidden by an input method's composition.
                 // The system's text field (no longer a plain field on drawn glass).
-                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.inkFaint))
+                QuietTextField(text: $target, prompt: Text(L("测试主机，如 www.google.com")).foregroundStyle(DS.ink2))
                     .textFieldStyle(FormCardFieldStyle()).onSubmit(check)
                     .accessibilityLabel("测试主机")
                     .frame(minWidth: 180, maxWidth: .infinity)
@@ -530,7 +364,7 @@ struct RuleView: View {
                 }
             if let error, result == nil { ErrorText(raw: error) }
         }
-        .animation(DS.spring, value: result?.rule)
+        .motion(DS.spring, value: result?.rule)
     }
 
     private func load() async {
@@ -541,7 +375,7 @@ struct RuleView: View {
             let loaded = try await core.browserRules(path: path, text: text)
             skipped = Dictionary(uniqueKeysWithValues: kind.followed.map { ($0, ManagedRules.skipped(source: $0, in: text)) }).filter { !$0.value.isEmpty }
             guard !Task.isCancelled, core.configPath == path else { return }
-            let lines = Self.localLines(rows: loaded, text: text)
+            let lines = Self.localLines(rows: loaded, text: text, path: path)
             rules = Self.withProfileOptions(loaded, lines: lines)
             localLines = lines
             rulesLoaded = true
@@ -556,7 +390,7 @@ struct RuleView: View {
         let text = core.readConfig()
         guard let updated = ManagedRules.setSkipped(id, source: source, skip, in: text) else { return }
         Task {
-            if let error = await core.saveConfig(updated, expected: text) { rulesLoadError = error } else { await load() }
+            if let error = await core.saveConfig(updated, expected: text, undo: .named("修改规则")) { rulesLoadError = error } else { await load() }
         }
     }
 
@@ -572,7 +406,7 @@ struct RuleView: View {
         }
     }
 
-    static func localLines(rows: [RuleRow], text: String) -> [Int: InlineRuleEdit] {
+    static func localLines(rows: [RuleRow], text: String, path: String) -> [Int: InlineRuleEdit] {
         let key = { (type: String, value: String, policy: String) in "\(type.uppercased())|\(value.replacingOccurrences(of: " ", with: ""))|\(policy)" }
         var entries: [String: [StructuredConfig.Entry<StructuredConfig.Rule>]] = [:]
         for entry in StructuredConfig(text).rules { entries[key(entry.value.type, entry.value.value, entry.value.policy), default: []].append(entry) }
@@ -582,7 +416,7 @@ struct RuleView: View {
             let k = key(row.type, row.value, row.policy)
             let n = used[k, default: 0]; used[k] = n + 1
             guard let list = entries[k], list.indices.contains(n) else { continue }
-            out[row.id] = InlineRuleEdit(line: list[n].id, rule: list[n].value, snapshot: text)
+            out[row.id] = InlineRuleEdit(line: list[n].id, rule: list[n].value, snapshot: text, path: path)
         }
         return out
     }
@@ -590,7 +424,7 @@ struct RuleView: View {
     private func newRule() -> InlineRuleEdit {
         var rule = StructuredConfig.Rule()
         rule.policy = StructuredConfig(core.readConfig()).groups.first?.value.name ?? "DIRECT"
-        return InlineRuleEdit(line: nil, rule: rule, snapshot: core.readConfig())
+        return InlineRuleEdit(line: nil, rule: rule, snapshot: core.readConfig(), path: core.configPath)
     }
 
     private func moveLocal(_ edit: InlineRuleEdit, by offset: Int) {
@@ -600,27 +434,13 @@ struct RuleView: View {
         let ids = updated.rules.filter { !$0.value.isFinal }.map(\.id)
         guard let index = ids.firstIndex(of: line), ids.indices.contains(index + offset) else { return }
         updated.move(line, by: offset, in: "Rule")
-        saveRules(updated.serialise(), expected: edit.snapshot,
+        saveRules(updated.serialise(), expected: edit.snapshot, path: edit.path, undo: "移动规则",
                   select: [Self.key(type: edit.rule.type, value: edit.rule.value, policy: edit.rule.policy)])
     }
 
     /// The rules of `ids` that can be deleted or moved: local ones, not FINAL.
     private func deletable(_ ids: Set<Int>) -> Set<Int> {
         ids.filter { localLines[$0].map { !$0.isFinal } ?? false }
-    }
-
-    /// The rows a drag carried, from their profile lines: the selected rows first (a drag of the
-    /// selection carries every selected row's line), then any other local rule with that line.
-    /// Nil when a line is not a movable local rule of this list (text dragged in from elsewhere).
-    static func dragged(_ lines: [String], rows: [RuleRow], local: [Int: InlineRuleEdit], selection: Set<Int>) -> Set<Int>? {
-        let movable = rows.filter { local[$0.id].map { !$0.isFinal } ?? false }
-        let ordered = movable.filter { selection.contains($0.id) } + movable.filter { !selection.contains($0.id) }
-        var used: Set<Int> = []
-        for line in lines {
-            guard let row = ordered.first(where: { !used.contains($0.id) && line == Self.line($0) }) else { return nil }
-            used.insert(row.id)
-        }
-        return used.isEmpty ? nil : used
     }
 
     /// The profile with the local rules `moving` (row ids) put at `gap` of the list (0: above the
@@ -646,30 +466,21 @@ struct RuleView: View {
         return text == snapshot ? nil : text
     }
 
-    /// A drop of rule lines at `index` of the table: ignored while searching (the rows shown are
-    /// not the whole list) and where `reordered` finds no place for local rules. The system table
-    /// cannot refuse a slot before the drop, so an invalid one leaves the list as it was.
-    private func dropLines(_ lines: [String], at index: Int) {
-        guard filter.isEmpty, core.canChangeProfile,
-              let ids = Self.dragged(lines, rows: rules, local: localLines, selection: selection) else { return }
-        _ = dropRules(ids, at: index)
-    }
-
     /// Puts the dragged rules at `gap`: the list moves them at once (they slide into place) and
     /// the profile is written behind it; a failed write reloads the old order.
     private func dropRules(_ ids: Set<Int>, at gap: Int) -> Bool {
         guard let text = Self.reordered(rows: rules, local: localLines, moving: ids, gap: gap),
-              let snapshot = localLines[ids.first ?? -1]?.snapshot,
+              let edit = localLines[ids.first ?? -1],
               let order = ListReorder.reordered(rules.map(\.id), moving: ids, gap: gap) else { return false }
         let byID = Dictionary(uniqueKeysWithValues: rules.map { ($0.id, $0) })
-        withAnimation(reduceMotion ? nil : DS.spring) {
+        withMotion(DS.spring) {
             rules = order.compactMap { byID[$0] }
             selection = ids
         }
         // After the reload the rows are numbered by place: the moved ones are where they landed.
         let landed = Set(order.enumerated().filter { ids.contains($0.element) }.map { $0.offset + 1 })
         Task {
-            if let error = await core.saveConfig(text, expected: snapshot) {
+            if let error = await core.saveConfig(text, expected: edit.snapshot, path: edit.path, undo: .named("移动规则")) {
                 rulesLoadError = error
                 await load()
             } else {
@@ -685,18 +496,18 @@ struct RuleView: View {
     private func deleteRules(_ ids: Set<Int>) {
         let removing = deletable(ids)
         let edits = removing.compactMap { localLines[$0] }
-        guard let snapshot = edits.first?.snapshot, edits.allSatisfy({ $0.snapshot == snapshot }) else { return }
+        guard let snapshot = edits.first?.snapshot, let path = edits.first?.path, edits.allSatisfy({ $0.snapshot == snapshot }) else { return }
         if edits.count == 1, let edit = edits.first { delete(edit); return }
         var updated = StructuredConfig(snapshot)
         do { try updated.deleteBatch(Set(edits.compactMap(\.line)), in: "Rule") } catch { rulesLoadError = error.localizedDescription; return }
         let after = updated.serialise()
         collapse(removing)
         Task {
-            if let error = await core.saveConfig(after, expected: snapshot) { rulesLoadError = error; await load() }
+            if let error = await core.saveConfig(after, expected: snapshot, path: path, undo: .named("删除规则")) { rulesLoadError = error; await load() }
             else {
                 rulesLoadError = nil
                 await load()
-                core.offerUndo(String(format: L("已删除 %lld 条规则"), edits.count), before: snapshot, after: after)
+                core.offerUndo(String(format: L("已删除 %lld 条规则"), edits.count), after: after)
             }
         }
     }
@@ -704,9 +515,9 @@ struct RuleView: View {
     /// Writes the rules and reloads the list; `select` (rule keys, `RuleView.key`) become the
     /// selection afterwards and the first is scrolled to, so the rules a change touched are the
     /// ones marked, wherever they landed.
-    private func saveRules(_ text: String, expected: String, select keys: [String] = []) {
+    private func saveRules(_ text: String, expected: String, path: String, undo: String, select keys: [String] = []) {
         Task {
-            if let error = await core.saveConfig(text, expected: expected) { rulesLoadError = error; await load() }
+            if let error = await core.saveConfig(text, expected: expected, path: path, undo: .named(undo)) { rulesLoadError = error; await load() }
             else {
                 rulesLoadError = nil
                 await load()
@@ -718,7 +529,7 @@ struct RuleView: View {
                     if let left = wanted[key], left > 0 { wanted[key] = left - 1; found.append(row.id) }
                 }
                 guard let first = found.first else { return }
-                withAnimation(reduceMotion ? nil : DS.highlight) { selection = Set(found) }
+                withMotion(DS.highlight) { selection = Set(found) }
                 scrollTarget = first
             }
         }
@@ -728,7 +539,7 @@ struct RuleView: View {
     /// a failed write reloads them.
     private func collapse(_ ids: Set<Int>) {
         guard !ids.isEmpty else { return }
-        withAnimation(reduceMotion ? nil : DS.spring) {
+        withMotion(DS.spring) {
             rules.removeAll { ids.contains($0.id) }
             selection.subtract(ids)
         }
@@ -812,10 +623,10 @@ struct RuleView: View {
     }
 
     private func moveToEdge(_ moving: Set<Int>, top: Bool) {
-        guard let snapshot = moving.first.flatMap({ localLines[$0]?.snapshot }),
+        guard let edit = moving.first.flatMap({ localLines[$0] }),
               let text = Self.movedToEdge(rows: rules, local: localLines, moving: moving, top: top) else { return }
         let keys = rules.filter { moving.contains($0.id) }.map { Self.key(type: $0.type, value: $0.value, policy: $0.policy) }
-        saveRules(text, expected: snapshot, select: keys)
+        saveRules(text, expected: edit.snapshot, path: edit.path, undo: "移动规则", select: keys)
     }
 
     /// The profile with the local rules `moving` put first in [Rule] (ahead of every source's
@@ -847,11 +658,11 @@ struct RuleView: View {
         let after = updated.serialise()
         collapse(Set(localLines.filter { $0.value.line == line }.map(\.key)))
         Task {
-            if let error = await core.saveConfig(after, expected: edit.snapshot) { rulesLoadError = error; await load() }
+            if let error = await core.saveConfig(after, expected: edit.snapshot, path: edit.path, undo: .named("删除规则")) { rulesLoadError = error; await load() }
             else {
                 rulesLoadError = nil
                 await load()
-                core.offerUndo("已删除规则 \(edit.rule.type)", before: edit.snapshot, after: after)
+                core.offerUndo("已删除规则 \(edit.rule.type)", after: after)
             }
         }
     }
@@ -860,7 +671,7 @@ struct RuleView: View {
         let text = core.readConfig()
         let updated = skipped.keys.reduce(text) { text, source in ManagedRules.clearSkipped(source: source, in: text) }
         Task {
-            if let error = await core.saveConfig(updated, expected: text) { rulesLoadError = error } else { await load() }
+            if let error = await core.saveConfig(updated, expected: text, undo: .named("修改规则")) { rulesLoadError = error } else { await load() }
         }
     }
 
@@ -944,12 +755,14 @@ struct InlineRuleEdit: Identifiable {
     let line: Int?
     let rule: StructuredConfig.Rule
     let snapshot: String
+    /// The profile it was read from.
+    let path: String
     var before: Int? = nil
     var isFinal: Bool { rule.isFinal }
 
     func inserting() -> InlineRuleEdit {
         var rule = StructuredConfig.Rule(); rule.policy = self.rule.policy
-        return InlineRuleEdit(line: nil, rule: rule, snapshot: snapshot, before: line)
+        return InlineRuleEdit(line: nil, rule: rule, snapshot: snapshot, path: path, before: line)
     }
 }
 
@@ -957,37 +770,32 @@ struct LocalRulesSheet: View {
     @Environment(Core.self) var core
     @Environment(\.dismiss) private var dismiss
     @State private var original = ""
+    @State private var path = ""
     @State private var text = ""
     @State private var error: String?
     @State private var saving = false
 
     var body: some View {
         let managed = ProfileKind.of(original) != .custom
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             // Named as the command that opens it: the single rule's sheet is 编辑规则.
-            SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "批量编辑规则",
+            SheetHeader(icon: Symbols.rule, title: "批量编辑规则",
                         detail: managed ? L("来源规则在原位置载入。此处编辑本地规则：位于来源规则之前的优先匹配，之后的在来源规则均未匹配时匹配") : L("自上而下匹配，命中第一条即停止"),
                         trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))
-            StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity)
+            StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity).disabled(saving)
             SheetFooter(error: error, primary: saving ? "正在保存…" : "保存", enabled: !saving && text != original, cancel: { dismiss() }, action: save)
         }
         .resizableSheet(width: 900, minWidth: 720, minHeight: 520, idealHeight: 660).interactiveDismissDisabled(saving)
-        .onAppear { original = core.readConfig(); text = original }
+        .onAppear { path = core.configPath; original = core.readConfig(); text = original }
     }
 
     private func save() {
         saving = true; error = nil
         Task {
             defer { saving = false }
-            if let message = await core.saveConfig(text, expected: original) { error = message } else { dismiss() }
+            if let message = await core.saveConfig(text, expected: original, path: path, undo: .named("批量编辑规则")) { error = message } else { dismiss() }
         }
     }
 }
 
 /// The rules table's surface: a card before macOS 26.1, none under Finder's toolbar.
-private struct RulesSurface: ViewModifier {
-    let card: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if card { content.glass() } else { content }
-    }
-}

@@ -108,7 +108,7 @@ import XCTest
         func stripes() -> [String: Bool] {
             let range = table.rows(in: table.visibleRect)
             return Dictionary((range.location..<(range.location + range.length)).compactMap { row in
-                guard let view = table.rowView(atRow: row, makeIfNecessary: false) as? NodesRowView, let name = title(page, row), !name.isEmpty else { return nil }
+                guard let view = table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView, let name = title(page, row), !name.isEmpty else { return nil }
                 return (name, view.striped)
             }, uniquingKeysWith: { a, _ in a })
         }
@@ -134,6 +134,27 @@ import XCTest
         XCTAssertEqual(table.numberOfRows, all)
         table.cancelOperation(nil); wait(0.2)
         XCTAssertTrue(table.selectedRowIndexes.isEmpty, "Esc clears the selection")
+    }
+
+    /// Nodes keep their source's order: a row pulled at goes nowhere and stays (`CardTableTests`).
+    func testARowPulledAtStays() throws {
+        let page = try open()
+        defer { page.cleanup() }
+        toTop(page.table)
+        for row in [0, 2] {
+            let rect = page.table.rect(ofRow: row), from = page.table.convert(NSPoint(x: 200, y: rect.midY), to: nil)
+            func event(_ type: NSEvent.EventType, _ by: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: from.x + by / 3, y: from.y - by), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: page.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            for by in [6, 12, 20] as [CGFloat] { NSApp.postEvent(try event(.leftMouseDragged, by), atStart: false) }
+            NSApp.postEvent(try event(.leftMouseUp, 20), atStart: false)
+            page.table.mouseDown(with: try event(.leftMouseDown, 0))
+            while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) != nil {}
+            wait(0.2)
+            XCTAssertTrue(page.table.hiddenRowIndexes.isEmpty)
+            XCTAssertEqual(page.table.rect(ofRow: row).height, rect.height)
+        }
     }
 
     func testTheRowsMenuIsThePagesOwn() throws {
@@ -167,6 +188,11 @@ import XCTest
             let room = try XCTUnwrap(page.table.enclosingScrollView).contentSize.width
             XCTAssertLessThanOrEqual(page.table.frame.width, room + 1, "\(Int(width)): the table scrolls sideways")
             XCTAssertTrue(page.table.owner?.rowsAreWhole == true, "\(Int(width)): a column came back without its cells")
+            // The drawn columns, not only their widths: narrowed past its limit, the latency column
+            // was still drawn at its wide form's width, half of it outside the page.
+            let latency = page.table.column(withIdentifier: NSUserInterfaceItemIdentifier("latency"))
+            XCTAssertLessThanOrEqual(page.table.rect(ofColumn: latency).maxX, room + 1, "\(Int(width)): the latency column is cut")
+            XCTAssertEqual(page.table.rect(ofColumn: latency).width, page.table.tableColumns[latency].width, accuracy: 0.5)
         }
         // Away: the page is kept, but hidden for good, and lets the keyboard go; a key pressed on
         // another page must not reach a node nobody sees.
@@ -195,7 +221,7 @@ import XCTest
         XCTAssertEqual(title(page, row), NodeRow.parts(of: last.name).name)
         // The pointer on the chart marks the row, and on a row the chart's reading.
         plot.hover?.id = last.id; wait(0.2)
-        XCTAssertTrue((page.table.rowView(atRow: row, makeIfNecessary: false) as? NodesRowView)?.hovering == true)
+        XCTAssertTrue((page.table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.hovering == true)
         page.table.owner?.pointer(at: -1); wait(0.1)
         XCTAssertNil(plot.hover?.id)
     }
@@ -211,6 +237,16 @@ import XCTest
         }
         XCTAssertLessThan(LatencyScale.position(30), LatencyScale.position(60))
         XCTAssertEqual(LatencyScale.position(5), 0); XCTAssertEqual(LatencyScale.position(5_000), 1)
+    }
+
+    func testTheScalesLastValueStaysClearOfTheFailedOnes() {
+        for width in stride(from: CGFloat(240), through: 1200, by: 60) {
+            let ticks = NodesPlotView.ticks(width: width)
+            for (one, next) in zip(ticks, ticks.dropFirst()) { XCTAssertGreaterThan(next.label, one.label + one.text.size().width, "\(width)") }
+            let last = ticks[ticks.count - 1]
+            XCTAssertGreaterThanOrEqual(width + NodesPlotLayout.failedGap - (last.label + last.text.size().width), 24, "\(width)")
+        }
+        XCTAssertEqual(NodesPlotView.ticks(width: 600).first?.text.string, "≤ 20 ms")
     }
 
     func testANameLosesOnlyTheFlagTheRowDraws() {

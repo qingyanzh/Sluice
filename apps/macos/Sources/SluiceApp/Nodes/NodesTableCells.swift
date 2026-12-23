@@ -9,8 +9,8 @@ import SwiftUI
 @MainActor enum RowInk {
     static let ink = NSColor(DS.ink), quiet = NSColor(DS.ink2), faint = NSColor(DS.inkFaint)
     static let track = NSColor(DS.barTrack), mark = NSColor(DS.mark), line = NSColor(DS.hairline)
-    static let slow = NSColor(Verdict.attention.latencyFill), failed = NSColor(Verdict.problem.latencyFill)
-    static let passed = NSColor(DS.hourPassed)
+    static let slow = NSColor(Verdict.attention.fill), failed = NSColor(Verdict.problem.fill)
+    static let passed = NSColor(DS.okFill)
     static let current = NSColor(AccentRole.current.color)
     static let stripe = NSColor(DS.rowStripe), hover = NSColor(DS.rowHover)
     static let selected = NSColor(DS.rowSelected), selectedIdle = NSColor(DS.rowSelectedIdle)
@@ -19,10 +19,11 @@ import SwiftUI
     static let body = DS.appKitFont(.body), name = DS.appKitFont(.body, weight: .medium)
     static let digits = DS.appKitFont(.body, monospacedDigits: true)
     static let reading = DS.appKitFont(.body, weight: .medium, monospacedDigits: true)
+    static let title = DS.appKitFont(.callout, weight: .medium)
     static let note = DS.appKitFont(.callout), tag = DS.appKitFont(.subheadline, weight: .medium)
 
     /// How long hover, selection and a new reading take to fade; at once with Reduce Motion.
-    static var fade: TimeInterval { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12 }
+    static var fade: TimeInterval { DS.fadeTime }
 }
 
 /// One line of text in a cell.
@@ -70,15 +71,18 @@ class NodesCell: NSTableCellView {
     }
 }
 
-/// A region's flag, or its letters where macOS may draw no flag (`NodeRegion.flag`), in one width so
-/// the names after it start together.
+/// A region's flag, or its letters where macOS may draw no flag (`NodeRegion.flag`), or the policy
+/// page's globe where the name says no region, in one width so the names after it start together.
 final class RegionMark: NSView {
     static let width: CGFloat = 22
-    private let text = RowText(RowInk.body, RowInk.quiet, align: .center), plate = RowFill()
+    private let text = RowText(RowInk.body, RowInk.quiet, align: .center), plate = RowFill(), globe = NSImageView()
     override init(frame: NSRect) {
         super.init(frame: frame)
         plate.color = RowInk.track; plate.radius = 3; text.lineBreakMode = .byClipping
-        addSubview(plate); addSubview(text)
+        globe.image = NSImage(systemSymbolName: Symbols.unknownRegion, accessibilityDescription: nil)
+        globe.symbolConfiguration = NSImage.SymbolConfiguration(textStyle: .body)
+        globe.contentTintColor = RowInk.quiet
+        [plate, text, globe].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isFlipped: Bool { true }
@@ -89,6 +93,7 @@ final class RegionMark: NSView {
         text.font = flag == nil ? .systemFont(ofSize: size * 0.6, weight: .semibold) : .systemFont(ofSize: size)
         text.set(flag ?? letters)
         plate.isHidden = letters.isEmpty
+        globe.isHidden = flag != nil || !letters.isEmpty
         needsLayout = true
     }
     override func layout() {
@@ -96,6 +101,7 @@ final class RegionMark: NSView {
         let height = ceil(text.fittingSize.height)
         text.frame = NSRect(x: -4, y: ((bounds.height - height) / 2).rounded(), width: bounds.width + 8, height: height)
         plate.frame = NSRect(x: 1, y: (bounds.midY - 7).rounded(), width: bounds.width - 2, height: 14)
+        globe.frame = bounds
     }
 }
 
@@ -126,7 +132,7 @@ final class UseTag: NSView {
 
 /// The node: its region's flag, its name, the traffic multiplier, the groups that use it.
 final class NodesNameCell: NodesCell {
-    static let lead: CGFloat = 16
+    static let lead = CardCell.edge
     private let region = RegionMark(), name = RowText(RowInk.name, RowInk.ink), multiplier = RowText(RowInk.note, RowInk.quiet), users = UseTag()
     override init(frame: NSRect) { super.init(frame: frame); [region, name, multiplier, users].forEach(addSubview); textField = name }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -164,7 +170,7 @@ final class NodesTextCell: NodesCell {
         setHelp("", value)
         needsLayout = true
     }
-    override func layout() { super.layout(); put(text, x: 0, width: bounds.width - 12) }
+    override func layout() { super.layout(); put(text, x: CardCell.inset, width: bounds.width - CardCell.inset - 4) }
 }
 
 final class NodeHoursView: NSView {
@@ -191,8 +197,8 @@ final class NodeHoursView: NSView {
 
 /// 24 小时可用率: the share first, then the hours.
 final class NodesUptimeCell: NodesCell {
-    static let figure: CGFloat = 44
-    static var width: CGFloat { figure + 10 + NodeHoursView.width + 24 }
+    static let figure: CGFloat = 36
+    static var width: CGFloat { CardCell.inset + figure + 10 + NodeHoursView.width + 24 }
     private let value = RowText(RowInk.digits, RowInk.quiet, align: .right), hours = NodeHoursView()
     override init(frame: NSRect) { super.init(frame: frame); addSubview(value); addSubview(hours); textField = value }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -201,8 +207,10 @@ final class NodesUptimeCell: NodesCell {
         hours.hours = day.hours
         if let availability = day.total.availability {
             // Down, so a day with a failure never reads 100%.
-            value.set(DisplayFormat.percent(availability, rounding: .down))
-            value.textColor = day.total.verdict == .ok ? RowInk.quiet : NSColor(day.total.verdict.latencyColor)
+            let figure = DisplayFormat.percent(availability, rounding: .down), none = DisplayFormat.percent(0, rounding: .down)
+            value.set(figure)
+            // At 0% the hours are all red and the latency says it failed: the figure adds no third.
+            value.textColor = day.total.verdict == .ok || figure == none ? RowInk.quiet : NSColor(day.total.verdict.color)
         } else { value.set(DisplayFormat.none); value.textColor = RowInk.faint }
         let words = NodeHourlyBars.words(day, coreRunning: coreRunning)
         setHelp("", words)
@@ -211,8 +219,8 @@ final class NodesUptimeCell: NodesCell {
     }
     override func layout() {
         super.layout()
-        put(value, x: 0, width: Self.figure)
-        hours.frame = NSRect(x: Self.figure + 10, y: (bounds.midY - NodeHoursView.height / 2).rounded(), width: NodeHoursView.width, height: NodeHoursView.height)
+        put(value, x: CardCell.inset, width: Self.figure)
+        hours.frame = NSRect(x: CardCell.inset + Self.figure + 10, y: (bounds.midY - NodeHoursView.height / 2).rounded(), width: NodeHoursView.width, height: NodeHoursView.height)
     }
 }
 
@@ -220,7 +228,7 @@ final class NodesUptimeCell: NodesCell {
 /// title. A slow bar is amber, a failed test says so in red; measured again, the last figure stays,
 /// dimmed. Under the pointer the row offers to test this node alone.
 final class NodesLatencyCell: NodesCell {
-    static let wide: CGFloat = 176, narrow: CGFloat = 92, trail: CGFloat = 14
+    static let wide: CGFloat = 182, narrow: CGFloat = 98, trail = CardCell.edge
     private let value = RowText(RowInk.reading, RowInk.ink, align: .right), track = RowFill(), bar = RowFill(), dot = RowFill()
     private let test: NSButton
     private var share: CGFloat?, shown = "", canTest = false
@@ -276,7 +284,7 @@ final class NodesLatencyCell: NodesCell {
     }
     override func layout() {
         super.layout()
-        let right = bounds.width - Self.trail, bars = bounds.width >= 140
+        let right = bounds.width - Self.trail, bars = bounds.width >= 146
         put(value, x: right - 66, width: 66)
         dot.isHidden = !(noTrip || slow && !bars)
         dot.frame = NSRect(x: right - value.fit - 12, y: (bounds.midY - 3.5).rounded(), width: 7, height: 7)
@@ -326,15 +334,15 @@ final class NodesSourceCell: NodesCell {
     }
     override func layout() {
         super.layout()
-        arrow.frame = NSRect(x: 14, y: (bounds.midY - 8).rounded(), width: 16, height: 16)
-        press.frame = NSRect(x: 8, y: 0, width: 28, height: bounds.height)
-        line.frame = NSRect(x: 36, y: 0, width: max(0, bounds.width - 36 - NodesLatencyCell.trail), height: bounds.height)
+        arrow.frame = NSRect(x: 18, y: (bounds.midY - 8).rounded(), width: 16, height: 16)
+        press.frame = NSRect(x: 12, y: 0, width: 28, height: bounds.height)
+        line.frame = NSRect(x: 40, y: 0, width: max(0, bounds.width - 40 - NodesLatencyCell.trail), height: bounds.height)
     }
 }
 
 /// A row: its stripe, the pointer on it and its selection are one rounded shape in three depths,
 /// each in place of the other; the change fades and the cells are not drawn again.
-final class NodesRowView: NSTableRowView {
+final class CardRowView: NSTableRowView {
     var striped = false { didSet { if striped != oldValue { paint(animated: false) } } }
     private(set) var hovering = false
     private let band = CALayer(), line = CALayer()
@@ -367,7 +375,7 @@ final class NodesRowView: NSTableRowView {
     }
     private func back() {
         if isFloating, backing == nil {
-            let view = NSHostingView(rootView: ZStack { PageSurface(); DS.formCard })
+            let view = NSHostingView(rootView: DS.tableGround)
             view.autoresizingMask = [.width, .height]
             view.wantsLayer = true; view.layer?.zPosition = -20
             addSubview(view, positioned: .below, relativeTo: nil)
@@ -383,8 +391,8 @@ final class NodesRowView: NSTableRowView {
         line.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         CATransaction.commit()
         backing?.frame = bounds
-        // A source's cell spans its row whatever the columns were when the system placed it.
-        for case let cell as NodesSourceCell in subviews where cell.frame != bounds { cell.frame = bounds }
+        // A head's cell spans its row whatever the columns were when the system placed it.
+        for cell in subviews where (cell is NodesSourceCell || (cell as? CardCell)?.spans == true) && cell.frame != bounds { cell.frame = bounds }
         paint(animated: false)
     }
     private func paint(animated: Bool) {

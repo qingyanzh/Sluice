@@ -84,6 +84,8 @@ pub(super) struct LocalBridge {
     in_flight: Arc<AtomicUsize>,
     cookies: Arc<Mutex<http_client::CookieJar>>,
     posts: AtomicUsize,
+    /// A trial run: what would take effect is noted there instead.
+    trial: Option<Arc<super::trial::Trial>>,
 }
 
 impl LocalBridge {
@@ -101,7 +103,11 @@ impl LocalBridge {
             in_flight: Arc::new(AtomicUsize::new(0)),
             cookies: Default::default(),
             posts: AtomicUsize::new(0),
+            trial: None,
         }
+    }
+    pub fn trying(self, trial: Option<Arc<super::trial::Trial>>) -> Self {
+        LocalBridge { trial, ..self }
     }
 }
 
@@ -119,24 +125,36 @@ impl LocalBridge {
 
 impl Bridge for LocalBridge {
     fn log(&self, level: &str, message: &str) {
+        if self.trial.is_some() {
+            return;
+        }
         log::log!(target: &format!("script:{}", self.script.name), match level { "warn" => log::Level::Warn, "error" => log::Level::Error, _ => log::Level::Info }, "{message}");
     }
 
     fn store(&self, op: &str, key: &str, value: &str) -> String {
         let scope = &self.script.path;
         if op == "read" {
-            return json!(self.store.read(scope, key)).to_string();
+            let written = self.trial.as_ref().and_then(|trial| trial.written(key));
+            return json!(written.unwrap_or_else(|| self.store.read(scope, key))).to_string();
         }
-        match serde_json::from_str::<Value>(value).ok() {
-            Some(Value::String(v)) => json!(self.store.write(scope, key, Some(v)).is_ok()).to_string(),
-            Some(Value::Null) => json!(self.store.write(scope, key, None).is_ok()).to_string(),
-            _ => "false".into(),
-        }
+        let value = match serde_json::from_str::<Value>(value).ok() {
+            Some(Value::String(v)) => Some(v),
+            Some(Value::Null) => None,
+            _ => return "false".into(),
+        };
+        let stored = match &self.trial {
+            Some(trial) => trial.write(key, value),
+            None => self.store.write(scope, key, value),
+        };
+        json!(stored.is_ok()).to_string()
     }
 
     fn notify(&self, payload: &str) -> String {
         if self.posts.fetch_add(1, Ordering::Relaxed) >= 50 {
             return "notification limit exceeded".into();
+        }
+        if let Some(trial) = &self.trial {
+            return events::requested(&self.script, payload).map(|note| trial.notify(note)).err().map(|e| e.to_string()).unwrap_or_default();
         }
         events::post(&self.script, self.router.clone(), payload).err().map(|e| e.to_string()).unwrap_or_default()
     }
@@ -150,6 +168,9 @@ impl Bridge for LocalBridge {
             }
             let router = self.router.upgrade().ok_or_else(|| anyhow!("router unavailable"))?;
             let text = |i: usize| args[i].as_str().unwrap_or("");
+            if let Some(answer) = self.trial.as_ref().and_then(|trial| trial.action(&router, operation, text(0), text(1))) {
+                return Ok(json!(answer));
+            }
             Ok(match operation {
                 "geoip" => json!(text(0).parse().ok().and_then(|ip| router.country(ip))),
                 "ipasn" => json!(text(0).parse().ok().and_then(|ip| router.asn_of(ip))),
@@ -189,9 +210,26 @@ impl Bridge for LocalBridge {
             let _ = self.sender.send((id, json!({"error":"too many HTTP requests","response":null,"data":null})));
             return;
         }
+        let noted = match self.trial.as_ref().map(|trial| (trial.clone(), trial.request(&method, &options))) {
+            Some((_, Err(refusal))) => {
+                self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                let _ = self.sender.send((id, json!({"error":refusal,"response":null,"data":null})));
+                return;
+            }
+            Some((trial, Ok(request))) => Some((trial, request)),
+            None => None,
+        };
         let (tx, router, cookies, in_flight) = (self.sender.clone(), self.router.clone(), self.cookies.clone(), self.in_flight.clone());
         let task = self.handle.spawn(async move {
-            let result = http_client::request(router, &method, &options, cookies).await;
+            let sent = || {
+                if let Some((trial, request)) = &noted {
+                    trial.sent(*request);
+                }
+            };
+            let result = http_client::request(router, &method, &options, cookies, &sent).await;
+            if let Some((trial, request)) = &noted {
+                trial.answered(*request, &result);
+            }
             in_flight.fetch_sub(1, Ordering::AcqRel);
             let _ = tx.send((id, result));
         });
@@ -369,6 +407,13 @@ pub(super) fn serve(mut input: impl Read + Send + 'static, output: impl Write + 
             Err(_) => return,
         };
         let ToWorker::Start { run, job } = message else { continue };
+        if job.kind == super::jq::KIND {
+            let Output { value, run } = super::jq::serve(&job);
+            if write_frame(&mut **out.lock(), &FromWorker::Done { value, run }).is_err() {
+                return;
+            }
+            continue;
+        }
         let rt = runtime.get_or_insert_with(|| {
             let rt = rquickjs::Runtime::new().expect("QuickJS runtime");
             rt.set_memory_limit(memory_mb * 1024 * 1024);
@@ -404,6 +449,7 @@ pub fn worker_main() -> ! {
         let _ = writeln!(std::io::stderr(), "script worker: {e:#}");
         std::process::exit(3);
     }
+    super::jq::watch();
     let memory_mb = std::env::var("SLUICE_SCRIPT_MEMORY_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
     serve(std::io::stdin(), std::io::stdout(), memory_mb);
     std::process::exit(0)

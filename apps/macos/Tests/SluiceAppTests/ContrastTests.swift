@@ -41,6 +41,28 @@ final class ContrastTests: XCTestCase {
         }
     }
 
+    private func over(_ top: NSColor, _ back: NSColor, by share: CGFloat? = nil) -> NSColor {
+        let a = share ?? top.alphaComponent
+        func mix(_ t: CGFloat, _ b: CGFloat) -> CGFloat { t * a + b * (1 - a) }
+        return NSColor(srgbRed: mix(top.redComponent, back.redComponent), green: mix(top.greenComponent, back.greenComponent),
+                       blue: mix(top.blueComponent, back.blueComponent), alpha: 1)
+    }
+
+    /// An ordinary button is seen to be one, at rest and more so pressed, on a card and on the page.
+    func testButtonsStandOffTheirGround() {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let page = resolved(DS.formPage, appearance), card = over(resolved(DS.formCard, appearance), page)
+            let rest = resolved(DS.button, appearance), pressed = resolved(DS.buttonPressed, appearance)
+            XCTAssertGreaterThanOrEqual(rest.alphaComponent, 0.07, appearance.rawValue)
+            XCTAssertGreaterThan(pressed.alphaComponent, rest.alphaComponent, appearance.rawValue)
+            for (name, ground) in [("card", card), ("page", page)] {
+                let fill = over(rest, ground)
+                XCTAssertGreaterThanOrEqual(ratio(fill, ground), 1.15, "\(name), \(appearance.rawValue)")
+                XCTAssertGreaterThanOrEqual(ratio(resolved(DS.ink, appearance), fill), 4.5, "words on it, \(name), \(appearance.rawValue)")
+            }
+        }
+    }
+
     func testTheWindowIsTheSystemColour() {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {

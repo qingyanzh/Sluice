@@ -6,9 +6,11 @@ use std::collections::HashMap;
 
 mod group;
 mod proxy;
+mod surge;
 
 pub use group::*;
 pub use proxy::*;
+pub(crate) use surge::{underlying_proxy, without_comment};
 
 #[derive(Debug, Default)]
 pub struct General {
@@ -92,6 +94,8 @@ pub struct Config {
     pub proxies: Vec<(String, ProxyDef)>,
     pub groups: Vec<GroupDef>,
     pub rules: Vec<Rule>,
+    /// `[Ruleset <name>]` sections; the rules that name one hold its lines already.
+    pub rulesets: crate::ruleset::inline::Sections,
     /// `SUBSCRIPTION-RULES,<name>[,skip=<id>|<id>]` lines: where in `rules` that
     /// subscription's rules go, and the source rules left out (by [`crate::profile_import::rule_id`]).
     pub rule_imports: Vec<(usize, String, Vec<String>)>,
@@ -163,6 +167,7 @@ impl NodeScope {
     }
 }
 
+/// The sections a profile may have. A module may bring others along; they are left out.
 const SECTIONS: [&str; 18] = [
     "General",
     "Proxy",
@@ -203,6 +208,11 @@ impl<'a> Line<'a> {
     fn pair(&self) -> Result<(&'a str, &'a str)> {
         split_kv(self.text).with_context(|| self.to_string())
     }
+}
+
+/// Whether `[section]` is one Sluice reads.
+pub(crate) fn is_section(section: &str) -> bool {
+    SECTIONS.contains(&section) || crate::ruleset::inline::section_name(section).is_some()
 }
 
 impl General {
@@ -279,6 +289,11 @@ impl General {
     }
 }
 
+/// `DOMAIN-SET:<list>` or `RULE-SET:<list>` in place of a host name in `[Host]`.
+fn is_set_key(key: &str) -> bool {
+    key.split_once(':').is_some_and(|(kind, _)| kind.eq_ignore_ascii_case("DOMAIN-SET") || kind.eq_ignore_ascii_case("RULE-SET"))
+}
+
 fn split_kv(line: &str) -> Result<(&str, &str)> {
     let (k, v) = line.split_once('=').ok_or_else(|| anyhow!("expected `key = value`"))?;
     Ok((k.trim(), v.trim()))
@@ -330,7 +345,9 @@ impl Config {
             }
             if line.text.starts_with('[') && line.text.ends_with(']') {
                 section = line.text[1..line.text.len() - 1].trim();
-                if !SECTIONS.contains(&section) {
+                if let Some(name) = crate::ruleset::inline::section_name(section) {
+                    cfg.rulesets.entry(name.to_string()).or_default();
+                } else if !SECTIONS.contains(&section) {
                     bail!("{line}: unsupported section [{section}]");
                 }
                 if section == "Node Scope" {
@@ -350,6 +367,10 @@ impl Config {
             for listen in [&mut cfg.general.http_listen, &mut cfg.general.socks5_listen].into_iter().flatten() {
                 *listen = lan_listen(listen);
             }
+        }
+        let mut linker = crate::ruleset::inline::Linker::new(&cfg.rulesets);
+        for rule in &mut cfg.rules {
+            linker.link(&mut rule.matcher)?;
         }
         cfg.source = text.to_string();
         Ok(cfg)
@@ -374,8 +395,19 @@ impl Config {
             }
             "Subscription" => self.add_subscription(line)?,
             "Host" => {
-                let (key, value) = line.pair()?;
-                self.hosts.push((key.to_string(), value.to_string()));
+                // A set's address may hold `=` itself; the value begins at ` = ` or `=server:`.
+                let (key, value) = match text.rsplit_once("server:").filter(|_| is_set_key(text)) {
+                    Some((key, servers)) => (key.trim_end().trim_end_matches('=').trim_end(), format!("server:{servers}")),
+                    None => line.pair().map(|(key, value)| (key, value.to_string()))?,
+                };
+                match (key.split_once(':').filter(|_| is_set_key(key)), value.strip_prefix("server:")) {
+                    (Some((kind, source)), Some(servers)) => self.dns_rules.push(crate::dns::RuleConfig {
+                        matcher: format!("{},{}", kind.to_ascii_uppercase(), source.trim()),
+                        servers: list(servers),
+                        outbound: None,
+                    }),
+                    _ => self.hosts.push((key.to_string(), value)),
+                }
             }
             "Node Scope" => self.add_node_scope(line)?,
             "Network DNS" => self.add_network_dns(line)?,
@@ -408,11 +440,15 @@ impl Config {
                 }
                 self.modules.push(module);
             }
-            "Map Local" => self.rewrites.local.push(crate::map_local::MapLocal::parse(text).with_context(at)?),
-            "URL Rewrite" => self.rewrites.url.push(crate::rewrite::UrlRewrite::parse(text).with_context(at)?),
-            "Header Rewrite" => self.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(text).with_context(at)?),
-            "Body Rewrite" => self.rewrites.body.push(crate::rewrite::BodyRewrite::parse(text).with_context(at)?),
-            _ => bail!("{line}: entry outside a section"),
+            "Map Local" => self.rewrites.local.extend(Some(crate::map_local::MapLocal::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
+            "URL Rewrite" => self.rewrites.url.extend(Some(crate::rewrite::UrlRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
+            "Header Rewrite" => self.rewrites.header.extend(Some(crate::rewrite::HeaderRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
+            "Body Rewrite" => self.rewrites.body.extend(Some(crate::rewrite::BodyRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
+            _ => {
+                let Some(name) = crate::ruleset::inline::section_name(section) else { bail!("{line}: entry outside a section") };
+                crate::ruleset::inline::parse_line(text).with_context(at)?;
+                self.rulesets.entry(name.to_string()).or_default().push(text.to_string());
+            }
         }
         Ok(())
     }

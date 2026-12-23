@@ -14,6 +14,8 @@ struct RuleSetStatus: Decodable, Identifiable {
     var geosite: String?
     var remote: Bool { remoteFlag ?? false }
     var entries: Int { entryCount ?? 0 }
+    /// Lines of the list that are not used.
+    var skipped: Int?
     var updated_at: Int?
     var from: String?
     var error: String?
@@ -25,7 +27,7 @@ struct RuleSetStatus: Decodable, Identifiable {
     private var uses: [Use]?
 
     enum CodingKeys: String, CodingKey {
-        case source, kind, geosite, updated_at, from, error
+        case source, kind, geosite, skipped, updated_at, from, error
         case remoteFlag = "remote", entryCount = "entries", hitCount = "hits", uses = "rules"
     }
     var id: String { "\(kind)|\(geosite ?? "")|\(source)" }
@@ -36,6 +38,15 @@ struct RuleSetStatus: Decodable, Identifiable {
 /// Rule sets a profile names, read from its text (for profiles that are not running).
 enum RuleSetSources {
     static let kinds = ["RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "GEOIP-DAT"]
+
+    /// The names of the `[Ruleset <name>]` sections: sets written in the profile, no file or address.
+    static func inlineNames(in text: String) -> Set<String> {
+        Set(text.components(separatedBy: "\n").compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("[Ruleset "), line.hasSuffix("]") else { return nil }
+            return line.dropFirst(9).dropLast().trimmingCharacters(in: .whitespaces)
+        })
+    }
 
     /// `(kind, source)` of each rule set in `[Rule]`, nested ones included, once each.
     static func sources(in text: String) -> [(kind: String, source: String)] {
@@ -93,6 +104,7 @@ struct RuleSetsView: View {
     /// switch (test VM).
     @State private var elsewhere: [RuleSetElsewhere] = []
     @State private var stoppedSources: [(kind: String, source: String)] = []
+    @State private var stoppedInline: Set<String> = []
 
     /// Rule sets the other profiles name, with the profiles that name them; the active profile's
     /// own, for when the core is not running.
@@ -100,23 +112,26 @@ struct RuleSetsView: View {
         let files = ((try? core.profiles().profileFiles()) ?? [])
         let active = core.activeProfileName
         let configPath = core.configPath
-        let (others, own) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)]) in
+        let (others, own, inline) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)], Set<String>) in
             var out: [RuleSetElsewhere] = []
             var seen = Set<String>()
             for file in files {
                 let profile = file.deletingPathExtension().lastPathComponent
                 guard profile != active, seen.insert(profile).inserted,
                       let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                for item in RuleSetSources.sources(in: text) {
+                // Another profile's section is its own, whatever this one calls a set.
+                let inline = RuleSetSources.inlineNames(in: text)
+                for item in RuleSetSources.sources(in: text) where !inline.contains(item.source) {
                     if let i = out.firstIndex(where: { $0.kind == item.kind && $0.source == item.source }) { out[i].profiles.append(profile) }
                     else { out.append(RuleSetElsewhere(kind: item.kind, source: item.source, profiles: [profile])) }
                 }
             }
-            let own = RuleSetSources.sources(in: (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? "")
-            return (out, own)
+            let text = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
+            return (out, RuleSetSources.sources(in: text), RuleSetSources.inlineNames(in: text))
         }.value
         elsewhere = others
         stoppedSources = own
+        stoppedInline = inline
     }
 
     private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
@@ -126,19 +141,12 @@ struct RuleSetsView: View {
     @State private var inspection = RuleSetsInspection()
     /// A set another page asked to show, until the page has read it.
     @State private var pendingReveal: String?
+    @State private var scrollTarget: RuleSetRowModel.ID?
     @AppStorage("ruleSets.inspector") private var showInspector = true
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("ruleSets.columns") private var savedColumns
-    @AppStorage("ruleSets.columns.width") private var savedColumnsWidth = 0.0
-    /// The columns the window is too narrow for (`TableColumnFit`).
-    @State private var fitted: Set<String> = []
-    @State private var tableWidth: CGFloat = 0
-    /// While the table is rebuilt for a new set of columns (see `DashboardRequestsView`).
-    @State private var settling = false
-    /// Bumped to build the table again from the ideal widths (`dropStaleWidths`).
-    @State private var tableGeneration = 0
 
     /// One flat table: the running profile's sets
     /// with their numbers, the stopped profile's by name, then those only other profiles name.
@@ -158,12 +166,12 @@ struct RuleSetsView: View {
                                            updated: set.updated_at.map { SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval($0))) } ?? L("未载入"),
                                            failure: set.error, uses: uses, profiles: current,
                                            shown: matches(set.source) || matches(set.label) || set.rules.contains(where: { matches($0.policy) }),
-                                           hasContent: set.updated_at != nil))
+                                           hasContent: set.updated_at != nil, skipped: set.skipped ?? 0))
             }
         } else {
             for item in stoppedSources {
                 out.append(RuleSetRowModel(id: "s|\(item.kind)|\(item.source)", kind: item.kind, source: item.source,
-                                           origin: RuleSetLabel.origin(item.source, from: nil), profiles: current, shown: matches(item.source)))
+                                           origin: RuleSetLabel.origin(item.source, from: stoppedInline.contains(item.source) ? "inline" : nil), profiles: current, shown: matches(item.source)))
             }
         }
         for item in elsewhere {
@@ -184,28 +192,17 @@ struct RuleSetsView: View {
         let all = allRows
         let rows = all.filter(\.shown)
         VStack(spacing: 0) {
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.gutter).padding(.vertical, 8) }
-            // Built once its width is known, with only the columns that fit.
-            Group {
-                if tableWidth > 0 { table(rows) } else { Color.clear }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onTableWidthChange { width in tableWidth = width; refit() }
-            // Once the width has settled: widths the table recorded at another width are rebuilt.
-            .task(id: tableWidth) { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { dropStaleWidths() } }
-            .onChange(of: savedColumns) { refit() }
-            Divider()
-            HStack {
-                if updating {
-                    ProgressView().controlSize(.mini)
-                    Text(L("正在更新规则集"))
-                }
-                Spacer()
-                Text(verbatim: Self.statusLine(shown: rows.count, all: all, searching: !filter.isEmpty)).monospacedDigit()
-            }
-            .font(DS.footnote).foregroundStyle(DS.ink2)
-            .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap) }
+            table(rows, elsewhere: all.allSatisfy(\.otherProfiles))
+                .overlay { if rows.isEmpty { emptyState } }
+                .tablePage {
+                    if updating {
+                        ProgressView().controlSize(.mini)
+                        Text(L("正在更新规则集"))
+                    }
+                } count: { Text(verbatim: Self.statusLine(shown: rows.count, all: all, searching: !filter.isEmpty)) }
         }
+        .background(PageSurface())
         .paneHeader {
             PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
@@ -249,6 +246,7 @@ struct RuleSetsView: View {
     private func revealPending(_ rows: [RuleSetRowModel]) {
         guard let id = pendingReveal, rows.contains(where: { $0.id == id }) else { return }
         selection = [id]
+        scrollTarget = id
         pendingReveal = nil
     }
 
@@ -282,152 +280,70 @@ struct RuleSetsView: View {
         }
     }
 
-    /// The columns and the order they give way: the profiles first, then the
-    /// origin, the rules that use the set and the entry count; the set, its hits and its update
-    /// (where a failure shows) never hide. The four that stay fit the narrowest window (about
-    /// 680 pt of table); the set's name takes what a wider window adds.
-    static let columns = TableColumnFit(columns: [
-        .init(id: "name", ideal: 280),
-        .init(id: "origin", ideal: 140, hide: 2),
-        .init(id: "entries", ideal: 76, hide: 4),
-        .init(id: "hits", ideal: 64),
-        .init(id: "updated", ideal: 112),
-        .init(id: "uses", ideal: 160, hide: 3),
+    /// The columns; on a narrow page the profiles go first, then the origin, the rules that use the
+    /// set, the entry count and the type; the set, its hits and its update (where a failure shows)
+    /// never do. `elsewhere`: every set is another profile's, which the status line says once.
+    private static func columns(elsewhere: Bool) -> [CardColumn<RuleSetRowModel>] { [
+        CardColumn("name", "规则集", width: 260, min: 200, fills: true) { row in
+            HStack(spacing: 8) {
+                Text(RuleSetLabel.file(row.source)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
+                // A set only other profiles use says whose it is in the column that never hides, in
+                // words, not as a rule type (“OTHER PROFILES” in English).
+                if row.otherProfiles, !elsewhere { Text(L("其他配置")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
+            }
+            .appHelp(row.otherProfiles ? [row.source, String(format: L("用于配置：%@"), row.profiles)].joined(separator: "\n") : row.source)
+        },
+        CardColumn("kind", "类型", width: 110, min: 96, max: 160, hide: 5) { row in RuleTypeTag(type: row.kind) },
+        CardColumn("origin", "来源", width: 140, min: 80, max: 240, hide: 2) { row in
+            Text(row.origin).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+        },
+        CardColumn("entries", "条目", width: 72, min: 64, max: 120, trailing: true, hide: 4) { row in
+            Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit().foregroundStyle(row.entries == nil ? DS.inkFaint : DS.ink2).lineLimit(1)
+        },
+        CardColumn("hits", "命中", width: 64, min: 56, max: 110, trailing: true) { row in
+            Text(row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
+                .foregroundStyle(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2).lineLimit(1)
+        },
+        CardColumn("updated", "状态", width: 124, min: 112, max: 180) { row in
+            if let word = row.health.word {
+                // The old content still in use is attention; none at all is a problem.
+                HStack(spacing: 4) {
+                    Circle().fill(row.health.verdict.fill).frame(width: 7, height: 7)
+                    Text(word).foregroundStyle(DS.ink).lineLimit(1)
+                }
+                .appHelp(row.health.reason ?? "")
+            } else {
+                // Without figures this column, which never hides, says why: “—” alone could be a set
+                // that did not load.
+                Text(row.updated ?? row.absence.word).foregroundStyle(DS.ink2).lineLimit(1).appHelp(row.updated == nil ? row.absence.reason : "")
+            }
+        },
+        CardColumn("uses", "规则与策略", width: 160, min: 120, max: 360, hide: 3) { row in
+            Text(row.uses ?? DisplayFormat.none).foregroundStyle(row.uses == nil ? DS.inkFaint : DS.ink).lineLimit(1).truncationMode(.tail)
+        },
         // Profile names whole (cut at 1792 beside a wide column of “—”).
-        .init(id: "profiles", ideal: 180, hide: 1),
-    ])
-    private static func ideal(_ id: String) -> CGFloat { columns.columns.first { $0.id == id }?.ideal ?? 60 }
+        CardColumn("profiles", "配置", width: 180, min: 72, max: 320, hide: 1) { row in
+            Text(row.profiles).foregroundStyle(DS.ink2).lineLimit(1)
+        },
+    ] }
 
-    private var fittedColumns: FittedColumns<RuleSetRowModel> {
-        FittedColumns(stored: FittedColumns.decode(savedColumns), fitted: fitted)
-    }
-    /// The table's customization: people's, with what does not fit hidden.
-    private var columnCustomization: Binding<TableColumnCustomization<RuleSetRowModel>> {
-        Binding(get: { fittedColumns.shown },
-                set: { if !settling { savedColumns = FittedColumns.encode(fittedColumns.receiving($0)); savedColumnsWidth = tableWidth } })
-    }
-    /// Widths recorded at another table width no longer fill it (`FittedColumns.isStale`).
-    private func dropStaleWidths() {
-        guard tableWidth > 0, FittedColumns<RuleSetRowModel>.isStale(recordedAt: savedColumnsWidth, width: tableWidth) else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(FittedColumns<RuleSetRowModel>.decode(savedColumns), ids: Self.columns.columns.map(\.id)))
-        savedColumnsWidth = tableWidth
-        tableGeneration += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
-    }
-    private func refit() {
-        guard tableWidth > 0 else { return }
-        let stored = FittedColumns<RuleSetRowModel>.decode(savedColumns)
-        let next = Self.columns.hidden(width: tableWidth) { stored[visibility: $0] }
-        guard next != fitted else { return }
-        settling = true
-        savedColumns = FittedColumns.encode(FittedColumns.visibilityOnly(stored, ids: Self.columns.columns.map(\.id)))
-        fitted = next
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { settling = false }
+    private func table(_ rows: [RuleSetRowModel], elsewhere: Bool) -> some View {
+        CardTable(name: "ruleSets", label: "规则集", rows: rows, columns: Self.columns(elsewhere: elsewhere), selection: $selection, savedColumns: $savedColumns, active: pageActive, scrollTarget: $scrollTarget,
+                  typeSelect: { RuleSetLabel.file($0.source) },
+                  menu: { ids in ids.isEmpty ? nil : (Self.rowMenu, commands(rows.filter { ids.contains($0.id) })) })
     }
 
-    private func nameMinimum(_ rows: [RuleSetRowModel]) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-        let widest = rows.map { row in
-            (RuleSetLabel.file(row.source) as NSString).size(withAttributes: [.font: font]).width + (row.otherProfiles ? 150 : 90)
-        }.max() ?? 180
-        let room = tableWidth - Self.columns.columns.filter { $0.id != "name" && !fitted.contains($0.id) }.reduce(0) { $0 + $1.ideal } - 60
-        return max(180, min(widest.rounded(.up), room))
-    }
-
-    private func table(_ rows: [RuleSetRowModel]) -> some View {
-        Table(rows, selection: $selection, columnCustomization: columnCustomization) {
-            TableColumn("规则集") { row in
-                HStack(spacing: 8) {
-                    RuleTypeTag(type: row.kind)
-                    Text(RuleSetLabel.file(row.source)).cellForeground(row.otherProfiles ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
-                    // A set only other profiles use says whose it is in the column that never
-                    // hides (it read “—” with no label once 配置 gave way).
-                    // Words, not a rule type: the small grey label without the code face and capitals
-                    // (“OTHER PROFILES” in English).
-                    if row.otherProfiles {
-                        Text(L("其他配置")).font(DS.footnote).cellForeground(DS.ink2, soft: true).lineLimit(1).fixedSize()
-                    }
-                }
-                .appHelp(row.otherProfiles ? [row.source, String(format: L("用于配置：%@"), row.profiles)].joined(separator: "\n") : row.source)
-            }
-            // Its minimum follows the longest name (with its tags) while the other columns keep
-            // theirs: a table reads the ideal width only when built, and kept long names cut at
-            // full width.
-            .width(min: nameMinimum(rows), ideal: fittedColumns.filling("name", in: Self.columns, width: tableWidth))
-            .customizationID("name").disabledCustomizationBehavior(.visibility)
-            TableColumn("来源") { row in
-                Text(row.origin).cellForeground(DS.ink2, soft: true).lineLimit(1).truncationMode(.middle)
-            }
-            .width(min: 80, ideal: Self.ideal("origin"), max: 240).customizationID("origin")
-            TableColumn("条目") { row in
-                Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
-                    .cellForeground(row.entries == nil ? DS.inkFaint : DS.ink2)
-            }
-            .width(min: 56, ideal: Self.ideal("entries"), max: 110).alignment(.trailing).customizationID("entries")
-            TableColumn("命中") { row in
-                Text(row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
-                    .cellForeground(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2, soft: true)
-            }
-            .width(min: 48, ideal: Self.ideal("hits"), max: 100).alignment(.trailing).customizationID("hits")
-            TableColumn("更新") { row in
-                if let word = row.health.word {
-                    // The old content still in use is attention; none at all is a problem.
-                    HStack(spacing: 4) {
-                        Circle().fill(row.health.verdict.fill).frame(width: 7, height: 7)
-                        Text(word).cellForeground(DS.ink).lineLimit(1)
-                    }
-                    .padding(.leading, 12)
-                    .appHelp(row.health.reason ?? "")
-                } else {
-                    Text(row.updated ?? DisplayFormat.none).cellForeground(row.updated == nil ? DS.inkFaint : DS.ink2, soft: true).lineLimit(1).padding(.leading, 12)
-                }
-            }
-            // A gap after the right-aligned 命中 figures (they touched the update word).
-            .width(min: 108, ideal: Self.ideal("updated") + 12, max: 172).customizationID("updated")
-            TableColumn("规则与策略") { row in
-                Text(row.uses ?? DisplayFormat.none).cellForeground(row.uses == nil ? DS.inkFaint : DS.ink).lineLimit(1).truncationMode(.tail)
-            }
-            .width(min: 120, ideal: Self.ideal("uses"), max: 360).customizationID("uses")
-            TableColumn("配置") { row in
-                Text(row.profiles).cellForeground(DS.ink2, soft: true).lineLimit(1)
-            }
-            .width(min: 72, ideal: Self.ideal("profiles"), max: 320).customizationID("profiles")
+    @ViewBuilder private var emptyState: some View {
+        if filter.isEmpty {
+            EmptyState(icon: Pane.ruleSets.icon, title: "暂无规则集", detail: "规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处")
+        } else {
+            EmptyState.noSearchMatch("无匹配的规则集") { filter = "" }
         }
-        .contextMenu(forSelectionType: RuleSetRowModel.ID.self) { ids in
-            if !ids.isEmpty {
-                ContextCommands(Self.rowMenu, commands(rows.filter { ids.contains($0.id) }))
-            }
-        }
-        .font(DS.body)
-        .environment(\.defaultMinListRowHeight, DS.tableRowHeight)
-        .alternatingRowBackgrounds(TableStripes.shown(rows.count))
-        .overlay {
-            if rows.isEmpty {
-                if filter.isEmpty {
-                    ContentUnavailableView {
-                        EmptyLabel(L("暂无规则集"), "list.bullet.rectangle")
-                    } description: {
-                        Text(L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处")).foregroundStyle(DS.ink2)
-                    }
-                } else {
-                    ContentUnavailableView {
-                        EmptyLabel(L("暂无匹配的规则集"), "magnifyingglass")
-                    } description: {
-                        Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-                    } actions: {
-                        Button(L("清除搜索")) { filter = "" }
-                    }
-                }
-            }
-        }
-        // A new set of fitted columns builds a new table (see `DashboardRequestsView.table`).
-        .id(TableIdentity(fitted: fitted, generation: tableGeneration))
     }
 
     @ViewBuilder private var toolbarItems: some View {
         PageItem("ruleSets.update") {
-            Button(action: updateAll) { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
+            Button(action: updateAll) { Label("全部更新", systemImage: Symbols.refresh) }
                 .actionHelp("全部更新", detail: updating ? "正在更新…" : core.state != .running ? "内核运行时才能更新规则集"
                             : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
                 .disabled(updating || core.state != .running)
@@ -435,7 +351,7 @@ struct RuleSetsView: View {
     }
 
     /// A rule set's menu: its address, and the rule that reads it on the rules page.
-    static let rowMenu: [CommandEntry] = [.command(.updateNow), .separator, .command(.copyRuleSetAddress), .command(.showRule)]
+    static let rowMenu: [CommandEntry] = [.command(.updateNow), .separator, .command(.showRule), .separator, .command(.copyRuleSetAddress)]
 
     /// What a set's menu and the inspector can do with `chosen` (the system gives a row's menu
     /// the selection when the row is in it, else the row alone).
@@ -496,8 +412,15 @@ struct RuleSetRowModel: Identifiable, Hashable {
     var shown = true
     /// Only other profiles name it: it is not in effect here (no numbers), and the page says so.
     var otherProfiles: Bool { id.hasPrefix("o|") }
+    /// Why it has no figures: another profile's, or the core that would count them does not run.
+    var absence: (word: String, reason: String) {
+        otherProfiles ? (L("未使用"), L("当前配置未使用此规则集，没有载入，也不统计命中"))
+            : (L("未运行"), L("Sluice 未运行，启动后载入并统计命中"))
+    }
     /// A copy was loaded once, so a failed update still leaves content in use.
     var hasContent = true
+    /// Lines of the list that are not used: a type Sluice does not support, or not a rule.
+    var skipped = 0
     /// The last update as every page words it (`FetchHealth`).
     var health: FetchHealth { FetchHealth(failure: failure, hasContent: hasContent) }
 }
@@ -515,13 +438,14 @@ enum RuleSetLabel {
     /// Where it comes from: the host of a remote set, "本地文件" for a path, and whether the
     /// copy in use came from the network, the cache or the GeoSite database.
     static func origin(_ source: String, from: String?) -> String {
+        if from == "inline" { return L("写在配置中") }
+        if from == "builtin" || (from == nil && ["LAN", "SYSTEM"].contains(source)) { return L("内置") }
         let place = URL(string: source)?.host ?? L("本地文件")
         let read: String? = switch from {
         case "database": L("GeoSite 数据库")
         case "cache": L("本地缓存")
         case "network": L("已下载")
         case "signed": L("签名镜像")
-        case "builtin": L("内置")
         case "file": nil
         case let other?: other
         case nil: nil
@@ -575,11 +499,7 @@ struct RuleSetsInspectorPane: View {
             // The page's own empty state is enough (two empty states side by side).
             Color.clear
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("未选择规则集"), "sidebar.right")
-            } description: {
-                Text(L("选择规则集以查看内容、来源与引用")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection("未选择规则集", detail: "选择规则集以查看内容、来源与引用")
         }
     }
 
@@ -587,10 +507,13 @@ struct RuleSetsInspectorPane: View {
         Form {
             Section {
                 HStack(spacing: DS.gap) {
-                    ObjectSymbol(symbol: "list.bullet.rectangle", header: true)
+                    ObjectSymbol(symbol: Symbols.ruleSet, header: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: RuleSetLabel.file(row.source)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
                         Text(verbatim: row.kind).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
+                        if row.entries == nil {
+                            Text(verbatim: row.absence.reason).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .padding(.vertical, 4)
@@ -598,7 +521,7 @@ struct RuleSetsInspectorPane: View {
                     // The catalogue's short reason; the core's raw text (an HTML error page
                     // at times) only on hover.
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(word, systemImage: row.health.symbol)
+                        Label(word, systemImage: row.health.verdict.mark)
                             .font(DS.bodyStrong).foregroundStyle(row.health.verdict.color)
                         Text(verbatim: [row.health.kind == .incomplete ? L("仍在使用上次的内容") : nil, row.health.reason].compactMap { $0 }.joined(separator: L("。")))
                             .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
@@ -609,6 +532,10 @@ struct RuleSetsInspectorPane: View {
             }
             Section(L("条目与命中")) {
                 LabeledContent("条目", value: row.entries.map { L("\(DisplayFormat.count($0)) 条") } ?? DisplayFormat.none)
+                if row.skipped > 0 {
+                    LabeledContent("不支持的行", value: L("\(DisplayFormat.count(row.skipped)) 条"))
+                        .appHelp(L("这些行的规则类型不受支持或格式有误，已跳过，其余条目照常匹配"))
+                }
                 LabeledContent("命中", value: row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none)
                     .appHelp(core.state == .running ? L("本次内核运行以来") : L("内核运行时统计"))
                 LabeledContent("更新于", value: row.updated ?? DisplayFormat.none)

@@ -161,13 +161,14 @@ struct ProfileHistorySheet: View {
     @State private var hovered: URL?
     @State private var old = ""
     @State private var current = ""
+    @State private var path = ""
     @State private var error: String?
     @State private var busy = false
 
     private var profile: URL { URL(fileURLWithPath: core.configPath) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "clock.arrow.circlepath", title: "历史版本",
                         detail: "每次保存配置前将保留原版本，最多 50 个。恢复前也将保留当前版本，可再次恢复",
                         trailing: entries.isEmpty ? nil : String(format: L("%lld 个版本"), entries.count))
@@ -187,10 +188,7 @@ struct ProfileHistorySheet: View {
             }
             if entries.isEmpty {
                 // Nothing to restore: one button that closes it (as the references sheet).
-                HStack {
-                    Spacer()
-                    Button("完成") { dismiss() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
-                }
+                SheetDoneFooter { dismiss() }
             } else {
                 SheetFooter(error: error, primary: busy ? "正在恢复…" : "恢复此版本", enabled: selected != nil && !busy && old != current,
                             cancel: { dismiss() }, action: restore)
@@ -298,6 +296,7 @@ struct ProfileHistorySheet: View {
     }
 
     private func load() {
+        path = core.configPath
         current = core.readConfig()
         entries = ProfileHistory.entries(for: profile)
         select(entries.first)
@@ -320,12 +319,12 @@ struct ProfileHistorySheet: View {
     }
 
     private func restore() {
-        let text = old, expected = current
+        let text = old, expected = current, path = path
         busy = true
         Task {
             defer { busy = false }
             // A normal checked save: the core validates it, and the current text is kept first.
-            if let failure = await core.saveConfig(text, expected: expected) { error = failure; return }
+            if let failure = await core.saveConfig(text, expected: expected, path: path, undo: .named("恢复历史版本")) { error = failure; return }
             dismiss()
         }
     }

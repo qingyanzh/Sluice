@@ -55,7 +55,7 @@ struct LatencyReading: Equatable {
     var color: Color {
         switch state {
         case .normal: DS.ink
-        case .judged(let verdict): verdict.latencyColor
+        case .judged(let verdict): verdict.color
         case .none: DS.ink2
         case .noRoundTrip, .testing: DS.ink2
         }
@@ -83,16 +83,16 @@ struct LatencyCell: View {
         }
         let timeout = LatencyClassification(milliseconds: milliseconds) == .timeout
         HStack(spacing: 4) {
-            if let verdict { Circle().fill(verdict.latencyFill).frame(width: 7, height: 7) }
+            if let verdict { Circle().fill(verdict.fill).frame(width: 7, height: 7) }
             // Passed without a round trip: a neutral dot, apart from "—" before any test.
             // In the selection-aware ink: on a selected row it turns white with the words (it
             // nearly vanished on the blue).
             else if reading.state == .noRoundTrip { Circle().fill(SelectionInk(base: DS.ink2)).frame(width: 7, height: 7) }
             Text(verbatim: reading.text).monospacedDigit().lineLimit(1)
-                .cellForeground(timeout ? DS.latencyFailed : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
+                .cellForeground(timeout ? Verdict.problem.color : verdict != nil ? DS.ink : reading.state == .testing || reading.state == .noRoundTrip ? DS.ink2 : DS.inkFaint)
         }
         .latencyRefreshing(reading)
-        .animation(.easeOut(duration: 0.2), value: testing)
+        .motion(DS.highlight, value: testing)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(reading.spoken)
         .appHelp(Self.help(reading, absence: absence))
@@ -125,7 +125,7 @@ extension View {
     /// A reading being measured again: kept, dimmed. One place for every reading shown
     /// (table, node and group inspectors).
     func latencyRefreshing(_ reading: LatencyReading) -> some View {
-        opacity(reading.refreshing ? 0.55 : 1).animation(.easeOut(duration: 0.2), value: reading.refreshing)
+        opacity(reading.refreshing ? 0.55 : 1).motion(DS.highlight, value: reading.refreshing)
     }
 }
 

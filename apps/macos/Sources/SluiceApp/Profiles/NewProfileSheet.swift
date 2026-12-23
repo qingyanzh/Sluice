@@ -66,7 +66,7 @@ struct NewProfileSheet: View {
                     .contentTransition(.opacity)
             }
             FormSection("名称") {
-                QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")).foregroundStyle(DS.inkFaint))
+                QuietTextField(text: $name, prompt: Text(L("例如 工作、旅行")).foregroundStyle(DS.ink2))
                     .textFieldStyle(.plain).font(DS.body)
                     .padding(.horizontal, 12).frame(height: 36)
                     .accessibilityLabel(L("配置名称"))
@@ -113,7 +113,7 @@ struct NewProfileSheet: View {
 
             if libraryEmpty {
                 FormSection("订阅", note: "节点库为空，先添加一个订阅，之后可在“节点”页继续添加") {
-                    QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…").foregroundStyle(DS.inkFaint))
+                    QuietTextField(text: $subscription, prompt: Text(verbatim: "https://…").foregroundStyle(DS.ink2))
                         .textFieldStyle(.plain).font(DS.code)
                         .padding(.horizontal, 12).frame(height: 36)
                         .accessibilityLabel(L("订阅地址"))
@@ -127,7 +127,7 @@ struct NewProfileSheet: View {
         // the content's height (a long subscription list scrolls instead of leaving the screen).
         .fittedSheet(width: 620)
         .disabled(busy).interactiveDismissDisabled(busy)
-        .animation(DS.spring, value: mode)
+        .motion(DS.spring, value: mode)
         .onAppear { mode = initialMode }
         .task { if core.catalogNodes.isEmpty { await core.loadNodeCatalog() } }
     }
@@ -297,7 +297,7 @@ private struct SingleNodePicker: View {
             SheetFooter(error: nil, primary: "完成", enabled: true, cancel: { dismiss() }) {
                 choice.nodes = picked
                 dismiss()
-            }.padding(DS.sheetInset)
+            }.sheetFooterEdges()
         }
         .resizableSheet(width: 560, minWidth: 480, minHeight: 480, idealHeight: 620, inset: false)
         .onAppear { picked = choice.nodes }
@@ -375,7 +375,7 @@ struct CompactSegmented<T: Hashable>: View {
 
     var body: some View {
         // The system's segmented control, as every other switch between views.
-        Picker("", selection: $selection.animation(DS.spring)) {
+        Picker("", selection: $selection.animation(DS.motion(DS.spring))) {
             ForEach(options, id: \.0) { value, title in Text(title).tag(value) }
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize().neutralSegments()

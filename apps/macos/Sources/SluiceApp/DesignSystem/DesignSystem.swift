@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import SluiceMenuKit
+import SluicePalette
 
 // Sluice's design system: colour levels, type, surfaces, buttons, alerts and empty states.
 // Every view in the app draws from these; nothing else defines colours or surfaces.
@@ -22,10 +23,13 @@ enum DS {
     /// The native tables on a card (the nodes page): a node's row, and its source's above it.
     static let cardRowHeight: CGFloat = 32
     static let cardGroupHeight: CGFloat = 40
+    /// The panel's live lists hold thousands of rows and are read by the screenful: closer rows.
+    static let panelRowHeight: CGFloat = 26
     /// How far a row's stripe, hover and selection stay from the card's edge.
     static let cardRowInset: CGFloat = 8
-    /// A page's margin beside its cards, tighter where the inspector leaves it little room.
-    static func pageMargin(_ width: CGFloat) -> CGFloat { width < 700 ? 16 : 24 }
+    /// A page's margin beside its cards. The same with and without an inspector: with two, the
+    /// title jumped sideways from page to page.
+    static let pageMargin: CGFloat = 20
     /// What a table row adds around its cells (SwiftUI's `Table`, measured): a cell this much
     /// shorter than a row height makes the row that high.
     static let tableRowPadding: CGFloat = 8
@@ -33,6 +37,8 @@ enum DS {
     /// It makes the window no narrower than 1120, so names keep their tags and readings beside an
     /// open inspector.
     static let pageMinWidth: CGFloat = 568
+    /// Below this a list folds a column under another (出口守护): its 620 pt and the margins round it.
+    static let pageNarrowBelow: CGFloat = 700
     /// What the page's column asks of the split view. macOS 26 adds an open inspector to it twice,
     /// once for the page and once for the window: the columns came out 348 pt wider than the window
     /// and, centred in it, put the sidebar past its left edge (seen in a real window on GitHub's
@@ -72,38 +78,23 @@ enum DS {
     /// Hover and selection: a tint fading in or out. Short and without overshoot, so moving
     /// along a list or a row of buttons feels immediate (`rowHighlight`, every button style).
     static let highlight = Animation.easeOut(duration: 0.15)
+    /// The same two in AppKit's terms, in seconds: a tint fading, and rows or a view moving.
+    @MainActor static var fadeTime: TimeInterval { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.15 }
+    @MainActor static var moveTime: TimeInterval { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.3 }
+    /// The animation, or none with Reduce Motion (System Settings › Accessibility › Display).
+    @MainActor static func motion(_ animation: Animation) -> Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : animation
+    }
 
-    // MARK: Slate & Sapphire palette
+    // MARK: Colours
     //
-    // Every colour is defined in OKLCH and converted once (lightness, chroma, hue). One cool
-    // slate hue (H 258) runs through every neutral, the backgrounds and the inks alike, in even
-    // lightness steps, so layers read as one family; sapphire is the single action colour;
-    // state colours share one lightness and chroma band per mode, so none shouts. Text colours
-    // hold 4.5:1 on every surface they sit on; chart series were checked for colour-blind
-    // separation.
-    //
-    //   layer        light      dark       OKLCH L light / dark
-    //   page         #ECEFF3    #0E1114    0.950 / 0.175   window background
-    //   sheet        #F0F2F5    #131519    0.960 / 0.195   dialogs and popovers
-    //   surface      #F6F8FA    #171A1E    0.978 / 0.215   cards and lists
-    //   field        #F9FAFC    #1B1E22    0.985 / 0.235   dialog inputs and choices
-    //   well         #E8EBEF    #202328    0.938 / 0.255   grouped content inside a card
-    //   wellStrong   #DFE3E9    #282C31    0.915 / 0.290   hover, pressed
-    //   ink          #1D232C    #E9EBEF    titles, labels, every number
-    //   ink2         #5A5F66    #9AA2B3    descriptions, details, units, hints
-    //   inkFaint     #8C9096    #6E7480    empty and unavailable
-    //   accent       #3464C1    #84ACF5    action, selection, current page, proxied traffic
-    //   ok           #1E7B22    #62D860    a check passed, health
-    //   warn         #9C5E07    #EFB05C    needs attention
-    //   fail         #C93B36    #F47A75    failure, blocked
-    //   info         #526C85    #A1BBD3    information, distinct from the accent
-    //   teal / violet / magenta            categories: direct, identity, requests
-    //
-    // State colours colour text and dots, and fill a surface only for a real alert.
+    // Two inks for words and a third for what is empty or unavailable; one theme blue; green, orange
+    // and red for how something is doing (`StatusPalette`); neutral greys for every ground. The
+    // values are written once, at the tokens below.
 
     /// Sluice's sapphire, the released 2.1.8's: the theme blue
     /// whatever accent the system has, applied to every window with `.tint(DS.accent)`.
-    static let accent = tone(light: 0x3464C1, dark: 0x7DA2FF)
+    static let accent = Color(nsColor: StatusPalette.accent.color)
     /// The theme blue as a fill under white text (2.1.8's): deeper in dark mode, where the text
     /// blue is too light to carry white.
     static let accentSolid = tone(light: 0x3262BF, dark: 0x4A72DE)
@@ -136,26 +127,23 @@ enum DS {
     /// which measures two: #262626 and #6B6B6B): descriptions, details under a name, other
     /// columns, units, read-only values, hints. Still above 4.5:1. The 2.1.8 ink between this
     /// and the title's (#454A52) is gone: with three near-black inks every line read alike.
-    static let ink2 = tone(light: 0x646464, dark: 0x9E9E9E, contrast: (0x404040, 0xC8C8C8))
+    static let ink2 = tone(light: 0x646464, dark: 0xAAAAAA, contrast: (0x404040, 0xC8C8C8))
+    /// `ink2` on a selected row's wash, where it would fall under 4.5:1 in dark.
+    static let ink2Chosen = tone(light: 0x505058, dark: 0xC8CAD2, contrast: (0x303030, 0xE0E0E0))
     /// Empty and unavailable: a "—" with nothing behind it, a step not reached, a switch that is
     /// off (Duet's disabled rows measure #939393). Never for words that must be read.
     static let inkFaint = tone(light: 0x9B9B9B, dark: 0x6E6E6E, contrast: (0x6E6E6E, 0x9E9E9E))
     /// Border of secondary buttons and fields: visible enough to read as clickable.
     static let stroke = Color.primary.opacity(0.14)
 
-    /// Verdict colours: the desktop card's (`WidgetTone`), in words and in fills alike, one value
-    /// per appearance (the system's bright red, orange and green read too loud; the
-    /// card's quota ring red, amber and guard green are the ones to keep). Views take them
-    /// through `Verdict.color` and `.fill`; a latency's red is the menu bar's (`latencyPoor`).
-    static let ok = tone(light: 0x1E7B22, dark: 0x62D860)
-    static let okFill = ok
-    static let warn = tone(light: 0xD08A1E, dark: 0xF1B866)
-    static let warnFill = warn
-    static let fail = tone(light: 0xC93B36, dark: 0xF47A75)
-    static let failFill = fail
-    static let latencyGood = tone(light: 0x34A05A, dark: 0x5CC884)
-    static let latencySlow = tone(light: 0xD08A1E, dark: 0xF1B866)
-    static let latencyFailed = tone(light: 0xC93B36, dark: 0xF47A75)
+    /// How something is doing, in words and in fills (`StatusPalette`). Views take them through
+    /// `Verdict.color` and `.fill`; a latency is judged in the same colours.
+    static let ok = Color(nsColor: StatusPalette.okText.color)
+    static let okFill = Color(nsColor: StatusPalette.okFill.color)
+    static let warn = Color(nsColor: StatusPalette.warnText.color)
+    static let warnFill = Color(nsColor: StatusPalette.warnFill.color)
+    static let fail = Color(nsColor: StatusPalette.failText.color)
+    static let failFill = Color(nsColor: StatusPalette.failFill.color)
     /// The unfilled part of every quota bar and ring (account quotas, subscription traffic) and
     /// of the token usage share bars (source, model, account):
     /// one light grey, whatever colour the fill is, so the remainder reads as neutral track.
@@ -176,19 +164,17 @@ enum DS {
         }
         // The verdict red (the card's ring), a little deeper as the quota runs out.
         return Color(nsColor: NSColor(name: nil) { appearance in
-            let v: UInt32 = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0xF47A75 : 0xC93B36
+            let tone = StatusPalette.failFill
+            let v = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? tone.dark : tone.light
             func c(_ shift: UInt32) -> CGFloat { shade(CGFloat((v >> shift) & 0xFF) / 255) }
             return NSColor(srgbRed: c(16), green: c(8), blue: c(0), alpha: 1)
         })
     }
 
-    /// Category hue: the system teal.
-    static let teal = Color(nsColor: .systemTeal)
-
     /// Chart series in a fixed order: system colours.
     static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
     /// Chart marks that are not chosen: a neutral grey, so the chosen one in the accent is the only
-    /// colour. No colour is ever faded into a second one (a red faded to pink, a blue
+    /// colour. A colour is not faded into a second one (a red faded to pink, a blue
     /// faded to pale blue, both rejected).
     static let chartRest = Color.primary.opacity(0.16)
     /// A bar's or ring's empty track: neutral grey, the same under every fill colour.
@@ -199,6 +185,11 @@ enum DS {
     static let wellStrong = Color(nsColor: .tertiarySystemFill)
     /// A control's resting fill: the system's.
     static let control = Color(nsColor: .quaternarySystemFill)
+    /// A push button's resting and pressed fill: the system's second and first fills (8% and 10%
+    /// of black or white). The two under them (3% and 5%) left a button on a white card reading
+    /// as bare words.
+    static let button = Color(nsColor: .secondarySystemFill)
+    static let buttonPressed = Color(nsColor: .systemFill)
     /// A selection on the page: the system's.
     static let selectionOnPage = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
     /// A selection on a card: the system's.
@@ -246,10 +237,6 @@ enum DS {
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
     static let floating = Color(nsColor: .windowBackgroundColor)
-    /// Every other row of a long table: a shade under the card, never a stripe of colour.
-    static let zebra = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.025) : NSColor.black.withAlphaComponent(0.028)
-    })
     /// Sheets: the settings pages' light grey (`formPage`), their fields and panels white on it
     /// (`FormCardField`, `onFormCard`), as every form in the app (“有的弹窗还是白色
     /// 背景 灰色框”; a white sheet with the system's grey-edged fields read as another app).
@@ -262,14 +249,22 @@ enum DS {
         let alpha: CGFloat = DS.increasedContrast(a) ? 0.35 : 0.075
         return a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(alpha) : NSColor.black.withAlphaComponent(alpha)
     })
-    // MARK: Rows of a table on a card
-    static let rowStripe = Color(nsColor: rowTone(light: 0.038, dark: 0.042))
+    // MARK: Rows of a table
+    /// Between a table's titles and its first row, so a selected first row does not touch the line.
+    static let tableLead: CGFloat = 4
+    static let tableFooter: CGFloat = 28
+    /// The system sets a borderless menu's title in by this much (measured on macOS 27.2).
+    static let borderlessMenuInset: CGFloat = 3
+    /// A table's ground and every second row: the system's own pair, as Finder's list. In dark the
+    /// ground is deeper than the page's, so the inspector beside it stands forward.
+    static let tableGround = Color(nsColor: .alternatingContentBackgroundColors[0])
+    static let rowStripe = Color(nsColor: .alternatingContentBackgroundColors[1])
     static let rowHover = Color(nsColor: rowTone(light: 0.075, dark: 0.09))
     /// The selected row: a wash of the theme blue, so the row's own colours (a flag, a failure)
     /// stay readable; grey while the window is not in front, as the system's.
     static let rowSelected = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x7D / 255, green: 0xA2 / 255, blue: 1, alpha: 0.17)
-            : NSColor(srgbRed: 0x34 / 255, green: 0x64 / 255, blue: 0xC1 / 255, alpha: 0.11)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x7D / 255, green: 0xA2 / 255, blue: 1, alpha: 0.27)
+            : NSColor(srgbRed: 0x34 / 255, green: 0x64 / 255, blue: 0xC1 / 255, alpha: 0.17)
     })
     static let rowSelectedIdle = Color(nsColor: rowTone(light: 0.085, dark: 0.10))
     private static func rowTone(light: CGFloat, dark: CGFloat) -> NSColor {
@@ -280,7 +275,6 @@ enum DS {
 
     /// A chart's or bar's ordinary mark: neutral, readable on a card and on a selected row.
     static let mark = tone(light: 0xB4B4BA, dark: 0x74747C)
-    static let hourPassed = tone(light: 0x43A364, dark: 0x52B57A)
 
     /// The selected sidebar row: the card colour on the page.
     static let selection = Color(nsColor: NSColor(name: nil) { a in
@@ -292,7 +286,6 @@ enum DS {
     /// uses a role name. No view writes a point size.
     static let display = Font.title2.weight(.semibold)          // 17: the one headline reading per screen
     static let toolbarTitle = Font.title3.weight(.semibold)     // 15: sheet and window titles, a table's groups
-    static let pageTitle = Font.title.weight(.semibold)         // 22: a page's name over its content (`PageTitleRow`)
     static let heading = Font.headline                          // 13 bold: section titles
     static let body = Font.body                                 // 13: tables, lists, buttons, forms
     static let bodyStrong = Font.body.weight(.medium)           // 13 medium: selection, named objects
@@ -497,7 +490,7 @@ struct ErrorText: View {
     var body: some View {
         let error = NoticeCatalog.explain(privacy.redact(raw))
         VStack(alignment: .leading, spacing: 6) {
-            Label(error.title, systemImage: "exclamationmark.triangle.fill")
+            Label(error.title, systemImage: Verdict.problem.mark)
                 .font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
                 .fixedSize(horizontal: false, vertical: true)
             if let hint = error.reason {
@@ -523,6 +516,7 @@ struct ErrorText: View {
                     Text(detail).font(DS.codeStrong).foregroundStyle(DS.ink2)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .disclosureGroupStyle(.words)
                 .font(DS.footnote).foregroundStyle(DS.ink2).padding(.leading, 18)
             }
         }
@@ -540,32 +534,73 @@ struct EmptyLabel: View {
     }
 }
 
-/// The one empty-state component: an illustration, what is missing and why, one primary
-/// action (and at most one secondary). Used by every empty pane and list.
-/// An empty, loading-free state: the system's own (`ContentUnavailableView`), its symbol, title,
-/// what to do, and at most two plain buttons (an empty state never carries a solid accent).
-struct EmptyState: View {
-    let icon: String
+/// The one empty state of every pane, list and inspector: the system's own
+/// (`ContentUnavailableView`), its symbol, title, what to do, and its buttons. The usual reasons have their own names below, so
+/// each is said the same way everywhere.
+struct EmptyState<Actions: View>: View {
+    /// Nil while the list is being read: a spinner in the symbol's place.
+    let icon: String?
     let title: String
-    var detail: String = ""
-    /// Optional next step, e.g. enabling the system proxy.
-    var action: (String, () -> Void)?
-    var secondary: (String, () -> Void)?
+    let detail: String
+    /// Its one button is what the page is waiting for (the first module, the first guard), so it
+    /// is the page's main button. Not for two choices of equal weight, nor for a button that only
+    /// clears a filter, reads again or repeats a toolbar command.
+    let mainAction: Bool
+    let actions: Actions
+
+    /// Buttons of a page's own (a command that may be disabled); they take the theme's style here.
+    init(icon: String?, title: String, detail: String = "", mainAction: Bool = false, @ViewBuilder actions: () -> Actions) {
+        self.icon = icon; self.title = title; self.detail = detail; self.mainAction = mainAction; self.actions = actions()
+    }
+
     var body: some View {
         ContentUnavailableView {
             // Each text its own ink: left to the system, the title drew grey
             // on a table and the inspector's root ink turned the description black.
-            EmptyLabel(title, icon)
+            if let icon { EmptyLabel(title, icon) }
+            else { Label { Text(L(title)).foregroundStyle(DS.ink) } icon: { ProgressView().controlSize(.large) } }
         } description: {
-            if !detail.isEmpty { Text(detail).foregroundStyle(DS.ink2) }
+            if !detail.isEmpty { Text(L(detail)).foregroundStyle(DS.ink2) }
         } actions: {
-            if let action { Button(action.0, action: action.1) }
-            if let secondary { Button(secondary.0, action: secondary.1) }
+            actions
         }
-        // The theme's washed button, as everywhere in content: the system drew its grey bezel
-        // here on table pages, which set no button style.
-        .buttonStyle(ThemeButtonStyle())
+        // The theme's button, as everywhere in content: the system drew its grey bezel here on
+        // table pages, which set no button style.
+        .buttonStyle(ThemeButtonStyle(prominent: mainAction))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// One or no button that always works.
+struct EmptyStateButton: View {
+    let action: (title: String, run: () -> Void)?
+    var body: some View { if let action { Button(L(action.title), action: action.run) } }
+}
+
+extension EmptyState where Actions == EmptyStateButton {
+    init(icon: String?, title: String, detail: String = "", action: (String, () -> Void)? = nil) {
+        self.init(icon: icon, title: title, detail: detail) { EmptyStateButton(action: action.map { ($0.0, $0.1) }) }
+    }
+
+    /// The list is being read for the first time.
+    static func loading(_ title: String) -> Self { Self(icon: nil, title: title) }
+
+    /// Something is there, but the search or a filter hides all of it.
+    static func noMatch(_ title: String, detail: String = "尝试其他关键词，或清除筛选", clear: String = "清除筛选", _ action: @escaping () -> Void) -> Self {
+        Self(icon: Symbols.noMatch, title: title, detail: detail, action: (clear, action))
+    }
+    /// The same where only a search can hide it.
+    static func noSearchMatch(_ title: String, _ action: @escaping () -> Void) -> Self {
+        noMatch(title, detail: "尝试其他关键词，或清除搜索", clear: "清除搜索", action)
+    }
+
+    /// An inspector with nothing chosen.
+    static func noSelection(_ title: String, detail: String) -> Self { Self(icon: Symbols.noSelection, title: title, detail: detail) }
+
+    /// A list that fills only while the core runs; `detail` says what will be there.
+    @MainActor static func notRunning(_ core: Core, detail: String) -> Self {
+        core.state == .starting ? Self(icon: Symbols.notRunning, title: "Sluice 正在启动", detail: detail)
+            : Self(icon: Symbols.notRunning, title: "Sluice 未运行", detail: detail, action: ("开启系统代理", { core.setSystemProxy(true) }))
     }
 }
 
@@ -580,7 +615,7 @@ struct StatusBadge: View {
             .foregroundStyle(tone)
             .lineLimit(1).truncationMode(.middle)
             .contentTransition(.opacity)
-            .animation(.easeOut(duration: 0.2), value: text)
+            .motion(DS.highlight, value: text)
     }
 }
 
@@ -662,6 +697,24 @@ private struct RowHighlight<S: InsettableShape>: ViewModifier {
     }
 }
 
+/// `withAnimation`, still with Reduce Motion. The two animations are `DS.spring` (things that move or
+/// open) and `DS.highlight` (things that fade); `DesignTokenLintTests` keeps it to them.
+@MainActor func withMotion<Result>(_ animation: Animation, _ change: () throws -> Result) rethrows -> Result {
+    try withAnimation(DS.motion(animation), change)
+}
+
+private struct Motion<Value: Equatable>: ViewModifier {
+    let animation: Animation
+    let value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View { content.animation(reduceMotion ? nil : animation, value: value) }
+}
+
+extension View {
+    /// `animation(_:value:)`, still with Reduce Motion.
+    func motion<Value: Equatable>(_ animation: Animation, value: Value) -> some View { modifier(Motion(animation: animation, value: value)) }
+}
+
 extension AnyTransition {
     /// In-flow content appearing (a notice, a banner, the settings a choice opens): it fades in
     /// and settles 6 pt into place while the layout around it opens with the change's animation.
@@ -675,12 +728,4 @@ extension AnyTransition {
     static var float: AnyTransition {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92))
     }
-}
-
-/// Every table's rows alternate, as the log's and Activity Monitor's, whatever its length: from
-/// 12 rows only, short tables drew separators and long ones stripes, so the nodes, policy, rule
-/// set and DNS tables each looked like another kind (one table style). An empty table
-/// draws none, so no stripes run through its empty state's words.
-enum TableStripes {
-    static func shown(_ rows: Int) -> AlternatingRowBackgroundBehavior { rows > 0 ? .enabled : .disabled }
 }

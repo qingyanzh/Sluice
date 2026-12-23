@@ -339,7 +339,7 @@ struct SavedAccountCard: View {
                 Button("切换", action: activate).fixedSize().disabled(!canSwitch).appHelp("退出并切换账号")
             }
             Menu { commands } label: {
-                Label("更多", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                Label("更多", systemImage: "ellipsis").labelStyle(.iconOnly)
             }
             .roundMenu()
             .actionHelp("更多", detail: "刷新用量、修改备注或移除账号")
@@ -348,15 +348,16 @@ struct SavedAccountCard: View {
     }
 
     /// The account's commands: the row's menu and its right-click menu are this one list.
-    @ViewBuilder private var commands: some View {
+    private var commands: some View {
+        var set = CommandSet()
         if usageNote == nil {
-            Button("刷新用量") { runRefresh() }
-                .disabled(!canRefresh || refreshing)
-                .appHelp(canRefresh ? "" : L(refreshUnavailableHelp))
+            // Why it cannot, in the item itself: a menu's items show no help.
+            set.set(.refreshUsage, enabled: canRefresh && !refreshing,
+                    title: canRefresh ? nil : String(format: L("刷新用量（%@）"), L(refreshUnavailableHelp))) { runRefresh() }
         }
-        Button("修改备注…", action: rename)
-        Divider()
-        Button("移除账号…", role: .destructive, action: remove)
+        set.set(.editNote) { rename() }
+        set.set(.removeAccount, confirm: .sheet) { remove() }
+        return ContextCommands([.command(.refreshUsage), .command(.editNote), .separator, .command(.removeAccount)], set)
     }
 
     private func runRefresh() {
@@ -572,7 +573,7 @@ struct ThemeBar: View {
         }
         // Thin, as a measure beside its figure rather than a block of colour.
         .frame(height: height)
-        .animation(.easeOut(duration: 0.2), value: fraction)
+        .motion(DS.highlight, value: fraction)
     }
 }
 

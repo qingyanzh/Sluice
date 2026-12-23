@@ -43,6 +43,10 @@ final class RequestDecisionTests: XCTestCase {
     func testDirectAndRefusedRequestsEndWithoutANode() throws {
         let direct = RequestDecision.make(try row(#","rule":"IP-CIDR,192.168.0.0/16","policy":"DIRECT","outbound":"DIRECT","remote":"192.168.64.1:80""#), groups: [])
         XCTAssertEqual(direct.ending, .direct)
+        // Answered here: no node, and no server of one.
+        let local = RequestDecision.make(try row(#","rule":"Map Local","policy":"LOCAL-ANSWER","outbound":"LOCAL-ANSWER""#), groups: [])
+        XCTAssertEqual(local.ending, .local)
+        XCTAssertFalse(local.ending.connects)
         XCTAssertTrue(direct.groups.isEmpty)
         XCTAssertEqual(direct.server, "192.168.64.1:80")
 

@@ -36,7 +36,7 @@ struct ConfigBatchEditSheet: View {
                         SheetPicker(selection: $policy, choices: policies.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0)) })
                     }
                     field("修改选项", enabled: $changeOptions) {
-                        TextField("留空将清除所选规则的选项", text: $options).textFieldStyle(.sheetCode)
+                        TextField("留空将清除所选规则的选项", text: $options).accessibilityLabel(L("修改选项")).textFieldStyle(.sheetCode)
                     }
                 } else {
                     field("修改类型", enabled: $changeType) {
@@ -49,10 +49,10 @@ struct ConfigBatchEditSheet: View {
                         ])
                     }
                     field("修改延迟测试地址", enabled: $changeURL) {
-                        TextField("留空使用默认地址", text: $url).textFieldStyle(.sheet)
+                        TextField("留空使用默认地址", text: $url).accessibilityLabel(L("修改延迟测试地址")).textFieldStyle(.sheet)
                     }
                     field("修改测试间隔（秒）", enabled: $changeInterval) {
-                        TextField("留空使用默认间隔", text: $interval).textFieldStyle(.sheet)
+                        TextField("留空使用默认间隔", text: $interval).accessibilityLabel(L("修改测试间隔（秒）")).textFieldStyle(.sheet)
                     }
                 }
             }

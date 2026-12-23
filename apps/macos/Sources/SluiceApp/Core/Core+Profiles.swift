@@ -105,7 +105,7 @@ extension Core {
                 text = try PolicyChanges.overridingManagedFinal(in: text, rules: await loadedRules(path: path))
             }
             guard configPath == path else { return "当前配置已切换，刷新后重试" }
-            if let error = await saveConfig(text, expected: expected) { return error }
+            if let error = await saveConfig(text, expected: expected, undo: .named(originalName == nil ? "新建策略组" : "编辑策略组")) { return error }
             await loadNodeCatalog(force: true)
             return nil
         } catch { return error.localizedDescription }
@@ -116,8 +116,8 @@ extension Core {
         guard canChangeProfile, configPath == path else { return L("当前配置已切换或正在应用修改，刷新后重试") }
         do {
             let text = try PolicyChanges.removing(name, in: expected)
-            if let error = await saveConfig(text, expected: expected) { return error }
-            offerUndo(String(format: L("已删除策略组「%@」"), name), before: expected, after: text)
+            if let error = await saveConfig(text, expected: expected, undo: .named("删除策略组")) { return error }
+            offerUndo(String(format: L("已删除策略组「%@」"), name), after: text)
             await loadNodeCatalog(force: true)
             return nil
         } catch { return error.localizedDescription }
@@ -150,7 +150,7 @@ extension Core {
         let original = readConfig()
         do {
             let text = try RequestRules.adding(type: type, value: value, policy: policy, to: original)
-            if let error = await saveConfig(text, expected: original) { return error }
+            if let error = await saveConfig(text, expected: original, undo: .named("新建规则")) { return error }
             appendLog(level: "APP", message: "已新建规则：\(type),\(value),\(policy)")
             return nil
         } catch let existing as RuleAlreadyExists {
@@ -194,7 +194,7 @@ extension Core {
             let store = try profiles()
             if name == activeProfileName {
                 let selected = groups.filter(\.isSelectable).map { ($0.group, $0.selected) }
-                if let error = await saveConfig(updated, expected: expected) { return error }
+                if let error = await saveConfig(updated, expected: expected, undo: .none) { return error }
                 if renamed {
                     if state == .running, let api {
                         for (group, option) in selected where map(group) != group || map(option) != option {
@@ -208,7 +208,7 @@ extension Core {
                         catch {
                             // As for other profiles: the saved text goes back, so a withdrawn
                             // rename leaves this profile as it was.
-                            if let restore = await saveConfig(expected, expected: updated) {
+                            if let restore = await saveConfig(expected, expected: updated, undo: .none) {
                                 throw APIError(message: "\(error.localizedDescription)\n" + L("配置未能恢复：") + restore)
                             }
                             throw error
@@ -543,13 +543,22 @@ extension Core {
         return Int(message[r].dropFirst(5))
     }
 
-    /// Validates, saves and (if running) reloads. Returns an error message on failure.
+    /// Why an edit begun in the profile at `path` cannot be saved now: another one is in use, which
+    /// the menu bar can bring about under an open form. A copy of a profile reads the same, so the
+    /// text the form opened with does not tell them apart.
+    func movedOn(from path: String?) -> String? {
+        path == nil || path == configPath ? nil : L("当前配置已切换，关闭表单并重新打开")
+    }
+
+    /// Validates, saves and (if running) reloads. Returns an error message on failure. `path`: the
+    /// profile a form was opened on.
     @discardableResult
-    func saveConfig(_ text: String, expected: String? = nil) async -> String? {
+    func saveConfig(_ text: String, expected: String? = nil, path: String? = nil, undo: ProfileUndo = .named("修改配置")) async -> String? {
+        if let moved = movedOn(from: path) { return moved }
         guard !takeoverBusy else { return "正在切换代理模式，完成后再修改配置" }
         let destination = configPath
         if let err = await validate(text) { return err }
-        return await persistConfig(text, destination: destination, expected: expected)
+        return await persistConfig(text, destination: destination, expected: expected, undo: undo)
     }
 
     /// A namespace-only rename preserves all endpoints and rules. The structured
@@ -593,17 +602,29 @@ extension Core {
         saveSubscriptionTraffic()
     }
 
-    private func persistConfig(_ text: String, destination: String, expected: String?, rollbackOnFailure: Bool = false) async -> String? {
+    private func persistConfig(_ text: String, destination: String, expected: String?, rollbackOnFailure: Bool = false, undo: ProfileUndo = .none) async -> String? {
         guard configPath == destination else { return "当前配置文件已切换，重新保存" }
         if let expected, readConfig() != expected {
             return "配置文件已被其他操作修改，未覆盖，载入磁盘版本，或复制当前草稿以保留修改"
         }
         // The version being replaced stays restorable from the profile's history.
-        ProfileHistory.record(previous: readConfig(), of: URL(fileURLWithPath: configPath))
+        let before = readConfig()
+        ProfileHistory.record(previous: before, of: URL(fileURLWithPath: configPath))
         do {
             try text.write(toFile: configPath, atomically: true, encoding: .utf8)
         } catch {
             return error.localizedDescription
+        }
+        if before != text { lastEdit = nil; withdrawUndoOffer() }
+        switch undo {
+        case .named(let title):
+            if before != text {
+                let edit = UndoableEdit(title: title, path: configPath, before: before, after: text)
+                lastEdit = edit
+                undoSignal = .edited(edit)
+            }
+        case .keep: break
+        case .none: undoSignal = .cleared(UUID())
         }
         // A saved edit can change node definitions under the same names. Do not
         // reuse the old catalog's freshness or let its in-flight load publish.
@@ -887,23 +908,17 @@ extension Core {
 
     /// Removes a node (`[Proxy]`) or a subscription (`[Subscription]`) and every reference
     /// to it in other groups. Rules that still use it make the check fail, and then nothing
-    /// is changed.
-    func removeEntry(_ name: String, isSubscription: Bool) async -> String? {
+    /// is changed. `path`: the profile the question was asked about.
+    func removeEntry(_ name: String, isSubscription: Bool, path: String) async -> String? {
+        if let moved = movedOn(from: path) { return moved }
         let text = readConfig()
         let updated = ConfigText.remove(name, from: isSubscription ? "Subscription" : "Proxy", of: text)
         guard updated != text else { return "配置中找不到「\(name)」" }
-        let error = Core.explain(await saveConfig(updated, expected: text),
+        let error = Core.explain(await saveConfig(updated, expected: text, undo: .named(isSubscription ? "删除订阅" : "删除节点")),
                                  as: "「\(name)」未删除，仍有规则直接引用它，需先在配置中修改这些规则")
         if error == nil {
             if isSubscription { forgetSubscription(name) }
-            let path = configPath
-            offerUndo("已删除「\(name)」") { [weak self] in
-                guard let self else { return nil }
-                guard self.configPath == path else { return L("已切换到其他配置，无法撤销") }
-                guard self.readConfig() == updated else { return L("配置在删除后又被修改，无法撤销") }
-                if isSubscription { self.rememberSubscription(name) }
-                return await self.saveConfig(text, expected: updated)
-            }
+            offerUndo("已删除「\(name)」", after: updated)
         }
         return error
     }
@@ -983,13 +998,13 @@ extension Core {
         }
     }
 
-    /// See `nodeRecords`. A subscription's node wins a name it shares with a local one.
+    /// See `nodeRecords`. A bare name is a local node's, as the core reads it: a subscription's node
+    /// is written with its source (`@source/name`) and has the bare name only where nothing local does.
     static func nodeRecords(subscription: [SubscriptionNode], profile: String, library: String) -> [String: NodeRecord] {
         var out: [String: NodeRecord] = [:]
         for node in subscription {
             let record = NodeRecord(subscription: node)
             if out[node.id] == nil { out[node.id] = record }
-            if out[node.name] == nil { out[node.name] = record }
         }
         for line in ConfigText.lines(of: "Proxy", in: profile) {
             let name = line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? line
@@ -1000,6 +1015,7 @@ extension Core {
             record.inLibrary = true
             out[node.name] = record
         }
+        for node in subscription where out[node.name] == nil { out[node.name] = out[node.id] }
         return out
     }
 
@@ -1057,7 +1073,7 @@ extension Core {
             guard !moved.isEmpty else { return }
             // Events word `@source/group/name` references for people (`readableNodeReferences`).
             let names = moved.map { String(format: L("「%@」→「%@」"), $0.from, $0.to) }.joined(separator: L("，"))
-            if let error = await saveConfig(updated, expected: text) {
+            if let error = await saveConfig(updated, expected: text, undo: .none) {
                 events.post(NoticeCatalog.templateRenameFailed(names, raw: error))
             } else {
                 events.post(NoticeCatalog.templateRenamed(names))

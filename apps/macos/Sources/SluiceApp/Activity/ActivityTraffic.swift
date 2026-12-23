@@ -86,15 +86,16 @@ struct TrafficChartModel: Equatable {
         return TrafficChartModel(bars: bars, slots: slots)
     }
 
-    /// The chart's top and its grid lines: round figures in the rate's own units (1024 to the
-    /// unit), two to four of them, never above the top.
+    /// The chart's top and its grid lines, both round figures in the rate's own units (1024 to
+    /// the unit). The top goes up by 1, 2 and 5 from 2 KB/s, so it holds still while the rate moves
+    /// under it and a near idle Mac's trickle still draws; two or three lines, none above the top.
     static func scale(peak: Double) -> (top: Double, lines: [Double]) {
-        let top = max(peak * 1.04, 10 * 1024)
+        let least = 2 * 1024.0
+        let rounds: [Double] = [1, 2, 5, 10, 20, 50, 100, 200, 500]
         var unit = 1024.0
-        while top / unit >= 1024 { unit *= 1024 }
-        var step = unit
-        // From a fraction of the unit up to hundreds of it, by 1, 2 and 5.
-        for candidate in [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500] where top / (candidate * unit) >= 2 { step = candidate * unit }
+        while peak > rounds[rounds.count - 1] * unit { unit *= 1024 }
+        let top = max(least, rounds.first { $0 * unit >= peak }.map { $0 * unit } ?? peak)
+        let step = ([0.5] + rounds).last { top / ($0 * unit) >= 2 }.map { $0 * unit } ?? top
         return (top, stride(from: step, through: top, by: step).map { $0 })
     }
 }
@@ -119,10 +120,10 @@ enum RunTraffic {
     /// The apps by what they moved, most first; refused requests moved nothing.
     static func apps(_ totals: [AppTrafficTotal]) -> [App] {
         var sums: [String?: [String: UInt64]] = [:]
-        for total in totals where !Outbound.isReject(total.outbound) {
+        for total in totals where Outbound.leaves(total.outbound) {
             let bytes = ByteCount.adding(total.up, total.down)
             guard bytes > 0 else { continue }
-            let key = total.process.flatMap { $0.isEmpty ? nil : $0 }
+            let key = total.client
             sums[key, default: [:]][total.outbound] = ByteCount.adding(sums[key]?[total.outbound] ?? 0, bytes)
         }
         return sums.map { process, exits in

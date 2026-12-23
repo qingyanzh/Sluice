@@ -393,7 +393,7 @@ struct ExitFlowTracker {
     /// Adds what a connection moved beyond the totals already counted of it.
     private mutating func add(_ c: Connection, beyond before: (up: UInt64, down: UInt64), _ look: Look,
                               to moved: inout [String: [String: Moved]]) {
-        guard !Outbound.isReject(c.outbound) else { return }
+        guard Outbound.leaves(c.outbound) else { return }
         let guarded = look.input.guards.contains { c.policy == $0.policy || c.chain.contains($0.policy) }
         var entry = moved[Self.key(c.app)]?[c.outbound] ?? Moved()
         entry.down += Double(c.down >= before.down ? c.down - before.down : 0)

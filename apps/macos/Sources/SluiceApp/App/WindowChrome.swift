@@ -42,7 +42,7 @@ struct BandOrBorderless: ViewModifier {
     /// The window has a sidebar now, as the panel does.
     var available = true
     var folded: Bool { visibility == .detailOnly }
-    func toggle() { withAnimation(DS.spring) { visibility = folded ? .all : .detailOnly } }
+    func toggle() { withMotion(DS.spring) { visibility = folded ? .all : .detailOnly } }
 }
 
 extension EnvironmentValues {
@@ -145,14 +145,10 @@ struct PageSearch: View {
 /// of the page's section. Only the page on screen declares any: pages kept alive behind it add none.
 struct PageToolbar<Items: View>: ViewModifier {
     let items: Items
-    /// The page writes its own name (`PageTitleRow`): without the toolbar's title nothing would hold
-    /// the page's items at its trailing edge.
-    var untitled = false
     @Environment(\.pageActive) private var active
     func body(content: Content) -> some View {
         content.toolbar {
             if active {
-                if untitled { ToolbarSpacer(.flexible) }
                 ToolbarItemGroup(placement: .primaryAction) { items.modifier(BandControls()) }
             }
         }
@@ -181,7 +177,7 @@ struct PageChoice<Value: Hashable>: View {
     let selection: Binding<Value>
     let expanded: Bool
     var help: String = ""
-    var symbol = "line.3.horizontal.decrease"
+    var symbol = Symbols.filter
     var enabled = true
 
     var body: some View {
@@ -215,8 +211,8 @@ struct PageChoice<Value: Hashable>: View {
 struct InspectorSwitchButton: View {
     let inspector: WindowInspector
     var body: some View {
-        Button { withAnimation(DS.spring) { inspector.toggle() } } label: {
-            Label(L(inspector.isPresented ? "隐藏检查器" : "显示检查器"), systemImage: "sidebar.right")
+        Button { withMotion(DS.spring) { inspector.toggle() } } label: {
+            Label(L(inspector.isPresented ? "隐藏检查器" : "显示检查器"), systemImage: Symbols.inspector)
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.automatic)

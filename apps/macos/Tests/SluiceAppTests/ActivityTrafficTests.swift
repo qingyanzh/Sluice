@@ -73,7 +73,49 @@ import SwiftUI
             XCTAssertTrue((2...5).contains(scale.lines.count), "\(peak): \(scale.lines)")
             XCTAssertLessThanOrEqual(scale.lines.last ?? 0, scale.top)
         }
-        XCTAssertEqual(TrafficChartModel.scale(peak: 5.7 * 1_048_576).lines.map { $0 / 1_048_576 }, [2, 4])
+        XCTAssertEqual(TrafficChartModel.scale(peak: 5.7 * 1_048_576).lines.map { $0 / 1_048_576 }, [5, 10])
+    }
+
+    /// The top is 2 KB/s at the least and goes up by 1, 2 and 5: a trickle is drawn, and a rate
+    /// that moves a little does not move the scale.
+    func testTheTopGoesUpInRoundSteps() {
+        let kilo = 1024.0, mega = 1024 * 1024.0
+        func top(_ peak: Double) -> Double { TrafficChartModel.scale(peak: peak).top }
+        XCTAssertEqual([0, 300, 2 * kilo].map(top), [2 * kilo, 2 * kilo, 2 * kilo])
+        XCTAssertEqual([2.1, 5, 5.1, 11, 21, 499].map { top($0 * kilo) / kilo }, [5, 5, 10, 20, 50, 500])
+        XCTAssertEqual([501 * kilo, 1.1 * mega, 700 * mega].map { top($0) / mega }, [1, 2, 1024])
+        XCTAssertEqual(TrafficChartModel.scale(peak: 0).lines, [kilo, 2 * kilo])
+    }
+
+    /// An exit known only by its node's name says it once; one with a region keeps its route.
+    func testAnExitIsNotNamedTwice() throws {
+        var exit = ExitFlowModel.Exit(id: "R", node: "R", kind: .policy(""), name: "拒绝 01")
+        XCTAssertEqual(ExitReading.title(exit), "拒绝 01")
+        XCTAssertNil(ExitReading.subtitle(exit))
+        exit.group = "广告"
+        XCTAssertNotNil(ExitReading.subtitle(exit))
+        let known = ExitFlowModel.Exit(id: "H", node: "H", kind: .policy(""), name: "香港 01")
+        XCTAssertEqual(ExitReading.subtitle(known), unbroken("香港 01"))
+        try EnglishFixture.run {
+            XCTAssertNil(ExitReading.subtitle(.init(id: "U", node: "U", kind: .policy(""), name: "United States")))
+        }
+    }
+
+    /// The narrow quality card's head keeps its period whole, in both languages.
+    func testTheNarrowQualityHeadFits() throws {
+        func width() -> CGFloat {
+            NSHostingView(rootView: ActivityCardHead(title: L("连接质量"), note: L("5 分钟内"), link: (L("面板"), {}))).fittingSize.width
+        }
+        XCTAssertLessThanOrEqual(width(), RunCard.narrowQuality)
+        try EnglishFixture.run { XCTAssertLessThanOrEqual(width(), RunCard.narrowQuality) }
+    }
+
+    func testEnglishCountsOfOne() throws {
+        try EnglishFixture.run {
+            XCTAssertEqual(Localization.count("近 1 分钟 %lld 个应用联网", 1), "1 app in the last minute")
+            XCTAssertEqual(Localization.count("%lld 个应用", 1), "1 app")
+            XCTAssertEqual(Localization.count("%lld 个请求", 1), "1 request")
+        }
     }
 
     /// The core keeps sampling while no window shows: its samples fill what the live ticks lack,
@@ -143,7 +185,7 @@ import SwiftUI
                 let inspection = ActivityFixture.design(problem: problem)
                 let page = ActivityColumns(events: BusyPagesTests.problems(2), pane: .constant(.activity), nodesIntent: .constant(nil), connections: core.activeConnections,
                                            stats: core.stats, selection: .constant(.exit("🇺🇸 美国 02")), inspection: inspection, live: false)
-                    .environment(\.pageWidth, DS.pageMinWidth).environment(core).defaultAppStorage(defaults)
+                    .environment(core).defaultAppStorage(defaults)
                 var widest: CGFloat = 0
                 let host = NSHostingView(rootView: page.fixedSize(horizontal: false, vertical: true).frame(minWidth: 0, maxWidth: .infinity)
                     .onPreferenceChange(ActivityCardWidth.self) { value in MainActor.assumeIsolated { widest = max(0, value) } })
@@ -220,11 +262,13 @@ import SwiftUI
         let restore = SnapshotBaseline.prepare(), appearance = NSApplication.shared.appearance
         defer { restore(); NSApplication.shared.appearance = appearance; ActivityView.startingSelection = nil }
         let us = ActivitySelection.exit("🇺🇸 美国 02")
-        let shots: [(name: String, width: CGFloat, problem: Bool, pick: ActivitySelection?, dark: Bool, english: Bool)] = [
-            ("1120", 908, false, nil, false, false), ("1120-dark", 908, false, nil, true, false), ("1120-en", 908, false, nil, false, true),
-            ("1280-dark", 1068, false, nil, true, false), ("1700", 1488, false, nil, false, false),
-            ("1120-inspector", 568, false, us, false, false), ("1120-inspector-en", 568, false, us, false, true),
-            ("1120-problem", 568, true, us, false, false), ("1120-problem-dark", 908, true, nil, true, false), ("1120-problem-en", 568, true, us, false, true),
+        let shots: [(name: String, width: CGFloat, problem: Bool, pick: ActivitySelection?, dark: Bool, english: Bool, taken: Bool)] = [
+            ("1120", 908, false, nil, false, false, true), ("1120-dark", 908, false, nil, true, false, true), ("1120-en", 908, false, nil, false, true, true),
+            ("1280-dark", 1068, false, nil, true, false, true), ("1700", 1488, false, nil, false, false, true),
+            ("1120-inspector", 568, false, us, false, false, true), ("1120-inspector-en", 568, false, us, false, true, true),
+            ("1120-problem", 568, true, us, false, false, true), ("1120-problem-dark", 908, true, nil, true, false, true), ("1120-problem-en", 568, true, us, false, true, true),
+            ("1120-idle", 908, false, nil, false, false, false), ("1120-idle-dark", 908, false, nil, true, false, false),
+            ("1120-idle-inspector", 568, false, us, false, false, false), ("1120-idle-inspector-en", 568, false, us, false, true, false),
         ]
         for shot in shots {
             let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
@@ -237,7 +281,7 @@ import SwiftUI
                 let inspector = ActivityInspectorContent(selection: shot.pick, model: inspection.model, connections: core.activeConnections, stats: core.stats, pane: .constant(.activity))
                 let page = HStack(spacing: 0) {
                     ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: inspection, live: false, events: AppEvents(journal: nil))
-                        .environment(\.pageWidth, shot.width).frame(width: shot.width)
+                        .frame(width: shot.width)
                     if shot.pick != nil { inspector.frame(width: DS.inspectorWidth).background(DS.formPage) }
                 }
                 let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults)
@@ -247,7 +291,7 @@ import SwiftUI
                 window.appearance = NSAppearance(named: shot.dark ? .darkAqua : .aqua)
                 window.contentView = host
                 // The proxy is read again as the page appears; the fixture's Mac has it on.
-                SnapshotBaseline.settle(host, fixture: shot.name, until: { core.systemProxyOn = true; return !core.loadingIPInfo })
+                SnapshotBaseline.settle(host, fixture: shot.name, until: { core.systemProxyOn = shot.taken; return !core.loadingIPInfo })
                 let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent("\(shot.name).png"))

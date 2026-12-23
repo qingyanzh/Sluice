@@ -15,6 +15,8 @@ struct NodesView: View {
     @State private var regionResult: String?
     @State private var records: [NodeRecord] = []
     @State private var loaded = false
+    /// Counts the reads of `records`, for the inspector (`InspectorKey`).
+    @State private var reading = 0
     @State private var loadError: String?
     @State private var search = ""
     /// The source shown: every node, one subscription, manual nodes or chains.
@@ -41,7 +43,6 @@ struct NodesView: View {
     /// What the window's inspector shows for this page (`NodesInspectorPane` reads it).
     @State private var inspection = NodesInspection()
     @Environment(\.pageActive) private var pageActive
-    @Environment(\.pageWidth) private var pageWidth
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("nodes.columns") private var savedColumns
     /// The row under the pointer, the table's and the gauge's.
@@ -106,7 +107,7 @@ struct NodesView: View {
             PrivacyEyeMenuItem(kind: .server)
         } label: {
             // A filter in use shows as the filled symbol, as the system's own filter buttons.
-            Label("筛选", systemImage: "line.3.horizontal.decrease.circle")
+            Label("筛选", systemImage: Symbols.filter)
                 .symbolVariant(narrowed ? .fill : .none)
         }
         return styled(menu, toolbar: toolbar, indicator: false)
@@ -226,37 +227,7 @@ struct NodesView: View {
         let (allRecords, everything, rows, sections) = (content.records, content.everything, content.rows, content.sections)
         let (regions, activeRegion) = (content.regions, content.activeRegion)
         let testingByHand = core.canStopNodeTests || !core.testingNodes.isEmpty
-        let margin = DS.pageMargin(pageWidth)
-        VStack(alignment: .leading, spacing: 0) {
-            PageTitleRow(title: "节点") { status(rows: rows, total: allRecords.count) }
-            if core.scopeMissing > 0, let profile = core.activeProfileName {
-                GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围中有 %lld 个节点已不在订阅中"), profile, core.scopeMissing),
-                           action: ("调整范围", { sheet = .scope(profile) }))
-                    .padding(.bottom, DS.gap)
-            }
-            if !rows.isEmpty {
-                NodesGauge(facts: NodesGaugeFacts(rows), active: pageActive, selection: selection, hover: hover) { id in
-                    selection = id.map { [$0] } ?? []
-                    if let id, let row = rows.first(where: { $0.id == id }) { show(row, in: sections) }
-                }
-                .padding(.bottom, DS.cardPadding)
-            }
-            NodesTable(sections: sections, active: pageActive, absence: core.coreAbsence, coreRunning: core.state == .running, canTest: canTest, privacy: privacy,
-                       nameWidth: Self.longestName(rows), hover: hover, collapsed: folded, selection: $selection, sortKey: $sortKey,
-                       savedColumns: $savedColumns, scrollTarget: $scrollTarget,
-                       menu: { menu(for: $0, sections: sections, rows: rows) }, open: { openRows($0, sections: sections, rows: rows) },
-                       delete: { deleteSelected(rows) }, copy: { copied(rows) }, test: { core.testNodes([$0.reference]) })
-                .overlay { if sections.isEmpty { emptyState(total: allRecords.count).transition(.opacity) } }
-                .animation(DS.highlight, value: loaded)
-                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                .formCardSurface()
-        }
-        .padding(.horizontal, margin).padding(.bottom, margin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(PageSurface())
-        // The page writes its own name (`PageTitleRow`); the window keeps it for the Window menu.
-        .toolbar(removing: pageActive ? .title : nil)
-        .toolbarBackgroundVisibility(pageActive ? .hidden : .automatic, for: .windowToolbar)
+        page(rows, sections: sections, total: allRecords.count)
         // The core's record of every node's last day: as the page shows, and after new results.
         .task(id: HistoryKey(active: pageActive, running: core.state == .running, revision: core.latencyRevision)) {
             if pageActive { await history.follow(core: core) }
@@ -265,7 +236,7 @@ struct NodesView: View {
             // The window's title; source, filter, actions and search are the window's toolbar
             // items, as Finder's.
             PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
-                .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion), untitled: true))
+                .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search))
         }
@@ -273,7 +244,8 @@ struct NodesView: View {
         // split view's detail column so its switch sits above it): the plan, the nodes by verdict,
         // the dates and the source's commands.
         .onChange(of: InspectorKey(active: pageActive, selection: selection.sorted(),
-                                   running: core.state == .running, updating: core.updatingSubscriptions), initial: true) { _, key in
+                                   running: core.state == .running, updating: core.updatingSubscriptions, reading: reading,
+                                   catalog: core.catalogLoadedAt, editable: core.canChangeProfile, canTest: canTest), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
             guard key.active else { inspector.detach("nodes"); return }
             // One content for as long as the page shows, its view never swapped: a new view would
@@ -296,9 +268,9 @@ struct NodesView: View {
             inspection.subscriptionCommands = subscription.map(sourceCommands)
             inspection.node = nodes.count == 1 ? nodes.first : nil
             inspection.nodes = nodes.count > 1 ? nodes : []
-            inspection.nodeCommands = nodes.isEmpty ? nil : rowCommands(nodes)
+            inspection.nodeCommands = nodes.isEmpty ? nil : { rowCommands(nodes) }
         }
-        .confirmationDialog("确认出口地区", isPresented: $confirmingRegions) {
+        .alert("确认出口地区", isPresented: $confirmingRegions) {
             Button("经每个节点查询") { Task { regionResult = await core.confirmNodeRegions() } }
             Button("取消", role: .cancel) {}
         } message: {
@@ -506,25 +478,16 @@ struct NodesView: View {
         let subscribed = !subscriptionNames.isEmpty || records.contains(where: \.isSubscription)
         let failure = loadError ?? (subscribed ? core.catalogError : nil)
         if !loaded && loadError == nil || total == 0 && core.loadingCatalog {
-            ContentUnavailableView {
-                Label { Text(L("正在载入节点")) } icon: { ProgressView().controlSize(.large) }
-            }
+            EmptyState.loading("正在载入节点")
         } else if total == 0, let failure {
             // As the policy page's: 重试 reads the catalog again, without downloading (that is 刷新列表).
-            ContentUnavailableView {
-                EmptyLabel(loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"), "exclamationmark.triangle")
-            } description: {
-                Text(verbatim: privacy.redact(core.catalogFailureText(failure))).foregroundStyle(DS.ink2)
-            } actions: {
+            EmptyState(icon: Symbols.unreadable, title: loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"),
+                       detail: privacy.redact(core.catalogFailureText(failure))) {
                 Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }
             }
             .appHelp(failure)
         } else if total == 0 {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无节点"), "server.rack")
-            } description: {
-                Text(L("添加订阅批量导入节点，或粘贴单个分享链接")).foregroundStyle(DS.ink2)
-            } actions: {
+            EmptyState(icon: Symbols.node, title: "暂无节点", detail: "添加订阅批量导入节点，或粘贴单个分享链接") {
                 HStack {
                     Button { sheet = .addSubscription } label: { CommandLabel(.addSubscription) }
                     Button { sheet = .addNode } label: { CommandLabel(.addNode) }
@@ -532,72 +495,89 @@ struct NodesView: View {
             }
         } else if search.isEmpty && region == nil {
             // Nothing is filtered: the chosen source simply has no nodes.
-            ContentUnavailableView {
-                EmptyLabel(L("此来源暂无节点"), "tray")
-            } description: {
-                Text(L("在“来源”中选择其他来源，或查看全部节点")).foregroundStyle(DS.ink2)
-            } actions: {
+            EmptyState(icon: Symbols.node, title: "此来源暂无节点", detail: "在“来源”中选择其他来源，或查看全部节点") {
                 if sourceKey != "all" { Button(L("查看全部节点")) { sourceKey = "all" } }
             }
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("无匹配的节点"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除筛选")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除筛选")) { search = ""; sourceKey = "all"; region = nil }
-            }
+            EmptyState.noMatch("无匹配的节点") { search = ""; sourceKey = "all"; region = nil }
         }
     }
 
     /// Beside the page's title: what is going on (testing, reading, a failed read, the core not
     /// running), and the count with its exceptions, which a test of many replaces by its progress.
-    private func status(rows: [NodeRow], total: Int) -> some View {
+    private func page(_ rows: [NodeRow], sections: [NodeTableSection], total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if core.scopeMissing > 0, let profile = core.activeProfileName {
+                GuideStrip(icon: Verdict.attention.mark, text: String(format: L("「%@」的节点范围中有 %lld 个节点已不在订阅中"), profile, core.scopeMissing),
+                           action: ("调整范围", { sheet = .scope(profile) }))
+                    .padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap)
+            }
+            if !rows.isEmpty {
+                NodesGauge(facts: NodesGaugeFacts(rows), active: pageActive, selection: selection, hover: hover) { id in
+                    selection = id.map { [$0] } ?? []
+                    if let id, let row = rows.first(where: { $0.id == id }) { show(row, in: sections) }
+                }
+                .overlay(alignment: .bottom) { DS.hairline.frame(height: 1) }
+            }
+            table(sections, rows: rows, total: total)
+                .tablePage { activity } count: { count(rows: rows, total: total) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(DS.tableGround)
+    }
+
+    private func table(_ sections: [NodeTableSection], rows: [NodeRow], total: Int) -> some View {
+        NodesTable(sections: sections, active: pageActive, absence: core.coreAbsence, coreRunning: core.state == .running, canTest: canTest, privacy: privacy,
+                   nameWidth: Self.longestName(rows), hover: hover, collapsed: folded, selection: $selection, sortKey: $sortKey,
+                   savedColumns: $savedColumns, scrollTarget: $scrollTarget,
+                   menu: { menu(for: $0, sections: sections, rows: rows) }, open: { openRows($0, sections: sections, rows: rows) },
+                   delete: { deleteSelected(rows) }, copy: { copied(rows) }, test: { core.testNodes([$0.reference]) })
+            .overlay { if sections.isEmpty { emptyState(total: total).transition(.opacity) } }
+            .motion(DS.highlight, value: loaded)
+    }
+
+    @ViewBuilder private var activity: some View {
+        if let progress = core.nodeTestProgress {
+            ThemeBar(fraction: Double(progress.done) / Double(max(1, progress.total)), fill: AccentRole.progress.color).frame(width: 96)
+            Text(verbatim: L("正在测试延迟 \(DisplayFormat.count(progress.done))/\(DisplayFormat.count(progress.total))"))
+        } else if !core.testingNodes.isEmpty {
+            ProgressView().controlSize(.mini)
+            Text(L("正在测试延迟"))
+        } else if core.loadingCatalog || core.updatingSubscriptions {
+            ProgressView().controlSize(.mini)
+            Text(L("正在读取订阅节点"))
+        } else if let failure = loadError ?? core.catalogError {
+            // Always visible here, also when the empty view leads with adding nodes.
+            Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.fill)
+            Text(verbatim: privacy.redact(core.catalogFailureText(failure))).appHelp(failure)
+        } else if let absence = core.coreAbsence {
+            CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
+        }
+    }
+
+    @ViewBuilder private func count(rows: [NodeRow], total: Int) -> some View {
         let counts = NodeVerdicts(rows.filter { !$0.record.isSubscription && PolicyRows.isMeasurable($0.record.reference) }.map(\.latency))
         let count = rows.count == total ? L("\(DisplayFormat.count(total)) 个节点")
             : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个节点")
         // Only the exceptions, each a whole phrase for translation (9.2 5).
         let failed = counts.failed > 0 ? L("\(DisplayFormat.count(counts.failed)) 个失败") : nil
         let untested = counts.untested > 0 ? L("\(DisplayFormat.count(counts.untested)) 个未测试") : nil
-        return HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                if let progress = core.nodeTestProgress {
-                    ThemeBar(fraction: Double(progress.done) / Double(max(1, progress.total)), fill: AccentRole.progress.color).frame(width: 96)
-                    Text(verbatim: L("正在测试延迟 \(DisplayFormat.count(progress.done))/\(DisplayFormat.count(progress.total))"))
-                } else if !core.testingNodes.isEmpty {
-                    ProgressView().controlSize(.mini)
-                    Text(L("正在测试延迟"))
-                } else if core.loadingCatalog || core.updatingSubscriptions {
-                    ProgressView().controlSize(.mini)
-                    Text(L("正在读取订阅节点"))
-                } else if let failure = loadError ?? core.catalogError {
-                    // Always visible here, also when the empty view leads with adding nodes.
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.fill)
-                    Text(verbatim: privacy.redact(core.catalogFailureText(failure))).appHelp(failure)
-                } else if let absence = core.coreAbsence {
-                    CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
+        if core.nodeTestProgress == nil, total > 0 {
+            // Narrow: what is going on gives way first, then the total; the exceptions stay.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text(verbatim: count)
+                    if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
+                    if let untested { Text(verbatim: untested) }
+                }
+                HStack(spacing: 12) {
+                    if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
+                    if let untested { Text(verbatim: untested) }
                 }
             }
-            .lineLimit(1)
-            if core.nodeTestProgress == nil, total > 0 {
-                // Narrow: what is going on gives way first, then the total; the exceptions stay.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        Text(verbatim: count)
-                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.latencyColor) }
-                        if let untested { Text(verbatim: untested) }
-                    }
-                    HStack(spacing: 12) {
-                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.latencyColor) }
-                        if let untested { Text(verbatim: untested) }
-                    }
-                }
-                .lineLimit(1).layoutPriority(1)
-                .appHelp(L("双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口"))
-            }
+            .lineLimit(1).layoutPriority(1)
+            .appHelp(L("双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口"))
         }
-        .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
-        .accessibilityElement(children: .combine)
     }
 
     /// Every subscription a section is made for, also one with no node: the library's in its
@@ -613,7 +593,7 @@ struct NodesView: View {
         func status(_ name: String) -> SubscriptionStatus? { core.subscriptions.first { $0.group == name } }
         func section(_ name: String, rows: [NodeRow]) -> NodeTableSection {
             NodeTableSection(id: "sub:" + name, title: name, subscription: name, status: status(name), rows: rows,
-                             failure: core.subscriptionFailureReason(name))
+                             failure: core.subscriptionFailureReason(name), filtered: filtered)
         }
         switch source {
         case .manual, .chains:
@@ -643,12 +623,12 @@ struct NodesView: View {
     // MARK: commands
 
     static let addMenu: [CommandEntry] = [.command(.addSubscription), .command(.addNode), .command(.newChain)]
-    static let rowMenu: [CommandEntry] = [.command(.edit), .command(.showDetails), .command(.testLatency), .separator,
+    static let rowMenu: [CommandEntry] = [.command(.edit), .command(.rename), .command(.showDetails), .command(.testLatency), .separator,
                                           .command(.useInGroup), .command(.setGlobalExit), .separator,
-                                          .command(.copyName), .command(.copyServer), .separator, .command(.rename), .command(.delete)]
+                                          .command(.copyName), .command(.copyServer), .separator, .command(.delete)]
     static let sourceMenu: [CommandEntry] = [.command(.updateSubscription), .command(.testLatency), .command(.showSourceOnly), .separator,
-                                             .command(.addNode), .command(.newChain),
-                                             .command(.edit), .command(.rename), .command(.copyAddress), .separator, .command(.delete)]
+                                             .command(.addNode), .command(.newChain), .command(.edit), .command(.rename), .separator,
+                                             .command(.copyAddress), .separator, .command(.delete)]
 
     /// The toolbar's 添加 menu and the main menu's: subscriptions, nodes and chains.
     private var addCommands: CommandSet {
@@ -715,7 +695,7 @@ struct NodesView: View {
         if node.canDelete {
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除节点"),
                     confirm: node.libraryItem != nil ? .sheet : .alert(.init(title: String(format: L("删除节点「%@」"), node.displayName),
-                                                                             message: L("将从当前配置中移除此节点。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { delete(node) }
+                                                                             message: L("将从当前配置中移除此节点。可通过“编辑 > 撤销”恢复"), button: L("删除")))) { [path = core.configPath] in delete(node, in: path) }
         } else {
             // Shown, not left out: a subscription's node comes and goes with the subscription.
             set.set(.delete, enabled: false, title: L("删除节点（订阅中的节点随订阅更新）")) {}
@@ -766,24 +746,24 @@ struct NodesView: View {
             set.set(.rename, enabled: core.canChangeProfile) { sheet = .rename(.subscription(name)) }
             set.copyAddress(source.url, privacy)
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除订阅"), confirm: .sheet) { sheet = .removal(LibraryRemoval(item: .subscription(name), core: core)) }
-        } else if let own = SubscriptionSource.all(in: core.readConfig(), statuses: core.subscriptions).first(where: { $0.name == name }) {
+        } else if case let path = core.configPath, let own = SubscriptionSource.all(in: core.readConfig(), statuses: core.subscriptions).first(where: { $0.name == name }) {
             set.copyAddress(own.url, privacy)
             set.set(.delete, enabled: core.canChangeProfile, title: L("删除订阅"),
                     confirm: .alert(.init(title: String(format: L("删除订阅「%@」"), subscriptionNodeLabel(name)),
                                           message: L("将从当前配置中移除此订阅及其节点。可通过“编辑 > 撤销”恢复"), button: L("删除")))) {
-                Task { removeError = await core.removeEntry(name, isSubscription: true); refresh() }
+                Task { removeError = await core.removeEntry(name, isSubscription: true, path: path); refresh() }
             }
         }
         return set
     }
 
     /// A library node is removed after its impact is shown; a profile's own at once, with undo.
-    private func delete(_ node: NodeRecord) {
+    private func delete(_ node: NodeRecord, in path: String) {
         if let item = node.libraryItem {
             sheet = .removal(LibraryRemoval(item: item, core: core))
         } else if node.canDelete {
             Task {
-                removeError = await core.removeEntry(node.name, isSubscription: false)
+                removeError = await core.removeEntry(node.name, isSubscription: false, path: path)
                 if removeError == nil { selection.remove(node.id) }
                 refresh()
             }
@@ -833,6 +813,7 @@ struct NodesView: View {
         }
         loaded = true
         loadError = nil
+        reading += 1
         records = ["Subscription", "Proxy"].flatMap { section in
             ConfigText.lines(of: section, in: text).compactMap { line in
                 let name = line.split(separator: "=", maxSplits: 1).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? line
@@ -883,7 +864,7 @@ struct NodesPage: View {
 struct NodesPageSwitch: View {
     @AppStorage(NodesPage.sourcesKey) private var sources = false
     var body: some View {
-        GlassSegmented(options: [(false, "节点", "server.rack"), (true, "订阅", "link")], selection: $sources).frame(width: 170)
+        GlassSegmented(options: [(false, "节点", Symbols.node), (true, "订阅", "link")], selection: $sources).frame(width: 170)
     }
 }
 
@@ -899,6 +880,12 @@ private struct InspectorKey: Equatable {
     let selection: [String]
     let running: Bool
     let updating: Bool
+    /// The nodes were read again, from the files or by the core: an edit keeps the selection.
+    let reading: Int
+    let catalog: Date?
+    /// A subscription's commands read the library, so they are made once, not when shown.
+    let editable: Bool
+    let canTest: Bool
 }
 
 /// What the nodes page's inspector shows: the subscription or the node selected, or several
@@ -909,7 +896,8 @@ private struct InspectorKey: Equatable {
     var node: NodeRecord?
     /// Several nodes selected (Finder's Get Info for several items: how many, how they answer).
     var nodes: [NodeRecord] = []
-    var nodeCommands: CommandSet?
+    /// Asked for when shown: whether they can run changes while the selection stays.
+    var nodeCommands: (() -> CommandSet)?
     /// With nothing selected: every node in short.
     var overview = NodesOverview()
     /// Shows a node of the overview in the table.

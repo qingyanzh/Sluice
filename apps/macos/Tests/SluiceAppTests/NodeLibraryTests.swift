@@ -1,8 +1,24 @@
 import CryptoKit
+import SluiceTestSupport
 import XCTest
 @testable import SluiceApp
 
 final class NodeLibraryTests: XCTestCase {
+    /// Text that holds only a provider's words is told apart from text with nothing in it. The core
+    /// is a script here: what it answers is `pasted_loopback_nodes_are_taken_and_notices_named`'s.
+    @MainActor func testPastedNoticesAreNotCalledUnrecognized() async throws {
+        let (core, _, cleanup) = try RichPageSnapshotTests.fixture()
+        defer { cleanup() }
+        let program = FileManager.default.temporaryDirectory.appendingPathComponent("import-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: program) }
+        for (notices, message) in [(#"["官网"]"#, "粘贴的内容是订阅提示信息，不是节点"), ("[]", "未识别到节点")] {
+            try FixtureExecutable.write("#!/bin/sh\necho '{\"nodes\":[],\"chains\":[],\"skipped\":[],\"notices\":\(notices)}'\n", to: program)
+            core.findCore = { program }
+            let result = await core.addManualNodes(from: "x")
+            XCTAssertEqual(result.error, L(message))
+        }
+    }
+
     let library = """
     [Subscription]
     机场 = policy-path="https://a.example/sub", update-interval=86400

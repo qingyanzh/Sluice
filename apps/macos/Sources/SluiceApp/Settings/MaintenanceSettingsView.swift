@@ -26,7 +26,7 @@ struct UpdateSettingsCard: View {
                     .disabled(!updater.isAvailable)
             }
         }
-        .animation(DS.spring, value: updater.availableVersion)
+        .motion(DS.spring, value: updater.availableVersion)
     }
 
     private var checkButton: some View {
@@ -61,7 +61,7 @@ struct HelperSettingsCard: View {
         let takingOver = core.displayedSystemProxyOn || core.displayedEnhancedModeOn || core.rootPID != nil
         let blocked = helper.busy || core.takeoverBusy || takingOver
         SettingsRow(title: "代理辅助程序",
-                    detail: takingOver ? "维护前先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
+                    detail: takingOver ? "维护前先关闭系统代理和增强模式" : helper.status.explanation,
                     status: (helper.status.title, tone)) {
             HStack(spacing: 8) {
                 // The one thing to do, prominent only while it is needed and possible.
@@ -143,7 +143,7 @@ struct DiagnosticsSettingsCard: View {
                         Text(message).font(DS.body).textSelection(.enabled)
                     }
                 } icon: {
-                    Image(systemName: "exclamationmark.triangle")
+                    Image(systemName: Verdict.attention.mark)
                 }
                 .foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true)
             }

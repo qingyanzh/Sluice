@@ -132,7 +132,7 @@ struct TokenUsageSection: View {
     var titled = true
     @State private var scale = TokenReport.Scale.day
     @PrivacySetting private var privacy
-    /// The chosen bar; nil is the latest (today, this week, this month).
+    /// The bar chosen by hand; nil until one is (`opening`).
     @State private var chosen: Date?
     /// Layout tests: the bar (counted from the latest) shown as chosen.
     var previewHover: Int? = nil
@@ -144,13 +144,16 @@ struct TokenUsageSection: View {
 
     var body: some View {
         let buckets = report.buckets(scale)
-        let current = buckets.first { $0.start == chosen } ?? buckets.last
+        let current = buckets.first { $0.start == chosen } ?? Self.opening(buckets)
         // The page's one line first (what is counted), then the period's readings over the
         // chart, then one list per breakdown, all in one column.
         Section {} footer: { Text(origin).font(DS.body) }
         Section {
-            summary(current)
-            chart(buckets, current: current)
+            // One row: the figures are the chosen bar's, no rule between them.
+            VStack(alignment: .leading, spacing: DS.inline) {
+                summary(current)
+                chart(buckets, current: current)
+            }
         } header: {
             HStack(spacing: DS.inline) {
                 Text(titled ? L("Token 用量") : (current.map { TokenReport.title($0.start, scale: scale) } ?? ""))
@@ -177,9 +180,22 @@ struct TokenUsageSection: View {
         } else {
             // Under the chart at its width: alone in a half column it left the other half empty.
             Section {
-                Text(L(loaded ? "此期间无用量" : "正在读取会话记录…")).foregroundStyle(DS.ink2)
+                Text(verbatim: loaded ? Self.emptyWords(current?.start, scale: scale, others: buckets.contains { $0.breakdown.total.total > 0 })
+                     : L("正在读取会话记录…")).foregroundStyle(DS.ink2)
             }
         }
+    }
+
+    /// The period shown before one is chosen: the latest with any usage, so a morning with none
+    /// yet does not open on a row of zeros; the latest when all are empty.
+    static func opening(_ buckets: [TokenReport.Bucket]) -> TokenReport.Bucket? {
+        buckets.last { $0.breakdown.total.total > 0 } ?? buckets.last
+    }
+
+    /// Which period is empty, and how to see one that is not when the chart has any.
+    static func emptyWords(_ start: Date?, scale: TokenReport.Scale, others: Bool) -> String {
+        let empty = start.map { String(format: L("%@ 无用量"), TokenReport.title($0, scale: scale)) } ?? L("此期间无用量")
+        return others ? empty + L("。") + L("点按图中的柱子查看其他日期") : empty
     }
 
     /// The period's readings in one strip (`StatFigure`): the total largest, then each kind of token
@@ -199,10 +215,10 @@ struct TokenUsageSection: View {
         let total = StatFigure(label: L("合计"), value: shown ? TokenReport.tokens(counts.total) : DisplayFormat.none, size: .hero)
         ViewThatFits(in: .horizontal) {
             // The total leads by its size; the kinds beside it share the rest of the row, their
-            // figures on the total's baseline.
-            HStack(alignment: .lastTextBaseline, spacing: 0) {
+            // labels and their figures each on the total's line.
+            HStack(alignment: .top, spacing: 0) {
                 total.frame(minWidth: 148, alignment: .leading)
-                ForEach(readings, id: \.0) { reading in tile(reading).frame(minWidth: 96, maxWidth: .infinity, alignment: .leading) }
+                ForEach(readings, id: \.0) { reading in tile(reading, beside: .hero).frame(minWidth: 96, maxWidth: .infinity, alignment: .leading) }
             }
             VStack(alignment: .leading, spacing: 16) {
                 total
@@ -215,15 +231,15 @@ struct TokenUsageSection: View {
         .padding(.vertical, 8)
     }
 
-    private func tile(_ reading: (String, String, String?)) -> some View {
-        StatFigure(label: reading.0, value: reading.1).appHelp(reading.2 ?? "")
+    private func tile(_ reading: (String, String, String?), beside: StatFigure.Size? = nil) -> some View {
+        StatFigure(label: reading.0, value: reading.1, beside: beside).appHelp(reading.2 ?? "")
     }
 
     /// One bar per day, week or month, stacked by model (the largest four, the rest as one), in
     /// Swift Charts with the system's axes; a click makes a bar the period shown above.
     /// One colour for the data (the per-model hues, faded on unchosen bars, read as
-    /// lilac, pink and teal that meant nothing): every bar the period's total in a quiet grey,
-    /// the chosen bar in the accent. Models are told apart by name in the 模型 list, not by hue.
+    /// lilac, pink and teal that meant nothing): every bar the period's total in a light
+    /// accent, the chosen bar in the accent itself. Models are told apart by name in the 模型 list, not by hue.
     private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?) -> some View {
         let labels = buckets.enumerated().map { index, bucket in
             TokenReport.label(bucket.start, scale: scale, latest: index == buckets.count - 1)
@@ -233,7 +249,7 @@ struct TokenUsageSection: View {
         return Chart {
             ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
                 BarMark(x: .value("时间", labels[index]), y: .value("Token", loaded ? bucket.breakdown.total.total : 0))
-                    .foregroundStyle(bucket.start == current?.start ? AccentRole.data.color : DS.chartRest)
+                    .foregroundStyle(bucket.start == current?.start ? AccentRole.data.color : DS.mark)
                     .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
             }
         }
@@ -260,7 +276,7 @@ struct TokenUsageSection: View {
                         guard let frame = proxy.plotFrame else { return }
                         let x = location.x - geometry[frame].origin.x
                         guard let label: String = proxy.value(atX: x), let index = labels.firstIndex(of: label) else { return }
-                        chosen = index == buckets.count - 1 ? nil : buckets[index].start
+                        chosen = buckets[index].start
                     }
             }
         }
@@ -272,7 +288,8 @@ struct TokenUsageSection: View {
     /// A list's rows, each one line: the name, then the share as a short bar in the accent (the
     /// one data colour), the tokens and the share in figures, so the largest reads at a glance.
     @ViewBuilder private func lines(_ lines: [TokenReport.Line], of total: Int) -> some View {
-        ForEach(lines.prefix(8)) { line in
+        let shares = DisplayFormat.shares(lines.map(\.counts.total), of: total)
+        ForEach(Array(zip(lines, shares).prefix(8)), id: \.0.id) { line, share in
             HStack(spacing: 12) {
                 // Source names are ours (“ChatGPT 应用”) and translate; model names stay as they are.
                 // An account's email masked while 账号 is hidden (`PrivacyDisplay`).
@@ -282,7 +299,7 @@ struct TokenUsageSection: View {
                 ShareBar(fraction: Double(line.counts.total) / Double(max(total, 1))).frame(width: 180)
                 TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.bodyStrong)
                     .frame(minWidth: 64, alignment: .trailing)
-                Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)
+                Text(verbatim: share).monospacedDigit().foregroundStyle(DS.ink2)
                     .frame(minWidth: 40, alignment: .trailing)
             }
         }

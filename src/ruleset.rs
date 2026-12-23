@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+mod builtin;
+pub(crate) mod inline;
+
 use crate::problem::{Cause, Code, Failure, ResultExt};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use http_body_util::BodyExt;
@@ -180,6 +183,29 @@ pub struct SetData {
     pub(crate) cidr: Vec<Cidr>,
     /// Lines of the other types (ports, processes, logical rules...), checked in order.
     others: Arc<Vec<Matcher>>,
+    /// Lines of the list that are not used: a type Sluice does not support, or not a rule.
+    pub(crate) skipped: usize,
+}
+
+/// A list's line without the note after it (`example.com # ads`): a space, then `#`, `;` or `//`,
+/// outside quotes. Lists name no nodes or groups, so ` #` is never part of a name here.
+fn without_note(line: &str) -> &str {
+    let mut quoted = false;
+    let mut spaced = false;
+    for (at, c) in line.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if spaced && !quoted && (matches!(c, '#' | ';') || line[at..].starts_with("//")) {
+            return line[..at].trim_end();
+        }
+        spaced = c.is_whitespace();
+    }
+    line
+}
+
+/// A YAML list writes each entry in quotes.
+fn unwrapped(line: &str) -> &str {
+    ['\'', '"'].iter().find_map(|quote| line.strip_prefix(*quote)?.strip_suffix(*quote)).unwrap_or(line)
 }
 
 impl SetData {
@@ -188,7 +214,7 @@ impl SetData {
         let mut skipped = 0;
         for raw in text.lines() {
             // Also accepts YAML `payload:` lists: `  - '+.example.com'` / `- DOMAIN,a.com`.
-            let line = raw.trim().trim_start_matches("- ").trim().trim_matches(|c| c == '\'' || c == '"');
+            let line = unwrapped(without_note(raw.trim()).trim_start_matches("- ").trim());
             if line.is_empty() || line.starts_with(['#', ';']) || line.starts_with("//") || line == "payload:" {
                 continue;
             }
@@ -205,7 +231,7 @@ impl SetData {
                     }
                 }
                 SetKind::Rules => d.add_rule(line),
-                SetKind::IpCidrs => match Cidr::parse(line) {
+                SetKind::IpCidrs => match Cidr::parse_or_host(line) {
                     Ok(cidr) => {
                         d.cidr.push(cidr);
                         true
@@ -235,7 +261,7 @@ impl SetData {
             "DOMAIN-KEYWORD" => self.keyword.push(value),
             // A line's own `no-resolve` must survive: such entries are kept as matchers that never
             // resolve a name, whatever the set's rule says. Plain entries use the fast range list.
-            "IP-CIDR" | "IP-CIDR6" if !parts[2..].iter().any(|o| o.trim().eq_ignore_ascii_case("no-resolve")) => match Cidr::parse(&value) {
+            "IP-CIDR" | "IP-CIDR6" if !parts[2..].iter().any(|o| o.trim().eq_ignore_ascii_case("no-resolve")) => match Cidr::parse_or_host(&value) {
                 Ok(c) => self.cidr.push(c),
                 Err(_) => return false,
             },
@@ -309,6 +335,9 @@ pub struct RuleSet {
     pub geosite_tag: Option<String>,
     pub download_via: Option<String>,
     pub geoip_tag: Option<String>,
+    /// The digest of what a `[Ruleset <name>]` section holds: its rules are here already, nothing
+    /// is loaded.
+    pub(crate) inline: Option<[u8; 32]>,
     pub data: RwLock<SetData>,
     /// Times a rule matched through this set since it was loaded.
     pub hits: std::sync::atomic::AtomicU64,
@@ -343,6 +372,7 @@ impl RuleSet {
             geosite_tag: None,
             download_via,
             geoip_tag,
+            inline: None,
             data: RwLock::new(SetData::default()),
             hits: Default::default(),
             status: Default::default(),
@@ -356,10 +386,32 @@ impl RuleSet {
             geosite_tag: Some(tag.into()),
             download_via: None,
             geoip_tag: None,
+            inline: None,
             data: RwLock::new(SetData::default()),
             hits: Default::default(),
             status: Default::default(),
         })
+    }
+
+    fn with_inline(name: &str, inline: Option<[u8; 32]>) -> Arc<Self> {
+        Arc::new(RuleSet {
+            source: name.into(),
+            kind: SetKind::Rules,
+            geosite_tag: None,
+            download_via: None,
+            geoip_tag: None,
+            inline,
+            data: RwLock::new(SetData::default()),
+            hits: Default::default(),
+            status: Default::default(),
+        })
+    }
+
+    /// Runs `change` on each rule of an inline set that is kept as a matcher.
+    pub(crate) fn change_inline(&self, mut change: impl FnMut(&mut Matcher)) {
+        if self.inline.is_some() {
+            Arc::make_mut(&mut self.data.write().others).iter_mut().for_each(&mut change);
+        }
     }
 
     pub fn hit(&self) {
@@ -373,6 +425,7 @@ impl RuleSet {
             && self.geosite_tag == other.geosite_tag
             && self.geoip_tag == other.geoip_tag
             && self.download_via == other.download_via
+            && self.inline == other.inline
     }
 
     /// After a reload, each set takes the hits of the running router's copy of the same
@@ -429,11 +482,21 @@ impl RuleSet {
     fn install(&self, text: &str, from: &str) -> usize {
         let (data, skipped) = SetData::parse(text, self.kind);
         let n = data.len();
-        *self.data.write() = SetData { loaded: true, ..data };
+        *self.data.write() = SetData { loaded: true, skipped, ..data };
         let note = if skipped > 0 { format!(" ({skipped} unsupported lines skipped)") } else { String::new() };
         info!("rule set {}: {n} entries from {from}{note}", self.source);
         n
     }
+}
+
+/// Whether a source is a file here, rather than an address or something that comes with Sluice.
+pub(crate) fn is_file(source: &str) -> bool {
+    source.starts_with("file://") || !(source.contains("://") || source.starts_with("sluice:"))
+}
+
+/// Whether `RULE-SET,<name>` is a list that comes with Sluice.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    builtin::list(name).is_some()
 }
 
 fn cache_dir() -> PathBuf {
@@ -1041,6 +1104,9 @@ async fn load_reporting(set: &RuleSet, base: &Path, max_age: Duration, router: O
 }
 
 async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Option<&crate::router::Router>) -> Result<(usize, String)> {
+    if set.inline.is_some() {
+        return Ok((set.data.read().len(), "inline".into()));
+    }
     if let Some(tag) = &set.geosite_tag {
         let data = fetch_binary(&set.source, base, max_age, None, |bytes| crate::geosite::parse(bytes, tag))
             .await
@@ -1066,6 +1132,9 @@ async fn load_inner(set: &RuleSet, base: &Path, max_age: Duration, router: Optio
         let n = data.len();
         *set.data.write() = SetData { loaded: true, ..data };
         return Ok((n, if set.is_remote() { "network or cache" } else { "file" }.into()));
+    }
+    if let Some(text) = builtin::list(&set.source).filter(|_| set.kind == SetKind::Rules && !base.join(&set.source).is_file()) {
+        return Ok((set.install(text, "builtin"), "builtin".into()));
     }
     let result = fetch_validated(&set.source, base, max_age, None, |text| {
         let (data, skipped) = SetData::parse(text, set.kind);

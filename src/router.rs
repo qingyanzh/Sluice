@@ -359,6 +359,35 @@ fn parse_test_url(url: &str) -> Result<(Target, String)> {
     Ok((Target::parse_authority(authority, port)?, path.to_string()))
 }
 
+/// The policy that refuses without saying so: a program that retries the moment it is refused is
+/// held back by waiting. It stands for `REJECT` with this behaviour (`Router::resolve_path_from`),
+/// so a decision's outbound is `REJECT` for both.
+pub const REJECT_DROP: &str = "REJECT-DROP";
+
+/// How long a dropped TCP connection is left waiting before it is refused after all. Nothing of
+/// it exists but the client's socket and this wait. Shorter than `OPEN_TIMEOUT`, which bounds
+/// opening an upstream for a decrypted request: the wait must not read as a server that timed out.
+const DROP_WAIT: Duration = Duration::from_secs(20);
+
+/// Connections left waiting at once, over all entry points. One more is refused right away, so a
+/// flood never piles up here.
+static DROPPED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(256);
+
+impl Decision {
+    /// For a TCP connection just refused: the wait `REJECT-DROP` asks for.
+    async fn wait_if_dropped(&self, ctx: &ConnInfo) {
+        if self.drops() && !ctx.is_internal() {
+            hold_dropped(&DROPPED).await;
+        }
+    }
+}
+
+async fn hold_dropped(waiting: &tokio::sync::Semaphore) {
+    if let Ok(_place) = waiting.try_acquire() {
+        tokio::time::sleep(DROP_WAIT).await;
+    }
+}
+
 /// Result of matching a target: which rule hit, its policy, and the concrete outbound.
 pub struct Decision {
     pub rule: String,
@@ -381,11 +410,17 @@ impl Decision {
     pub(crate) fn path(&self) -> &[String] {
         &self.path
     }
+
+    /// Refused by `REJECT-DROP`: the client is to be left without an answer.
+    pub(crate) fn drops(&self) -> bool {
+        self.outbound == "REJECT" && self.path.iter().any(|policy| policy == REJECT_DROP)
+    }
 }
 
 impl Router {
     pub fn new(cfg: &Config) -> Result<Self> {
-        let mut outbounds = HashMap::from([("DIRECT".to_string(), Outbound::Direct), ("REJECT".to_string(), Outbound::Reject)]);
+        let mut outbounds =
+            HashMap::from([("DIRECT".to_string(), Outbound::Direct), ("REJECT".to_string(), Outbound::Reject), (REJECT_DROP.to_string(), Outbound::Reject)]);
         for (name, def) in &cfg.proxies {
             let ob = build_outbound(name, def)?;
             if outbounds.insert(name.clone(), ob).is_some() {
@@ -428,7 +463,7 @@ impl Router {
             // A smart group whose `use=` has no nodes yet holds only the REJECT placeholder, as
             // other groups do (a profile started from Sluice's rules before any node is added).
             if matches!(g.kind, GroupKind::Smart { .. }) && !g.empty {
-                if let Some(bad) = g.options.iter().find(|name| !outbounds.contains_key(*name) || matches!(name.as_str(), "DIRECT" | "REJECT")) {
+                if let Some(bad) = g.options.iter().find(|name| !outbounds.contains_key(*name) || matches!(name.as_str(), "DIRECT" | "REJECT" | REJECT_DROP)) {
                     bail!("smart group {:?} requires proxy nodes; {bad:?} is a built-in policy or nested group", g.name);
                 }
             }
@@ -847,6 +882,9 @@ impl Router {
             d.traffic.fail(&error, crate::connection_failure::Code::Handshake);
             return Err(error);
         }
+        if stream.is_none() {
+            d.wait_if_dropped(ctx).await;
+        }
         if stream.is_some() {
             crate::dns::privacy::routed(target, self.is_proxy(&d.outbound), &d.rule, &d.outbound);
         }
@@ -897,13 +935,18 @@ impl Router {
 
     /// The decision for UDP to `target`; `None` means rejected.
     pub async fn route_udp_decision_with(&self, target: &Target, ctx: &ConnInfo) -> Result<Option<Decision>> {
+        Ok(self.route_udp(target, ctx).await?.ok())
+    }
+
+    /// The decision for UDP to `target`: carried, or (`Err`) the one that rejected it.
+    pub(crate) async fn route_udp(&self, target: &Target, ctx: &ConnInfo) -> Result<std::result::Result<Decision, Decision>> {
         let resolved = self.destination(target, ctx.sniffed_domain.as_deref())?;
         let target = &resolved;
         if !self.ipv6 && matches!(target.host, Host::Ip(IpAddr::V6(_))) {
             bail!("IPv6 is disabled in the current profile");
         }
         let d = self.decide_logged(target, ctx).await?;
-        Ok((!matches!(self.outbounds[&d.outbound], Outbound::Reject)).then_some(d))
+        Ok(if matches!(self.outbounds[&d.outbound], Outbound::Reject) { Err(d) } else { Ok(d) })
     }
 
     pub fn udp_meta(&self, target: &Target, ctx: &ConnInfo, d: &Decision) -> crate::live::ConnMeta {
@@ -1151,10 +1194,11 @@ impl Router {
         self.maintenance.run(self.scripts.execute(script, globals)).await;
     }
 
-    /// `subnet` groups and `[Network DNS]` both follow the outgoing network.
+    /// `subnet` groups, `SUBNET` rules and `[Network DNS]` follow the outgoing network.
     fn watches_network(&self) -> bool {
         self.scripts.scripts.iter().any(|s| s.enabled && s.kind == "event" && s.event_name.as_deref() == Some("network-changed"))
             || self.groups.iter().any(|g| matches!(g.kind, GroupKind::Subnet { .. }))
+            || self.rules.iter().any(|rule| rule.matcher.needs_network())
             || crate::dns::resolver().follows_network()
             || !self.guard.is_empty()
     }

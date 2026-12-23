@@ -26,19 +26,20 @@ struct NodeSourceCell: View {
                     .layoutValue(key: PriorityRow.Rank.self, value: 900).layoutValue(key: PriorityRow.Shrinks.self, value: true)
                     .layoutValue(key: PriorityRow.Grows.self, value: 500)
                 if flagged {
-                    Label(health.word, systemImage: health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    Label(health.word, systemImage: health.verdict.mark)
                         .font(DS.captionStrong).foregroundStyle(health.verdict.color).lineLimit(1).fixedSize()
                         .layoutValue(key: PriorityRow.Rank.self, value: 800)
                 }
-                piece(Localization.count("%lld 个节点", section.status?.nodeCount ?? section.rows.count), separated: false, rank: 100)
+                piece(Localization.count("%lld 个节点", section.count), separated: false, rank: 100)
+                if let skipped = Self.skipped(section.status) { piece(skipped, separated: true, rank: 90) }
                 if let expiry { piece(expiry, separated: true, rank: 700) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !compact, let status = section.status, let used = status.usedFraction, let left = Self.left(status) {
                 let low = SubscriptionHealth.isLow(remaining: 1 - used)
                 HStack(spacing: DS.inline) {
-                    ThemeBar(fraction: used, fill: low ? Verdict.attention.latencyFill : DS.mark, height: DS.meterHeight).frame(width: 72)
-                    Text(verbatim: String(format: L("剩余 %@"), left)).foregroundStyle(low ? Verdict.attention.latencyColor : DS.ink2)
+                    ThemeBar(fraction: used, fill: low ? Verdict.attention.fill : DS.mark, height: DS.meterHeight).frame(width: 72)
+                    Text(verbatim: String(format: L("剩余 %@"), left)).foregroundStyle(low ? Verdict.attention.color : DS.ink2)
                         .lineLimit(1).fixedSize()
                 }
             }
@@ -50,7 +51,8 @@ struct NodeSourceCell: View {
         .frame(height: DS.cardGroupHeight - DS.tableRowPadding)
         .clipped()
         .appHelp([name, flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil,
-                  SubscriptionHealth.summary(section.status, nodes: section.rows.count)]
+                  SubscriptionHealth.summary(section.status, nodes: section.rows.count),
+                  Self.skipped(section.status).map { String(format: L("%@，选择此订阅可查看原因"), $0) }]
             .compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
@@ -58,6 +60,12 @@ struct NodeSourceCell: View {
     private func piece(_ text: String, separated: Bool, rank: Int) -> some View {
         Text(verbatim: (separated ? "· " : "") + text).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
             .layoutValue(key: PriorityRow.Rank.self, value: rank)
+    }
+
+    /// The nodes the subscription has that are not in the list.
+    static func skipped(_ status: SubscriptionStatus?) -> String? {
+        guard let count = status?.leftOut.count, count > 0 else { return nil }
+        return String(format: L("已跳过 %lld 个"), count)
     }
 
     /// What is left of the plan, in bytes.
@@ -71,7 +79,7 @@ struct NodeSourceCell: View {
         if section.subscription != nil { return "antenna.radiowaves.left.and.right" }
         switch section.id {
         case "chains": return "link"
-        case "manual": return "server.rack"
+        case "manual": return Symbols.node
         default: return "doc.text.fill"
         }
     }
@@ -136,7 +144,7 @@ struct NodeCountRow: View {
             Text(verbatim: L("\(DisplayFormat.count(count)) 个")).monospacedDigit()
         } label: {
             HStack(spacing: DS.inline) {
-                if let verdict { Circle().fill(verdict.latencyFill).frame(width: 8, height: 8) }
+                if let verdict { Circle().fill(verdict.fill).frame(width: 8, height: 8) }
                 Text(LocalizedStringKey(title))
             }
         }
@@ -144,20 +152,20 @@ struct NodeCountRow: View {
 }
 
 /// A node's latest reading in an inspector, one row for the nodes page and the policy page:
-/// “最近一次”, the verdict dot and the reading in its colour, dimmed while it is tested again.
+/// “最近测试”, the verdict dot and the reading in its colour, dimmed while it is tested again.
 struct LatencyReadingRow: View {
     let reading: LatencyReading
 
     var body: some View {
-        LabeledContent("最近一次") {
+        LabeledContent("最近测试") {
             HStack(spacing: DS.inline) {
                 if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
-                    Circle().fill(verdict.latencyFill).frame(width: 8, height: 8)
+                    Circle().fill(verdict.fill).frame(width: 8, height: 8)
                 } else if reading.state == .noRoundTrip {
                     // Passed without a round trip: a neutral dot, so it reads apart from "never tested".
                     Circle().fill(DS.ink2).frame(width: 8, height: 8)
                 }
-                Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.latencyColor ?? (reading.state == .noRoundTrip ? DS.ink2 : DS.ink))
+                Text(verbatim: reading.text).monospacedDigit().foregroundStyle(reading.verdict?.color ?? (reading.state == .noRoundTrip ? DS.ink2 : DS.ink))
             }
             // Testing again: the last reading stays, dimmed, as in the table.
             .latencyRefreshing(reading)

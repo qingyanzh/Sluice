@@ -447,7 +447,7 @@ struct PrivacyCopyControl<Label: View>: View {
         HStack(spacing: 4) {
             Button {
                 copyText(value)
-                withAnimation(.easeOut(duration: 0.15)) { copied = true }
+                withMotion(DS.highlight) { copied = true }
             } label: {
                 if copied { Image(systemName: "checkmark").font(DS.footnote.weight(.semibold)).foregroundStyle(Verdict.ok.color) } else { label }
             }
@@ -455,7 +455,7 @@ struct PrivacyCopyControl<Label: View>: View {
             .task(id: copied) {
                 guard copied else { return }
                 try? await Task.sleep(for: .seconds(1.5))
-                withAnimation(.easeOut(duration: 0.15)) { copied = false }
+                withMotion(DS.highlight) { copied = false }
             }
             if hidden { Text(L(kind.hiddenNote)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
         }
@@ -474,7 +474,7 @@ struct PrivacySettingsGroup: View {
                 }
             }
         } footer: {
-            Text("页面旁的眼睛按钮与此处同步。隐藏后不在悬停时显示全文，拷贝按钮不可用；事件列表与日志随开关即时遮盖。已送达的系统通知不变；配置文本编辑器显示原文，以便编辑；诊断导出另行脱敏，不受此设置影响")
+            Text("隐藏后，相应内容在页面、事件和日志中遮盖，且不能拷贝。配置文本编辑器仍显示原文，诊断导出另行脱敏")
         }
     }
 }

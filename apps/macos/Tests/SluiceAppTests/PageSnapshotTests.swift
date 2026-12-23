@@ -107,6 +107,14 @@ import SluiceMenuKit
         // A Mac with more than the pages list, beside the empty one above.
         let (busy, busyCleanup) = try BusyPagesTests.core()
         defer { busyCleanup() }
+        let (undoFailed, undoFailedCleanup) = try BusyPagesTests.core()
+        defer { undoFailedCleanup() }
+        undoFailed.undoFailure = UndoFailure(title: "无法撤销“添加规则”", reason: "配置之后又被修改，未覆盖新的修改")
+        // The panel with a day's traffic.
+        let (inUse, inUseCleanup) = try BusyPagesTests.core()
+        defer { inUseCleanup() }
+        try WindowTourTests.fillAsInUse(inUse)
+        try (inUse.readConfig() + "\n[Host]\nrouter.example = 192.168.1.1\n*.corp.example = server:10.0.0.53\n").write(toFile: inUse.configPath, atomically: true, encoding: .utf8)
         // A list as long as people's (118 nodes, a day of tests): the pictures of two nodes passed for
         // a month while the page in use looked nothing like them.
         let (many, manyDefaults, manyCleanup) = try RichPageSnapshotTests.fixture()
@@ -116,6 +124,8 @@ import SluiceMenuKit
             NodeRow(record: record, latency: many.nodeLatencies[record.reference], testing: false, region: "", regionCode: NodeRegion.code(for: record.displayName) ?? "",
                     day: NodeDayHistory.shared.days[record.reference], users: many.groups.filter { $0.selected == record.reference }.map(\.group))
         }
+        let (rewriting, rewritingCleanup) = try RewriteRulesTests.core()
+        defer { rewritingCleanup() }
         let pages: [(String, AnyView)] = [
             ("nodes-many", AnyView(NodesView(intent: .constant(nil)).environment(many).defaultAppStorage(manyDefaults).frame(height: 760))),
             ("nodes-overview", AnyView(NodesOverviewInspector(overview: NodesOverview(rows: manyRows, sources: 4)) { _ in }.frame(width: DS.inspectorWidth, height: 620))),
@@ -145,6 +155,13 @@ import SluiceMenuKit
             ("requests-dns", AnyView(PanelView(pinned: .dns))),
             ("requests-clients", AnyView(PanelView(pinned: .clients))),
             ("requests-traffic", AnyView(PanelView(pinned: .traffic))),
+            // The same six as in use: two thousand requests and lines, every view's own list.
+            ("panel-busy-recent", AnyView(PanelView(pinned: .recent).environment(inUse))),
+            ("panel-busy-active", AnyView(PanelView(pinned: .active).environment(inUse))),
+            ("panel-busy-dns", AnyView(DNSCacheView(preview: Self.dnsEntries).environment(inUse))),
+            ("panel-busy-clients", AnyView(PanelView(pinned: .clients).environment(inUse))),
+            ("panel-busy-traffic", AnyView(PanelView(pinned: .traffic).environment(inUse))),
+            ("panel-busy-logs", AnyView(PanelView(pinned: .logs).environment(inUse))),
             ("policy", AnyView(PolicyView(draft: draft))),
             ("subscriptions", AnyView(SubscriptionsView())),
             ("nodes", AnyView(NodesView(intent: .constant(nil)))),
@@ -152,11 +169,13 @@ import SluiceMenuKit
             ("rules-selection", AnyView(RuleView(previewSelection: [3, 4, 6]))),
             ("guard", AnyView(EgressGuardPage())),
             ("logs", AnyView(PanelView(pinned: .logs))),
+            ("dns-entries", AnyView(DNSView().environment(inUse))),
             ("dns", AnyView(DNSView())),
             ("rule-sets", AnyView(RuleSetsView())),
             ("modules", AnyView(ModulesView())),
             ("scripts", AnyView(ScriptsView())),
             ("rewrite", AnyView(RewriteView(certificateState: { .missing }))),
+            ("rewrite-busy", AnyView(RewriteView(certificateState: { .untrusted }).environment(rewriting))),
             ("proxy-service", AnyView(ProxyServicePage())),
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(SettingsWindow())),
@@ -233,7 +252,9 @@ import SluiceMenuKit
             ("node-availability", AnyView(Self.availability().padding(24).frame(width: 340).background(DS.surface))),
             ("tokens-hover-late", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 2) }.formStyle(.grouped).frame(width: 820, height: 900))),
             ("tokens-hover-early", AnyView(Form { TokenUsageSection(tool: .codex, report: Self.tokenReport(), loading: false, previewHover: 26) }.formStyle(.grouped).frame(width: 820, height: 900))),
+            ("undo-failed", AnyView(UndoToast().environment(undoFailed).frame(width: 720, height: 120))),
             ("policy-flow", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil)).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
+            ("policy-flow-link", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant(nil), link: .constant(.init(from: "境外", to: "exit:DIRECT"))).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("policy-flow-focus", AnyView(PolicyFlowCanvas(layout: Self.flow(), focus: .constant("出口")).padding(32).frame(width: 1180, height: 640, alignment: .topLeading))),
             ("settings-general", AnyView(SettingsPaneContent(pane: .general).frame(width: 720, height: 620))),
             ("settings-network", AnyView(SettingsPaneContent(pane: .network).frame(width: 720, height: 620))),
@@ -248,11 +269,18 @@ import SluiceMenuKit
             // tool, whose timing decided whether the image caught 正在读取节点… or the loaded pickers.
             ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil,
                                                      loadCatalog: { _ in SubscriptionCatalog(nodes: [], groups: []) }))),
-            ("profile-entry", AnyView(ProfileConfigEntrySheet(request: ProfilePageEdit(section: "URL Rewrite", line: nil, snapshot: core.readConfig(), path: core.configPath), title: "URL 重写") { _ in nil })),
+            ("profile-entry", AnyView(RewriteEditorSheet(edit: RewriteEdit(entry: RewriteEntry(kind: .url), snapshot: core.readConfig(), path: core.configPath)))),
+            ("rewrite-map-local", AnyView(RewriteEditorSheet(edit: RewriteEdit.mapLocal(RewriteRulesTests.exchange, snapshot: core.readConfig(), path: "/Profiles/base.conf")))),
+            ("rewrite-map-remote", AnyView(RewriteEditorSheet(edit: RewriteEdit.mapRemote(RewriteRulesTests.exchange, snapshot: core.readConfig(), path: "/Profiles/base.conf")))),
+            ("rewrite-jq", AnyView(RewriteEditorSheet(edit: RewriteEdit(entry: RewriteEntry(kind: .body, line: "http-response-jq ^https://a 'del(.ads)'")!, snapshot: core.readConfig(), path: core.configPath)))),
+            ("rewrite-test", AnyView(RewriteTestSheet(sample: RewriteRulesTests.sample, result: (RewriteRulesTests.sample, RewriteRulesTests.result)))),
             ("profile-name", AnyView(ProfileNameSheet(action: .duplicate("base")) { _ in })),
-            ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in })),
-            ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),
+            ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in nil })),
+            ("add-module", AnyView(AddModuleSheet(existing: []) { _ in nil })),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
+            ("network-conditions", AnyView(NetworkConditionsSheet(current: nil))),
+            ("exchange-diff", AnyView(ExchangeDiffSheet(first: Self.exchange("GET", 200, body: #"{"a":1,"b":2,"c":3,"d":4}"#), second: Self.exchange("GET", 404, body: #"{"a":1,"b":2,"c":30,"d":4}"#)))),
+            ("har", AnyView(ArchiveSheet(archive: Self.archive))),
             ("add-node", AnyView(AddNodeSheet())),
             ("node-inspector", AnyView(NodeInspector(node: NodeRecord(line: "香港 01 = trojan, hk01.example.net, 443, password=x", id: "Library:香港 01", section: "Proxy"),
                                                      latency: 128, commands: CommandSet()).frame(width: DS.inspectorWidth, height: 620))),
@@ -313,7 +341,7 @@ import SluiceMenuKit
             let host = NSHostingView(rootView: page.environment(\.quotaClock, accountsNow).environment(\.windowToolbarID, "snapshot.\(name).\(dark)").environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
             // The settings window and the panel are never narrower than 860 pt (the panel since its
             // sidebar is always there).
-            let window = SnapshotBaseline.window(width: name == "settings" || name.hasPrefix("requests") || name == "logs" ? max(860, pageWidth) : pageWidth, height: 640)
+            let window = SnapshotBaseline.window(width: name == "settings" || name.hasPrefix("requests") || name.hasPrefix("panel-") || name == "logs" ? max(860, pageWidth) : pageWidth, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             // Until the IP lookup a page started has answered: `重新检测` is disabled while it runs.
@@ -348,6 +376,11 @@ import SluiceMenuKit
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsMixed, fakeIPRange: "198.18.0.0/15")
                 DNSPrivacyGroup(privacy: ActivityFixture.dnsQuiet, fakeIPRange: nil)
             }.formStyle(.grouped).frame(width: DS.inspectorWidth, alignment: .top)) }),
+            ("en-panel-recent", true, 1280, { AnyView(PanelView(pinned: .recent).environment(inUse).frame(height: 640)) }),
+            ("en-panel-traffic", true, 880, { AnyView(PanelView(pinned: .traffic).environment(inUse).frame(height: 640)) }),
+            ("en-panel-clients", true, 1040, { AnyView(PanelView(pinned: .clients).environment(inUse).frame(height: 640)) }),
+            ("en-panel-logs", true, 880, { AnyView(PanelView(pinned: .logs).environment(inUse).frame(height: 640)) }),
+            ("en-rules", true, 820, { AnyView(RuleView().frame(height: 640)) }),
             ("en-events", false, 860, { AnyView(Self.eventList()) }),
         ]
         NSApplication.shared.appearance = NSAppearance(named: .aqua)
@@ -376,6 +409,21 @@ import SluiceMenuKit
             }
             XCTAssertFalse(Localization.isEnglish, "the language comes back after an English fixture")
         }
+    }
+
+    static func exchange(_ method: String, _ status: Int?, url: String = "https://api.example.com/v1/items", body: String = "{}") -> HTTPExchange {
+        var exchange = HTTPExchange(method: method, url: url, requestHeaders: [("Host", "api.example.com"), ("Accept", "*/*")], status: status,
+                                    responseHeaders: [("Content-Type", "application/json")], error: status == nil ? "refused" : nil)
+        exchange.responseBody = .init(size: body.utf8.count, data: Data(body.utf8))
+        return exchange
+    }
+    static let archive = HTTPArchive(entries: [("GET", 200), ("POST", 302), ("OPTIONS", 204), ("GET", 404), ("DELETE", 500), ("GET", nil)].enumerated().map {
+        .init(id: $0.offset, started: Date(timeIntervalSince1970: 1_800_000_000), exchange: exchange($0.element.0, $0.element.1, url: "https://api.example.com/v1/items/\($0.offset)"))
+    })
+    static let dnsEntries: [DNSCacheEntry] = (0..<40).map { i in
+        let host = ["github.com", "chatgpt.com", "www.google.com", "claude.ai", "a-very-long-name-of-a-host.with.many.labels.example.org"][i % 5]
+        return DNSCacheEntry(name: i < 5 ? host : "n\(i).\(host)", type: i % 3 == 0 ? "AAAA" : "A", ttl: 7 * i + 3,
+                             answers: i % 4 == 0 ? ["203.0.113.\(i)", "203.0.113.\(i + 100)"] : ["198.51.100.\(i)"])
     }
 
     /// The account rows as 设置 → 账户与授权 draws them, once per 隐藏邮箱 store.
@@ -559,7 +607,7 @@ import SluiceMenuKit
                     HStack { Text(verbatim: "\(index + 1)").font(DS.codeSmall).foregroundStyle(DS.ink2).frame(width: 24, alignment: .leading)
                         Text(verbatim: title).font(DS.code); Spacer() }
                         .padding(.horizontal, 12).frame(height: 30)
-                        .background(index % 2 == 1 ? DS.zebra : .clear)
+                        .background(index % 2 == 1 ? DS.rowStripe : .clear)
                         .reorderRow(list: "preview", id: index + 1, index: index, count: rows.count, state: .constant(state), accepts: true,
                                     moving: nil, allows: { _, _ in true }, perform: { _, _ in false },
                                     preview: { _ in ReorderPreview(title: "", count: 0) })
@@ -646,7 +694,7 @@ import SluiceMenuKit
                 VStack(spacing: 0) {
                     Button {} label: {
                         HStack(spacing: 12) {
-                            ThemedGlyph(symbol: "globe.asia.australia", tint: DS.teal, size: 24)
+                            ThemedGlyph(symbol: "globe.asia.australia", tint: DS.iconRest, size: 24)
                             VStack(alignment: .leading, spacing: 5) {
                                 Text("默认出口").font(DS.footnote).foregroundStyle(DS.ink2)
                                 Text("HK").font(DS.bodyStrong)

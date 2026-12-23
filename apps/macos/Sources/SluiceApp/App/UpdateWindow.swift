@@ -183,9 +183,9 @@ final class SluiceUpdateDriver: NSObject, @preconcurrency SPUUserDriver, Observa
     // MARK: window
 
     private func present(_ next: Phase) {
-        withAnimation(DS.spring) { phase = next }
+        withMotion(DS.spring) { phase = next }
         if window == nil {
-            let host = NSHostingController(rootView: UpdateView(driver: self).foregroundStyle(DS.ink))
+            let host = NSHostingController(rootView: UpdateView(driver: self).foregroundStyle(DS.ink).themeRoot())
             let w = NSWindow(contentViewController: host)
             w.title = L("软件更新")
             w.styleMask = [.titled, .closable, .fullSizeContentView]
@@ -251,7 +251,7 @@ struct UpdateView: View {
         .frame(width: 480)
         // The app's form surface: light grey, the notes a white card on it.
         .background(DS.formPage)
-        .animation(DS.spring, value: driver.phase)
+        .motion(DS.spring, value: driver.phase)
     }
 
     private var current: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "" }
@@ -422,32 +422,32 @@ struct UpdateView: View {
 
     /// Dialog actions as every sheet has them (`SheetFooter`): at the right, the main one last;
     /// 跳过此版本 at the left. Full-width equal capsules set this window apart from the others.
-    @ViewBuilder private var buttons: some View {
-        HStack(spacing: DS.inline) {
+    private var buttons: some View {
+        SheetButtons {
             if case .found = driver.phase {
                 Button("跳过此版本") { driver.skip() }.inlineLink(faint: true)
             }
-            Spacer(minLength: 0)
+        } buttons: {
             switch driver.phase {
             case .found:
-                Button("稍后") { driver.later() }.glassButton().keyboardShortcut(.cancelAction)
-                Button("下载并安装") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                SheetCancelButton(title: "稍后") { driver.later() }
+                SheetMainButton("下载并安装") { driver.install() }
             case .checking, .downloading:
-                Button("取消") { driver.cancelDownload() }.glassButton().keyboardShortcut(.cancelAction)
+                SheetCancelButton(title: "取消") { driver.cancelDownload() }
             case .ready:
-                Button("稍后") { driver.later() }.glassButton().keyboardShortcut(.cancelAction)
-                Button("安装并重新打开") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                SheetCancelButton(title: "稍后") { driver.later() }
+                SheetMainButton("安装并重新打开") { driver.install() }
             case .upToDate, .installed:
-                Button("完成") { driver.done() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                SheetMainButton("完成") { driver.done() }
             case .failed:
-                Button("关闭") { driver.done() }.glassButton().keyboardShortcut(.cancelAction)
-                Button("前往下载页") {
+                SheetCancelButton(title: "关闭") { driver.done() }
+                SheetMainButton("前往下载页") {
                     NSWorkspace.shared.open(LicenseManager.shared.website.appendingPathComponent("download.html"))
                     driver.done()
-                }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                }
             case .installing:
                 if driver.retryTermination != nil {
-                    Button("安装并重新打开") { driver.install() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
+                    SheetMainButton("安装并重新打开") { driver.install() }
                 }
             case .extracting:
                 EmptyView()

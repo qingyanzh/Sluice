@@ -36,8 +36,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .policy: "signpost.right"
         case .subscriptions: "link"
         case .nodes: "point.3.connected.trianglepath.dotted"
-        case .rule: "list.number"
-        case .ruleSets: "list.bullet.rectangle"
+        case .rule: Symbols.rule
+        case .ruleSets: Symbols.ruleSet
         case .modules: "puzzlepiece.extension"
         case .scripts: "chevron.left.forwardslash.chevron.right"
         case .rewrite: "pencil.line"
@@ -119,7 +119,7 @@ enum OutboundMode: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .direct: "arrow.left.and.right"
+        case .direct: Symbols.direct
         case .global: "globe"
         case .rule: "arrow.triangle.branch"
         }
@@ -226,18 +226,14 @@ struct Sidebar: View {
     }
 }
 
-/// macOS 26 draws no hard edge in a sidebar: the last rows showed through the takeover switches,
-/// two names on one line (GitHub's macOS 26 runner). There the list itself is cut at the bar.
+/// The list is cut at the bar: macOS 26 draws no hard edge in a sidebar, and the hard edge of
+/// macOS 27 still lets a blurred ghost of the row under it through beside 接管.
 private struct ListCutAtBar: ViewModifier {
     let height: CGFloat
 
     func body(content: Content) -> some View {
-        if #available(macOS 27, *) {
-            content
-        } else {
-            content.mask {
-                Rectangle().padding(.bottom, height).ignoresSafeArea()
-            }
+        content.mask {
+            Rectangle().padding(.bottom, height).ignoresSafeArea()
         }
     }
 }
@@ -258,6 +254,7 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
             List(selection: Binding(get: { selection }, set: { chosenInList = $0; selection = $0 })) { content }
                 .listStyle(.sidebar)
                 .background(SidebarStartsUnfocused())
+                .background(SelectedRowStaysVisible(selection: selection.map(AnyHashable.init)))
                 // A sidebar is a short list that just overruns the window: its bar ran nearly the
                 // window's height, as the page bars did before
                 // `pageScroll`. Scrolling still works; selection keeps the chosen row in view.
@@ -274,6 +271,58 @@ struct SidebarList<Selection: Hashable, Content: View>: View {
                     DispatchQueue.main.async { proxy.scrollTo(new, anchor: .center) }
                 }
         }
+    }
+}
+
+/// Keeps the chosen row clear of the bars over the list, however it was chosen and when the window
+/// gets shorter. The list calls a row under the takeover bar visible, so one chosen with the arrow
+/// keys, or half shown and clicked, stayed under it. Moves by what is covered and no more.
+private struct SelectedRowStaysVisible: NSViewRepresentable {
+    let selection: AnyHashable?
+    func makeNSView(context: Context) -> Keeper { Keeper() }
+    func updateNSView(_ view: Keeper, context: Context) { if view.selection != selection { view.selection = selection; view.check() } }
+
+    final class Keeper: NSView {
+        var selection: AnyHashable?
+        private weak var table: NSTableView?
+        private var resized: (any NSObjectProtocol)?
+
+        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { check() } }
+        /// After the list's own update and layout.
+        func check() { DispatchQueue.main.async { [weak self] in self?.reveal() } }
+
+        private func reveal() {
+            guard let table = table ?? find(), let scroll = table.enclosingScrollView, table.selectedRow >= 0 else { return }
+            let row = table.rect(ofRow: table.selectedRow), clip = scroll.contentView
+            let top = clip.bounds.minY + scroll.contentInsets.top, bottom = clip.bounds.maxY - scroll.contentInsets.bottom
+            let move = row.maxY > bottom ? row.maxY - bottom : row.minY < top ? row.minY - top : 0
+            guard abs(move) > 0.5, bottom - top > row.height else { return }
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + move))
+            scroll.reflectScrolledClipView(clip)
+        }
+        /// The list beside this view, in the nearest ancestor that holds one.
+        private func find() -> NSTableView? {
+            func list(in view: NSView) -> NSTableView? {
+                if let table = view as? NSTableView { return table }
+                return view.subviews.lazy.compactMap { list(in: $0) }.first
+            }
+            var parent = superview
+            while let view = parent {
+                if let found = list(in: view) {
+                    table = found
+                    if let clip = found.enclosingScrollView?.contentView {
+                        clip.postsFrameChangedNotifications = true
+                        resized = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                            MainActor.assumeIsolated { self?.check() }
+                        }
+                    }
+                    return found
+                }
+                parent = view.superview
+            }
+            return nil
+        }
+        isolated deinit { if let resized { NotificationCenter.default.removeObserver(resized) } }
     }
 }
 
@@ -429,7 +478,7 @@ private struct WindowNotices: View {
                 }.padding(.horizontal, DS.gutter).padding(.vertical, 8)
             }
             if core.proxyWithoutCore && !core.takeoverBusy && page != .activity {
-                Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但 Sluice 未运行",
+                Notice(tone: Verdict.attention.color, icon: Verdict.attention.mark, title: "系统代理已开启，但 Sluice 未运行",
                        detail: "代理服务未就绪，可重新开启系统代理，或关闭系统代理恢复直连") {
                     Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
                     Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)
@@ -453,8 +502,7 @@ struct MainView: View {
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var chromeInset: CGFloat = 0
-    @State private var pageWidth: CGFloat = .infinity
+    @State private var pageNarrow = false
     /// The toolbar shows names under the icons (the user's right-click choice).
     @State private var nodesIntent: NodesIntent?
     @State private var paletteShown = false
@@ -514,10 +562,10 @@ struct MainView: View {
         for target in Pane.numbered + Pane.extensions + Pane.advanced where target.isAvailable() {
             set.set(.page(target)) { selection = target }
         }
-        set.set(.commandPalette) { withAnimation(.easeOut(duration: 0.12)) { paletteShown.toggle() } }
+        set.set(.commandPalette) { withMotion(DS.highlight) { paletteShown.toggle() } }
         set.set(.inspector, enabled: windowInspector.owner != nil,
                 title: windowInspector.owner != nil && windowInspector.isPresented ? "隐藏检查器" : "显示检查器") {
-            withAnimation(DS.spring) { windowInspector.toggle() }
+            withMotion(DS.spring) { windowInspector.toggle() }
         }
         return set
     }
@@ -525,7 +573,7 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
             Sidebar(pane: $selection, draft: configDraft,
-                    openCommands: { withAnimation(.easeOut(duration: 0.12)) { paletteShown = true } })
+                    openCommands: { withMotion(DS.highlight) { paletteShown = true } })
                 .themeButtons()
                 .navigationSplitViewColumnWidth(DS.sidebarWidth)
                 // One width: with a range the split view squeezed the sidebar under its minimum
@@ -541,7 +589,9 @@ struct MainView: View {
                 ZStack(alignment: .top) {
                     ForEach(kept, id: \.self) { kept in
                         page(kept)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            // Its own width stays its own: a kept page wider in English widened the
+                            // page on screen, whose footer was cut at the window's narrowest.
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: true)), notices: AnyView(WindowNotices(page: kept)), title: kept.title))
                             .opacity(kept == current ? 1 : 0)
                             .allowsHitTesting(kept == current)
@@ -551,7 +601,7 @@ struct MainView: View {
                     if !Self.keptAlive.contains(current) {
                         page(current)
                             .id(current)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                             .modifier(PageBarHost(window: AnyView(WindowBarItems(core: core, takeover: true)), notices: AnyView(WindowNotices(page: current)), title: current.title))
                             // No transition and no fade: the page is swapped at once, as the
                             // system's split views (System Settings, Finder) do and as the page
@@ -575,9 +625,8 @@ struct MainView: View {
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right; a page with its own items declares the row.
-            .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
-            .followsPageWidth($pageWidth)
-            .environment(\.pageWidth, pageWidth)
+            .onGeometryChange(for: Bool.self) { $0.size.width < DS.pageNarrowBelow } action: { pageNarrow = $0 }
+            .environment(\.pageNarrow, pageNarrow)
             .environment(\.overlayShown, paletteShown)
             .themeButtons()
         }
@@ -590,7 +639,7 @@ struct MainView: View {
         .modifier(WindowInspectorColumn(inspector: windowInspector))
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
-        .overlay { UndoToast() }
+        .overlay { UndoToast(page: pane) }
         // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window.
         .focusedSceneValue(\.windowCommands, windowCommands)
         .modifier(UndoMenuBridge())
@@ -602,7 +651,7 @@ struct MainView: View {
         .onChange(of: core.requestedPalette, initial: true) { _, asked in
             guard asked else { return }
             core.requestedPalette = false
-            withAnimation(.easeOut(duration: 0.12)) { paletteShown = true }
+            withMotion(DS.highlight) { paletteShown = true }
         }
         .background(WindowVisibilityObserver { core.setWindowVisible($0) })
         .background(SplitColumnsKeepWindow(generation: AnyHashable(pane)) { windowInspector.matchColumn() })

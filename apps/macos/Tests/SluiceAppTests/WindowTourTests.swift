@@ -215,6 +215,47 @@ import XCTest
         XCTAssertGreaterThan(seen.entries ?? 0, 0, "the menu saw the context but no entries for the selected request")
     }
 
+    /// 请求 is about the view on screen and its own selection; on a view without requests it has nothing.
+    func testTheRequestMenuFollowsTheView() throws {
+        final class Seen { var context: RequestMenuContext? }
+        struct Probe: View {
+            let seen: Seen
+            @FocusedValue(\.requestCommands) private var context
+            var body: some View { let _ = { seen.context = context }(); Color.clear }
+        }
+        let seen = Seen()
+        let tour = try open({ _ in AnyView(PanelWindow().background(Probe(seen: seen))) }, size: NSSize(width: 1280, height: 760))
+        defer { tour.cleanup() }
+        let window = tour.window, core = tour.core
+        core.state = .running
+        core.connections = Array(try Self.requestPool(20)); core.connectionsLoaded = true
+        core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data(#"""
+        [{"id":900,"start_ms":1800000000000,"network":"tcp","target":"open.test:443","src":"127.0.0.1:5","rule":"FINAL","policy":"DIRECT","chain":[],"outbound":"DIRECT","process":"curl","up":1,"down":1,"rate_up":0,"rate_down":0}]
+        """#.utf8))
+        window.makeKeyAndOrderFront(nil)
+        func show(_ view: RequestsViewKind) { core.requestedPanelView = view; settle(window) { [toolbar(window).description, "\(seen.context?.entries.count ?? -1)"] } }
+        func table(rows: Int) throws -> RequestTableView {
+            try XCTUnwrap(views(RequestTableView.self, in: try XCTUnwrap(window.contentView)).first { isShown($0) && $0.numberOfRows == rows })
+        }
+        func can(_ command: AppCommand) -> Bool? { seen.context.flatMap { RequestMenu.action(command, in: $0.entries)?.enabled } }
+        show(.recent)
+        try table(rows: 20).selectRowIndexes([0], byExtendingSelection: false)
+        settle(window) { seen.context?.entries.count ?? -1 }
+        XCTAssertNotNil(can(.trace))
+        XCTAssertNotNil(seen.context?.commands[.clearRequests])
+
+        show(.active)
+        XCTAssertEqual(seen.context?.entries.count, 0, "nothing is selected here")
+        XCTAssertNil(seen.context?.commands[.clearRequests], "open connections are not cleared")
+        try table(rows: 1).selectRowIndexes([0], byExtendingSelection: false)
+        settle(window) { seen.context?.entries.count ?? -1 }
+        XCTAssertEqual(can(.disconnect), true)
+        for view in [RequestsViewKind.dns, .clients, .traffic, .logs] { show(view); XCTAssertNil(seen.context, "\(view)") }
+        show(.recent)
+        XCTAssertNotNil(can(.trace), "its own selection again")
+        XCTAssertNotEqual(can(.disconnect), true)
+    }
+
     /// The 最近 view's native table (`NativeRequestTable`) does what its SwiftUI table did: a
     /// header click sorts, the header menu hides a column and remembers it, a selected row stays
     /// selected as new requests arrive, Esc clears it (the menu's view of it:
@@ -326,6 +367,7 @@ import XCTest
                 RunLoop.main.run(until: Date().addingTimeInterval(0.001))
                 let first = (CFAbsoluteTimeGetCurrent() - start) * 1000
                 settle(window, limit: 3) { toolbar(window) + [toolbarSearchPrompt(window) ?? "-"] }
+                if round == rounds { try shoot(window, "panel-in-use-\(kind.rawValue)") }
                 print("panel-perf round=\(round) view=\(kind.rawValue) first=\(Int(first)) longestTurn=\(Int(longest)) busy=\(Int(total))")
             }
         }
@@ -452,8 +494,14 @@ import XCTest
                 let count = try sidebar(window).numberOfRows
                 for row in 0..<count {
                     let table = try sidebar(window)
-                    // Titles are not pages; a row out of sight cannot be clicked.
-                    let visible = table.enclosingScrollView.map { table.convert($0.contentView.bounds, from: $0.contentView) } ?? table.visibleRect
+                    // Titles are not pages; a row out of sight, or under the bars over the list, cannot
+                    // be clicked (chosen another way it is brought out:
+                    // `testTheChosenSidebarRowIsNeverUnderTheTakeoverBar`).
+                    let visible = table.enclosingScrollView.map { scroll in
+                        var seen = scroll.contentView.bounds
+                        seen.origin.y += scroll.contentInsets.top; seen.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+                        return table.convert(seen, from: scroll.contentView)
+                    } ?? table.visibleRect
                     guard table.delegate?.tableView?(table, isGroupRow: row) != true,
                           (table as? NSOutlineView).map({ !$0.isExpandable($0.item(atRow: row)) }) ?? true,
                           visible.contains(table.rect(ofRow: row)) else { continue }
@@ -512,6 +560,53 @@ import XCTest
         core.requestedPane = .nodes
         settle(window) { inspectorOpen() }
         if closedByPeople { XCTAssertFalse(inspectorOpen(), "closed by people, it stays closed on the way back") }
+        // Folded by AppKit alone, the switch still says open: the column comes back.
+        core.requestedPane = .policy
+        settle(window) { inspectorOpen() }
+        guard inspectorOpen() else { return XCTFail("the policy page opens its inspector") }
+        SplitColumnsKeepWindow.controllers(in: window).flatMap(\.splitViewItems).first { $0.behavior == .inspector }?.isCollapsed = true
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(inspectorOpen(), "folded by AppKit, it comes back")
+    }
+
+    /// The panel's switch says what its column is, as it opens, after its window changes size, with
+    /// a request selected, and after one press.
+    func testThePanelsInspectorIsWhatItsSwitchSays() throws {
+        for (first, then) in [(1120.0, 1120.0), (880, 1500), (1500, 1120), (1120, 1500)] {
+            let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: first, height: 760))
+            defer { tour.cleanup() }
+            let window = tour.window, core = tour.core
+            func item() -> NSSplitViewItem? {
+                SplitColumnsKeepWindow.controllers(in: window).lazy.compactMap { $0.splitViewItems.first { $0.behavior == .inspector } }.first
+            }
+            func isOpen() -> Bool {
+                guard let item = item(), !item.isCollapsed else { return false }
+                let view = item.viewController.view, frame = view.convert(view.bounds, to: nil)
+                return frame.width >= 100 && frame.maxX <= (window.contentView?.bounds.width ?? 0) + 1
+            }
+            func says() -> String? { (window.toolbar?.items ?? []).filter { !$0.isHidden }.map(\.label).first { $0.contains("检查器") } }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            window.setContentSize(NSSize(width: then, height: 700))
+            let rows = (1...14).map { #"{"id":\#($0),"time_ms":\#(1_800_000_000_000 + $0),"end_ms":\#(1_800_000_001_000 + $0),"network":"http","target":"a.test:80","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1,"http":true,"url":"http://a.test/\#($0)"}"# }
+            core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+            core.connectionsLoaded = true
+            core.requestedPanelView = .recent
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            settle(window) { isOpen() }
+            func check(_ when: String) { XCTAssertEqual(says(), isOpen() ? "隐藏检查器" : "显示检查器", "\(Int(first)) to \(Int(then)), \(when)") }
+            check("opened")
+            let table = try XCTUnwrap(views(RequestTableView.self, in: try XCTUnwrap(window.contentView)).first { isShown($0) && $0.numberOfRows == 14 })
+            table.selectRowIndexes([1], byExtendingSelection: false)
+            settle(window) { isOpen() }
+            check("a request selected")
+            XCTAssertTrue(isOpen(), "it opens with its inspector")
+            // AppKit folds a column by itself while it lays the window out, and tells no one.
+            item()?.isCollapsed = true
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(isOpen(), "folded by AppKit, it comes back")
+            check("folded by AppKit")
+            XCTAssertEqual(window.contentView?.bounds.width ?? 0, then, accuracy: 1, "the window kept its width")
+        }
     }
 
     /// The activity page with traffic shows its inspector as the window opens, on the way back from
@@ -583,5 +678,101 @@ import XCTest
             settle(window) { columns() }
             XCTAssertEqual(columns(), before)
         }
+    }
+
+    /// The chosen page's row is clear of the takeover bar however it was chosen, and stays so as the
+    /// window gets shorter: one chosen in the list itself was left under the bar.
+    func testTheChosenSidebarRowIsNeverUnderTheTakeoverBar() throws {
+        let tour = try open({ _ in AnyView(MainView().themeRoot()) }, size: NSSize(width: 1120, height: 640))
+        defer { tour.cleanup() }
+        let window = tour.window
+        settle(window) { rowPlaces(window) }
+        let table = try sidebar(window), scroll = try XCTUnwrap(table.enclosingScrollView)
+        func check(_ how: String) {
+            settle(window) { rowPlaces(window) }
+            XCTAssertGreaterThan(scroll.contentInsets.bottom, 60, "the bar's room")
+            let row = table.rect(ofRow: table.selectedRow), seen = scroll.contentView.bounds
+            XCTAssertGreaterThanOrEqual(row.minY, seen.minY + scroll.contentInsets.top - 1, how)
+            XCTAssertLessThanOrEqual(row.maxY, seen.maxY - scroll.contentInsets.bottom + 1, how)
+        }
+        tour.core.requestedPane = .service
+        check("asked for")
+        tour.core.requestedPane = .activity
+        check("the first page")
+        for row in [table.numberOfRows - 2, table.numberOfRows - 1] { try click(row, of: table); check("chosen in the list, row \(row)") }
+        window.setContentSize(NSSize(width: 1120, height: 760))
+        check("taller")
+        window.setContentSize(NSSize(width: 1120, height: 640))
+        check("shorter again")
+    }
+
+    /// At every width and in both languages the panel shows which view it is on, every view can be
+    /// chosen, and the search is there: nothing goes into the toolbar's overflow menu.
+    func testThePanelsToolbarFitsAtEveryWidth() throws {
+        for english in [false, true] {
+            func run() throws {
+                let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1280, height: 640))
+                defer { tour.cleanup() }
+                let window = tour.window
+                func check(_ kind: RequestsViewKind, _ how: String) throws {
+                    let how = "\(english ? "en" : "zh") \(kind) \(how)"
+                    settle(window) { toolbar(window) + (window.toolbar?.visibleItems ?? []).map(\.itemIdentifier.rawValue) }
+                    // Not the split view's own separator, which has nothing to press.
+                    let items = (window.toolbar?.items ?? []).filter { !$0.isHidden && !($0 is NSTrackingSeparatorToolbarItem) }, seen = Set((window.toolbar?.visibleItems ?? []).map(ObjectIdentifier.init))
+                    XCTAssertEqual(items.filter { !seen.contains(ObjectIdentifier($0)) }.map { "\($0.itemIdentifier.rawValue) \($0.label)" }, [], "\(how): in the overflow menu")
+                    let segments = views(NSSegmentedControl.self, in: try XCTUnwrap(window.contentView?.superview)).filter(isShown)
+                        .first { $0.segmentCount == RequestsViewKind.allCases.count }
+                    if let segments {
+                        XCTAssertEqual(segments.selectedSegment, RequestsViewKind.allCases.firstIndex(of: kind), how)
+                        XCTAssertGreaterThanOrEqual(PanelToolbarFit.segmentsWidth, segments.frame.width, "\(how): the estimate")
+                    } else {
+                        XCTAssertTrue(items.contains { $0.menuFormRepresentation?.title == L(kind.title) }, "\(how): the menu names the view")
+                    }
+                    XCTAssertTrue(toolbarSearchPrompt(window) != nil || items.contains { $0.label == L("搜索") }, "\(how): the search")
+                }
+                for width in [1280, 1180, 1100, 1020, 960, 880] {
+                    window.setContentSize(NSSize(width: CGFloat(width), height: 640))
+                    tour.core.requestedPanelView = .recent
+                    try check(.recent, "\(width)")
+                    try shoot(window, "fit-\(english ? "en" : "zh")-\(width)")
+                }
+                for kind in RequestsViewKind.allCases { tour.core.requestedPanelView = kind; try check(kind, "narrowest") }
+                // The room the sidebar leaves goes to the window's own buttons.
+                let split = try XCTUnwrap(SplitColumnsKeepWindow.controllers(in: window).first { $0.splitViewItems.contains { $0.behavior == .sidebar } })
+                split.toggleSidebar(nil)
+                for width in [880, 960, 1040, 1100] {
+                    window.setContentSize(NSSize(width: CGFloat(width), height: 640))
+                    try check(.logs, "\(width), sidebar folded")
+                }
+                try shoot(window, "fit-\(english ? "en" : "zh")-folded")
+            }
+            if english { try EnglishFixture.run(run) } else { try run() }
+        }
+    }
+
+    /// The pane under the list never leaves it fewer than six rows, however tall it was dragged in a
+    /// larger window.
+    func testTheListKeepsSixRowsOverATallDetailPane() throws {
+        let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: 1100, height: 900))
+        defer { tour.cleanup() }
+        let window = tour.window, core = tour.core
+        core.preferences.set(700.0, forKey: "pane.height.panel.exchange")
+        let rows = (1...20).map { #"{"id":\#($0),"time_ms":\#(1_800_000_000_000 + $0),"end_ms":\#(1_800_000_001_000 + $0),"network":"http","target":"a.test:80","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1,"http":true,"url":"http://a-long-host.example.com:18110/v1/collections/items/\#($0)/details.json"}"# }
+        core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+        core.connectionsLoaded = true
+        core.requestedPanelView = .recent
+        settle(window) { toolbar(window) }
+        let table = try XCTUnwrap(views(RequestTableView.self, in: try XCTUnwrap(window.contentView)).first { isShown($0) && $0.numberOfRows == 20 })
+        let scroll = try XCTUnwrap(table.enclosingScrollView)
+        func seen() -> CGFloat { scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom }
+        let alone = seen()
+        table.selectRowIndexes([3], byExtendingSelection: false)
+        for height in [900, 640, 532] {
+            window.setContentSize(NSSize(width: 1100, height: CGFloat(height)))
+            settle(window) { [seen()] }
+            XCTAssertLessThan(seen(), alone, "the pane is there")
+            XCTAssertGreaterThanOrEqual(seen(), 6 * DS.panelRowHeight, "\(height)")
+        }
+        try shoot(window, "six-rows")
     }
 }

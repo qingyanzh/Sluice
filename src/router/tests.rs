@@ -1016,6 +1016,99 @@ FINAL,DIRECT
     assert_eq!(d.process.as_deref(), Some("curl"));
 }
 
+/// The same refusal as REJECT for everything that reads a decision, with a wait before it.
+#[tokio::test(start_paused = true)]
+async fn reject_drop_waits_and_then_refuses_without_piling_up() {
+    let r = router("[Proxy Group]\nAds = select, reject-drop, REJECT\n[Rule]\nDOMAIN,drop.test,REJECT-DROP\nDOMAIN,group.test,Ads\nDOMAIN,no.test,REJECT-NO-DROP\nFINAL,REJECT\n");
+    let ctx = || ConnInfo::new(Proto::Tcp, None, None, 0).with_process("x");
+    for (host, policy, drops) in
+        [("drop.test", "REJECT-DROP", true), ("group.test", "Ads", true), ("no.test", "REJECT", false), ("other.test", "REJECT", false)]
+    {
+        let target = Target::new(host, 443);
+        let d = r.decide_with(&target, &ctx()).await.unwrap();
+        assert_eq!((d.policy.as_str(), d.outbound.as_str(), d.drops()), (policy, "REJECT", drops), "{host}");
+        let started = tokio::time::Instant::now();
+        assert!(r.dispatch_with(&target, &ctx()).await.unwrap().is_none(), "{host}");
+        assert_eq!(started.elapsed() >= DROP_WAIT, drops, "{host}");
+        // As a decrypted request opens its upstream.
+        let started = tokio::time::Instant::now();
+        assert!(r.connect_decided(&d, &target, &ctx()).await.unwrap().is_none(), "{host}");
+        assert_eq!(started.elapsed() >= DROP_WAIT, drops, "{host}");
+        assert_eq!(r.route_udp(&target, &ctx()).await.unwrap().err().unwrap().drops(), drops, "{host}");
+    }
+    assert!(!r.global_options().iter().any(|name| name == REJECT_DROP));
+    // One place, two connections: the second is not left waiting.
+    let places = tokio::sync::Semaphore::new(1);
+    let started = tokio::time::Instant::now();
+    let (first, second) = tokio::join!(
+        async {
+            hold_dropped(&places).await;
+            started.elapsed()
+        },
+        async {
+            hold_dropped(&places).await;
+            started.elapsed()
+        },
+    );
+    assert!(first >= DROP_WAIT && second.is_zero());
+    assert_eq!(places.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn process_names_take_wildcards_paths_and_whole_apps() {
+    let r = router(
+        "[Rule]\nPROCESS-NAME,Google*,REJECT\nPROCESS-NAME,/usr/bin/ssh,REJECT\nPROCESS-NAME,/Applications/Dash.app/,REJECT\nPROCESS-NAME,/opt/*/bin/tool,REJECT\nFINAL,DIRECT\n",
+    );
+    for (name, path, rule) in [
+        ("google chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "PROCESS-NAME,Google*"),
+        ("ssh", "/usr/bin/ssh", "PROCESS-NAME,/usr/bin/ssh"),
+        ("ssh", "/opt/homebrew/bin/ssh", "FINAL"),
+        ("helper", "/Applications/Dash.app/Contents/Helpers/helper", "PROCESS-NAME,/Applications/Dash.app/"),
+        ("Dash", "/Applications/Dash.app.old/Dash", "FINAL"),
+        ("tool", "/opt/x/bin/tool", "PROCESS-NAME,/opt/*/bin/tool"),
+    ] {
+        let owner = crate::process::Owner { pid: 9, name: name.into(), path: Some(path.into()) };
+        assert_eq!(decide_ctx(&r, "a.test", ConnInfo::new(Proto::Tcp, None, None, 0).with_owner(owner)).await, rule, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn rules_on_the_network_the_destinations_form_and_stun() {
+    let r = router(
+        "[Rule]\nPROTOCOL,STUN,REJECT\nHOSTNAME-TYPE,SIMPLE,REJECT\nHOSTNAME-TYPE,IPv6,REJECT\nAND,((SUBNET,SSID:Office-*),(DOMAIN-SUFFIX,corp.test)),REJECT\nFINAL,DIRECT\n",
+    );
+    assert!(r.watches_network(), "a rule on the network has it followed");
+    let ctx = || ConnInfo::new(Proto::Udp, None, None, 0).with_process("x");
+    let mut stun = ctx();
+    stun.stun = true;
+    assert_eq!(decide_ctx(&r, "a.test", stun).await, "PROTOCOL,STUN");
+    assert_eq!(decide_ctx(&r, "nas", ctx()).await, "HOSTNAME-TYPE,SIMPLE");
+    assert_eq!(decide_ctx(&r, "[2001:db8::1]:443", ctx()).await, "HOSTNAME-TYPE,IPv6");
+    let on = |ssid: &str| crate::policy::NetworkEnvironment { interface: "en0".into(), ssid: Some(ssid.into()), ..Default::default() };
+    r.set_network_environment(on("Home"));
+    assert_eq!(decide_ctx(&r, "git.corp.test", ctx()).await, "FINAL");
+    r.set_network_environment(on("Office-5G"));
+    assert_eq!(decide_ctx(&r, "git.corp.test", ctx()).await, "AND,((SUBNET,SSID:Office-*),(DOMAIN-SUFFIX,corp.test))");
+    assert!(!router("[Rule]\nFINAL,DIRECT\n").rules.iter().any(|rule| rule.matcher.needs_network()));
+}
+
+/// A name with addresses of both families was compared by whichever came first, so the same
+/// name took different rules from one connection to the next.
+#[tokio::test]
+async fn a_range_is_compared_with_the_address_of_its_own_family() {
+    let hosts = "[Host]\nsix-first.test = 2001:db8::7, 10.1.2.3\nfour-first.test = 10.1.2.3, 2001:db8::7\n";
+    for (rule, set) in [("IP-CIDR,10.0.0.0/8", ""), ("IP-CIDR6,2001:db8::/32", ""), ("RULE-SET,x.list", "IP-CIDR,10.0.0.0/8\n")] {
+        let r = router(&format!("{hosts}[Rule]\n{rule},REJECT\nFINAL,DIRECT\n"));
+        for list in r.rule_sets() {
+            *list.data.write() = crate::ruleset::SetData::parse(set, crate::ruleset::SetKind::Rules).0;
+        }
+        for name in ["six-first.test", "four-first.test"] {
+            let decided = crate::dns::bootstrap_with(r.dns(), decide_ctx(&r, name, ConnInfo::new(Proto::Tcp, None, None, 0).with_process("x"))).await;
+            assert_eq!(decided, rule, "{name}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn rule_set_with_extended_lines() {
     let r = router("[Rule]\nRULE-SET,inline.list,REJECT\nFINAL,DIRECT\n");

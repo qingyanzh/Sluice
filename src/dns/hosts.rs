@@ -9,6 +9,8 @@ pub enum HostValue {
     Static(Vec<IpAddr>),
     /// Asked of these servers instead of the default ones.
     Server(Vec<Server>),
+    /// Answered with another name's addresses, from these servers or else that name's usual ones.
+    Alias(String, Vec<Server>),
 }
 
 /// The `[Host]` section: exact names win over wildcard patterns, which apply in order.
@@ -50,24 +52,47 @@ pub(super) fn glob(pat: &[u8], s: &[u8]) -> bool {
     p == pat.len()
 }
 
+/// `other.example[, server:<dns>…]`.
+fn alias(value: &str) -> Result<HostValue> {
+    let (name, servers) = value.split_once(',').map_or((value, None), |(name, rest)| (name.trim(), Some(rest.trim())));
+    // A top-level domain starts with a letter: an address with a mistake in it is not a name.
+    let last = name.rsplit('.').next().unwrap_or_default();
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')) || !last.starts_with(char::is_alphabetic) {
+        bail!("not a host name");
+    }
+    let servers = match servers.map(|servers| servers.strip_prefix("server:")) {
+        None => Vec::new(),
+        Some(Some(servers)) => servers.split(',').map(Server::parse).collect::<Result<_>>()?,
+        Some(None) => bail!("only server:<dns> follows another name"),
+    };
+    Ok(HostValue::Alias(name.to_ascii_lowercase(), servers))
+}
+
+/// Whether a line can be for `name`. One with a port, a path or a rule set it cannot read is left
+/// out with a notice (`problem::of_config`): the rest of the profile works without it.
+pub fn is_host_name(name: &str) -> bool {
+    !name.contains([':', '/'])
+}
+
 impl Hosts {
     pub fn parse(entries: &[(String, String)]) -> Result<Self> {
         let mut hosts = Hosts::default();
         for (name, value) in entries {
             let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
             let value = value.trim();
+            if !is_host_name(&name) {
+                continue;
+            }
             let v = if let Some(script) = value.strip_prefix("script:") {
                 anyhow::ensure!(!script.is_empty(), "DNS script name is empty");
                 HostValue::Script(script.into())
             } else if let Some(servers) = value.strip_prefix("server:") {
                 HostValue::Server(servers.split(',').map(Server::parse).collect::<Result<_>>()?)
             } else {
-                let ips = value
-                    .split(',')
-                    .map(|ip| ip.trim().parse::<IpAddr>())
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(|_| anyhow!("[Host] {name}: expected IP addresses or server:<dns>, got {value:?}"))?;
-                HostValue::Static(ips)
+                match value.split(',').map(|ip| ip.trim().parse::<IpAddr>()).collect::<Result<Vec<_>, _>>() {
+                    Ok(ips) => HostValue::Static(ips),
+                    Err(_) => alias(value).with_context(|| format!("[Host] {name}: expected IP addresses, another name or server:<dns>, got {value:?}"))?,
+                }
             };
             if name.contains(['*', '?']) {
                 hosts.patterns.push((name, v));

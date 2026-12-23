@@ -96,6 +96,8 @@ struct PanelView: View {
     var body: some View {
         let current = current
         let shown = opened.contains(current) ? opened : opened + [current]
+        let fit = PanelToolbarFit.fitting(contentWidth, segments: PanelToolbarFit.segmentsWidth, sidebarFolded: sidebar.visibility == .detailOnly,
+                                          inspectorHidden: column.owner != nil && !column.isPresented)
         // The system's sidebar column, as the main window's: the request view's apps or hosts
         // (`PanelSourcesColumn`); the six views are the toolbar's segments.
         NavigationSplitView(columnVisibility: $sidebar.visibility) {
@@ -126,15 +128,18 @@ struct PanelView: View {
             .transaction { $0.animation = nil }
             .toolbar(removing: .title)
             .toolbar {
-                // The views at the top, as Activity Monitor's; ⌘1–⌘6 as its menu.
+                // The views at the top, as Activity Monitor's; ⌘1–⌘6 while the panel is in front.
                 // The segments name the view; a title beside them only took the room the view's
                 // own items need. At the leading edge: centred, they moved sideways whenever the
                 // trailing items hid or showed on a switch, under the pointer that chose them.
                 ToolbarItem(placement: .navigation) {
-                    Picker(L("视图"), selection: selection) {
+                    let views = Picker(L("视图"), selection: selection) {
                         ForEach(RequestsViewKind.allCases) { kind in Text(L(kind.title)).tag(kind) }
                     }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Group {
+                        if fit == .viewsMenu { views.pickerStyle(.menu) } else { views.pickerStyle(.segmented) }
+                    }
+                    .labelsHidden().fixedSize()
                     .help(L(current.destinationTitle))
                 }
                 // One set of items for every view, never rebuilt on a switch (`PanelCommands`).
@@ -143,7 +148,7 @@ struct PanelView: View {
                 ToolbarItem(id: "panel.notices", placement: .primaryAction) {
                     NoticeStrip(events: core.events, toolbarButton: true).modifier(BandControls())
                 }
-                PanelToolbarItems(commands: commands, search: search)
+                PanelToolbarItems(commands: commands, search: search, fit: fit)
                 ToolbarItem(id: "panel.inspector", placement: .primaryAction) {
                     InspectorSwitchButton(inspector: column)
                 }
@@ -152,14 +157,13 @@ struct PanelView: View {
             .themeButtons()
             // The tables keep their own minimum (`DashboardRequestsView`).
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .environment(\.pageWidth, contentWidth)
             .followsPageWidth($contentWidth)
         }
         // The split view's own buttons are the system's (see `MainView`).
         .buttonStyle(.automatic)
         // The sidebar's one width, set again whenever it may have come back (SwiftUI leaves it at
         // AppKit's 140 pt minimum: 全部请求 and the apps' names were cut).
-        .background(SplitColumnsKeepWindow(generation: AnyHashable("\(current.rawValue)/\(sources.model != nil)/\(sidebar.visibility == .detailOnly)")))
+        .background(SplitColumnsKeepWindow(generation: AnyHashable("\(current.rawValue)/\(sources.model != nil)/\(sidebar.visibility == .detailOnly)")) { column.matchColumn() })
         .modifier(WindowInspectorColumn(inspector: column, idealWidth: DS.panelInspectorWidth))
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
@@ -176,10 +180,7 @@ struct PanelView: View {
         }
         // ⌘K is the main window's palette (an entry to the panel's views too): from here it
         // brings the main window forward with the palette open (nothing happened).
-        .focusedSceneValue(\.windowCommands, CommandSet.one(.commandPalette) {
-            core.requestedPalette = true
-            AppWindows.showPane?(nil)
-        })
+        .focusedSceneValue(\.windowCommands, windowCommands)
         .onChange(of: current, initial: true) { _, now in
             PerformanceProbe.pageAppeared("panel.\(now.rawValue)")
             if !opened.contains(now) { opened.append(now) }
@@ -200,6 +201,15 @@ struct PanelView: View {
         // The view is stored once, as the panel closes or the app quits, not on each switch.
         .onDisappear { remember() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in remember() }
+    }
+
+    private var windowCommands: CommandSet {
+        var set = CommandSet.one(.commandPalette) {
+            core.requestedPalette = true
+            AppWindows.showPane?(nil)
+        }
+        for view in RequestsViewKind.allCases { set.set(.panelView(view)) { selection.wrappedValue = view } }
+        return set
     }
 
     private struct InspectorMirror: Equatable {
@@ -251,14 +261,11 @@ struct PanelWindow: View {
     /// A toolbar identifier of its own: toolbars sharing one are kept in step by AppKit.
     static let toolbarID = "panel"
     @Environment(Core.self) private var core
-    @State private var pageWidth: CGFloat = .infinity
     var body: some View {
         PanelView()
             .environment(\.windowToolbarID, PanelWindow.toolbarID)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Backdrop())
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
-            .environment(\.pageWidth, pageWidth)
             .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "panel") })
             .onDisappear { core.setWindowVisible(false, source: "panel") }
             .themeRoot()
@@ -395,11 +402,11 @@ private struct PanelKeptHost: NSViewRepresentable {
 }
 
 /// Live connections summed by where they come from (this Mac, devices on the network).
-private struct RequestsClientsView: View {
+struct RequestsClientsView: View {
     @Environment(Core.self) private var core
     @State private var query = ""
-    @State private var sortOrder = [KeyPathComparator(\Client.id)]
-    @State private var selection: Client.ID?
+    @State private var sortKey = "source"
+    @State private var selection: Set<Client.ID> = []
     @State private var inspected = PanelSelection<String>()
     /// 本机 or 局域网设备, chosen in the panel's sidebar; nil lists every source.
     @State private var place: String?
@@ -413,6 +420,30 @@ private struct RequestsClientsView: View {
     }
     /// The columns people chose from the header menu.
     @StoredData("panel.clients.columns") private var savedColumns
+    // The address takes the room; the figures keep a reading's width at the trailing edge, as
+    // Activity Monitor's (four equal columns left wide gaps).
+    private static let columns: [CardColumn<Client>] = [
+        CardColumn("source", "来源", width: 160, min: 140, fills: true, sorts: true) { client in
+            Text(verbatim: client.id).monospacedDigit().foregroundStyle(DS.ink).lineLimit(1).appHelp(client.id)
+        },
+        CardColumn("connections", "活动连接", width: 96, min: 76, max: 140, trailing: true, hide: 1, sorts: true, largestFirst: true) { figure("\($0.count)") },
+        CardColumn("up", "上传", width: 96, min: 72, max: 160, trailing: true, hide: 2, sorts: true, largestFirst: true) { figure(DisplayFormat.bytes(unsigned: $0.up)) },
+        CardColumn("down", "下载", width: 96, min: 72, max: 160, trailing: true, hide: 3, sorts: true, largestFirst: true) { figure(DisplayFormat.bytes(unsigned: $0.down)) },
+    ]
+    private static func figure(_ text: String) -> some View { Text(verbatim: text).monospacedDigit().foregroundStyle(DS.ink2).lineLimit(1) }
+    /// By a column; sources that tie stay in the order of their addresses, so a row never moves
+    /// without its figure having changed.
+    private static func sorted(_ clients: [Client], by key: String) -> [Client] {
+        let order: SortOrder = key.hasSuffix("-desc") ? .reverse : .forward
+        let name = KeyPathComparator(\Client.id, comparator: .localizedStandard)
+        switch key.replacingOccurrences(of: "-desc", with: "") {
+        case "connections": return clients.sorted(using: [KeyPathComparator(\.count, order: order), name])
+        case "up": return clients.sorted(using: [KeyPathComparator(\.up, order: order), name])
+        case "down": return clients.sorted(using: [KeyPathComparator(\.down, order: order), name])
+        default: return clients.sorted(using: KeyPathComparator(\Client.id, comparator: .localizedStandard, order: order))
+        }
+    }
+
     var body: some View {
         LiveScope(core.live) { liveBody } 
     }
@@ -427,53 +458,44 @@ private struct RequestsClientsView: View {
             Color.clear.frame(height: 0)
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.clients", prompt: "来源地址", text: $query))
-            Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder,
-                  columnCustomization: StoredColumns.binding($savedColumns)) {
-                // The address takes the room; the figures keep a reading's width at the trailing
-                // edge, as Activity Monitor's (four equal columns left wide gaps).
-                TableColumn("来源", value: \.id).width(min: 160).customizationID("source").disabledCustomizationBehavior(.visibility)
-                TableColumn("活动连接", value: \.count) { Text("\($0.count)").monospacedDigit() }
-                    .width(min: 72, ideal: 96, max: 140).alignment(.trailing).customizationID("connections")
-                TableColumn("上传", value: \.up) { Text(DisplayFormat.bytes(unsigned: $0.up)).monospacedDigit() }
-                    .width(min: 72, ideal: 110, max: 160).alignment(.trailing).customizationID("up")
-                TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
-                    .width(min: 72, ideal: 110, max: 160).alignment(.trailing).customizationID("down")
-            }
-            .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(clients.count))
+            CardTable(name: "clients", label: "客户端", rows: Self.sorted(clients, by: sortKey), columns: Self.columns, selection: $selection, savedColumns: $savedColumns,
+                      rowHeight: DS.panelRowHeight, sortKey: $sortKey,
+                      typeSelect: \.id,
+                      menu: { ids in ids.isEmpty ? nil : ([.command(.copyLocation)], .one(.copyLocation) { copyText(ids.sorted().joined(separator: "\n")) }) },
+                      copy: { selection.sorted().joined(separator: "\n") })
             .overlay {
                 if clients.isEmpty {
                     if total > 0 {
-                        EmptyState(icon: "magnifyingglass", title: "无匹配的客户端", detail: "尝试其他地址，或清除筛选查看全部",
-                                   action: ("清除筛选", { query = "" }))
+                        EmptyState.noMatch("无匹配的客户端", detail: "尝试其他地址，或清除筛选查看全部") { query = ""; place = nil }
+                    } else if core.state != .running {
+                        EmptyState.notRunning(core, detail: "Sluice 运行后，连接将按来源地址显示在此处")
                     } else {
                         EmptyState(icon: "desktopcomputer", title: "暂无活动客户端", detail: "连接将按来源地址显示在此处")
                     }
                 }
             }
-            Divider()
-            HStack {
-                Spacer()
-                Text(clients.count == total ? L("\(total) 个来源") : L("显示 \(clients.count) / \(total) 个来源")).monospacedDigit()
+            PanelStatusLine {
+                Text(L("按打开的连接统计"))
+            } trailing: {
+                Text(clients.count == total ? L("\(total) 个来源") : L("显示 \(clients.count) / \(total) 个来源"))
             }
-            .font(DS.footnote).foregroundStyle(DS.ink2)
-            .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
         }
-        .panelSources(.clients, model: placeList, state: placesState) { place = $0 }
+        .panelSources(.clients, model: placeList, state: Self.places(core.activeConnections, search: trimmed, selected: place)) { place = $0 }
         .panelInspector(.clients, help: "在右侧显示选中来源的连接与应用", shownKey: "panel.clients.inspector") {
             ClientInspectorPane(model: inspected)
         }
-        .onChange(of: selection, initial: true) { _, id in inspected.row = id }
+        .onChange(of: selection, initial: true) { _, ids in inspected.row = ids.count == 1 ? ids.first : nil }
         .onPageVisibility { visible in core.observeActiveConnections(visible, source: RequestsViewKind.clients.observer) }
     }
 
     /// The sidebar's list: this Mac and the devices on the network, with their connections.
-    private var placesState: RequestSources.State {
-        let local = core.activeConnections.filter { Self.isLocal(DashboardRequest.clientAddress($0.src)) }.count
-        let lan = core.activeConnections.count - local
+    static func places(_ connections: [ActiveConnection], search: String, selected: String?) -> RequestSources.State {
+        let found = connections.map { DashboardRequest.clientAddress($0.src) }.filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }
+        let local = found.filter(isLocal).count, lan = found.count - local
         return RequestSources.State(entries: [
             RequestSources.Entry(id: "local", title: L("这台 Mac"), process: nil, count: local, failing: false, symbol: "laptopcomputer"),
             RequestSources.Entry(id: "lan", title: L("局域网设备"), process: nil, count: lan, failing: false, symbol: "desktopcomputer"),
-        ], total: core.activeConnections.count, selected: place, allTitle: L("全部来源"), groups: false)
+        ], total: found.count, selected: selected, allTitle: L("全部来源"), groups: false)
     }
 }
 

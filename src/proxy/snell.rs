@@ -32,6 +32,7 @@ pub struct Config {
     obfs: Option<(bool, String)>,
     reuse: bool,
     udp_port: Option<u16>,
+    shadow_tls: Option<crate::proxy::shadowtls::ShadowTlsOpts>,
 }
 impl Config {
     pub fn supports_udp(&self) -> bool {
@@ -66,7 +67,17 @@ impl Config {
             Some(mode @ ("http" | "tls")) => Some((mode == "tls", params.remove("obfs-host").unwrap_or_else(|| "www.bing.com".into()))),
             Some(_) => bail!("Snell obfs must be http or tls"),
         };
-        Ok(Self { server, port, psk, version, obfs, reuse, udp_port })
+        let shadow_tls = params
+            .remove("shadow-tls-password")
+            .map(|password| {
+                let sni = params.remove("shadow-tls-sni").ok_or_else(|| anyhow!("shadow-tls-password needs shadow-tls-sni"))?;
+                crate::proxy::shadowtls::ShadowTlsOpts::new(&password, &sni, params.remove("shadow-tls-version").as_deref())
+            })
+            .transpose()?;
+        if shadow_tls.is_some() && obfs.is_some() {
+            bail!("shadow-tls cannot be combined with obfs");
+        }
+        Ok(Self { server, port, psk, version, obfs, reuse, udp_port, shadow_tls })
     }
     pub fn parts(&self) -> Vec<String> {
         let mut parts = vec![
@@ -83,6 +94,9 @@ impl Config {
         if let Some((tls, host)) = &self.obfs {
             parts.push(format!("obfs={}", if *tls { "tls" } else { "http" }));
             parts.push(format!("obfs-host={host}"));
+        }
+        if let Some(outer) = &self.shadow_tls {
+            parts.extend([format!("shadow-tls-password={}", outer.password), format!("shadow-tls-sni={}", outer.sni), "shadow-tls-version=3".into()]);
         }
         parts
     }
@@ -107,6 +121,9 @@ impl Snell {
     }
     async fn session(&self, header: &[u8]) -> Result<(Framing<tokio::io::ReadHalf<BoxStream>>, Framing<tokio::io::WriteHalf<BoxStream>>)> {
         let mut wire = self.transport.connect().await?;
+        if let Some(outer) = &self.config.shadow_tls {
+            wire = crate::proxy::shadowtls::connect(wire, outer).await?;
+        }
         if let Some((tls, host)) = &self.config.obfs {
             wire = crate::proxy::obfs::simple_obfs(wire, *tls, host, "/", self.config.port);
         }
@@ -599,7 +616,8 @@ mod tests {
     #[tokio::test]
     async fn versions_authenticate_frames_preserve_packets_and_detect_tampering() {
         for version in 1..=5 {
-            let config = Config { server: "localhost".into(), port: 1, psk: "secret".into(), version, obfs: None, reuse: false, udp_port: None };
+            let config =
+                Config { server: "localhost".into(), port: 1, psk: "secret".into(), version, obfs: None, reuse: false, udp_port: None, shadow_tls: None };
             let (writer, reader) = tokio::io::duplex(128);
             let mut writer = Framing::new(writer, &config);
             let mut reader = Framing::new(reader, &config);
@@ -620,7 +638,7 @@ mod tests {
     }
 
     fn config(port: u16, reuse: bool) -> Config {
-        Config { server: "127.0.0.1".into(), port, psk: "secret".into(), version: 5, obfs: None, reuse, udp_port: None }
+        Config { server: "127.0.0.1".into(), port, psk: "secret".into(), version: 5, obfs: None, reuse, udp_port: None, shadow_tls: None }
     }
 
     #[tokio::test]

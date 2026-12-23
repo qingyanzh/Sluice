@@ -103,12 +103,9 @@ struct NodesTable: NSViewRepresentable {
             for (id, title) in NodesTable.columns {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
                 let trailing = id == "latency"
-                let header = NodesHeaderCell(textCell: L(title))
-                header.lead = id == "name" ? NodesNameCell.lead : 0
+                let header = CardHeaderCell.titled(title, trailing: trailing)
+                header.lead = (id == "name" ? NodesNameCell.lead : CardCell.inset) - CardHeaderCell.own
                 header.trail = trailing ? NodesLatencyCell.trail : 0
-                let style = NSMutableParagraphStyle()
-                style.alignment = trailing ? .right : .left; style.lineBreakMode = .byTruncatingTail
-                header.attributedStringValue = NSAttributedString(string: L(title), attributes: [.font: RowInk.note, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
                 column.headerCell = header
                 column.width = id == "name" ? parent.nameWidth : NodesTable.width(id)
                 column.minWidth = id == "name" ? 160 : id == "uptime" || trailing ? column.width : 60
@@ -196,7 +193,7 @@ struct NodesTable: NSViewRepresentable {
             setItems(next)
             let still = RowInk.fade == 0
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = still ? 0 : 0.26
+                context.duration = DS.moveTime
                 context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1)
                 if opening { table.insertRows(at: IndexSet(integersIn: range), withAnimation: still ? [] : [.effectFade, .slideDown]) }
                 else { table.removeRows(at: IndexSet(integersIn: range), withAnimation: still ? [] : [.effectFade, .slideUp]) }
@@ -225,7 +222,7 @@ struct NodesTable: NSViewRepresentable {
         private func refreshVisible() {
             let range = table.rows(in: table.visibleRect)
             for row in range.location..<(range.location + range.length) where items.indices.contains(row) {
-                (table.rowView(atRow: row, makeIfNecessary: false) as? NodesRowView)?.striped = striped(row)
+                (table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.striped = striped(row)
                 if case .source = items[row] {
                     // A group row's one cell spans the table: it is in no column.
                     (table.rowView(atRow: row, makeIfNecessary: false)?.subviews.first { $0 is NodesSourceCell }).map { fill($0, row, "source") }
@@ -244,7 +241,7 @@ struct NodesTable: NSViewRepresentable {
             if case .source = items[row] { DS.cardGroupHeight } else { DS.cardRowHeight }
         }
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-            let view = NodesRowView()
+            let view = CardRowView()
             view.striped = striped(row)
             return view
         }
@@ -308,7 +305,7 @@ struct NodesTable: NSViewRepresentable {
         }
         private func mark(_ id: String?) {
             guard id != hovered else { return }
-            func view(_ id: String?) -> NodesRowView? { id.flatMap { place[$0] }.flatMap { $0 < table.numberOfRows ? table.rowView(atRow: $0, makeIfNecessary: false) as? NodesRowView : nil } }
+            func view(_ id: String?) -> CardRowView? { id.flatMap { place[$0] }.flatMap { $0 < table.numberOfRows ? table.rowView(atRow: $0, makeIfNecessary: false) as? CardRowView : nil } }
             view(hovered)?.hover(false)
             hovered = id
             view(id)?.hover(true)
@@ -326,7 +323,10 @@ struct NodesTable: NSViewRepresentable {
 
         // MARK: selection, keys, commands
 
+        private var chosen: Set<String>?
         private func select(_ ids: Set<String>) {
+            // Nor within a press, as in `CardTable`.
+            guard chosen == nil, !table.tracking else { return }
             let rows = IndexSet(ids.compactMap { place[$0] })
             guard rows != table.selectedRowIndexes else { return }
             applying = true
@@ -337,8 +337,15 @@ struct NodesTable: NSViewRepresentable {
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !applying else { return }
             // (A node folded away with its source stays selected: folding is the table's own change.)
-            let ids = selected
-            DispatchQueue.main.async { [weak self] in if let self, self.parent.selection != ids { self.parent.selection = ids } }
+            // As `CardTable`: an update before the next turn may carry the selection from before this.
+            let first = chosen == nil
+            chosen = selected
+            guard first else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let ids = chosen else { return }
+                chosen = nil
+                if parent.selection != ids { parent.selection = ids }
+            }
         }
         func tableView(_ tableView: NSTableView, typeSelectStringFor tableColumn: NSTableColumn?, row: Int) -> String? {
             guard tableColumn?.identifier.rawValue == "name", case .node(let id, _) = items[row] else { return nil }
@@ -416,9 +423,19 @@ struct NodesTable: NSViewRepresentable {
             let others = table.tableColumns.filter { !$0.isHidden && $0 !== name && $0 !== latency }.reduce(0) { $0 + $1.width }
             let bars = width - others - NodesLatencyCell.wide >= min(parent.nameWidth, 220)
             let wanted = bars ? NodesLatencyCell.wide : NodesLatencyCell.narrow
-            if latency.width != wanted { latency.minWidth = wanted; latency.maxWidth = wanted; latency.width = wanted }
+            let changed = latency.width != wanted
+            if changed {
+                // The width between the two limits: a limit tightened past the present width changes
+                // it without a word to the table, which went on drawing the wide column and pushed
+                // it out of the page as the inspector opened.
+                latency.minWidth = min(latency.minWidth, wanted); latency.maxWidth = max(latency.maxWidth, wanted)
+                latency.width = wanted
+                latency.minWidth = wanted; latency.maxWidth = wanted
+            }
             let rest = max(name.minWidth, (width - others - wanted).rounded(.down))
-            if abs(name.width - rest) > 0.5 { name.width = rest; table.tile() }
+            let moved = abs(name.width - rest) > 0.5
+            if moved { name.width = rest }
+            if changed || moved { table.tile() }
             // Rows built while the column was hidden have no cell in it.
             if shownAgain, !items.isEmpty {
                 let rows = table.selectedRowIndexes
@@ -470,7 +487,7 @@ struct NodesTable: NSViewRepresentable {
             if rect.minY >= view.minY + header + DS.cardGroupHeight, rect.maxY <= view.maxY { return true }
             let top = max(-header, min(rect.midY - view.height / 2, table.frame.height - view.height))
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = RowInk.fade == 0 || clip.window == nil ? 0 : 0.3
+                context.duration = clip.window == nil ? 0 : DS.moveTime
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 clip.animator().setBoundsOrigin(NSPoint(x: 0, y: top))
             }
@@ -491,7 +508,15 @@ struct NodesTable: NSViewRepresentable {
 
 /// The table: where the pointer is, the keys and the Edit menu's commands, and its width.
 final class NodesTableView: NSTableView {
+    override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     weak var owner: NodesTable.Coordinator?
+    /// A press is under way (`CardTableView.tracking`).
+    private(set) var tracking = false
+    override func mouseDown(with event: NSEvent) {
+        tracking = true
+        LostRelease.watch(event) { super.mouseDown(with: event) }
+        tracking = false
+    }
     private var pointerArea: NSTrackingArea?
     private var clipObservers: [NSObjectProtocol] = []
 
@@ -562,8 +587,18 @@ final class NodesTableView: NSTableView {
 }
 
 /// The system's column title, level with the cells under it; all else is the system's.
-final class NodesHeaderCell: NSTableHeaderCell {
+final class CardHeaderCell: NSTableHeaderCell {
     var lead: CGFloat = 0, trail: CGFloat = 0
+    /// The system starts a title this far into the rectangle it is given.
+    static let own: CGFloat = 2
+    /// Every table's titles: small and quiet over the rows, in the main window and the panel.
+    @MainActor static func titled(_ title: String, trailing: Bool = false) -> CardHeaderCell {
+        let header = CardHeaderCell(textCell: L(title))
+        let style = NSMutableParagraphStyle()
+        style.alignment = trailing ? .right : .left; style.lineBreakMode = .byTruncatingTail
+        header.attributedStringValue = NSAttributedString(string: L(title), attributes: [.font: RowInk.title, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
+        return header
+    }
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var rect = super.drawingRect(forBounds: rect)
         rect.origin.x += lead

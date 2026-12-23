@@ -224,6 +224,7 @@ pub struct Settings {
     pub auth: String,
     pub sni: Option<String>,
     pub skip_cert_verify: bool,
+    pub check: crate::proxy::server_check::ServerCheck,
     pub obfs: Option<String>,
     pub alpn: Option<String>,
     pub up_mbps: u64,
@@ -239,7 +240,8 @@ impl HysteriaServer {
             None => None,
         };
         let alpn = s.alpn.unwrap_or_else(|| DEFAULT_ALPN.to_string());
-        let tls = quic_tls_config(s.skip_cert_verify, alpn.as_bytes())?;
+        let mut tls = quic_tls_config(s.skip_cert_verify, alpn.as_bytes())?;
+        s.check.apply(&mut tls, s.skip_cert_verify)?;
         let client_config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
         let sni = s.sni.unwrap_or_else(|| s.server.clone());
         Ok(HysteriaServer {

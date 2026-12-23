@@ -67,6 +67,57 @@ final class ProfileBundleTests: XCTestCase {
         XCTAssertEqual(try store.names(), ["Main"])
     }
 
+    /// Exported and restored at once, one old profile not passing the core's check: the person is
+    /// told which and why, both ways; everything comes back, that one as it was, and another opens.
+    func testAProfileThatFailsTheCheckDoesNotStopTheOthers() async throws {
+        let binary = try builtCore(Core.developmentCore)
+        let good = "[Rule]\nFINAL,DIRECT\n", bad = "[Map Local]\n^http://a/(bad data-type=text data=\"x\"\n[Rule]\nFINAL,DIRECT\n"
+        let store = try store("current", profiles: ["Good": good, "Old": bad], library: "[Proxy]\nHK = direct\n")
+        let check = ProfileBundle.check(by: binary)
+        let zip = directory.appendingPathComponent("bundle.zip")
+        try await ProfileBundle.export(store, active: "Old", to: zip)
+        let here = await ProfileBundle.unusable(["Good", "Old"], in: store.baseDirectory, check: check)
+        XCTAssertEqual(here, [.init(name: "Old", reason: "第 2 行：正则表达式无效：左括号“(”没有对应的右括号")])
+        let report = try XCTUnwrap(ProfileBundle.exportReport(leftOut: [], unusable: here))
+        XCTAssertTrue(report.title.contains("1 份配置未通过检查") && report.text.contains("Old：第 2 行"), "\(report)")
+        XCTAssertNil(ProfileBundle.exportReport(leftOut: [], unusable: []))
+
+        try "[Rule]\nFINAL,REJECT\n".write(to: store.url(for: "Good"), atomically: true, encoding: .utf8)
+        let bundle = try await ProfileBundle.open(zip)
+        let unusable = await ProfileBundle.unusable(bundle.manifest.profiles, in: bundle.folder, check: check)
+        XCTAssertEqual(unusable, here)
+        XCTAssertEqual(try ProfileBundle.usable(bundle.manifest, without: unusable), ["Good"])
+        let question = ProfileBundle.question(bundle.manifest, missing: [], unusable: unusable, opening: "Good")
+        XCTAssertTrue(question.contains("Old：第 2 行") && question.contains("改用「Good」"), question)
+
+        // Not told of it (it failed only now): nothing is changed, and the reason is in words.
+        do {
+            try await ProfileBundle.restore(bundle, into: store, check: check)
+            XCTFail("a failure nobody was told of stops the restore")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("「Old」") && !error.localizedDescription.contains("@problem"), error.localizedDescription)
+        }
+        XCTAssertEqual(try store.read("Good"), "[Rule]\nFINAL,REJECT\n")
+        let backup = try await ProfileBundle.restore(bundle, into: store, accepting: ["Old"], check: check)
+        XCTAssertEqual([try store.read("Good"), try store.read("Old")], [good, bad])
+        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("Good.conf"), encoding: .utf8), "[Rule]\nFINAL,REJECT\n")
+    }
+
+    func testABundleWithNothingToOpenIsNotRestored() {
+        let manifest = ProfileBundle.Manifest(created: Date(), profiles: ["A", "B"], active: "B")
+        XCTAssertEqual(try ProfileBundle.usable(manifest, without: []), ["B", "A"], "the one in use first")
+        XCTAssertThrowsError(try ProfileBundle.usable(manifest, without: [.init(name: "A", reason: "x"), .init(name: "B", reason: "y")])) {
+            XCTAssertTrue(ProfileBundle.explanation($0.localizedDescription).contains("A：x\nB：y"), $0.localizedDescription)
+        }
+        XCTAssertEqual(ProfileBundle.explanation("配置已恢复，但未能启用「A」\nerror: x\n@problem {\"code\":\"failed\",\"raw\":\"no DNS server configured\",\"since_ms\":0}"),
+                       "配置已恢复，但未能启用「A」 · 未配置 DNS 服务器")
+    }
+
+    private func builtCore(_ core: URL?) throws -> URL {
+        guard let core else { throw XCTSkip("needs a built core (cargo build, or SLUICE_CORE)") }
+        return core
+    }
+
     func testARestoreReplacesTheSetAndKeepsABackup() async throws {
         let store = try store("current", profiles: ["Main": "current", "Old": "old"], library: "[Proxy]\nOld = direct\n")
         let bundle = try ProfileBundle.read(try bundleFolder(profiles: ["Main": "bundled", "Work": "bundled work"], active: "Work"))
@@ -252,5 +303,99 @@ extension ProfileBundleTests {
         XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("Main.conf"), encoding: .utf8), "original")
         XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("Old.conf"), encoding: .utf8), "old")
         XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("nodes.library"), encoding: .utf8), "old library")
+    }
+
+    /// What `sluice local-files` answers, without the core.
+    private func references(_ paths: [String?]) -> ProfileBundle.References {
+        { source in source.pathExtension == "conf" ? paths.map { .init(section: "Script", reference: $0 ?? "/Users/me/x.js", path: $0) } : [] }
+    }
+
+    private func write(_ text: String, _ path: String, in store: ProfileStore) throws {
+        let url = store.baseDirectory.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func text(_ path: String, in store: ProfileStore) -> String? {
+        try? String(contentsOf: store.baseDirectory.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// They were left behind, and a restored profile with a Map Local file did not load.
+    func testFilesBesideTheProfilesTravelToTheSamePlace() async throws {
+        let source = try store("source", profiles: ["Main": "[Rule]\nFINAL,DIRECT\n"], library: nil)
+        try write("$done()", "scripts/a.js", in: source)
+        try write("{}", "map.json", in: source)
+        try write("hidden", ".secret/key", in: source)
+        let zip = directory.appendingPathComponent("bundle.zip")
+        let leftOut = try await ProfileBundle.export(source, active: "Main", to: zip,
+                                                     references: references(["scripts/a.js", "map.json", "gone.js", ".secret/key", "Main.conf", nil]))
+        XCTAssertEqual(leftOut, ["gone.js", ".secret/key", "Main.conf", "/Users/me/x.js"])
+        let opened = try await ProfileBundle.open(zip)
+        XCTAssertEqual(opened.manifest.format, 3)
+        XCTAssertEqual(opened.manifest.files, ["map.json", "scripts/a.js"])
+
+        let target = try store("target", profiles: ["Main": "current"], library: nil)
+        let missing = try await ProfileBundle.missingFiles(opened, in: target, references: references(["scripts/a.js", "gone.js"]))
+        XCTAssertEqual(missing, ["gone.js"])
+        try write("{}", "map.json", in: target)
+        try await ProfileBundle.restore(opened, into: target) { _ in nil }
+        XCTAssertEqual(text("scripts/a.js", in: target), "$done()")
+        XCTAssertEqual(text("map.json", in: target), "{}", "the same file is no conflict")
+        let mode = try FileManager.default.attributesOfItem(atPath: target.baseDirectory.appendingPathComponent("scripts/a.js").path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600, "it may be a key")
+    }
+
+    /// Neither the user's file nor the restored profile's is given up for the other.
+    func testAnotherFileOfTheSameNameStopsTheRestoreBeforeAnyChange() async throws {
+        let source = try store("source", profiles: ["Main": "bundled"], library: nil)
+        try write("bundled", "scripts/a.js", in: source)
+        let zip = directory.appendingPathComponent("bundle.zip")
+        try await ProfileBundle.export(source, active: "Main", to: zip, references: references(["scripts/a.js"]))
+        let opened = try await ProfileBundle.open(zip)
+        let target = try store("target", profiles: ["Main": "current"], library: nil)
+        try write("mine", "scripts/a.js", in: target)
+        do { try await ProfileBundle.restore(opened, into: target) { _ in nil }; XCTFail("must stop") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("scripts/a.js"), error.localizedDescription) }
+        XCTAssertEqual(text("scripts/a.js", in: target), "mine")
+        XCTAssertEqual(text("Main.conf", in: target), "current")
+
+        // A linked folder could lead out of the profiles' folder.
+        let elsewhere = directory.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        let linked = try store("linked", profiles: ["Main": "current"], library: nil)
+        try FileManager.default.createSymbolicLink(at: linked.baseDirectory.appendingPathComponent("scripts"), withDestinationURL: elsewhere)
+        do { try await ProfileBundle.restore(opened, into: linked) { _ in nil }; XCTFail("must stop") } catch {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), [])
+        XCTAssertEqual(text("Main.conf", in: linked), "current")
+    }
+
+    func testABundleCannotPlaceFilesAnywhereElse() throws {
+        for path in ["a.js", "scripts/a b.js", "x/Main.conf"] { XCTAssertTrue(ProfileBundle.isPlainPath(path), path) }
+        for path in ["", "/a.js", "../a.js", "x/../../a.js", "x//a.js", "./a.js", ".hidden", "x/.ssh/key", "Main.conf", "NODES.library", "Main.conf.selections.json",
+                     "subscription-files/a", "Profile-Files/a", "a\nb"] {
+            XCTAssertFalse(ProfileBundle.isPlainPath(path), path)
+        }
+        // Listed but not there, there but not listed, and a link.
+        func bundle(files: [String]?, on disk: [String]) throws -> URL {
+            let folder = try bundleFolder(profiles: ["Main": "x"], active: "Main")
+            let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+            var manifest = ProfileBundle.Manifest(created: Date(), profiles: ["Main"], active: "Main")
+            manifest.format = 3; manifest.files = files
+            try encoder.encode(manifest).write(to: folder.appendingPathComponent(ProfileBundle.manifestName))
+            for path in disk {
+                let url = folder.appendingPathComponent("profile-files/" + path)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try "x".write(to: url, atomically: true, encoding: .utf8)
+            }
+            return folder
+        }
+        XCTAssertNoThrow(try ProfileBundle.read(bundle(files: ["s/a.js"], on: ["s/a.js"])))
+        XCTAssertThrowsError(try ProfileBundle.read(bundle(files: ["../a.js"], on: [])))
+        XCTAssertThrowsError(try ProfileBundle.read(bundle(files: nil, on: ["s/a.js"])))
+        XCTAssertThrowsError(try ProfileBundle.read(bundle(files: ["Main.conf"], on: ["Main.conf"])))
+        let linked = try bundle(files: ["s/a.js"], on: ["s/b.js"])
+        try FileManager.default.moveItem(at: linked.appendingPathComponent("profile-files/s/b.js"), to: linked.appendingPathComponent("b"))
+        try FileManager.default.createSymbolicLink(at: linked.appendingPathComponent("profile-files/s/a.js"), withDestinationURL: linked.appendingPathComponent("b"))
+        XCTAssertThrowsError(try ProfileBundle.read(linked))
     }
 }

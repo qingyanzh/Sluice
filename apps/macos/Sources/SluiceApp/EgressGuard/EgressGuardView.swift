@@ -33,9 +33,9 @@ struct EgressGuardView: View {
     /// The guard being edited and whether it is new, as one value: kept apart, the sheet once
     /// opened a new custom guard as 编辑出口守护 with 保存.
     @State private var editing: GuardEditRequest?
-    @State private var removing: EgressGuardSettings.Entry?
-    @State private var pickingFromMenu = false
-    @State private var addingFromList = false
+    @State private var removing: GuardEditRequest?
+    @State private var picking: AddAnchor?
+    @State private var adding: AddAnchor?
     @State private var showingMoreInList = false
     @AppStorage(GuardReporter.enabledKey) private var shareFindings = true
     @AppStorage(GuardUsageReporter.enabledKey) private var shareUsage = true
@@ -58,32 +58,25 @@ struct EgressGuardView: View {
         // thing twice), the services table, then the options.
         WideForm {
             Section {
-                conclusion(settings)
+                // With nothing guarded the empty state below says so; a second card would repeat it.
+                if !settings.entries.isEmpty { conclusion(settings) }
                 notices
-                LabeledContent("本机 IP") { realAddress }
+                LabeledContent("公网 IP") { realAddress }
                 statusProblems
             }
             if settings.entries.isEmpty {
                 // The services to pick are the toolbar's 添加守护 list: the page only says there
                 // are none yet.
                 Section {
-                    ContentUnavailableView {
-                        // Inks set on each text: in a grouped form the system draws the empty
-                        // state's title and description in its translucent greys.
-                        EmptyLabel(L("尚未守护任何服务"), "checkmark.shield")
-                    } description: {
-                        Text(L("选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接")).foregroundStyle(DS.ink2)
-                    } actions: {
-                        Button(L("添加守护…")) { addingFromList = true }.disabled(!core.canChangeProfile)
+                    EmptyState(icon: "shield", title: "尚未守护任何服务", detail: "选择服务并指定允许的出口 IP，出口守护将拦截不合规的连接", mainAction: true) {
+                        Button(L("添加守护…")) { adding = .page }.disabled(!core.canChangeProfile)
+                            .background { addPopovers(settings, from: .page) }
                     }
-                    // Centred in the card: a row is laid out from its leading edge (the
-                    // empty state sat in the left third of a wide window).
-                    .frame(maxWidth: .infinity)
                 }
             } else {
                 Section {
                     GuardServicesList(core: core, entries: settings.entries, selected: $selected,
-                                      edit: { editing = GuardEditRequest(entry: $0, isNew: false) }, remove: { removing = $0 })
+                                      edit: { editing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) }, remove: { removing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) })
                 } header: {
                     Text(L("服务 · \(settings.entries.count)"))
                 }
@@ -105,8 +98,8 @@ struct EgressGuardView: View {
             }
             if let name = key.selected, !key.names.contains(name) { selected = nil }
             inspection.name = selected
-            inspection.edit = { editing = GuardEditRequest(entry: $0, isNew: false) }
-            inspection.remove = { removing = $0 }
+            inspection.edit = { editing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) }
+            inspection.remove = { removing = GuardEditRequest(entry: $0, isNew: false, path: core.configPath) }
         }
         // Leaving the page takes its inspector with it, whether the page is kept or not.
         .onDisappear { windowInspector?.detach("guard") }
@@ -129,7 +122,7 @@ struct EgressGuardView: View {
         }
         .sheet(item: $editing) { request in
             let entry = request.entry
-            EgressGuardEditor(entry: entry, isNew: request.isNew, existing: settings.entries.map(\.name),
+            EgressGuardEditor(entry: entry, isNew: request.isNew, path: request.path, existing: settings.entries.map(\.name),
                               guardsMail: settings.entries.contains { $0.name == "mail" }) { saved, mail in
                 editing = nil
                 Task {
@@ -141,7 +134,7 @@ struct EgressGuardView: View {
                         error = L("此守护已自动更新，重新打开后修改")
                         return
                     }
-                    error = await core.updateGuard { s in
+                    error = await core.updateGuard(path: request.path) { s in
                         if let i = s.entries.firstIndex(where: { $0.name == entry.name }) { s.entries[i] = saved } else { s.entries.append(saved) }
                         // Mail and Safari content follows the same exits as the service it belongs to.
                         // Added once with this service's exits; from then on it is its own group.
@@ -157,12 +150,12 @@ struct EgressGuardView: View {
             } cancel: { editing = nil }
             .environment(core)
         }
-        .alert(String(format: L("移除 %@ 的出口守护"), removing?.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("取消", role: .cancel) { removing = nil }
+        .alert(String(format: L("移除 %@ 的出口守护"), removing?.entry.title ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("移除", role: .destructive) {
-                if let entry = removing { Task { error = await core.updateGuard { $0.entries.removeAll { $0.name == entry.name } } } }
+                if let request = removing { Task { error = await core.updateGuard(path: request.path) { $0.entries.removeAll { $0.name == request.entry.name } } } }
                 removing = nil
             }
+            Button("取消", role: .cancel) { removing = nil }
         } message: { Text("移除后按普通规则转发，可能直连") }
     }
 
@@ -172,7 +165,7 @@ struct EgressGuardView: View {
     /// colour on the symbol only).
     @ViewBuilder private var notices: some View {
         if let error {
-            FormNotice(verdict: .problem, icon: "exclamationmark.triangle", title: L("出口守护未能应用"), detail: NoticeCatalog.sentence(error)) {
+            FormNotice(verdict: .problem, title: L("出口守护未能应用"), detail: NoticeCatalog.sentence(error)) {
                 if NoticeCatalog.peopleLines(error).contains("\n") {
                     Button("拷贝详情") { copyText(privacy.redact(NoticeCatalog.peopleLines(error))) }
                 }
@@ -183,7 +176,7 @@ struct EgressGuardView: View {
         // (`conclusion`): a warning row of its own under it said the state twice.
         if let leak = state.recentLeaks.first {
             let more = state.recentLeaks.count - 1
-            FormNotice(verdict: .problem, icon: "exclamationmark.octagon",
+            FormNotice(verdict: .problem,
                        title: L("\(leak.displayName) 未经 Sluice 连接 \(EgressGuardSettings.Entry(name: leak.guard ?? "").title)"),
                        detail: L("\(leak.remote)（\(leak.network.uppercased())），共 \(leak.count) 次") + (more > 0 ? L("，另有 \(more) 处") : "")
                         + (core.summary.enhancedMode ? L("。该连接绕过了隧道，开启严格模式和断网保护可阻止。") : L("。该程序不使用系统代理，需开启增强模式。"))) {
@@ -218,13 +211,13 @@ struct EgressGuardView: View {
             // The activity page's lead: the same mark and title size (`LeadMark`, `DS.display`).
             LeadMark(symbol: overall.icon, verdict: overall.verdict)
             VStack(alignment: .leading, spacing: 4) {
-                Text(L(overall.title)).font(DS.display).contentTransition(.opacity).animation(DS.spring, value: overall.title)
+                Text(L(overall.title)).font(DS.display).contentTransition(.opacity).motion(DS.spring, value: overall.title)
                 // Two lines, as the activity card: what stands, then what falls short in a word in
                 // the attention colour, its whole reason on hover and in the 拦截 options' notes.
                 (Text(verbatim: overall.subline).foregroundStyle(DS.ink2)
                  + Text(verbatim: short.map { " · " + $0 } ?? "").foregroundStyle(Verdict.attention.color))
                     .font(DS.body).fixedSize(horizontal: false, vertical: true)
-                    .help(gap ?? "")
+                    .appHelp(gap ?? "")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if gap != nil {
@@ -251,43 +244,54 @@ struct EgressGuardView: View {
     /// Problems of the guard itself, under its state.
     @ViewBuilder private var statusProblems: some View {
         if core.state == .running, let statusError = state.statusError {
-            FormNotice(verdict: .attention, icon: "exclamationmark.arrow.trianglehead.2.clockwise.rotate", title: L("无法读取守护状态"), detail: NoticeCatalog.sentence(statusError)) {
+            FormNotice(verdict: .attention, title: L("无法读取守护状态"), detail: NoticeCatalog.sentence(statusError)) {
                 Button("重试") { Task { await core.refreshGuardStatus() } }
             }
         }
         if let killSwitchError = state.killSwitchError, error == nil {
-            FormNotice(verdict: .problem, icon: "wifi.exclamationmark", title: L("断网保护未能应用"), detail: NoticeCatalog.sentence(killSwitchError)) { EmptyView() }
+            FormNotice(verdict: .problem, title: L("断网保护未能应用"), detail: NoticeCatalog.sentence(killSwitchError)) { EmptyView() }
         }
         if state.killSwitchOn && !core.isActive {
-            FormNotice(verdict: .attention, icon: "wifi.slash", title: L("断网保护正在阻断本机流量"),
+            FormNotice(verdict: .attention, title: L("断网保护正在阻断本机流量"),
                        detail: L("关闭下方“断网保护”开关可撤销拦截")) { EmptyView() }
         }
     }
 
-    /// 立即检测 and 添加守护, as Finder's toolbar items.
+    /// 重新检测 and 添加守护, as Finder's toolbar items.
     @ViewBuilder fileprivate func toolbarItems(_ settings: EgressGuardSettings) -> some View {
         PageItem("guard.check") {
             Button { Task { await core.refreshGuardFully() } } label: {
-                Label("立即检测", systemImage: state.checking ? "hourglass" : "arrow.clockwise")
+                Label("重新检测", systemImage: state.checking ? "hourglass" : "arrow.clockwise")
             }
             .disabled(settings.entries.isEmpty || core.state != .running || state.checking)
-            .actionHelp("立即检测", detail: core.state == .running ? "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" : "仅在 Sluice 运行时可检测")
+            .actionHelp("重新检测", detail: core.state == .running ? "重新检测每个节点的出口，并刷新断网保护、冲突、泄漏和通知" : "仅在 Sluice 运行时可检测")
         }
         PageItem("guard.add") {
-            let open = EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }
-            Button { addingFromList = true } label: { Label("添加守护", systemImage: "plus") }
+            Button { adding = .toolbar } label: { Label("添加守护", systemImage: "plus") }
                 .disabled(!core.canChangeProfile)
                 .actionHelp("添加守护", detail: "选择要守护的服务或应用，并指定允许的出口")
-                .solidPopover(isPresented: $addingFromList, arrowEdge: .bottom) {
-                    AddGuardList(common: open.filter(\.isCommon), more: open.filter { !$0.isCommon }, showsMore: $showingMoreInList,
-                                 choose: { preset in addingFromList = false; startAdding(preset) },
-                                 pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },
-                                 custom: { addingFromList = false; startAdding(nil) })
-                        .equatable()
-                }
-                .background {
-                    Color.clear.solidPopover(isPresented: $pickingFromMenu, arrowEdge: .bottom) { guardAppPicker(settings) { pickingFromMenu = false } }
-                }
+                .background { addPopovers(settings, from: .toolbar) }
+        }
+    }
+
+    /// The button 添加守护 was chosen from: its lists open there, not from the other one.
+    enum AddAnchor { case toolbar, page }
+
+    /// What 添加守护 opens under its button: the services, then an app picked from the list.
+    private func addPopovers(_ settings: EgressGuardSettings, from anchor: AddAnchor) -> some View {
+        func shown(_ state: Binding<AddAnchor?>) -> Binding<Bool> {
+            Binding(get: { state.wrappedValue == anchor }, set: { if !$0, state.wrappedValue == anchor { state.wrappedValue = nil } })
+        }
+        let open = EgressGuardPreset.all.filter { p in !settings.entries.contains { $0.name == p.id } }
+        return ZStack {
+            Color.clear.solidPopover(isPresented: shown($adding), arrowEdge: .bottom) {
+                AddGuardList(common: open.filter(\.isCommon), more: open.filter { !$0.isCommon }, showsMore: $showingMoreInList,
+                             choose: { preset in adding = nil; startAdding(preset) },
+                             pickApp: { adding = nil; DispatchQueue.main.async { picking = anchor } },
+                             custom: { adding = nil; startAdding(nil) })
+                    .equatable()
+            }
+            Color.clear.solidPopover(isPresented: shown($picking), arrowEdge: .bottom) { guardAppPicker(settings) { picking = nil } }
         }
     }
 
@@ -435,14 +439,14 @@ struct EgressGuardView: View {
         var entry = preset?.entry(policy: "", expect: []) ?? EgressGuardSettings.Entry(name: "custom")
         // In the interface's language (“自定义-1”), as the presets' names are.
         if preset == nil { let base = L("自定义"); var n = 1; while names.contains("\(base)-\(n)") { n += 1 }; entry.name = "\(base)-\(n)" }
-        editing = GuardEditRequest(entry: entry, isNew: true)
+        editing = GuardEditRequest(entry: entry, isNew: true, path: core.configPath)
     }
 
     private func startAdding(app: GuardableApp) {
         let names = Set(core.guardSettings.entries.map(\.name))
         // An app a preset covers starts from that preset (its domains and probe come along).
         if let preset = EgressGuardPreset.all.first(where: { $0.apps.contains(app.bundleID) }), !names.contains(preset.id) { return startAdding(preset) }
-        editing = GuardEditRequest(entry: EgressGuardSettings.Entry(name: GuardableApp.entryName(for: app.bundleID, existing: names), apps: [app.bundleID]), isNew: true)
+        editing = GuardEditRequest(entry: EgressGuardSettings.Entry(name: GuardableApp.entryName(for: app.bundleID, existing: names), apps: [app.bundleID]), isNew: true, path: core.configPath)
     }
 
     // MARK: Guarded services
@@ -482,7 +486,7 @@ private struct AddGuardList: View, @MainActor Equatable {
                     Divider().padding(.vertical, 4)
                     ListRow(title: L("更多服务"), trailing: showsMore ? "chevron.up" : "chevron.down", secondary: true) {
                         Image(systemName: "square.grid.2x2").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2).frame(width: 20, height: 20)
-                    } action: { withAnimation(DS.spring) { showsMore.toggle() } }
+                    } action: { withMotion(DS.spring) { showsMore.toggle() } }
                     if showsMore {
                         ForEach(more) { preset in
                             ListRow(title: L(preset.title)) { GuardIcon(entry: preset.entry(policy: "", expect: []), size: 20) } action: { choose(preset) }

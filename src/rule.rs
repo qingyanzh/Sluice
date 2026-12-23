@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -42,6 +43,14 @@ impl Cidr {
             bail!("CIDR prefix too long in {s:?}");
         }
         Ok(Cidr { net: bits & mask(prefix, max), prefix, v6 })
+    }
+
+    /// A range, or one address without `/`.
+    pub fn parse_or_host(s: &str) -> Result<Self> {
+        match s.parse::<IpAddr>() {
+            Ok(ip) => Self::parse(&format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 })),
+            Err(_) => Self::parse(s),
+        }
     }
 
     pub fn contains(&self, ip: IpAddr) -> bool {
@@ -304,10 +313,22 @@ pub enum Matcher {
         raw: String,
     },
     Protocol(Proto),
+    /// `PROTOCOL,STUN`: UDP whose first datagram is a STUN request.
+    Stun,
+    HostnameType(HostnameType),
+    /// A condition on the outgoing network, as in a `subnet` group (`SSID:Home`, `TYPE:WIRED`).
+    Subnet(String),
     OutboundMode(crate::router::Mode),
     /// Executable name, compared case-insensitively.
     ProcessName(String),
     ProcessNameRegex(regex::Regex),
+    /// `PROCESS-NAME` with `*` or `?`, or with a path: `/usr/bin/ssh`, `/Applications/*/ssh`, and
+    /// `/Applications/Dash.app/` for everything inside it.
+    ProcessPattern {
+        raw: String,
+        regex: regex::Regex,
+        by_path: bool,
+    },
     /// Full executable path, as the kernel reports it.
     ProcessPath(String),
     ProcessPathRegex(regex::Regex),
@@ -321,14 +342,90 @@ pub enum Matcher {
     Final,
 }
 
-/// Splits on commas that are not inside parentheses.
+/// The form of a connection's destination, before any lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostnameType {
+    Ipv4,
+    Ipv6,
+    Domain,
+    /// A name without a dot (`localhost`, a machine on the local network).
+    Simple,
+}
+
+impl HostnameType {
+    fn parse(s: &str) -> Result<Self> {
+        Ok(match s.to_ascii_uppercase().as_str() {
+            "IPV4" => Self::Ipv4,
+            "IPV6" => Self::Ipv6,
+            "DOMAIN" => Self::Domain,
+            "SIMPLE" => Self::Simple,
+            _ => bail!("unknown hostname type {s:?} (IPv4, IPv6, DOMAIN or SIMPLE)"),
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ipv4 => "IPv4",
+            Self::Ipv6 => "IPv6",
+            Self::Domain => "DOMAIN",
+            Self::Simple => "SIMPLE",
+        }
+    }
+
+    pub fn of(host: &crate::util::Host) -> Self {
+        match host {
+            crate::util::Host::Ip(ip) if ip.is_ipv4() => Self::Ipv4,
+            crate::util::Host::Ip(_) => Self::Ipv6,
+            crate::util::Host::Domain(name) if name.trim_end_matches('.').contains('.') => Self::Domain,
+            crate::util::Host::Domain(_) => Self::Simple,
+        }
+    }
+}
+
+/// The parentheses and commas of `s` outside quoted values (`URL-REGEX,"a,(b",P`), with where
+/// they are. A value is quoted only from its first character, and a quote that is never closed
+/// is part of the text, not around a value.
+fn structure(s: &str) -> Vec<(usize, char)> {
+    marks(s, true).or_else(|| marks(s, false)).unwrap_or_default()
+}
+
+/// `None` when a quote is never closed.
+fn marks(s: &str, quotes: bool) -> Option<Vec<(usize, char)>> {
+    let mut out = Vec::new();
+    let mut quote = None;
+    let (mut escaped, mut at_start) = (false, true);
+    for (i, c) in s.char_indices() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' && open == '"' {
+                escaped = true;
+            } else if c == open {
+                quote = None;
+            }
+            continue;
+        }
+        if quotes && at_start && matches!(c, '"' | '\'') {
+            quote = Some(c);
+            at_start = false;
+            continue;
+        }
+        at_start = matches!(c, ',' | '(') || (at_start && c.is_whitespace());
+        if matches!(c, '(' | ')' | ',') {
+            out.push((i, c));
+        }
+    }
+    quote.is_none().then_some(out)
+}
+
+/// Splits on commas that are not inside parentheses or a quoted value.
 pub fn split_top(s: &str) -> Vec<&str> {
     let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0);
-    for (i, c) in s.char_indices() {
+    for (i, c) in structure(s) {
         match c {
             '(' => depth += 1,
             ')' => depth -= 1,
-            ',' if depth == 0 => {
+            _ if depth == 0 => {
                 out.push(s[start..i].trim());
                 start = i + 1;
             }
@@ -339,11 +436,42 @@ pub fn split_top(s: &str) -> Vec<&str> {
     out
 }
 
+/// A pattern as a line writes it: in quotes when a comma would end the field.
+fn written(pattern: &str) -> Cow<'_, str> {
+    if split_top(pattern).len() == 1 {
+        return Cow::Borrowed(pattern);
+    }
+    Cow::Owned(format!("\"{}\"", pattern.replace("\\\\", "\\\\\\\\").replace('"', "\\\"")))
+}
+
+/// A value without the quotes around it; `\"` and `\\` inside double quotes stand for themselves.
+fn unquoted(value: &str) -> Cow<'_, str> {
+    let inside = |quote: char| (value.len() > 1).then(|| value.strip_prefix(quote)?.strip_suffix(quote)).flatten();
+    match (inside('"'), inside('\'')) {
+        (Some(text), _) => Cow::Owned(text.replace("\\\\", "\0").replace("\\\"", "\"").replace('\0', "\\")),
+        (_, Some(text)) => Cow::Borrowed(text),
+        _ => Cow::Borrowed(value),
+    }
+}
+
+/// `*` is any run of characters, `?` one.
+fn wildcard(pattern: &str) -> String {
+    let body: String = pattern
+        .chars()
+        .map(|c| match c {
+            '*' => ".*".to_string(),
+            '?' => ".".to_string(),
+            c => regex::escape(&c.to_string()),
+        })
+        .collect();
+    format!("^{body}$")
+}
+
 /// Strips one pair of enclosing parentheses, if `s` is wrapped in a matching pair.
 fn unwrap_parens(s: &str) -> Option<&str> {
     let inner = s.strip_prefix('(')?.strip_suffix(')')?;
     let mut depth = 0;
-    for c in inner.chars() {
+    for (_, c) in structure(inner) {
         match c {
             '(' => depth += 1,
             ')' if depth == 0 => return None,
@@ -366,6 +494,7 @@ impl Matcher {
             bail!("logical rule nesting exceeds 64 levels");
         }
         let kind = kind.to_ascii_uppercase();
+        let value = &*unquoted(value);
         if value.is_empty() {
             bail!("{kind} needs a value");
         }
@@ -383,17 +512,9 @@ impl Matcher {
             "DOMAIN-REGEX" => Matcher::DomainRegex(regex::Regex::new(value)?),
             "DOMAIN-WILDCARD" => {
                 let pattern = value.to_ascii_lowercase();
-                let body: String = pattern
-                    .chars()
-                    .map(|c| match c {
-                        '*' => ".*".to_string(),
-                        '?' => ".".to_string(),
-                        c => regex::escape(&c.to_string()),
-                    })
-                    .collect();
-                Matcher::DomainWildcard { regex: regex::Regex::new(&format!("^{body}$"))?, pattern }
+                Matcher::DomainWildcard { regex: regex::Regex::new(&wildcard(&pattern))?, pattern }
             }
-            "IP-CIDR" | "IP-CIDR6" => Matcher::IpCidr { cidr: Cidr::parse(value)?, raw: value.to_string(), no_resolve },
+            "IP-CIDR" | "IP-CIDR6" => Matcher::IpCidr { cidr: Cidr::parse_or_host(value)?, raw: value.to_string(), no_resolve },
             "GEOIP" => Matcher::GeoIp { country: value.to_ascii_uppercase(), no_resolve },
             "GEOSITE" => {
                 let tag = crate::geosite::normalize_tag(value)?;
@@ -407,17 +528,23 @@ impl Matcher {
             "IN-PORT" => Matcher::InPort { range: PortRange::parse(value)?, raw: value.to_string() },
             "SRC-PORT" => Matcher::SrcPort { range: PortRange::parse(value)?, raw: value.to_string() },
             "SRC-IP" | "SRC-IP-CIDR" => {
-                // A bare address means that single host.
-                let cidr = if value.contains('/') {
-                    Cidr::parse(value)?
-                } else {
-                    let ip: IpAddr = value.parse().map_err(|_| anyhow!("bad SRC-IP {value:?}"))?;
-                    Cidr::parse(&format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 }))?
-                };
-                Matcher::SrcIp { cidr, raw: value.to_string() }
+                Matcher::SrcIp { cidr: Cidr::parse_or_host(value).map_err(|_| anyhow!("bad SRC-IP {value:?}"))?, raw: value.to_string() }
+            }
+            "PROTOCOL" if value.eq_ignore_ascii_case("STUN") => Matcher::Stun,
+            "HOSTNAME-TYPE" => Matcher::HostnameType(HostnameType::parse(value)?),
+            "SUBNET" => {
+                crate::policy::validate_condition(value)?;
+                Matcher::Subnet(value.to_string())
             }
             "PROTOCOL" | "NETWORK" => Matcher::Protocol(Proto::parse(value)?),
             "OUTBOUND-MODE" => Matcher::OutboundMode(crate::router::Mode::parse(&value.to_ascii_lowercase()).ok_or_else(|| anyhow!("invalid outbound mode"))?),
+            "PROCESS-NAME" if value.starts_with('/') || value.contains(['*', '?']) => {
+                let by_path = value.starts_with('/');
+                let pattern = if by_path && value.ends_with('/') { format!("{value}*") } else { value.to_string() };
+                // A name is compared without regard to case, as a plain one is; a path exactly.
+                let regex = regex::RegexBuilder::new(&wildcard(&pattern)).case_insensitive(!by_path).build()?;
+                Matcher::ProcessPattern { raw: value.to_string(), regex, by_path }
+            }
             "PROCESS-NAME" => Matcher::ProcessName(value.to_string()),
             "PROCESS-NAME-REGEX" => Matcher::ProcessNameRegex(regex::Regex::new(value).map_err(|e| anyhow!("bad PROCESS-NAME-REGEX: {e}"))?),
             "PROCESS-PATH" => Matcher::ProcessPath(value.to_string()),
@@ -470,8 +597,14 @@ impl Matcher {
     pub(crate) fn collect_rule_sets(&self, sets: &mut Vec<Arc<RuleSet>>) {
         match self {
             Matcher::RuleSet { set, .. } | Matcher::GeoSite { set, .. } => {
-                if !sets.iter().any(|other| Arc::ptr_eq(other, set)) {
-                    sets.push(set.clone());
+                if sets.iter().any(|other| Arc::ptr_eq(other, set)) {
+                    return;
+                }
+                sets.push(set.clone());
+                // Only a set written in the profile may name others.
+                if set.inline.is_some() {
+                    let rules = set.data.read().others();
+                    rules.iter().for_each(|rule| rule.collect_rule_sets(sets));
                 }
             }
             Matcher::And(rules) | Matcher::Or(rules) => {
@@ -507,6 +640,21 @@ impl Matcher {
         }
     }
 
+    /// Whether matching it reads the outgoing network, which then has to be watched.
+    pub(crate) fn needs_network(&self) -> bool {
+        fn itself(matcher: &Matcher) -> bool {
+            match matcher {
+                Matcher::Subnet(_) => true,
+                Matcher::And(v) | Matcher::Or(v) => v.iter().any(itself),
+                Matcher::Not(m) => itself(m),
+                _ => false,
+            }
+        }
+        let mut sets = Vec::new();
+        self.collect_rule_sets(&mut sets);
+        itself(self) || sets.iter().any(|set| set.data.read().others().iter().any(itself))
+    }
+
     /// Display omits matching flags; reload comparisons must include them, even
     /// inside logical rules, without comparing mutable rule-set counters/data.
     fn same_definition(&self, other: &Self) -> bool {
@@ -517,8 +665,8 @@ impl Matcher {
             (Self::Script { requires_resolve: a, .. }, Self::Script { requires_resolve: b, .. }) => a == b,
             (Self::IpCidr { no_resolve: a, .. }, Self::IpCidr { no_resolve: b, .. })
             | (Self::GeoIp { no_resolve: a, .. }, Self::GeoIp { no_resolve: b, .. })
-            | (Self::IpAsn { no_resolve: a, .. }, Self::IpAsn { no_resolve: b, .. })
-            | (Self::RuleSet { no_resolve: a, .. }, Self::RuleSet { no_resolve: b, .. }) => a == b,
+            | (Self::IpAsn { no_resolve: a, .. }, Self::IpAsn { no_resolve: b, .. }) => a == b,
+            (Self::RuleSet { no_resolve: a, set: x }, Self::RuleSet { no_resolve: b, set: y }) => a == b && x.inline == y.inline,
             (Self::And(a), Self::And(b)) | (Self::Or(a), Self::Or(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same_definition(b)),
             (Self::Not(a), Self::Not(b)) => a.same_definition(b),
             _ => std::mem::discriminant(self) == std::mem::discriminant(other),
@@ -530,6 +678,21 @@ impl Matcher {
 pub struct Rule {
     pub matcher: Matcher,
     pub policy: String,
+    /// Options after the policy that Sluice does not read (`pre-matching`, a misspelt
+    /// `no-resolve`), as written: the rule works without them, and the person is told.
+    pub ignored: Vec<String>,
+}
+
+/// Options that ask for what Sluice does anyway: a name that cannot be resolved goes on to the
+/// next rule and so to FINAL (`dns-failed`), and domain rules also see the sniffed name.
+const ALWAYS_ON: [&str; 2] = ["dns-failed", "extended-matching"];
+
+fn ignored_options(kind: &str, options: &[&str]) -> Vec<String> {
+    let read = |option: &str| match kind.to_ascii_uppercase().as_str() {
+        "SCRIPT" => option == "requires-resolve",
+        _ => option.eq_ignore_ascii_case("no-resolve") || ALWAYS_ON.iter().any(|known| option.eq_ignore_ascii_case(known)),
+    };
+    options.iter().filter(|option| !option.is_empty() && !read(option)).map(|option| option.to_string()).collect()
 }
 
 impl Rule {
@@ -539,23 +702,31 @@ impl Rule {
     /// Parses a INI-style rule line, e.g. `DOMAIN-SUFFIX,google.com,Proxy` or
     /// `AND,((DOMAIN,a.com),(DST-PORT,443)),Proxy`.
     pub fn parse(line: &str) -> Result<Self> {
-        let parts = split_top(line);
+        let parts = split_top(crate::config::without_comment(line));
         if parts[0].eq_ignore_ascii_case("FINAL") {
             let policy = parts.get(1).filter(|p| !p.is_empty()).ok_or_else(|| anyhow!("FINAL needs a policy"))?;
-            return Ok(Rule { matcher: Matcher::Final, policy: policy_name(policy) });
+            return Ok(Rule { matcher: Matcher::Final, policy: policy_name(policy), ignored: ignored_options("FINAL", &parts[2..]) });
         }
         if parts.len() < 3 || parts[1].is_empty() || parts[2].is_empty() {
             bail!("rule needs TYPE,VALUE,POLICY");
         }
-        Ok(Rule { matcher: Matcher::parse(parts[0], parts[1], &parts[3..], false)?, policy: policy_name(parts[2]) })
+        Ok(Rule {
+            matcher: Matcher::parse(parts[0], parts[1], &parts[3..], false)?,
+            policy: policy_name(parts[2]),
+            ignored: ignored_options(parts[0], &parts[3..]),
+        })
     }
 }
 
-/// The variants of REJECT other profiles and modules use all reject the connection: a
-/// rule cannot answer an encrypted request with an image or keep it hanging usefully.
+/// The names other profiles and modules give REJECT. `REJECT-DROP` is its own policy; Sluice never
+/// turns a REJECT into one by itself, which is all `REJECT-NO-DROP` asks; and a rule cannot answer
+/// an encrypted request with an image.
 /// (To answer with an empty response, use a URL rewrite `reject-200|img|dict|array`.)
-fn policy_name(policy: &str) -> String {
-    if ["REJECT-DROP", "REJECT-TINYGIF", "REJECT-NO-DROP"].iter().any(|v| policy.eq_ignore_ascii_case(v)) {
+pub(crate) fn policy_name(policy: &str) -> String {
+    let policy = &*unquoted(policy);
+    if policy.eq_ignore_ascii_case(crate::router::REJECT_DROP) {
+        crate::router::REJECT_DROP.into()
+    } else if ["REJECT-TINYGIF", "REJECT-NO-DROP"].iter().any(|v| policy.eq_ignore_ascii_case(v)) {
         "REJECT".into()
     } else {
         policy.to_string()
@@ -573,7 +744,7 @@ impl fmt::Display for Matcher {
             Matcher::Domain(v) => write!(f, "DOMAIN,{v}"),
             Matcher::DomainSuffix(v) => write!(f, "DOMAIN-SUFFIX,{v}"),
             Matcher::DomainKeyword(v) => write!(f, "DOMAIN-KEYWORD,{v}"),
-            Matcher::DomainRegex(regex) => write!(f, "DOMAIN-REGEX,{}", regex.as_str()),
+            Matcher::DomainRegex(regex) => write!(f, "DOMAIN-REGEX,{}", written(regex.as_str())),
             Matcher::DomainWildcard { pattern, .. } => write!(f, "DOMAIN-WILDCARD,{pattern}"),
             Matcher::IpCidr { raw, .. } if raw.contains(':') => write!(f, "IP-CIDR6,{raw}"),
             Matcher::IpCidr { raw, .. } => write!(f, "IP-CIDR,{raw}"),
@@ -600,13 +771,17 @@ impl fmt::Display for Matcher {
             Matcher::SrcPort { raw, .. } => write!(f, "SRC-PORT,{raw}"),
             Matcher::SrcIp { raw, .. } => write!(f, "SRC-IP,{raw}"),
             Matcher::Protocol(p) => write!(f, "PROTOCOL,{}", p.name()),
+            Matcher::Stun => write!(f, "PROTOCOL,STUN"),
+            Matcher::HostnameType(kind) => write!(f, "HOSTNAME-TYPE,{}", kind.name()),
+            Matcher::Subnet(condition) => write!(f, "SUBNET,{condition}"),
+            Matcher::ProcessPattern { raw, .. } => write!(f, "PROCESS-NAME,{raw}"),
             Matcher::OutboundMode(mode) => write!(f, "OUTBOUND-MODE,{}", mode.name()),
             Matcher::ProcessName(v) => write!(f, "PROCESS-NAME,{v}"),
-            Matcher::ProcessNameRegex(r) => write!(f, "PROCESS-NAME-REGEX,{}", r.as_str()),
+            Matcher::ProcessNameRegex(r) => write!(f, "PROCESS-NAME-REGEX,{}", written(r.as_str())),
             Matcher::ProcessPath(v) => write!(f, "PROCESS-PATH,{v}"),
-            Matcher::ProcessPathRegex(r) => write!(f, "PROCESS-PATH-REGEX,{}", r.as_str()),
+            Matcher::ProcessPathRegex(r) => write!(f, "PROCESS-PATH-REGEX,{}", written(r.as_str())),
             Matcher::ProcessBundle(v) => write!(f, "PROCESS-BUNDLE,{v}"),
-            Matcher::UrlRegex(r) => write!(f, "URL-REGEX,{}", r.as_str()),
+            Matcher::UrlRegex(r) => write!(f, "URL-REGEX,{}", written(r.as_str())),
             Matcher::And(v) => list(f, "AND", v),
             Matcher::Or(v) => list(f, "OR", v),
             Matcher::Not(m) => list(f, "NOT", std::slice::from_ref(m)),
@@ -673,10 +848,10 @@ mod tests {
         assert!(r.matcher.match_domain("google.com"));
         assert!(r.matcher.match_domain("www.google.com"));
         assert!(!r.matcher.match_domain("notgoogle.com"));
-        for variant in ["REJECT-TINYGIF", "REJECT-DROP", "reject-no-drop"] {
+        for variant in ["REJECT-TINYGIF", "reject-no-drop"] {
             assert_eq!(Rule::parse(&format!("DOMAIN,ads.test,{variant}")).unwrap().policy, "REJECT");
         }
-        assert_eq!(Rule::parse("FINAL,REJECT-DROP").unwrap().policy, "REJECT");
+        assert_eq!(Rule::parse("FINAL,reject-drop").unwrap().policy, "REJECT-DROP");
         let r = Rule::parse("domain-keyword,ads,REJECT").unwrap();
         assert!(r.matcher.match_domain("x.ads.example"));
         assert!(Rule::parse("DOMAIN,foo").is_err());
@@ -728,6 +903,43 @@ mod tests {
         let bundle = Rule::parse("PROCESS-BUNDLE,com.Tencent.Meeting,DIRECT").unwrap();
         assert!(matches!(&bundle.matcher, Matcher::ProcessBundle(id) if id == "com.tencent.meeting"));
         assert_eq!(bundle.matcher.to_string(), "PROCESS-BUNDLE,com.tencent.meeting");
+    }
+
+    /// Lines as profiles, modules and lists for Surge write them.
+    #[test]
+    fn surge_spellings_mean_the_same_here() {
+        let quoted = Rule::parse(r#"URL-REGEX,"^http://a\.example/(x|y),z",Proxy"#).unwrap();
+        assert_eq!(quoted.policy, "Proxy");
+        assert!(matches!(&quoted.matcher, Matcher::UrlRegex(re) if re.is_match("http://a.example/y,z")));
+        assert_eq!(Rule::parse(&format!("{quoted},Proxy")).unwrap().to_string(), quoted.to_string(), "what is shown can be written back");
+        let nested = Rule::parse(r#"AND,((URL-REGEX,"a,\(b"),(DEST-PORT,80)),"HK, 1""#).unwrap();
+        assert_eq!(nested.policy, "HK, 1");
+        assert!(matches!(&nested.matcher, Matcher::And(v) if v.len() == 2));
+        assert_eq!(Rule::parse(r#"URL-REGEX,"unclosed,Proxy"#).unwrap().policy, "Proxy");
+        assert_eq!(unquoted(r#""a\"b\\c\d""#), r#"a"b\c\d"#);
+
+        let comment = Rule::parse("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve // office").unwrap();
+        assert!(comment.ignored.is_empty() && matches!(comment.matcher, Matcher::IpCidr { no_resolve: true, .. }));
+        assert_eq!(Rule::parse("FINAL,HK #1,dns-failed // rest").unwrap().policy, "HK #1");
+
+        assert!(matches!(Rule::parse("IP-CIDR,8.8.8.8,A").unwrap().matcher, Matcher::IpCidr { cidr, .. }
+            if cidr.contains("8.8.8.8".parse().unwrap()) && !cidr.contains("8.8.8.9".parse().unwrap())));
+        assert!(Rule::parse("IP-CIDR6,2404:6800::,A").is_ok() && Rule::parse("IP-CIDR,8.8.8,A").is_err());
+        for line in ["PROTOCOL,STUN", "HOSTNAME-TYPE,IPv4", "HOSTNAME-TYPE,SIMPLE", "SUBNET,SSID:Office-*", "PROCESS-NAME,/Applications/Dash.app/"] {
+            assert_eq!(Rule::parse(&format!("{line},A")).unwrap().to_string(), line);
+        }
+        assert!(Rule::parse("SUBNET,Office,A").is_err() && Rule::parse("HOSTNAME-TYPE,other,A").is_err());
+    }
+
+    /// They were dropped without a word, so a misspelt `no-resolve` kept looking names up.
+    #[test]
+    fn options_no_rule_reads_are_kept_for_the_report() {
+        let ignored = |line: &str| Rule::parse(line).unwrap().ignored;
+        assert_eq!(ignored("IP-CIDR,10.0.0.0/8,DIRECT,no-reslove"), ["no-reslove"]);
+        assert_eq!(ignored("DOMAIN,ads.test,REJECT,pre-matching,notification-text=hit"), ["pre-matching", "notification-text=hit"]);
+        for line in ["GEOIP,CN,DIRECT,no-resolve", "DOMAIN,a.test,DIRECT,extended-matching", "FINAL,A,dns-failed", "SCRIPT,s,A,requires-resolve"] {
+            assert!(ignored(line).is_empty(), "{line}");
+        }
     }
 
     #[test]

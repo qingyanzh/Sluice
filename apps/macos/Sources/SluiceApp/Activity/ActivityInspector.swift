@@ -54,7 +54,7 @@ import SwiftUI
         guard tracker.hasReadings || model.structure.isEmpty else { return }
         guard next != model else { return }
         if animated, next.structure != model.structure, !model.structure.isEmpty {
-            withAnimation(.easeOut(duration: 0.25)) { model = next }
+            withMotion(DS.highlight) { model = next }
         } else {
             model = next
         }
@@ -255,7 +255,7 @@ struct InspectorFigure: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: label).font(DS.footnote).foregroundStyle(DS.ink2)
             HStack(spacing: 4) {
-                if let verdict { Circle().fill(verdict.latencyFill).frame(width: 6, height: 6) }
+                if let verdict { Circle().fill(verdict.fill).frame(width: 6, height: 6) }
                 Text(verbatim: value).font(DS.bodyStrong.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
             }
         }
@@ -276,7 +276,7 @@ struct InspectorApp: View {
                 // Long English names (“Google Chrome Helper (Renderer)”) wrap once, then give way
                 // in the middle; the whole name on hover.
                 let name = id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)
-                Text(verbatim: name).lineLimit(2).truncationMode(.middle).help(name)
+                Text(verbatim: name).lineLimit(2).truncationMode(.middle).appHelp(name)
             }
         }
     }

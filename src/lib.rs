@@ -4,7 +4,9 @@
 
 pub mod api;
 mod balance;
+pub mod breakpoint;
 pub mod capability;
+pub mod conditions;
 pub mod config;
 pub mod connection_failure;
 pub mod conns;
@@ -21,6 +23,7 @@ pub mod inbound;
 pub mod ip_info;
 pub mod ipv6net;
 pub mod live;
+pub mod local_files;
 pub mod map_local;
 pub mod mitm;
 pub mod module;
@@ -42,6 +45,7 @@ pub mod rule;
 mod rule_index;
 pub mod ruleset;
 pub mod script;
+mod self_dial;
 pub(crate) mod services;
 pub mod share_link;
 pub mod singbox_nodes;
@@ -57,6 +61,7 @@ pub(crate) mod tunnel_udp;
 pub mod udp;
 pub mod upstream;
 pub mod util;
+pub mod websocket;
 pub mod yaml_nodes;
 
 /// Entry points for the fuzz targets in `fuzz/` (built with `--cfg fuzzing`) into parsers
