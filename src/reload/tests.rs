@@ -795,7 +795,7 @@ async fn joining_another_network_renews_sessions_and_closes_only_what_lost_its_a
     // Back on the same network, or a cable plugged in beside Wi-Fi: the address is still held.
     let kept = open();
     let before = core.handle.current();
-    core.renew_on_network(("en7".into(), address("192.168.1.9")), |interface| {
+    core.renew_on_network(("en7".into(), address("192.168.1.9")), 0, |interface| {
         assert_eq!(interface, "en0", "the interface the connections left from");
         Some(address("192.168.1.5"))
     })
@@ -804,16 +804,46 @@ async fn joining_another_network_renews_sessions_and_closes_only_what_lost_its_a
     assert!(!kept.is_closed());
     assert_eq!(core.handle.current().groups()[0].selected, "B", "the choice is kept");
 
-    core.renew_on_network(("en7".into(), address("10.0.0.9")), |_| Some(address("10.0.0.9"))).await;
+    core.renew_on_network(("en7".into(), address("10.0.0.9")), 0, |_| Some(address("10.0.0.9"))).await;
     assert!(kept.is_closed(), "it left from an address this Mac no longer has");
     crate::live::unregister(kept.id);
 
     // Unknown (nothing read yet, or not readable) is not gone.
     let kept = open();
-    core.renew_on_network(Default::default(), |_| None).await;
-    core.renew_on_network(Default::default(), |_| Some(Vec::new())).await;
+    core.renew_on_network(Default::default(), 0, |_| None).await;
+    core.renew_on_network(Default::default(), 0, |_| Some(Vec::new())).await;
     assert!(!kept.is_closed());
     crate::live::unregister(kept.id);
+}
+
+/// An app reconnects as soon as it is cut off: were that before the new sessions, it would be back
+/// on one from the old address.
+#[tokio::test]
+async fn connections_from_a_lost_address_close_once_the_new_sessions_are_in_place() {
+    let (_root, _path, core) = local_core("moved");
+    let address = |ip: &str| vec![ip.parse::<IpAddr>().unwrap()];
+    *core.own_addresses.lock() = ("en0".into(), address("192.168.1.5"));
+    let open = |outbound: &str| crate::live::register(crate::live::ConnMeta { network: "tcp", outbound: outbound.into(), ..Default::default() });
+    let old = [open("A"), open("DIRECT")];
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let joined = crate::live::now_ms();
+    let direct = open("DIRECT");
+    let before = core.handle.current();
+    // Holds the renewal, as a build in progress does.
+    let build = core.builds.lock().await;
+    let renewing = tokio::spawn({
+        let core = core.clone();
+        async move { core.renew_on_network(("en0".into(), address("10.0.0.9")), joined, |_| Some(vec!["10.0.0.9".parse().unwrap()])).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(old.iter().all(|conn| !conn.is_closed()), "not yet: there is nothing better to reconnect to");
+    let meanwhile = open("A");
+    drop(build);
+    renewing.await.unwrap();
+    assert!(!Arc::ptr_eq(&before, &core.handle.current()));
+    assert!(old.iter().chain([&meanwhile]).all(|conn| conn.is_closed()), "the old address, or perhaps an old session");
+    assert!(!direct.is_closed(), "opened from the new address");
+    old.iter().chain([&meanwhile, &direct]).for_each(|conn| crate::live::unregister(conn.id));
 }
 
 /// A scheduled update that failed stayed due and ran again on every two-second tick.
