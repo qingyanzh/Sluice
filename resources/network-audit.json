@@ -3223,6 +3223,13 @@
       "sites": [
         [
           "callback",
+          "released",
+          "DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in",
+          1,
+          "a6265e201ae5a9c79a70ad49f8bc1b38ba79939eca5c21de02dc455962dc92c9"
+        ],
+        [
+          "callback",
           "scheduleWidthChange",
           "DispatchQueue.main.async { [weak self] in",
           1,

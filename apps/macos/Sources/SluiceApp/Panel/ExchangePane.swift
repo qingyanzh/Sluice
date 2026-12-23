@@ -153,7 +153,8 @@ struct MessagePane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: DS.inline) {
+            // One side in little room: every point counts in English (“Response”, “Headers”).
+            HStack(spacing: other == nil ? DS.inline : 4) {
                 if let other {
                     Picker("", selection: Binding(get: { side }, set: { if $0 != side { other() } })) {
                         Text(L("请求")).tag(Side.request); Text(L("响应")).tag(Side.response)
@@ -173,7 +174,7 @@ struct MessagePane: View {
                 .pickerStyle(.segmented).labelsHidden().neutralSegments().fixedSize()
                 .accessibilityLabel(L(side == .request ? "请求的内容" : "响应的内容"))
             }
-            .padding(.horizontal, 12).frame(height: 40)
+            .padding(.horizontal, other == nil ? 12 : 8).frame(height: 40)
             Divider()
             shownPart.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()

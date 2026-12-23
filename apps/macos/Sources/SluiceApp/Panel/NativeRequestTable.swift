@@ -194,6 +194,7 @@ struct NativeRequestTable: NSViewRepresentable {
             table.copyAction = { [weak self] in self?.copySelected() }
             table.cancelAction = { [weak self] in self?.setSelection(nil) }
             table.unhidden = { [weak self] in self?.showPending() }
+            table.released = { [weak self] in self?.released() }
             table.widthChanged = { [weak self] in self?.applyColumns() }
             // An open request's time goes on while nothing else of its row changes.
             let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in 
@@ -355,6 +356,18 @@ struct NativeRequestTable: NSViewRepresentable {
             guard !applying, let table else { return }
             let id = table.selectedRow >= 0 && rows.indices.contains(table.selectedRow) ? rows[table.selectedRow].id : nil
             setSelection(id)
+        }
+        /// After a press the page takes the row the table shows chosen. The row could be blue with the
+        /// page none the wiser (the press ended a search, whose own changes came in between), and
+        /// pressing it again changed nothing in the table to tell.
+        func released() {
+            for delay in [0, 0.2] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, let table, !table.tracking, table.selectedRow >= 0, rows.indices.contains(table.selectedRow) else { return }
+                    let id = rows[table.selectedRow].id
+                    if let parent, parent.selection != id { parent.selection = id }
+                }
+            }
         }
         private func setSelection(_ id: DashboardRequest.ID?) {
             if id == nil { table?.deselectAll(nil) }

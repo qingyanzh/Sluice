@@ -199,8 +199,7 @@ struct ScriptEditorSheet: View {
                     .keyboardShortcut(.return, modifiers: .command)
                     .actionHelp("试运行", detail: "用样例运行当前源码，无需保存（⌘↩）。不写入持久存储，不发送通知，不切换策略")
             }
-            Toggle(L("允许联网"), isOn: $model.network).toggleStyle(.checkbox).disabled(core.state != .running)
-                .appHelp(core.state == .running ? "开启后，试运行中的 $httpClient 请求会真实发出" : "Sluice 未运行时，试运行无法访问网络、策略组和已保存的数据")
+            TrialNetworkToggle(model: model)
             // One line, for one thing at a time: why the save stopped, or what a trial touches.
             if !model.stoppedAtSyntax {
                 Text(model.network ? L("网络请求将真实发出，其余不影响真实数据") : L("试运行不影响真实数据")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
@@ -407,5 +406,16 @@ struct ScriptSampleForm: View {
         } else {
             block(label, content.text, prompt: "{\"name\":\"value\"}", hint: hint)
         }
+    }
+}
+
+/// Whether a trial's requests go out. A view of its own: the rest of the footer is drawn again as the
+/// source is checked, a moment after typing, and a click on the box then was now and then lost.
+private struct TrialNetworkToggle: View {
+    @Environment(Core.self) private var core
+    @Bindable var model: ScriptEditorModel
+    var body: some View {
+        Toggle(L("允许联网"), isOn: $model.network).toggleStyle(.checkbox).disabled(core.state != .running)
+            .appHelp(core.state == .running ? "开启后，试运行中的 $httpClient 请求会真实发出" : "Sluice 未运行时，试运行无法访问网络、策略组和已保存的数据")
     }
 }

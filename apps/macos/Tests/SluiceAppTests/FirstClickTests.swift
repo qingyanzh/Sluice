@@ -87,5 +87,18 @@ import XCTest
         table.mouseDown(with: try event(.leftMouseDown))
         wait(0.3)
         XCTAssertEqual(table.selectedRowIndexes, [2])
+
+        // The page missed what a press chose: the row is blue, the page has none. The press's end
+        // tells it, so the next update leaves the row alone.
+        table.deselectAll(nil); wait(0.3)
+        let delegate = table.delegate
+        table.delegate = nil
+        table.selectRowIndexes([2], byExtendingSelection: false)
+        NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+        table.mouseDown(with: try event(.leftMouseDown))
+        table.delegate = delegate
+        wait(0.4)
+        core.connections = try rows(900); wait(0.4)
+        XCTAssertEqual(table.selectedRowIndexes, [2], "the page took the row the table shows")
     }
 }

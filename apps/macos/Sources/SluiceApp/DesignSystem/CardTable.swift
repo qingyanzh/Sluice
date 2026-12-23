@@ -719,10 +719,13 @@ final class CardTableView: NSTableView {
 class HoverTableView: NSTableView {
     /// A press is under way (`CardTableView.tracking`).
     private(set) var tracking = false
+    /// The press is over: what it chose is the table's to say.
+    var released: (() -> Void)?
     override func mouseDown(with event: NSEvent) {
         tracking = true
         super.mouseDown(with: event)
         tracking = false
+        released?()
     }
     override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     private weak var hovered: CardRowView?
