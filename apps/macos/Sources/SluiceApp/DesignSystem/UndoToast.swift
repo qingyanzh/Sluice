@@ -105,6 +105,8 @@ enum ProfileUndo {
 /// The undo offer at the bottom of the window: what happened, 撤销, and a close mark; or why an undo
 /// could not be done. It leaves by itself after eight seconds, or when the next one replaces it.
 struct UndoToast: View {
+    /// The page shown: why an undo failed is about the page it was asked on, and leaves with it.
+    var page: Pane?
     @Environment(Core.self) private var core
 
     var body: some View {
@@ -134,6 +136,7 @@ struct UndoToast: View {
         }
         .motion(DS.spring, value: core.undoFailure?.id ?? core.undoOffer?.id)
         .allowsHitTesting(core.undoOffer != nil || core.undoFailure != nil)
+        .onChange(of: page) { core.undoFailure = nil }
     }
 
     private func words(_ failure: UndoFailure) -> some View {

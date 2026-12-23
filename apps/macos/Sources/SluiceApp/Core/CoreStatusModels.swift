@@ -157,8 +157,8 @@ struct CoreCapability: Decodable, Equatable {
         case "check/system-dns": "系统 DNS 自检"
         case "check/gateway-forwarding": "网关转发自检"
         case "check/tunnel-routes": "隧道路由自检"
-        case "check/guard-routing": "守护转发自检"
-        case "check/guard-sockets": "守护套接字自检"
+        case "check/guard-routing": "出口守护：现有连接的出口"
+        case "check/guard-sockets": "出口守护：绕过守护的连接"
         default: name
         }
     }
@@ -176,7 +176,7 @@ struct CoreCapability: Decodable, Equatable {
         case "passed": "自检通过"
         case "degraded": "自检未通过"
         case "unknown": "尚无法确认"
-        case "not_applicable": "当前不适用"
+        case "not_applicable": "无需检查"
         case "off": "未开启"
         case "follows-dhcp": "跟随 DHCP"
         case "fixed": "固定"

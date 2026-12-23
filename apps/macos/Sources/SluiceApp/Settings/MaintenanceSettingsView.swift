@@ -61,7 +61,7 @@ struct HelperSettingsCard: View {
         let takingOver = core.displayedSystemProxyOn || core.displayedEnhancedModeOn || core.rootPID != nil
         let blocked = helper.busy || core.takeoverBusy || takingOver
         SettingsRow(title: "代理辅助程序",
-                    detail: takingOver ? "维护前先关闭系统代理和增强模式" : "为系统代理和增强模式提供权限",
+                    detail: takingOver ? "维护前先关闭系统代理和增强模式" : helper.status.explanation,
                     status: (helper.status.title, tone)) {
             HStack(spacing: 8) {
                 // The one thing to do, prominent only while it is needed and possible.

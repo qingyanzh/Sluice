@@ -34,6 +34,8 @@ enum CoreReason {
         (#"bad address ~"#, "地址“$1”格式不正确"),
         (#"bad DNS server ~"#, "DNS 服务器“$1”格式不正确"),
         (#"bad hijack-dns entry ~"#, "DNS 劫持地址“$1”格式不正确"),
+        (#"fake-ip-range prefix must be between (\S+) and (\S+)"#, "Fake IP 地址段的前缀长度需在 $1 到 $2 之间"),
+        (#"invalid fake-ip-range"#, "Fake IP 地址段格式不正确，例如 198.18.0.0/15"),
         (#"no DNS server configured"#, "未配置 DNS 服务器"),
         (#"DNS rule requires a server"#, "DNS 规则缺少服务器"),
         (#"DNS rules with an explicit proxy require DoH or DoT"#, "指定代理的 DNS 规则需使用 DoH 或 DoT"),
