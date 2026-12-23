@@ -416,6 +416,7 @@ struct ConfigEditor: NSViewRepresentable {
         let tv = scroll.documentView as! NSTextView
         if tv.string != text {
             tv.string = text
+            context.coordinator.forgetTyping()
             Coordinator.highlight(tv)
             scroll.verticalRulerView?.needsDisplay = true
         }
@@ -432,7 +433,13 @@ struct ConfigEditor: NSViewRepresentable {
         var parent: ConfigEditor
         var shownError: Int?
         var shownJump = 0
+        private let undo = UndoManager()
         init(_ parent: ConfigEditor) { self.parent = parent }
+
+        /// Its own: in the window's, ⌘Z on another page went on undoing the typing here, unseen.
+        func undoManager(for view: NSTextView) -> UndoManager? { undo }
+        /// The text was replaced from outside: what was typed is no longer in it to be undone.
+        func forgetTyping() { undo.removeAllActions() }
 
         /// The characters of a line, counted from 1.
         static func range(ofLine line: Int, in s: NSString) -> NSRange? {

@@ -452,6 +452,13 @@ final class DesignTokenLintTests: XCTestCase {
     ///   where no window may be there: quitting, a link, the Helper, the status menu, a restore.
     /// - “…” means a window or a sheet to fill in follows, not that a question does.
     /// - 更多 is `ellipsis`; the circled one read as another control.
+    /// The system's disclosure group opens by its arrow alone: a click on its words did nothing.
+    func testDisclosureGroupsOpenByTheirWords() throws {
+        for (name, text) in try sources() where text.contains("DisclosureGroup(") {
+            XCTAssertEqual(text.components(separatedBy: "DisclosureGroup(").count, text.components(separatedBy: ".disclosureGroupStyle(.words)").count, name)
+        }
+    }
+
     func testOneWordAndOneSymbolForOneThing() throws {
         let forbidden = ["立即检测", "重新检查", ".confirmationDialog(", "ellipsis.circle", "\"移除…\"", "\"取消授权…\"", "\"移除账号…\"", "\"移除模块…\"", "\"删除…\""]
         let ownAlerts: Set<String> = ["Commands.swift", "URLCommand.swift", "SluiceApp.swift", "Helper.swift", "ProfileBundle.swift", "ClaudeQuotaAlert.swift"]

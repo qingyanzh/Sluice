@@ -73,7 +73,10 @@ struct AccountExtensionCard: View {
                 Label(L(feedback), systemImage: "checkmark.circle").foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             }
             if manager.installed && !inSheet {
-                DisclosureGroup("扩展设置", isExpanded: $showingExtensionSettings) { settingsRows }
+                DisclosureGroup("扩展设置", isExpanded: $showingExtensionSettings) {
+                    VStack(alignment: .leading, spacing: 12) { settingsRows }.padding(.top, 12)
+                }
+                .disclosureGroupStyle(.words)
             } else {
                 settingsRows
             }

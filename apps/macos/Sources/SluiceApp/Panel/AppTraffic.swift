@@ -208,9 +208,10 @@ struct AppTrafficView: View {
         let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
         let all = AppTraffic.make(totals: core.stats?.apps, requests: core.connections, sources: sources, chains: chains)
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = AppTraffic.filter(all, trimmed).filter { app == nil || ($0.app ?? "") == app }
+        let found = AppTraffic.filter(all, trimmed)
+        let rows = found.filter { app == nil || ($0.app ?? "") == app }
         let lines = Self.lines(rows, by: sortKey, opened: opened, searching: !trimmed.isEmpty)
-        let found = { (id: AppTraffic.ID?) -> Line? in id.flatMap { id in lines.first { $0.id == id } } }
+        let line = { (id: AppTraffic.ID?) -> Line? in id.flatMap { id in lines.first { $0.id == id } } }
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 // The page's search, in the field at the top of the sidebar.
@@ -220,22 +221,22 @@ struct AppTrafficView: View {
                       multiple: false, rowHeight: DS.panelRowHeight, sortKey: $sortKey,
                       typeSelect: \.row.appKey,
                       menu: { ids in
-                          guard let row = found(ids.first)?.row else { return nil }
+                          guard let row = line(ids.first)?.row else { return nil }
                           let path = AppNames.path(row.app).flatMap { $0.contains(".app/") ? $0 : nil }
                           var commands = CommandSet()
                           commands.set(.revealApp, enabled: path != nil) { if let path { core.perform(.reveal(path)) { _ in } } }
                           return ([.command(.revealApp)], commands)
                       },
-                      open: { if let line = found($0.first) { toggle(line) } },
+                      open: { if let line = line($0.first) { toggle(line) } },
                       // ← and → as on the policy page: an app closes and opens; from an exit, ← goes to its app.
                       arrow: { id, opens in
-                          guard let line = found(id) else { return false }
+                          guard let line = line(id) else { return false }
                           if let isOpen = line.isOpen { if isOpen != opens { toggle(line) }; return true }
                           guard !opens, line.member, let head = lines.last(where: { $0.row.children?.contains { $0.id == id } == true }) else { return false }
                           selection = head.id
                           return true
                       },
-                      copy: { found(selection)?.row.appKey })
+                      copy: { line(selection)?.row.appKey })
             .overlay {
                 if rows.isEmpty {
                     if !all.isEmpty {
@@ -247,13 +248,13 @@ struct AppTrafficView: View {
                     }
                 }
             }
-            statusLine(all)
+            statusLine(rows, of: all.count)
         }
         .panelInspector(.traffic, help: "在右侧显示选中应用的流量与出口", shownKey: "panel.traffic.inspector") {
             TrafficInspectorPane(model: inspected)
         }
         .onChange(of: Self.inspected(selection, in: rows), initial: true) { _, row in inspected.row = row }
-        .panelSources(.traffic, model: sourceList, state: Self.sources(all, selected: app)) { app = $0 }
+        .panelSources(.traffic, model: sourceList, state: Self.sources(found, selected: app)) { app = $0 }
         .onPageVisibility { visible in core.observeRecentRates(visible, source: RequestsViewKind.traffic.observer) }
         .task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\.name)) }
     }
@@ -280,20 +281,23 @@ struct AppTrafficView: View {
 
     /// The count and the sum of what the table holds, and what it is counted from: since the core
     /// started when it keeps per-app totals, else the requests it keeps.
-    private func statusLine(_ all: [AppTraffic]) -> some View {
-        let up = all.reduce(0) { ByteCount.adding($0, $1.up) }
-        let down = all.reduce(0) { ByteCount.adding($0, $1.down) }
+    private func statusLine(_ rows: [AppTraffic], of total: Int) -> some View {
+        let up = rows.reduce(0) { ByteCount.adding($0, $1.up) }
+        let down = rows.reduce(0) { ByteCount.adding($0, $1.down) }
         // Narrow, the count of apps gives way: the sidebar lists them.
         return ViewThatFits(in: .horizontal) {
-            statusLine(up: up, down: down, apps: all.count)
+            statusLine(up: up, down: down, apps: Self.count(rows.count, of: total))
             statusLine(up: up, down: down, apps: nil)
         }
     }
-    private func statusLine(up: UInt64, down: UInt64, apps: Int?) -> some View {
+    static func count(_ shown: Int, of total: Int) -> String {
+        shown == total ? L("\(total) 个应用") : String(format: L("显示 %@ / %@ 个应用"), DisplayFormat.count(shown), DisplayFormat.count(total))
+    }
+    private func statusLine(up: UInt64, down: UInt64, apps: String?) -> some View {
         PanelStatusLine {
             Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计"))
         } trailing: {
-            if let apps { Text(L("\(apps) 个应用")) }
+            if let apps { Text(verbatim: apps) }
             Text(verbatim: readingLine(["↓ " + DisplayFormat.bytes(unsigned: down), "↑ " + DisplayFormat.bytes(unsigned: up)]))
         }
     }

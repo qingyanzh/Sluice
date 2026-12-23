@@ -516,6 +516,7 @@ struct ErrorText: View {
                     Text(detail).font(DS.codeStrong).foregroundStyle(DS.ink2)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .disclosureGroupStyle(.words)
                 .font(DS.footnote).foregroundStyle(DS.ink2).padding(.leading, 18)
             }
         }

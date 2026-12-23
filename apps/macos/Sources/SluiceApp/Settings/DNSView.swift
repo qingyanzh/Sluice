@@ -93,7 +93,8 @@ struct DNSCacheView: View {
     var body: some View {
 
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = Self.sorted(entries.filter { $0.matches(query) && (type == nil || $0.type == type) }, by: sortKey)
+        let found = entries.filter { $0.matches(query) }
+        let rows = Self.sorted(found.filter { type == nil || $0.type == type }, by: sortKey)
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 // The page's search, in the field at the top of the sidebar.
@@ -143,7 +144,7 @@ struct DNSCacheView: View {
                 Text(rows.count == entries.count ? L("\(entries.count) 条缓存") : L("显示 \(rows.count) / \(entries.count) 条缓存"))
             }
         }
-        .panelSources(.dns, model: typeList, state: Self.types(entries, selected: type)) { type = $0 }
+        .panelSources(.dns, model: typeList, state: Self.types(found, selected: type)) { type = $0 }
         .panelInspector(.dns, help: "在右侧显示选中记录的解析结果", shownKey: "panel.dns.inspector") {
             DNSInspectorPane(model: inspected)
         }

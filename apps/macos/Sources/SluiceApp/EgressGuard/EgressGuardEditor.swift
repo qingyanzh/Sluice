@@ -638,6 +638,7 @@ struct EgressGuardEditor: View {
             }
             .padding(.top, 12)
         } label: { Text("高级").font(DS.bodyStrong).foregroundStyle(DS.ink) }
+        .disclosureGroupStyle(.words)
     }
 
     // MARK: Footer

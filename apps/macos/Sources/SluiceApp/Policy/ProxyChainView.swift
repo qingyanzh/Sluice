@@ -210,7 +210,7 @@ struct ProxyChainEditor: View {
                     VStack(alignment: .leading, spacing: 8) {
                         protocolScope("任意一跳", value: "SOCKS5 · HTTP(S)/HTTP2 CONNECT · SSH · Shadowsocks · Trojan · VMess · VLESS · AnyTLS · Hysteria2 · TUIC · WireGuard · Snell · TrustTunnel · MASQUE")
                     }.padding(.top, 8)
-                }.font(DS.body)
+                }.disclosureGroupStyle(.words).font(DS.body)
                 Text(L("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP")).font(DS.body).foregroundStyle(DS.ink2)
                 // Saving needs a name and a node at every hop (it was enabled empty).
                 SheetFooter(error: error, primary: "保存", enabled: canSave, cancel: { dismiss() }, action: save) {

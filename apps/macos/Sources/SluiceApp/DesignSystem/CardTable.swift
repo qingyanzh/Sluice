@@ -89,6 +89,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     func copySelected()
     func clearSelection()
     func arrow(opens: Bool) -> Bool
+    func canDrag(_ rows: IndexSet) -> Bool
     func refreshVisible()
 }
 
@@ -175,6 +176,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         // updated for the next one, and the two go round without end (`NodesTable`).
         else if !scroll.isHidden { DispatchQueue.main.async { [weak self] in self?.leave() } }
         fitColumns()
+        if carried.isEmpty { bringBack() }
         if parent.rows.map(\.id) == rows.map(\.id) { rows = parent.rows } else { reload(parent.rows) }
         applySort()
         select(parent.selection)
@@ -194,12 +196,15 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     /// Other rows, or another order. The row at the top of the view stays there unless the view is at
     /// its very top; a few rows added, gone or moved slide.
     private func reload(_ next: [Row]) {
+        // Rows in the air are hidden by their place, which is about to be another row's.
+        let flying = !table.hiddenRowIndexes.isEmpty
+        bringBack()
         let old = rows.map(\.id), new = next.map(\.id)
         let visible = table.rows(in: scroll.documentVisibleRect), first = visible.location
         let anchor = first > 0 && rows.indices.contains(first) ? rows[first].id : nil
         let offset = anchor == nil ? 0 : scroll.documentVisibleRect.minY - table.rect(ofRow: first).minY
         // Only a few rows are worth telling apart; comparing thousands that all changed is slow.
-        let slides = !old.isEmpty && !new.isEmpty && table.window != nil && parent.active && RowInk.fade > 0 && !TableBatch.isMany(from: old, to: new)
+        let slides = !flying && !old.isEmpty && !new.isEmpty && table.window != nil && parent.active && RowInk.fade > 0 && !TableBatch.isMany(from: old, to: new)
         let change = slides ? new.difference(from: old).inferringMoves() : nil
         applying = true
         rows = next
@@ -215,6 +220,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
             table.endUpdates()
         } else {
             table.reloadData()
+            if flying { table.hideRows(at: IndexSet(carried.compactMap { place[$0] }), withAnimation: []) }
         }
         applying = false
         if let anchor, let row = place[anchor] {
@@ -468,6 +474,29 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
 
     // MARK: dragging
 
+    /// Asked before a drag begins. With the gap style AppKit hides the rows as soon as the pointer pulls
+    /// at them, and only the end of a drag shows them again: left to a missing pasteboard writer, no
+    /// drag began and the rows stayed hidden (macOS 27.3).
+    func canDrag(_ rows: IndexSet) -> Bool {
+        guard let move = parent.move else { return false }
+        return rows.contains { self.rows.indices.contains($0) && move.canDrag(self.rows[$0].id) }
+    }
+    /// Rows a drag hid and did not show again: the list was read anew while they were in the air, and
+    /// AppKit keeps the hidden by their place. Nothing else hides a row here.
+    private func bringBack() {
+        let hidden = table.hiddenRowIndexes
+        guard !hidden.isEmpty else { return }
+        table.unhideRows(at: hidden, withAnimation: [])
+        measure()
+    }
+    /// The rows' heights read again. AppKit gives back a row it hid at the wrong place among rows of
+    /// two heights: the head after it was left with none (macOS 27.3).
+    private func measure() {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
+        }
+    }
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
         guard let move = parent.move, rows.indices.contains(row), move.canDrag(rows[row].id) else { return nil }
         let item = NSPasteboardItem()
@@ -480,7 +509,11 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt screenPoint: NSPoint, forRowIndexes rowIndexes: IndexSet) {
         carried = Set(rowIndexes.compactMap { rows.indices.contains($0) && parent.move?.canDrag(rows[$0].id) == true ? rows[$0].id : nil })
     }
-    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { carried = [] }
+    func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        carried = []
+        // After AppKit has put back what it knows of.
+        DispatchQueue.main.async { [weak self] in if let self, carried.isEmpty { bringBack(); measure() } }
+    }
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo, proposedRow row: Int, proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
         let ids = dragged(info)
         guard let move = parent.move, !ids.isEmpty else { return [] }
@@ -617,6 +650,16 @@ final class CardTableView: NSTableView {
     private func point(_ location: NSPoint) {
         let place = convert(location, from: nil)
         owner?.pointer(at: visibleRect.contains(place) ? row(at: place) : -1)
+    }
+
+    override func canDragRows(with rowIndexes: IndexSet, at mouseDownPoint: NSPoint) -> Bool {
+        owner?.canDrag(rowIndexes) == true && super.canDragRows(with: rowIndexes, at: mouseDownPoint)
+    }
+    /// The keyboard at once: AppKit gives it when the click ends, and a drag never ends one, so ⌘Z
+    /// after a move still went to the search typed before it.
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        super.mouseDown(with: event)
     }
 
     override func keyDown(with event: NSEvent) {

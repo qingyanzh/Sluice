@@ -4130,7 +4130,7 @@
 "暂无匹配的重写" = "No matching rewrites";
 "暂无重写" = "No rewrites";
 "改写请求的地址、头和正文，或用本地文件应答" = "Change a request's address, headers and body, or answer it with a local file";
-"%@ 条重写" = "%@ rewrites";
+"%lld 条重写" = "%lld rewrites";
 "%@ 条已停用" = "%@ disabled";
 "输入地址，查看哪些重写匹配、按什么顺序、结果是什么" = "Enter an address to see which rewrites match, in what order, and the result";
 "添加本地映射、远程映射或其他重写" = "Add a local mapping, a remote mapping or another rewrite";
@@ -4497,3 +4497,5 @@
 "正文过大、未传输完、已压缩或不是文本，将原样放行" = "The body is too large, still arriving, compressed or not text, and goes on as it is";
 "%lld 条 [Host] 记录未生效" = "[Host] entries not in use: %lld";
 "%@ 不是主机名" = "%@ is not a host name";
+"显示 %@ / %@ 条重写" = "Showing %@ of %@ rewrites";
+"显示 %@ / %@ 个应用" = "Showing %@ of %@ apps";

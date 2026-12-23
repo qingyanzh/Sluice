@@ -1543,6 +1543,13 @@
         [
           "callback",
           "tableView",
+          "DispatchQueue.main.async { [weak self] in if let self, carried.isEmpty { bringBack(); measure() } }",
+          1,
+          "d28ec0a61a81df97f160925ea7ecb86ac36f5deff384a835442a624bf7900441"
+        ],
+        [
+          "callback",
+          "tableView",
           "DispatchQueue.main.async { [weak self] in self?.parent.sortKey?.wrappedValue = first.ascending ? key : key + \"-desc\" }",
           1,
           "125f650a2e80b6feac2d6171ac9f4a6cc960066a369e08a4ed2c4ed47983c2b1"
@@ -3763,7 +3770,14 @@
           "test",
           "Task {",
           1,
-          "d837539d6af306314e384b95ace7e7d68a221f8b8d784cda16f0bb05baa88717"
+          "405a9dc9eea2cb48ef3bd5207de6c7700de76ce234db0a8112572590fafc9825"
+        ],
+        [
+          "async",
+          "testRewrite",
+          ".task(id: answers) { if more, result != nil { withMotion(DS.highlight) { proxy.scrollTo(\"answer\", anchor: .top) } } } }",
+          1,
+          "598a12e873e92c6437a72cd14ec0eaeae01f6b98a4c8da4d74546bfdc9b401c1"
         ]
       ]
     },

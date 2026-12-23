@@ -590,7 +590,7 @@ struct NodesView: View {
         func status(_ name: String) -> SubscriptionStatus? { core.subscriptions.first { $0.group == name } }
         func section(_ name: String, rows: [NodeRow]) -> NodeTableSection {
             NodeTableSection(id: "sub:" + name, title: name, subscription: name, status: status(name), rows: rows,
-                             failure: core.subscriptionFailureReason(name))
+                             failure: core.subscriptionFailureReason(name), filtered: filtered)
         }
         switch source {
         case .manual, .chains:

@@ -93,6 +93,29 @@ struct TestAllLatencyButton: View {
     }
 }
 
+/// A group that opens with its words as well as its arrow: the system's own takes the click on the
+/// arrow alone, and the words beside it look as if they would answer.
+struct WordsDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withMotion(DS.highlight) { configuration.isExpanded.toggle() } } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0)).frame(width: 12).accessibilityHidden(true)
+                    configuration.label
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(L(configuration.isExpanded ? "已展开" : "已收起"))
+            if configuration.isExpanded { configuration.content }
+        }
+    }
+}
+extension DisclosureGroupStyle where Self == WordsDisclosureStyle {
+    static var words: WordsDisclosureStyle { WordsDisclosureStyle() }
+}
+
 /// A system background for standalone previews and surfaces without a system container.
 /// Main windows, sheets and their safe areas keep the backgrounds supplied by AppKit.
 struct Backdrop: View {

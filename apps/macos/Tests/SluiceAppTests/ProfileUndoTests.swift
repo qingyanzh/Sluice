@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import SluiceApp
 
@@ -241,6 +243,49 @@ import XCTest
         manager.undo()
         XCTAssertEqual(field.string, "")
         XCTAssertFalse(manager.canUndo, "the deletion is not undone a second time")
+    }
+
+    private func open(_ view: some View) -> FrontWindow {
+        let window = FrontWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.front = true
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        return window
+    }
+
+    /// A switch in a row is turned with the keyboard still in the search: ⌘Z is then the switch's.
+    func testASearchLetsGoOnceTheProfileIsChanged() throws {
+        let core = makeCore()
+        let window = open(SystemSearchField(prompt: "搜索", text: .constant("")).modifier(UndoMenuBridge()).environment(core))
+        defer { window.close() }
+        let field = try XCTUnwrap(SearchFieldFinder.first(in: window))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("text", replacementRange: NSRange(location: 0, length: 0))
+        func change(_ title: String) {
+            core.undoSignal = .edited(UndoableEdit(title: title, path: core.configPath, before: "a", after: "b"))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        }
+        change("one")
+        XCTAssertNotNil(field.currentEditor(), "people type on while a change is saved")
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        change("two")
+        XCTAssertNil(field.currentEditor())
+        XCTAssertEqual(window.undoManager?.undoActionName, "two")
+    }
+
+    /// What is typed in the profile's text is undone there, never from another page.
+    func testTheProfilesTextKeepsItsTypingToItself() throws {
+        let window = open(ConfigEditor(text: .constant("[Rule]\n")))
+        defer { window.close() }
+        func find(_ view: NSView) -> NSTextView? { view as? NSTextView ?? view.subviews.lazy.compactMap(find).first }
+        let view = try XCTUnwrap(window.contentView.flatMap(find))
+        XCTAssertTrue(window.makeFirstResponder(view))
+        view.insertText("typed", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertEqual(view.undoManager?.canUndo, true)
+        XCTAssertEqual(window.undoManager?.canUndo, false)
     }
 
     /// With nothing over it, it goes through the manager, so 重做 has it.
