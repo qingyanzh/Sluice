@@ -28,11 +28,14 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
     Ok(match def.underlying().clone() {
         ProxyDef::UdpDisabled(_) | ProxyDef::TlsConfigured { .. } | ProxyDef::Muxed { .. } | ProxyDef::Egress { .. } => unreachable!(),
         ProxyDef::WireGuard(config) => Outbound::WireGuard(crate::proxy::wireguard::WireGuard::new(config)),
-        ProxyDef::Tuic(config) => Outbound::Tuic(config),
+        ProxyDef::Tuic(mut config) => {
+            config.check = tls_options.check.clone();
+            Outbound::Tuic(config)
+        }
         ProxyDef::Juicity(config) => Outbound::Juicity(config),
         ProxyDef::Mieru(config) => Outbound::Mieru(config),
-        ProxyDef::Masque(config) => Outbound::Masque(crate::proxy::masque::Masque::new(config)?),
-        ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::proxy::trust_tunnel::TrustTunnel::new(config)?),
+        ProxyDef::Masque(config) => Outbound::Masque(crate::proxy::masque::Masque::new(config)?.with_check(&tls_options)?),
+        ProxyDef::TrustTunnel(config) => Outbound::TrustTunnel(crate::proxy::trust_tunnel::TrustTunnel::new(config)?.with_check(&tls_options)?),
         ProxyDef::Snell(config) => Outbound::Snell(crate::proxy::snell::Snell::new(config)?),
         ProxyDef::Ssh(config) => Outbound::Ssh(config),
         ProxyDef::External(program) => {
@@ -63,7 +66,8 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
         ProxyDef::Direct(config) => Outbound::BoundDirect(crate::direct::BoundDirect::new(config)),
         ProxyDef::Ssr(config) => Outbound::Ssr(crate::proxy::ssr::SsrServer::new(config)?),
         ProxyDef::AnyTls { server, port, password, sni, skip_cert_verify, tfo, alpn, udp, client_fingerprint, padding_scheme } => {
-            let transport = Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?;
+            let transport =
+                Transport::anytls(server, port, sni, skip_cert_verify, &alpn, tfo, client_fingerprint.as_deref())?.with_tls_options(&tls_options)?;
             Outbound::AnyTls(crate::proxy::anytls::AnyTlsServer::new(transport, &password, udp).with_padding_scheme(padding_scheme.as_deref())?)
         }
         ProxyDef::Trojan { server, port, password, sni, skip_cert_verify, layer } => {
@@ -85,7 +89,7 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
             )?)
         }
         ProxyDef::Hysteria2 { server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, up_mbps, down_mbps } => Outbound::Hysteria2(
-            Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval)?
+            Hy2Server::new(server, port, password, sni, skip_cert_verify, obfs, ports, hop_interval, &tls_options.check)?
                 .with_bandwidth(crate::proxy::hysteria::rate_bps(up_mbps.unwrap_or(0))?, crate::proxy::hysteria::rate_bps(down_mbps.unwrap_or(0))?),
         ),
         ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } => {
@@ -95,6 +99,7 @@ fn build_base(name: &str, def: &ProxyDef) -> Result<Outbound> {
                 auth,
                 sni,
                 skip_cert_verify,
+                check: tls_options.check.clone(),
                 obfs,
                 alpn,
                 up_mbps,

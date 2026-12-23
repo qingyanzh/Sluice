@@ -13,6 +13,7 @@ pub mod mieru;
 pub mod obfs;
 pub mod reality;
 pub mod salamander;
+pub mod server_check;
 pub mod shadowtls;
 pub mod singmux;
 pub mod snell;

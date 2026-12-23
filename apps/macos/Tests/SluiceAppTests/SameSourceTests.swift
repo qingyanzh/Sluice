@@ -44,7 +44,8 @@ final class SameSourceTests: XCTestCase {
         for name in ["REJECTED 01", "DIRECT", "香港 01"] { XCTAssertFalse(Outbound.isReject(name), name) }
         XCTAssertTrue(Outbound.isDirect("DIRECT"))
         XCTAssertEqual(Outbound.title("DIRECT"), L("直连"))
-        XCTAssertEqual(Outbound.title("REJECT-DROP"), L("拒绝"))
+        XCTAssertEqual(Outbound.title("REJECT-DROP"), L("静默拒绝"))
+        XCTAssertEqual(Outbound.title("REJECT-NO-DROP"), L("拒绝"))
         XCTAssertEqual(Outbound.title("@Sub/HK%2001"), "HK 01")
         XCTAssertEqual(PolicyGroupFacts.optionLabel("DIRECT", labels: [:]), L("直连"))
         XCTAssertTrue(PanelView.OutboundKind.reject.admits("REJECT-DROP"))

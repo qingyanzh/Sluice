@@ -581,19 +581,21 @@ struct RuleConfigSheet: View {
     }
 
     private var policyPicker: some View {
-        let builtIn = ["DIRECT", "REJECT"]
+        let builtIn = [Outbound.direct, Outbound.reject, Outbound.rejectDrop]
         let groupNames = policies.filter { groups.contains($0) }
         let nodes = policies.filter { !builtIn.contains($0) && !groups.contains($0) }
         return VStack(alignment: .leading, spacing: 8) {
             SheetPicker(selection: $rule.policy, choices:
                 [SheetChoice(value: "DIRECT", title: "DIRECT · 直连", icon: Symbols.direct, section: "内置"),
-                 SheetChoice(value: "REJECT", title: "REJECT · 拒绝", icon: "nosign", section: "内置")]
+                 SheetChoice(value: "REJECT", title: "REJECT · 拒绝", icon: "nosign", section: "内置"),
+                 SheetChoice(value: Outbound.rejectDrop, title: "REJECT-DROP · 静默拒绝", icon: "nosign", section: "内置")]
                 + groupNames.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: Symbols.group, section: "策略组") }
                 + nodes.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: Symbols.node, section: "节点") }
                 + (!policies.contains(rule.policy) && !builtIn.contains(rule.policy) ? [SheetChoice(value: rule.policy, title: rule.policy)] : []),
                 placeholder: "选择策略")
             .frame(width: 320, alignment: .leading)
             Text(L(rule.policy == "DIRECT" ? "不经代理，直接连接" : rule.policy == "REJECT" ? "拒绝连接，常用于广告和追踪"
+                   : rule.policy == Outbound.rejectDrop ? "不作应答，让对方等到超时，用于被拒后立刻重试的程序"
                    : groups.contains(rule.policy) ? "由策略组选择节点" : "固定使用此节点"))
                 .font(DS.footnote).foregroundStyle(DS.ink2)
         }

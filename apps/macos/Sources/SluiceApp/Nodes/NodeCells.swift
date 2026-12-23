@@ -31,6 +31,7 @@ struct NodeSourceCell: View {
                         .layoutValue(key: PriorityRow.Rank.self, value: 800)
                 }
                 piece(Localization.count("%lld 个节点", section.status?.nodeCount ?? section.rows.count), separated: false, rank: 100)
+                if let skipped = Self.skipped(section.status) { piece(skipped, separated: true, rank: 90) }
                 if let expiry { piece(expiry, separated: true, rank: 700) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -50,7 +51,8 @@ struct NodeSourceCell: View {
         .frame(height: DS.cardGroupHeight - DS.tableRowPadding)
         .clipped()
         .appHelp([name, flagged ? section.failure.map { String(format: L("%@：%@"), health.word, $0) } ?? health.word : nil,
-                  SubscriptionHealth.summary(section.status, nodes: section.rows.count)]
+                  SubscriptionHealth.summary(section.status, nodes: section.rows.count),
+                  Self.skipped(section.status).map { String(format: L("%@，选择此订阅可查看原因"), $0) }]
             .compactMap { $0 }.joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
@@ -58,6 +60,12 @@ struct NodeSourceCell: View {
     private func piece(_ text: String, separated: Bool, rank: Int) -> some View {
         Text(verbatim: (separated ? "· " : "") + text).foregroundStyle(DS.ink2).lineLimit(1).fixedSize()
             .layoutValue(key: PriorityRow.Rank.self, value: rank)
+    }
+
+    /// The nodes the subscription has that are not in the list.
+    static func skipped(_ status: SubscriptionStatus?) -> String? {
+        guard let count = status?.leftOut.count, count > 0 else { return nil }
+        return String(format: L("已跳过 %lld 个"), count)
     }
 
     /// What is left of the plan, in bytes.

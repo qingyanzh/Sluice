@@ -3779,9 +3779,9 @@
         [
           "async",
           "loadElsewhere",
-          "let (others, own) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)]) in",
+          "let (others, own, inline) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)], Set<String>) in",
           1,
-          "50c6c9ceb64fbe75ce5f1a274ff59d55bbe2dc97e44614c51e4d2d2a308f06a2"
+          "e9104b82f2550927ea41fd1d839f31e66b89b5ee1f8688220fafb2b2e81724b8"
         ],
         [
           "async",

@@ -27,4 +27,12 @@ final class RuleSetSourcesTests: XCTestCase {
         XCTAssertEqual(sets[0].hits, 3)
         XCTAssertEqual(sets[1].label, "GEOSITE cn")
     }
+
+    /// `[Ruleset <name>]` is written in the profile: not a file the profile is missing.
+    func testSectionsOfTheProfileAreNotFiles() {
+        let text = "[Ruleset Media]\nDOMAIN,a.test\n[ Rule ]\n[Ruleset  Two Words ]\n[Rulesets]\n[Rule]\nRULE-SET,Media,Proxy\n"
+        XCTAssertEqual(RuleSetSources.inlineNames(in: text), ["Media", "Two Words"])
+        XCTAssertEqual(RuleSetLabel.origin("Media", from: "inline"), "写在配置中")
+        XCTAssertEqual(RuleSetLabel.origin("Media", from: nil), "本地文件")
+    }
 }

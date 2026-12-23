@@ -48,6 +48,33 @@ final class SubscriptionSkippedTests: XCTestCase {
     }
 }
 
+extension SubscriptionSkippedTests {
+    /// The nodes page shows how many are missing and why (`NodeSourceCell`, `SkippedNodesSection`);
+    /// options left off nodes in use are never counted as nodes that cannot be used.
+    func testNodesLeftOutAreCountedApartAndGroupedByReason() throws {
+        let status = try status(#"""
+        {"group":"A","url":"u","node_count":2,"notices":[],"change":null,
+         "skipped":[{"name":"V1","key":"node-ignored:tfo","reason":"r","kept":true},
+                    {"name":"C1","key":"node-option:client-cert","reason":"r"},
+                    {"name":"E","key":"node-option:ech-config","reason":"r"},
+                    {"name":"C2","key":"node-option:certificate","reason":"r"}]}
+        """#)
+        XCTAssertEqual(status.leftOut.map(\.name), ["C1", "E", "C2"])
+        XCTAssertEqual(NodeSourceCell.skipped(status), "已跳过 3 个")
+        XCTAssertNil(NodeSourceCell.skipped(try self.status(#"{"group":"A","url":"u","node_count":2,"notices":[],"change":null}"#)))
+        XCTAssertEqual(SkippedNode.reasons(status.leftOut),
+                       [.init(text: "服务器要求客户端证书，暂不支持", names: ["C1", "C2"]), .init(text: "需要 ECH 加密服务器名称，暂不支持", names: ["E"])])
+    }
+
+    /// Every option `src/config/surge.rs` cannot do without says what it is for, not only its name.
+    func testNeededOptionsAreExplainedInWords() throws {
+        for option in ["client-cert", "ech-config", "ech-opts", "encryption", "gecko-password", "shadow-tls-password", "token", "section-name",
+                       "server-cert-fingerprint-sha256", "fingerprint", "pinsha256", "pcs"] {
+            XCTAssertFalse(SkippedNode.explain("node-option:" + option).contains(option), option)
+        }
+    }
+}
+
 final class PolicyGroupNoteTests: XCTestCase {
     func testRegionsUnavailableNoteNamesWhatIsLeftAndOlderCoresHaveNone() throws {
         let decode = { (json: String) in try JSONDecoder().decode(PolicyGroup.self, from: Data(json.utf8)) }

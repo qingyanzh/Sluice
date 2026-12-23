@@ -94,6 +94,8 @@ pub struct Config {
     pub proxies: Vec<(String, ProxyDef)>,
     pub groups: Vec<GroupDef>,
     pub rules: Vec<Rule>,
+    /// `[Ruleset <name>]` sections; the rules that name one hold its lines already.
+    pub rulesets: crate::ruleset::inline::Sections,
     /// `SUBSCRIPTION-RULES,<name>[,skip=<id>|<id>]` lines: where in `rules` that
     /// subscription's rules go, and the source rules left out (by [`crate::profile_import::rule_id`]).
     pub rule_imports: Vec<(usize, String, Vec<String>)>,
@@ -166,7 +168,7 @@ impl NodeScope {
 }
 
 /// The sections a profile may have. A module may bring others along; they are left out.
-pub(crate) const SECTIONS: [&str; 18] = [
+const SECTIONS: [&str; 18] = [
     "General",
     "Proxy",
     "Proxy Group",
@@ -206,6 +208,11 @@ impl<'a> Line<'a> {
     fn pair(&self) -> Result<(&'a str, &'a str)> {
         split_kv(self.text).with_context(|| self.to_string())
     }
+}
+
+/// Whether `[section]` is one Sluice reads.
+pub(crate) fn is_section(section: &str) -> bool {
+    SECTIONS.contains(&section) || crate::ruleset::inline::section_name(section).is_some()
 }
 
 impl General {
@@ -338,7 +345,9 @@ impl Config {
             }
             if line.text.starts_with('[') && line.text.ends_with(']') {
                 section = line.text[1..line.text.len() - 1].trim();
-                if !SECTIONS.contains(&section) {
+                if let Some(name) = crate::ruleset::inline::section_name(section) {
+                    cfg.rulesets.entry(name.to_string()).or_default();
+                } else if !SECTIONS.contains(&section) {
                     bail!("{line}: unsupported section [{section}]");
                 }
                 if section == "Node Scope" {
@@ -358,6 +367,9 @@ impl Config {
             for listen in [&mut cfg.general.http_listen, &mut cfg.general.socks5_listen].into_iter().flatten() {
                 *listen = lan_listen(listen);
             }
+        }
+        for rule in &mut cfg.rules {
+            crate::ruleset::inline::link(&mut rule.matcher, &cfg.rulesets)?;
         }
         cfg.source = text.to_string();
         Ok(cfg)
@@ -431,7 +443,11 @@ impl Config {
             "URL Rewrite" => self.rewrites.url.extend(Some(crate::rewrite::UrlRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
             "Header Rewrite" => self.rewrites.header.extend(Some(crate::rewrite::HeaderRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
             "Body Rewrite" => self.rewrites.body.extend(Some(crate::rewrite::BodyRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
-            _ => bail!("{line}: entry outside a section"),
+            _ => {
+                let Some(name) = crate::ruleset::inline::section_name(section) else { bail!("{line}: entry outside a section") };
+                crate::ruleset::inline::parse_line(text).with_context(at)?;
+                self.rulesets.entry(name.to_string()).or_default().push(text.to_string());
+            }
         }
         Ok(())
     }

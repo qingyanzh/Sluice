@@ -247,7 +247,7 @@ pub(crate) fn parse_group(line: &str) -> Result<GroupDef> {
             Some((k, v)) => {
                 params.0.insert(k.trim().to_ascii_lowercase(), unquote(v.trim()).to_string());
             }
-            None => options.push(part.to_string()),
+            None => options.push(crate::rule::policy_name(part)),
         }
     }
     let kind = params.kind(&kind)?;

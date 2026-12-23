@@ -112,6 +112,7 @@ impl Router {
                 }
                 if opened.is_none() {
                     d.traffic.end();
+                    d.wait_if_dropped(ctx).await;
                 }
                 Ok(opened.map(|s| self.counted_live(s, self.live_meta(d, target, ctx))))
             }

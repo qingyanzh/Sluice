@@ -99,6 +99,8 @@ struct SubscriptionStatus: Decodable, Identifiable, Hashable {
 
     var id: String { group }
     var skipped: [SkippedNode] { skippedEntries ?? [] }
+    /// The nodes that are not used at all; the other entries are options left off nodes in use.
+    var leftOut: [SkippedNode] { skipped.filter { !$0.kept } }
     var used: UInt64? {
         guard let upload else { return download }
         let (sum, overflow) = upload.addingReportingOverflow(download ?? 0)
@@ -186,10 +188,44 @@ struct SkippedNode: Decodable, Hashable {
         switch family {
         case "node-type" where key == externalKey: return L("外部程序节点仅能在“添加节点 → 外部程序”中添加")
         case "node-type": return String(format: L("暂不支持 %@ 协议，可将其客户端添加为外部程序节点"), protocolName(value))
-        case "node-option": return String(format: L("暂不支持 %@"), optionName(value))
+        case "node-option": return needed(value) ?? String(format: L("暂不支持 %@"), optionName(value))
         case "node-ignored": return String(format: L("已忽略参数 %@"), value)
         default: return L("节点参数无效")
         }
+    }
+
+    /// Options a node cannot do without, in words: what the server or the source asks for.
+    private static func needed(_ option: String) -> String? {
+        switch option {
+        case "client-cert", "certificate", "private-key": L("服务器要求客户端证书，暂不支持")
+        case "ech-config", "ech-opts": L("需要 ECH 加密服务器名称，暂不支持")
+        case "encryption": L("服务器要求 VLESS 加密，暂不支持")
+        case "gecko-password": L("服务器要求 Gecko 混淆，暂不支持")
+        case "shadow-tls-password": L("此协议不能套用 ShadowTLS")
+        case "token": L("TUIC v4 节点，仅支持 v5")
+        case "section-name": L("WireGuard 参数写在来源的单独段落中，无法读取")
+        case "dialer-proxy": L("前置节点不是此来源的节点，或互为前置")
+        case "server-cert-fingerprint-sha256", "fingerprint", "pinsha256", "pcs": L("证书指纹无效，应为 64 位十六进制的 SHA-256")
+        default: nil
+        }
+    }
+
+    /// The nodes behind one reason, in the source's order.
+    struct Reason: Identifiable, Equatable {
+        let text: String
+        var names: [String]
+        var id: String { text }
+    }
+
+    /// `entries` by reason, each node once per reason.
+    static func reasons(_ entries: [SkippedNode]) -> [Reason] {
+        var out: [Reason] = []
+        for entry in entries {
+            if let i = out.firstIndex(where: { $0.text == entry.explanation }) {
+                if !out[i].names.contains(entry.name) { out[i].names.append(entry.name) }
+            } else { out.append(Reason(text: entry.explanation, names: [entry.name])) }
+        }
+        return out
     }
 
     private static func protocolName(_ value: String) -> String {

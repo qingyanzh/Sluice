@@ -31,6 +31,7 @@ pub fn configure_rules(rules: &[Rule], source: Option<&str>) -> Vec<Rule> {
             }
             Matcher::And(v) | Matcher::Or(v) => v.iter_mut().for_each(|m| configure(m, source, shared)),
             Matcher::Not(m) => configure(m, source, shared),
+            Matcher::RuleSet { set, .. } => set.change_inline(|m| configure(m, source, shared)),
             _ => {}
         }
     }

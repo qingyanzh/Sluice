@@ -39,9 +39,9 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | VMess 旧头部 | 不写 `vmess-aead` 时用旧头部 | 不写时用 AEAD，旧头部要写 `alter-id` | 现在的服务端都要求 AEAD，按 Surge 的缺省反而连不上 | 不跟随 |
 | VLESS | Vision、REALITY、XHTTP、VLESS Encryption | 前三项有 | 加密是新功能，忽略它等于连不上 | Encryption 待做；遇到时跳过节点 |
 | `sni=off` | 不发送 SNI | TLS、Hysteria 2、TUIC 都支持（`transport.rs` 的 `sni_off`） | 原来把 `off` 当成域名发出去 | 已补 |
-| `server-cert-fingerprint-sha256` | 固定服务器证书 | 只有 Juicity 能固定证书链 | 自签证书的 Hysteria 2、TUIC 常用。只忽略时照常校验（连不上，但不会放宽）；与 `skip-cert-verify` 同写时忽略等于不校验，所以跳过节点 | 待做 |
-| `server-cert-verify-name` | 用另一个名字校验证书 | 忽略并说明，按 SNI 校验 | 少见；忽略后是更严 | 待做 |
-| `client-cert`、`ech-config` | 客户端证书、ECH | 没有；遇到时跳过节点 | 少见；忽略会连不上或暴露 SNI | 待需求 |
+| `server-cert-fingerprint-sha256` | 固定服务器证书，取代常规校验 | 相同，写法一致；另认 Clash 的 `fingerprint`、分享链接的 `pinSHA256` 与 `pcs`（`proxy/server_check.rs`）。只比对服务器自己的证书，不比对签发者 | 自签证书的 Hysteria 2、TUIC 常用。指纹不符一律拒绝，同时写了 `skip-cert-verify` 也不放宽；握手签名照常校验 | 已补 |
+| `server-cert-verify-name` | 用另一个名字校验证书 | 相同；写了 `skip-cert-verify` 时不起作用 | — | 已补 |
+| `client-cert`、`ech-config` | 客户端证书、ECH | 没有；遇到时跳过节点，节点页的订阅行写跳过数量，检查器写原因和节点名 | 少见；忽略会连不上或暴露 SNI | 待需求 |
 | `client-fingerprint` | 复刻 Safari 26、Chromium 155 的 ClientHello | `none` 或近似 Chrome（`transport.rs` 的 `tls_crypto_provider`） | `chromium-*` 按近似 Chrome 处理。逐字节复刻要换 TLS 库 | 不做 |
 | `alpn` | 逗号分隔 | 竖线分隔，两者都认 | 写法 | 已补 |
 | `block-quic` | `auto`、`on`、`off`、`adaptive`，缺省自动判断；另有全局开关 | `true`、`false`，缺省不拦（`NodeEgress`） | 写法已兼容。自适应可省去手动判断，但会让每个域名的首个 QUIC 请求失败一次 | 写法已补；自动判断待做 |
@@ -90,14 +90,14 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 | URL-REGEX | 有；含逗号时加引号 | 相同（`rule.rs` 的 `split_top`） | 原来不认引号，逗号后面的部分被当成策略 | 已补 |
 | AND、OR、NOT、SCRIPT | 有 | 有 | — | 有 |
 | `RULE-SET,LAN`、`SYSTEM` | 内置 | 内置（`ruleset/builtin.rs`）；旁边有同名文件时用文件 | 原来当成文件名，读不到 | 已补 |
-| `[Ruleset 名称]` | 写在配置里的规则集，可嵌套 | 没有；可用本地文件 | 手写配置多时方便，模块也会带 | 待做 |
+| `[Ruleset 名称]` | 写在配置里的规则集，可嵌套 8 层，模块可追加 | 相同（`ruleset/inline.rs`）；段内可引用其他段、文件和地址，互相包含时报错并指出是哪几段；`[Host]` 的 `RULE-SET:名称` 也可用 | 写错的行 Surge 跳过，Sluice 指出行号（模块里的只跳过该行） | 已补 |
 | 外部规则集 | 下载、缓存、逐条选项、行尾注释 | 相同，另支持 sing-box 和 mihomo 的二进制格式（`ruleset.rs`） | 行尾注释原来并进域名，静默不命中。不支持的行原来只写日志 | 已补：检查器显示不支持的行数 |
 | 每个规则集的 `update-interval` | 有 | 只有全局的 `rule-set-update-interval` | 少见 | 不做，提示该选项未生效 |
 | `no-resolve` | 有 | 有；行尾注释不再让它失效 | — | 有 |
 | `extended-matching` | 另比较 SNI 和 Host | 打开嗅探后始终比较（`sniff-tls` 等） | 开关位置不同 | 有 |
 | FINAL 的 `dns-failed` | 解析失败时才用 FINAL，否则报错 | 解析失败就继续往下，直到 FINAL | Sluice 始终如此 | 有 |
 | `pre-matching` | 提前到 DNS 和握手阶段拒绝，优先级最高 | 没有；按书写顺序，隧道在握手前拒绝（`tun.rs`） | 省开销，不改变多数配置的结果 | 不做，提示该选项未生效 |
-| REJECT 的变体 | DROP 静默丢弃、TINYGIF、NO-DROP，频繁时自动转 DROP | 都按 REJECT（`policy_name`） | 有的程序被拒后立刻重试，DROP 能压住 | 待做 |
+| REJECT 的变体 | DROP 静默丢弃、TINYGIF、NO-DROP，频繁时自动转 DROP | DROP 相同（`router.rs` 的 `REJECT_DROP`）：TUN 不应答握手和 UDP，HTTP、SOCKS 不回复，TCP 等 20 秒后才拒绝，同时最多等 256 条、超出立即拒绝；NO-DROP、TINYGIF 按 REJECT | 有的程序被拒后立刻重试，DROP 能压住。Sluice 从不自动把 REJECT 转成 DROP，所以 NO-DROP 与 REJECT 相同 | 已补 |
 | `notification-text`、`always-capture` | 命中时通知、强制抓包 | 没有 | 调试用，面板可按规则筛选 | 不做，提示该选项未生效 |
 | 不认识的选项 | 静默忽略 | 规则照常生效，发一条通知（`rule.option_ignored`） | 写错的 `no-resolve` 会让域名被解析，必须让人知道 | 已补 |
 
@@ -181,10 +181,7 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 
 ## 10. 还缺的，按价值排序
 
-1. 证书指纹固定（`server-cert-fingerprint-sha256`），连同 `server-cert-verify-name`。
-2. 组级前置（整组经一个节点）；自动组临时指定或避开某节点。
-3. `[Ruleset 名称]` 段。
-4. REJECT-DROP，压住被拒后立刻重试的程序。
-5. SS 的 `udp-port`、WireGuard 的 `section-name`、VLESS Encryption。
-6. `include-children`；`/etc/hosts`；`use-application-dns.net`。
-7. fallback 的 `timeout`；`block-quic` 自动判断。
+1. 组级前置（整组经一个节点）；自动组临时指定或避开某节点。
+2. SS 的 `udp-port`、WireGuard 的 `section-name`、VLESS Encryption。
+3. `include-children`；`/etc/hosts`；`use-application-dns.net`。
+4. fallback 的 `timeout`；`block-quic` 自动判断。

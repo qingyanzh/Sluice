@@ -249,6 +249,10 @@ impl Router {
                     if domain_hit || (has_ip && Self::addresses_of(target, *no_resolve, &mut *resolved).await.any(|ip| set.data.read().match_ip(ip))) {
                         return true;
                     }
+                    // `no-resolve` on the set holds for every line: with "no addresses" already the
+                    // answer, a GEOIP line or a set inside looks nothing up.
+                    let mut unresolved = resolved.or(Some(Addresses::default()));
+                    let resolved = if *no_resolve { &mut unresolved } else { resolved };
                     for sub in others.iter() {
                         if self.eval(sub, target, ctx, &mut *resolved, script_cache).await {
                             return true;

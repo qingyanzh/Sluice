@@ -39,6 +39,15 @@ struct RuleSetStatus: Decodable, Identifiable {
 enum RuleSetSources {
     static let kinds = ["RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "GEOIP-DAT"]
 
+    /// The names of the `[Ruleset <name>]` sections: sets written in the profile, no file or address.
+    static func inlineNames(in text: String) -> Set<String> {
+        Set(text.components(separatedBy: "\n").compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("[Ruleset "), line.hasSuffix("]") else { return nil }
+            return line.dropFirst(9).dropLast().trimmingCharacters(in: .whitespaces)
+        })
+    }
+
     /// `(kind, source)` of each rule set in `[Rule]`, nested ones included, once each.
     static func sources(in text: String) -> [(kind: String, source: String)] {
         var out: [(String, String)] = []
@@ -95,6 +104,7 @@ struct RuleSetsView: View {
     /// switch (test VM).
     @State private var elsewhere: [RuleSetElsewhere] = []
     @State private var stoppedSources: [(kind: String, source: String)] = []
+    @State private var stoppedInline: Set<String> = []
 
     /// Rule sets the other profiles name, with the profiles that name them; the active profile's
     /// own, for when the core is not running.
@@ -102,23 +112,26 @@ struct RuleSetsView: View {
         let files = ((try? core.profiles().profileFiles()) ?? [])
         let active = core.activeProfileName
         let configPath = core.configPath
-        let (others, own) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)]) in
+        let (others, own, inline) = await Task.detached(priority: .userInitiated) { () -> ([RuleSetElsewhere], [(kind: String, source: String)], Set<String>) in
             var out: [RuleSetElsewhere] = []
             var seen = Set<String>()
             for file in files {
                 let profile = file.deletingPathExtension().lastPathComponent
                 guard profile != active, seen.insert(profile).inserted,
                       let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                for item in RuleSetSources.sources(in: text) {
+                // Another profile's section is its own, whatever this one calls a set.
+                let inline = RuleSetSources.inlineNames(in: text)
+                for item in RuleSetSources.sources(in: text) where !inline.contains(item.source) {
                     if let i = out.firstIndex(where: { $0.kind == item.kind && $0.source == item.source }) { out[i].profiles.append(profile) }
                     else { out.append(RuleSetElsewhere(kind: item.kind, source: item.source, profiles: [profile])) }
                 }
             }
-            let own = RuleSetSources.sources(in: (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? "")
-            return (out, own)
+            let text = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
+            return (out, RuleSetSources.sources(in: text), RuleSetSources.inlineNames(in: text))
         }.value
         elsewhere = others
         stoppedSources = own
+        stoppedInline = inline
     }
 
     private func matches(_ text: String) -> Bool { filter.isEmpty || text.localizedCaseInsensitiveContains(filter) }
@@ -159,7 +172,7 @@ struct RuleSetsView: View {
         } else {
             for item in stoppedSources {
                 out.append(RuleSetRowModel(id: "s|\(item.kind)|\(item.source)", kind: item.kind, source: item.source,
-                                           origin: RuleSetLabel.origin(item.source, from: nil), profiles: current, shown: matches(item.source)))
+                                           origin: RuleSetLabel.origin(item.source, from: stoppedInline.contains(item.source) ? "inline" : nil), profiles: current, shown: matches(item.source)))
             }
         }
         for item in elsewhere {
@@ -419,6 +432,7 @@ enum RuleSetLabel {
     /// Where it comes from: the host of a remote set, "本地文件" for a path, and whether the
     /// copy in use came from the network, the cache or the GeoSite database.
     static func origin(_ source: String, from: String?) -> String {
+        if from == "inline" { return L("写在配置中") }
         if from == "builtin" || (from == nil && ["LAN", "SYSTEM"].contains(source)) { return L("内置") }
         let place = URL(string: source)?.host ?? L("本地文件")
         let read: String? = switch from {

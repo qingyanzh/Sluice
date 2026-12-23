@@ -137,7 +137,8 @@ fn node(auth: &str, obfs: Option<&str>) -> HysteriaServer {
     let crate::config::ProxyDef::Hysteria { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval } = def else {
         panic!()
     };
-    HysteriaServer::new(Settings { server, port, auth, sni, skip_cert_verify, obfs, alpn, up_mbps, down_mbps, ports, hop_interval }).unwrap()
+    HysteriaServer::new(Settings { server, port, auth, sni, skip_cert_verify, check: Default::default(), obfs, alpn, up_mbps, down_mbps, ports, hop_interval })
+        .unwrap()
 }
 
 #[tokio::test]

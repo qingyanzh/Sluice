@@ -32,6 +32,10 @@ impl Router {
         let mut path = Vec::new();
         for _ in 0..16 {
             path.push(cur.clone());
+            if cur == REJECT_DROP {
+                path.push("REJECT".into());
+                return Ok(path);
+            }
             if self.outbounds.contains_key(&cur) {
                 return Ok(path);
             }
@@ -99,7 +103,8 @@ impl Router {
     }
 
     pub fn global_options(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.outbounds.keys().filter(|n| n.as_str() != "REJECT" && self.global_candidate(n)).cloned().collect();
+        let mut names: Vec<String> =
+            self.outbounds.keys().filter(|n| !matches!(n.as_str(), "REJECT" | REJECT_DROP) && self.global_candidate(n)).cloned().collect();
         if let Some(scoped) = &self.global_nodes {
             for name in scoped {
                 if name != "REJECT" && (self.outbounds.contains_key(name) || self.group(name).is_some()) && !names.contains(name) {

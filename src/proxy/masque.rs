@@ -110,6 +110,9 @@ impl Config {
         self.identity.parts(&mut parts);
         parts
     }
+    pub fn paths(&self) -> impl Iterator<Item = &String> {
+        self.identity.paths()
+    }
     pub fn resolve_paths(&mut self, base: &std::path::Path) {
         self.identity.resolve_paths(base);
     }
@@ -117,6 +120,7 @@ impl Config {
 pub struct Masque {
     config: Config,
     transport: Transport,
+    check: crate::proxy::server_check::ServerCheck,
     live: Mutex<Option<Arc<Live>>>,
 }
 struct Live {
@@ -138,9 +142,15 @@ impl Masque {
     pub fn requires_udp(&self) -> bool {
         self.config.http3
     }
+    /// How the server's certificate is checked, over either HTTP version.
+    pub fn with_check(mut self, options: &crate::transport::TlsOptions) -> Result<Self> {
+        self.transport = self.transport.with_tls_options(options)?;
+        self.check = options.check.clone();
+        Ok(self)
+    }
     pub fn new(config: Config) -> Result<Self> {
         let transport = Transport::http2_identity(config.server.clone(), config.port, config.sni.clone(), config.skip, &config.identity)?;
-        Ok(Self { config, transport, live: Mutex::new(None) })
+        Ok(Self { config, transport, check: Default::default(), live: Mutex::new(None) })
     }
     async fn current(&self) -> Result<Arc<Live>> {
         let mut cache = self.live.lock().await;
@@ -163,6 +173,7 @@ impl Masque {
             request.extensions_mut().insert(h3::ext::Protocol::CONNECT_IP);
             let mut tls = crate::proxy::trojan::quic_tls_config(config.skip, b"h3")?;
             config.identity.apply(&mut tls)?;
+            self.check.apply(&mut tls, config.skip)?;
             crate::proxy::h3_tunnel::open(&config.server, config.port, config.sni.as_deref(), tls, request, true).await?
         } else {
             request.extensions_mut().insert(h2::ext::Protocol::from_static("connect-ip"));

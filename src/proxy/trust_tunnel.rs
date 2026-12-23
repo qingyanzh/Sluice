@@ -67,14 +67,21 @@ impl Config {
 pub struct TrustTunnel {
     config: Config,
     transport: Transport,
+    check: crate::proxy::server_check::ServerCheck,
 }
 impl TrustTunnel {
     pub fn requires_udp(&self) -> bool {
         self.config.http3
     }
+    /// How the server's certificate is checked, over either HTTP version.
+    pub fn with_check(mut self, options: &crate::transport::TlsOptions) -> Result<Self> {
+        self.transport = self.transport.with_tls_options(options)?;
+        self.check = options.check.clone();
+        Ok(self)
+    }
     pub fn new(config: Config) -> Result<Self> {
         let transport = Transport::http2(config.server.clone(), config.port, true, config.sni.clone(), config.skip)?;
-        Ok(Self { config, transport })
+        Ok(Self { config, transport, check: Default::default() })
     }
     async fn tunnel(&self, target: &str, agent: &str) -> Result<BoxStream> {
         tokio::time::timeout(Duration::from_secs(15), async {
@@ -89,7 +96,8 @@ impl TrustTunnel {
                         format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", self.config.username, self.config.password))),
                     )
                     .body(())?;
-                let tls = crate::proxy::trojan::quic_tls_config(self.config.skip, b"h3")?;
+                let mut tls = crate::proxy::trojan::quic_tls_config(self.config.skip, b"h3")?;
+                self.check.apply(&mut tls, self.config.skip)?;
                 return Ok(crate::proxy::h3_tunnel::open(&self.config.server, self.config.port, self.config.sni.as_deref(), tls, request, false).await?.0);
             }
             crate::proxy::h2_connect::tunnel(self.transport.connect().await?, target, Some((&self.config.username, &self.config.password)), Some(agent)).await

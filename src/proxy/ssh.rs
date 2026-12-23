@@ -37,6 +37,9 @@ impl SshConfig {
         }
         Ok(config)
     }
+    pub fn paths(&self) -> impl Iterator<Item = &String> {
+        [&self.private_key, &self.known_hosts].into_iter().flatten()
+    }
     pub fn resolve_paths(&mut self, base: &std::path::Path) {
         for path in [&mut self.private_key, &mut self.known_hosts].into_iter().flatten() {
             if std::path::Path::new(path).is_relative() {
