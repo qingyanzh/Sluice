@@ -655,6 +655,12 @@ final class CardTableView: NSTableView {
     override func canDragRows(with rowIndexes: IndexSet, at mouseDownPoint: NSPoint) -> Bool {
         owner?.canDrag(rowIndexes) == true && super.canDragRows(with: rowIndexes, at: mouseDownPoint)
     }
+    /// The keyboard at once: AppKit gives it when the click ends, and a drag never ends one, so ⌘Z
+    /// after a move still went to the search typed before it.
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        super.mouseDown(with: event)
+    }
 
     override func keyDown(with event: NSEvent) {
         let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])

@@ -233,7 +233,9 @@ struct UndoMenuBridge: ViewModifier {
             .onChange(of: core.undoSignal) { _, signal in
                 guard let undoManager, let signal else { return }
                 switch signal {
-                case .edited(let edit): Self.register(edit, undoing: true, core: core, in: undoManager)
+                case .edited(let edit):
+                    Self.register(edit, undoing: true, core: core, in: undoManager)
+                    NSApp.windows.first { $0.undoManager === undoManager }.map(ClickReportingSearchField.yield)
                 case .cleared: undoManager.removeAllActions(withTarget: core)
                 case .undo(let edit): Self.takeBack(edit, core: core, in: undoManager)
                 }

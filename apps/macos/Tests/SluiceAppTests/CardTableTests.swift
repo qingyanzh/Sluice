@@ -163,6 +163,26 @@ import XCTest
         }
     }
 
+    /// A search typed, then a row dragged: the keyboard, and ⌘Z with it, is the table's.
+    func testAPulledRowTakesTheKeyboardFromTheSearch() throws {
+        let name = "test.\(UUID().uuidString)"
+        let window = FrontWindow(contentRect: NSRect(x: -10000, y: -10000, width: 600, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.front = true
+        window.isReleasedWhenClosed = false
+        defer {
+            window.close()
+            UserDefaults.standard.dictionaryRepresentation().keys.filter { $0.contains("card." + name) }.forEach(UserDefaults.standard.removeObject)
+        }
+        window.contentView = NSHostingView(rootView: VStack { SystemSearchField(prompt: "搜索", text: .constant("")); dragged(["a1", "a2"], name: name, can: { _ in true }) })
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        let view = try XCTUnwrap(find(in: window.contentView)), field = try XCTUnwrap(SearchFieldFinder.first(in: window))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertNotNil(field.currentEditor())
+        // As the drag begins: the click that AppKit makes of one that never did would give it too.
+        try withoutDragging { try pull(1, of: view); XCTAssertTrue(Drags.keyboard === view, "\(String(describing: Drags.keyboard))") }
+    }
+
     private func find(in view: NSView?) -> CardTableView? {
         guard let view else { return nil }
         return view as? CardTableView ?? view.subviews.lazy.compactMap { self.find(in: $0) }.first
