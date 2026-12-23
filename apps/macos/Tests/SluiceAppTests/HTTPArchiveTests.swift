@@ -60,6 +60,19 @@ final class RequestDraftTests: XCTestCase {
         XCTAssertEqual(draft { $0.headers = "bad name: 1" }.problem, .header(1))
     }
 
+    /// `URL` escaped what was escaped already as soon as one character needed it.
+    func testAnAddressGoesAsItIsWritten() throws {
+        for url in ["https://a.test/x%20y|z", "https://a.test/{\"a\"}?q={'a':[1,%22]}", "https://a.test/%zz", "HTTPS://A.test:8443/a^b?c=d%2Fe|f#g", "http://[::1]:80/x|%41", "https://a.test/路径?q=中%20", "https://a.test"] {
+            XCTAssertEqual(try draft { $0.url = url }.written().url, url)
+            var exchange = HTTPExchange(method: "GET", url: url, requestHeaders: [], status: 200)
+            exchange.requestBody = .init(size: 0, data: Data())
+            XCTAssertEqual(try RequestDraft(exchange).written().url, url)
+        }
+        // What the core refuses in an address, and only that.
+        XCTAssertEqual(try draft { $0.url = " https://a.test/a b%20c|d?e=<f> \n" }.written().url, "https://a.test/a%20b%20c|d?e=%3Cf%3E")
+        XCTAssertEqual(try draft { $0.url = "https://例子.测试:8443/a%20|" }.written().url, "https://xn--fsqu00a.xn--0zwm56d:8443/a%20|")
+    }
+
     func testABinaryBodyIsSentAsItWas() throws {
         var exchange = HTTPExchange(method: "PUT", url: "https://a.test/", requestHeaders: [], status: 200)
         exchange.requestBody = .init(size: 2, data: Data([0xFF, 0]))

@@ -53,7 +53,7 @@ struct HeldDraft: Equatable {
         }
         if url != before.url {
             guard let address = RequestDraft.address(url) else { throw .url }
-            out["url"] = address.absoluteString
+            out["url"] = address
         }
         if status != before.status {
             guard let code = Int(status), (200...999).contains(code) else { throw .status }

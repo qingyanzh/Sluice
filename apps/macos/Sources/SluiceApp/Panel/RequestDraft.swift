@@ -36,8 +36,27 @@ struct RequestDraft: Equatable {
         }
         return out
     }
-    static func address(_ text: String) -> URL? {
-        URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host?.isEmpty == false ? $0 : nil }
+    /// The address as it is sent, nil when it is none. It goes as written: `URL` escapes all of it once
+    /// one character needs that, the `%` of what was escaped already too (`x%20y|z` became
+    /// `x%2520y%7Cz`, another address). Only what the core cannot carry is changed (`http::Uri`).
+    static func address(_ text: String) -> String? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host?.isEmpty == false,
+              let start = text.range(of: "://")?.upperBound else { return nil }
+        let end = text[start...].firstIndex { "/?#".contains($0) } ?? text.endIndex
+        var authority = String(text[start..<end])
+        if !authority.utf8.allSatisfy({ $0 < 0x80 }) {
+            // A name in another script has an ASCII form, which `URL` knows.
+            guard let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?.encodedHost, !host.contains("%") else { return nil }
+            authority = (authority.lastIndex(of: "@").map { String(authority[...$0]) } ?? "") + host + (url.port.map { ":\($0)" } ?? "")
+        }
+        var query = false, rest = ""
+        for scalar in text[end...].unicodeScalars {
+            if scalar == "?" { query = true }
+            let refused = scalar.value <= 0x20 || scalar.value == 0x7F || scalar == "<" || scalar == ">" || scalar == (query ? "\"" : "`")
+            if refused { rest += String(format: "%%%02X", scalar.value) } else { rest.unicodeScalars.append(scalar) }
+        }
+        return text[..<start] + authority + rest
     }
     /// A name as HTTP allows it (RFC 9110, token).
     static func isToken(_ text: String) -> Bool {
@@ -50,7 +69,7 @@ struct RequestDraft: Equatable {
         let verb = method.trimmingCharacters(in: .whitespaces)
         guard Self.isToken(verb) else { throw .method }
         guard let url = Self.address(url) else { throw .url }
-        return Written(method: verb.uppercased(), url: url.absoluteString, headers: try Self.headers(headers), body: binary ?? (body.isEmpty ? nil : Data(body.utf8)))
+        return Written(method: verb.uppercased(), url: url, headers: try Self.headers(headers), body: binary ?? (body.isEmpty ? nil : Data(body.utf8)))
     }
     var problem: Problem? { do throws(Problem) { _ = try written(); return nil } catch { return error } }
 }
