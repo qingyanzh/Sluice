@@ -377,8 +377,8 @@ struct AddSubscriptionSheet: View {
                         Text(String(format: L("已用 %@ / %@"), SubscriptionFormat.bytes(used), SubscriptionFormat.bytes(total))).font(DS.body).foregroundStyle(DS.ink2)
                     }
                     if let expiry = status.expiryDate { Text(SubscriptionFormat.expiry(expiry)).font(DS.body).foregroundStyle(DS.ink2) }
-                    if !status.skipped.isEmpty {
-                        Text(String(format: L("%lld 个节点无法使用：%@"), status.skipped.count, Array(Set(status.skipped.map(\.explanation))).sorted().joined(separator: L("；"))))
+                    if !status.leftOut.isEmpty {
+                        Text(String(format: L("%lld 个节点无法使用：%@"), status.leftOut.count, Array(Set(status.leftOut.map(\.explanation))).sorted().joined(separator: L("；"))))
                             .font(DS.body).foregroundStyle(Verdict.attention.color)
                     }
                 }

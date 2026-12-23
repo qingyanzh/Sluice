@@ -69,6 +69,7 @@ struct SubscriptionInspector: View {
                 if verdicts.failed > 0 { NodeCountRow(title: "失败", count: verdicts.failed, verdict: .problem) }
                 if verdicts.untested > 0 { NodeCountRow(title: "未测试", count: verdicts.untested, verdict: nil) }
             }
+            if let status, !status.skipped.isEmpty { SkippedNodesSection(status: status) }
             Section("订阅") {
                 // A date that is close or past in its verdict's colour (the reading alone).
                 if let date = status?.expiryDate {
@@ -99,6 +100,39 @@ struct SubscriptionInspector: View {
         case .ok, .attention, .problem: verdict.mark
         case .neutral, .checking: "clock"
         }
+    }
+}
+
+/// What the subscription holds that is not in the list, or not as written: nodes left out with the
+/// reason, then options left off nodes in use. The names are in each line's help and in the copy.
+struct SkippedNodesSection: View {
+    let status: SubscriptionStatus
+
+    var body: some View {
+        let leftOut = status.leftOut
+        let adjusted = SkippedNode.reasons(status.skipped.filter(\.kept))
+        Section(L("未使用的内容")) {
+            if !leftOut.isEmpty {
+                LabeledContent("已跳过的节点", value: L("\(DisplayFormat.count(leftOut.count)) 个"))
+                ForEach(SkippedNode.reasons(leftOut)) { line($0) }
+            }
+            if !adjusted.isEmpty {
+                LabeledContent("已忽略的参数", value: L("\(DisplayFormat.count(adjusted.count)) 个"))
+                    .appHelp(L("这些参数仅影响性能或不适用，节点可正常使用"))
+                ForEach(adjusted) { line($0) }
+            }
+            Button(L("拷贝详情")) { copyText(status.skipped.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")) }
+                .appHelp(L("拷贝每个节点的名称和原因"))
+        }
+    }
+
+    private func line(_ reason: SkippedNode.Reason) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: reason.text).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: reason.names.joined(separator: L("、"))).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2).truncationMode(.tail)
+        }
+        .appHelp(reason.names.joined(separator: "\n"))
+        .accessibilityElement(children: .combine)
     }
 }
 
