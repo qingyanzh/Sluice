@@ -170,7 +170,45 @@ final class UnknownPolicyNoticeTests: XCTestCase {
         let output = "配置检查未通过，未保存\nbad DNS server \"x y\": must be an IP address\n@problem {\"code\":\"failed\",\"raw\":\"bad DNS server \\\"x y\\\": must be an IP address\",\"since_ms\":0}"
         let notice = NoticeCatalog.explain(output)
         XCTAssertEqual(notice.title, "配置检查未通过，未保存")
-        XCTAssertEqual(notice.reason, "bad DNS server \"x y\": must be an IP address")
+        XCTAssertEqual(notice.reason, "DNS 服务器“x y”格式不正确")
         XCTAssertFalse(notice.raw?.contains("@problem") ?? true)
+        XCTAssertTrue(notice.raw?.contains("must be an IP address") == true, "the core's own words stay in the details")
+    }
+
+    /// Every sentence worded here is one the core still writes, and none is cut off by an earlier one.
+    func testTheCoresSentencesAreWordedAndStillExist() throws {
+        for (raw, words) in [
+            (#"DNS server "1.1.1.x" must be an IP address: invalid IP address syntax"#, "DNS 服务器“1.1.1.x”不是有效的 IP 地址"),
+            (#"line 12: unsupported rule type DOMAIN-SUFIX"#, "不支持规则类型 DOMAIN-SUFIX"),
+            (#"line 3: lan-allowed-ips "10.0.0/8": bad CIDR address "10.0.0""#, "允许的局域网地址“10.0.0/8”不是有效的 IP 或网段"),
+            (#"line 9: bad CIDR prefix in "10.0.0.0/x": invalid digit found in string"#, "网段“10.0.0.0/x”格式不正确，例如 192.168.0.0/16"),
+            (#"unsupported group type "selct" (supported: select, url-test)"#, "不支持策略组类型“selct”"),
+            (#"line 5: udp must be true or false"#, "udp 只能是 true 或 false"),
+            (#"line 2: bad regex "a\"(": regex parse error"#, "正则表达式“a\"(”无效"),
+            (#"line 8: bad interval "x""#, "interval 的值“x”无效"),
+        ] { XCTAssertEqual(CoreReason.words(raw), words) }
+        XCTAssertNil(CoreReason.words("something the list does not know"))
+
+        // An unknown one stays as the core wrote it; both ways the original is in the details.
+        let unknown = NoticeCatalog.explain("配置检查未通过，未保存\nodd thing\n@problem {\"code\":\"failed\",\"raw\":\"odd thing\",\"since_ms\":0}")
+        XCTAssertEqual(unknown.reason, "odd thing")
+        XCTAssertEqual(unknown.raw, "odd thing")
+        let line = NoticeCatalog.explain("配置检查未通过，未保存\nline 7: rule needs TYPE,VALUE,POLICY\n@problem {\"code\":\"config.line\",\"line\":7,\"raw\":\"line 7: rule needs TYPE,VALUE,POLICY\",\"since_ms\":0}")
+        XCTAssertEqual(line.title, "配置第 7 行有误")
+        XCTAssertEqual(line.reason, "规则格式应为“类型,值,策略”")
+        XCTAssertTrue(line.raw?.contains("rule needs TYPE") == true)
+        XCTAssertEqual(NoticeCatalog.sentence("配置检查未通过，未保存\n@problem {\"code\":\"failed\",\"raw\":\"no DNS server configured\",\"since_ms\":0}"),
+                       "配置检查未通过，未保存 · 未配置 DNS 服务器")
+
+        let root = SourceTree.root.appendingPathComponent("../../../src").standardizedFileURL
+        let core = try (FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? [])
+            .filter { $0.pathExtension == "rs" }.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
+        XCTAssertFalse(core.isEmpty)
+        for (pattern, _) in CoreReason.sentences.dropLast(4) {
+            // The longest run of plain words in the pattern, looked for in the core's source.
+            let plain = pattern.replacingOccurrences(of: #"\(\?:[^)]*\)\??|\([^)]*\)|\\.\S*|\^|\$"#, with: "\u{1}", options: .regularExpression)
+            let words = plain.components(separatedBy: CharacterSet(charactersIn: "~|\u{1}")).map { $0.trimmingCharacters(in: .whitespaces) }.max { $0.count < $1.count } ?? ""
+            XCTAssertTrue(words.count > 2 && core.contains(words), "the core no longer writes: \(pattern) (\(words))")
+        }
     }
 }
