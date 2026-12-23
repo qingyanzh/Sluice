@@ -13,6 +13,8 @@ import SwiftUI
 /// not grow with the number of requests.
 struct NativeRequestTable: NSViewRepresentable {
     let rows: [DashboardRequest]
+    /// The list is paused: the times of open requests stand still too.
+    let held: Bool
     /// The app titles for the client column (`ApplicationRequestFilter.titles`).
     let titles: [String: String]
     /// The guard page's names for guarded services, for the rule column (`RuleReading`).
@@ -193,6 +195,21 @@ struct NativeRequestTable: NSViewRepresentable {
             table.cancelAction = { [weak self] in self?.setSelection(nil) }
             table.unhidden = { [weak self] in self?.showPending() }
             table.widthChanged = { [weak self] in self?.applyColumns() }
+            // An open request's time goes on while nothing else of its row changes.
+            let clock = Timer(timeInterval: 1, repeats: true) { [weak self] _ in 
+                MainActor.assumeIsolated { if self?.table?.window?.occlusionState.contains(.visible) == true { self?.countOn() } }
+            }
+            RunLoop.main.add(clock, forMode: .common)
+            self.clock = clock
+        }
+        private var clock: Timer?
+        isolated deinit { clock?.invalidate() }
+        func countOn() {
+            guard let table, let scroll, parent?.held == false, !table.isHiddenOrHasHiddenAncestor else { return }
+            let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier("duration"))
+            guard column >= 0, !table.tableColumns[column].isHidden, let shown = Range(table.rows(in: scroll.documentVisibleRect)) else { return }
+            let open = IndexSet(shown.filter { rows.indices.contains($0) && rows[$0].open })
+            if !open.isEmpty { table.reloadData(forRowIndexes: open, columnIndexes: [column]) }
         }
 
         // MARK: Rows
