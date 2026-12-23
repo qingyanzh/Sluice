@@ -384,8 +384,8 @@ final class CardRowView: NSTableRowView {
         line.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         CATransaction.commit()
         backing?.frame = bounds
-        // A source's cell spans its row whatever the columns were when the system placed it.
-        for case let cell as NodesSourceCell in subviews where cell.frame != bounds { cell.frame = bounds }
+        // A head's cell spans its row whatever the columns were when the system placed it.
+        for cell in subviews where (cell is NodesSourceCell || (cell as? CardCell)?.spans == true) && cell.frame != bounds { cell.frame = bounds }
         paint(animated: false)
     }
     private func paint(animated: Bool) {
