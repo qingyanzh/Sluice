@@ -1,0 +1,68 @@
+import XCTest
+@testable import SluiceApp
+
+final class HTTPArchiveTests: XCTestCase {
+    private var archive: HTTPArchive {
+        var post = HTTPExchange(method: "POST", url: "https://a.test/x?q=%E4%B8%8A", requestHeaders: [("Content-Type", "text/plain"), ("Cookie", "s=1")], status: 200,
+                                responseHeaders: [("Set-Cookie", "t=2"), ("Content-Type", "image/png")], durationMs: 42)
+        post.requestBody = .init(size: 6, data: Data("上海".utf8))
+        post.responseBody = .init(size: 4, data: Data([0x89, 0x50, 0xFF, 0]))
+        var failed = HTTPExchange(method: "GET", url: "http://b.test/", requestHeaders: [], error: "refused")
+        failed.requestBody = .init(size: 0, data: Data())
+        return HTTPArchive(entries: [.init(id: 0, started: Date(timeIntervalSince1970: 1_700_000_000.5), exchange: post), .init(id: 1, started: Date(timeIntervalSince1970: 1_700_000_001), exchange: failed)])
+    }
+
+    func testWhatIsWrittenIsReadBack() throws {
+        let read = try HTTPArchive.read(archive.json(redacting: false))
+        XCTAssertEqual(read.entries.map(\.started), archive.entries.map(\.started))
+        XCTAssertEqual(read.entries[0].exchange.requestBody?.data, Data("上海".utf8))
+        XCTAssertEqual(read.entries[0].exchange.responseBody?.data, Data([0x89, 0x50, 0xFF, 0]))
+        XCTAssertEqual(read.entries[0].exchange.requestHeaders, archive.entries[0].exchange.requestHeaders)
+        XCTAssertEqual(read.entries[0].exchange.durationMs, 42)
+        XCTAssertNil(read.entries[1].exchange.status)
+        XCTAssertEqual(read.entries[1].exchange.error, "refused")
+    }
+
+    func testSignInHeadersAreLeftOutWhenAsked() throws {
+        XCTAssertTrue(archive.hasSecrets)
+        let text = String(decoding: try archive.json(redacting: true), as: UTF8.self)
+        XCTAssertFalse(text.contains("s=1")); XCTAssertFalse(text.contains("t=2"))
+        XCTAssertTrue(text.contains("Cookie"), "that there was one is still told")
+    }
+
+    func testOtherFilesAreRefusedAndOddEntriesSkipped() throws {
+        for text in ["", "[]", "{\"log\":{}}"] { XCTAssertThrowsError(try HTTPArchive.read(Data(text.utf8)), text) }
+        let odd = #"{"log":{"entries":[{},{"request":{"method":"GET","url":"http://a/"},"time":1e99,"response":{"status":200,"content":{"size":9}}}]}}"#
+        let read = try HTTPArchive.read(Data(odd.utf8))
+        XCTAssertEqual(read.entries.count, 1)
+        XCTAssertEqual(read.entries[0].exchange.responseBody?.dropped, true, "a size without its text was not kept")
+    }
+}
+
+final class RequestDraftTests: XCTestCase {
+    private func draft(_ change: (inout RequestDraft) -> Void = { _ in }) -> RequestDraft {
+        var exchange = HTTPExchange(method: "post", url: "https://a.test/x", requestHeaders: [("Host", "a.test"), ("X-A", "1:2"), ("Content-Length", "2")], status: 200)
+        exchange.requestBody = .init(size: 2, data: Data("hi".utf8))
+        var draft = RequestDraft(exchange); change(&draft); return draft
+    }
+
+    func testAnUnchangedDraftIsTheRequest() throws {
+        let request = try draft().written()
+        XCTAssertEqual(request.method, "POST"); XCTAssertEqual(request.body, Data("hi".utf8))
+        XCTAssertEqual(request.headers.map { [$0.0, $0.1] }, [["X-A", "1:2"]], "what the client sets for itself is left to it")
+    }
+
+    func testWhatCannotBeSentIsNamed() {
+        XCTAssertNil(draft().problem)
+        XCTAssertEqual(draft { $0.method = "GET /" }.problem, .method)
+        for url in ["", "a.test", "ftp://a.test/", "https://"] { XCTAssertEqual(draft { $0.url = url }.problem, .url, url) }
+        XCTAssertEqual(draft { $0.headers = "A: 1\n\nno colon" }.problem, .header(3))
+        XCTAssertEqual(draft { $0.headers = "bad name: 1" }.problem, .header(1))
+    }
+
+    func testABinaryBodyIsSentAsItWas() throws {
+        var exchange = HTTPExchange(method: "PUT", url: "https://a.test/", requestHeaders: [], status: 200)
+        exchange.requestBody = .init(size: 2, data: Data([0xFF, 0]))
+        XCTAssertEqual(try RequestDraft(exchange).written().body, Data([0xFF, 0]))
+    }
+}

@@ -100,6 +100,12 @@ struct DashboardRequestsView: View {
     /// What the filter bar above the table shows (`RequestFilterBar`).
     @State private var sources = RequestSources()
     @State private var mitmShown = false
+    @State private var breakpointsShown = false
+    @State private var shapingShown = false
+    /// A HAR file being read.
+    @State private var archive: HTTPArchive?
+    /// What is about to be exported.
+    @State private var exporting: HTTPArchive?
     /// The window's inspector column, and what it shows for this view (`RequestInspection`).
     @Environment(\.windowInspector) private var windowInspector
     @Environment(\.pageActive) private var pageActive
@@ -130,6 +136,8 @@ struct DashboardRequestsView: View {
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.\(kind.rawValue)", prompt: "应用、目标或策略", text: $filters.query))
             VStack(spacing: 0) {
+                HeldBar { breakpointsShown = true }
+                ShapingBar { shapingShown = true }
                 table(rows, titles: titles)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // What was asked and answered, under the list, for a request the core has read. Not
@@ -155,12 +163,27 @@ struct DashboardRequestsView: View {
                        },
                        more: [
                         .init(title: core.mitmSettings.active ? "HTTPS 解密（已开启）…" : "HTTPS 解密…", symbol: "lock.open") { mitmShown = true },
+                        .init(title: "断点…", symbol: "pause.circle") { breakpointsShown = true },
+                        .init(title: "弱网模拟…", symbol: "tortoise") { shapingShown = true },
+                        .init(title: "导出 HAR…", symbol: "square.and.arrow.up", enabled: !active && rows.contains { $0.httpID != nil }, dividerBefore: true) {
+                            Task { exporting = await HTTPArchive.collect(rows, core: core) }
+                        },
+                        .init(title: "打开 HAR…", symbol: "folder") { archive = HTTPArchive.open(core: core) },
                         .init(title: "清除请求", symbol: "trash", enabled: !active && !source.isEmpty, destructive: true, dividerBefore: true) {
                             Confirmation.ask(Self.clearQuestion) { clear() }
                         },
                         .init(title: "重载配置", symbol: "arrow.triangle.2.circlepath", enabled: core.state == .running && !core.reloading,
                               dividerBefore: true) { core.reload() },
                        ])
+        .modifier(ArchiveExport(archive: $exporting))
+        .background(HostWindow { if let window = $0 { core.breakpoints.window = window; core.shaping.window = window } })
+        .sheet(isPresented: $shapingShown) { NetworkConditionsSheet(current: core.shaping.current).environment(core) }
+        .sheet(isPresented: $breakpointsShown) {
+            BreakpointsSheet(suggestion: source.first { $0.id == selection }?.url.map { String($0.prefix { $0 != "?" }) }).environment(core)
+        }
+        .sheet(isPresented: Binding(get: { archive != nil }, set: { if !$0 { archive = nil } })) {
+            if let archive { ArchiveSheet(archive: archive).environment(core) }
+        }
         .sheet(isPresented: $mitmShown) {
             // A sheet from the fixed toolbar's menu (a popover needs the item it opened from).
             VStack(alignment: .trailing, spacing: 12) {

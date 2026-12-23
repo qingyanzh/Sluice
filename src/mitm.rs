@@ -335,6 +335,26 @@ pub async fn serve_tls<S: AsyncStream + 'static>(stream: S, router: Arc<Router>,
     serve_http(TokioIo::new(tls), session, h2).await
 }
 
+/// Sends a request a person wrote in the panel.
+pub async fn send(router: Arc<Router>, method: &str, url: &str, headers: &[(String, String)], body: Vec<u8>) -> Result<crate::conns::HttpExchange> {
+    let uri: http::Uri = url.parse().context("address")?;
+    let https = match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => false,
+        _ => bail!("an address starts with http:// or https://"),
+    };
+    let host = uri.host().ok_or_else(|| anyhow!("the address names no host"))?.trim_start_matches('[').trim_end_matches(']');
+    let target = Target::new(host, uri.port_u16().unwrap_or(if https { 443 } else { 80 }));
+    let mut request = Request::builder().method(method).uri(uri).body(()).context("request")?;
+    *request.headers_mut() = crate::breakpoint::header_map(headers)?;
+    let request = session::with_body(request, body);
+    let session = Session::new(router, ConnInfo::new(Proto::Http, None, None, 0), if https { "https" } else { "http" }, target);
+    Ok(session.send_once(request, SEND_MAX).await)
+}
+
+/// What is read of the answer to `send`: more than the inspector keeps.
+const SEND_MAX: usize = 64 << 20;
+
 /// Serves plain HTTP from a client (a proxy client, or a TUN flow to port 80); `pre` is what
 /// was already read from it.
 pub async fn serve_plain<S: AsyncStream + 'static>(stream: S, pre: Vec<u8>, router: Arc<Router>, target: Target, base: ConnInfo) -> Result<()> {

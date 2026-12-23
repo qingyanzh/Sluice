@@ -25,6 +25,12 @@ final class LiveFeed: ObservableObject {
 @MainActor
 @Observable
 final class Core {
+    /// Where the panel stops requests and responses (`Breakpoints`).
+    let breakpoints = Breakpoints()
+    /// The poor network the panel simulates (`NetworkShaping`).
+    let shaping = NetworkShaping()
+    /// The request others are compared with, chosen in the panel; kept though its row goes.
+    var compareBase: HTTPExchange?
     var updatingProxyChain = false
     enum State: Equatable {
         case stopped, starting, running

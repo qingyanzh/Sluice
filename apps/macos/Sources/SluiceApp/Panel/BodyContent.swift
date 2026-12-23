@@ -191,6 +191,8 @@ enum BodyContent: Equatable {
     case json(JSONNode)
     case graphQL(GraphQLRequest, JSONNode)
     case form([FormField])
+    /// Protocol Buffers without their schema, fields by number.
+    case protobuf(JSONNode)
     case image(Data)
     case text(String)
     case binary(Data)
@@ -201,6 +203,8 @@ enum BodyContent: Equatable {
         if body.isOpaque { return .opaque(body.encoding ?? "") }
         let type = headers.first { $0.name.lowercased() == "content-type" }?.value.lowercased() ?? ""
         if isImage(body.data, type: type) { return .image(body.data) }
+        // Before the text: a short message can be valid UTF-8.
+        if Protobuf.isType(type), !body.truncated, let node = Protobuf.isGRPC(type) ? Protobuf.readGRPC(body.data) : Protobuf.read(body.data) { return .protobuf(node) }
         guard let text = body.text else { return .binary(body.data) }
         if type.contains("x-www-form-urlencoded") { return .form(FormField.parse(text)) }
         // By its first character too: many servers send JSON as text/plain.

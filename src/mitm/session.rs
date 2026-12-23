@@ -2,9 +2,11 @@
 //! sent upstream, and its response takes the same way back.
 
 use super::*;
+use crate::breakpoint::{header_list, header_map, shared, Answer, Message, Phase};
 use crate::conns::HttpExchange;
 use crate::map_local::MapLocal;
 use crate::rewrite::Rejection;
+use crate::websocket::{Deflate, Messages, Reader};
 
 /// Largest body buffered for a `[Body Rewrite]`; a bigger one passes through unchanged.
 const MAX_REWRITE_BODY: usize = 8 * 1024 * 1024;
@@ -189,17 +191,116 @@ fn local_file(map: &MapLocal, rewrites: &Rewrites, url: &str, head: bool) -> Res
 }
 
 /// Passes on a `101` and relays the two upgraded connections from then on.
-fn switch_protocols(client: Option<hyper::upgrade::OnUpgrade>, mut response: Response<Incoming>) -> Response<Body> {
+/// Relays an upgraded connection; `heard` reads what each side sends (client, then origin).
+fn switch_protocols(client: Option<hyper::upgrade::OnUpgrade>, mut response: Response<Incoming>, heard: Option<[Reader; 2]>) -> Response<Body> {
     if let Some(client) = client {
         let origin = hyper::upgrade::on(&mut response);
         tokio::spawn(async move {
             if let (Ok(client), Ok(origin)) = (client.await, origin.await) {
-                let _ = crate::util::relay(&mut TokioIo::new(client), &mut TokioIo::new(origin)).await;
+                let (mut client, mut origin) = (TokioIo::new(client), TokioIo::new(origin));
+                let _ = match heard {
+                    Some([from_client, from_origin]) => crate::util::relay(&mut Heard(client, from_client), &mut Heard(origin, from_origin)).await,
+                    None => crate::util::relay(&mut client, &mut origin).await,
+                };
             }
         });
     }
     response.map(|_| Empty::new().map_err(|n| match n {}).boxed())
 }
+
+/// A stream whose incoming bytes a WebSocket reader sees too.
+struct Heard<T>(T, Reader);
+
+impl<T: AsyncRead + Unpin> AsyncRead for Heard<T> {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut TaskCx<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        let Heard(stream, reader) = self.get_mut();
+        let before = buf.filled().len();
+        let result = Pin::new(stream).poll_read(cx, buf);
+        if let Poll::Ready(Ok(())) = result {
+            reader.push(&buf.filled()[before..]);
+        }
+        result
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for Heard<T> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut TaskCx<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.get_mut().0).poll_write(cx, buf)
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut TaskCx<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().0).poll_flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut TaskCx<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.get_mut().0).poll_shutdown(cx)
+    }
+}
+
+/// The readers of a WebSocket's two directions, their messages listed with the request.
+fn hear(flow: &mut Flow, response: &HeaderMap) -> Option<[Reader; 2]> {
+    let text = |name| response.get(name).and_then(|value: &HeaderValue| value.to_str().ok()).unwrap_or_default();
+    if !text(header::UPGRADE).eq_ignore_ascii_case("websocket") {
+        return None;
+    }
+    let [client, origin] = Deflate::agreed(text(header::SEC_WEBSOCKET_EXTENSIONS));
+    let messages = flow.exchange.messages.insert(Messages::default()).clone();
+    flow.save();
+    Some([
+        Reader::new(true, messages.clone(), flow.exchange.request_body.clone(), client),
+        Reader::new(false, messages, flow.exchange.response_body.clone(), origin),
+    ])
+}
+
+/// A body at the speed the panel's network conditions leave it: each frame waits its turn.
+struct Paced {
+    inner: Body,
+    down: bool,
+    waiting: Option<(Pin<Box<tokio::time::Sleep>>, hyper::body::Frame<Bytes>)>,
+}
+
+impl hyper::body::Body for Paced {
+    type Data = Bytes;
+    type Error = hyper::Error;
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut TaskCx<'_>) -> Poll<Option<Result<hyper::body::Frame<Bytes>, hyper::Error>>> {
+        loop {
+            if let Some((sleep, _)) = &mut self.waiting {
+                std::task::ready!(std::future::Future::poll(sleep.as_mut(), cx));
+                return Poll::Ready(self.waiting.take().map(|(_, frame)| Ok(frame)));
+            }
+            let frame = match std::task::ready!(Pin::new(&mut self.inner).poll_frame(cx)) {
+                Some(Ok(frame)) => frame,
+                end => return Poll::Ready(end),
+            };
+            let wait = crate::conditions::shared().wait(self.down, frame.data_ref().map_or(0, Bytes::len));
+            self.waiting = Some((Box::pin(tokio::time::sleep(wait)), frame));
+        }
+    }
+    fn is_end_stream(&self) -> bool {
+        self.waiting.is_none() && self.inner.is_end_stream()
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        if self.waiting.is_some() {
+            hyper::body::SizeHint::default()
+        } else {
+            self.inner.size_hint()
+        }
+    }
+}
+
+fn paced(inner: Body, down: bool) -> Body {
+    Paced { inner, down, waiting: None }.boxed()
+}
+
+/// A request the panel's network conditions let fail: its connection closes, as a lost one's.
+#[derive(Debug)]
+struct Lost;
+
+impl std::fmt::Display for Lost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("failed by the panel's network conditions")
+    }
+}
+
+impl std::error::Error for Lost {}
 
 pub(super) fn full(b: Vec<u8>) -> Body {
     Full::new(Bytes::from(b)).map_err(|n| match n {}).boxed()
@@ -251,16 +352,103 @@ async fn rewrite_body(rewrites: &Rewrites, response: bool, url: &str, headers: &
     Ok(full(rewrites.rewrite_body(response, url, &bytes)))
 }
 
+/// Says how long the body is: hyper leaves the body out of a GET that does not.
+fn sized(headers: &mut HeaderMap, length: usize) {
+    headers.remove(header::TRANSFER_ENCODING);
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(length));
+}
+
+pub(super) fn with_body(request: Request<()>, body: Vec<u8>) -> Request<Body> {
+    let (mut parts, ()) = request.into_parts();
+    if body.is_empty() {
+        parts.headers.remove(header::CONTENT_LENGTH);
+    } else {
+        sized(&mut parts.headers, body.len());
+    }
+    Request::from_parts(parts, full(body))
+}
+
+/// The body to go on with: the one that came, or the one a person wrote in its place.
+fn replaced(before: Option<Vec<u8>>, after: Option<Vec<u8>>, headers: &mut HeaderMap, body: Body) -> Body {
+    match after {
+        Some(after) if before.as_ref() != Some(&after) => {
+            sized(headers, after.len());
+            full(after)
+        }
+        _ => body,
+    }
+}
+
+/// The response as a person left it at a breakpoint; `None` when they stopped it.
+async fn hold_response(flow: &Flow, mut parts: http::response::Parts, body: Body) -> Result<Option<Response<Body>>> {
+    let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
+    let message = Message {
+        method: flow.exchange.method.clone(),
+        url: flow.exchange.url.clone(),
+        status: Some(parts.status.as_u16()),
+        headers: header_list(&parts.headers),
+        body: bytes,
+    };
+    Ok(match shared().hold(Phase::Response, message.clone()).await {
+        Answer::Unchanged => Some(Response::from_parts(parts, body)),
+        Answer::Abort => None,
+        Answer::Changed(changed) => {
+            parts.status = StatusCode::from_u16(changed.status.unwrap_or(200))?;
+            if changed.headers != message.headers {
+                parts.headers = header_map(&changed.headers)?;
+            }
+            let body = replaced(message.body, changed.body, &mut parts.headers, body);
+            Some(Response::from_parts(parts, body))
+        }
+    })
+}
+
 impl Session {
     pub(super) fn new(router: Arc<Router>, base: ConnInfo, scheme: &'static str, default: Target) -> Self {
         router.scripts.bind(&router);
         Session { router, base, scheme, default, pool: Mutex::new(HashMap::new()) }
     }
 
+    /// Sends one request as a client's would be sent: rewritten, scripted, routed and listed.
+    /// Returns what came back; redirects are answers, not followed.
+    pub(super) async fn send_once(&self, req: Request<Body>, max: usize) -> HttpExchange {
+        let started = std::time::Instant::now();
+        let mut exchange = HttpExchange {
+            method: req.method().to_string(),
+            url: self.url_of(&req),
+            request_headers: crate::conns::header_pairs(req.headers()),
+            ..Default::default()
+        };
+        match self.forward(req).await {
+            Ok(response) => {
+                exchange.status = Some(response.status().as_u16());
+                exchange.response_headers = crate::conns::header_pairs(response.headers());
+                exchange.duration_ms = Some(started.elapsed().as_millis() as u64);
+                let mut body = observed(response.into_body(), exchange.response_body.clone());
+                // An endless stream is read for as long as a person would wait.
+                let read = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+                    let mut size = 0;
+                    while let Some(frame) = body.frame().await {
+                        size += frame?.data_ref().map_or(0, Bytes::len);
+                        if size > max {
+                            break;
+                        }
+                    }
+                    Ok::<_, hyper::Error>(())
+                });
+                if let Ok(Err(error)) = read.await {
+                    exchange.error = Some(error.to_string());
+                }
+            }
+            Err(error) => exchange.error = Some(crate::connection_failure::chain_text(&error)),
+        }
+        exchange
+    }
+
     pub(super) async fn handle(&self, req: Request<Body>) -> Result<Response<Body>> {
         match self.forward(req).await {
             Ok(r) => Ok(r),
-            Err(e) if e.is::<scripts::ScriptAbort>() => Err(e),
+            Err(e) if e.is::<scripts::ScriptAbort>() || e.is::<Lost>() => Err(e),
             Err(e) => {
                 debug!("MITM {}: {e:#}", self.default);
                 Ok(simple(StatusCode::BAD_GATEWAY, None))
@@ -310,6 +498,12 @@ impl Session {
                 return Err(error);
             }
         };
+        if !self.internal() && !is_upgrade(req.headers()) && shared().wants(&url, Phase::Request) {
+            req = match self.hold_request(req, &mut url).await? {
+                Some(req) => req,
+                None => return Ok(simple(StatusCode::FORBIDDEN, None)),
+            };
+        }
         let origin = Origin::of(&url)?;
         let upgraded = is_upgrade(req.headers()).then(|| hyper::upgrade::on(&mut req));
         let (parts, body) = self.upstream_request(&rewrites, &url, req, upgraded.is_some()).await?;
@@ -336,12 +530,24 @@ impl Session {
         }
         flow.save();
         // As sent upstream, after any body rewrite.
-        let body = observed(body, flow.exchange.request_body.clone());
+        let mut body = observed(body, flow.exchange.request_body.clone());
+        let conditions = if self.internal() { None } else { crate::conditions::shared().for_url(&flow.exchange.url) };
+        if let Some(conditions) = &conditions {
+            tokio::time::sleep(Duration::from_millis(conditions.latency_ms)).await;
+            if rand::random::<u32>() % 100 < u32::from(conditions.fail_percent) {
+                flow.decision.traffic.end();
+                flow.fail(Lost.to_string());
+                return Err(Lost.into());
+            }
+            body = paced(body, false);
+        }
         let Some(response) = self.send(&mut flow, parts, body).await? else { return Ok(simple(StatusCode::FORBIDDEN, None)) };
         if response.status() == StatusCode::SWITCHING_PROTOCOLS {
-            return Ok(switch_protocols(upgraded, response));
+            let heard = hear(&mut flow, response.headers());
+            return Ok(switch_protocols(upgraded, response, heard));
         }
-        self.deliver(flow, response).await
+        let response = self.deliver(flow, response).await?;
+        Ok(if conditions.is_some() { response.map(|body| paced(body, true)) } else { response })
     }
 
     /// Requests a script makes itself are not scripted again.
@@ -365,7 +571,7 @@ impl Session {
         let (mut parts, mut body) = req.into_parts();
         rewrites.rewrite_headers(false, url, &mut parts.headers);
         strip_hop(&mut parts.headers, upgrade);
-        if rewrites.has_body(true, url) || scripts::needs_response_body(&self.router, url) {
+        if rewrites.has_body(true, url) || scripts::needs_response_body(&self.router, url) || shared().wants(url, Phase::Response) {
             // So the response arrives uncompressed and can be rewritten.
             parts.headers.remove(header::ACCEPT_ENCODING);
         }
@@ -449,7 +655,36 @@ impl Session {
         if rewrites.has_body(true, &url) && !encoded {
             body = rewrite_body(&rewrites, true, &url, &mut parts.headers, body).await?;
         }
+        if !self.internal() && shared().wants(&url, Phase::Response) {
+            let Some(response) = hold_response(&flow, parts, body).await? else {
+                flow.fail("stopped at a breakpoint".into());
+                return Ok(simple(StatusCode::BAD_GATEWAY, None));
+            };
+            (parts, body) = response.into_parts();
+            flow.answered(parts.status, &parts.headers);
+        }
         Ok(Response::from_parts(parts, observed(body, flow.exchange.response_body)))
+    }
+
+    /// The request as a person left it at a breakpoint; `None` when they stopped it.
+    async fn hold_request(&self, req: Request<Body>, url: &mut String) -> Result<Option<Request<Body>>> {
+        let (mut parts, body) = req.into_parts();
+        let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
+        let message =
+            Message { method: parts.method.to_string(), url: url.clone(), status: None, headers: crate::conns::header_pairs(&parts.headers), body: bytes };
+        Ok(match shared().hold(Phase::Request, message.clone()).await {
+            Answer::Unchanged => Some(Request::from_parts(parts, body)),
+            Answer::Abort => None,
+            Answer::Changed(changed) => {
+                parts.method = http::Method::from_bytes(changed.method.as_bytes())?;
+                *url = changed.url;
+                if changed.headers != message.headers {
+                    parts.headers = header_map(&changed.headers)?;
+                }
+                let body = replaced(message.body, changed.body, &mut parts.headers, body);
+                Some(Request::from_parts(parts, body))
+            }
+        })
     }
 
     /// As `deliver`, for the response a request script gave instead of asking the origin.

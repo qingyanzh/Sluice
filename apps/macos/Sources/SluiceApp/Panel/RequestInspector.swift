@@ -212,6 +212,8 @@ struct RequestInspector: View {
     @State private var exchange: HTTPExchange?
     /// What a replay answered.
     @State private var replayNote: String?
+    @State private var editing = false
+    @State private var comparing = false
     /// The profile's rules, to place the matched rule (nil until read, or when they cannot be).
     @State private var profileRules: [RuleRow]?
 
@@ -253,7 +255,9 @@ struct RequestInspector: View {
             let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             profileRules = try? await core.browserRules(path: path, text: text)
         }
-        // The same two in the main menu's 请求 while this request is selected.
+        .sheet(isPresented: $comparing) { if let exchange, let base = core.compareBase { ExchangeDiffSheet(first: base, second: exchange) } }
+        .sheet(isPresented: $editing) { if let exchange { EditRequestSheet(draft: RequestDraft(exchange)) } }
+        // The same in the main menu's 请求 while this request is selected.
         .focusedSceneValue(\.exchangeCommands, exchangeCommands)
     }
 
@@ -263,6 +267,11 @@ struct RequestInspector: View {
         if let exchange, exchange.canReplay {
             set.set(.copyCurl) { copyText(exchange.curlCommand) }
             set.set(.replay) { Task { replayNote = await core.replay(exchange) } }
+        }
+        if let exchange {
+            set.set(.editRequest) { editing = true }
+            set.set(.compareBase, checked: core.compareBase == exchange) { core.compareBase = exchange }
+            set.set(.compare, enabled: core.compareBase != nil && core.compareBase != exchange) { comparing = true }
         }
         return set
     }
@@ -399,7 +408,7 @@ struct RequestInspector: View {
                 }
                 Menu {
                     RequestMenuItems(entries: collapsed(more)) { core.perform($0, filter: filter ?? { _ in }) }
-                    ContextCommands([.separator, .command(.copyCurl), .command(.replay)], exchangeCommands)
+                    ContextCommands([.separator, .command(.copyCurl), .command(.replay), .command(.editRequest), .separator, .command(.compareBase), .command(.compare)], exchangeCommands)
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu().actionHelp("更多", detail: "拷贝、筛选、路由追踪、解密与出口守护")
                 Spacer(minLength: 0)

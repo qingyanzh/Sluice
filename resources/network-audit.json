@@ -1415,19 +1415,6 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Core/HTTPExchange.swift": {
-      "owner": "HTTPExchange",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "network-request",
-          "replay",
-          "let (bytes, response) = try await session.bytes(for: request)",
-          1,
-          "e06b119a94e89f01f6a5093f0b3b70867d5ff85c2eab019479ebdca2830f434d"
-        ]
-      ]
-    },
     "apps/macos/Sources/SluiceApp/Core/LiveUpdates.swift": {
       "owner": "LiveUpdates",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3014,6 +3001,33 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/Breakpoints.swift": {
+      "owner": "Breakpoints",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "change",
+          "private func change(_ points: [Breakpoint]) { Task { await model.set(points) { core.api } } }",
+          1,
+          "8d0fa7d8644b1694b04f8fe6bc85e6b65e1a13f2544472b0dd78d1ce1deb0318"
+        ],
+        [
+          "async",
+          "send",
+          "private func send(_ held: HeldMessage, _ body: [String: Any]) { Task { _ = await model.answer(held, body, api: core.api) } }",
+          1,
+          "3781702ceeaf07ed7fced739922cfaedbda04bdba3fb5c0037016b54edbf48b7"
+        ],
+        [
+          "async",
+          "set",
+          "reading = Task { [weak self] in",
+          1,
+          "860e55c034341431d15a991c298afcad5638b228c2d23899470a219292867c05"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/CodeText.swift": {
       "owner": "CodeText",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3027,6 +3041,26 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/ExchangeDiff.swift": {
+      "owner": "ExchangeDiff",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "add",
+          ".task {",
+          1,
+          "73ecd7f10837701ed6a176945ed54c2648de4a92d5c76fc86a349bacf20f3d2e"
+        ],
+        [
+          "async",
+          "add",
+          "diff = await Task.detached(priority: .userInitiated) { ExchangeDiff(first, second) }.value",
+          1,
+          "13fe016463d065e92bf8d9d312d788c1125766e04528381fbe32299985e788a7"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/ExchangePane.swift": {
       "owner": "ExchangePane",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3037,6 +3071,19 @@
           ".task(id: \"\\(row.id)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
           "93160ce05d71dcc9a83fd97af44cb8d81d42c837be32d7f34730aba3f306b383"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/HTTPArchive.swift": {
+      "owner": "HTTPArchive",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "save",
+          "DispatchQueue.main.async { archive.save(redacting: redacting, core: core) }",
+          1,
+          "7e8029171bb33fe6d0f74e8c0c7147e444dd9fa513fac931f3cdf8489d3eacfe"
         ]
       ]
     },
@@ -3128,6 +3175,33 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/NetworkConditions.swift": {
+      "owner": "NetworkConditions",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "apply",
+          "Button(\"停止模拟\") { Task { await core.shaping.set(nil) { core.api } } }.glassButton().controlSize(.small)",
+          1,
+          "5206f94212e15080367c9fd38dc3de26703d6ed8f4e8828cdea1402ed7fcf2ad"
+        ],
+        [
+          "async",
+          "apply",
+          "Task { await core.shaping.set(conditions) { core.api }; if core.shaping.error == nil { dismiss() } }",
+          1,
+          "65b309db7f1312ebef6b9ed6d764a105ea58e26688235cc1a337036058d771e9"
+        ],
+        [
+          "async",
+          "set",
+          "keeping = Task { [weak self] in",
+          1,
+          "79b3882990d0813571e593acdd2b3cbfb168f0bbf37533ebae7e32da1ee7dce2"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/PanelView.swift": {
       "owner": "PanelView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3161,6 +3235,19 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/RequestDraft.swift": {
+      "owner": "RequestDraft",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "send",
+          "Task {",
+          1,
+          "f321848eea6285bd67e631fccb44a47230a73db1a3c3a778573c4027cdf97f9f"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/RequestInspector.swift": {
       "owner": "RequestInspector",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3185,6 +3272,19 @@
           "set.set(.replay) { Task { replayNote = await core.replay(exchange) } }",
           1,
           "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/RequestsTable.swift": {
+      "owner": "RequestsTable",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "apply",
+          "Task { exporting = await HTTPArchive.collect(rows, core: core) }",
+          1,
+          "070e9114df5706e16e0e924b6b88264371f2ee8fbe28defd96425edf98ddca95"
         ]
       ]
     },
@@ -5075,7 +5175,7 @@
           "switch_protocols",
           "tokio::spawn(async move {",
           1,
-          "dc8e5b4b47ecd8cb654cf707ecbb7f89d5d6a429d0d4aaa1bfa4dcbb069e5f8c"
+          "32272894d7313c7131eade644c39eab1768b3948ad472056dc724e11cb72de33"
         ]
       ]
     },

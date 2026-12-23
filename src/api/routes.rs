@@ -101,6 +101,8 @@ pub(super) async fn answer(method: &str, path: &str, query: &str, authorized: bo
             Ok(summary) => ok(format!("{{\"reloaded\":true,\"summary\":{}}}", json_str(&summary))),
             Err(e) => (BAD_REQUEST, error_json(&e).to_string()),
         },
+        ("GET", "/v1/breakpoints") => ok(crate::breakpoint::shared().json()),
+        ("GET", "/v1/conditions") => ok(crate::conditions::shared().json()),
         ("GET", "/v1/connections") => ok(recent_connections_json()),
         ("GET", "/v1/connections/active") => {
             let items: Vec<String> = crate::live::active().iter().map(|c| crate::live::conn_json(c)).collect();

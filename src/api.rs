@@ -653,6 +653,27 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         };
         return respond(&mut sock, status, &body).await;
     }
+    if (method, path) == ("POST", "/v1/requests/send") {
+        let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        let (status, body) = match read_body(&mut sock, &req, &buf[head_end..n], crate::breakpoint::MAX_BODY * 2).await? {
+            Some(data) => send_request(router, &data).await,
+            None => ("413 Payload Too Large", "{\"error\":\"body too large\"}".to_string()),
+        };
+        return respond(&mut sock, status, &body).await;
+    }
+    if method == "POST" && (matches!(path, "/v1/breakpoints" | "/v1/conditions") || path.starts_with("/v1/breakpoints/")) {
+        let head_end = buf[..n].windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        // A body as base64, with the message's head beside it.
+        let (status, body) = match read_body(&mut sock, &req, &buf[head_end..n], crate::breakpoint::MAX_BODY * 2).await? {
+            Some(data) if path == "/v1/conditions" => match crate::conditions::shared().set(&data) {
+                Ok(()) => ("200 OK", "{\"ok\":true}".to_string()),
+                Err(error) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
+            },
+            Some(data) => breakpoints(path, &data),
+            None => ("413 Payload Too Large", "{\"error\":\"body too large\"}".to_string()),
+        };
+        return respond(&mut sock, status, &body).await;
+    }
     if (method, path) == ("GET", "/v1/events") {
         return events(sock, query).await;
     }
@@ -668,6 +689,66 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 
     let (status, body) = routes::answer(method, path, query, caller_authorized, router, reloader).await?;
     respond(&mut sock, status, &body).await
+}
+
+/// The request's body, `start` being what arrived with its head; `None` when over `max`.
+async fn read_body(sock: &mut (impl tokio::io::AsyncRead + Unpin), head: &str, start: &[u8], max: usize) -> Result<Option<Vec<u8>>> {
+    let length: usize = head
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, value)| value.trim().parse().ok())
+        .unwrap_or(0);
+    if length > max {
+        return Ok(None);
+    }
+    let mut data = start.to_vec();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while data.len() < length {
+        let mut more = vec![0; (length - data.len()).min(65536)];
+        let read = tokio::time::timeout_at(deadline, sock.read(&mut more)).await??;
+        if read == 0 {
+            bail!("incomplete body");
+        }
+        data.extend_from_slice(&more[..read]);
+    }
+    Ok(Some(data))
+}
+
+/// `POST /v1/requests/send`: the exchange, as `GET /v1/connections/<id>/http` gives one.
+async fn send_request(router: Arc<crate::router::Router>, body: &[u8]) -> (&'static str, String) {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        method: String,
+        url: String,
+        headers: Vec<(String, String)>,
+        #[serde(default)]
+        base64: String,
+    }
+    let sent = async {
+        let body: Body = serde_json::from_slice(body).context("request")?;
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body.base64).context("body")?;
+        crate::mitm::send(router, &body.method, &body.url, &body.headers, bytes).await
+    };
+    match sent.await {
+        Ok(exchange) => ("200 OK", http_exchange_json(&exchange)),
+        Err(error) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
+    }
+}
+
+/// `POST /v1/breakpoints` sets them; `POST /v1/breakpoints/<id>` answers a held message.
+fn breakpoints(path: &str, body: &[u8]) -> (&'static str, String) {
+    let shared = crate::breakpoint::shared();
+    let result = match path.strip_prefix("/v1/breakpoints/").map(str::parse::<u64>) {
+        None => shared.set(body).map(|()| true),
+        Some(Ok(id)) => shared.answer(id, body),
+        Some(Err(_)) => Ok(false),
+    };
+    match result {
+        Ok(true) => ("200 OK", "{\"ok\":true}".to_string()),
+        Ok(false) => ("404 Not Found", "{\"error\":\"no longer held\"}".to_string()),
+        Err(error) => ("400 Bad Request", format!("{{\"error\":{}}}", json_str(&format!("{error:#}")))),
+    }
 }
 
 pub async fn serve(addr: String, reloader: Arc<Reloader>) -> Result<()> {
@@ -730,13 +811,14 @@ fn http_exchange_json(e: &crate::conns::HttpExchange) -> String {
     let pairs =
         |headers: &[(String, String)]| headers.iter().map(|(name, value)| format!("[{},{}]", json_str(name), json_str(value))).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{},\"scripts\":{}}}",
+        "{{\"method\":{},\"url\":{},\"request_headers\":[{}],\"status\":{},\"response_headers\":[{}],\"duration_ms\":{},\"error\":{},\"request_body\":{},\"response_body\":{},\"scripts\":{},\"messages\":{}}}",
         json_str(&e.method), json_str(&e.url), pairs(&e.request_headers),
         e.status.map_or("null".to_string(), |s| s.to_string()), pairs(&e.response_headers),
         e.duration_ms.map_or("null".to_string(), |d| d.to_string()), json_opt(e.error.as_deref()),
         body_preview_json(&e.request_body.snapshot(), &e.request_headers),
         body_preview_json(&e.response_body.snapshot(), &e.response_headers),
         serde_json::to_string(&e.scripts).unwrap(),
+        e.messages.as_ref().map_or("null".to_string(), |messages| messages.json().to_string()),
     )
 }
 
