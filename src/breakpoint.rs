@@ -303,6 +303,23 @@ pub fn header_map(headers: &[(String, String)]) -> Result<http::HeaderMap> {
     Ok(map)
 }
 
+/// `original` with what a person changed. A header left alone keeps its bytes: a value that is not
+/// UTF-8 was shown to them as text, and that text is not the value.
+pub fn edited_headers(original: &http::HeaderMap, edited: &[(String, String)]) -> Result<http::HeaderMap> {
+    let shown = header_list(original);
+    let mut kept: Vec<_> = shown.iter().zip(original.values()).map(Some).collect();
+    let mut map = http::HeaderMap::new();
+    for pair in edited {
+        let same = kept.iter_mut().find(|slot| slot.is_some_and(|((name, text), _)| name.eq_ignore_ascii_case(&pair.0) && *text == pair.1));
+        let value = match same.and_then(Option::take) {
+            Some((_, value)) => value.clone(),
+            None => http::HeaderValue::from_bytes(pair.1.as_bytes()).context("header value")?,
+        };
+        map.append(http::HeaderName::from_bytes(pair.0.as_bytes()).context("header name")?, value);
+    }
+    Ok(map)
+}
+
 /// Tests that set the shared breakpoints or network conditions take turns.
 #[cfg(test)]
 pub(crate) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -397,6 +414,23 @@ mod tests {
         drop(places);
         assert!(place().is_some());
         assert_eq!(points.0.lock().places, 0);
+    }
+
+    #[test]
+    fn only_a_changed_header_is_written_anew() {
+        let mut original = http::HeaderMap::new();
+        let raw = http::HeaderValue::from_bytes(b"caf\xe9").unwrap();
+        original.append("x-raw", raw.clone());
+        original.append("x-twice", "1".parse().unwrap());
+        original.append("x-twice", "2".parse().unwrap());
+        let mut edited = header_list(&original);
+        edited[2].1 = "3".into();
+        edited.push(("X-New".into(), "é".into()));
+        let map = edited_headers(&original, &edited).unwrap();
+        assert_eq!(map["x-raw"], raw, "not the text it was shown as");
+        assert_eq!(map.get_all("x-twice").iter().collect::<Vec<_>>(), ["1", "3"]);
+        assert_eq!(map["x-new"].as_bytes(), "é".as_bytes());
+        assert_eq!(map.len(), 4);
     }
 
     #[tokio::test]

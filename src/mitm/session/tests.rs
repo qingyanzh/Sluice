@@ -598,6 +598,39 @@ async fn a_message_at_a_breakpoint_goes_on_as_a_person_left_it() {
     shared().set(br#"{"points":[]}"#).unwrap();
 }
 
+/// What the inspector shows of a header is cut; what goes on is not.
+#[tokio::test]
+async fn headers_nobody_changed_leave_a_breakpoint_whole() {
+    let _turn = crate::breakpoint::TURN.lock().await;
+    let mut url = "http://long.example/a".to_string();
+    shared().set(br#"{"points":[{"pattern":"long.example","request":true}]}"#).unwrap();
+    let long = "c".repeat(6000);
+    let request =
+        Request::get(&url).header("cookie", &long).header("x-raw", HeaderValue::from_bytes(b"\xe9").unwrap()).header("x-a", "1").body(full(vec![])).unwrap();
+    let held_url = url.clone();
+    let person = async {
+        loop {
+            let list: serde_json::Value = serde_json::from_str(&shared().json()).unwrap();
+            if let Some(held) = list["held"].as_array().unwrap().iter().find(|held| held["url"] == held_url) {
+                let mut headers = held["headers"].clone();
+                headers[2][1] = "2".into();
+                let answer = serde_json::json!({"action": "continue", "headers": headers}).to_string();
+                assert!(shared().answer(held["id"].as_u64().unwrap(), answer.as_bytes()).unwrap());
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let place = shared().place(&url, Phase::Request).unwrap();
+    let (paused, ()) = tokio::join!(hold_request(place, request, &mut url), person);
+    let request = paused.unwrap().unwrap();
+    assert_eq!(
+        (request.headers()["cookie"].len(), request.headers()["x-raw"].as_bytes(), &request.headers()["x-a"]),
+        (6000, &b"\xe9"[..], &"2".parse().unwrap())
+    );
+    shared().set(br#"{"points":[]}"#).unwrap();
+}
+
 /// The app sent these itself: the system refused every `http://` address, dropped a GET's body and
 /// followed redirects.
 #[tokio::test]

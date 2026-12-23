@@ -4,7 +4,7 @@
 mod answered;
 
 use super::*;
-use crate::breakpoint::{header_list, header_map, shared, Answer, Message, Phase, Place};
+use crate::breakpoint::{edited_headers, header_list, shared, Answer, Message, Phase, Place};
 use crate::conns::HttpExchange;
 use crate::map_local::MapLocal;
 use crate::rewrite::Rejection;
@@ -390,8 +390,7 @@ fn replaced(before: Option<Vec<u8>>, after: Option<Vec<u8>>, headers: &mut Heade
 async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) -> Result<Option<Request<Body>>> {
     let (mut parts, body) = req.into_parts();
     let (bytes, body) = bounded(body, crate::breakpoint::MAX_BODY).await.context("body")?;
-    let message =
-        Message { method: parts.method.to_string(), url: url.clone(), status: None, headers: crate::conns::header_pairs(&parts.headers), body: bytes };
+    let message = Message { method: parts.method.to_string(), url: url.clone(), status: None, headers: header_list(&parts.headers), body: bytes };
     Ok(match place.hold(message.clone()).await {
         Answer::Unchanged => Some(Request::from_parts(parts, body)),
         Answer::Abort => None,
@@ -399,7 +398,7 @@ async fn hold_request(place: Place<'_>, req: Request<Body>, url: &mut String) ->
             parts.method = http::Method::from_bytes(changed.method.as_bytes())?;
             *url = changed.url;
             if changed.headers != message.headers {
-                parts.headers = header_map(&changed.headers)?;
+                parts.headers = edited_headers(&parts.headers, &changed.headers)?;
             }
             let body = replaced(message.body, changed.body, &mut parts.headers, body);
             Some(Request::from_parts(parts, body))
@@ -423,7 +422,7 @@ async fn hold_response(flow: &Flow, place: Place<'_>, mut parts: http::response:
         Answer::Changed(changed) => {
             parts.status = StatusCode::from_u16(changed.status.unwrap_or(200))?;
             if changed.headers != message.headers {
-                parts.headers = header_map(&changed.headers)?;
+                parts.headers = edited_headers(&parts.headers, &changed.headers)?;
             }
             let body = replaced(message.body, changed.body, &mut parts.headers, body);
             Some(Response::from_parts(parts, body))
