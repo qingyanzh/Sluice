@@ -26,6 +26,13 @@
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
+          "async",
+          "actions",
+          "Button(\"解除断网保护\") { Task { await core.releaseKillSwitch() } }.glassButton()",
+          1,
+          "b15dca77cfe0129c6645e4bfeed7402269c63fcf5d73a3a15f75acdfbc0d2172"
+        ],
+        [
           "system-write",
           "actions",
           "Button(\"关闭系统代理\") { core.setSystemProxy(false) }.glassButton().disabled(!core.canRequestTakeover)",
@@ -1309,6 +1316,13 @@
       "owner": "Core",
       "lifecycle": "control/config generation; takeover state machine; background requests use NetworkGate",
       "sites": [
+        [
+          "async",
+          "finishAdoptedTakeover",
+          "Task {",
+          1,
+          "7e6e11c4032f948c3f8498956a60291129451cbff813614aaff3b7b67e6beb3e"
+        ],
         [
           "async",
           "recoverTakeover",
@@ -3000,6 +3014,45 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/Panel/CodeText.swift": {
+      "owner": "CodeText",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "callback",
+          "show",
+          "DispatchQueue.main.async { if binding.wrappedValue != count { binding.wrappedValue = count } }",
+          1,
+          "2d2f695ee20701e2df7cb0468b3a2caafebd455118f9f51ec1446aacd5d72332"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/ExchangePane.swift": {
+      "owner": "ExchangePane",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "file",
+          ".task(id: \"\\(row.id)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
+          1,
+          "93160ce05d71dcc9a83fd97af44cb8d81d42c837be32d7f34730aba3f306b383"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Panel/JSONTree.swift": {
+      "owner": "JSONTree",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "async",
+          "add",
+          ".task(id: current) {",
+          1,
+          "3ff02e7e31d913502c5bb5b9eb18e59c2700e596628ad2218a1bd18bdd5491fc"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/Panel/NativeLogTable.swift": {
       "owner": "NativeLogTable",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3124,7 +3177,7 @@
           "position",
           ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
-          "cc9e2571adcb216174ecb6f4df1726185f50d1711232a00d27a39da1caf42fb0"
+          "675ede53b193321dee303a4ad1edb6da924d810d6490e27e0e7b5e2466c0a09c"
         ],
         [
           "async",
@@ -4969,6 +5022,13 @@
           "tasks.spawn(tun::serve_lan_dns(socket, fake.clone(), handle.clone()));",
           1,
           "5c235bb501ccc37403b77454ac9fc0f778dc2ce4a9636d2cdcb619d485f59849"
+        ],
+        [
+          "async",
+          "start_tun",
+          "tokio::spawn(async move {",
+          1,
+          "28fdb8fa53319393676e4b123ce8871a687638c12ddc4f363519286b630c95fb"
         ],
         [
           "socket-create",

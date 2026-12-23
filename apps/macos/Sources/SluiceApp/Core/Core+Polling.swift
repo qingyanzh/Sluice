@@ -475,10 +475,12 @@ extension Core {
                     await restoreRoutingPreferences(api)
                     guard !Task.isCancelled, state == .starting else { return }
                     state = .running
+                    if privileged { withdrawHeldKillSwitch() }
                     let listening = runningSummary ?? summary
                     events.post(NoticeCatalog.proxyListening(http: listening.httpListen, socks: listening.socksListen))
                     await refreshProblems(api)
                     refreshSystemProxy()
+                    finishAdoptedTakeover()
                     // A kill switch kept from before (quit, reboot) must not block a run that does not want it.
                     Task { await self.refreshKillSwitchStatus(); await self.syncKillSwitch(); await self.refreshGuardStatus() }
                 }

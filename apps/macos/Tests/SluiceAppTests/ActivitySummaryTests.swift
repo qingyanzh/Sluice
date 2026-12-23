@@ -73,8 +73,8 @@ import XCTest
 
     func testEveryActionComesWithANextStepThatDoesNotRepeatItsButton() {
         let cases = [facts(.failed("x")), facts(.stopped) { $0.proxyWithoutCore = true },
-                     facts(.stopped) { $0.hasNodes = false }, facts { $0.takingOver = false }]
-        let buttons = ["启动 Sluice", "关闭系统代理", "添加订阅", "添加节点", "查看订阅"]
+                     facts(.stopped) { $0.hasNodes = false }, facts(.stopped) { $0.heldOffline = true }, facts { $0.takingOver = false }]
+        let buttons = ["启动 Sluice", "关闭系统代理", "添加订阅", "添加节点", "查看订阅", "解除断网保护", "开启增强模式"]
         for f in cases {
             let s = ActivitySummary.make(f)
             XCTAssertNotNil(s.action)
@@ -88,6 +88,16 @@ import XCTest
         XCTAssertEqual(s.verdict, .problem)
         XCTAssertEqual(s.basis, "端口 7890 已被占用")
         XCTAssertEqual(s.action, .startCore)
+    }
+
+    /// The page said "not taking over" while the kill switch kept the whole Mac offline.
+    func testAHeldKillSwitchSaysWhyNothingConnects() {
+        for f in [facts(.stopped) { $0.heldOffline = true }, facts(.failed("x")) { $0.heldOffline = true }] {
+            let s = ActivitySummary.make(f)
+            XCTAssertEqual(s.title, "断网保护已阻止联网")
+            XCTAssertEqual(s.verdict, .problem)
+            XCTAssertEqual(s.action, .endHold)
+        }
     }
 
     func testAProxyPointingAtNothingAsksToStartTheCore() {

@@ -404,7 +404,8 @@ final class Core {
     var canBeginTakeover: Bool { !discovering && !settingSystemProxy && !settingEnhancedMode && !restarting && !reloading && !validatingStart && state != .starting && !updatingProxyChain && !changingMode && !changingGlobalRoute && switchingProfile == nil }
     var canToggleTakeover: Bool { canBeginTakeover && pendingTakeover == nil }
     var canRequestTakeover: Bool { attachment == nil && (takeoverWorker != nil || canToggleTakeover) }
-    var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged && systemProxyOn }
+    /// By the tunnel alone, which carries the traffic whether or not the system proxy names Sluice.
+    var enhancedModeOn: Bool { state == .running && (runningSummary ?? summary).enhancedMode && privileged }
     var displayedSystemProxyOn: Bool { pendingTakeover.map { $0.target != .off } ?? systemProxyOn }
     var displayedEnhancedModeOn: Bool { pendingTakeover.map { $0.target == .enhanced } ?? enhancedModeOn }
     var displayedCoreState: State {
@@ -740,6 +741,10 @@ final class Core {
             state = .running; pollTask = Task { await self.poll() }; return
         }
         let helperPID = (try? await HelperClient.status()) ?? 0
+        // Kept from before (a quit that kept it, a crash, a reboot), it holds the whole Mac offline
+        // until a core runs: known from the first moment, not once one does.
+        await refreshKillSwitchStatus()
+        if helperPID <= 0 { announceHeldKillSwitch(quietly: true) }
         // A core the previous app instance left running (it crashed or was force-quit) keeps the
         // proxy the user turned on: take it over instead of restarting it, when it runs this
         // profile and answers on its control API.

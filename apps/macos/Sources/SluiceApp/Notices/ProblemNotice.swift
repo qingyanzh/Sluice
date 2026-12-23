@@ -19,19 +19,28 @@ struct ProblemNoticeView: View {
     @PrivacySetting private var privacy
 
     var body: some View {
+        Group {
+            // The raw error takes the room the window has and scrolls inside its card; without one
+            // the dialog is as tall as its words.
+            if let detail = privacy.redact(notice.notice.detail) {
+                content(detail).resizableSheet(width: 600, minWidth: 460, minHeight: 360, idealHeight: 440)
+            } else { content(nil).fittedSheet(width: 480) }
+        }
+        // It reports; it holds nothing unsaved. A sheet refuses to let the app quit otherwise.
+        .background(HostWindow { $0?.preventsApplicationTerminationWhenModal = false })
+    }
+
+    private func content(_ detail: String?) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             header
             remedy
-            // The raw error takes the room the window has: no blank band under a short one, and a
-            // long one scrolls inside its card down to the smallest window.
-            if let detail = privacy.redact(notice.notice.detail) { details(detail) } else { Spacer(minLength: 0) }
+            if let detail { details(detail) }
             HStack(spacing: 8) {
                 Button("查看日志", systemImage: "doc.text.magnifyingglass", action: showLogs).glassButton()
                 Spacer()
                 Button("好", action: dismiss).keyboardShortcut(.defaultAction).glassButton(prominent: true)
             }
         }
-        .resizableSheet(width: 600, minWidth: 460, minHeight: 360, idealHeight: 440)
     }
 
     /// `SheetHeader`'s layout with the tile in the warning tone: the dialog says something went

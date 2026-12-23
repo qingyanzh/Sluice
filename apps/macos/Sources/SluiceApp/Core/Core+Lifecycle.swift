@@ -178,6 +178,7 @@ extension Core {
         logTail = CoreLogTail(); logSessionID = UUID()
         state = .starting
         rootStarted(pid: pid, log: HelperClient.coreLogPath, viaHelper: true)
+        if status.enhancedMode == true { proxyClaimed = true }
         appendLog(level: "APP", message: "took over core \(pid) that kept running after the app ended")
         events.post(NoticeCatalog.coreAttached)
         return true
@@ -415,7 +416,7 @@ extension Core {
             if startupNotice == nil { notice.raw = startupError }
             if attachment == nil {
                 ReportCenter.shared.coreExited(status: statusKnown ? code : nil, reason: startupError)
-                announceHeldKillSwitch()
+                announceHeldKillSwitch(quietly: enhancedEndedUnexpectedly)
             }
             if notice.code == .listenInUse, let port = fatalProblem?.port {
                 // Names the program that holds the port before saying so.

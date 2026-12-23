@@ -386,11 +386,20 @@ extension Core {
     }
 
     /// The kill switch is on but no enhanced core carries traffic: say so, with the way out.
-    func announceHeldKillSwitch() {
+    ///
+    /// `quietly`: an event only, for a core about to be started again by itself. A dialog over the
+    /// window would be out of date seconds later, and is for a restart that failed.
+    func announceHeldKillSwitch(quietly: Bool = false) {
         let carrying = state == .running && privileged
         guard EgressGuardState.shared.killSwitchOn, !carrying else { return }
         appendLog(level: "WARN", message: "enhanced mode is not running; egress guard kill switch kept on")
-        report(NoticeCatalog.killSwitchHeld)
+        if quietly { events.post(NoticeCatalog.killSwitchHeld) } else { report(NoticeCatalog.killSwitchHeld) }
+    }
+
+    /// Enhanced mode is back: what said it was not running is no longer so.
+    func withdrawHeldKillSwitch() {
+        events.remove([.killSwitchHeld])
+        if problemNotice?.notice.code == .killSwitchHeld { problemNotice = nil }
     }
 
     func refreshKillSwitchStatus() async {

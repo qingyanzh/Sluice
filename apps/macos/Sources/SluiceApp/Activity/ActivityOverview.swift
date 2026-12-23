@@ -75,11 +75,13 @@ extension Verdict {
 /// verdict as `NetworkVerdictPresentation`, the core's problem board); it adds no judgement of
 /// its own.
 struct ActivitySummary: Equatable {
-    enum Action: Equatable { case startCore, turnOnProxy, addSubscription }
+    enum Action: Equatable { case startCore, turnOnProxy, addSubscription, endHold }
 
     struct Facts: Equatable {
         var state: Core.State
         var proxyWithoutCore = false
+        /// The kill switch is on and no core runs: nothing on this Mac gets out.
+        var heldOffline = false
         var takingOver = false
         var takeoverTitle = ""
         var hasNodes = true
@@ -103,7 +105,7 @@ struct ActivitySummary: Equatable {
         var failing = 0
 
         static func == (a: Facts, b: Facts) -> Bool {
-            a.state == b.state && a.proxyWithoutCore == b.proxyWithoutCore && a.takingOver == b.takingOver
+            a.state == b.state && a.proxyWithoutCore == b.proxyWithoutCore && a.heldOffline == b.heldOffline && a.takingOver == b.takingOver
                 && a.takeoverTitle == b.takeoverTitle && a.hasNodes == b.hasNodes && a.network == b.network
                 && a.problems.map(\.title) == b.problems.map(\.title) && a.problems.map(\.error) == b.problems.map(\.error)
                 && a.mode == b.mode && a.exit == b.exit && a.profile == b.profile && a.listening == b.listening
@@ -140,6 +142,12 @@ struct ActivitySummary: Equatable {
     }
 
     private static func conclusion(_ f: Facts) -> ActivitySummary {
+        if f.heldOffline {
+            var why = L("增强模式未运行，本机应用无法联网")
+            if case .failed(let reason) = f.state { why += " · " + reason }
+            return .init(title: L("断网保护已阻止联网"), basis: why, verdict: .problem, action: .endHold,
+                         next: L("解除后所有应用恢复直连，受守护的应用也会以真实 IP 连接"))
+        }
         if case .failed(let why) = f.state {
             return .init(title: L("内核出错"), basis: why, verdict: .problem, action: .startCore, next: L("详细原因见日志页"))
         }
@@ -375,6 +383,7 @@ extension Core {
     func activityFacts(problems: [AppEvent], failing: Int = 0, privacy: PrivacyDisplay) -> ActivitySummary.Facts {
         ActivitySummary.Facts(
             state: state, proxyWithoutCore: proxyWithoutCore,
+            heldOffline: EgressGuardState.shared.killSwitchOn && !isActive && pendingTakeover == nil,
             takingOver: displayedSystemProxyOn || displayedEnhancedModeOn, takeoverTitle: takeoverDescription.title,
             hasNodes: hasNodes, network: networkVerdict,
             problems: problems.map { ($0.title(privacy), $0.level != .warning) },
@@ -404,6 +413,7 @@ extension Core {
 struct ActivityConclusion: View {
     @Environment(Core.self) private var core
     @ObservedObject var events: AppEvents
+    @ObservedObject private var guardState = EgressGuardState.shared
     @Binding var pane: Pane?
     @Binding var nodesIntent: NodesIntent?
     /// The targets that keep failing, held as rows by the page (`ActivityFacts.FailingHold`).
@@ -525,7 +535,7 @@ struct ActivityConclusion: View {
     /// Traffic not taken over is said even when other problems lead: the conclusion only
     /// says it when nothing else is wrong, which hid it behind any problem.
     private func untakenRow(_ summary: ActivitySummary) -> Bool {
-        summary.action != .turnOnProxy && summary.action != .startCore && core.state == .running
+        summary.action != .turnOnProxy && summary.action != .startCore && summary.action != .endHold && core.state == .running
             && !(core.displayedSystemProxyOn || core.displayedEnhancedModeOn) && !core.proxyWithoutCore
     }
 
@@ -563,6 +573,9 @@ struct ActivityConclusion: View {
         case .addSubscription:
             // One button (4: at most one in the lead); a single node is added from the nodes page.
             Button("添加订阅…") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
+        case .endHold:
+            Button("解除断网保护") { Task { await core.releaseKillSwitch() } }.glassButton()
+            Button("开启增强模式") { core.requestEnhancedMode(true) }.glassButton(prominent: true).disabled(!core.canRequestTakeover)
         case nil:
             EmptyView()
         }

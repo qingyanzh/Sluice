@@ -80,6 +80,9 @@ enum KillSwitch {
         # miss the listener's SYN-ACK and let the rule below block it.
         pass out quick on lo0 proto { tcp, udp } all flags any no state
         \(pass)pass out quick proto { tcp, udp } to <sluice_local>
+        # The line above takes only a connection's first packet from here. A listener's answer to
+        # one opened from the network (SSH, file sharing, this Mac's own proxy) is no such packet.
+        pass out quick proto tcp to <sluice_local> flags any no state
         # A web login while it lasts (empty otherwise; see `captiveAnchor`).
         anchor "captive" all
         block return out quick proto { tcp, udp } all
