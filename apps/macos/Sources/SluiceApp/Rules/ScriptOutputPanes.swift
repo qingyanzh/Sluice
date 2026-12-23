@@ -116,7 +116,7 @@ struct ScriptResultPane: View {
     @ViewBuilder private func effects(_ trial: ScriptTrial) -> some View {
         list(L("写入的数据（未保存）"), trial.writes.map { "\($0.key) = \($0.value ?? L("（删除）"))" })
         list(L("通知（未发送）"), trial.notifications.map { [$0.title, $0.subtitle, $0.body].filter { !$0.isEmpty }.joined(separator: " · ") })
-        list(L("网络请求"), trial.requests.map { "\($0.method) \($0.url) · \($0.sent ? L("已发出") : L("未发出"))" })
+        list(L("网络请求"), trial.requests.map(Self.words))
         list(L("更改（未执行）"), trial.changes.map(Self.words))
     }
     @ViewBuilder private func list(_ title: String, _ items: [String]) -> some View {
@@ -128,6 +128,10 @@ struct ScriptResultPane: View {
             Text(verbatim: privacy.redact(text.trimmingCharacters(in: .newlines))).font(DS.code).foregroundStyle(DS.ink).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+    /// Whether it went out, and why there was no answer when there was none.
+    static func words(_ request: ScriptTrial.Attempt) -> String {
+        ["\(request.method) \(request.url)", request.sent ? L("已发出") : L("未发出"), request.error.flatMap(CoreReason.text)].compactMap { $0 }.joined(separator: " · ")
     }
     static func words(_ change: ScriptTrial.Change) -> String {
         switch change.operation {

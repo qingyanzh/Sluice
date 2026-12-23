@@ -125,6 +125,15 @@ final class ScriptTrialTests: XCTestCase {
         XCTAssertEqual(large.script["max-size"], "4000000")
     }
 
+    /// A request the kernel refused did not go out, and the line says why.
+    @MainActor func testARefusedRequestIsNotCalledSent() throws {
+        func line(_ json: String) throws -> String { ScriptResultPane.words(try JSONDecoder().decode(ScriptTrial.Attempt.self, from: Data(json.utf8))) }
+        XCTAssertEqual(try line(#"{"method":"GET","url":"http://a.test/","sent":false,"error":"script target is loopback, link-local or reserved"}"#),
+                       "GET http://a.test/ · 未发出 · 脚本不能访问本机、链路本地或保留地址")
+        XCTAssertEqual(try line(#"{"method":"GET","url":"http://a.test/","sent":true,"error":null}"#), "GET http://a.test/ · 已发出")
+        XCTAssertEqual(try line(#"{"method":"GET","url":"http://a.test/","sent":true}"#), "GET http://a.test/ · 已发出", "an older core")
+    }
+
     func testASampleSaysWhichFieldCannotBeRead() {
         var sample = ScriptSample()
         XCTAssertNil(sample.problem(for: .httpResponse))

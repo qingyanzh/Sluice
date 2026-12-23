@@ -64,7 +64,10 @@ struct Write {
 struct Attempt {
     method: String,
     url: String,
+    /// The request itself went out. False too when it was refused or no connection was made.
     sent: bool,
+    /// Why there was no answer.
+    error: Option<String>,
 }
 #[derive(Serialize)]
 struct Change {
@@ -120,14 +123,27 @@ impl Trial {
         }
         Some(possible)
     }
-    /// Notes a `$httpClient` request; the reason it is refused, if it is.
-    pub fn request(&self, method: &str, options: &str) -> Option<&'static str> {
+    /// Notes a `$httpClient` request, by the number it returns; or the reason it is refused.
+    pub fn request(&self, method: &str, options: &str) -> Result<usize, &'static str> {
+        let refusal = (!self.network).then_some("network access is off in this trial run");
         let url = serde_json::from_str::<Value>(options).ok().and_then(|o| o["url"].as_str().map(|u| u.chars().take(2048).collect::<String>()));
         let mut effects = self.effects.lock();
         if effects.requests.len() < MAX_EFFECTS {
-            effects.requests.push(Attempt { method: method.into(), url: url.unwrap_or_default(), sent: self.network });
+            effects.requests.push(Attempt { method: method.into(), url: url.unwrap_or_default(), sent: false, error: refusal.map(Into::into) });
+            return refusal.map_or(Ok(effects.requests.len() - 1), Err);
         }
-        (!self.network).then_some("network access is off in this trial run")
+        // Past the list: a number nothing is noted under.
+        refusal.map_or(Ok(usize::MAX), Err)
+    }
+    pub fn sent(&self, request: usize) {
+        if let Some(attempt) = self.effects.lock().requests.get_mut(request) {
+            attempt.sent = true;
+        }
+    }
+    pub fn answered(&self, request: usize, answer: &Value) {
+        if let Some(attempt) = self.effects.lock().requests.get_mut(request) {
+            attempt.error = answer["error"].as_str().map(Into::into);
+        }
     }
 }
 

@@ -210,14 +210,26 @@ impl Bridge for LocalBridge {
             let _ = self.sender.send((id, json!({"error":"too many HTTP requests","response":null,"data":null})));
             return;
         }
-        if let Some(refusal) = self.trial.as_ref().and_then(|trial| trial.request(&method, &options)) {
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
-            let _ = self.sender.send((id, json!({"error":refusal,"response":null,"data":null})));
-            return;
-        }
+        let noted = match self.trial.as_ref().map(|trial| (trial.clone(), trial.request(&method, &options))) {
+            Some((_, Err(refusal))) => {
+                self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                let _ = self.sender.send((id, json!({"error":refusal,"response":null,"data":null})));
+                return;
+            }
+            Some((trial, Ok(request))) => Some((trial, request)),
+            None => None,
+        };
         let (tx, router, cookies, in_flight) = (self.sender.clone(), self.router.clone(), self.cookies.clone(), self.in_flight.clone());
         let task = self.handle.spawn(async move {
-            let result = http_client::request(router, &method, &options, cookies).await;
+            let sent = || {
+                if let Some((trial, request)) = &noted {
+                    trial.sent(*request);
+                }
+            };
+            let result = http_client::request(router, &method, &options, cookies, &sent).await;
+            if let Some((trial, request)) = &noted {
+                trial.answered(*request, &result);
+            }
             in_flight.fetch_sub(1, Ordering::AcqRel);
             let _ = tx.send((id, result));
         });
