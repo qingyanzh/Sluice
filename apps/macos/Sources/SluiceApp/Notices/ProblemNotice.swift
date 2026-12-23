@@ -35,10 +35,10 @@ struct ProblemNoticeView: View {
             header
             remedy
             if let detail { details(detail) }
-            HStack(spacing: 8) {
+            SheetButtons {
                 Button("查看日志", systemImage: "doc.text.magnifyingglass", action: showLogs).glassButton()
-                Spacer()
-                Button("好", action: dismiss).keyboardShortcut(.defaultAction).glassButton(prominent: true)
+            } buttons: {
+                SheetMainButton("好", action: dismiss)
             }
         }
     }
@@ -47,7 +47,7 @@ struct ProblemNoticeView: View {
     /// wrong before a word is read.
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            IconTile(symbol: "exclamationmark.triangle", on: true, size: 36, tone: Verdict.attention.color)
+            IconTile(symbol: Verdict.attention.mark, on: true, size: 36, tone: Verdict.attention.color)
             VStack(alignment: .leading, spacing: 4) {
                 Text(privacy.redact(notice.notice.title)).font(DS.toolbarTitle).fixedSize(horizontal: false, vertical: true)
                 Text("Sluice 未能完成此步骤，网络可能仍处于接管状态").font(DS.body).foregroundStyle(DS.ink2)

@@ -135,7 +135,7 @@ struct GroupConfigSheet: View {
             // What the chosen type does, and when to pick it, under the title.
             // What a group is; how this type chooses is said once, under 类型 (it was said three
             // times: here, under the type and over the members).
-            SheetHeader(icon: "square.stack.3d.up", title: title,
+            SheetHeader(icon: Symbols.group, title: title,
                         detail: "从成员中选出流量的出口，保存后写入当前配置", trailing: summary)
             // Aligned by their labels (by their bottoms, the name's label sat 22 pt lower).
             HStack(alignment: .top, spacing: 12) {
@@ -211,11 +211,11 @@ struct GroupConfigSheet: View {
     }
 
     private var candidates: [Candidate] {
-        let builtIn = [Outbound.direct, Outbound.reject].map { Candidate(id: $0, title: Outbound.title($0), detail: $0, symbol: Outbound.isDirect($0) ? "arrow.right" : "nosign") }
+        let builtIn = [Outbound.direct, Outbound.reject].map { Candidate(id: $0, title: Outbound.title($0), detail: $0, symbol: Outbound.isDirect($0) ? Symbols.direct : "nosign") }
         let local = policies.filter { !Outbound.isBuiltIn($0) && $0 != group.name }.map {
-            Candidate(id: $0, title: $0, detail: chains.contains($0) ? "链路节点" : localGroups.contains($0) ? "策略组" : "本地节点", symbol: chains.contains($0) ? "link" : localGroups.contains($0) ? "square.stack.3d.up" : "server.rack")
+            Candidate(id: $0, title: $0, detail: chains.contains($0) ? "链路节点" : localGroups.contains($0) ? "策略组" : "本地节点", symbol: chains.contains($0) ? "link" : localGroups.contains($0) ? Symbols.group : Symbols.node)
         }
-        let remote = nodes.map { Candidate(id: $0.id, title: $0.name, detail: $0.source, symbol: "globe") }
+        let remote = nodes.map { Candidate(id: $0.id, title: $0.name, detail: $0.source, symbol: Symbols.node) }
         switch source {
         case .all: return builtIn + local + remote
         case .builtIn: return builtIn
@@ -391,7 +391,7 @@ struct GroupConfigSheet: View {
                     } label: {
                       HStack(spacing: 12) {
                         // A name that starts with its flag shows it once, in the name (twice).
-                        if ["globe", "server.rack"].contains(candidate.symbol), let flag = NodeRegion.flag(for: candidate.title),
+                        if candidate.symbol == Symbols.node, let flag = NodeRegion.flag(for: candidate.title),
                            !candidate.title.hasPrefix(flag) {
                             Text(flag).font(DS.body).frame(width: 16)
                         } else {
@@ -418,7 +418,7 @@ struct GroupConfigSheet: View {
             .overlay {
                 if visible.isEmpty && !loadingNodes {
                     // The glossary's empty-list form (第 8 节: “暂无…”).
-                    Text(search.isEmpty ? "此来源暂无节点" : "暂无匹配的节点").font(DS.body).foregroundStyle(DS.ink2)
+                    Text(search.isEmpty ? "此来源暂无节点" : "无匹配的节点").font(DS.body).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -556,17 +556,10 @@ struct GroupConfigSheet: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            if let error {
-                Label(error, systemImage: "exclamationmark.circle.fill").font(DS.body).foregroundStyle(Verdict.problem.color).lineLimit(2)
-            }
-            Spacer()
-            Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
-            Button(saving ? "正在保存…" : submitTitle ?? "保存") { submit() }
-                .keyboardShortcut(.defaultAction).glassButton(prominent: true)
-                .disabled(saving || !EditedForm.canSave(Self.written(group).serialised, opened: opened, isNew: isNew,
-                                                         valid: !group.name.trimmingCharacters(in: .whitespaces).isEmpty))
-        }
+        SheetFooter(error: error, primary: saving ? "正在保存…" : submitTitle ?? "保存",
+                    enabled: !saving && EditedForm.canSave(Self.written(group).serialised, opened: opened, isNew: isNew,
+                                                            valid: !group.name.trimmingCharacters(in: .whitespaces).isEmpty),
+                    cancel: { dismiss() }, action: submit)
     }
 
     // MARK: Actions

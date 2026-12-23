@@ -84,12 +84,9 @@ struct NetworkConditionsSheet: View {
                 number("上传（KB/s，0 为不限）", kilobytes($draft.up), 0...1_000_000)
             }
             SheetField(label: "仅限地址包含", prompt: "留空则应用于全部", text: $draft.pattern)
-            if let error = core.shaping.error { Text(verbatim: error).font(DS.footnote).foregroundStyle(Verdict.problem.color) }
-            HStack(spacing: DS.inline) {
+            SheetFooter(error: core.shaping.error, primary: "开始模拟", enabled: !draft.changesNothing && draft != core.shaping.current,
+                        cancel: { dismiss() }, action: { apply(draft) }) {
                 if core.shaping.current != nil { Button("停止模拟") { apply(nil) }.glassButton() }
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
-                Button("开始模拟") { apply(draft) }.keyboardShortcut(.defaultAction).disabled(draft.changesNothing || draft == core.shaping.current).glassButton(prominent: true)
             }
         }
         .fittedSheet(width: 480)

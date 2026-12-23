@@ -46,9 +46,22 @@ import XCTest
         await core.replay(UndoableEdit(title: "添加规则", path: core.configPath, before: "older", after: "not what is there"), undoing: true)
         XCTAssertEqual(core.readConfig(), now)
         guard case .cleared = core.undoSignal else { return XCTFail("the record no longer applies") }
+        XCTAssertEqual(core.undoFailure?.title, "无法撤销“添加规则”", "said in the window, not only on the bell")
+        XCTAssertEqual(core.undoFailure?.reason, "配置之后又被修改，未覆盖新的修改")
         core.undoSignal = nil
         await core.replay(UndoableEdit(title: "添加规则", path: "/another.conf", before: "older", after: now), undoing: true)
         XCTAssertEqual(core.readConfig(), now)
         guard case .cleared = core.undoSignal else { return XCTFail("the record is another profile's") }
+    }
+
+    func testAFailedRestoreSaysWhyUntilTheNextDeletion() async {
+        let core = makeCore()
+        core.offerUndo("已删除节点") { "节点库已更改" }
+        let offer = core.undoOffer!
+        await core.undo(offer)
+        XCTAssertNil(core.undoOffer)
+        XCTAssertEqual(core.undoFailure?.reason, "节点库已更改")
+        core.offerUndo("已删除规则")
+        XCTAssertNil(core.undoFailure, "the next offer takes its place")
     }
 }

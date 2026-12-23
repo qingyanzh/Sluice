@@ -35,7 +35,7 @@ struct AppInspector: View {
                 Image(nsImage: AppNames.icon(id == ExitFlowModel.unknownApp ? nil : id)).resizable().frame(width: 40, height: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     let name = id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)
-                    Text(verbatim: name).font(DS.toolbarTitle).lineLimit(2).truncationMode(.middle).help(name)
+                    Text(verbatim: name).font(DS.toolbarTitle).lineLimit(2).truncationMode(.middle).appHelp(name)
                     Text(verbatim: readingLine([ActivityInspectorContent.rates(down, up), Localization.count("%lld 个连接", mine.count)]))
                         .font(DS.footnote).monospacedDigit().foregroundStyle(DS.ink2)
                 }
@@ -73,7 +73,7 @@ struct AppInspector: View {
                         }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .disabled(!core.canChangeProfile)
-                        .help(String(format: L("新建 PROCESS-NAME,%@ 规则，添加到规则开头"), executable))
+                        .appHelp(String(format: L("新建 PROCESS-NAME,%@ 规则，添加到规则开头"), executable))
                     }
                 }
             }
@@ -114,7 +114,7 @@ struct AppInspector: View {
                     Text(L("已拦截")).foregroundStyle(Verdict.problem.color)
                 } label: {
                     let name = ExitInspector.withoutFlag(core.catalogNodes.first { $0.id == flow.exit }?.name ?? subscriptionShortLabel(flow.exit))
-                    Text(verbatim: name).lineLimit(2).truncationMode(.middle).help(name)
+                    Text(verbatim: name).lineLimit(2).truncationMode(.middle).appHelp(name)
                 }
             }
         }
@@ -156,7 +156,7 @@ struct AppInspector: View {
                             Text(verbatim: detail).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2)
                         }
                     }
-                    .help(item.rule)
+                    .appHelp(item.rule)
                 }
             }
         }
@@ -194,7 +194,7 @@ struct AppExitShareRow: View {
         } label: {
             HStack(spacing: 8) {
                 let title = share.exit == ExitFlowModel.directID ? L("直连") : ExitInspector.withoutFlag(name ?? subscriptionShortLabel(share.exit))
-                Text(verbatim: title).lineLimit(2).truncationMode(.middle).help(title)
+                Text(verbatim: title).lineLimit(2).truncationMode(.middle).appHelp(title)
                 if guarded { Text(L("守护")).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize() }
             }
         }

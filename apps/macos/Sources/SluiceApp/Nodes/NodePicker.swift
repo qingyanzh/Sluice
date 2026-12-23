@@ -87,7 +87,7 @@ struct NodeChecklist: View {
                                               if let i = wholeGroups.wrappedValue.firstIndex(of: group.name) { wholeGroups.wrappedValue.remove(at: i) }
                                               else { wholeGroups.wrappedValue.append(group.name) }
                                           }) {
-                                    Image(systemName: "square.stack.3d.up").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
+                                    Image(systemName: Symbols.group).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
                                 }
                             }
                         }
@@ -124,7 +124,7 @@ struct NodeChecklist: View {
                 PickerRow(title: subscriptionNodeLabel(node), ticked: taken.contains(node) ? nil : selected.contains(node),
                           takenNote: taken.contains(node) ? "已加入" : nil,
                           action: { if selected.contains(node) { selected.remove(node) } else { selected.insert(node) } }) {
-                    Image(systemName: "server.rack").font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
+                    Image(systemName: Symbols.node).font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2)
                 }
             }
         }
@@ -163,7 +163,7 @@ struct ExitFinder: View {
             } else {
                 resultList.padding(.top, 8)
             }
-            footer.padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 12)
+            footer.sheetFooterEdges()
         }
         .frame(width: 520, height: run.phase == .choosing ? 580 : resultHeight)
         .background(DS.sheet)
@@ -218,17 +218,18 @@ struct ExitFinder: View {
     }
 
     @ViewBuilder private var footer: some View {
-        HStack(spacing: 12) {
-            switch run.phase {
-            case .choosing:
+        switch run.phase {
+        case .choosing:
+            SheetButtons {
                 Text(selection.selected.isEmpty ? L("未选择节点") : L("已选 \(selection.selected.count) 个节点")).font(DS.footnote).foregroundStyle(DS.ink2)
-                Spacer()
-                Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
-                Button(selection.selected.isEmpty ? L("检测") : L("检测 \(selection.selected.count) 个节点")) { measuring?.cancel(); measuring = Task { await measure() } }
-                    .glassButton(prominent: true).keyboardShortcut(.defaultAction)
+            } buttons: {
+                SheetCancelButton { done([]) }
+                SheetMainButton(selection.selected.isEmpty ? L("检测") : L("检测 \(selection.selected.count) 个节点")) { measuring?.cancel(); measuring = Task { await measure() } }
                     .disabled(selection.selected.isEmpty || core.state != .running)
                     .appHelp(core.state == .running ? "" : L("Sluice 运行时可用"))
-            case .measuring, .results:
+            }
+        case .measuring, .results:
+            SheetButtons {
                 let ok = run.results.filter(\.reached).count, failed = run.results.filter { !$0.running && !$0.reached }.count
                 let exits = Set(run.results.flatMap { [$0.ipv4, $0.ipv6].compactMap { $0 } }).count
                 VStack(alignment: .leading, spacing: 2) {
@@ -237,10 +238,10 @@ struct ExitFinder: View {
                 }
                 .font(DS.footnote).foregroundStyle(DS.ink2)
                 PrivacyEyeButton(kind: .exitIP)
-                Spacer()
+            } buttons: {
                 Button("重新选择") { run.phase = .choosing }.glassButton().disabled(run.phase == .measuring)
-                Button(run.chosen.isEmpty ? L("完成") : L("加入 \(run.chosen.count) 个")) { done(Array(run.chosen).sorted()) }
-                    .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(run.phase == .measuring)
+                SheetMainButton(run.chosen.isEmpty ? L("完成") : L("加入 \(run.chosen.count) 个")) { done(Array(run.chosen).sorted()) }
+                    .disabled(run.phase == .measuring)
             }
         }
     }
@@ -313,8 +314,8 @@ struct ExitFinderResults: View {
             HStack(spacing: 12) {
                 Group {
                     if result.running { ProgressView().controlSize(.small) }
-                    else if !result.reached { Image(systemName: "exclamationmark.circle").foregroundStyle(Verdict.problem.color) }
-                    else { Image(systemName: "server.rack").foregroundStyle(DS.ink2) }
+                    else if !result.reached { Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.color) }
+                    else { Image(systemName: Symbols.node).foregroundStyle(DS.ink2) }
                 }
                 .font(DS.footnote).fontWeight(.medium).frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
@@ -477,16 +478,15 @@ struct RouteNodePicker: View {
     var body: some View {
         VStack(spacing: 0) {
             NodeChecklist(catalog: catalog, selected: $selected, taken: taken, wholeGroups: $groupsPicked, prompt: "搜索要加入的节点或策略组")
-            HStack {
-                Spacer()
-                Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
+            SheetButtons {} buttons: {
                 let count = groupsPicked.count + selected.count
-                Button(count == 0 ? L("添加") : L("添加 \(count) 项")) {
+                SheetCancelButton { done([]) }
+                SheetMainButton(count == 0 ? L("添加") : L("添加 \(count) 项")) {
                     done(groupsPicked + selected.sorted { subscriptionNodeLabel($0).localizedStandardCompare(subscriptionNodeLabel($1)) == .orderedAscending })
                 }
-                .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(count == 0)
+                .disabled(count == 0)
             }
-            .padding(.horizontal, DS.sheetInset).padding(.top, 4).padding(.bottom, 12)
+            .sheetFooterEdges()
         }
         .frame(width: 460, height: 580)
         .background(DS.sheet)

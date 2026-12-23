@@ -165,7 +165,7 @@ struct ExternalNodeForm: View {
                     Text("当前通过系统扩展接管网络，系统扩展无法启动程序；外部程序节点需使用辅助程序方式")
                         .foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                 } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.fill)
+                    Image(systemName: Verdict.attention.mark).foregroundStyle(Verdict.attention.fill)
                 }
                 .font(DS.body)
             }

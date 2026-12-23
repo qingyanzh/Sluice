@@ -2,6 +2,16 @@ import XCTest
 @testable import SluiceApp
 
 final class DNSTests: XCTestCase {
+    func testCacheRowsSortByAColumnAndTiesByName() {
+        let rows = [("b.com", "A", 5), ("a.com", "AAAA", 5), ("c.com", "A", 1)].map { DNSCacheEntry(name: $0.0, type: $0.1, ttl: $0.2, answers: []) }
+        func names(_ key: String) -> [String] { DNSCacheView.sorted(rows, by: key).map(\.name) }
+        XCTAssertEqual(names("domain"), ["a.com", "b.com", "c.com"])
+        XCTAssertEqual(names("domain-desc"), ["c.com", "b.com", "a.com"])
+        XCTAssertEqual(names("ttl"), ["c.com", "a.com", "b.com"])
+        XCTAssertEqual(names("ttl-desc"), ["a.com", "b.com", "c.com"])
+        XCTAssertEqual(names("type"), ["b.com", "c.com", "a.com"])
+    }
+
     func testDecodesRealCacheResponse() throws {
         let json = """
             {"entries":[

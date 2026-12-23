@@ -167,7 +167,7 @@ struct ProfileHistorySheet: View {
     private var profile: URL { URL(fileURLWithPath: core.configPath) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "clock.arrow.circlepath", title: "历史版本",
                         detail: "每次保存配置前将保留原版本，最多 50 个。恢复前也将保留当前版本，可再次恢复",
                         trailing: entries.isEmpty ? nil : String(format: L("%lld 个版本"), entries.count))
@@ -187,10 +187,7 @@ struct ProfileHistorySheet: View {
             }
             if entries.isEmpty {
                 // Nothing to restore: one button that closes it (as the references sheet).
-                HStack {
-                    Spacer()
-                    Button("完成") { dismiss() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
-                }
+                SheetDoneFooter { dismiss() }
             } else {
                 SheetFooter(error: error, primary: busy ? "正在恢复…" : "恢复此版本", enabled: selected != nil && !busy && old != current,
                             cancel: { dismiss() }, action: restore)

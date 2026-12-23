@@ -36,19 +36,6 @@ private struct PanelInspectorAttach: ViewModifier {
     }
 }
 
-/// The inspector's words where nothing is selected.
-struct PanelNothingSelected: View {
-    let title: String
-    let detail: String
-    var body: some View {
-        ContentUnavailableView {
-            EmptyLabel(L(title), "sidebar.right")
-        } description: {
-            Text(L(detail)).foregroundStyle(DS.ink2)
-        }
-    }
-}
-
 // MARK: 流量
 
 /// An app's traffic: what it moved, through which exits, whose traffic.
@@ -94,7 +81,7 @@ struct TrafficInspectorPane: View {
             .formStyle(.cards)
             .id(row.id)
         } else {
-            PanelNothingSelected(title: "未选择应用", detail: "选择一行，查看应用的流量与出口")
+            EmptyState.noSelection("未选择应用", detail: "选择一行，查看应用的流量与出口")
         }
     }
 }
@@ -137,7 +124,7 @@ struct DNSInspectorPane: View {
             .formStyle(.cards)
             .id(entry.id)
         } else {
-            PanelNothingSelected(title: "未选择记录", detail: "选择一行，查看域名的解析结果")
+            EmptyState.noSelection("未选择记录", detail: "选择一行，查看域名的解析结果")
         }
     }
 }
@@ -185,7 +172,7 @@ struct ClientInspectorPane: View {
             .formStyle(.cards)
             .id(address)
         } else {
-            PanelNothingSelected(title: "未选择来源", detail: "选择一行，查看来源的连接与应用")
+            EmptyState.noSelection("未选择来源", detail: "选择一行，查看来源的连接与应用")
         }
     }
 }
@@ -293,7 +280,7 @@ struct LogInspectorPane: View {
             .formStyle(.cards)
             .id(line.id)
         } else {
-            PanelNothingSelected(title: "未选择日志", detail: "选择一行，查看日志的完整内容")
+            EmptyState.noSelection("未选择日志", detail: "选择一行，查看日志的完整内容")
         }
     }
 }

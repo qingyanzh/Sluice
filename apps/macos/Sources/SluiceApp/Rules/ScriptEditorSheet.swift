@@ -36,7 +36,7 @@ struct ScriptEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.gap) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "curlybraces", title: model.isModule ? "查看脚本" : model.isNew ? "新建脚本" : "编辑脚本",
                         detail: model.script.kind.detail, trailing: standing)
             notices
@@ -108,7 +108,7 @@ struct ScriptEditorSheet: View {
 
     @ViewBuilder private var notices: some View {
         if let conflict = model.conflict {
-            FormNotice(verdict: .attention, icon: "exclamationmark.triangle.fill",
+            FormNotice(verdict: .attention,
                        title: conflict == .changed ? L("脚本文件已在别处修改") : L("此位置已有其他文件"),
                        detail: L("保存不会覆盖它，除非选择保留这里的内容")) {
                 Button(L("载入文件内容")) { model.takeDisk() }.glassButton()
@@ -132,9 +132,9 @@ struct ScriptEditorSheet: View {
             switch model.state {
             case .loading: ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let reason):
-                ContentUnavailableView { EmptyLabel(L("无法显示源码"), "doc.questionmark") } description: { Text(verbatim: reason).foregroundStyle(DS.ink2) }
+                EmptyState(icon: Symbols.unreadable, title: "无法显示源码", detail: reason)
             case .ready where model.isNew && model.script.isRemote:
-                ContentUnavailableView { EmptyLabel(L("远程脚本"), "arrow.down.circle") } description: { Text(L("保存后由内核下载，随后可在此查看")).foregroundStyle(DS.ink2) }
+                EmptyState(icon: Symbols.update, title: "远程脚本", detail: "保存后由内核下载，随后可在此查看")
             case .ready:
                 ScriptCodeEditor(text: $model.source, editable: !model.sourceReadOnly, errorLine: model.errorLine, jump: model.jump, place: $place, finding: $finding)
             }

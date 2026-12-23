@@ -276,7 +276,7 @@ struct InspectorApp: View {
                 // Long English names (“Google Chrome Helper (Renderer)”) wrap once, then give way
                 // in the middle; the whole name on hover.
                 let name = id == ExitFlowModel.unknownApp ? L("未知应用") : AppNames.display(id)
-                Text(verbatim: name).lineLimit(2).truncationMode(.middle).help(name)
+                Text(verbatim: name).lineLimit(2).truncationMode(.middle).appHelp(name)
             }
         }
     }

@@ -31,7 +31,6 @@ struct FetchHealth: Equatable {
         case .unavailable: .problem
         }
     }
-    var symbol: String { kind == .unavailable ? "xmark.octagon.fill" : "exclamationmark.triangle.fill" }
     /// One sentence for why (`NoticeCatalog.shortReason`).
     var reason: String? { raw.map(NoticeCatalog.shortReason) }
 

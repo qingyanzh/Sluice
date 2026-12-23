@@ -285,9 +285,9 @@ extension MenuBarStatusItem {
 
     private func addUpdateRow(to menu: NSMenu) {
         if let version = Updater.shared.availableVersion {
-            add(to: menu, String(format: L("更新到 Sluice %@…"), version), symbol: "arrow.down.circle.fill") { Updater.shared.showAvailable() }
+            add(to: menu, String(format: L("更新到 Sluice %@…"), version), symbol: Symbols.update + ".fill") { Updater.shared.showAvailable() }
         } else {
-            add(to: menu, "检查更新…", symbol: "arrow.down.circle", enabled: Updater.shared.canCheck) { Updater.shared.checkForUpdates() }
+            add(to: menu, "检查更新…", symbol: Symbols.update, enabled: Updater.shared.canCheck) { Updater.shared.checkForUpdates() }
         }
     }
 

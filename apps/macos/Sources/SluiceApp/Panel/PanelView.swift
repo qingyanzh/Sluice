@@ -404,8 +404,8 @@ private struct PanelKeptHost: NSViewRepresentable {
 private struct RequestsClientsView: View {
     @Environment(Core.self) private var core
     @State private var query = ""
-    @State private var sortOrder = [KeyPathComparator(\Client.id)]
-    @State private var selection: Client.ID?
+    @State private var sortKey = "source"
+    @State private var selection: Set<Client.ID> = []
     @State private var inspected = PanelSelection<String>()
     /// 本机 or 局域网设备, chosen in the panel's sidebar; nil lists every source.
     @State private var place: String?
@@ -419,6 +419,30 @@ private struct RequestsClientsView: View {
     }
     /// The columns people chose from the header menu.
     @StoredData("panel.clients.columns") private var savedColumns
+    // The address takes the room; the figures keep a reading's width at the trailing edge, as
+    // Activity Monitor's (four equal columns left wide gaps).
+    private static let columns: [CardColumn<Client>] = [
+        CardColumn("source", "来源", width: 200, min: 140, fills: true, sorts: true) { client in
+            Text(verbatim: client.id).monospacedDigit().foregroundStyle(DS.ink).lineLimit(1).appHelp(client.id)
+        },
+        CardColumn("connections", "活动连接", width: 96, min: 76, max: 140, trailing: true, hide: 1, sorts: true, largestFirst: true) { figure("\($0.count)") },
+        CardColumn("up", "上传", width: 96, min: 72, max: 160, trailing: true, hide: 2, sorts: true, largestFirst: true) { figure(DisplayFormat.bytes(unsigned: $0.up)) },
+        CardColumn("down", "下载", width: 96, min: 72, max: 160, trailing: true, hide: 3, sorts: true, largestFirst: true) { figure(DisplayFormat.bytes(unsigned: $0.down)) },
+    ]
+    private static func figure(_ text: String) -> some View { Text(verbatim: text).monospacedDigit().foregroundStyle(DS.ink2).lineLimit(1) }
+    /// By a column; sources that tie stay in the order of their addresses, so a row never moves
+    /// without its figure having changed.
+    private static func sorted(_ clients: [Client], by key: String) -> [Client] {
+        let order: SortOrder = key.hasSuffix("-desc") ? .reverse : .forward
+        let name = KeyPathComparator(\Client.id, comparator: .localizedStandard)
+        switch key.replacingOccurrences(of: "-desc", with: "") {
+        case "connections": return clients.sorted(using: [KeyPathComparator(\.count, order: order), name])
+        case "up": return clients.sorted(using: [KeyPathComparator(\.up, order: order), name])
+        case "down": return clients.sorted(using: [KeyPathComparator(\.down, order: order), name])
+        default: return clients.sorted(using: KeyPathComparator(\Client.id, comparator: .localizedStandard, order: order))
+        }
+    }
+
     var body: some View {
         LiveScope(core.live) { liveBody } 
     }
@@ -433,42 +457,33 @@ private struct RequestsClientsView: View {
             Color.clear.frame(height: 0)
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.clients", prompt: "来源地址", text: $query))
-            Table(clients.sorted(using: sortOrder), selection: $selection, sortOrder: $sortOrder,
-                  columnCustomization: StoredColumns.binding($savedColumns)) {
-                // The address takes the room; the figures keep a reading's width at the trailing
-                // edge, as Activity Monitor's (four equal columns left wide gaps).
-                TableColumn("来源", value: \.id).width(min: 160).customizationID("source").disabledCustomizationBehavior(.visibility)
-                TableColumn("活动连接", value: \.count) { Text("\($0.count)").monospacedDigit() }
-                    .width(min: 72, ideal: 96, max: 140).alignment(.trailing).customizationID("connections")
-                TableColumn("上传", value: \.up) { Text(DisplayFormat.bytes(unsigned: $0.up)).monospacedDigit() }
-                    .width(min: 72, ideal: 110, max: 160).alignment(.trailing).customizationID("up")
-                TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
-                    .width(min: 72, ideal: 110, max: 160).alignment(.trailing).customizationID("down")
-            }
-            .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(clients.count))
+            CardTable(name: "clients", rows: Self.sorted(clients, by: sortKey), columns: Self.columns, selection: $selection, savedColumns: $savedColumns,
+                      rowHeight: DS.panelRowHeight, sortKey: $sortKey,
+                      typeSelect: \.id,
+                      menu: { ids in ids.isEmpty ? nil : ([.command(.copyLocation)], .one(.copyLocation) { copyText(ids.sorted().joined(separator: "\n")) }) },
+                      copy: { selection.sorted().joined(separator: "\n") })
             .overlay {
                 if clients.isEmpty {
                     if total > 0 {
-                        EmptyState(icon: "magnifyingglass", title: "无匹配的客户端", detail: "尝试其他地址，或清除筛选查看全部",
-                                   action: ("清除筛选", { query = "" }))
+                        EmptyState.noMatch("无匹配的客户端", detail: "尝试其他地址，或清除筛选查看全部") { query = ""; place = nil }
+                    } else if core.state != .running {
+                        EmptyState.notRunning(core, detail: "Sluice 运行后，连接将按来源地址显示在此处")
                     } else {
                         EmptyState(icon: "desktopcomputer", title: "暂无活动客户端", detail: "连接将按来源地址显示在此处")
                     }
                 }
             }
-            Divider()
-            HStack {
-                Spacer()
-                Text(clients.count == total ? L("\(total) 个来源") : L("显示 \(clients.count) / \(total) 个来源")).monospacedDigit()
+            PanelStatusLine {
+                Text(L("按打开的连接统计"))
+            } trailing: {
+                Text(clients.count == total ? L("\(total) 个来源") : L("显示 \(clients.count) / \(total) 个来源"))
             }
-            .font(DS.footnote).foregroundStyle(DS.ink2)
-            .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
         }
         .panelSources(.clients, model: placeList, state: placesState) { place = $0 }
         .panelInspector(.clients, help: "在右侧显示选中来源的连接与应用", shownKey: "panel.clients.inspector") {
             ClientInspectorPane(model: inspected)
         }
-        .onChange(of: selection, initial: true) { _, id in inspected.row = id }
+        .onChange(of: selection, initial: true) { _, ids in inspected.row = ids.count == 1 ? ids.first : nil }
         .onPageVisibility { visible in core.observeActiveConnections(visible, source: RequestsViewKind.clients.observer) }
     }
 

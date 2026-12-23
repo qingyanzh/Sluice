@@ -297,7 +297,7 @@ private struct SingleNodePicker: View {
             SheetFooter(error: nil, primary: "完成", enabled: true, cancel: { dismiss() }) {
                 choice.nodes = picked
                 dismiss()
-            }.padding(DS.sheetInset)
+            }.sheetFooterEdges()
         }
         .resizableSheet(width: 560, minWidth: 480, minHeight: 480, idealHeight: 620, inset: false)
         .onAppear { picked = choice.nodes }

@@ -20,7 +20,7 @@ struct FormSaveRow: View {
     var body: some View {
         HStack(spacing: DS.inline) {
             if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
+                Label(problem, systemImage: Verdict.attention.mark).foregroundStyle(Verdict.attention.color)
                     .font(DS.footnote).lineLimit(2)
             } else {
                 Text(verbatim: String(format: L("已修改 %@ 项"), DisplayFormat.count(changes))).font(DS.footnote).foregroundStyle(DS.ink2)
@@ -106,16 +106,5 @@ extension Core {
             defaults.set(new, forKey: key)
             revision += 1
         }
-    }
-}
-
-/// A table's column choices (shown, order, widths) kept as stored data (`StoredData`), one key per
-/// view, for tables that do not fit columns to the width.
-enum StoredColumns {
-    static func binding<Row: Sendable>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
-        Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },
-                // Only a change: a table writes its customization back on its updates, and an equal
-                // write still changed the stored value and re-evaluated the view holding it.
-                set: { let next = (try? JSONEncoder().encode($0)) ?? Data(); if next != data.wrappedValue { data.wrappedValue = next } })
     }
 }

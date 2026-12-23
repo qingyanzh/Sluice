@@ -129,7 +129,7 @@
         [
           "async",
           "exitMenu",
-          "Button(L(\"重新检测出口\")) { Task { await core.refreshIPInfo(force: true) } }",
+          "if exit.isDefault { set.set(.checkGuard) { Task { await core.refreshIPInfo(force: true) } } }",
           1,
           "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
         ]
@@ -1521,6 +1521,13 @@
       "sites": [
         [
           "callback",
+          "reloadData",
+          "DispatchQueue.main.async { [weak self] in self?.hover(self?.window?.mouseLocationOutsideOfEventStream) }",
+          1,
+          "67306a2076538876debd0932cd724ea204b7538c1c294b25d591dea523f255c9"
+        ],
+        [
+          "callback",
           "tableView",
           "DispatchQueue.main.async { [weak self] in self?.parent.sortKey?.wrappedValue = first.ascending ? key : key + \"-desc\" }",
           1,
@@ -1567,6 +1574,19 @@
           "else { DispatchQueue.main.async { self?.owner?.fitColumns() } }",
           1,
           "4428cad05725a4b0c6fa47a6b3a54a008a50195fe71a611d0970893dd2106f45"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/DesignSystem/DesignSystem.swift": {
+      "owner": "DesignSystem",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "system-write",
+          "notRunning",
+          ": Self(icon: Symbols.notRunning, title: \"Sluice 未运行\", detail: detail, action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
+          1,
+          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
         ]
       ]
     },
@@ -1643,13 +1663,6 @@
       "sites": [
         [
           "async",
-          "_body",
-          "Task {",
-          1,
-          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
-        ],
-        [
-          "async",
           "chooseFile",
           "Task {",
           1,
@@ -1668,6 +1681,13 @@
           "let text = await Task.detached { () -> String? in",
           1,
           "9a0e92caac6e9f50de38b4599f660c4b6abb2dc1720239be649f9fd7e0fcbe8a"
+        ],
+        [
+          "async",
+          "sheetFooterEdges",
+          "Task {",
+          1,
+          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
         ]
       ]
     },
@@ -1710,6 +1730,13 @@
       "sites": [
         [
           "async",
+          "bar",
+          ".task(id: id) {",
+          1,
+          "97e8d0097dab3b71b6efe726c7237966a286e82f3093fea418a4c2a9e9cd6f22"
+        ],
+        [
+          "async",
           "body",
           "Task { @MainActor in await core.undo(offer) }",
           1,
@@ -1725,9 +1752,9 @@
         [
           "async",
           "replay",
-          ".task(id: offer.id) {",
+          ".task(id: failure.id) { AccessibilityNotification.Announcement(failure.title + L(\"，\") + failure.reason).post() }",
           1,
-          "b663e93054b64d62dcdee0a855d19b0f5c46a2baff9faba1d63b5ba11a86860d"
+          "cc83d31e93a988196fce050c08028be00cce6790102d0559dd2586026538ee16"
         ],
         [
           "async",
@@ -1833,7 +1860,7 @@
         [
           "async",
           "addDomain",
-          "Button(saving ? L(\"正在保存…\") : L(isNew ? \"添加\" : \"保存\")) { Task { await commit() } }",
+          "enabled: problem == nil && !saving, cancel: cancel) { Task { await commit() } }",
           1,
           "f19ff5e3b9809a3b5d18bb4cba75229ebfa0869d568d72d3d1b0fb458fb7b1bd"
         ]
@@ -2004,10 +2031,10 @@
         ],
         [
           "callback",
-          "toolbarItems",
-          "pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },",
+          "shown",
+          "pickApp: { adding = nil; DispatchQueue.main.async { picking = anchor } },",
           1,
-          "01ae1d49a0c74ee5a366514cca258ac8c4e16fdef36c8fd23ba123a601caf081"
+          "dc6b122886639563aefb9329824b34927882334c10e07252280509455bf02b00"
         ]
       ]
     },
@@ -2805,7 +2832,7 @@
         [
           "async",
           "section",
-          "Button(selection.selected.isEmpty ? L(\"检测\") : L(\"检测 \\(selection.selected.count) 个节点\")) { measuring?.cancel(); measuring = Task { await measure() } }",
+          "SheetMainButton(selection.selected.isEmpty ? L(\"检测\") : L(\"检测 \\(selection.selected.count) 个节点\")) { measuring?.cancel(); measuring = Task { await measure() } }",
           1,
           "d17ed9ee3633ac89892b6d823aeacf75351e3ac8dad7ac94b45ff48dd51e7fea"
         ],
@@ -2994,7 +3021,7 @@
       "sites": [
         [
           "async",
-          "sorted",
+          "quiet",
           ".task { chains = Set(NodeLibrary.contents(of: core.nodeLibrary.read()).chains.map(\\.name)) }",
           1,
           "ac245c5f9a2a5cec0cfac7032635144fe423dce73cf4dbed2c078f7d0cbbe2a3"
@@ -3356,7 +3383,7 @@
         [
           "async",
           "primary",
-          "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()",
+          "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }",
           1,
           "dcd20db145357ef4b63d8df71cf71990552802a16f712ea74358cf3c9da65a79"
         ],
@@ -4104,13 +4131,6 @@
           ".task(id: RefreshContext(running: core.state == .running, active: pageActive, port: core.summary.apiPort, requestID: requestID)) {",
           1,
           "bcb961b6da9554d14961a8584ff06d237e87a85b3da99ad892e87e21f66f8589"
-        ],
-        [
-          "system-write",
-          "types",
-          "action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
-          1,
-          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
         ]
       ]
     },

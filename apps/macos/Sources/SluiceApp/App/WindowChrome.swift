@@ -179,7 +179,7 @@ struct PageChoice<Value: Hashable>: View {
     let selection: Binding<Value>
     let expanded: Bool
     var help: String = ""
-    var symbol = "line.3.horizontal.decrease"
+    var symbol = Symbols.filter
     var enabled = true
 
     var body: some View {
@@ -214,7 +214,7 @@ struct InspectorSwitchButton: View {
     let inspector: WindowInspector
     var body: some View {
         Button { withMotion(DS.spring) { inspector.toggle() } } label: {
-            Label(L(inspector.isPresented ? "隐藏检查器" : "显示检查器"), systemImage: "sidebar.right")
+            Label(L(inspector.isPresented ? "隐藏检查器" : "显示检查器"), systemImage: Symbols.inspector)
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.automatic)

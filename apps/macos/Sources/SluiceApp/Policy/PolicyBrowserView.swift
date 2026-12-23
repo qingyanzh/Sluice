@@ -361,7 +361,7 @@ struct PolicyView: View {
         return [
             CardColumn("name", "名称", width: 260, min: 160, fills: true, sorts: true, interactive: true) { line in
                 HStack(spacing: 4) {
-                    PolicyDisclosure(open: line.isOpen, member: !line.isHead) { toggle(line) }
+                    RowDisclosure(open: line.isOpen, member: !line.isHead) { toggle(line) }
                     switch line.kind {
                     case .group(let row, _): if let facts = row.facts { PolicyGroupCell(facts: facts, compact: compact) }
                     case .member(let row): PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""])
@@ -463,41 +463,26 @@ struct PolicyView: View {
     /// Why the table is empty, in the system's empty view.
     @ViewBuilder private var emptyState: some View {
         if core.loadingCatalog && core.strategyGroups.isEmpty {
-            ContentUnavailableView {
-                Label { Text(L("正在载入策略组")) } icon: { ProgressView().controlSize(.large) }
-            }
+            EmptyState.loading("正在载入策略组")
         } else if core.strategyGroups.isEmpty, let failure = core.catalogError {
-            ContentUnavailableView {
-                EmptyLabel(L("无法读取策略组"), "exclamationmark.triangle")
-            } description: {
-                // No group at all and an error: the profile itself could not be read. When the core
-                // did not classify why (a group naming a policy that does not exist comes as the
-                // generic `failed`), say that much; its own words are behind 拷贝详情 and on hover.
-                let notice = core.catalogFailureNotice(failure)
-                Text(verbatim: notice.code == .failed ? L("配置无法读取，原因见详情") : privacy.redact(notice.title)).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()
+            // No group at all and an error: the profile itself could not be read. When the core
+            // did not classify why (a group naming a policy that does not exist comes as the
+            // generic `failed`), say that much; its own words are behind 拷贝详情 and on hover.
+            let notice = core.catalogFailureNotice(failure)
+            EmptyState(icon: Symbols.unreadable, title: "无法读取策略组",
+                       detail: notice.code == .failed ? L("配置无法读取，原因见详情") : privacy.redact(notice.title)) {
+                Button(L("重试")) { Task { await core.loadNodeCatalog(force: true) } }
                 // The core's words, without its machine line (`@problem {…}`).
                 // Masked by the choice made now, as every raw error (`PrivacyDisplay.redact`).
-                Button(L("拷贝详情")) { copyText(privacy.redact(readableNodeReferences(in: NoticeCatalog.peopleLines(failure)))) }.glassButton()
+                Button(L("拷贝详情")) { copyText(privacy.redact(readableNodeReferences(in: NoticeCatalog.peopleLines(failure)))) }
             }
             .appHelp(privacy.redact(NoticeCatalog.peopleLines(failure)))
         } else if core.strategyGroups.isEmpty {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无策略组"), "square.stack")
-            } description: {
-                Text(L("策略组决定规则分配的流量使用哪个节点")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button { edit(nil) } label: { CommandLabel(.newGroup) }.glassButton().disabled(!core.canChangeProfile)
+            EmptyState(icon: Symbols.group, title: "暂无策略组", detail: "策略组决定规则分配的流量使用哪个节点") {
+                Button { edit(nil) } label: { CommandLabel(.newGroup) }.disabled(!core.canChangeProfile)
             }
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无匹配的策略组"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除搜索")) { filter = "" }.glassButton()
-            }
+            EmptyState.noSearchMatch("无匹配的策略组") { filter = "" }
         }
     }
 
@@ -515,7 +500,7 @@ struct PolicyView: View {
             Text(L("正在读取策略组"))
         } else if let failure = core.catalogError, total > 0 {
             HStack(spacing: 4) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.color)
+                Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.color)
                 Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1)
             }
             .appHelp(NoticeCatalog.peopleLines(failure))
@@ -552,12 +537,13 @@ struct PolicyView: View {
     static let groupMenu: [CommandEntry] = [
         .command(.selectNode), .command(.testLatency), .separator,
         .command(.edit), .command(.duplicateGroup), .command(.overrideGroup), .command(.setDefaultExit), .command(.relatedRule), .separator,
-        .command(.groupReferences), .command(.copyName), .separator,
+        .command(.groupReferences), .separator,
+        .command(.copyName), .separator,
         .command(.delete),
     ]
     /// A member is chosen, tested and copied here; what the node is (server, protocol, transport)
     /// is on the nodes page, one command away.
-    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .command(.edit), .separator, .command(.showInNodes), .command(.copyName)]
+    static let memberMenu: [CommandEntry] = [.command(.useInGroup), .command(.testLatency), .command(.edit), .separator, .command(.showInNodes), .separator, .command(.copyName)]
 
     /// What a group's menu does: choose and test (`Core.groupCommands`), then what this profile
     /// can do with it — edit and delete its own, copy or override a template's.
@@ -756,7 +742,7 @@ private struct PolicyReferencesSheet: View {
     @State private var busy = false
     @State private var error: String?
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "arrow.triangle.branch", title: subscriptionNodeLabel(request.name), detail: request.linkRule ? "关联专用规则" : "引用与执行链")
             if request.linkRule {
                 SheetPicker(label: "规则类型", selection: $usage.ruleType, choices: [
@@ -788,13 +774,7 @@ private struct PolicyReferencesSheet: View {
                 }
             } else {
                 // Read-only: one button that closes it, by Return or Esc (it had 取消 and 完成).
-                HStack {
-                    Spacer()
-                    Button("完成") { dismiss() }.glassButton(prominent: true)
-                        .keyboardShortcut(.defaultAction)
-                }
-                // Esc too: an invisible button (a hidden one takes no shortcut).
-                .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true) }
+                SheetDoneFooter { dismiss() }
             }
         }
         // As tall as what it says (two lines in a 480 pt sheet).

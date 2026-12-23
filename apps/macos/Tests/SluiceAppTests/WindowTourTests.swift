@@ -326,6 +326,7 @@ import XCTest
                 RunLoop.main.run(until: Date().addingTimeInterval(0.001))
                 let first = (CFAbsoluteTimeGetCurrent() - start) * 1000
                 settle(window, limit: 3) { toolbar(window) + [toolbarSearchPrompt(window) ?? "-"] }
+                if round == rounds { try shoot(window, "panel-in-use-\(kind.rawValue)") }
                 print("panel-perf round=\(round) view=\(kind.rawValue) first=\(Int(first)) longestTurn=\(Int(longest)) busy=\(Int(total))")
             }
         }

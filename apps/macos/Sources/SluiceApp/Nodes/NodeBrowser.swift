@@ -106,7 +106,7 @@ struct NodesView: View {
             PrivacyEyeMenuItem(kind: .server)
         } label: {
             // A filter in use shows as the filled symbol, as the system's own filter buttons.
-            Label("筛选", systemImage: "line.3.horizontal.decrease.circle")
+            Label("筛选", systemImage: Symbols.filter)
                 .symbolVariant(narrowed ? .fill : .none)
         }
         return styled(menu, toolbar: toolbar, indicator: false)
@@ -230,7 +230,7 @@ struct NodesView: View {
         VStack(alignment: .leading, spacing: 0) {
             PageTitleRow(title: "节点") { status(rows: rows, total: allRecords.count) }
             if core.scopeMissing > 0, let profile = core.activeProfileName {
-                GuideStrip(icon: "exclamationmark.circle", text: String(format: L("「%@」的节点范围中有 %lld 个节点已不在订阅中"), profile, core.scopeMissing),
+                GuideStrip(icon: Verdict.attention.mark, text: String(format: L("「%@」的节点范围中有 %lld 个节点已不在订阅中"), profile, core.scopeMissing),
                            action: ("调整范围", { sheet = .scope(profile) }))
                     .padding(.bottom, DS.gap)
             }
@@ -503,25 +503,16 @@ struct NodesView: View {
         let subscribed = !subscriptionNames.isEmpty || records.contains(where: \.isSubscription)
         let failure = loadError ?? (subscribed ? core.catalogError : nil)
         if !loaded && loadError == nil || total == 0 && core.loadingCatalog {
-            ContentUnavailableView {
-                Label { Text(L("正在载入节点")) } icon: { ProgressView().controlSize(.large) }
-            }
+            EmptyState.loading("正在载入节点")
         } else if total == 0, let failure {
             // As the policy page's: 重试 reads the catalog again, without downloading (that is 刷新列表).
-            ContentUnavailableView {
-                EmptyLabel(loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"), "exclamationmark.triangle")
-            } description: {
-                Text(verbatim: privacy.redact(core.catalogFailureText(failure))).foregroundStyle(DS.ink2)
-            } actions: {
+            EmptyState(icon: Symbols.unreadable, title: loadError == nil ? L("无法读取订阅节点") : L("无法读取节点"),
+                       detail: privacy.redact(core.catalogFailureText(failure))) {
                 Button(L("重试")) { refresh(); Task { await core.loadNodeCatalog(force: true); refresh() } }
             }
             .appHelp(failure)
         } else if total == 0 {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无节点"), "server.rack")
-            } description: {
-                Text(L("添加订阅批量导入节点，或粘贴单个分享链接")).foregroundStyle(DS.ink2)
-            } actions: {
+            EmptyState(icon: Symbols.node, title: "暂无节点", detail: "添加订阅批量导入节点，或粘贴单个分享链接") {
                 HStack {
                     Button { sheet = .addSubscription } label: { CommandLabel(.addSubscription) }
                     Button { sheet = .addNode } label: { CommandLabel(.addNode) }
@@ -529,21 +520,11 @@ struct NodesView: View {
             }
         } else if search.isEmpty && region == nil {
             // Nothing is filtered: the chosen source simply has no nodes.
-            ContentUnavailableView {
-                EmptyLabel(L("此来源暂无节点"), "tray")
-            } description: {
-                Text(L("在“来源”中选择其他来源，或查看全部节点")).foregroundStyle(DS.ink2)
-            } actions: {
+            EmptyState(icon: Symbols.node, title: "此来源暂无节点", detail: "在“来源”中选择其他来源，或查看全部节点") {
                 if sourceKey != "all" { Button(L("查看全部节点")) { sourceKey = "all" } }
             }
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("无匹配的节点"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除筛选")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除筛选")) { search = ""; sourceKey = "all"; region = nil }
-            }
+            EmptyState.noMatch("无匹配的节点") { search = ""; sourceKey = "all"; region = nil }
         }
     }
 
@@ -569,7 +550,7 @@ struct NodesView: View {
                     Text(L("正在读取订阅节点"))
                 } else if let failure = loadError ?? core.catalogError {
                     // Always visible here, also when the empty view leads with adding nodes.
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.fill)
+                    Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.fill)
                     Text(verbatim: privacy.redact(core.catalogFailureText(failure))).appHelp(failure)
                 } else if let absence = core.coreAbsence {
                     CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
@@ -640,12 +621,12 @@ struct NodesView: View {
     // MARK: commands
 
     static let addMenu: [CommandEntry] = [.command(.addSubscription), .command(.addNode), .command(.newChain)]
-    static let rowMenu: [CommandEntry] = [.command(.edit), .command(.showDetails), .command(.testLatency), .separator,
+    static let rowMenu: [CommandEntry] = [.command(.edit), .command(.rename), .command(.showDetails), .command(.testLatency), .separator,
                                           .command(.useInGroup), .command(.setGlobalExit), .separator,
-                                          .command(.copyName), .command(.copyServer), .separator, .command(.rename), .command(.delete)]
+                                          .command(.copyName), .command(.copyServer), .separator, .command(.delete)]
     static let sourceMenu: [CommandEntry] = [.command(.updateSubscription), .command(.testLatency), .command(.showSourceOnly), .separator,
-                                             .command(.addNode), .command(.newChain),
-                                             .command(.edit), .command(.rename), .command(.copyAddress), .separator, .command(.delete)]
+                                             .command(.addNode), .command(.newChain), .command(.edit), .command(.rename), .separator,
+                                             .command(.copyAddress), .separator, .command(.delete)]
 
     /// The toolbar's 添加 menu and the main menu's: subscriptions, nodes and chains.
     private var addCommands: CommandSet {
@@ -880,7 +861,7 @@ struct NodesPage: View {
 struct NodesPageSwitch: View {
     @AppStorage(NodesPage.sourcesKey) private var sources = false
     var body: some View {
-        GlassSegmented(options: [(false, "节点", "server.rack"), (true, "订阅", "link")], selection: $sources).frame(width: 170)
+        GlassSegmented(options: [(false, "节点", Symbols.node), (true, "订阅", "link")], selection: $sources).frame(width: 170)
     }
 }
 

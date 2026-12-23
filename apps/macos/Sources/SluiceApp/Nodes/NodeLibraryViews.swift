@@ -57,7 +57,7 @@ struct LibraryRemovalSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             SheetHeader(icon: "trash", title: String(format: L("删除%@「%@」"), removal.item.kind, removal.item.name),
                         detail: removal.impacts.isEmpty && removal.chains.isEmpty ? L("未被任何配置使用") : L("将同时移除所有配置中对此项的引用"))
             if !removal.impacts.isEmpty || !removal.chains.isEmpty {
@@ -65,7 +65,7 @@ struct LibraryRemovalSheet: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         if !removal.chains.isEmpty {
-                            block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下链路经过此项，先修改链路"), lines: removal.chains)
+                            block(verdict: .problem, title: L("以下链路经过此项，先修改链路"), lines: removal.chains)
                                 .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                             if !removal.impacts.isEmpty { Divider().padding(.leading, 12) }
                         }
@@ -73,12 +73,12 @@ struct LibraryRemovalSheet: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(String(format: L("配置「%@」"), impact.profile)).font(DS.bodyStrong)
                                 if !impact.rules.isEmpty || !impact.networkPolicies.isEmpty {
-                                    block(icon: "xmark.octagon.fill", verdict: .problem, title: L("以下规则或网络策略直接引用此项，先修改"), lines: impact.rules + impact.networkPolicies)
+                                    block(verdict: .problem, title: L("以下规则或网络策略直接引用此项，先修改"), lines: impact.rules + impact.networkPolicies)
                                 }
                                 let changed = impact.groups.filter { !impact.emptied.contains($0) }
-                                if !changed.isEmpty { block(icon: "minus.circle", verdict: nil, title: L("从这些策略组中移除"), lines: changed) }
+                                if !changed.isEmpty { block(verdict: nil, title: L("从这些策略组中移除"), lines: changed) }
                                 if !impact.emptied.isEmpty {
-                                    block(icon: "exclamationmark.triangle.fill", verdict: .attention, title: L("以下策略组将变为空，经过这些策略组的流量将被拒绝"), lines: impact.emptied)
+                                    block(verdict: .attention, title: L("以下策略组将变为空，经过这些策略组的流量将被拒绝"), lines: impact.emptied)
                                 }
                                 if impact.scope { Text("从节点范围中移除").font(DS.body).foregroundStyle(DS.ink2) }
                             }
@@ -92,7 +92,7 @@ struct LibraryRemovalSheet: View {
                 .frame(maxHeight: 320)
             }
             SheetFooter(error: error, primary: busy ? L("正在删除…") : String(format: L("删除%@"), removal.item.kind),
-                        enabled: !busy && !removal.blocked && core.canChangeProfile, cancel: { dismiss() }) {
+                        enabled: !busy && !removal.blocked && core.canChangeProfile, destructive: true, cancel: { dismiss() }) {
                 busy = true
                 Task {
                     error = await core.removeLibraryItem(removal.item)
@@ -107,9 +107,9 @@ struct LibraryRemovalSheet: View {
     /// One kind of change and what it reaches. What stops the removal is a problem, what it
     /// leaves broken needs attention (their symbols in the verdict's colour); a plain change is
     /// in secondary ink.
-    private func block(icon: String, verdict: Verdict?, title: String, lines: [String]) -> some View {
+    private func block(verdict: Verdict?, title: String, lines: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Label { Text(title).font(DS.body) } icon: { Image(systemName: icon).foregroundStyle(verdict?.color ?? DS.ink2) }
+            Label { Text(title).font(DS.body) } icon: { Image(systemName: verdict?.mark ?? Symbols.removeRow).foregroundStyle(verdict?.color ?? DS.ink2) }
             ForEach(lines.prefix(12), id: \.self) { Text(subscriptionNodeLabel($0)).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 20) }
             if lines.count > 12 { Text(String(format: L("等 %lld 项"), lines.count)).font(DS.body).foregroundStyle(DS.ink2).padding(.leading, 20) }
         }

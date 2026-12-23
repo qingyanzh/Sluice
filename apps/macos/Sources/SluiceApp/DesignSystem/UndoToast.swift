@@ -12,6 +12,14 @@ struct UndoOffer: Identifiable, Equatable {
     static func == (a: UndoOffer, b: UndoOffer) -> Bool { a.id == b.id }
 }
 
+/// An undo or a redo that could not be done, said where the offer to undo stands: the bell alone
+/// only showed a dot, and whoever pressed ⌘Z saw nothing happen.
+struct UndoFailure: Identifiable, Equatable {
+    let id = UUID()
+    let title: String
+    let reason: String
+}
+
 /// One saved change of the current profile, which 编辑 → 撤销 and 重做 go back and forth over.
 struct UndoableEdit: Identifiable, Equatable {
     let id = UUID()
@@ -34,9 +42,10 @@ enum UndoSignal: Equatable {
 
 extension Core {
     /// Offers to undo a deletion that was just saved as an edit of the current profile.
-    func offerUndo(_ title: String) { undoOffer = UndoOffer(title: L(title), restore: nil) }
+    func offerUndo(_ title: String) { undoFailure = nil; undoOffer = UndoOffer(title: L(title), restore: nil) }
 
     func offerUndo(_ title: String, restore: @escaping @MainActor () async -> String?) {
+        undoFailure = nil
         undoOffer = UndoOffer(title: L(title), restore: restore)
     }
 
@@ -47,30 +56,36 @@ extension Core {
         if undoOffer?.id == offer.id { undoOffer = nil }
         guard let restore = offer.restore else { undoSignal = .undo(UUID()); return }
         if let error = await restore() {
-            fail(L("撤销"), message: error)
+            undoFailed(undoing: true, offer.title, error)
         } else {
             configRevision += 1
         }
     }
 
+    private func undoFailed(undoing: Bool, _ what: String, _ error: String) {
+        undoOffer = nil
+        undoFailure = UndoFailure(title: String(format: undoing ? L("无法撤销“%@”") : L("无法重做“%@”"), L(what)), reason: NoticeCatalog.sentence(error))
+        fail(undoing ? L("撤销") : L("重做"), message: error)
+    }
+
     /// Writes one side of an edit back (`undoing`: the text before it), if the profile is still as
     /// the other side left it.
     func replay(_ edit: UndoableEdit, undoing: Bool) async {
-        let action = undoing ? L("撤销") : L("重做")
         let (from, to) = undoing ? (edit.after, edit.before) : (edit.before, edit.after)
         let error: String? = if configPath != edit.path {
-            L("已切换到其他配置，无法撤销或重做")
+            L("已切换到其他配置")
         } else if readConfig() != from {
-            L("配置之后又被修改，无法撤销或重做")
+            L("配置之后又被修改，未覆盖新的修改")
         } else {
             await saveConfig(to, expected: from, undo: .keep)
         }
         if let error {
             undoSignal = .cleared(UUID())
-            fail(action, message: error)
+            undoFailed(undoing: undoing, edit.title, error)
             return
         }
         undoOffer = nil
+        undoFailure = nil
         for line in ConfigText.lines(of: "Subscription", in: to) { rememberSubscription(line.prefix { $0 != "=" }.trimmingCharacters(in: .whitespaces)) }
         configRevision += 1
     }
@@ -87,39 +102,66 @@ enum ProfileUndo {
     case none
 }
 
-/// The undo offer at the bottom of the window: what happened, 撤销, and a close mark. It leaves
-/// by itself after eight seconds, or when the next deletion replaces it.
+/// The undo offer at the bottom of the window: what happened, 撤销, and a close mark; or why an undo
+/// could not be done. It leaves by itself after eight seconds, or when the next one replaces it.
 struct UndoToast: View {
     @Environment(Core.self) private var core
 
     var body: some View {
         VStack {
             Spacer()
-            if let offer = core.undoOffer {
-                HStack(spacing: 12) {
+            if let failure = core.undoFailure {
+                bar(id: failure.id, close: { core.undoFailure = nil }) {
+                    Image(systemName: Verdict.attention.mark).font(DS.body).foregroundStyle(Verdict.attention.color).accessibilityHidden(true)
+                    // As wide as its words; a long reason wraps.
+                    ViewThatFits(in: .horizontal) {
+                        words(failure).fixedSize().frame(maxWidth: 420)
+                        words(failure).frame(width: 420, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                .task(id: failure.id) { AccessibilityNotification.Announcement(failure.title + L("，") + failure.reason).post() }
+            } else if let offer = core.undoOffer {
+                bar(id: offer.id, close: { core.undoOffer = nil }, closeHelp: "不撤销") {
                     Image(systemName: "trash").font(DS.body).foregroundStyle(DS.ink2)
                     Text(offer.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
                     // ⌘Z is 编辑 → 撤销 (`UndoMenuBridge`), which also works after the toast leaves.
                     // Undoing acts in place: a system push button, not accent words.
                     Button("撤销") { Task { await core.undo(offer) } }
                         .glassButton()
-                    Button { core.undoOffer = nil } label: { Image(systemName: "xmark").font(DS.footnote) }
-                        .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("关闭", detail: "不撤销")
-                }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .background(DS.floating, in: Capsule())
-                .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.12), radius: 18, y: 6)
-                .padding(.bottom, 20)
-                .transition(.float)
-                .task(id: offer.id) {
-                    try? await Task.sleep(for: .seconds(8))
-                    if core.undoOffer?.id == offer.id { withMotion(DS.spring) { core.undoOffer = nil } }
                 }
             }
         }
-        .motion(DS.spring, value: core.undoOffer?.id)
-        .allowsHitTesting(core.undoOffer != nil)
+        .motion(DS.spring, value: core.undoFailure?.id ?? core.undoOffer?.id)
+        .allowsHitTesting(core.undoOffer != nil || core.undoFailure != nil)
+    }
+
+    private func words(_ failure: UndoFailure) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: failure.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
+            Text(verbatim: failure.reason).font(DS.footnote).foregroundStyle(DS.ink2)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func bar(id: UUID, close: @escaping () -> Void, closeHelp: String = "", @ViewBuilder _ content: () -> some View) -> some View {
+        let shape = RoundedRectangle(cornerRadius: DS.radius, style: .continuous)
+        return HStack(spacing: 12) {
+            content()
+            Button(action: close) { Image(systemName: "xmark").font(DS.footnote) }
+                .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("关闭", detail: closeHelp)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(DS.floating, in: shape)
+        .overlay(shape.strokeBorder(DS.hairline, lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.12), radius: 18, y: 6)
+        .padding(.horizontal, DS.gutter).padding(.bottom, 20)
+        .transition(.float)
+        .task(id: id) {
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { withMotion(DS.spring) { close() } }
+        }
+        .id(id)
     }
 }
 

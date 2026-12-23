@@ -97,7 +97,7 @@ struct ExchangeDiffSheet: View {
                 .padding(.horizontal, 12).padding(.bottom, 12).textSelection(.enabled)
             }
             .groupedCard()
-            HStack { Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.defaultAction).glassButton(prominent: true) }
+            SheetDoneFooter { dismiss() }
         }
         .resizableSheet(width: 860, minWidth: 560, minHeight: 360, idealHeight: 600)
         .task {

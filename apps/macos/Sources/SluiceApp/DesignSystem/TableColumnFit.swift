@@ -151,37 +151,15 @@ extension View {
     }
 }
 
-/// What a fitted table is built for: a new set of hidden columns, widths rebuilt (`isStale`), or
-/// many rows changed at once (`TableBatch`).
-struct TableIdentity: Hashable {
-    let fitted: Set<String>
-    let generation: Int
-    var batch = 0
-}
-
-/// When many of a table's rows come, go or move at once, a new table is built instead of updating
-/// the one on screen. The system's table applies such a change row by row and measures each,
-/// holding every window meanwhile (2,000 requests arriving, or sorted from a header, took over a
-/// minute); a new one builds only the rows in view. A few rows changing still update in
-/// place, keeping the scroll position.
-///
-/// Read while the view is built, so the new identity arrives with the new rows; kept in `@State`
-/// and not observed: asking again with the same rows answers the same.
-@MainActor final class TableBatch {
+/// When many of a table's rows come, go or move at once, it is read again instead of sliding each
+/// row: the system applies such a change row by row, holding every window meanwhile (2,000
+/// requests arriving, or sorted from a header, took over a minute).
+enum TableBatch {
     static let limit = 60
-    private var rows: [String] = []
-    private var number = 0
-
-    func number(for next: [String]) -> Int {
-        guard next != rows else { return number }
-        if Self.isMany(from: rows, to: next) { number += 1 }
-        rows = next
-        return number
-    }
 
     /// Rows added and removed, or rows that now follow another one: a single row moved, however
     /// far, changes three places, not every place in between.
-    static func isMany(from old: [String], to new: [String]) -> Bool {
+    static func isMany<ID: Hashable>(from old: [ID], to new: [ID]) -> Bool {
         let before = Set(old), after = Set(new)
         if before.symmetricDifference(after).count > limit { return true }
         let kept = old.filter(after.contains)

@@ -149,7 +149,7 @@ enum NoticeCatalog {
         case .moduleFailed:
             notice.set(.warning, L("模块「\(name)」未生效"), L("模块内容未合并到配置"), .showModules)
         case .configLine:
-            notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), L("内核未载入此配置"), .openProfile)
+            notice.set(.error, L("配置第 \(problem.line ?? 0) 行有误"), CoreReason.words(problem.raw) ?? L("内核未载入此配置"), .openProfile)
         case .configUnknownPolicy:
             // Which group or rule, and the name it gives that the profile does not have.
             let missing = problem.other ?? "?"
@@ -274,6 +274,9 @@ enum NoticeCatalog {
         // The app's own messages are already worded for people: the first line is the reason.
         let lines = (raw ?? "").split(separator: "\n", maxSplits: 1).map(String.init)
         let readable = lines.first.map(isReadable) ?? false
+        if !readable, let reason = CoreReason.words(problem?.raw ?? raw) {
+            return AppNotice(code: .actionFailed, subject: action, level: .error, title: title, reason: reason, action: .showLogs, raw: raw ?? problem?.raw)
+        }
         return AppNotice(code: .actionFailed, subject: action, level: .error, title: title,
                       reason: readable ? lines.first : nil, action: readable ? nil : .showLogs,
                       raw: readable ? lines.dropFirst().first : raw)
@@ -300,6 +303,7 @@ enum NoticeCatalog {
         if let cause = raw.split(separator: "\n").lazy.compactMap({ CoreProblem.fatal(fromLine: String($0)) }).first.flatMap(Self.cause) { return cause }
         let known = explain(raw)
         if known.code != .failed { return known.title }
+        if let words = CoreReason.words(raw) { return words }
         // A download's usual failures, worded as the catalogue words them (a module's
         // refused connection showed the whole raw chain).
         let lower = raw.lowercased()
@@ -333,6 +337,7 @@ enum NoticeCatalog {
         case .fetchInvalid: L("内容无法解析")
         case .fileProtected: L("文件位于受隐私保护的文件夹")
         case .fileMissing: L("文件已被移动或删除")
+        case .configLine, .failed: CoreReason.words(problem.raw)
         default: nil
         }
     }
@@ -354,14 +359,14 @@ enum NoticeCatalog {
                     notice.title = first
                     notice.raw = rest.dropFirst().joined(separator: "\n")
                 }
-                notice.reason = problem.raw.map { String($0.split(separator: "\n").first ?? "").trimmingCharacters(in: .whitespaces) }
+                notice.reason = CoreReason.words(problem.raw) ?? problem.raw.map { String($0.split(separator: "\n").first ?? "").trimmingCharacters(in: .whitespaces) }
             }
             return notice
         }
         if let first = lines.first, isReadable(first) {
             return AppNotice(code: .actionFailed, level: .error, title: first, raw: lines.count > 1 ? lines.dropFirst().joined(separator: "\n") : nil)
         }
-        return AppNotice(code: .failed, level: .error, title: L("操作未完成"), raw: raw)
+        return AppNotice(code: .failed, level: .error, title: L("操作未完成"), reason: CoreReason.words(raw), raw: raw)
     }
 
     /// A failed run of the core's command line: its `@problem` line words it, the other

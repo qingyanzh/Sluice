@@ -156,7 +156,7 @@ struct RewriteTestSheet: View {
         Divider()
         if !result.read {
             Label { Text(L("此主机未解密，它的 HTTPS 请求不经过重写。以下是解密后的结果")).font(DS.body).foregroundStyle(DS.ink) }
-                icon: { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color) }
+                icon: { Image(systemName: Verdict.attention.mark).foregroundStyle(Verdict.attention.color) }
         }
         VStack(alignment: .leading, spacing: 4) {
             SheetLabel("结果")

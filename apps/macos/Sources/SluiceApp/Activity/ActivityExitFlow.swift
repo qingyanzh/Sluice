@@ -296,7 +296,7 @@ enum ExitReading {
     /// flow), a node of no known region a globe.
     static func symbol(_ exit: ExitFlowModel.Exit) -> String? {
         switch exit.kind {
-        case .direct: "arrow.left.and.right"
+        case .direct: Symbols.direct
         case .folded: nil
         default: flag(exit) == nil ? "globe" : nil
         }

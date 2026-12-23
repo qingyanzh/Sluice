@@ -482,6 +482,8 @@ final class Core {
     var requestedPane: Pane?
     /// The last deletion, which the window offers to undo for a few seconds (`UndoToast`).
     var undoOffer: UndoOffer?
+    /// Why the last undo or redo could not be done, shown in the same place.
+    var undoFailure: UndoFailure?
     /// The last offer taken back, from the toast or 编辑 → 撤销: neither runs it twice.
     var undoneOffer: UUID?
     @ObservationIgnored var undoneOfferRestores = false

@@ -368,7 +368,7 @@ struct RuleConfigSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(icon: "list.bullet.rectangle", title: title, detail: "自上而下匹配，命中第一条即停止")
+            SheetHeader(icon: Symbols.rule, title: title, detail: "自上而下匹配，命中第一条即停止")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding([.horizontal, .top], DS.sheetInset).padding(.bottom, 12)
             // One column: the type is one grouped pop-up (a category list beside a type list chose
@@ -388,7 +388,7 @@ struct RuleConfigSheet: View {
             SheetFooter(error: error, primary: isNew ? "添加规则" : "保存",
                         enabled: EditedForm.canSave(Self.written(rule), opened: opened, isNew: isNew, valid: problem == nil && !rule.policy.isEmpty),
                         cancel: { dismiss() }, action: save)
-                .padding(.horizontal, DS.sheetInset).padding(.top, 8).padding(.bottom, DS.sheetInset)
+                .sheetFooterEdges()
         }
         // The sheet surface (and `onCard`, so buttons sit white like every dialog's); the header,
         // list and footer lay out their own `DS.sheetInset` edges.
@@ -424,7 +424,7 @@ struct RuleConfigSheet: View {
                                     Text(verbatim: item.localizedTitle + "  " + item.id)
                                 }
                                 .disabled(blocked)
-                                .help(blocked ? L(StructuredConfig.secondFinalReason) : L(item.summary))
+                                .appHelp(blocked ? L(StructuredConfig.secondFinalReason) : L(item.summary))
                             }
                         }
                     }
@@ -549,7 +549,7 @@ struct RuleConfigSheet: View {
 
     @ViewBuilder private var problemLine: some View {
         if !rule.value.isEmpty || kind?.input == .logical, let problem {
-            Label(L(problem), systemImage: "exclamationmark.circle").font(DS.footnote).foregroundStyle(Verdict.problem.color)
+            Label(L(problem), systemImage: Verdict.problem.mark).font(DS.footnote).foregroundStyle(Verdict.problem.color)
         }
     }
 
@@ -564,7 +564,7 @@ struct RuleConfigSheet: View {
                     }, placeholder: "条件类型").frame(width: 240)
                     QuietTextField(text: $condition.value, prompt: Text(sub?.placeholder ?? "").foregroundStyle(DS.ink2)).accessibilityLabel(L("匹配内容"))
                         .textFieldStyle(.sheetCode)
-                    Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: "minus.circle") }
+                    Button { conditions.removeAll { $0.id == condition.id } } label: { Image(systemName: Symbols.removeRow) }
                         .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除条件", detail: "")
                         .disabled(conditions.count <= 1)
                 }
@@ -586,10 +586,10 @@ struct RuleConfigSheet: View {
         let nodes = policies.filter { !builtIn.contains($0) && !groups.contains($0) }
         return VStack(alignment: .leading, spacing: 8) {
             SheetPicker(selection: $rule.policy, choices:
-                [SheetChoice(value: "DIRECT", title: "DIRECT · 直连", icon: "arrow.right", section: "内置"),
+                [SheetChoice(value: "DIRECT", title: "DIRECT · 直连", icon: Symbols.direct, section: "内置"),
                  SheetChoice(value: "REJECT", title: "REJECT · 拒绝", icon: "nosign", section: "内置")]
-                + groupNames.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: "square.stack.3d.up", section: "策略组") }
-                + nodes.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: "globe", section: "节点") }
+                + groupNames.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: Symbols.group, section: "策略组") }
+                + nodes.map { SheetChoice(value: $0, title: subscriptionNodeLabel($0), icon: Symbols.node, section: "节点") }
                 + (!policies.contains(rule.policy) && !builtIn.contains(rule.policy) ? [SheetChoice(value: rule.policy, title: rule.policy)] : []),
                 placeholder: "选择策略")
             .frame(width: 320, alignment: .leading)

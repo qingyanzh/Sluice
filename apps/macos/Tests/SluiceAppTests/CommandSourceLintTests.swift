@@ -174,6 +174,38 @@ import XCTest
         }
     }
 
+    /// Every object's menu runs in one order: what it does, where else it is, what it copies, and
+    /// last and alone what takes it away.
+    func testContextMenusRunInOneOrder() {
+        let menus: [(String, [CommandEntry])] = [
+            ("规则", RuleView.rowMenu), ("节点", NodesView.rowMenu), ("来源", NodesView.sourceMenu), ("策略组", PolicyView.groupMenu),
+            ("策略组成员", PolicyView.memberMenu), ("规则集", RuleSetsView.rowMenu), ("守护", GuardServicesList.rowMenu), ("模块", ModulesView.rowMenu),
+        ]
+        let last = Set([AppCommand.delete, .removeGuard].map(\.id))
+        for (object, menu) in menus {
+            let groups = menu.split { if case .separator = $0 { true } else { false } }.map { $0.compactMap { if case .command(let c) = $0 { c } else { nil } } }
+            for (index, group) in groups.enumerated() {
+                if group.contains(where: { last.contains($0.id) }) { XCTAssertTrue(group.count == 1 && index == groups.count - 1, "\(object): what takes it away is last and alone") }
+                let copies = group.filter { $0.title.hasPrefix("拷贝") }
+                if !copies.isEmpty {
+                    XCTAssertEqual(copies.count, group.count, "\(object): copying is a group of its own")
+                    XCTAssertTrue(groups[(index + 1)...].joined().allSatisfy { last.contains($0.id) }, "\(object): copying comes just before what takes it away")
+                }
+            }
+        }
+    }
+
+    /// The menus written as functions of a view, too, are lists of commands.
+    func testMenusOfAViewAreCommands() throws {
+        var found: [String] = []
+        for (name, text) in try sources() {
+            for marker in ["func exitMenu(", "func appMenu(", "private var commands: some View"] {
+                for block in blocks(in: text, after: marker) where block.contains("Button(") { found.append("\(name): \(marker)") }
+            }
+        }
+        XCTAssertEqual(found, [], "build the menu with ContextCommands")
+    }
+
     /// ⌫ runs the object's delete command, never the deletion itself: the command carries the
     /// confirmation, and a handler that deletes directly skips it.
     func testDeleteKeyRunsTheConfirmedCommand() throws {

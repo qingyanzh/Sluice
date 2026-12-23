@@ -135,13 +135,13 @@ struct AccountExtensionCard: View {
             SheetHeader(icon: "trash", title: manager.kind == .codex ? "卸载 ChatGPT 账号管理" : "卸载 Claude 账号管理", detail: "删除扩展，默认保留账号")
             if manager.kind == .codex { Toggle("同时清除账号与凭据", isOn: $eraseAccounts) }
             Text(L(manager.kind == .codex ? "保留 ChatGPT 登录与对话" : "保留 Claude 登录与对话")).font(DS.body).foregroundStyle(DS.ink2)
-            HStack {
-                Spacer()
-                Button("取消") { uninstalling = false }.keyboardShortcut(.cancelAction)
+            // No Return for a deletion, as in every question that deletes (`Confirmation.ask`).
+            SheetButtons {} buttons: {
+                SheetCancelButton { uninstalling = false }
                 Button("卸载扩展", role: .destructive) {
                     uninstalling = false
                     Task { await manager.uninstall(eraseAccounts: eraseAccounts) }
-                }
+                }.glassButton()
             }
         }.fittedSheet(width: 480)
     }
@@ -157,11 +157,7 @@ struct AccountExtensionSettingsSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             Form { AccountExtensionCard(manager: manager, tool: tool, inSheet: true) }
                 .formStyle(.cards).themeButtons()
-            HStack {
-                Spacer()
-                Button("完成", action: done).glassButton(prominent: true).keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 20).padding(.bottom, 16)
+            SheetDoneFooter(done: done).sheetFooterEdges()
         }
         .frame(width: 560)
         .background(PageSurface())

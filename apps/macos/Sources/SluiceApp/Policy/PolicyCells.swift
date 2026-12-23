@@ -16,29 +16,6 @@ struct ChosenMark: View {
     }
 }
 
-/// The chevron before a group; a member keeps the room, one step in.
-struct PolicyDisclosure: View {
-    /// Nil where there is nothing to open.
-    let open: Bool?
-    let member: Bool
-    let toggle: () -> Void
-
-    var body: some View {
-        if let open {
-            Button(action: toggle) {
-                Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .motion(DS.highlight, value: open)
-                    .frame(width: 16, height: 24).contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(L(open ? "收起" : "展开"))
-        } else {
-            Color.clear.frame(width: member ? 28 : 16, height: 1)
-        }
-    }
-}
-
 /// What a group uses now: for a manual group of a running core a borderless system pop-up of
 /// its members (the one in use checked by the system), else the name; a nested group member
 /// shows what it uses. A load-balance group spreads each connection.
@@ -165,7 +142,7 @@ struct PolicyMemberCell: View {
                 } else if let flag {
                     Text(verbatim: flag).accessibilityHidden(true)
                 } else {
-                    Image(systemName: Outbound.isDirect(name) ? "arrow.left.and.right" : Outbound.isReject(name) ? "nosign" : "globe")
+                    Image(systemName: Outbound.isDirect(name) ? Symbols.direct : Outbound.isReject(name) ? "nosign" : Symbols.node)
                         .cellForeground(DS.ink2).accessibilityHidden(true)
                 }
             }

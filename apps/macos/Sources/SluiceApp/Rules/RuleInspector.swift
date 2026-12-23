@@ -31,11 +31,8 @@ struct RulesInspectorPane: View {
         } else if model.rules.count > 1 {
             RulesSelectionInspector(rules: model.rules, local: model.local, commands: model.commands(model.rules))
         } else {
-            ContentUnavailableView {
-                EmptyLabel(model.hasRules ? L("未选择规则") : L("暂无规则"), "sidebar.right")
-            } description: {
-                Text(model.hasRules ? L("选择规则以查看匹配、出站与来源") : L("添加规则后，在此处查看其详情")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection(model.hasRules ? L("未选择规则") : L("暂无规则"),
+                                   detail: model.hasRules ? L("选择规则以查看匹配、出站与来源") : L("添加规则后，在此处查看其详情"))
         }
     }
 }
@@ -59,7 +56,7 @@ private struct RuleInspector: View {
         Form {
             Section {
                 HStack(spacing: DS.gap) {
-                    ObjectSymbol(symbol: kind?.category.icon ?? "line.3.horizontal.decrease.circle", header: true)
+                    ObjectSymbol(symbol: kind?.category.icon ?? Symbols.rule, header: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: title(reading)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
                             .textSelection(.enabled)

@@ -44,14 +44,11 @@ struct NativeRequestTable: NSViewRepresentable {
     static let bodyFont = DS.appKitFont(.body)
     static let figureFont = DS.appKitFont(.body, monospacedDigits: true)
     static let tagFont = NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .medium)
-    /// What header and cells add to the table's own room between a column's edge and its text:
-    /// none, as SwiftUI's table (its text started 9 pt from the column's separator).
-    static let inset: CGFloat = 0
     /// The failure dot before the time and the room after it (`RequestStatusDot`: 6 pt and 8).
     static let dot = NSAttributedString(string: "●", attributes: [.font: NSFont.systemFont(ofSize: NativeLogTable.dotSize)])
     /// The time column fits a whole time and the dot before it; it never cuts the time.
     static var timeWidth: CGFloat {
-        ceil(NSAttributedString(string: "00:00:00", attributes: [.font: figureFont]).size().width + dot.size().width) + 8 + inset * 2 + 2
+        ceil(NSAttributedString(string: "00:00:00", attributes: [.font: figureFont]).size().width + dot.size().width) + 10
     }
     /// Truncated with an ellipsis, in the column's alignment: set on the text itself, which
     /// otherwise overrides the field's own truncation and was clipped mid-letter.
@@ -98,13 +95,11 @@ struct NativeRequestTable: NSViewRepresentable {
         scroll.hasHorizontalScroller = false
         scroll.autohidesScrollers = true
         let table = RequestTableView()
-        // The system's table as the log view draws it: header, inset rows, alternating rows and
-        // the selection, which turns grey when the window is not key.
         table.headerView = NSTableHeaderView()
         table.rowHeight = DS.panelRowHeight
         // The rows as every table's in the app (`CardRowView`): stripes to the last row, a wash of
         // the theme blue for the selection, so a status keeps its colour on it.
-        table.style = .inset
+        table.style = .fullWidth
         table.backgroundColor = .clear
         scroll.drawsBackground = false
         table.intercellSpacing = NSSize(width: TableColumnFit.spacing, height: 0)
@@ -115,12 +110,7 @@ struct NativeRequestTable: NSViewRepresentable {
         table.autoresizingMask = [.width]
         for (id, title) in Self.titlesByID {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-            let header = RequestHeaderCell(textCell: L(title))
-            // The titles in the body face, as the panel's other tables (SwiftUI's) set them; set on
-            // the title itself, which this header style otherwise draws in its own smaller face.
-            header.attributedStringValue = NSAttributedString(string: L(title), attributes: [
-                .font: Self.bodyFont, .foregroundColor: NSColor.headerTextColor,
-                .paragraphStyle: Self.paragraph(Self.figures.contains(id) ? .right : .left)])
+            let header = CardHeaderCell.titled(title, trailing: Self.figures.contains(id))
             column.headerCell = header
             let ideal = fit.columns.first { $0.id == id }?.ideal ?? 60
             // The time column as SwiftUI's table had it, wider only if a whole time would not fit.
@@ -250,6 +240,7 @@ struct NativeRequestTable: NSViewRepresentable {
             let alignment: NSTextAlignment = NativeRequestTable.figures.contains(id.rawValue) ? .right : .left
             let paragraph = NativeRequestTable.paragraph(alignment)
             cell.alignment = alignment
+            cell.lead = id.rawValue == "time" ? 0 : lead(tableColumn)
             switch id.rawValue {
             case "time":
                 // A failed connection's dot leads the time (`RequestStatusDot`); room is kept for
@@ -373,6 +364,12 @@ struct NativeRequestTable: NSViewRepresentable {
         /// Set while `applyColumns` runs: resizing and tiling the table can post the clip view's
         /// frame change again, and a nested pass would change the columns under the first one.
         private var applyingColumns = false
+        /// Kept clear after the last column, whichever it is, so its words end where the other tables' do.
+        private static let trail = CardCell.edge - TableColumnFit.spacing / 2
+        /// The first column shown starts where the other tables' does; the time's dot stands in that room.
+        private func lead(_ column: NSTableColumn?) -> CGFloat {
+            table?.tableColumns.first { !$0.isHidden } === column ? Self.trail : 0
+        }
         func applyColumns() {
             guard !applyingColumns, let table, let scroll, let parent else { return }
             applyingColumns = true
@@ -393,7 +390,7 @@ struct NativeRequestTable: NSViewRepresentable {
             // their ideal widths (at most 60 pt more, so app names are less often cut, as in
             // SwiftUI's table); never wider than the view (no sideways scroll).
             let spacing = table.intercellSpacing.width * CGFloat(max(0, table.tableColumns.filter { !$0.isHidden }.count))
-            let inset: CGFloat = table.style == .inset ? 20 : 0
+            let inset = Self.trail
             if let url = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("url")),
                let client = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("client")) {
                 let ideal = { (id: String) in parent.fit.columns.first { $0.id == id }?.ideal ?? 0 }
@@ -405,7 +402,17 @@ struct NativeRequestTable: NSViewRepresentable {
                 if abs(client.width - clientWidth) > 0.5 { client.width = clientWidth; changed = true }
                 if abs(url.width - urlWidth) > 0.5 { url.width = urlWidth; changed = true }
             }
-            if changed { table.tile() }
+            for column in table.tableColumns { (column.headerCell as? CardHeaderCell)?.lead = lead(column) }
+            if changed {
+                table.tile()
+                // Its rows' first cell may be another one now.
+                table.enumerateAvailableRowViews { row, _ in
+                    for case let cell as RequestCell in row.subviews {
+                        let column = table.column(for: cell)
+                        if column >= 0, cell.identifier?.rawValue != "time" { cell.lead = lead(table.tableColumns[column]) }
+                    }
+                }
+            }
             if abs(table.frame.width - width) > 0.5 { table.sizeLastColumnToFit() }
         }
         @objc func toggleColumn(_ sender: NSMenuItem) {
@@ -461,8 +468,8 @@ struct NativeRequestTable: NSViewRepresentable {
     }
 }
 
-/// The request table: ⌘C, Esc, and telling its owner when it shows again or changes width.
-final class RequestTableView: NSTableView {
+/// The request table: ⌘C, Esc, the pointer, and telling its owner when it shows again or changes width.
+final class RequestTableView: HoverTableView {
     var copyAction: (() -> Void)?
     var cancelAction: (() -> Void)?
     var unhidden: (() -> Void)?
@@ -510,6 +517,8 @@ final class RequestCell: NSTableCellView {
     private let icon: NSImageView?
     private let helpAnchor = ActionHelpAnchorView()
     private var text = NSAttributedString()
+    private var leading: NSLayoutConstraint?
+    var lead: CGFloat = 0 { didSet { if lead != oldValue { leading?.constant = lead } } }
     var alignment: NSTextAlignment = .left { didSet { field.alignment = alignment } }
 
     init(identifier: NSUserInterfaceItemIdentifier, icon withIcon: Bool) {
@@ -525,22 +534,25 @@ final class RequestCell: NSTableCellView {
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(field)
         textField = field
-        var leading = field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: NativeRequestTable.inset)
+        var leading = field.leadingAnchor.constraint(equalTo: leadingAnchor)
         if let icon {
             icon.imageScaling = .scaleProportionallyUpOrDown
             icon.translatesAutoresizingMaskIntoConstraints = false
             addSubview(icon)
             imageView = icon
+            let first = icon.leadingAnchor.constraint(equalTo: leadingAnchor)
+            self.leading = first
             NSLayoutConstraint.activate([
-                icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: NativeRequestTable.inset),
+                first,
                 icon.centerYAnchor.constraint(equalTo: centerYAnchor),
                 icon.widthAnchor.constraint(equalToConstant: 17), icon.heightAnchor.constraint(equalToConstant: 17),
             ])
             leading = field.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8)
         }
+        if icon == nil { self.leading = leading }
         NSLayoutConstraint.activate([
             leading,
-            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -NativeRequestTable.inset),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor),
             field.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         helpAnchor.autoresizingMask = [.width, .height]
@@ -578,15 +590,4 @@ final class ClosureMenuItem: NSMenuItem {
     }
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     @objc private func run() { handler() }
-}
-
-/// The system's column title at the request table's inset (`NativeRequestTable.inset`); the
-/// background, separators, font and sort indicator are the system's.
-final class RequestHeaderCell: NSTableHeaderCell {
-    override func drawingRect(forBounds rect: NSRect) -> NSRect {
-        var rect = super.drawingRect(forBounds: rect)
-        rect.origin.x += NativeRequestTable.inset
-        rect.size.width -= NativeRequestTable.inset * 2
-        return rect
-    }
 }
