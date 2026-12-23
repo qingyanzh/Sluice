@@ -82,7 +82,12 @@ pub struct BodyRewrite {
     pub response: bool,
     pub re: Regex,
     pub op: BodyOp,
+    /// When a body it could not change was last logged; a page may send hundreds of them.
+    logged: std::sync::Arc<parking_lot::Mutex<Option<std::time::Instant>>>,
 }
+
+/// How often one entry's failures are logged.
+const LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[derive(Debug, Clone)]
 pub enum BodyOp {
@@ -309,7 +314,13 @@ impl BodyRewrite {
             let (pattern, filter) = rest.split_once(char::is_whitespace).ok_or_else(|| anyhow!("expected `{word} url-regex 'filter'`"))?;
             let filter = unquoted(filter.trim())?;
             crate::script::jq::check(&filter)?;
-            return Ok(BodyRewrite { entry, response: word == "http-response-jq", re: regex(&tokens(pattern)?.concat())?, op: BodyOp::Jq(filter) });
+            return Ok(BodyRewrite {
+                entry,
+                response: word == "http-response-jq",
+                re: regex(&tokens(pattern)?.concat())?,
+                op: BodyOp::Jq(filter),
+                logged: Default::default(),
+            });
         }
         let mut t = tokens(text)?;
         let response = direction(&mut t);
@@ -317,7 +328,19 @@ impl BodyRewrite {
             bail!("expected `http-request|http-response url-regex pattern replacement [pattern replacement...]`");
         }
         let pairs = t[1..].chunks(2).map(|p| Ok((regex(&p[0])?, p[1].clone()))).collect::<Result<_>>()?;
-        Ok(BodyRewrite { entry, response, re: regex(&t[0])?, op: BodyOp::Replace(pairs) })
+        Ok(BodyRewrite { entry, response, re: regex(&t[0])?, op: BodyOp::Replace(pairs), logged: Default::default() })
+    }
+
+    /// What to log of a body it left as it was, unless it was said a moment ago. Only the host: the
+    /// address may carry a token, and a filter's error repeats what the body holds.
+    fn skipped(&self, url: &str) -> Option<String> {
+        let mut logged = self.logged.lock();
+        if logged.is_some_and(|at| at.elapsed() < LOG_EVERY) {
+            return None;
+        }
+        *logged = Some(std::time::Instant::now());
+        let host = url.parse::<http::Uri>().ok().and_then(|uri| uri.host().map(str::to_string)).unwrap_or_default();
+        Some(format!("[Body Rewrite] {}: could not change a body of {host}; it goes on as it was", self.entry.line))
     }
 
     /// The body after this entry, or why it is left as it was.
@@ -440,7 +463,11 @@ impl Rewrites {
         for r in self.body_matches(response, url) {
             match r.apply(scripts, &text).await {
                 Ok(next) => text = next,
-                Err(error) => log::warn!("{url}: body rewrite skipped: {error:#}"),
+                Err(_) => {
+                    if let Some(message) = r.skipped(url) {
+                        log::warn!("{message}");
+                    }
+                }
             }
         }
         text.into_bytes()
@@ -471,6 +498,15 @@ mod tests {
         let steps = expansion_steps("$0$1-$all").len();
         assert_eq!(steps, 3);
         assert!(replace_all(&re, &"a".repeat(1 << 20), &"$0".repeat(100)).is_err());
+    }
+
+    #[test]
+    fn a_body_left_alone_is_logged_once_without_its_address() {
+        let entry = BodyRewrite::parse("http-response-jq ^https://a .b").unwrap();
+        let message = entry.skipped("https://user:pw@a.test:8443/link/SECRET?token=SECRET").unwrap();
+        assert!(message.contains("http-response-jq ^https://a .b") && message.contains("of a.test;"), "{message}");
+        assert!(!message.contains("SECRET") && !message.contains("pw") && !message.contains("8443/"), "{message}");
+        assert_eq!(entry.clone().skipped("https://a.test/other"), None, "every connection's copy of the entry counts together");
     }
 
     #[test]

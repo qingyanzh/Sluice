@@ -364,7 +364,7 @@ async fn bounded_until(mut body: Body, max: usize, end: impl std::future::Future
 async fn rewrite_body(router: &Router, rewrites: &Rewrites, response: bool, url: &str, headers: &mut HeaderMap, body: Body) -> Result<Body> {
     let (bytes, body) = bounded(body, MAX_REWRITE_BODY).await.context("body")?;
     let Some(bytes) = bytes else {
-        debug!("{url}: body over {MAX_REWRITE_BODY} bytes, not rewritten");
+        debug!("a body over {MAX_REWRITE_BODY} bytes is not rewritten");
         return Ok(body);
     };
     headers.remove(header::CONTENT_LENGTH);
