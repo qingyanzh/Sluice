@@ -165,7 +165,8 @@ impl NodeScope {
     }
 }
 
-const SECTIONS: [&str; 18] = [
+/// The sections a profile may have. A module may bring others along; they are left out.
+pub(crate) const SECTIONS: [&str; 18] = [
     "General",
     "Proxy",
     "Proxy Group",
