@@ -326,7 +326,8 @@ struct NativeRequestTable: NSViewRepresentable {
         // MARK: Selection
 
         func select(_ id: DashboardRequest.ID?) {
-            guard let table, !applying else { return }
+            // Within a press the selection is the pointer's, as in `CardTable`.
+            guard let table, !applying, !table.tracking else { return }
             let current = table.selectedRow >= 0 && rows.indices.contains(table.selectedRow) ? rows[table.selectedRow].id : nil
             guard current != id else { return }
             applying = true

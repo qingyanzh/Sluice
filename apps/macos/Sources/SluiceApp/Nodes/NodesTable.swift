@@ -325,7 +325,8 @@ struct NodesTable: NSViewRepresentable {
 
         private var chosen: Set<String>?
         private func select(_ ids: Set<String>) {
-            guard chosen == nil else { return }
+            // Nor within a press, as in `CardTable`.
+            guard chosen == nil, !table.tracking else { return }
             let rows = IndexSet(ids.compactMap { place[$0] })
             guard rows != table.selectedRowIndexes else { return }
             applying = true
@@ -509,6 +510,13 @@ struct NodesTable: NSViewRepresentable {
 final class NodesTableView: NSTableView {
     override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     weak var owner: NodesTable.Coordinator?
+    /// A press is under way (`CardTableView.tracking`).
+    private(set) var tracking = false
+    override func mouseDown(with event: NSEvent) {
+        tracking = true
+        super.mouseDown(with: event)
+        tracking = false
+    }
     private var pointerArea: NSTrackingArea?
     private var clipObservers: [NSObjectProtocol] = []
 

@@ -91,6 +91,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     func arrow(opens: Bool) -> Bool
     func canDrag(_ rows: IndexSet) -> Bool
     func refreshVisible()
+    func released()
 }
 
 @MainActor final class CardTableCoordinator<Row: Identifiable>: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, CardTableOwner where Row.ID: Sendable {
@@ -318,7 +319,9 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
 
     private var chosen: Set<Row.ID>?
     private func select(_ ids: Set<Row.ID>) {
-        guard chosen == nil else { return }
+        // Nor within a click: AppKit tells of the row it chose only as the button goes up, and an
+        // update before that (taking the keyboard makes one) would take the row back.
+        guard chosen == nil, !table.tracking else { return }
         let wanted = IndexSet(ids.compactMap { place[$0] })
         guard wanted != table.selectedRowIndexes else { return }
         applying = true
@@ -326,6 +329,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         applying = false
         stale()
     }
+    /// The press is over: a selection the page asked for meanwhile, unless the press chose.
+    func released() { select(parent.selection) }
     private var selected: Set<Row.ID> { Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil }) }
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard !applying else { return }
@@ -634,6 +639,8 @@ final class CardTableView: NSTableView {
     override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     override func layout() { super.layout(); owner?.refreshVisible() }
     weak var owner: (any CardTableOwner)?
+    /// A press is under way: the selection is the pointer's until it is let go.
+    private(set) var tracking = false
     private var pointerArea: NSTrackingArea?
     private var clipObservers: [NSObjectProtocol] = []
 
@@ -659,7 +666,10 @@ final class CardTableView: NSTableView {
     /// after a move still went to the search typed before it.
     override func mouseDown(with event: NSEvent) {
         if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        tracking = true
         super.mouseDown(with: event)
+        tracking = false
+        owner?.released()
     }
 
     override func keyDown(with event: NSEvent) {
@@ -707,6 +717,13 @@ final class CardTableView: NSTableView {
 /// panel's requests and log): the row under the pointer is marked, the one that moves under it
 /// when the list is read again too.
 class HoverTableView: NSTableView {
+    /// A press is under way (`CardTableView.tracking`).
+    private(set) var tracking = false
+    override func mouseDown(with event: NSEvent) {
+        tracking = true
+        super.mouseDown(with: event)
+        tracking = false
+    }
     override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     private weak var hovered: CardRowView?
     private var pointerArea: NSTrackingArea?
