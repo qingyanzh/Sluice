@@ -3188,7 +3188,6 @@
 "总数" = "Total";
 "已开启的扩展显示在主窗口侧栏的“扩展”中" = "Extensions that are on appear under Extensions in the main window's sidebar";
 "更新于" = "Updated";
-"最近一次" = "Latest";
 "最近测试" = "Last Test";
 "未选择策略组" = "No group selected";
 "节点或策略组" = "Node or group";
@@ -3567,7 +3566,9 @@
 "HTTP 请求" = "HTTP Request";
 "HTTP 响应" = "HTTP Response";
 "选择方式" = "Selection";
-"出处" = "Origin";
+"不测试" = "No latency test";
+"拒绝连接的成员没有延迟" = "A member that rejects connections has no latency";
+"定义" = "Definition";
 "找不到所需的文件" = "A required file is missing";
 "规则脚本" = "Rule";
 "尚无可用节点" = "No nodes yet";

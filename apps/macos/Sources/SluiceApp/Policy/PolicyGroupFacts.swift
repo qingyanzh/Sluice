@@ -67,6 +67,7 @@ struct PolicyGroupFacts: Equatable {
         let sentence: String
     }
 
+    var unmeasured: Int { max(0, total - members.available - members.failed - members.untested) }
     var isSelectable: Bool { type == "select" }
     /// Its node does not answer: a group that spreads has no one node to time out.
     var timesOut: Bool { !spreads && LatencyClassification(milliseconds: latency) == .timeout }

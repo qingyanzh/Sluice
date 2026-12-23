@@ -35,8 +35,8 @@ struct NativeLogTable: NSViewRepresentable {
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.autoresizingMask = [.width]
-        // The time column fits a whole time with its milliseconds ("21:11:40.481"); it never cuts it.
-        let time = ceil(NSAttributedString(string: "00:00:00.000", attributes: [.font: Self.timeFont]).size().width) + CardCell.edge + CardCell.inset
+        // The time column fits a whole time ("21:11:40"); it never cuts it.
+        let time = ceil(NSAttributedString(string: "00:00:00", attributes: [.font: Self.timeFont]).size().width) + CardCell.edge + CardCell.inset
         // The level column fits its widest word and its title in this language (`TableColumnFit`).
         let level = TableColumnFit.width(fitting: LogLevel.allCases.map { Self.levelText($0, tint: nil, dot: true) }
                                          + [NSAttributedString(string: L(Self.titles["level"] ?? ""), attributes: [.font: RowInk.note])],

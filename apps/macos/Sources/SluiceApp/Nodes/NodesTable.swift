@@ -104,7 +104,7 @@ struct NodesTable: NSViewRepresentable {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
                 let trailing = id == "latency"
                 let header = CardHeaderCell.titled(title, trailing: trailing)
-                header.lead = id == "name" ? NodesNameCell.lead : 0
+                header.lead = (id == "name" ? NodesNameCell.lead : CardCell.inset) - CardHeaderCell.own
                 header.trail = trailing ? NodesLatencyCell.trail : 0
                 column.headerCell = header
                 column.width = id == "name" ? parent.nameWidth : NodesTable.width(id)

@@ -170,7 +170,7 @@ final class NodesTextCell: NodesCell {
         setHelp("", value)
         needsLayout = true
     }
-    override func layout() { super.layout(); put(text, x: 0, width: bounds.width - 12) }
+    override func layout() { super.layout(); put(text, x: CardCell.inset, width: bounds.width - CardCell.inset - 4) }
 }
 
 final class NodeHoursView: NSView {
@@ -197,8 +197,8 @@ final class NodeHoursView: NSView {
 
 /// 24 小时可用率: the share first, then the hours.
 final class NodesUptimeCell: NodesCell {
-    static let figure: CGFloat = 44
-    static var width: CGFloat { figure + 10 + NodeHoursView.width + 24 }
+    static let figure: CGFloat = 36
+    static var width: CGFloat { CardCell.inset + figure + 10 + NodeHoursView.width + 24 }
     private let value = RowText(RowInk.digits, RowInk.quiet, align: .right), hours = NodeHoursView()
     override init(frame: NSRect) { super.init(frame: frame); addSubview(value); addSubview(hours); textField = value }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -219,8 +219,8 @@ final class NodesUptimeCell: NodesCell {
     }
     override func layout() {
         super.layout()
-        put(value, x: 0, width: Self.figure)
-        hours.frame = NSRect(x: Self.figure + 10, y: (bounds.midY - NodeHoursView.height / 2).rounded(), width: NodeHoursView.width, height: NodeHoursView.height)
+        put(value, x: CardCell.inset, width: Self.figure)
+        hours.frame = NSRect(x: CardCell.inset + Self.figure + 10, y: (bounds.midY - NodeHoursView.height / 2).rounded(), width: NodeHoursView.width, height: NodeHoursView.height)
     }
 }
 

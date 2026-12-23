@@ -181,6 +181,19 @@ public enum DisplayFormat {
         return (whole / 100).formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }
 
+    /// The parts of one whole, which read as adding up to it: each rounded down, and the points
+    /// left over given to those that lost most. None reads 100% before it is all of it.
+    public static func shares(_ parts: [Int], of total: Int) -> [String] {
+        guard total > 0 else { return parts.map { percent($0 > 0 ? 1 : 0, rounding: .down) } }
+        let exact = parts.map { Double($0) * 100 / Double(total) }
+        var whole = exact.map { $0.rounded(.down) }
+        // Under 1% is written "<1%" and takes no point.
+        let open = exact.indices.filter { exact[$0] >= 1 && whole[$0] < 99 }.sorted { exact[$0] - whole[$0] > exact[$1] - whole[$1] }
+        let left = min(open.count, max(0, Int((exact.reduce(0, +)).rounded() - whole.reduce(0, +))))
+        for index in open.prefix(left) { whole[index] += 1 }
+        return exact.indices.map { exact[$0] < 1 ? percent(exact[$0] / 100, rounding: .down) : percent(whole[$0] / 100, rounding: .down) }
+    }
+
     /// A count, grouped by thousands: "12,345". The unit word belongs to the caller's template.
     public static func count(_ value: Int?) -> String {
         guard let value else { return none }

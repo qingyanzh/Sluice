@@ -100,21 +100,21 @@ struct ScriptsView: View {
                     .sluiceSwitch().labelsHidden().disabled(busy || !core.canChangeProfile)
                     .appHelp(configured.contains(script.name) ? "" : L("来自模块，开关状态在内核重启前有效"))
             },
-            CardColumn("name", "名称", width: 200, min: 200, fills: true) { script in
+            CardColumn("name", "名称", width: 200, min: 190, fills: true) { script in
                 HStack(spacing: 8) {
                     Text(verbatim: script.name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
                     RuleTypeTag(type: script.typeLabel, compact: true)
                 }
                 .appHelp(script.name)
             },
-            CardColumn("condition", "条件", width: 240, min: 90) { script in
+            CardColumn("condition", "条件", width: 240, min: 80) { script in
                 Text(verbatim: script.condition.isEmpty ? DisplayFormat.none : script.condition).font(DS.code).foregroundStyle(script.condition.isEmpty ? DS.inkFaint : DS.ink2)
                     .lineLimit(1).truncationMode(.middle).appHelp(script.condition)
             },
             CardColumn("file", "文件", width: 200, min: 90, hide: 1) { script in
                 Text(verbatim: script.path).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle).appHelp(script.path)
             },
-            CardColumn("lastRun", "上次运行", width: 180, min: 120, max: 260) { script in ScriptLastRunCell(script: script, running: running.contains(script.name)) },
+            CardColumn("lastRun", "上次运行", width: 180, min: 144, max: 260) { script in ScriptLastRunCell(script: script, running: running.contains(script.name)) },
         ]
     }
 
@@ -184,15 +184,15 @@ struct ScriptsView: View {
                 .disabled(!(run?.enabled ?? false))
                 .actionHelp("运行", detail: run?.title ?? "选中一个定时脚本后立即运行")
         }
-        PageItem("scripts.add", gap: false) {
-            Button { add() } label: { CommandLabel(.addScript) }
-                .disabled(!core.canChangeProfile)
-                .actionHelp(AppCommand.addScript.shortTitle, detail: "从模板新建脚本，试运行后保存")
-        }
-        PageItem("scripts.refresh") {
+        PageItem("scripts.refresh", gap: false) {
             Button { Task { await refresh() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
                 .actionHelp("刷新", detail: "重新读取当前配置的脚本状态与执行结果")
                 .disabled(busy)
+        }
+        PageItem("scripts.add") {
+            Button { add() } label: { CommandLabel(.addScript) }
+                .disabled(!core.canChangeProfile)
+                .actionHelp(AppCommand.addScript.shortTitle, detail: "从模板新建脚本，试运行后保存")
         }
     }
 
@@ -349,11 +349,13 @@ struct ScriptLastRunCell: View {
                 }
                 .lineLimit(1).appHelp(failure)
             } else if let date = script.lastDate {
-                HStack(spacing: 4) {
-                    Text(verbatim: DisplayFormat.moment(date)).appHelp(DisplayFormat.dateTime(date))
-                    if let run = script.last { Text(verbatim: "· \(DisplayFormat.elapsed(milliseconds: Int64(run.ms))) · \(run.outcomeLabel)") }
+                // Narrow: how long it took gives way (the inspector has it), how it ended stays.
+                let moment = DisplayFormat.moment(date), ended = script.last.map { " · " + $0.outcomeLabel } ?? ""
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: moment + (script.last.map { " · " + DisplayFormat.elapsed(milliseconds: Int64($0.ms)) } ?? "") + ended)
+                    Text(verbatim: moment + ended)
                 }
-                .cellForeground(DS.ink2).lineLimit(1).monospacedDigit()
+                .cellForeground(DS.ink2).lineLimit(1).monospacedDigit().appHelp(DisplayFormat.dateTime(date))
             } else {
                 Text(L("尚未运行")).cellForeground(DS.ink2)
             }

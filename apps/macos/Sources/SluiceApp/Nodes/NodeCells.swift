@@ -152,12 +152,12 @@ struct NodeCountRow: View {
 }
 
 /// A node's latest reading in an inspector, one row for the nodes page and the policy page:
-/// “最近一次”, the verdict dot and the reading in its colour, dimmed while it is tested again.
+/// “最近测试”, the verdict dot and the reading in its colour, dimmed while it is tested again.
 struct LatencyReadingRow: View {
     let reading: LatencyReading
 
     var body: some View {
-        LabeledContent("最近一次") {
+        LabeledContent("最近测试") {
             HStack(spacing: DS.inline) {
                 if let verdict = reading.verdict ?? (reading.state == .normal ? .ok : nil) {
                     Circle().fill(verdict.fill).frame(width: 8, height: 8)

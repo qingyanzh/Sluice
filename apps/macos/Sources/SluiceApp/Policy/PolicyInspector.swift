@@ -127,6 +127,8 @@ struct PolicyGroupMembersSection: View {
             if facts.members.available > 0 { NodeCountRow(title: "可用", count: facts.members.available, verdict: nil) }
             if facts.members.failed > 0 { NodeCountRow(title: "失败", count: facts.members.failed, verdict: .problem) }
             if facts.members.untested > 0 { NodeCountRow(title: "未测试", count: facts.members.untested, verdict: nil) }
+            // REJECT has no latency: said, so the parts add up to the total.
+            if facts.unmeasured > 0 { NodeCountRow(title: "不测试", count: facts.unmeasured, verdict: nil).appHelp(L("拒绝连接的成员没有延迟")) }
         }
     }
 }

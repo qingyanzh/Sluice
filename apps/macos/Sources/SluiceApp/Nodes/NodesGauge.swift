@@ -209,7 +209,8 @@ final class NodesPlotView: NSView {
             for dot in dots {
                 guard let mark = marks[dot.id] else { continue }
                 let chosen = selection.contains(dot.id), pointed = dot.id == hovered
-                let color = chosen || dot.current ? RowInk.current : dot.milliseconds == nil ? RowInk.failed : RowInk.mark
+                // The row chosen is the ring's to say: the dot keeps the colour the legend gives it.
+                let color = dot.current ? RowInk.current : dot.milliseconds == nil ? RowInk.failed : RowInk.mark
                 mark.backgroundColor = color.cgColor
                 mark.opacity = dot.testing ? 0.35 : 1
                 // A ring apart from the dot, for the row chosen or pointed at.

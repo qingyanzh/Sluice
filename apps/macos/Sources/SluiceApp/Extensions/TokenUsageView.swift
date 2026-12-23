@@ -288,7 +288,8 @@ struct TokenUsageSection: View {
     /// A list's rows, each one line: the name, then the share as a short bar in the accent (the
     /// one data colour), the tokens and the share in figures, so the largest reads at a glance.
     @ViewBuilder private func lines(_ lines: [TokenReport.Line], of total: Int) -> some View {
-        ForEach(lines.prefix(8)) { line in
+        let shares = DisplayFormat.shares(lines.map(\.counts.total), of: total)
+        ForEach(Array(zip(lines, shares).prefix(8)), id: \.0.id) { line, share in
             HStack(spacing: 12) {
                 // Source names are ours (“ChatGPT 应用”) and translate; model names stay as they are.
                 // An account's email masked while 账号 is hidden (`PrivacyDisplay`).
@@ -298,7 +299,7 @@ struct TokenUsageSection: View {
                 ShareBar(fraction: Double(line.counts.total) / Double(max(total, 1))).frame(width: 180)
                 TokenAmount(text: TokenReport.tokens(line.counts.total), font: DS.bodyStrong)
                     .frame(minWidth: 64, alignment: .trailing)
-                Text(verbatim: percent(line.counts.total, of: total)).monospacedDigit().foregroundStyle(DS.ink2)
+                Text(verbatim: share).monospacedDigit().foregroundStyle(DS.ink2)
                     .frame(minWidth: 40, alignment: .trailing)
             }
         }

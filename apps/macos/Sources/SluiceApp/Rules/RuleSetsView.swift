@@ -304,7 +304,7 @@ struct RuleSetsView: View {
             Text(row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
                 .foregroundStyle(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2).lineLimit(1)
         },
-        CardColumn("updated", "更新", width: 124, min: 112, max: 180) { row in
+        CardColumn("updated", "状态", width: 124, min: 112, max: 180) { row in
             if let word = row.health.word {
                 // The old content still in use is attention; none at all is a problem.
                 HStack(spacing: 4) {
