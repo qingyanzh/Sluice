@@ -2024,10 +2024,10 @@
         ],
         [
           "callback",
-          "toolbarItems",
-          "pickApp: { addingFromList = false; DispatchQueue.main.async { pickingFromMenu = true } },",
+          "shown",
+          "pickApp: { adding = nil; DispatchQueue.main.async { picking = anchor } },",
           1,
-          "01ae1d49a0c74ee5a366514cca258ac8c4e16fdef36c8fd23ba123a601caf081"
+          "dc6b122886639563aefb9329824b34927882334c10e07252280509455bf02b00"
         ]
       ]
     },
