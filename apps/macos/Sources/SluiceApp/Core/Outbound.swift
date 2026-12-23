@@ -6,6 +6,8 @@ import Foundation
 enum Outbound {
     static let direct = "DIRECT"
     static let reject = "REJECT"
+    /// A request a rewrite or a local file answered (`LOCAL_ANSWER` in `src/router/decide.rs`): it went nowhere.
+    static let localAnswer = "LOCAL-ANSWER"
 
     /// The REJECT variants other profiles write; the core reads them all as REJECT
     /// (`src/rule.rs` `policy_name`), so a profile line may still hold them.
@@ -17,12 +19,12 @@ enum Outbound {
     /// The outbound connects without a proxy.
     static func isDirect(_ name: String) -> Bool { name.uppercased() == direct }
 
-    /// DIRECT or REJECT (or a variant): the core's own outbounds, not a node or a group.
-    static func isBuiltIn(_ name: String) -> Bool { isDirect(name) || isReject(name) }
+    /// DIRECT, REJECT (or a variant) or an answer given here: the core's own outbounds, not a node or a group.
+    static func isBuiltIn(_ name: String) -> Bool { isDirect(name) || isReject(name) || name == localAnswer }
 
     /// The word for people (8): “直连”, “拒绝”, or the node or group by its short name. The raw
     /// keyword is the help text where code is shown.
     static func title(_ name: String) -> String {
-        isDirect(name) ? L("直连") : isReject(name) ? L("拒绝") : subscriptionShortLabel(name)
+        isDirect(name) ? L("直连") : isReject(name) ? L("拒绝") : name == localAnswer ? L("本地应答") : subscriptionShortLabel(name)
     }
 }

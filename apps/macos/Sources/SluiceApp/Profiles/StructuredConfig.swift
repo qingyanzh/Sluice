@@ -14,7 +14,7 @@ struct StructuredConfig {
     }
 
     struct Rule: Equatable {
-        static let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX", "GEOSITE", "IP-CIDR", "IP-CIDR6", "GEOIP", "GEOIP-DAT", "IP-ASN", "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "OUTBOUND-MODE", "DOMAIN-WILDCARD", "DST-PORT", "DEST-PORT", "IN-PORT", "SRC-PORT", "SRC-IP", "SRC-IP-CIDR", "PROTOCOL", "NETWORK", "PROCESS-NAME", "PROCESS-NAME-REGEX", "PROCESS-PATH", "PROCESS-PATH-REGEX", "PROCESS-BUNDLE", "URL-REGEX", "AND", "OR", "NOT", "SCRIPT", "FINAL"]
+        static let types = ["DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD", "DOMAIN-REGEX", "GEOSITE", "IP-CIDR", "IP-CIDR6", "GEOIP", "GEOIP-DAT", "IP-ASN", "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "OUTBOUND-MODE", "DOMAIN-WILDCARD", "DST-PORT", "DEST-PORT", "IN-PORT", "SRC-PORT", "SRC-IP", "SRC-IP-CIDR", "PROTOCOL", "NETWORK", "HOSTNAME-TYPE", "SUBNET", "PROCESS-NAME", "PROCESS-NAME-REGEX", "PROCESS-PATH", "PROCESS-PATH-REGEX", "PROCESS-BUNDLE", "URL-REGEX", "AND", "OR", "NOT", "SCRIPT", "FINAL"]
         var type = "DOMAIN-SUFFIX"
         var value = ""
         var policy = "DIRECT"
@@ -372,12 +372,36 @@ struct StructuredConfig {
     }
     static func trim(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Mirrors the core's comma splitting for AND/OR/NOT and regex values.
+    /// The fields of a rule line, as the core splits it (`src/rule.rs`, `split_top`): a comma in
+    /// parentheses or in a quoted value does not end a field, and ` //` or ` #!`
+    /// starts a comment.
     static func splitRule(_ line: String) -> [String] {
+        fields(line, quotes: true) ?? fields(line, quotes: false) ?? []
+    }
+
+    /// nil when a quote is never closed: it was part of the text, not around a value.
+    private static func fields(_ line: String, quotes: Bool) -> [String]? {
         var depth = 0
         var start = line.startIndex
+        var end = line.endIndex
         var result: [String] = []
+        var quote: Character?
+        var escaped = false, atStart = true, spaced = false
         for index in line.indices {
-            switch line[index] {
+            let character = line[index]
+            if let open = quote {
+                if escaped { escaped = false } else if character == "\\", open == "\"" { escaped = true } else if character == open { quote = nil }
+                continue
+            }
+            if quotes, atStart, character == "\"" || character == "'" {
+                quote = character
+                atStart = false
+                continue
+            }
+            if spaced, line[index...].hasPrefix("//") || line[index...].hasPrefix("#!") { end = index; break }
+            spaced = character.isWhitespace
+            atStart = character == "," || character == "(" || (atStart && spaced)
+            switch character {
             case "(": depth += 1
             case ")": depth -= 1
             case "," where depth == 0:
@@ -386,7 +410,8 @@ struct StructuredConfig {
             default: break
             }
         }
-        result.append(trim(String(line[start...])))
+        guard quote == nil else { return nil }
+        result.append(trim(String(line[start..<end])))
         return result
     }
 }

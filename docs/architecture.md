@@ -20,7 +20,7 @@ Sluice 由哪些部分组成、每个事实和决定归谁、哪些规则必须�
 - **智能配置是给新手的选项**：规则由 Sluice 托管、随模板更新，取消托管后就是一份自定义配置。新功能先保证自定义配置完整。
 - **导入只取节点**：不论导入什么，只得到节点；分流规则都在 Sluice 里写。
 - **节点全局共享**：订阅、手动节点和链路属于整个应用，配置只决定怎么分流。
-- **Surge 只作参考**：按对用户的价值决定做不做，不为兼容而做。取舍清单见 `development.md`“已定不做”。
+- **Surge 只作参考**：按对用户的价值决定做不做，不为兼容而做。逐项对照见 `surge-comparison.md`，已定不做的见 `development.md`。
 
 ## 1. 组成
 
@@ -68,6 +68,7 @@ Sluice 由哪些部分组成、每个事实和决定归谁、哪些规则必须�
 | 节点真实连接质量 | 内核 `stats::quality` | `/v1/stats.quality`；写法与颜色只经 `ConnectionQualityReading` | 五分钟窗口，目标失败不计入节点。按建立时间分 300/500 ms 两档，与延迟测试的 100/200 ms 档（`LatencyClassification`）各自独立 |
 | 速度历史、本次流量曲线、质量总计 | 内核 `stats` 与 `stats::quality::Tally` | `/v1/stats` 的 `history[].nodes`、`run`、`quality_total` | 应用只取样和显示，不用各出口的中位数推总计；窗口不显示时内核照常记录 |
 | 节点测试的三个读数与历史 | 内核 `Router::test_node`，记录在 `stats::node_tests` | 测试端点、`/v1/policies`、`GET /v1/nodes/history`（`by=hour` 按小时计数，供节点表显示近一天） | 手动、后台、脚本、API、命令行同一口径。url-test 按 `latency-metric` 选路；应用的“延迟”是往返延迟，只经 `NodeTestResult.shownLatency` 换算 |
+| 脚本选项、语法是否有效，脚本对请求做了什么 | 内核 `ScriptConfig::parse`、`script::trial`，结果检查与正式运行共用 `mitm::scripts` | `POST /v1/scripts/trial`、`/v1/scripts/<名称>/runs`；没有运行内核时用 `sluice script-check`、`sluice script-trial` | 试运行与正式运行的时间和内存上限相同，不写持久存储、不发通知、不改路由，默认不联网。应用 `ScriptEditorModel` 只管文件和措辞 |
 | 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | UDP 的 `DatagramPermit` 在交出数据报时核对网络、地址族与检测证据 |
 | 节点 UDP 能力、守护 UDP 出口与 ECH 查询许可 | 内核 Router、Guard | `/v1/guard`、路由追踪 | 配置许可、静态能力和实际检测分开 |
 | 当前配置的节点范围 | 内核订阅展开 `AllNodes`、`Config.scoped_node_options` | `use=*`、Router 全局候选 | 缺省是全部，空节为空；停机预览按 NodeScope 与目录生成 |
@@ -101,6 +102,7 @@ Sluice 改动的系统状态（路由、隧道地址、DNS、转发、pf、系�
 | --- | --- | --- | --- |
 | Mac 对外表现的 IPv6 能力不超过真实网络：没有可用 IPv6（含只有路由没有地址）或配置关闭 IPv6 时，应用连 IPv6 立即得到“无路由” | `ipv6net`、`sysnet::Ipv6Routes`、系统扩展 `followIPv6` | `ipv6net::tests`、`sysnet::tests::ipv6_follows_the_network`、T-87 | 未做 |
 | 停止增强模式后，系统的路由、DNS、转发与开启前一致；内核或 netops 被强制结束时由另一方或下次启动还原 | `SystemGuard` 的 `Drop`、`privileged::Ledger::undo`、DNS 恢复记录 | T-13、T-16、T-86，`scripts/tun-check.sh after` | — |
+| 得到 fake IP 的域名不下发真实地址：SVCB/HTTPS 查询回答无记录（受守护且开启 ECH 时只下发去掉地址提示的记录），应用改查 A 记录，规则始终看到域名 | `FakeDns::handle_guarded` | `fake_answers` | — |
 | 任何连接都不发往 fake IP | `Router::refuse_fake_dial` | `router::destination::tests` | 计数在 `/v1/status` 的 `fake_ip.dial_refused`，应为 0 |
 | 受守护的流量不直连，经过的节点出口在允许范围内 | `Router::guard_route` / `guard_watch`、`Guard::audit`、`Guard::sweep` | `the_audit_and_the_routing_decision_agree`、T-56、T-73–T-75 | `audit`、`sweep` 每 4 秒 |
 | 维护中的 Held 路由与替换屏障始终保持 BLACKHOLE，接管路由没有 REJECT；查不到不能报告健康 | sysnet 的路由预期与 `audit_routes`；停止先撤销审计代次 | 故障/取消并发夹具、T-87 删除阻断路由恢复 | `self_checks.tunnel-routes`，失败为结构化问题 |
@@ -118,6 +120,8 @@ Sluice 改动的系统状态（路由、隧道地址、DNS、转发、pf、系�
 | 内核运行期间恰好一个网络监视任务，属于当前 runtime：同一 runtime 重复调用不新建，runtime 结束任务随之结束，同进程新 runtime（NE 再次开启）重新建立并从未读取开始；不用进程级“启动过”标志守 Tokio 任务 | `netstate::spawn_monitor`（`ensure_running` 按 `runtime::Id` 与任务存活判断） | `netstate::tests::each_runtime_gets_its_own_monitor`、`no_process_flag_guards_a_runtime_task` | — |
 | 受保护日志只由 Helper 写和删：目录和当前文件只可追加，归档不可变；72 小时内的归档不删，超过 7 天删除 | Helper `LogVault.swift` 的 `RotatingCoreLog` | `CoreLogWriterTests`、`scripts/vm/logvault.sh` | — |
 | 缺省 `[Node Scope]` 是全部节点，存在但为空是明确不选节点 | 订阅展开 `AllNodes` | `subscription::tests` | — |
+| 清醒时接入网络（换 Wi-Fi、插网线、断网后恢复）和唤醒一样换掉旧会话：出站连接池、DoH 会话、DNS 缓存和自动组的测速都重新建立；只有原来的本机地址已不在时才断开进行中的连接 | `netstate::joins`、`Reloader::renew_on_network`；唤醒走 `renew_after_sleep` | `joining_a_network_while_awake_is_counted`、`joining_another_network_renews_sessions_and_closes_only_what_lost_its_address` | — |
+| 排除路由（`tun-excluded-routes`）经当前物理网络的路由器；限定网卡的 DIRECT 策略始终有自己的默认路由 | `sysnet::Excluded4`（随 `refresh_pinned`）、`bound_scoped_default` | `excluded_routes_move_to_the_new_networks_router`、`a_bound_interface_that_comes_back_gets_its_route_again` | 每 30 秒 |
 | Sluice 自己的出站连接不回到自己的隧道 | `util::egress_socket`、`bind_egress` | `util::tests`、T-14 | — |
 
 ## 6. 两种增强模式后端

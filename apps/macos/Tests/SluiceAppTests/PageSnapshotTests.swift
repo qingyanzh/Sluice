@@ -124,6 +124,8 @@ import SluiceMenuKit
             NodeRow(record: record, latency: many.nodeLatencies[record.reference], testing: false, region: "", regionCode: NodeRegion.code(for: record.displayName) ?? "",
                     day: NodeDayHistory.shared.days[record.reference], users: many.groups.filter { $0.selected == record.reference }.map(\.group))
         }
+        let (rewriting, rewritingCleanup) = try RewriteRulesTests.core()
+        defer { rewritingCleanup() }
         let pages: [(String, AnyView)] = [
             ("nodes-many", AnyView(NodesView(intent: .constant(nil)).environment(many).defaultAppStorage(manyDefaults).frame(height: 760))),
             ("nodes-overview", AnyView(NodesOverviewInspector(overview: NodesOverview(rows: manyRows, sources: 4)) { _ in }.frame(width: DS.inspectorWidth, height: 620))),
@@ -173,6 +175,7 @@ import SluiceMenuKit
             ("modules", AnyView(ModulesView())),
             ("scripts", AnyView(ScriptsView())),
             ("rewrite", AnyView(RewriteView(certificateState: { .missing }))),
+            ("rewrite-busy", AnyView(RewriteView(certificateState: { .untrusted }).environment(rewriting))),
             ("proxy-service", AnyView(ProxyServicePage())),
             ("profile", AnyView(ConfigView(draft: draft))),
             ("settings", AnyView(SettingsWindow())),
@@ -265,11 +268,15 @@ import SluiceMenuKit
             // tool, whose timing decided whether the image caught 正在读取节点… or the loaded pickers.
             ("proxy-chain", AnyView(ProxyChainEditor(group: StructuredConfig.Group(), path: core.configPath, snapshot: core.readConfig(), originalName: nil,
                                                      loadCatalog: { _ in SubscriptionCatalog(nodes: [], groups: []) }))),
-            ("profile-entry", AnyView(ProfileConfigEntrySheet(request: ProfilePageEdit(section: "URL Rewrite", line: nil, snapshot: core.readConfig(), path: core.configPath), title: "URL 重写") { _ in nil })),
+            ("profile-entry", AnyView(RewriteEditorSheet(edit: RewriteEdit(entry: RewriteEntry(kind: .url), snapshot: core.readConfig(), path: core.configPath)))),
+            ("rewrite-map-local", AnyView(RewriteEditorSheet(edit: RewriteEdit.mapLocal(RewriteRulesTests.exchange, snapshot: core.readConfig(), path: "/Profiles/base.conf")))),
+            ("rewrite-map-remote", AnyView(RewriteEditorSheet(edit: RewriteEdit.mapRemote(RewriteRulesTests.exchange, snapshot: core.readConfig(), path: "/Profiles/base.conf")))),
+            ("rewrite-test", AnyView(RewriteTestSheet(sample: RewriteRulesTests.sample, result: (RewriteRulesTests.sample, RewriteRulesTests.result)))),
             ("profile-name", AnyView(ProfileNameSheet(action: .duplicate("base")) { _ in })),
             ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in })),
             ("add-module", AnyView(AddModuleSheet(existing: []) { _ in })),
             ("add-subscription", AnyView(AddSubscriptionSheet())),
+            ("network-conditions", AnyView(NetworkConditionsSheet(current: nil))),
             ("add-node", AnyView(AddNodeSheet())),
             ("node-inspector", AnyView(NodeInspector(node: NodeRecord(line: "香港 01 = trojan, hk01.example.net, 443, password=x", id: "Library:香港 01", section: "Proxy"),
                                                      latency: 128, commands: CommandSet()).frame(width: DS.inspectorWidth, height: 620))),

@@ -275,6 +275,17 @@ pub async fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
         .map_err(|e| crate::connection_failure::Failure::new(crate::connection_failure::Code::Dns, crate::connection_failure::Stage::Target).wrap(e))
 }
 
+/// A name's addresses with its IPv4 ones always among them, when it has any. Connecting takes
+/// whichever family answers first and gives the other a moment; a rule on IPv4 ranges that
+/// depended on that moment sent the same name different ways. Empty when nothing resolved.
+pub(crate) async fn resolve_both(host: &str, port: u16) -> Vec<IpAddr> {
+    let mut found: Vec<IpAddr> = resolve(host, port).await.unwrap_or_default().into_iter().map(|address| address.ip()).collect();
+    if !found.is_empty() && !found.iter().any(IpAddr::is_ipv4) && (crate::dns::active() || !egress_dns().is_empty()) {
+        found.extend(crate::dns::resolver().lookup_v4(host).await.unwrap_or_default());
+    }
+    found
+}
+
 async fn resolve_inner(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
     if let Some(ip) = crate::script::pinned(host, port) {
         return Ok(vec![SocketAddr::new(ip, port)]);

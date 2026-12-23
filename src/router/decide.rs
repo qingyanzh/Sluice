@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Stands where a policy and a node would for a request answered on this Mac.
+const LOCAL_ANSWER: &str = "LOCAL-ANSWER";
+
 impl Router {
     pub async fn decide(&self, target: &Target) -> Result<Decision> {
         self.decide_with(target, &ConnInfo::default()).await
@@ -132,6 +135,27 @@ impl Router {
         d.notes.push(crate::conns::Note::new("rule").node(&d.outbound).detail(d.rule.clone()));
         self.log_decision(target, ctx, &mut d).await;
         Ok(d)
+    }
+
+    /// Lists a request that a rewrite or a local file answered: nothing was dialled, so no rule and
+    /// no node had a say in it. Returns its id.
+    pub(crate) async fn log_answered(&self, target: &Target, ctx: &ConnInfo, section: &str) -> u64 {
+        let mut d = Decision {
+            rule: section.into(),
+            policy: LOCAL_ANSWER.into(),
+            outbound: LOCAL_ANSWER.into(),
+            process: None,
+            traffic: Default::default(),
+            record: 0,
+            client: Default::default(),
+            timing: Default::default(),
+            notes: Vec::new(),
+            path: vec![LOCAL_ANSWER.into()],
+            guard: None,
+        };
+        self.log_decision(target, ctx, &mut d).await;
+        d.traffic.end();
+        d.record
     }
 
     fn protect_address_discovery(&self, target: &Target, ctx: &ConnInfo, d: &mut Decision) {

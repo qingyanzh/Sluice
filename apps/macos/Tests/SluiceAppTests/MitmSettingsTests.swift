@@ -10,24 +10,44 @@ final class MitmSettingsTests: XCTestCase {
         XCTAssertEqual(settings.hostnames, ["a.test", "*.b.test"])
         XCTAssertTrue(settings.enabled && !settings.httpCapture && settings.customCA && settings.active)
         settings.include("C.test"); settings.include("a.test"); settings.httpCapture = true; settings.enabled = false
-        let out = settings.applied(to: text)
+        let out = RewriteMitmConfig.applying(settings, to: text)
         XCTAssertEqual(out, "[General]\nloglevel = info\n\n[MITM]\nhostname = a.test, *.b.test, c.test\nca-cert = /tmp/ca.crt\n# keep me\nenable = false\nhttp-capture = true\n\n[Rule]\nFINAL,DIRECT\n")
         let again = MitmSettings(out)
         XCTAssertFalse(again.enabled); XCTAssertTrue(again.httpCapture); XCTAssertFalse(again.active)
-        XCTAssertEqual(again.applied(to: out), out, "applying the same settings changes nothing")
+        XCTAssertEqual(RewriteMitmConfig.applying(again, to: out), out, "applying the same settings changes nothing")
     }
 
     func testAddsASectionWhenThereIsNoneAndUnexcludesAHost() {
         var settings = MitmSettings("[Rule]\nFINAL,DIRECT")
         XCTAssertTrue(settings.hostnames.isEmpty && !settings.active)
         settings.httpCapture = true
-        XCTAssertEqual(settings.applied(to: "[Rule]\nFINAL,DIRECT"), "[Rule]\nFINAL,DIRECT\n\n[MITM]\nenable = true\nhttp-capture = true\n")
+        XCTAssertEqual(RewriteMitmConfig.applying(settings, to: "[Rule]\nFINAL,DIRECT"), "[Rule]\nFINAL,DIRECT\n[MITM]\nhttp-capture = true\n")
         var excluded = MitmSettings("[MITM]\nhostname = *.x.test, -api.x.test\n")
         excluded.include("api.x.test")
         XCTAssertEqual(excluded.hostnames, ["*.x.test", "api.x.test"])
         let globs = MitmSettings("[MITM]\nhostname = *.gstatic.com, api.example.com:8443, -ads.gstatic.com\n")
         XCTAssertTrue(globs.covers("www.gstatic.com")); XCTAssertTrue(globs.covers("API.example.com"))
         XCTAssertFalse(globs.covers("ads.gstatic.com"), "an exclusion wins"); XCTAssertFalse(globs.covers("gstatic.com.evil.test"))
+    }
+
+    func testEachStateSaysOneThingToDoNext() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000), past = now.addingTimeInterval(-1)
+        XCTAssertEqual(MitmCertificate.state(expires: past, trusted: true, now: now), .expired(past), "trust does not bring an expired one back")
+        XCTAssertEqual(MitmCertificate.state(expires: now.addingTimeInterval(1), trusted: false, now: now), .untrusted)
+        XCTAssertEqual(MitmCertificate.state(expires: nil, trusted: true, now: now), .trusted)
+
+        let ready = MitmSettings("[MITM]\nhostname = a.test, -b.test\n"), none = MitmSettings("[MITM]\nhostname = -b.test\n")
+        let off = MitmSettings("[MITM]\nhostname = a.test\nenable = false\n"), own = MitmSettings("[MITM]\nhostname = a.test\nca-p12 = x\n")
+        let cases: [(MitmSettings, MitmCertificate.State, MitmReadiness.Step)] = [
+            (ready, .missing, .generate), (ready, .expired(past), .renew), (ready, .untrusted, .trust), (off, .untrusted, .trust),
+            (off, .trusted, .enable), (none, .trusted, .addHost), (ready, .trusted, .ready), (own, .missing, .ready), (own, .expired(past), .ready),
+        ]
+        for (settings, certificate, step) in cases {
+            let readiness = MitmReadiness(settings, certificate: certificate)
+            XCTAssertEqual(readiness.step, step)
+            XCTAssertEqual(readiness.action == nil, step == .ready, "\(step)")
+            XCTAssertFalse(readiness.title.isEmpty || readiness.detail.isEmpty)
+        }
     }
 
     func testABroadWildcardWritesVisibleAPIExclusionsOnce() {

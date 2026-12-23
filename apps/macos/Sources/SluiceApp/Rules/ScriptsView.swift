@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The scripts page: each script's switch, name and kind,
 /// when it runs, its file and its last run; the selected script in the window's inspector.
+/// Double-click opens the editor (`ScriptEditorSheet`), where a script is written and tried.
 /// A timed script runs from the toolbar, its menu or the inspector, never from a button in a row.
 struct ScriptsView: View {
     @Environment(Core.self) var core
@@ -17,6 +18,8 @@ struct ScriptsView: View {
     @State private var switches: [String: Bool] = [:]
     @State private var selection: Set<ScriptStatus.ID> = []
     @State private var inspection = ScriptsInspection()
+    @State private var editing: ScriptEditorRequest?
+    @State private var scrollTarget: ScriptStatus.ID?
     @AppStorage("scripts.inspector") private var showInspector = true
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("scripts.columns") private var savedColumns
@@ -26,7 +29,11 @@ struct ScriptsView: View {
         core.scriptStatus.filter { filter.isEmpty || [$0.name, $0.type, $0.typeLabel, $0.condition, $0.path].contains { $0.localizedCaseInsensitiveContains(filter) } }
     }
     /// Scripts in the configuration file (the others come from modules).
-    private var configured: Set<String> { Set(ScriptProfile.entries(in: core.readConfig()).map(\.name)) }
+    private var configured: Set<String> { Set(ScriptProfile.entries(in: text).map(\.name)) }
+    /// The profile as last read with the scripts: menus and drags ask it many times. Whatever
+    /// writes reads the file itself.
+    @State private var profile: String?
+    private var text: String { profile ?? core.readConfig() }
 
     var body: some View {
         let configured = configured
@@ -47,6 +54,21 @@ struct ScriptsView: View {
         .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)") { guard !core.reloading else { return }; await refresh() }
         .onPageVisibility { active in if active { Task { await refresh() } } }
         .escapeClearsSelection(!selection.isEmpty) { selection = [] }
+        .focusedSceneValue(\.pageCommands, pageCommands)
+        .sheet(item: $editing, onDismiss: { Task { await refresh() }; openRequested() }) { request in
+            ScriptEditorSheet(request: request, services: .live(core))
+        }
+        .onChange(of: core.requestedScript, initial: true) { openRequested() }
+        // An undo or a redo wrote the profile back.
+        .onChange(of: core.configRevision) { Task { await refresh() } }
+        // Runs are recorded by the core as they happen.
+        .task(id: "\(pageActive)|\(core.state)") {
+            guard pageActive, core.state == .running else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                if !core.reloading, !busy { await core.refreshScripts(quietly: true) }
+            }
+        }
         // A script the search hides is no longer selected.
         .onChange(of: rows.map(\.id)) { _, ids in selection.formIntersection(ids) }
         .onChange(of: ScriptsInspectorKey(active: pageActive, selection: selection, scripts: core.scriptStatus,
@@ -65,6 +87,7 @@ struct ScriptsView: View {
             inspection.configured = key.configured
             inspection.running = key.running
             inspection.commands = { commands($0) }
+            inspection.open = { script, run in edit(script, run: run) }
         }
         .onDisappear { windowInspector?.detach("scripts") }
     }
@@ -98,9 +121,21 @@ struct ScriptsView: View {
 
     private func table(_ rows: [ScriptStatus], configured: Set<String>) -> some View {
         CardTable(name: "scripts", rows: rows, columns: columns(configured), selection: $selection, savedColumns: $savedColumns, active: pageActive,
+                  scrollTarget: $scrollTarget,
+                  // The first HTTP script that matches runs, so their order is theirs to set; a
+                  // module's come before the profile's own and stay there.
+                  move: CardRowMove(canDrag: { filter.isEmpty && !busy && core.canChangeProfile && configured.contains($0) },
+                                    text: { $0 },
+                                    accepts: { moved($0, to: $1) != nil },
+                                    drop: { ids, gap in move(ids, to: gap) }),
                   typeSelect: { $0.name },
-                  menu: { ids in ids.isEmpty ? nil : (Self.rowMenu, commands(core.scriptStatus.filter { ids.contains($0.id) })) })
-            .appHelp(L("请求和响应脚本仅执行首个匹配项，出错时保留原请求；规则与 DNS 脚本出错时回退"))
+                  menu: { ids in
+                      ids.isEmpty ? ([.command(.addScript)], .one(.addScript) { add() })
+                          : (Self.rowMenu, commands(core.scriptStatus.filter { ids.contains($0.id) }))
+                  },
+                  open: { ids in if ids.count == 1, let script = core.scriptStatus.first(where: { ids.contains($0.id) }) { edit(script) } },
+                  delete: { commands(core.scriptStatus.filter { selection.contains($0.id) })[.delete].map { if $0.enabled { $0.perform() } } })
+            .appHelp(L("双击或按 Return 编辑脚本，拖动排序。请求和响应脚本仅执行首个匹配项，出错时保留原请求；规则与 DNS 脚本出错时回退"))
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -116,8 +151,9 @@ struct ScriptsView: View {
             ContentUnavailableView {
                 EmptyLabel(L("暂无脚本"), "curlybraces")
             } description: {
-                Text(L("在配置文件的 [Script] 中添加脚本，或启用含脚本的模块")).foregroundStyle(DS.ink2)
+                Text(L("脚本可修改请求和响应、决定规则与 DNS 结果，或按计划运行")).foregroundStyle(DS.ink2)
             } actions: {
+                Button { add() } label: { CommandLabel(.addScript) }.disabled(!core.canChangeProfile)
                 Button(L("前往模块")) { core.requestedPane = .modules }
                 Button(L("打开配置文件")) { NSWorkspace.shared.open(URL(fileURLWithPath: core.configPath)) }
             }
@@ -156,6 +192,11 @@ struct ScriptsView: View {
                 .disabled(!(run?.enabled ?? false))
                 .actionHelp("运行", detail: run?.title ?? "选中一个定时脚本后立即运行")
         }
+        PageItem("scripts.add", gap: false) {
+            Button { add() } label: { CommandLabel(.addScript) }
+                .disabled(!core.canChangeProfile)
+                .actionHelp(AppCommand.addScript.shortTitle, detail: "从模板新建脚本，试运行后保存")
+        }
         PageItem("scripts.refresh") {
             Button { Task { await refresh() } } label: { Label("刷新", systemImage: "arrow.clockwise") }
                 .actionHelp("刷新", detail: "重新读取当前配置的脚本状态与执行结果")
@@ -165,12 +206,15 @@ struct ScriptsView: View {
 
     /// A script's menu, in groups.
     static let rowMenu: [CommandEntry] = [
-        .command(.runScript), .command(.toggleEnabled), .separator,
-        .command(.revealInFinder), .command(.copyPath),
+        .command(.runScript), .separator,
+        .command(.edit), .command(.toggleEnabled), .separator,
+        .command(.moveUp), .command(.moveDown), .separator,
+        .command(.revealInFinder), .command(.copyPath), .separator,
+        .command(.delete),
     ]
 
     /// What the menu, the toolbar and the inspector can do with `chosen`: run one timed script,
-    /// turn them all on or off, show or copy their files.
+    /// edit or move one, turn them all on or off, show or copy their files, delete the profile's.
     private func commands(_ chosen: [ScriptStatus]) -> CommandSet {
         var set = CommandSet()
         guard !chosen.isEmpty else { return set }
@@ -186,20 +230,97 @@ struct ScriptsView: View {
             ? String(format: L(allOn ? "停用 %lld 个脚本" : "启用 %lld 个脚本"), chosen.count)
             : L(allOn ? "停用" : "启用")
         set.set(.toggleEnabled, enabled: !busy && core.canChangeProfile, title: title) { self.set(chosen, on: !allOn) }
+        let configured = configured, editable = !busy && core.canChangeProfile
+        let ours = chosen.filter { configured.contains($0.name) }
+        if chosen.count == 1, let script = chosen.first {
+            set.set(.edit, title: ours.isEmpty ? L("查看…") : nil) { edit(script) }
+            for (command, step) in [(AppCommand.moveUp, -1), (.moveDown, 2)] {
+                let gap = core.scriptStatus.firstIndex { $0.id == script.id }.map { $0 + step } ?? -1
+                set.set(command, enabled: editable && filter.isEmpty && moved([script.id], to: gap) != nil) { move([script.id], to: gap) }
+            }
+        }
+        deletion(ours, of: chosen, enabled: editable, in: &set)
         let files = chosen.compactMap { Self.fileURL($0.path, profile: core.configPath) }
         set.set(.revealInFinder, enabled: !files.isEmpty) { NSWorkspace.shared.activateFileViewerSelecting(files) }
         set.set(.copyPath) { copyText(chosen.map(\.path).joined(separator: "\n")) }
         return set
     }
 
-    /// A script's file on this Mac: relative paths are read next to the profile; a remote script
-    /// has none.
+    /// Deleting takes the entry out of the profile and leaves the file, so an undo is whole.
+    private func deletion(_ ours: [ScriptStatus], of chosen: [ScriptStatus], enabled: Bool, in set: inout CommandSet) {
+        guard ours.count == chosen.count, !ours.isEmpty else {
+            set.set(.delete, enabled: false, title: L("删除（来自模块）"), confirm: .undoable) {}
+            return
+        }
+        let text = text
+        guard !ours.contains(where: { !ScriptProfile.uses(of: $0.name, in: text).isEmpty }) else {
+            set.set(.delete, enabled: false, title: L("删除（仍被规则或 Host 使用）"), confirm: .undoable) {}
+            return
+        }
+        if ours.count == 1 {
+            set.set(.delete, enabled: enabled, confirm: .undoable) { delete(ours) }
+        } else {
+            let question = Confirmation.Question(title: String(format: L("删除 %lld 个脚本"), ours.count),
+                                                 message: L("将从当前配置中删除所选脚本，脚本文件保留。可通过“编辑 > 撤销”恢复"), button: L("删除"))
+            set.set(.delete, enabled: enabled, title: String(format: L("删除 %lld 个脚本"), ours.count), confirm: .alert(question)) { delete(ours) }
+        }
+    }
+
+    /// The main menu's: 新建 makes a script, the rest act on the one selected.
+    private var pageCommands: CommandSet {
+        var set = selection.count == 1 ? commands(core.scriptStatus.filter { selection.contains($0.id) }) : CommandSet()
+        set[.delete] = nil // 编辑 → 删除 (⌫) deletes the selection
+        set.set(.newItem, enabled: core.canChangeProfile, title: L(AppCommand.addScript.title)) { add() }
+        return set
+    }
+
+    private func add() { editing = ScriptEditorRequest(subject: .new(.httpRequest)) }
+    private func edit(_ script: ScriptStatus, run: ScriptRunStatus? = nil) {
+        editing = ScriptEditorRequest(subject: configured.contains(script.name) ? .profile(script.name) : .module(script), run: run?.key, line: run?.line)
+    }
+    /// What another window asked for, once no other script is open: its edits are not dropped.
+    private func openRequested() {
+        guard editing == nil, let request = core.requestedScript else { return }
+        core.requestedScript = nil
+        editing = request
+    }
+
+    /// The profile with `ids` moved to the table's gap; nil when nothing moves or a module's
+    /// script is in the way.
+    private func moved(_ ids: Set<String>, to gap: Int) -> String? {
+        Self.moved(ids, to: gap, rows: core.scriptStatus.map(\.name), in: text)
+    }
+    static func moved(_ ids: Set<String>, to gap: Int, rows: [String], in text: String) -> String? {
+        let ours = Set(ScriptProfile.entries(in: text).map(\.name))
+        guard ids.isSubset(of: ours), (0...rows.count).contains(gap) else { return nil }
+        let above = rows[..<gap].filter(ours.contains).count
+        guard above == gap - rows.filter({ !ours.contains($0) }).count else { return nil }
+        return ScriptProfile.moving(ids, to: above, in: text)
+    }
+    private func move(_ ids: Set<String>, to gap: Int) {
+        let text = core.readConfig()
+        guard let updated = Self.moved(ids, to: gap, rows: core.scriptStatus.map(\.name), in: text) else { return }
+        save(updated, of: text, undo: "移动脚本") { scrollTarget = ids.first }
+    }
+    private func delete(_ scripts: [ScriptStatus]) {
+        let text = core.readConfig(), names = Set(scripts.map(\.name))
+        save(ScriptProfile.removing(names, from: text), of: text, undo: "删除脚本") {
+            core.offerUndo(scripts.count == 1 ? String(format: L("已删除脚本 %@"), scripts[0].name) : String(format: L("已删除 %lld 个脚本"), scripts.count))
+        }
+    }
+    private func save(_ updated: String, of text: String, undo: String, then done: @escaping () -> Void) {
+        busy = true
+        Task {
+            error = await core.editScripts(updated, of: text, undo: undo)
+            await refresh()
+            busy = false
+            if error == nil { done() }
+        }
+    }
+
+    /// A script's file on this Mac; a remote script has none.
     static func fileURL(_ path: String, profile: String) -> URL? {
-        if let url = URL(string: path), url.scheme == "http" || url.scheme == "https" { return nil }
-        let expanded = (path as NSString).expandingTildeInPath
-        let url = expanded.hasPrefix("/") ? URL(fileURLWithPath: expanded)
-            : URL(fileURLWithPath: profile).deletingLastPathComponent().appendingPathComponent(expanded)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        ScriptFiles.url(path, beside: profile).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
     }
 
     private func run(_ script: ScriptStatus) {
@@ -207,15 +328,13 @@ struct ScriptsView: View {
         Task { error = await core.runScript(script.name); running.remove(script.name) }
     }
 
-    private func refresh() async { await core.refreshScripts(); enabled = core.scriptingEnabled; switches = [:] }
+    private func refresh() async { profile = core.readConfig(); await core.refreshScripts(); enabled = core.scriptingEnabled; switches = [:] }
 
     private func set(_ scripts: [ScriptStatus], on: Bool) {
         for script in scripts { switches[script.name] = on }
         busy = true
         Task {
-            var failure: String?
-            for script in scripts { if let e = await core.setScript(script.name, enabled: on) { failure = e } }
-            error = failure
+            error = await core.setScripts(scripts.map(\.name), enabled: on)
             for script in scripts { switches[script.name] = nil }
             busy = false
         }
@@ -230,7 +349,7 @@ struct ScriptLastRunCell: View {
 
     var body: some View {
         Group {
-            if let failure = script.lastError {
+            if let failure = script.last?.reason ?? script.error {
                 HStack(spacing: 4) {
                     Circle().fill(Verdict.problem.fill).frame(width: 7, height: 7)
                     Text(L("失败")).cellForeground(Verdict.problem.color)
@@ -258,6 +377,8 @@ struct ScriptLastRunCell: View {
     var configured: Set<String> = []
     var running: Set<String> = []
     @ObservationIgnored var commands: ([ScriptStatus]) -> CommandSet = { _ in CommandSet() }
+    /// Opens the editor, at a run's record and the line it failed at when one is given.
+    @ObservationIgnored var open: (ScriptStatus, ScriptRunStatus?) -> Void = { _, _ in }
 }
 
 struct ScriptsInspectorKey: Equatable {
@@ -334,9 +455,14 @@ struct ScriptsInspectorPane: View {
                     LabeledContent("结果") {
                         Text(verbatim: run.outcomeLabel).foregroundStyle(run.error != nil ? Verdict.problem.color : DS.ink2)
                     }
-                    if let failure = run.error {
-                        Text(verbatim: privacy.redact(failure)).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if let trigger = run.trigger {
+                        LabeledContent("触发") {
+                            Text(verbatim: privacy.redact(trigger)).font(DS.codeSmall).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
+                        }
+                    }
+                    ScriptFailure(run: run) { _ in model.open(script, run) }
+                    if core.state == .running {
+                        Button(L("查看输出")) { model.open(script, run) }.inlineLink().appHelp("在编辑器中查看此次运行的 console 输出")
                     }
                     ForEach(Array(run.notes.enumerated()), id: \.offset) { _, note in
                         Text(verbatim: note).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
@@ -352,18 +478,22 @@ struct ScriptsInspectorPane: View {
                     ForEach(Array(earlier.enumerated()), id: \.offset) { _, run in
                         LabeledContent {
                             HStack(spacing: 8) {
-                                Text(verbatim: DisplayFormat.elapsed(milliseconds: Int64(clamping: run.ms))).monospacedDigit().foregroundStyle(DS.ink2)
-                                Text(verbatim: run.outcomeLabel).foregroundStyle(run.error != nil ? Verdict.problem.color : DS.ink2)
+                                ScriptRunSummary(run: run)
+                                Button { model.open(script, run) } label: { Image(systemName: "chevron.right") }.buttonStyle(.borderless)
+                                    .actionHelp("查看此次运行", detail: "显示触发来源、console 输出和错误")
                             }
                         } label: {
-                            Text(verbatim: DisplayFormat.dateTime(Date(timeIntervalSince1970: Double(run.time_ms) / 1000))).monospacedDigit()
+                            Text(verbatim: DisplayFormat.moment(run.date)).monospacedDigit()
                         }
-                        .appHelp(run.error.map { privacy.redact($0) } ?? "")
+                        .appHelp(run.reason.map { privacy.redact($0) } ?? run.trigger.map { privacy.redact($0) } ?? "")
                     }
                 }
             }
             Section {
                 HStack {
+                    if let edit = commands[.edit] {
+                        Button(L(edit.title ?? AppCommand.edit.title)) { edit.perform() }.disabled(!edit.enabled)
+                    }
                     if let run = commands[.runScript] {
                         Button(L("运行")) { run.perform() }.disabled(!run.enabled).appHelp(run.title ?? "")
                     }

@@ -6,8 +6,25 @@ import SwiftUI
 /// each with its own view of its head and body. How it was routed stays in the inspector.
 struct ExchangePane: View {
     let exchange: HTTPExchange
+    /// A WebSocket's request and answer instead of its messages.
+    @State private var showsHandshake = false
 
     var body: some View {
+        VStack(spacing: 0) {
+            if let log = exchange.messages {
+                HStack {
+                    Picker("", selection: $showsHandshake) { Text(L("消息")).tag(false); Text(L("握手")).tag(true) }
+                        .pickerStyle(.segmented).labelsHidden().neutralSegments().fixedSize().accessibilityLabel(L("WebSocket 的内容"))
+                    Spacer()
+                }
+                .padding(.horizontal, 12).frame(height: 40)
+                Divider()
+                if showsHandshake { sides } else { WebSocketPane(exchange: exchange, log: log) }
+            } else { sides }
+        }
+    }
+
+    private var sides: some View {
         HStack(spacing: 0) {
             MessagePane(side: .request, exchange: exchange)
             Divider()
@@ -58,6 +75,8 @@ struct MessagePane: View {
     }
     let side: Side
     let exchange: HTTPExchange
+    /// One message of a WebSocket, in place of the side's whole body.
+    var single: WebSocketLog.Message?
     @Environment(Core.self) private var core
     @State private var part: Part?
     @State private var search = ""
@@ -67,14 +86,19 @@ struct MessagePane: View {
     @State private var content = BodyContent.none
 
     private var headers: [HTTPExchange.Header] { side == .request ? exchange.requestHeaders : exchange.responseHeaders }
-    private var message: HTTPExchange.Body? { side == .request ? exchange.requestBody : exchange.responseBody }
+    private var message: HTTPExchange.Body? {
+        if let single { return WebSocketLog.body(single, of: exchange) }
+        // A WebSocket's bodies are its messages, which are not the handshake's.
+        if exchange.messages != nil { return nil }
+        return side == .request ? exchange.requestBody : exchange.responseBody
+    }
     private var fields: [FormField] { side == .request ? FormField.query(of: exchange.url) : [] }
-    private var parts: [Part] { Part.allCases.filter { $0 != .query || !fields.isEmpty } }
+    private var parts: [Part] { single != nil ? [.body, .raw] : Part.allCases.filter { $0 != .query || !fields.isEmpty } }
     /// A request without a body opens on its head, an answer on its body; one that failed on the
     /// place that says why.
     private var shown: Part {
         let failed = side == .response && exchange.status == nil && exchange.error != nil
-        return part.flatMap { parts.contains($0) ? $0 : nil } ?? (message?.isEmpty == false || failed ? .body : .headers)
+        return part.flatMap { parts.contains($0) ? $0 : nil } ?? (message?.isEmpty == false || failed || single != nil ? .body : .headers)
     }
 
     var body: some View {
@@ -95,11 +119,17 @@ struct MessagePane: View {
             footer
         }
         .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: message, initial: true) { _, message in content = BodyContent.read(message, headers: headers); current = 0 }
+        .onChange(of: message, initial: true) { _, message in content = BodyContent.read(message, headers: single == nil ? headers : []); current = 0 }
         .onChange(of: search) { current = 0 }
     }
 
     @ViewBuilder private var title: some View {
+        if let single {
+            Text(verbatim: L(single.client ? "发出" : "收到") + " · " + L(single.kind)).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
+        } else { sideTitle }
+    }
+
+    @ViewBuilder private var sideTitle: some View {
         switch side {
         case .request:
             Text(verbatim: L("请求") + "  " + exchange.method).font(DS.bodyStrong).foregroundStyle(DS.ink).lineLimit(1)
@@ -132,7 +162,7 @@ struct MessagePane: View {
         case .none: note(side == .response && exchange.error != nil ? exchange.error! : L("无正文"), "tray")
         case .dropped: note(L("正文已让给更新的请求，不再保留"), "clock.arrow.circlepath")
         case .opaque(let encoding): note(String(format: L("以 %@ 压缩，内核不解码此格式"), encoding), "archivebox")
-        case .json(let node): JSONTree(root: node, query: search, current: current, matches: $matches)
+        case .json(let node), .protobuf(let node): JSONTree(root: node, query: search, current: current, matches: $matches)
         case .graphQL(let request, _): graphQL(request)
         case .form(let fields): FieldList(fields: fields.map { ($0.name, $0.value) }, search: search, matches: $matches)
         case .image(let data): BodyImage(data: data)
@@ -185,7 +215,7 @@ struct MessagePane: View {
                 Menu {
                     if let text = message.text { Button(L("拷贝正文")) { copyText(text) } }
                     if !message.dropped { Button(L("存储正文…")) { save(message) } }
-                    Button(L("拷贝全部头")) { copyText(headers.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) }
+                    if single == nil { Button(L("拷贝全部头")) { copyText(headers.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) } }
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu().actionHelp("更多", detail: "拷贝或存储这一侧的内容")
             }

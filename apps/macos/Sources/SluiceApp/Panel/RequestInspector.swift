@@ -212,6 +212,10 @@ struct RequestInspector: View {
     @State private var exchange: HTTPExchange?
     /// What a replay answered.
     @State private var replayNote: String?
+    @State private var editing = false
+    @State private var comparing = false
+    /// A Map Local or Map Remote being made from this request.
+    @State private var rewriteEdit: RewriteEdit?
     /// The profile's rules, to place the matched rule (nil until read, or when they cannot be).
     @State private var profileRules: [RuleRow]?
 
@@ -253,7 +257,10 @@ struct RequestInspector: View {
             let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             profileRules = try? await core.browserRules(path: path, text: text)
         }
-        // The same two in the main menu's 请求 while this request is selected.
+        .sheet(item: $rewriteEdit) { RewriteEditorSheet(edit: $0) }
+        .sheet(isPresented: $comparing) { if let exchange, let base = core.compareBase { ExchangeDiffSheet(first: base, second: exchange) } }
+        .sheet(isPresented: $editing) { if let exchange { EditRequestSheet(draft: RequestDraft(exchange)) } }
+        // The same in the main menu's 请求 while this request is selected.
         .focusedSceneValue(\.exchangeCommands, exchangeCommands)
     }
 
@@ -263,6 +270,16 @@ struct RequestInspector: View {
         if let exchange, exchange.canReplay {
             set.set(.copyCurl) { copyText(exchange.curlCommand) }
             set.set(.replay) { Task { replayNote = await core.replay(exchange) } }
+        }
+        if let exchange {
+            set.set(.editRequest) { editing = true }
+            let editable = core.canChangeProfile
+            set.set(.mapLocal, enabled: editable) { rewriteEdit = .mapLocal(exchange, snapshot: core.readConfig(), path: core.configPath) }
+            set.set(.mapRemote, enabled: editable) { rewriteEdit = .mapRemote(exchange, snapshot: core.readConfig(), path: core.configPath) }
+            set.set(.requestScript, enabled: editable) { core.newScript(from: exchange, kind: .httpRequest) }
+            set.set(.responseScript, enabled: editable && exchange.status != nil) { core.newScript(from: exchange, kind: .httpResponse) }
+            set.set(.compareBase, checked: core.compareBase == exchange) { core.compareBase = exchange }
+            set.set(.compare, enabled: core.compareBase != nil && core.compareBase != exchange) { comparing = true }
         }
         return set
     }
@@ -399,7 +416,7 @@ struct RequestInspector: View {
                 }
                 Menu {
                     RequestMenuItems(entries: collapsed(more)) { core.perform($0, filter: filter ?? { _ in }) }
-                    ContextCommands([.separator, .command(.copyCurl), .command(.replay)], exchangeCommands)
+                    ContextCommands([.separator, .command(.copyCurl), .command(.replay), .command(.editRequest), .separator, .command(.compareBase), .command(.compare), .separator, .command(.mapLocal), .command(.mapRemote), .command(.requestScript), .command(.responseScript)], exchangeCommands)
                 } label: { Image(systemName: "ellipsis") }
                     .roundMenu().actionHelp("更多", detail: "拷贝、筛选、路由追踪、解密与出口守护")
                 Spacer(minLength: 0)
@@ -429,8 +446,17 @@ struct RequestInspector: View {
                 field("协议") { Text(row.network.uppercased()) }
                 if row.httpID != nil {
                     field("HTTP") { HStack(spacing: 8) { Text(exchange?.method ?? "…"); httpStatus; Text(exchange?.durationMs.map { DisplayFormat.elapsed(milliseconds: Int64($0)) } ?? "").foregroundStyle(DS.ink2) } }
+                } else {
+                    field("HTTP") { Text(L("仅明文 HTTP 或经 MITM 解密的请求提供 HTTP 详情")).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true) }
                 }
             } }
+            if let rewrites = exchange?.rewrites, !rewrites.isEmpty {
+                section("重写") { fields {
+                    ForEach(Array(rewrites.enumerated()), id: \.offset) { _, rewrite in
+                        field(rewrite.section) { Text(verbatim: rewrite.entry).font(DS.code).fixedSize(horizontal: false, vertical: true) }
+                    }
+                } }
+            }
             section("来源") { fields {
                 field("应用") { Text(verbatim: facts.applicationName) }
                 field("进程") { Text((row.process?.split(separator: "/").last.map(String.init) ?? "—") + (row.pid.map { " · PID \($0)" } ?? "")).monospacedDigit() }

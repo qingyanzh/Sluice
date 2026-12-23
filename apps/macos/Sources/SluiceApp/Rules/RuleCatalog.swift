@@ -123,11 +123,11 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "脚本名称", examples: [], nestable: false),
         .init(id: "IP-CIDR", category: .address, title: "IPv4 网段",
               summary: "目标 IPv4 地址在该网段内",
-              detail: "单个地址写作 /32，如 1.1.1.1/32。局域网常用 192.168.0.0/16、10.0.0.0/8、172.16.0.0/12",
+              detail: "单个地址可直接填写，如 1.1.1.1。局域网常用 192.168.0.0/16、10.0.0.0/8、172.16.0.0/12",
               placeholder: "192.168.0.0/16", examples: ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8"], resolves: true),
         .init(id: "IP-CIDR6", category: .address, title: "IPv6 网段",
               summary: "目标 IPv6 地址在该网段内",
-              detail: "单个地址写作 /128。fe80::/10 是本地链路，fc00::/7 是私有地址",
+              detail: "单个地址可直接填写。fe80::/10 是本地链路，fc00::/7 是私有地址",
               placeholder: "fc00::/7", examples: ["fc00::/7", "fe80::/10", "::1/128"], resolves: true),
         .init(id: "GEOIP", category: .address, title: "国家或地区",
               summary: "目标 IP 属于该国家或地区",
@@ -151,7 +151,15 @@ struct RuleKind: Identifiable, Equatable {
         .init(id: "PROTOCOL", category: .port, title: "协议",
               summary: "连接的协议",
               detail: "QUIC 是 HTTP/3 使用的 UDP 协议，通常设为拒绝，使浏览器改用 TCP 以便代理",
-              placeholder: "", examples: [], input: .choice(["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"])),
+              placeholder: "", examples: [], input: .choice(["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP", "STUN"])),
+        .init(id: "HOSTNAME-TYPE", category: .port, title: "目标形式",
+              summary: "目标是域名、单词主机名还是 IP 地址",
+              detail: "SIMPLE 是不含点的主机名，如 localhost 或局域网设备名。用于让直接访问 IP 的连接单独走一个策略",
+              placeholder: "", examples: [], input: .choice(["DOMAIN", "SIMPLE", "IPv4", "IPv6"])),
+        .init(id: "SUBNET", category: .source, title: "当前网络",
+              summary: "Mac 当前连接的网络符合此条件",
+              detail: "可写 SSID:名称、BSSID:地址、ROUTER:路由器地址、TYPE:WIFI、TYPE:WIRED 或 IP-CIDR:网段，名称可用 * 和 ?。macOS 不提供 Wi-Fi 名称时，SSID 条件不会命中",
+              placeholder: "SSID:Home", examples: ["TYPE:WIFI", "TYPE:WIRED", "ROUTER:192.168.1.1"]),
         .init(id: "OUTBOUND-MODE", category: .port, title: "出站模式",
               summary: "匹配当前的出站模式", detail: "完整配置的分流规则可按直接连接或全局代理模式选择策略",
               placeholder: "", examples: [], input: .choice(["direct", "global", "rule"])),
@@ -170,7 +178,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "com.openai.chat", examples: [], input: .app),
         .init(id: "PROCESS-NAME", category: .source, title: "进程名",
               summary: "可执行文件名相同的进程",
-              detail: "不区分大小写，如 curl、Telegram。仅匹配该进程本身，如需包括应用的全部进程，改用“应用”",
+              detail: "不区分大小写，如 curl、Telegram，可用 * 和 ?。以 / 开头时按完整路径匹配，以 / 结尾则匹配该文件夹内的全部程序。如需包括应用的全部进程，改用“应用”",
               placeholder: "curl", examples: ["curl", "git", "ssh"]),
         .init(id: "PROCESS-NAME-REGEX", category: .source, title: "进程名正则",
               summary: "可执行文件名符合此正则表达式", detail: "区分大小写，例如 ^(curl|wget)$",
@@ -190,7 +198,7 @@ struct RuleKind: Identifiable, Equatable {
               placeholder: "192.168.1.20", examples: ["192.168.1.20", "192.168.1.0/24"]),
         .init(id: "RULE-SET", category: .set, title: "规则集",
               summary: "规则列表中任一规则命中",
-              detail: "填写 https 地址或本机文件路径。文件每行一条规则（不含策略），定期自动更新",
+              detail: "填写 https 地址或本机文件路径，文件每行一条规则（不含策略），定期自动更新。填写 LAN 使用内置的局域网地址，SYSTEM 使用内置的 macOS 系统服务",
               placeholder: "https://example.com/rules.list", examples: [], resolves: true, nestable: false),
         .init(id: "DOMAIN-SET", category: .set, title: "域名列表",
               summary: "域名列表中的任一域名",
@@ -233,7 +241,8 @@ struct RuleKind: Identifiable, Equatable {
         default: break
         }
         if value.isEmpty { return input == .app ? "未选择应用" : "匹配内容不能为空" }
-        if value.contains(",") && input != .logical { return "不能包含逗号" }
+        let quoted = value.count > 1 && value.hasPrefix("\"") && value.hasSuffix("\"")
+        if value.contains(",") && !quoted && input != .logical { return "不能包含逗号" }
         switch id {
         case "DOMAIN", "DOMAIN-SUFFIX":
             if value.contains("://") || value.contains("/") { return "仅填写域名，不含 https:// 或路径" }
@@ -244,9 +253,9 @@ struct RuleKind: Identifiable, Equatable {
             let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-_.!@")
             if value.lowercased().unicodeScalars.contains(where: { !allowed.contains($0) }) { return "分类名只含字母、数字和 - _ . ! @" }
         case "URL-REGEX", "DOMAIN-REGEX", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX":
-            if (try? NSRegularExpression(pattern: value)) == nil { return "正则表达式无法解析" }
-        case "IP-CIDR": if !Self.isCIDR(value, v6: false) { return "需要 IPv4 网段，如 192.168.0.0/16，单个地址写作 /32" }
-        case "IP-CIDR6": if !Self.isCIDR(value, v6: true) { return "需要 IPv6 网段，如 fc00::/7，单个地址写作 /128" }
+            if (try? NSRegularExpression(pattern: quoted ? String(value.dropFirst().dropLast()) : value)) == nil { return "正则表达式无法解析" }
+        case "IP-CIDR": if !(Self.isCIDR(value, v6: false) || (Self.isIP(value) && !value.contains(":"))) { return "需要 IPv4 地址或网段，如 192.168.0.0/16" }
+        case "IP-CIDR6": if !(Self.isCIDR(value, v6: true) || (Self.isIP(value) && value.contains(":"))) { return "需要 IPv6 地址或网段，如 fc00::/7" }
         case "GEOIP":
             if value.count != 2 || !value.allSatisfy(\.isLetter) { return "需要两位国家或地区代码，如 CN、US" }
         case "IP-ASN":
@@ -256,7 +265,12 @@ struct RuleKind: Identifiable, Equatable {
         case "SRC-IP":
             if !(Self.isIP(value) || Self.isCIDR(value, v6: value.contains(":"))) { return "需要 IP 地址或网段" }
         case "PROTOCOL":
-            if !["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP"].contains(value.uppercased()) { return "协议只能是 TCP、UDP、HTTP、HTTPS、QUIC 或 ICMP" }
+            if !["TCP", "UDP", "HTTP", "HTTPS", "QUIC", "ICMP", "STUN"].contains(value.uppercased()) { return "协议只能是 TCP、UDP、HTTP、HTTPS、QUIC、ICMP 或 STUN" }
+        case "HOSTNAME-TYPE":
+            if !["DOMAIN", "SIMPLE", "IPV4", "IPV6"].contains(value.uppercased()) { return "只能是 DOMAIN、SIMPLE、IPv4 或 IPv6" }
+        case "SUBNET":
+            let parts = value.split(separator: ":", maxSplits: 1)
+            if parts.count != 2 || !StructuredConfig.Group.NetworkMapping.kinds.contains(parts[0].uppercased()) { return "需要网络条件，如 SSID:Home 或 TYPE:WIRED" }
         case "PROCESS-BUNDLE":
             if !value.contains(".") || value.contains(" ") { return "需要应用的包标识符，如 com.openai.chat" }
         case "RULE-SET", "DOMAIN-SET", "CIDR-SET", "SRS-SET", "MRS-SET", "GEOIP-DAT":

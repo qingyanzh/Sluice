@@ -14,7 +14,8 @@ enum NoticeCode: String, CaseIterable {
     case groupEmpty = "group.empty", scopeMissing = "scope.missing", moduleFailed = "module.failed"
     case configLine = "config.line", configMissing = "config.missing", configListenMissing = "config.listen_missing"
     case configUnknownPolicy = "config.unknown_policy"
-    case listenInUse = "listen.in_use", ruleNoDatabase = "rule.no_database", dnsServerRefused = "dns.server_refused"
+    case listenInUse = "listen.in_use", ruleNoDatabase = "rule.no_database", ruleOptionIgnored = "rule.option_ignored"
+    case dnsServerRefused = "dns.server_refused"
     case networkNotReady = "network.not_ready", tunNoDefaultRoute = "tun.no_default_route"
     case tunConflict = "tun.conflict", tunInterfaceGone = "tun.interface_gone"
     case vpnPresent = "vpn.present", fakeIpMemoryOnly = "fakeip.memory_only", gatewayNeedsHelper = "gateway.needs_helper"
@@ -168,6 +169,9 @@ enum NoticeCatalog {
             notice.set(.error, problem.port.map { L("端口 \($0) 已被占用") } ?? L("监听端口已被占用"), L("另一程序正在使用该端口"), .showProxyService)
         case .ruleNoDatabase:
             notice.set(.warning, L("\(name) 规则缺少数据库"), L("这些规则将无法命中"), .openProfile)
+        case .ruleOptionIgnored:
+            notice.set(.warning, String(format: L("%lld 条规则的选项不受支持"), problem.count ?? 1),
+                       String(format: L("规则照常匹配，已忽略 %@"), problem.other ?? "?"), .showRules)
         case .dnsServerRefused:
             notice.set(.warning, L("DNS 服务器 \(name) 被规则拒绝"), L("该服务器负责的域名无法解析"), .showRules)
         case .networkNotReady where problem.subject != nil:

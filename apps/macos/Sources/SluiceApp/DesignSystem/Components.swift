@@ -730,3 +730,53 @@ struct LeadMark: View {
             .accessibilityHidden(true)
     }
 }
+
+/// A short list to choose one row of, in a dialog or a pane, selected as the app's tables show it.
+/// The system's `List` draws its solid accent over whatever a row asks for.
+struct PickList<Item, ID: Hashable, Row: View>: View {
+    let items: [Item]
+    let id: KeyPath<Item, ID>
+    @Binding var selection: ID?
+    @ViewBuilder let row: (Item) -> Row
+    @FocusState private var focused: Bool
+    /// What the key handler reads: the system keeps the handler of the first drawing, whose own
+    /// `selection` and `items` never change.
+    @State private var latest = Latest()
+
+    private final class Latest { var ids: [ID] = []; var selection: ID? }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(items, id: id) { item in
+                        let own = item[keyPath: id]
+                        row(item).padding(.horizontal, 8).padding(.vertical, 4).frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+                            .background(selection == own ? DS.rowSelected : .clear, in: RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
+                            .contentShape(Rectangle())
+                            .onTapGesture { selection = own; focused = true }
+                            .accessibilityElement(children: .combine).accessibilityAddTraits(selection == own ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityAction { selection = own }
+                    }
+                }
+                .padding(4)
+            }
+            .focusable(interactions: .edit).focusEffectDisabled().focused($focused)
+            // Not `onMoveCommand`: the scroll view takes the arrows to scroll before it is asked.
+            .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { press in
+                guard let next = Self.moved(latest.ids, from: latest.selection, down: press.key == .downArrow) else { return .ignored }
+                selection = next
+                proxy.scrollTo(next)
+                return .handled
+            }
+            .onChange(of: selection, initial: true) { latest.selection = selection }
+            .onChange(of: items.map { $0[keyPath: id] }, initial: true) { _, ids in latest.ids = ids }
+        }
+    }
+
+    /// The row an arrow key goes to: the first or last one when none is chosen, none past the ends.
+    static func moved(_ ids: [ID], from: ID?, down: Bool) -> ID? {
+        guard let from, let at = ids.firstIndex(of: from) else { return down ? ids.first : ids.last }
+        return ids[min(max(at + (down ? 1 : -1), 0), ids.count - 1)]
+    }
+}

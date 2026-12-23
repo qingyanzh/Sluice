@@ -221,13 +221,14 @@ impl Hy2Server {
             Some(spec) => Some((crate::proxy::udphop::parse_ports(&spec)?, hop_interval.map_or(crate::proxy::udphop::DEFAULT_INTERVAL, Duration::from_secs))),
             None => None,
         };
-        let tls = quic_tls_config(skip_cert_verify, b"h3")?;
+        let mut tls = quic_tls_config(skip_cert_verify, b"h3")?;
+        tls.enable_sni = !crate::transport::sni_off(sni.as_deref());
         let mut client_config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(tls)?));
         let mut transport = quinn::TransportConfig::default();
         transport.keep_alive_interval(Some(Duration::from_secs(10)));
         transport.max_idle_timeout(Some(Duration::from_secs(30).try_into()?));
         client_config.transport_config(Arc::new(transport));
-        let sni = sni.unwrap_or_else(|| server.clone());
+        let sni = sni.filter(|name| !crate::transport::sni_off(Some(name))).unwrap_or_else(|| server.clone());
         Ok(Hy2Server { server, port, password, sni, obfs, hop, client_config, up_bps: 0, down_bps: 0, live: Mutex::new(None) })
     }
 

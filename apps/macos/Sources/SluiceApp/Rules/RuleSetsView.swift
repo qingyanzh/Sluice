@@ -14,6 +14,8 @@ struct RuleSetStatus: Decodable, Identifiable {
     var geosite: String?
     var remote: Bool { remoteFlag ?? false }
     var entries: Int { entryCount ?? 0 }
+    /// Lines of the list that are not used.
+    var skipped: Int?
     var updated_at: Int?
     var from: String?
     var error: String?
@@ -25,7 +27,7 @@ struct RuleSetStatus: Decodable, Identifiable {
     private var uses: [Use]?
 
     enum CodingKeys: String, CodingKey {
-        case source, kind, geosite, updated_at, from, error
+        case source, kind, geosite, skipped, updated_at, from, error
         case remoteFlag = "remote", entryCount = "entries", hitCount = "hits", uses = "rules"
     }
     var id: String { "\(kind)|\(geosite ?? "")|\(source)" }
@@ -152,7 +154,7 @@ struct RuleSetsView: View {
                                            updated: set.updated_at.map { SubscriptionFormat.relative(Date(timeIntervalSince1970: TimeInterval($0))) } ?? L("未载入"),
                                            failure: set.error, uses: uses, profiles: current,
                                            shown: matches(set.source) || matches(set.label) || set.rules.contains(where: { matches($0.policy) }),
-                                           hasContent: set.updated_at != nil))
+                                           hasContent: set.updated_at != nil, skipped: set.skipped ?? 0))
             }
         } else {
             for item in stoppedSources {
@@ -398,6 +400,8 @@ struct RuleSetRowModel: Identifiable, Hashable {
     var otherProfiles: Bool { id.hasPrefix("o|") }
     /// A copy was loaded once, so a failed update still leaves content in use.
     var hasContent = true
+    /// Lines of the list that are not used: a type Sluice does not support, or not a rule.
+    var skipped = 0
     /// The last update as every page words it (`FetchHealth`).
     var health: FetchHealth { FetchHealth(failure: failure, hasContent: hasContent) }
 }
@@ -415,13 +419,13 @@ enum RuleSetLabel {
     /// Where it comes from: the host of a remote set, "本地文件" for a path, and whether the
     /// copy in use came from the network, the cache or the GeoSite database.
     static func origin(_ source: String, from: String?) -> String {
+        if from == "builtin" || (from == nil && ["LAN", "SYSTEM"].contains(source)) { return L("内置") }
         let place = URL(string: source)?.host ?? L("本地文件")
         let read: String? = switch from {
         case "database": L("GeoSite 数据库")
         case "cache": L("本地缓存")
         case "network": L("已下载")
         case "signed": L("签名镜像")
-        case "builtin": L("内置")
         case "file": nil
         case let other?: other
         case nil: nil
@@ -505,6 +509,10 @@ struct RuleSetsInspectorPane: View {
             }
             Section(L("条目与命中")) {
                 LabeledContent("条目", value: row.entries.map { L("\(DisplayFormat.count($0)) 条") } ?? DisplayFormat.none)
+                if row.skipped > 0 {
+                    LabeledContent("不支持的行", value: L("\(DisplayFormat.count(row.skipped)) 条"))
+                        .appHelp(L("这些行的规则类型不受支持或格式有误，已跳过，其余条目照常匹配"))
+                }
                 LabeledContent("命中", value: row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none)
                     .appHelp(core.state == .running ? L("本次内核运行以来") : L("内核运行时统计"))
                 LabeledContent("更新于", value: row.updated ?? DisplayFormat.none)

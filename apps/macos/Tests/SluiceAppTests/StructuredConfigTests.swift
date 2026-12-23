@@ -29,6 +29,19 @@ final class StructuredConfigTests: XCTestCase {
         }
     }
 
+    /// Split as the core does (`src/rule.rs`): the app must not show or save another policy.
+    func testQuotedValuesAndCommentsInARuleLine() throws {
+        let quoted = try XCTUnwrap(StructuredConfig.Rule(line: #"URL-REGEX,"^http://a\.example/(x|y),z",Proxy,no-resolve // note"#))
+        XCTAssertEqual(quoted.value, #""^http://a\.example/(x|y),z""#)
+        XCTAssertEqual(quoted.policy, "Proxy")
+        XCTAssertEqual(quoted.options, "no-resolve")
+        XCTAssertEqual(StructuredConfig.Rule(line: quoted.serialised), quoted)
+        XCTAssertNil(RuleKind.kind("URL-REGEX")!.problem(with: quoted.value))
+        XCTAssertEqual(StructuredConfig.Rule(line: "FINAL,Proxy // rest")?.policy, "Proxy")
+        XCTAssertEqual(StructuredConfig.Rule(line: "RULE-SET,https://a.example/x.list,HK #1")?.policy, "HK #1")
+        XCTAssertEqual(StructuredConfig.Rule(line: #"URL-REGEX,"unclosed,Proxy"#)?.policy, "Proxy", "a lone quote is part of the text")
+    }
+
     func testEveryCoreRuleTypeAndNestedConditions() throws {
         let values: [String: String] = [
             "DOMAIN": "example.com", "DOMAIN-SUFFIX": "example.com", "DOMAIN-KEYWORD": "ads",
@@ -37,7 +50,7 @@ final class StructuredConfigTests: XCTestCase {
             "DOMAIN-REGEX": "^ads[.]example[.]com$", "GEOIP-DAT": "https://example.com/geoip.dat|CN",
             "CIDR-SET": "https://example.com/ip.list", "SRS-SET": "https://example.com/rules.srs|Proxy", "MRS-SET": "https://example.com/rules.mrs", "OUTBOUND-MODE": "direct",
             "DST-PORT": "443", "DEST-PORT": "80-90", "IN-PORT": "6252", "SRC-IP": "192.168.1.2",
-            "PROTOCOL": "TCP", "NETWORK": "udp", "PROCESS-NAME": "Safari",
+            "PROTOCOL": "TCP", "NETWORK": "udp", "HOSTNAME-TYPE": "SIMPLE", "SUBNET": "SSID:Home", "PROCESS-NAME": "Safari",
             "DOMAIN-WILDCARD": "*.example.com", "SRC-PORT": "50000-60000", "SRC-IP-CIDR": "192.168.0.0/16",
             "PROCESS-NAME-REGEX": "^Safari$", "PROCESS-PATH": "/usr/bin/curl", "PROCESS-PATH-REGEX": "^/Applications/", "PROCESS-BUNDLE": "com.tencent.meeting", "URL-REGEX": "^https://(a|b).example/(foo,bar)$",
             "AND": "((DOMAIN,example.com),(OR,((DST-PORT,443),(DST-PORT,80))))",

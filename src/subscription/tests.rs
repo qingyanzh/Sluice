@@ -149,6 +149,27 @@ fn options<'a>(cfg: &'a Config, group: &str) -> Vec<&'a str> {
     cfg.groups.iter().find(|g| g.name == group).unwrap().options.iter().map(String::as_str).collect()
 }
 
+/// Surge's `underlying-proxy` was left off, and the node dialed straight from this Mac.
+#[tokio::test]
+async fn surge_nodes_keep_the_node_they_are_reached_through() {
+    let dir = library_dir("");
+    let surge = "[Proxy]\n前置 = trojan, f.example, 443, password=x\n\
+        落地 = ss, l.example, 443, encrypt-method=aes-128-gcm, password=x, underlying-proxy=前置 // exit\n\
+        经组 = trojan, g.example, 443, password=x, underlying-proxy=自动选择\n[Proxy Group]\n自动选择 = url-test, 前置\n";
+    std::fs::write(dir.join("c.conf"), surge).unwrap();
+    let cfg = load(&dir, "[Subscription]\nC = policy-path=c.conf\n[Proxy Group]\nP = select, use=C\n[Rule]\nFINAL,P\n").await.unwrap();
+    assert_eq!(options(&cfg, "P"), ["@C/前置", "@C/落地"]);
+    let chain = cfg.groups.iter().find(|g| g.name == "@C/落地").expect("reached through the other node");
+    assert_eq!((chain.kind.clone(), chain.options.clone()), (GroupKind::Relay, vec!["@C/前置".to_string(), "@C/落地#direct".to_string()]));
+    let skipped: Vec<_> = cfg.subscriptions[0].skipped.iter().map(|n| (n.name.as_str(), n.key.as_str())).collect();
+    assert_eq!(skipped, [("经组", "node-option:dialer-proxy")], "a policy group is not imported");
+    crate::router::Router::new(&cfg).unwrap().resolve("@C/落地").unwrap();
+
+    let pasted = manual_nodes(surge);
+    assert_eq!(pasted.chains, ["落地 = relay, 前置, 落地 直连"]);
+    assert_eq!(pasted.skipped.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(), ["经组"]);
+}
+
 #[tokio::test]
 async fn a_subscription_keeps_its_dialer_chains_and_never_drops_one_silently() {
     let dir = library_dir("");

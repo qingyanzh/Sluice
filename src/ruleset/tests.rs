@@ -846,3 +846,40 @@ fn domain_list_and_yaml_payload() {
     let (d, _) = SetData::parse("payload:\n  - '+.github.com'\n  - 'raw.example.org'\n", SetKind::Domains);
     assert!(d.match_domain("api.github.com") && d.match_domain("raw.example.org"));
 }
+
+#[test]
+fn notes_quotes_and_single_addresses_in_a_list() {
+    let text = "DOMAIN,a.test // note\nDOMAIN-SUFFIX,b.test # note\nIP-CIDR,8.8.8.8 ; note\nURL-REGEX,\"^http://c\\.test/(x|y),z\"\n  - 'DOMAIN,d.test'\nDEVICE-NAME,Kids\n";
+    let (d, skipped) = SetData::parse(text, SetKind::Rules);
+    assert_eq!(skipped, 1);
+    for name in ["a.test", "x.b.test", "d.test"] {
+        assert!(d.match_domain(name), "{name}");
+    }
+    assert!(d.match_ip("8.8.8.8".parse().unwrap()) && !d.match_ip("8.8.8.9".parse().unwrap()));
+    assert!(matches!(d.others()[0], Matcher::UrlRegex(ref re) if re.is_match("http://c.test/x,z")));
+    let (d, skipped) = SetData::parse(".e.test # ads\nf.test\n", SetKind::Domains);
+    assert!(skipped == 0 && d.match_domain("x.e.test") && d.match_domain("f.test"));
+}
+
+#[tokio::test]
+async fn lan_and_system_are_built_in_unless_a_file_has_the_name() {
+    let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-builtin-set-{}", rand::random::<u64>())));
+    std::fs::create_dir_all(&*dir).unwrap();
+    let load_set = |name: &'static str| {
+        let dir = dir.to_path_buf();
+        async move {
+            let set = RuleSet::new(name, SetKind::Rules);
+            load(&set, &dir, Duration::ZERO).await.unwrap();
+            set
+        }
+    };
+    let lan = load_set("LAN").await;
+    assert!(lan.data.read().match_ip("192.168.1.9".parse().unwrap()) && lan.data.read().match_ip("fe80::1".parse().unwrap()));
+    assert!(lan.data.read().match_domain("printer.local") && !lan.data.read().match_ip("8.8.8.8".parse().unwrap()));
+    assert_eq!((lan.data.read().skipped, lan.is_remote()), (0, false));
+    let system = load_set("SYSTEM").await;
+    assert!(system.data.read().match_domain("1-courier.push.apple.com") && system.data.read().skipped == 0);
+    std::fs::write(dir.join("LAN"), "DOMAIN,own.test\n").unwrap();
+    let own = load_set("LAN").await;
+    assert!(own.data.read().match_domain("own.test") && !own.data.read().match_domain("printer.local"));
+}

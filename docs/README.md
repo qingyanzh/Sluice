@@ -10,6 +10,7 @@
 | `AGENTS.md` | 会话入口：硬约束、工作约定、代码规范、常用命令 |
 | `docs/development.md` | 当前状态、待办、需要真机确认的清单 |
 | `docs/architecture.md` | 产品定位、组成、事实与决定的归属、不变量、两种后端、安全模型 |
+| `docs/surge-comparison.md` | 与 Surge 的功能对照、兼容的写法、取舍理由与待补清单 |
 | `docs/acceptance.md` | 测试环境、开发机约束、手工用例、目前做不到的验证 |
 | `docs/release.md` | 打包、签名、发布清单与门槛、发布历史 |
 | `docs/design/activity/README.md` | 活动页的定稿设计 |

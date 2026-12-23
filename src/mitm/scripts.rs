@@ -15,15 +15,23 @@ impl std::fmt::Display for ScriptAbort {
     }
 }
 impl std::error::Error for ScriptAbort {}
-fn abort(router: &Router, script: &ScriptConfig, reason: &str, mut run: ScriptRun) -> anyhow::Error {
+fn abort(router: &Router, script: &ScriptConfig, url: &str, reason: &str, mut run: ScriptRun) -> anyhow::Error {
+    run.trigger.get_or_insert_with(|| url.into());
     run.name = script.name.clone();
     run.kind = script.kind.clone();
     run.time_ms = crate::live::now_ms();
     run.outcome = "aborted".into();
     run.error = Some(reason.into());
-    router.scripts.record(&run);
-    anyhow!(ScriptAbort { run, reason: reason.into() })
+    anyhow!(ScriptAbort { run: keep(router, run), reason: reason.into() })
 }
+/// Records what the run came to. A request's own details list its scripts without their console,
+/// which the script's record has: a thousand requests are kept.
+fn keep(router: &Router, run: ScriptRun) -> ScriptRun {
+    router.scripts.record(&run);
+    ScriptRun { console: Vec::new(), ..run }
+}
+pub(crate) const REQUEST_TOO_LARGE: &str = "request exceeds script max-size";
+pub(crate) const RESPONSE_TOO_LARGE: &str = "response exceeds script max-size";
 fn failed(run: &mut ScriptRun, error: impl std::fmt::Display) {
     run.outcome = "error".into();
     run.error = Some(error.to_string());
@@ -40,12 +48,50 @@ fn validate_url(value: &str) -> Result<()> {
     }
     Ok(())
 }
-fn response_patch(
-    value: &Value,
-    script: &ScriptConfig,
-    original_status: StatusCode,
-    original_headers: &HeaderMap,
-) -> Result<(StatusCode, HeaderMap, Option<Vec<u8>>)> {
+/// What a script sees as `$request` before the request is sent; `body` only with `requires-body`.
+pub(crate) fn request_value(url: &str, method: &str, headers: &HeaderMap, body: Option<&[u8]>, script: &ScriptConfig) -> Value {
+    let mut request = json!({"url":url,"method":method,"headers":headers_value(headers,script.full_header_mode),"id":format!("{:016x}",rand::random::<u64>())});
+    if let Some(body) = body {
+        request["body"] = body_value(body, script);
+    }
+    request
+}
+/// What a script sees as `$response`; `body` (decoded) only with `requires-body`.
+pub(crate) fn response_value(status: StatusCode, headers: &HeaderMap, body: Option<&[u8]>, script: &ScriptConfig) -> Value {
+    let mut response = json!({"status":status.as_u16(),"headers":headers_value(headers,script.full_header_mode)});
+    if let Some(body) = body {
+        response["body"] = body_value(body, script);
+    }
+    response
+}
+/// A response as a script leaves it: `None` for a body that stays as it came.
+pub(crate) type ResponsePatch = (StatusCode, HeaderMap, Option<Vec<u8>>);
+/// A request as a script leaves it, or the response it answers with itself (`mock`).
+pub(crate) struct RequestPatch {
+    pub url: Option<String>,
+    pub headers: HeaderMap,
+    pub body: Option<Vec<u8>>,
+    pub mock: Option<ResponsePatch>,
+}
+pub(crate) fn request_patch(v: &Value, script: &ScriptConfig, original: &HeaderMap) -> Result<RequestPatch> {
+    anyhow::ensure!(v.is_object(), "script result must be an object");
+    let url = v.get("url").map(|v| v.as_str().ok_or_else(|| anyhow!("script URL must be text"))).transpose()?;
+    if let Some(url) = url {
+        validate_url(url)?;
+    }
+    let mut headers = v.get("headers").map(patched_headers).transpose()?.unwrap_or_else(|| original.clone());
+    let body = if script.requires_body { v.get("body").map(|b| patched_body(b, script.max_size)).transpose()? } else { None };
+    if body.is_some() {
+        clean_body_headers(&mut headers);
+    }
+    let mock = v.get("response").map(|r| message_patch(r, true, script, StatusCode::OK, &HeaderMap::new())).transpose()?;
+    Ok(RequestPatch { url: url.map(String::from), headers, body, mock })
+}
+pub(crate) fn response_patch(v: &Value, script: &ScriptConfig, status: StatusCode, headers: &HeaderMap) -> Result<ResponsePatch> {
+    message_patch(v, script.requires_body, script, status, headers)
+}
+/// `body`: whether the script may set one (it was given one, or answers in the server's place).
+fn message_patch(value: &Value, body: bool, script: &ScriptConfig, original_status: StatusCode, original_headers: &HeaderMap) -> Result<ResponsePatch> {
     anyhow::ensure!(value.is_object(), "script response must be an object");
     let status = if let Some(status) = value.get("status") {
         let code = status
@@ -57,7 +103,7 @@ fn response_patch(
         original_status
     };
     let mut headers = value.get("headers").map(patched_headers).transpose()?.unwrap_or_else(|| original_headers.clone());
-    let bytes = value.get("body").map(|b| patched_body(b, script.max_size)).transpose()?;
+    let bytes = value.get("body").filter(|_| body).map(|b| patched_body(b, script.max_size)).transpose()?;
     if bytes.is_some() {
         clean_body_headers(&mut headers);
     }
@@ -76,43 +122,29 @@ pub(super) async fn request(
         return Ok((req, None, vec![]));
     };
     let (mut parts, mut body) = req.into_parts();
-    let mut request = json!({"url":url,"method":parts.method.as_str(),"headers":headers_value(&parts.headers,script.full_header_mode),"id":format!("{:016x}",rand::random::<u64>())});
+    let mut held = None;
     if script.requires_body {
         let (bytes, restored) = bounded(body, script.max_size).await?;
         body = restored;
-        let bytes = bytes.ok_or_else(|| abort(router, script, "request exceeds script max-size", Default::default()))?;
-        request["body"] = body_value(&bytes, script);
+        held = Some(bytes.ok_or_else(|| abort(router, script, url, REQUEST_TOO_LARGE, Default::default()))?);
     }
+    let request = request_value(url, parts.method.as_str(), &parts.headers, held.as_deref(), script);
     let mut output = router.scripts.execute(script, json!({"$request":request})).await;
-    let v = &output.value;
-    if v["abort"].as_bool() == Some(true) {
-        return Err(abort(router, script, "request aborted by script", output.run));
+    if output.value["abort"].as_bool() == Some(true) {
+        return Err(abort(router, script, url, "request aborted by script", output.run));
     }
-    let patch = (|| -> Result<_> {
-        anyhow::ensure!(v.is_object(), "script result must be an object");
-        let new_url = v.get("url").map(|v| v.as_str().ok_or_else(|| anyhow!("script URL must be text"))).transpose()?;
-        if let Some(url) = new_url {
-            validate_url(url)?;
-        }
-        let mut headers = v.get("headers").map(patched_headers).transpose()?.unwrap_or_else(|| parts.headers.clone());
-        let bytes = if script.requires_body { v.get("body").map(|b| patched_body(b, script.max_size)).transpose()? } else { None };
-        if bytes.is_some() {
-            clean_body_headers(&mut headers);
-        }
-        let mock = v.get("response").map(|r| response_patch(r, script, StatusCode::OK, &HeaderMap::new())).transpose()?;
-        Ok((new_url.map(String::from), headers, bytes, mock))
-    })();
+    let patch = request_patch(&output.value, script, &parts.headers);
     let mut mock_response = None;
     match patch {
-        Ok((new_url, headers, bytes, mock)) => {
-            if let Some(new_url) = new_url {
+        Ok(patch) => {
+            if let Some(new_url) = patch.url {
                 *url = new_url;
             }
-            parts.headers = headers;
-            if let Some(bytes) = bytes {
+            parts.headers = patch.headers;
+            if let Some(bytes) = patch.body {
                 body = full(bytes);
             }
-            if let Some((status, headers, bytes)) = mock {
+            if let Some((status, headers, bytes)) = patch.mock {
                 let mut response = Response::new(full(bytes.unwrap_or_default()));
                 *response.status_mut() = status;
                 *response.headers_mut() = headers;
@@ -121,8 +153,7 @@ pub(super) async fn request(
         }
         Err(e) => failed(&mut output.run, e),
     }
-    router.scripts.record(&output.run);
-    Ok((Request::from_parts(parts, body), mock_response, vec![output.run]))
+    Ok((Request::from_parts(parts, body), mock_response, vec![keep(router, output.run)]))
 }
 pub(super) fn needs_response_body(router: &Router, url: &str) -> bool {
     router.scripts.first_http("http-response", url).is_some_and(|s| s.requires_body)
@@ -141,39 +172,35 @@ pub(super) async fn response(
         return Ok((resp, None));
     };
     let (mut parts, mut body) = resp.into_parts();
-    let mut response = json!({"status":parts.status.as_u16(),"headers":headers_value(&parts.headers,script.full_header_mode)});
+    let mut held = None;
     if script.requires_body {
         let (bytes, restored) = bounded(body, script.max_size).await?;
         body = restored;
         let decoded = bytes
-            .ok_or_else(|| anyhow!("response exceeds script max-size"))
+            .ok_or_else(|| anyhow!(RESPONSE_TOO_LARGE))
             .and_then(|b| decoded_body(&b, parts.headers.get(header::CONTENT_ENCODING).and_then(|h| h.to_str().ok()), script.max_size));
         match decoded {
-            Ok(bytes) => response["body"] = body_value(&bytes, script),
+            Ok(bytes) => held = Some(bytes),
             Err(e) => {
-                return Ok((
-                    Response::from_parts(parts, body),
-                    Some(ScriptRun {
-                        name: script.name.clone(),
-                        kind: script.kind.clone(),
-                        time_ms: crate::live::now_ms(),
-                        outcome: "skipped".into(),
-                        notes: vec![e.to_string()],
-                        ..Default::default()
-                    }),
-                ))
+                let run = ScriptRun {
+                    name: script.name.clone(),
+                    kind: script.kind.clone(),
+                    time_ms: crate::live::now_ms(),
+                    outcome: "skipped".into(),
+                    notes: vec![e.to_string()],
+                    trigger: Some(url.into()),
+                    ..Default::default()
+                };
+                return Ok((Response::from_parts(parts, body), Some(keep(router, run))));
             }
         }
     }
+    let response = response_value(parts.status, &parts.headers, held.as_deref(), script);
     let mut output = router.scripts.execute(script, json!({"$request":request,"$response":response})).await;
     if output.value["abort"].as_bool() == Some(true) {
-        return Err(abort(router, script, "response aborted by script", output.run));
+        return Err(abort(router, script, url, "response aborted by script", output.run));
     }
-    let mut v = output.value.clone();
-    if !script.requires_body {
-        v.as_object_mut().map(|o| o.remove("body"));
-    }
-    match response_patch(&v, script, parts.status, &parts.headers) {
+    match response_patch(&output.value, script, parts.status, &parts.headers) {
         Ok((status, headers, bytes)) => {
             parts.status = status;
             parts.headers = headers;
@@ -183,8 +210,7 @@ pub(super) async fn response(
         }
         Err(e) => failed(&mut output.run, e),
     }
-    router.scripts.record(&output.run);
-    Ok((Response::from_parts(parts, body), Some(output.run)))
+    Ok((Response::from_parts(parts, body), Some(keep(router, output.run))))
 }
 
 #[cfg(test)]
@@ -243,6 +269,25 @@ mod tests {
         assert_eq!(resp.into_body().collect().await.unwrap().to_bytes(), bytes);
         assert_eq!(run.unwrap().outcome, "skipped");
         assert!(request(&router, Request::new(full(vec![0; 101])), &mut "https://example.com".into(), false).await.is_err());
+    }
+    /// One record per run, saying what set it off, how it ended and what it wrote; the request's
+    /// own details carry no console.
+    #[tokio::test]
+    async fn script_http_runs_are_recorded_once_with_their_request() {
+        let router = router("console.log('one');$done({url:'file:///x'});", "$done();", "requires-body=true,max-size=3");
+        let mut url = "https://example.com/a".to_string();
+        let (_, _, runs) = request(&router, Request::new(full(vec![])), &mut url, false).await.unwrap();
+        assert!(runs[0].console.is_empty());
+        assert!(request(&router, Request::new(full(vec![0; 4])), &mut url, false).await.is_err());
+        let kept = router.scripts.runs("req").unwrap();
+        assert_eq!(kept.as_array().unwrap().len(), 2, "{kept}");
+        assert_eq!((kept[0]["outcome"].as_str(), kept[0]["trigger"].as_str()), (Some("aborted"), Some("https://example.com/a")));
+        assert_eq!((kept[1]["outcome"].as_str(), kept[1]["trigger"].as_str()), (Some("error"), Some("https://example.com/a")));
+        assert_eq!(kept[1]["console"][0]["text"], "one");
+        assert_ne!(kept[0]["id"], kept[1]["id"]);
+        assert!(router.scripts.status()["scripts"][0]["history"][1].get("console").is_none());
+        response(&router, Response::new(full(vec![0; 4])), &url, json!({}), false).await.unwrap();
+        assert_eq!(router.scripts.runs("res").unwrap()[0]["outcome"], "skipped");
     }
     #[tokio::test]
     async fn script_http_abort_and_internal_bypass() {

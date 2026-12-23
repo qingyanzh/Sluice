@@ -1,0 +1,170 @@
+import XCTest
+@testable import SluiceApp
+
+/// The rewrite page's list, its editor's prefilled entries and the core's test answer.
+@MainActor final class RewriteRulesTests: XCTestCase {
+    static let profile = """
+    # mine
+    [URL Rewrite]
+    ^https://a\\.test/ https://b.test/ 302
+    # a note
+    enabled=false ^https://ads\\. _ reject
+    ^https://c\\.test/(.*) https://d.test/$1 header
+    [Header Rewrite]
+    http-response ^https://a\\.test/ header-del Server
+    [Map Local]
+    ^https://a\\.test/x data-type=text, data="a, b", enabled=false
+    [Rule]
+    FINAL,DIRECT
+
+    """
+    static var exchange: HTTPExchange {
+        var exchange = HTTPExchange(method: "GET", url: "https://api.test:8443/v1/items(1)?q=2", requestHeaders: [], status: 201,
+                                    responseHeaders: [("Content-Type", "application/json; charset=\"utf-8\"")])
+        exchange.responseBody = .init(size: 2, data: Data("{}".utf8))
+        return exchange
+    }
+    static let sample = RewriteSample(url: "https://c.test/x", headerText: "Accept: */*\nCookie: a=1")
+    static let result = try! JSONDecoder().decode(RewriteTestResult.self, from: Data(#"""
+    {"asked":"https://c.test/x","read":false,"url":"https://d.test/x","answer":null,"response_body":null,
+     "steps":[{"section":"URL Rewrite","entry":"^https://c\\.test/(.*) https://d.test/$1 header","used":true,"changed":true},
+              {"section":"URL Rewrite","entry":"^https://c _ reject","used":false,"changed":null},
+              {"section":"Script","entry":"sign","used":true,"changed":null},
+              {"section":"Header Rewrite","entry":"http-request . header-del Cookie","used":true,"changed":true},
+              {"section":"Header Rewrite","entry":"http-response . header-del Server","used":true,"changed":null}],
+     "request":{"method":"GET","headers":[["accept","*/*"],["x-added","yes"]],"body":""}}
+    """#.utf8))
+
+    static func core() throws -> (Core, () -> Void) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), suite = "RewriteRules.\(UUID().uuidString)"
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let config = root.appendingPathComponent("base.conf")
+        try profile.write(to: config, atomically: true, encoding: .utf8)
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.set(config.path, forKey: "configPath")
+        defaults.set(false, forKey: "autoStart")
+        return (Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("profiles"), discoverExisting: false), {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        })
+    }
+
+    func testRowsAreGroupedInTheOrderARequestMeetsThem() {
+        let rows = RewriteRules.rows(in: Self.profile)
+        XCTAssertEqual(rows.map { $0.isHead ? "\($0.kind.rawValue) \($0.count)" : $0.enabled ? "on" : "off" },
+                       ["URL Rewrite 3", "on", "off", "on", "Map Local 1", "off", "Header Rewrite 1", "on"])
+        XCTAssertEqual(rows[2].entry?.pattern, "^https://ads\\.")
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+        let twice = RewriteRules.rows(in: "[URL Rewrite]\n. a 302\n. a 302\nnot readable\n")
+        XCTAssertEqual(Set(twice.map(\.id)).count, 4)
+        XCTAssertNil(twice[3].entry)
+    }
+
+    func testASwitchTouchesOnlyItsLineAndGoesBackToTheSameWords() throws {
+        for row in RewriteRules.rows(in: Self.profile) where !row.isHead {
+            let other = RewriteRules.setting([row], on: !row.enabled, in: Self.profile)
+            let changed = zip(Self.profile.components(separatedBy: "\n"), other.components(separatedBy: "\n")).filter { $0 != $1 }
+            XCTAssertEqual(changed.count, 1)
+            let now = try XCTUnwrap(RewriteRules.rows(in: other).first { $0.id == row.id }, "a switched row stays itself")
+            XCTAssertEqual(now.enabled, !row.enabled)
+            if row.enabled { XCTAssertEqual(RewriteRules.setting([now], on: true, in: other), Self.profile) }
+        }
+        XCTAssertEqual(RewriteRules.switched(". data=\"a,b\", status-code=204", kind: .local, on: false), ". data=\"a,b\", status-code=204, enabled=false")
+        XCTAssertEqual(RewriteRules.switched(". data=\"a,b\", status-code=204, enabled=false", kind: .local, on: true), ". data=\"a,b\", status-code=204")
+        // A header's value may end in the same words; it is not a switch.
+        XCTAssertEqual(RewriteEntry(kind: .header, line: "^a header-add Cookie a=1; enabled=false")?.enabled, true)
+        // The editor keeps the switch.
+        var entry = try XCTUnwrap(RewriteEntry(kind: .url, line: "enabled=false ^a b 302"))
+        entry.replacement = "c"
+        XCTAssertEqual(RewriteEntry(kind: .url, line: entry.line), entry)
+    }
+
+    func testRowsMoveWithinTheirKindOnly() throws {
+        let rows = RewriteRules.rows(in: Self.profile), text = Self.profile
+        func order(_ text: String?) -> [String]? { text.map { RewriteRules.rows(in: $0).filter { $0.kind == .url }.dropFirst().map { $0.entry!.action } } }
+        XCTAssertEqual(order(RewriteRules.moved([rows[3].id], to: 1, rows: rows, in: text)), ["header", "302", "reject"])
+        XCTAssertEqual(order(RewriteRules.moved([rows[1].id], to: 4, rows: rows, in: text)), ["reject", "header", "302"])
+        XCTAssertEqual(order(RewriteRules.stepped(rows[1].id, by: 1, rows: rows, in: text)), ["reject", "302", "header"])
+        XCTAssertEqual(order(RewriteRules.stepped(rows[3].id, by: -1, rows: rows, in: text)), ["302", "header", "reject"])
+        for (ids, gap) in [([rows[1].id], 0), ([rows[1].id], 1), ([rows[1].id], 2), ([rows[1].id], 6), ([rows[0].id], 3), ([rows[1].id, rows[7].id], 3)] as [([String], Int)] {
+            XCTAssertNil(RewriteRules.moved(Set(ids), to: gap, rows: rows, in: text), "\(ids) to \(gap)")
+        }
+        XCTAssertNil(RewriteRules.stepped(rows[1].id, by: -1, rows: rows, in: text))
+        XCTAssertNil(RewriteRules.stepped(rows[7].id, by: 1, rows: rows, in: text))
+        XCTAssertFalse(RewriteRules.removing([rows[2]], in: text).contains("ads"))
+    }
+
+    func testARequestBecomesALocalAnswer() throws {
+        let edit = RewriteEdit.mapLocal(Self.exchange, snapshot: "", path: "/p/base.conf")
+        XCTAssertNil(edit.problem); XCTAssertNil(edit.notice)
+        XCTAssertEqual(edit.entry.pattern, #"^https://api\.test:8443/v1/items\(1\)(\?.*)?$"#)
+        let regex = try NSRegularExpression(pattern: edit.entry.pattern)
+        for (url, hit) in [(Self.exchange.url, true), ("https://api.test:8443/v1/items(1)", true), ("https://api.test:8443/v1/items(1)/2", false)] {
+            XCTAssertEqual(regex.firstMatch(in: url, range: NSRange(location: 0, length: (url as NSString).length)) != nil, hit, url)
+        }
+        XCTAssertEqual([edit.entry.status, edit.entry.headers, edit.entry.dataType], ["201", "Content-Type:application/json; charset=utf-8", "file"])
+        XCTAssertEqual(edit.recorded?.name, "api.test-8443-items-1.json")
+
+        // A body that was not kept whole is never passed off as the response.
+        var cut = Self.exchange; cut.responseBody = .init(size: 9, truncated: true, data: Data("{}".utf8))
+        var packed = Self.exchange; packed.responseBody = .init(size: 2, encoding: "compress", data: Data("{}".utf8))
+        var none = Self.exchange; none.responseBody = nil
+        for exchange in [cut, packed, none] {
+            let edit = RewriteEdit.mapLocal(exchange, snapshot: "", path: "")
+            XCTAssertNil(edit.recorded); XCTAssertNotNil(edit.notice)
+        }
+    }
+
+    func testARequestBecomesARemoteAddressOnceItIsAnotherOne() {
+        var edit = RewriteEdit.mapRemote(Self.exchange, snapshot: "", path: "")
+        XCTAssertEqual([edit.entry.action, edit.entry.replacement], ["header", "https://api.test:8443/v1/items(1)$1"])
+        XCTAssertNotNil(edit.problem, "the same address is no mapping")
+        edit.rescope(.host)
+        XCTAssertEqual([edit.entry.pattern, edit.entry.replacement], [#"^https://api\.test:8443/(.*)"#, "https://api.test:8443/$1"])
+        XCTAssertNotNil(edit.problem)
+        edit.entry.replacement = "http://localhost:3000/$1"
+        XCTAssertNil(edit.problem)
+        XCTAssertEqual(RewriteAddress("https://a.test")?.path, "/")
+        XCTAssertEqual(RewriteAddress("https://a.test/$x")?.replacement(.path), "https://a.test/$$x$1")
+        XCTAssertNil(RewriteAddress("a.test/x"))
+    }
+
+    func testAFileOfTheSameNameIsNeverReplaced() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = root.appendingPathComponent("base.conf").path
+        let files = try ["one", "two", "three"].map { try RewriteFiles.write(Data($0.utf8), name: "a.json", profile: profile) }
+        XCTAssertEqual(files.map(\.lastPathComponent), ["a.json", "a 2.json", "a 3.json"])
+        XCTAssertEqual(try files.map { try String(contentsOf: $0, encoding: .utf8) }, ["one", "two", "three"])
+        XCTAssertEqual(files[0].deletingLastPathComponent(), root.appendingPathComponent("Map Local"))
+    }
+
+    func testAnEditOfAnotherProfileWritesNothing() async throws {
+        let (core, cleanup) = try Self.core()
+        defer { cleanup() }
+        let folder = URL(fileURLWithPath: core.configPath).deletingLastPathComponent().appendingPathComponent(RewriteFiles.folder)
+        let failure = await core.saveRewrite(.mapLocal(Self.exchange, snapshot: "older", path: core.configPath))
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(core.readConfig(), Self.profile)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testTheCoresAnswerIsWorded() throws {
+        let result = Self.result
+        XCTAssertEqual(result.steps.map(\.state), [L("已生效"), L("未使用，前面的规则已生效"), L("测试中不运行"), L("已生效"), L("收到响应后处理")])
+        XCTAssertEqual(result.steps[0].title, RewriteEntry.Kind.url.title)
+        XCTAssertEqual(result.outcome, String(format: L("改为发往 %@"), "https://d.test/x"))
+        XCTAssertEqual(Set(result.headerChanges(from: Self.sample.headers)), ["− cookie: a=1", "+ x-added: yes"])
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RewriteSample(url: " a.test/x ", headerText: "A: b:c\nbad"))) as? [String: Any]
+        XCTAssertEqual(sent?["url"] as? String, "https://a.test/x")
+        XCTAssertEqual(sent?["headers"] as? [[String]], [["A", "b:c"]])
+        XCTAssertNil(sent?["response_body"])
+    }
+
+    func testAnAnswerGivenHereIsReadFromTheRecord() throws {
+        let json = #"{"method":"GET","url":"http://a/","request_headers":[],"status":200,"response_headers":[],"duration_ms":null,"error":null,"rewrites":[{"section":"Map Local","entry":". data=x"}]}"#
+        XCTAssertEqual(try JSONDecoder().decode(HTTPExchange.self, from: Data(json.utf8)).rewrites, [.init(section: "Map Local", entry: ". data=x")])
+        XCTAssertEqual(Outbound.title(Outbound.localAnswer), L("本地应答"))
+        XCTAssertTrue(Outbound.isBuiltIn(Outbound.localAnswer))
+    }
+}

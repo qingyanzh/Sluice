@@ -182,10 +182,11 @@ enum RewriteTokens {
 
 struct RewriteEntry: Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case url = "URL Rewrite", header = "Header Rewrite", body = "Body Rewrite", local = "Map Local"
+        // In the order a request meets them.
+        case url = "URL Rewrite", local = "Map Local", header = "Header Rewrite", body = "Body Rewrite"
         var id: String { rawValue }
         var title: String {
-            switch self { case .url: L("URL 重写"); case .header: L("请求头重写"); case .body: L("正文重写"); case .local: L("本地映射") }
+            switch self { case .url: L("URL 重写"); case .header: L("头重写"); case .body: L("正文重写"); case .local: L("本地映射") }
         }
     }
     struct Pair: Equatable, Identifiable {
@@ -197,6 +198,7 @@ struct RewriteEntry: Equatable {
         }
     }
     var kind: Kind
+    var enabled = true
     var pattern = ""
     var response = false
     var action = "302"
@@ -214,14 +216,7 @@ struct RewriteEntry: Equatable {
         if kind == .local {
             guard let space = line.firstIndex(where: \.isWhitespace) else { return nil }
             pattern = String(line[..<space])
-            let rest = String(line[space...])
-            var quoted = false, part = "", options: [String] = []
-            for char in rest {
-                if char == "\"" { quoted.toggle() }
-                if char == ",", !quoted { options.append(part); part = "" } else { part.append(char) }
-            }
-            guard !quoted else { return nil }
-            options.append(part)
+            guard let options = Self.options(String(line[space...])) else { return nil }
             var seen: Set<String> = []
             for option in options {
                 guard let (key, raw) = ProfilePageConfig.keyValue(option), seen.insert(key).inserted else { return nil }
@@ -231,13 +226,18 @@ struct RewriteEntry: Equatable {
                 case "data": data = value
                 case "status-code": status = value
                 case "header": headers = value
+                case "enabled":
+                    guard ["true", "false"].contains(value) else { return nil }
+                    enabled = value == "true"
                 default: return nil
                 }
             }
             guard seen.contains("data"), ["text", "file", "base64"].contains(dataType) else { return nil }
             return
         }
-        guard var tokens = RewriteTokens.parse(line) else { return nil }
+        let (on, rest) = Self.unswitched(line)
+        enabled = on
+        guard var tokens = RewriteTokens.parse(rest) else { return nil }
         if kind != .url, let first = tokens.first, ["http-request", "http-response"].contains(first) {
             response = first == "http-response"; tokens.removeFirst()
         }
@@ -256,7 +256,25 @@ struct RewriteEntry: Equatable {
         case .local: break
         }
     }
+    /// A `[Map Local]` entry's options, split at the commas outside quotes.
+    static func options(_ text: String) -> [String]? {
+        var quoted = false, part = "", options: [String] = []
+        for char in text {
+            if char == "\"" { quoted.toggle() }
+            if char == ",", !quoted { options.append(part); part = "" } else { part.append(char) }
+        }
+        return quoted ? nil : options + [part]
+    }
+    /// The switch the other three kinds lead with, taken off the line.
+    static func unswitched(_ line: String) -> (enabled: Bool, rest: String) {
+        let word = line.prefix { !$0.isWhitespace }
+        guard ["enabled=false", "enabled=true"].contains(word) else { return (true, line) }
+        return (word == "enabled=true", StructuredConfig.trim(String(line.dropFirst(word.count))))
+    }
     var line: String {
+        RewriteRules.switched(written, kind: kind, on: enabled)
+    }
+    private var written: String {
         let render = RewriteTokens.render
         let direction = response ? "http-response" : "http-request"
         switch kind {
@@ -298,8 +316,7 @@ struct RewriteEntry: Equatable {
     }
 }
 
-/// Reuse the MITM model while keeping this page's writes lossless, including CRLF
-/// files. The existing popover's writer is left unchanged.
+/// Writes the MITM settings back, changing only the lines of the keys that differ, line endings kept.
 enum RewriteMitmConfig {
     static func settings(in text: String) -> MitmSettings {
         MitmSettings(text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n"))

@@ -51,9 +51,11 @@ type Body = BoxBody<Bytes, hyper::Error>;
 
 mod ca;
 mod http3;
+mod preview;
 pub mod quic_sni;
-mod scripts;
+pub(crate) mod scripts;
 mod session;
+pub use preview::{preview, Sample};
 
 pub use ca::{default_dir, gen_ca, Ca};
 use ca::{expand, key_exposure};
@@ -102,7 +104,8 @@ impl MitmConfig {
     }
 }
 
-/// One `hostname` entry: a glob (`*` wildcard) with an optional `:port` (default 443).
+/// One `hostname` entry: a glob (`*` wildcard) or a kind of host (`<ip-address>`), with an
+/// optional `:port` (default 443; `:0` is every port).
 #[derive(Debug, Clone)]
 struct HostPat {
     glob: String,
@@ -119,7 +122,16 @@ impl HostPat {
 
     fn matches(&self, host: &str, port: u16) -> bool {
         // Without a port an entry covers 443; an exclusion covers any port.
-        self.port.is_none_or(|p| p == port) && glob(&self.glob, host)
+        let form = || crate::rule::HostnameType::of(&crate::util::Target::new(host, port).host);
+        use crate::rule::HostnameType::{Ipv4, Ipv6, Simple};
+        self.port.is_none_or(|p| p == port || p == 0)
+            && match self.glob.as_str() {
+                "<ip-address>" => matches!(form(), Ipv4 | Ipv6),
+                "<ipv4-address>" => form() == Ipv4,
+                "<ipv6-address>" => form() == Ipv6,
+                "<simple-hostname>" => form() == Simple,
+                pattern => glob(pattern, host),
+            }
     }
 }
 
@@ -203,7 +215,7 @@ impl Mitm {
     }
 
     pub fn may_match_port(&self, port: u16) -> bool {
-        self.include.iter().any(|p| p.port.unwrap_or(443) == port)
+        self.include.iter().map(|p| p.port.unwrap_or(443)).any(|own| own == port || own == 0)
     }
 
     /// TLS server config presenting a leaf for `host`, cached per host.
@@ -334,6 +346,26 @@ pub async fn serve_tls<S: AsyncStream + 'static>(stream: S, router: Arc<Router>,
     let session = Arc::new(Session::new(router, base, "https", target));
     serve_http(TokioIo::new(tls), session, h2).await
 }
+
+/// Sends a request a person wrote in the panel.
+pub async fn send(router: Arc<Router>, method: &str, url: &str, headers: &[(String, String)], body: Vec<u8>) -> Result<crate::conns::HttpExchange> {
+    let uri: http::Uri = url.parse().context("address")?;
+    let https = match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => false,
+        _ => bail!("an address starts with http:// or https://"),
+    };
+    let host = uri.host().ok_or_else(|| anyhow!("the address names no host"))?.trim_start_matches('[').trim_end_matches(']');
+    let target = Target::new(host, uri.port_u16().unwrap_or(if https { 443 } else { 80 }));
+    let mut request = Request::builder().method(method).uri(uri).body(()).context("request")?;
+    *request.headers_mut() = crate::breakpoint::header_map(headers)?;
+    let request = session::with_body(request, body);
+    let session = Session::new(router, ConnInfo::new(Proto::Http, None, None, 0), if https { "https" } else { "http" }, target);
+    Ok(session.send_once(request, SEND_MAX).await)
+}
+
+/// What is read of the answer to `send`: more than the inspector keeps.
+const SEND_MAX: usize = 64 << 20;
 
 /// Serves plain HTTP from a client (a proxy client, or a TUN flow to port 80); `pre` is what
 /// was already read from it.
