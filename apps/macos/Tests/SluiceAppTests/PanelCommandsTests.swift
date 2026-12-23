@@ -46,6 +46,36 @@ import XCTest
         XCTAssertEqual(table(in: window.contentView)?.numberOfRows, 9)
     }
 
+    /// Requests that came since the panel opened stay when it is paused for the first time, from the
+    /// button and from the menu: nothing the items show had changed with them.
+    func testTheFirstPauseKeepsWhatCameSinceOpening() throws {
+        for menu in [false, true] {
+            let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
+            defer { cleanup() }
+            core.findCore = { nil }
+            core.connections = try connections(1...3, http: true); core.connectionsLoaded = true
+            let commands = PanelCommands()
+            final class Seen { var first: RequestMenuContext? }
+            let seen = Seen()
+            struct Root: View {
+                let seen: Seen, commands: PanelCommands
+                @FocusedValue(\.requestCommands) private var requests
+                var body: some View {
+                    if seen.first == nil, let requests { seen.first = requests }
+                    return DashboardRequestsView(active: false).environment(\.panelCommands, commands)
+                }
+            }
+            let window = host(Root(seen: seen, commands: commands).environment(core).defaultAppStorage(defaults))
+            defer { window.close() }
+            let opened = commands.toggle
+            core.connections = try connections(1...14, http: true); wait()
+            XCTAssertEqual(table(in: window.contentView)?.numberOfRows, 14)
+            if menu { opened?.run() } else { commands.runToggle() }
+            wait()
+            XCTAssertEqual(table(in: window.contentView)?.numberOfRows, 14, "paused by \(menu ? "an item made as the panel opened" : "the button")")
+        }
+    }
+
     @Observable final class Model { var rows = [1, 2, 3]; @ObservationIgnored var exported: [Int] = [] }
 
     func testAnItemActsOnTheRowsDrawnLast() {
