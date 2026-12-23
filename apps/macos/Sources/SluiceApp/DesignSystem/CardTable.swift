@@ -87,6 +87,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     func copySelected()
     func clearSelection()
     func arrow(opens: Bool) -> Bool
+    func refreshVisible()
 }
 
 @MainActor final class CardTableCoordinator<Row: Identifiable>: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, CardTableOwner where Row.ID: Sendable {
@@ -95,6 +96,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     let table = CardTableView(), scroll = NSScrollView()
     private var rows: [Row] = [] { didSet { countStripes() } }
     private var striped: [Bool] = []
+    /// Counts the updates; a cell knows the one it was filled for.
+    private var round = 0, refreshed = 0
     private var place: [Row.ID: Int] = [:]
     private var hovered: Row.ID?
     private var carried: Set<Row.ID> = []
@@ -165,12 +168,13 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
 
     func update(_ parent: CardTable<Row>, _ environment: EnvironmentValues) {
         self.parent = parent; self.environment = environment
+        stale()
         if parent.active { if scroll.isHidden { scroll.isHidden = false } }
         // Never within this update: hiding the view that holds the keyboard asks the graph being
         // updated for the next one, and the two go round without end (`NodesTable`).
         else if !scroll.isHidden { DispatchQueue.main.async { [weak self] in self?.leave() } }
         fitColumns()
-        if parent.rows.map(\.id) == rows.map(\.id) { rows = parent.rows; refreshVisible() } else { reload(parent.rows) }
+        if parent.rows.map(\.id) == rows.map(\.id) { rows = parent.rows } else { reload(parent.rows) }
         applySort()
         select(parent.selection)
         if let target = parent.scrollTarget.wrappedValue, let row = place[target] {
@@ -208,7 +212,6 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
                 }
             }
             table.endUpdates()
-            refreshVisible()
         } else {
             table.reloadData()
         }
@@ -227,7 +230,12 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         }
     }
 
-    private func refreshVisible() {
+    /// The cells' contents are from before the last update. SwiftUI updates the table several times
+    /// while a page opens; each cell is filled once, by the layout before the page is drawn.
+    private func stale() { round &+= 1; table.needsLayout = true }
+    func refreshVisible() {
+        guard refreshed != round else { return }
+        refreshed = round
         let range = table.rows(in: table.visibleRect)
         for row in range.location..<(range.location + range.length) where rows.indices.contains(row) {
             (table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.striped = striped[row]
@@ -267,13 +275,14 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         return cell
     }
     private func fillHead(_ cell: CardCell, _ row: Int) {
+        guard cell.isStale(round, row) else { return }
         cell.show(AnyView(parent.head(rows[row])
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(.horizontal, CardCell.edge)
             .environment(\.self, environment)))
     }
     private func fill(_ cell: CardCell, _ row: Int, _ id: String) {
-        guard let index = parent.columns.firstIndex(where: { $0.id == id }) else { return }
+        guard cell.isStale(round, row), let index = parent.columns.firstIndex(where: { $0.id == id }) else { return }
         let column = parent.columns[index]
         cell.interactive = column.interactive
         cell.show(AnyView(column.cell(rows[row])
@@ -305,6 +314,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         applying = true
         table.selectRowIndexes(wanted, byExtendingSelection: false)
         applying = false
+        stale()
     }
     private var selected: Set<Row.ID> { Set(table.selectedRowIndexes.compactMap { rows.indices.contains($0) ? rows[$0].id : nil }) }
     func tableViewSelectionDidChange(_ notification: Notification) {
@@ -541,10 +551,17 @@ final class CardCell: NSTableCellView {
     /// From the card's edge to the first column's words, past the row's own inset; and between columns.
     static let edge: CGFloat = 20, inset: CGFloat = 8
     private var host: NSHostingView<AnyView>?
+    private var filled: (round: Int, row: Int)?
     var interactive = false
     /// A head's: it takes its whole row (`CardRowView.layout`).
     var spans = false
 
+    /// Whether it still has to be filled for this update and row; asked once, it counts as filled.
+    func isStale(_ round: Int, _ row: Int) -> Bool {
+        if let filled, filled == (round, row) { return false }
+        filled = (round, row)
+        return true
+    }
     func show(_ content: AnyView) {
         if let host { host.rootView = content; return }
         let host = NSHostingView(rootView: content)
@@ -561,6 +578,7 @@ final class CardCell: NSTableCellView {
 /// The AppKit table under `CardTable`: keys, the pointer and the page's width, told to its owner.
 final class CardTableView: NSTableView {
     override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
+    override func layout() { super.layout(); owner?.refreshVisible() }
     weak var owner: (any CardTableOwner)?
     private var pointerArea: NSTrackingArea?
     private var clipObservers: [NSObjectProtocol] = []

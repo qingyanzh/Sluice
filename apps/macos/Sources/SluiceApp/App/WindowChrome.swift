@@ -149,8 +149,6 @@ struct PageToolbar<Items: View>: ViewModifier {
     func body(content: Content) -> some View {
         content.toolbar {
             if active {
-                // Pages write their own name: without the toolbar's title nothing else holds the items at the end.
-                ToolbarSpacer(.flexible)
                 ToolbarItemGroup(placement: .primaryAction) { items.modifier(BandControls()) }
             }
         }
