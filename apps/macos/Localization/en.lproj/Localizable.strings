@@ -2269,7 +2269,6 @@
 "规则引用的规则集：条目、命中与更新" = "Rule sets your rules use: entries, hits and updates";
 "解密的主机" = "Decrypted Hosts";
 "记录所有明文 HTTP 请求的头和正文，无需证书" = "Records the headers and bodies of plain HTTP requests; no certificate needed";
-"证书未受信任，HTTPS 请求将出现证书错误" = "The certificate isn't trusted yet; HTTPS apps will report certificate errors";
 "证书已生成并受信任" = "The certificate is generated and trusted";
 "匹配内容不能为空" = "Match value is required";
 "请求进入 Sluice 时使用的本机端口" = "The local port a request enters Sluice on";
@@ -2428,7 +2427,6 @@
 "导出配置包…" = "Export Profile Bundle…";
 "从配置包恢复…" = "Restore from Profile Bundle…";
 "配置包" = "Profile Bundle";
-"包含全部配置、节点库、节点选择和本地订阅文件，不含 HTTPS 解密证书的私钥。文件包含节点密码，须妥善保管" = "Includes every profile, the node library, node choices and local subscription files, but not the HTTPS decryption key. Node passwords are inside: keep it safe.";
 "配置包中的订阅文件与清单不符" = "The subscription files in the bundle do not match its list";
 "无法写入配置包：" = "Could not write the bundle: ";
 "无法读取配置包：" = "Could not read the bundle: ";
@@ -2925,9 +2923,6 @@
 "请求正文" = "Request body";
 "响应正文" = "Response body";
 "以 %@ 压缩，内核不解码此格式" = "Compressed with %@, which the core does not decode";
-"正文共 %@" = "Body: %@ in total";
-"，仅记录前 32 KB" = "; only the first 32 KB was recorded";
-"非文本内容，无法显示" = "Not text; cannot be shown";
 "无正文" = "No body";
 "HTTP 请求失败：%@" = "HTTP request failed: %@";
 "检查器" = "Inspector";
@@ -3497,11 +3492,9 @@
 "Sluice 运行后应用" = "Applies when Sluice runs";
 "%@，仍在使用上次下载的版本：%@" = "%@; still using the last downloaded version: %@";
 "仅显示规则 %@ 命中的请求" = "Showing only requests matched by %@";
-"仅解密下面列出的主机，客户端须信任证书" = "Decrypts only the hosts below; clients must trust the certificate";
 "暂无主机，添加后，访问该主机的 HTTPS 请求将被解密" = "No hosts. HTTPS requests to a host you add will be decrypted.";
 "添加主机" = "Add Host";
 "例如 *.example.com、-skip.example.com、host:8443" = "e.g. *.example.com, -skip.example.com, host:8443";
-"HTTPS 重写和本地映射需启用 MITM、将主机加入解密列表并信任证书。主机前加 - 表示排除，非 443 端口写作 host:port" = "HTTPS rewrites and local mappings need MITM on, the host in the list and a trusted certificate. Prefix a host with - to exclude it; write other ports as host:port.";
 "正在更新规则集" = "Updating rule sets";
 "在右侧显示选中规则集的内容、来源与引用" = "Show the selected rule set’s content, source and uses on the right";
 "显示 %@ / %@ 个规则集" = "Showing %@ of %@ rule sets";
@@ -4252,7 +4245,6 @@
 "定时脚本没有输入，可直接试运行" = "A scheduled script has no input. Run the test as it is";
 "未开启“读取正文”，脚本拿不到此内容" = "Read Body is off, so the script does not get this";
 "改为文本" = "Change to Text";
-"源码有语法错误，保存后此脚本运行时会失败" = "The source has a syntax error. The saved script will fail when it runs";
 "使用这台 Mac 上已有的脚本文件" = "Use a script file already on this Mac";
 "找不到脚本文件" = "The script file is missing";
 "脚本文件超过 4 MB，无法在此编辑" = "The script file is larger than 4 MB and cannot be edited here";
