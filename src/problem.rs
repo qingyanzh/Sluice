@@ -62,6 +62,9 @@ codes! {
     ConfigUnknownPolicy = "config.unknown_policy",
     ListenInUse = "listen.in_use",
     RuleNoDatabase = "rule.no_database",
+    // Rules with an option Sluice does not read; `subject` is the first, `other` its option,
+    // `count` how many rules.
+    RuleOptionIgnored = "rule.option_ignored",
     DnsServerRefused = "dns.server_refused",
     NetworkNotReady = "network.not_ready",
     // Enhanced mode could not start: the system has no default route (`sysnet`). Not
@@ -514,6 +517,10 @@ pub fn of_config(cfg: &crate::config::Config) -> Vec<Problem> {
     if cfg.general.asn_db.is_none() && cfg.rules.iter().any(|r| matches!(r.matcher, Matcher::IpAsn { .. })) {
         problems.push(Problem::new(Code::RuleNoDatabase).about("rule_type", "IP-ASN"));
     }
+    let ignoring: Vec<_> = cfg.rules.iter().filter(|rule| !rule.ignored.is_empty()).collect();
+    if let Some(first) = ignoring.first() {
+        problems.push(Problem::new(Code::RuleOptionIgnored).about("rule", first.to_string()).other(first.ignored.join(", ")).count(ignoring.len()));
+    }
     problems
 }
 
@@ -638,6 +645,14 @@ mod tests {
         assert_eq!(find(Code::FetchNoNodes, "测试").unwrap().cache_at, Some(1_795_679_602), "the stale copy's date");
         assert_eq!(find(Code::FetchTimeout, "新订阅").unwrap().cache_at, None, "no copy to fall back on");
         assert!(find(Code::SubscriptionDepleted, "测试").is_some());
+    }
+
+    #[test]
+    fn rules_with_options_nothing_reads_are_reported_once() {
+        let of = |rules: &str| of_config(&crate::config::Config::parse(&format!("[Rule]\n{rules}FINAL,DIRECT\n")).unwrap());
+        assert!(of("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n").is_empty());
+        let found = of("IP-CIDR,10.0.0.0/8,DIRECT,no-reslove\nDOMAIN,a.test,REJECT,pre-matching\n");
+        assert_eq!((found.len(), found[0].code, found[0].count, found[0].other.as_deref()), (1, Code::RuleOptionIgnored, Some(2), Some("no-reslove")));
     }
 
     #[test]

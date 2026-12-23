@@ -297,7 +297,7 @@ fn rule_sets(router: &Router) -> Result<Reply> {
         let rules: Vec<_> = rules.into_iter().map(|(index, rule, policy)| serde_json::json!({"index": index, "rule": rule, "policy": policy})).collect();
         items.push(serde_json::json!({
             "source": set.source, "kind": set.kind.name(), "geosite": set.geosite_tag,
-            "remote": set.is_remote(), "entries": status.entries, "updated_at": status.updated_at,
+            "remote": set.is_remote(), "entries": status.entries, "skipped": set.data.read().skipped, "updated_at": status.updated_at,
             "from": status.from, "error": status.error.map(|e| e.raw), "hits": hits, "rules": rules,
         }));
     }

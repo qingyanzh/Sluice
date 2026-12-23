@@ -2160,7 +2160,7 @@
 "以下任一条件满足时命中" = "Matches when any condition below holds";
 "以下所有条件均满足时命中" = "Matches when every condition below holds";
 "以下条件不满足时命中" = "Matches when the condition below does not hold";
-"不区分大小写，如 curl、Telegram。仅匹配该进程本身，如需包括应用的全部进程，改用“应用”" = "Case-insensitive, such as curl or Telegram. Matches this process only; to include all of an app's processes, use “App”";
+"不区分大小写，如 curl、Telegram，可用 * 和 ?。以 / 开头时按完整路径匹配，以 / 结尾则匹配该文件夹内的全部程序。如需包括应用的全部进程，改用“应用”" = "Case-insensitive, such as curl or Telegram; * and ? are wildcards. Starting with / it is a full path, and ending with / every program in that folder. To include all of an app's processes, use “App”";
 "域名无效，示例：google.com" = "Invalid domain, e.g. google.com";
 "不满足" = "Not";
 "不能包含逗号" = "Cannot contain commas";
@@ -2183,9 +2183,9 @@
 "匹配出口" = "Matching Exit";
 "匹配当前的出站模式" = "Matches the current outbound mode";
 "区分大小写，例如 ^(curl|wget)$" = "Case-sensitive, e.g. ^(curl|wget)$";
-"协议只能是 TCP、UDP、HTTP、HTTPS、QUIC 或 ICMP" = "Protocol must be TCP, UDP, HTTP, HTTPS, QUIC or ICMP";
-"单个地址写作 /128。fe80::/10 是本地链路，fc00::/7 是私有地址" = "Write a single address as /128. fe80::/10 is link-local, fc00::/7 is private";
-"单个地址写作 /32，如 1.1.1.1/32。局域网常用 192.168.0.0/16、10.0.0.0/8、172.16.0.0/12" = "Write a single address as /32, such as 1.1.1.1/32. LANs usually use 192.168.0.0/16, 10.0.0.0/8 and 172.16.0.0/12";
+"协议只能是 TCP、UDP、HTTP、HTTPS、QUIC、ICMP 或 STUN" = "Protocol must be TCP, UDP, HTTP, HTTPS, QUIC, ICMP or STUN";
+"单个地址可直接填写。fe80::/10 是本地链路，fc00::/7 是私有地址" = "A single address can be written as is. fe80::/10 is link-local, fc00::/7 is private";
+"单个地址可直接填写，如 1.1.1.1。局域网常用 192.168.0.0/16、10.0.0.0/8、172.16.0.0/12" = "A single address can be written as is, such as 1.1.1.1. LANs usually use 192.168.0.0/16, 10.0.0.0/8 and 172.16.0.0/12";
 "发起请求的一端使用的端口" = "The port the requesting side uses";
 "发起请求的设备地址" = "The address of the requesting device";
 "仅匹配完全相同的域名" = "Matches the exact domain only";
@@ -2213,7 +2213,7 @@
 "域名正则" = "Domain Regex";
 "域名通配" = "Domain Wildcard";
 "填写 https 地址或本机文件路径" = "An https address or a local file path";
-"填写 https 地址或本机文件路径。文件每行一条规则（不含策略），定期自动更新" = "An https address or a local path. One rule per line without a policy; updated regularly";
+"填写 https 地址或本机文件路径，文件每行一条规则（不含策略），定期自动更新。填写 LAN 使用内置的局域网地址，SYSTEM 使用内置的 macOS 系统服务" = "An https address or a local path. One rule per line without a policy; updated regularly. LAN is the built-in list of local addresses, SYSTEM the built-in list of macOS services";
 "填写数据库地址、竖线和地区代码" = "The database address, a bar and the region code.";
 "外部 IP 地区库" = "External IP region database";
 "如 /usr/bin/curl。需开启增强模式或应用使用系统代理才能识别来源" = "Such as /usr/bin/curl. The source is known only in enhanced mode or when the app uses the system proxy";
@@ -2298,8 +2298,8 @@
 "重置" = "Reset";
 "需要 ASN 数字，如 13335" = "An ASN number, such as 13335";
 "需要 IP 地址或网段" = "An IP address or range";
-"需要 IPv4 网段，如 192.168.0.0/16，单个地址写作 /32" = "An IPv4 range such as 192.168.0.0/16; a single address as /32";
-"需要 IPv6 网段，如 fc00::/7，单个地址写作 /128" = "An IPv6 range such as fc00::/7; a single address as /128";
+"需要 IPv4 地址或网段，如 192.168.0.0/16" = "An IPv4 address or range, such as 192.168.0.0/16";
+"需要 IPv6 地址或网段，如 fc00::/7" = "An IPv6 address or range, such as fc00::/7";
 "需要两位国家或地区代码，如 CN、US" = "A two-letter country or region code, such as CN or US";
 "需要应用的包标识符，如 com.openai.chat" = "An app's bundle identifier, such as com.openai.chat";
 "需要端口 0–65535，如 443、8000-9000 或 >1024" = "A port 0–65535, such as 443, 8000-9000 or >1024";
@@ -4031,3 +4031,15 @@
 "断网保护已阻止联网" = "The kill switch is blocking the network";
 "解除后所有应用恢复直连，受守护的应用也会以真实 IP 连接" = "Once lifted, every app connects directly again, guarded apps with your real IP too";
 "解除断网保护" = "Lift the Kill Switch";
+"%lld 条规则的选项不受支持" = "%lld rules have unsupported options";
+"规则照常匹配，已忽略 %@" = "The rules still match; ignored: %@";
+"目标形式" = "Destination form";
+"目标是域名、单词主机名还是 IP 地址" = "A domain, a bare host name or an IP address";
+"SIMPLE 是不含点的主机名，如 localhost 或局域网设备名。用于让直接访问 IP 的连接单独走一个策略" = "SIMPLE is a name without a dot, such as localhost or a device on the local network. Useful to give connections made straight to an IP address their own policy";
+"只能是 DOMAIN、SIMPLE、IPv4 或 IPv6" = "Must be DOMAIN, SIMPLE, IPv4 or IPv6";
+"当前网络" = "Current network";
+"Mac 当前连接的网络符合此条件" = "The network this Mac is on meets the condition";
+"可写 SSID:名称、BSSID:地址、ROUTER:路由器地址、TYPE:WIFI、TYPE:WIRED 或 IP-CIDR:网段，名称可用 * 和 ?。macOS 不提供 Wi-Fi 名称时，SSID 条件不会命中" = "SSID:name, BSSID:address, ROUTER:address, TYPE:WIFI, TYPE:WIRED or IP-CIDR:range; * and ? work in names. An SSID condition never matches while macOS withholds the Wi-Fi name";
+"需要网络条件，如 SSID:Home 或 TYPE:WIRED" = "A network condition, such as SSID:Home or TYPE:WIRED";
+"不支持的行" = "Unsupported lines";
+"这些行的规则类型不受支持或格式有误，已跳过，其余条目照常匹配" = "These lines have a rule type Sluice does not support or are malformed. They are skipped; the other entries match as usual";
