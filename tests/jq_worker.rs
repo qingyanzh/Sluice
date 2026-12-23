@@ -60,6 +60,17 @@ fn a_worker_answers_filter_after_filter() {
     assert_eq!(worker.jq("empty", "{}").unwrap()["value"]["body"], Value::Null);
 }
 
+/// As deep as `script::jq::check` accepts: its 8 KB of brackets.
+#[test]
+fn a_filter_the_kernel_accepts_does_not_end_the_worker() {
+    let mut worker = Worker::start();
+    let nested = |open: &str, close: &str| format!("{}.{}", open.repeat(4000), close.repeat(4000));
+    for (filter, answer) in [(nested("(", ")"), "1"), (format!("{}1", "1+".repeat(4000)), "4001")] {
+        let done = worker.jq(&filter, "1").expect("the worker lives on");
+        assert_eq!(done["value"]["body"], answer, "{done}");
+    }
+}
+
 #[test]
 fn a_filter_without_end_ends_the_worker() {
     for filter in ["def f: f; f", r#"[limit(100000; repeat("x" * 1000000))] | length"#, "last(range(1e15))"] {
