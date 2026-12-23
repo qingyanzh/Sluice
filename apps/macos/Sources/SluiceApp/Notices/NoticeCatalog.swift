@@ -285,9 +285,15 @@ enum NoticeCatalog {
                       raw: readable ? lines.dropFirst().first : raw)
     }
 
-    /// A failure's text for people: without the core's machine line (`@problem {…}`), which the app reads.
+    /// A failure's text for people: without the core's machine line (`@problem {…}`), which the app
+    /// reads, wherever in the text a message quoted it.
     static func peopleLines(_ raw: String) -> String {
-        raw.split(separator: "\n").filter { !$0.hasPrefix(CoreProblem.fatalPrefix) }.joined(separator: "\n")
+        guard raw.contains(CoreProblem.fatalPrefix) else { return raw }
+        return raw.split(separator: "\n").compactMap { line -> String? in
+            guard let machine = line.range(of: CoreProblem.fatalPrefix) else { return String(line) }
+            let before = line[..<machine.lowerBound].trimmingCharacters(in: .whitespaces)
+            return before.isEmpty ? nil : before
+        }.joined(separator: "\n")
     }
 
     /// A form's failure in one line: what the app says of it and, when the core classified it, why

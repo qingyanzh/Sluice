@@ -175,6 +175,19 @@ final class UnknownPolicyNoticeTests: XCTestCase {
         XCTAssertTrue(notice.raw?.contains("must be an IP address") == true, "the core's own words stay in the details")
     }
 
+    /// The core's line for the app (`@problem {…}`) is in no text people see, also when a message
+    /// quotes the core's output after words of its own.
+    func testTheMachineLineIsNeverShown() {
+        let machine = #"@problem {"code":"failed","raw":"节点库里的订阅「A」和这份配置里的订阅「A」同名","since_ms":0}"#
+        for raw in ["配置「adv」未通过检查，未作任何修改：error: 同名\n" + machine, "未作任何修改：" + machine, "配置检查未通过，未保存\n" + machine] {
+            for notice in [NoticeCatalog.actionFailed("从配置包恢复", raw: raw), NoticeCatalog.explain(raw), AppNotice(code: .failed, level: .error, title: "x", raw: raw)] {
+                let shown = [notice.title, notice.reason, notice.detail].compactMap { $0 }.joined(separator: "\n")
+                XCTAssertFalse(shown.contains("@problem") || shown.contains("since_ms"), shown)
+            }
+        }
+        XCTAssertEqual(NoticeCatalog.peopleLines("a\n\nb"), "a\n\nb", "other text is left as it is")
+    }
+
     /// Every sentence worded here is one the core still writes, and none is cut off by an earlier one.
     func testTheCoresSentencesAreWordedAndStillExist() throws {
         for (raw, words) in [

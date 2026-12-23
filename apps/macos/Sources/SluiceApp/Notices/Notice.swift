@@ -57,7 +57,7 @@ struct AppNotice: Equatable {
     var key: String { "\(code.rawValue)|\(subject ?? "")" }
     /// The detail block: the fields, then the raw error.
     var detail: String? {
-        let lines = fields.map { "\($0.label)：\($0.value)" } + (raw.map { [L("原始错误") + "：" + Self.collapsed($0)] } ?? [])
+        let lines = fields.map { "\($0.label)：\($0.value)" } + (raw.map { [L("原始错误") + "：" + Self.collapsed(NoticeCatalog.peopleLines($0))] } ?? [])
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
