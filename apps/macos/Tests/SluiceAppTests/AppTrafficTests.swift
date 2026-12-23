@@ -67,6 +67,14 @@ final class AppTrafficTests: XCTestCase {
         XCTAssertEqual(AppTraffic.filter(rows, "").count, 2)
     }
 
+    /// An answer given on this Mac came from no node: nothing says it was added by hand.
+    func testAnAnswerGivenHereHasNoSource() throws {
+        let rows = AppTraffic.make(totals: nil, requests: try requests([request(1, "curl", "LOCAL-ANSWER", "LOCAL-ANSWER", down: 10)]), sources: [:])
+        XCTAssertEqual(rows.map(\.source), [L("本地应答")])
+        XCTAssertEqual(AppTraffic.source(exit: "DIRECT", sources: [:], chains: []), L("直连"))
+        XCTAssertEqual(AppTraffic.source(exit: "拒绝 01", sources: [:], chains: []), L("手动添加"), "a node's name")
+    }
+
     func testCoreTotalsCountSinceStartAndRequestsGiveConnections() throws {
         let totals = [AppTrafficTotal(process: "Chrome", outbound: "香港 01", policy: "Proxy", up: 900, down: 9_000),
                       AppTrafficTotal(process: "Chrome", outbound: "家里出口", policy: "Proxy", up: 10, down: 100),

@@ -17,7 +17,13 @@ struct RequestDecision: Equatable {
         /// Members a manual group can switch to now.
         let choices: [String]
     }
-    enum Ending: Equatable { case node(String), direct, reject }
+    enum Ending: Equatable {
+        case node(String), direct, reject
+        /// Answered on this Mac, by a rewrite or a local file.
+        case local
+        /// Something was connected to: a node's server or the target.
+        var connects: Bool { self != .reject && self != .local }
+    }
 
     let ruleType: String
     let ruleValue: String
@@ -40,7 +46,8 @@ struct RequestDecision: Equatable {
             groups.append(Group(name: name, type: group?.type ?? "", took: took, nowSelected: now,
                                 choices: group?.isSelectable == true ? group!.options.map(\.name) : []))
         }
-        let ending: Ending = Outbound.isReject(outbound) ? .reject : Outbound.isDirect(outbound) ? .direct : .node(outbound)
+        let ending: Ending = Outbound.isReject(outbound) ? .reject : Outbound.isDirect(outbound) ? .direct
+            : outbound == Outbound.localAnswer ? .local : .node(outbound)
         var place: String?
         if let code = row.country, code.count == 2 {
             let flag = code.uppercased().unicodeScalars.compactMap { UnicodeScalar(127397 + $0.value) }.map(String.init).joined()
@@ -48,7 +55,7 @@ struct RequestDecision: Equatable {
             place = "\(flag) \(name)" + (row.asn.map { " · AS\($0)" } ?? "")
         } else if let asn = row.asn { place = "AS\(asn)" }
         return RequestDecision(ruleType: row.ruleType, ruleValue: row.ruleValue, groups: groups, ending: ending,
-                               server: ending == .reject ? nil : row.remote, place: place)
+                               server: ending.connects ? row.remote : nil, place: place)
     }
 
     /// A recent request records only the rule's policy and the outbound. Where a group's current
@@ -393,6 +400,8 @@ struct RequestInspector: View {
             steps.append(RouteStep(label: L("节点"), value: subscriptionNodeLabel(name), icon: Symbols.node) { AppWindows.showPane?(.nodes) })
         case .direct:
             steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.direct), icon: Symbols.direct))
+        case .local:
+            steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.localAnswer), detail: L("未建立连接"), icon: Pane.rewrite.icon))
         case .reject:
             // Refused by a guard: its reason (the core notes it on the request), not just the fact.
             let refusal = row.notes.first { $0.kind == "guard" && $0.node == nil }
@@ -402,7 +411,7 @@ struct RequestInspector: View {
             if refusal != nil { step.verdict = .problem }
             steps.append(step)
         }
-        if decision.ending != .reject {
+        if decision.ending.connects {
             steps.append(RouteStep(label: decision.ending == .direct ? L("目标服务器") : L("节点服务器"),
                                    // A node's server masked while 节点服务器 is hidden; the direct target is the request's own.
                                    value: decision.server.map { decision.ending == .direct ? $0 : privacy.server($0) } ?? "—",
@@ -414,7 +423,7 @@ struct RequestInspector: View {
             HStack(spacing: DS.inline) {
                 Text(L("决定链")).font(DS.bodyStrong).foregroundStyle(DS.ink)
                 Spacer(minLength: DS.inline)
-                if decision.ending != .direct && decision.ending != .reject { PrivacyEyeButton(kind: .server) }
+                if decision.ending != .direct && decision.ending.connects { PrivacyEyeButton(kind: .server) }
             }
             RouteChain(steps: steps).padding(.horizontal, -8)
         }
