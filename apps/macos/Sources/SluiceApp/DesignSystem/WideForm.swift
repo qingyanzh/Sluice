@@ -53,6 +53,8 @@ extension Core {
 extension DS {
     /// The space between a form's groups, and above the first.
     static let wideGap: CGFloat = 20
+    /// Above and below a row's content in a form's card.
+    static let formRowInset: CGFloat = 12
 }
 
 /// One group: its header, its rows in one white card with separators between them, its footer.
@@ -79,7 +81,7 @@ private struct WideSectionCard: View {
                         }
                         row
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, inset).padding(.vertical, compact ? 10 : 12)
+                            .padding(.horizontal, inset).padding(.vertical, compact ? 10 : DS.formRowInset)
                     }
                 }
                 .formCardSurface()
