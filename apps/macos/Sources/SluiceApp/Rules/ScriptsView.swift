@@ -140,19 +140,9 @@ struct ScriptsView: View {
 
     @ViewBuilder private var emptyState: some View {
         if !filter.isEmpty {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无匹配的脚本"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除搜索")) { filter = "" }
-            }
+            EmptyState.noSearchMatch("无匹配的脚本") { filter = "" }
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无脚本"), "curlybraces")
-            } description: {
-                Text(L("脚本可修改请求和响应、决定规则与 DNS 结果，或按计划运行")).foregroundStyle(DS.ink2)
-            } actions: {
+            EmptyState(icon: "curlybraces", title: "暂无脚本", detail: "脚本可修改请求和响应、决定规则与 DNS 结果，或按计划运行") {
                 Button { add() } label: { CommandLabel(.addScript) }.disabled(!core.canChangeProfile)
                 Button(L("前往模块")) { core.requestedPane = .modules }
                 Button(L("打开配置文件")) { NSWorkspace.shared.open(URL(fileURLWithPath: core.configPath)) }
@@ -408,11 +398,7 @@ struct ScriptsInspectorPane: View {
             // more (two empty states side by side).
             Color.clear
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("未选择脚本"), "sidebar.right")
-            } description: {
-                Text(L("选择脚本以查看条件、文件与最近一次运行")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection("未选择脚本", detail: "选择脚本以查看条件、文件与最近一次运行")
         }
     }
 

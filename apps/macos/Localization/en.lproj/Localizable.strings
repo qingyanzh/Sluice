@@ -3109,8 +3109,6 @@
 "无法连接节点 %@" = "Cannot connect to node %@";
 
 /* Panel requests view (table sample page, 2026-12-06) */
-"暂无匹配的请求" = "No matching requests";
-"暂无匹配的连接" = "No matching connections";
 "尝试其他关键词，或清除筛选" = "Try other keywords, or clear the filter";
 "有连接失败的请求" = "Has failed connections";
 "：有连接失败的请求" = ": has failed connections";
@@ -3533,7 +3531,6 @@
 "条目合计" = "Total Entries";
 "在右侧显示选中规则的匹配、出站与来源" = "Show the selected rule’s match, outbound and source on the right";
 "在右侧显示选中脚本的条件、文件与最近一次运行" = "Show the selected script’s condition, file and last run on the right";
-"暂无匹配的脚本" = "No Matching Scripts";
 "%@ 个脚本" = "%@ scripts";
 "显示 %@ / %@ 个脚本" = "Showing %@ of %@ scripts";
 "正在运行「%@」" = "Running “%@”";

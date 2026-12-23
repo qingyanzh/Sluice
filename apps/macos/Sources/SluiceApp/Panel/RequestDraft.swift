@@ -94,11 +94,11 @@ struct EditRequestSheet: View {
                 MessagePane(side: .response, exchange: answer).frame(height: 280)
                     .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous)).groupedCard()
             }
-            HStack(spacing: DS.inline) {
+            SheetButtons {
                 if let problem = draft.problem { Text(verbatim: problem.text).font(DS.footnote).foregroundStyle(Verdict.problem.color) }
-                Spacer()
+            } buttons: {
                 if sending { ProgressView().controlSize(.small) }
-                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
+                SheetCancelButton(title: "关闭") { dismiss() }
                 Button("发送") { send() }.keyboardShortcut(.return, modifiers: .command).disabled(sending || draft.problem != nil).glassButton(prominent: true)
             }
         }

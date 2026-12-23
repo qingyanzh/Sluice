@@ -167,7 +167,7 @@ struct BreakpointsSheet: View {
                     Text(L(model.held.isEmpty ? "暂无停住的消息" : "选择一条消息以查看和修改")).font(DS.body).foregroundStyle(DS.ink2).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            HStack { Spacer(); Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).glassButton() }
+            SheetButtons {} buttons: { SheetCancelButton(title: "完成") { dismiss() } }
         }
         .resizableSheet(width: 860, minWidth: 720, minHeight: 480, idealHeight: 620)
         .onChange(of: model.held.map(\.id), initial: true) { _, ids in
@@ -232,9 +232,9 @@ struct BreakpointsSheet: View {
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                HStack(spacing: DS.inline) {
+                SheetButtons {
                     Button("阻止", role: .destructive) { send(held, ["action": "abort"]) }.glassButton().appHelp(L("不再继续，应用会收到错误"))
-                    Spacer()
+                } buttons: {
                     Button("原样放行") { send(held, ["action": "continue"]) }.glassButton()
                     Button("应用修改并放行") {
                         // Read now: ⌘↩ runs the action of an earlier redraw, with the text half typed.

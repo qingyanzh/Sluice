@@ -155,7 +155,7 @@ struct ArchiveSheet: View {
                 Text("HAR").font(DS.toolbarTitle)
                 Text(verbatim: Localization.count("%lld 个请求", archive.entries.count)).font(DS.body).foregroundStyle(DS.ink2)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).glassButton()
+                SheetCancelButton(title: "完成") { dismiss() }
             }
             .padding(DS.sheetInset)
             Divider()

@@ -471,7 +471,7 @@ final class DesignTokenLintTests: XCTestCase {
         // `Verdict` itself; the log's sidebar names its kinds.
         let allowed: Set<String> = ["Symbols.swift", "ActivityOverview.swift", "LogsView.swift"]
         // Not moved to the shared names yet: being rewritten elsewhere. Take a file out as it is done.
-        let pending: Set<String> = ["RequestsTable.swift", "RequestInspector.swift", "RewriteView.swift", "ScriptsView.swift", "MitmSettings.swift"]
+        let pending: Set<String> = ["RewriteView.swift", "MitmSettings.swift"]
         var found: [String] = []
         for (name, text) in try sources() where !allowed.contains(name) && !pending.contains(name) {
             for (number, line) in text.components(separatedBy: "\n").enumerated()
@@ -484,7 +484,7 @@ final class DesignTokenLintTests: XCTestCase {
     /// forms, so loading, nothing yet, no match, nothing selected and not running read alike.
     /// “暂无” is for what is not there yet; what a search hides is “无匹配的…”.
     func testEmptyStatesUseTheSharedView() throws {
-        let pending: Set<String> = ["RequestsTable.swift", "ScriptsView.swift", "RewriteView.swift"]
+        let pending: Set<String> = ["RewriteView.swift"]
         var found: [String] = []
         for (name, text) in try sources() where !pending.contains(name) {
             for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
@@ -498,11 +498,11 @@ final class DesignTokenLintTests: XCTestCase {
     /// `SheetCancelButton` and `SheetMainButton`: 取消 before the main button, which is last, one
     /// distance between them, Esc and Return. A sheet's parts stand `spacing: 16` apart.
     func testDialogsShareTheirButtonsAndSpacing() throws {
-        // The sign-in window's one wide button is its page's; the palette closes on Esc and has no buttons.
-        let allowed: Set<String> = ["Sheets.swift", "License.swift", "CommandPalette.swift"]
-        let pending: Set<String> = ["RequestsTable.swift", "Breakpoints.swift", "HTTPArchive.swift", "RequestDraft.swift"]
+        // The sign-in window's one wide button is its page's; the palette closes on Esc and has no
+        // buttons; the archive names the default button of a system alert.
+        let allowed: Set<String> = ["Sheets.swift", "License.swift", "CommandPalette.swift", "HTTPArchive.swift"]
         var found: [String] = []
-        for (name, text) in try sources() where !pending.contains(name) {
+        for (name, text) in try sources() {
             let lines = text.components(separatedBy: "\n")
             for (number, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
                 if !allowed.contains(name), line.contains(".keyboardShortcut(.cancelAction)") || line.contains(".keyboardShortcut(.defaultAction)") { found.append("\(name):\(number + 1)") }

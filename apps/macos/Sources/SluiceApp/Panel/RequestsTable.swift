@@ -172,7 +172,7 @@ struct DashboardRequestsView: View {
                         .init(title: "清除请求", symbol: "trash", enabled: !active && !source.isEmpty, destructive: true, dividerBefore: true) {
                             Confirmation.ask(Self.clearQuestion) { clear() }
                         },
-                        .init(title: "重载配置", symbol: "arrow.triangle.2.circlepath", enabled: core.state == .running && !core.reloading,
+                        .init(title: "重载配置", symbol: Symbols.reload, enabled: core.state == .running && !core.reloading,
                               dividerBefore: true) { core.reload() },
                        ])
         .modifier(ArchiveExport(archive: $exporting))
@@ -188,7 +188,7 @@ struct DashboardRequestsView: View {
             // A sheet from the fixed toolbar's menu (a popover needs the item it opened from).
             VStack(alignment: .trailing, spacing: 12) {
                 MitmPopover(settings: core.mitmSettings, suggestedHost: source.first(where: { $0.id == selection }).map(\.host)).environment(core)
-                Button(L("完成")) { mitmShown = false }.keyboardShortcut(.defaultAction).glassButton(prominent: true)
+                SheetDoneFooter { mitmShown = false }
             }
             .padding(16)
             .fittedSheet(width: 480)
@@ -383,41 +383,20 @@ struct DashboardRequestsView: View {
             }
     }
 
-    /// Why the table is empty, in the system's empty view (`ContentUnavailableView`), title in
-    /// `ink` and reason in `ink2` (over the table the system drew both grey): nothing
-    /// filtered out (the core is stopped, still loading, or nothing has passed through yet) reads
-    /// differently from a filter that hides every row, which offers to clear it.
+    /// Why the table is empty: nothing filtered out (the core is stopped, still loading, or nothing
+    /// has passed through yet) reads differently from a filter that hides every row, which offers
+    /// to clear it.
     @ViewBuilder private var emptyState: some View {
         if !source.isEmpty {
-            ContentUnavailableView {
-                EmptyLabel(active ? L("暂无匹配的连接") : L("暂无匹配的请求"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除筛选")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除筛选")) { filters.reveal() }.glassButton()
-            }
+            EmptyState.noMatch(active ? "无匹配的连接" : "无匹配的请求") { filters.reveal() }
         } else if core.state != .running && !paused {
-            ContentUnavailableView {
-                EmptyLabel(core.state == .starting ? L("Sluice 正在启动") : L("Sluice 未运行"), "power")
-            } description: {
-                Text(active ? L("Sluice 运行后，连接将显示在此处") : L("Sluice 运行后，请求将显示在此处")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.notRunning(core, detail: active ? "Sluice 运行后，连接将显示在此处" : "Sluice 运行后，请求将显示在此处")
         } else if !active && !core.connectionsLoaded && !paused {
-            ContentUnavailableView {
-                Label { Text(L("正在载入请求")).foregroundStyle(DS.ink) } icon: { ProgressView().controlSize(.large) }
-            }
+            EmptyState.loading("正在载入请求")
         } else if active {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无活动连接"), "point.3.connected.trianglepath.dotted")
-            } description: {
-                Text(L("经过 Sluice 的连接将显示在此处")).foregroundStyle(DS.ink2)
-            }
+            EmptyState(icon: Symbols.nodes, title: "暂无活动连接", detail: "经过 Sluice 的连接将显示在此处")
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无请求"), "network")
-            } description: {
-                Text(L("经过 Sluice 的请求将显示在此处，可按应用或主机筛选")).foregroundStyle(DS.ink2)
-            }
+            EmptyState(icon: "network", title: "暂无请求", detail: "经过 Sluice 的请求将显示在此处，可按应用或主机筛选")
         }
     }
     /// The row's menu, the inspector's and the main menu's 请求: one list.
@@ -512,12 +491,7 @@ struct RequestInspectorPane: View {
         if let row = model.row {
             RequestInspector(row: row, active: model.active, filter: model.filter).id(row.id)
         } else {
-            ContentUnavailableView {
-                EmptyLabel(model.active ? L("未选择连接") : L("未选择请求"), "sidebar.right")
-            } description: {
-                // The inspector's root ink would reach the system's description: colour it here.
-                Text(L("选择一行，查看其经过的规则、策略组和节点")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection(model.active ? "未选择连接" : "未选择请求", detail: "选择一行，查看其经过的规则、策略组和节点")
         }
     }
 }

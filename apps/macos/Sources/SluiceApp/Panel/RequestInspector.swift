@@ -349,7 +349,7 @@ struct RequestInspector: View {
             let detail = facts.flatMap { facts in group.nowSelected.map { _ in String(format: L("%@ · 当前选择 %@"), kind, facts.current) } } ?? kind
             // The group's name as the policy page and the activity page write it (`facts.title`).
             var step = RouteStep(label: L("策略组"), value: facts?.title ?? subscriptionShortLabel(group.name), detail: detail,
-                                 icon: gone ? "square.stack" : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
+                                 icon: gone ? Symbols.group : PolicyGroupKind.icon(group.type)) { AppWindows.showPane?(.policy) }
             // A group the profile no longer has: noticed, not greyed out (attention).
             if gone { step.verdict = .attention }
             if !group.choices.isEmpty, core.state == .running {
@@ -363,9 +363,9 @@ struct RequestInspector: View {
         }
         switch decision.ending {
         case .node(let name):
-            steps.append(RouteStep(label: L("节点"), value: subscriptionNodeLabel(name), icon: "server.rack") { AppWindows.showPane?(.nodes) })
+            steps.append(RouteStep(label: L("节点"), value: subscriptionNodeLabel(name), icon: Symbols.node) { AppWindows.showPane?(.nodes) })
         case .direct:
-            steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.direct), icon: "arrow.right"))
+            steps.append(RouteStep(label: L("出站"), value: Outbound.title(Outbound.direct), icon: Symbols.direct))
         case .reject:
             // Refused by a guard: its reason (the core notes it on the request), not just the fact.
             let refusal = row.notes.first { $0.kind == "guard" && $0.node == nil }
