@@ -210,9 +210,16 @@ struct GroupConfigSheet: View {
         let symbol: String
     }
 
+    /// The names `group` can refer to: none of them the group itself, by the name typed or the one
+    /// the profile still has it under (a renamed group was offered its old self, and the save refused).
+    static func offered(_ names: [String], to group: StructuredConfig.Group, openedAs original: String?) -> [String] {
+        let own = [StructuredConfig.trim(group.name), original]
+        return names.filter { !$0.isEmpty && !own.contains($0) }
+    }
+
     private var candidates: [Candidate] {
         let builtIn = [Outbound.direct, Outbound.reject].map { Candidate(id: $0, title: Outbound.title($0), detail: $0, symbol: Outbound.isDirect($0) ? Symbols.direct : "nosign") }
-        let local = policies.filter { !Outbound.isBuiltIn($0) && $0 != group.name }.map {
+        let local = Self.offered(policies, to: group, openedAs: originalName).filter { !Outbound.isBuiltIn($0) }.map {
             Candidate(id: $0, title: $0, detail: chains.contains($0) ? "链路节点" : localGroups.contains($0) ? "策略组" : "本地节点", symbol: chains.contains($0) ? "link" : localGroups.contains($0) ? Symbols.group : Symbols.node)
         }
         let remote = nodes.map { Candidate(id: $0.id, title: $0.name, detail: $0.source, symbol: Symbols.node) }
@@ -234,8 +241,8 @@ struct GroupConfigSheet: View {
 
     private var networkPolicies: [String] {
         var seen: Set<String> = []
-        return (policies + nodes.map(\.id) + group.referencedPolicies)
-            .filter { !$0.isEmpty && $0 != group.name && seen.insert($0).inserted }
+        return Self.offered(policies + nodes.map(\.id) + group.referencedPolicies, to: group, openedAs: originalName)
+            .filter { seen.insert($0).inserted }
     }
 
     private var networkConditions: some View {
@@ -566,7 +573,7 @@ struct GroupConfigSheet: View {
 
     private func add(_ ids: [String]) {
         var seen = Set(group.members)
-        let additions = ids.filter { $0 != group.name && seen.insert($0).inserted }
+        let additions = Self.offered(ids, to: group, openedAs: originalName).filter { seen.insert($0).inserted }
         if additions.count < 20 { withMotion(DS.spring) { group.members += additions } }
         else { group.members += additions }
     }

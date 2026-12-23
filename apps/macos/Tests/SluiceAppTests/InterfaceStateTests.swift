@@ -91,6 +91,17 @@ final class InterfaceStateTests: XCTestCase {
         }
     }
 
+    /// A renamed group is not offered itself under the name the profile still has it by; the other
+    /// groups and the built-in outbounds stay.
+    @MainActor
+    func testARenamedGroupIsNotOfferedItsOldName() {
+        var group = StructuredConfig.Group()
+        group.name = " New "
+        let policies = ["DIRECT", "Old", "New", "Other", ""]
+        XCTAssertEqual(GroupConfigSheet.offered(policies, to: group, openedAs: "Old"), ["DIRECT", "Other"])
+        XCTAssertEqual(GroupConfigSheet.offered(policies, to: group, openedAs: nil), ["DIRECT", "Old", "Other"])
+    }
+
     func testNodeMetadataSupportsIPv6AndTransports() {
         let node = NodeRecord(line: "HK = vless, 2001:db8::1, 443, uuid=test, tls=true, ws=true", id: "1")
         XCTAssertEqual(node.endpoint, "[2001:db8::1]:443")
