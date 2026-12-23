@@ -68,32 +68,41 @@ import SwiftUI
             if let self, self.owner == nil { self.setColumnCollapsed(true) }
         }
     }
+    /// The column as the switch says, once the window's columns have settled: while one is laid out
+    /// (as the window opens, or changes size) AppKit may fold it by itself and tells no one, so the
+    /// switch said open over nothing and took two presses.
+    func matchColumn() {
+        guard owner != nil, column.contains(where: { $0.isCollapsed == isPresented }) else { unfolded = 0; return }
+        // Folded again each time it is opened: there is no room for it, and the switch says so. The
+        // page's own choice stays for when there is.
+        guard !isPresented || unfolded < 2 else { unfolded = 0; Self.atOnce { isPresented = false }; return }
+        if isPresented {
+            unfolded += 1
+            // Its room comes from the page, as when a page brings it: nothing else holds the
+            // window's width since it has no widest.
+            keepWindowWidth()
+        }
+        setColumnCollapsed(!isPresented)
+    }
+    /// How often in a row `matchColumn` has opened the column.
+    @ObservationIgnored private var unfolded = 0
+
     /// The column opened or closed in AppKit at once, before SwiftUI asks for it: SwiftUI's own
     /// request comes animated whatever its transaction says, and the window laid itself out on
     /// every frame of the slide, the largest part of a switch between a page with an inspector
     /// and one without (659 samples, VM release build). Finding the column already where it
     /// should be, SwiftUI has nothing left to animate.
-    /// The column as the switch says, after the window changed size: resized while it is still being
-    /// laid out (at launch, with traffic already on the page), AppKit folds the column by itself and
-    /// tells no one, so the switch said open over nothing until another page was visited (3.0.5 as well).
-    func matchColumn() {
-        guard owner != nil else { return }
-        // Its room comes from the page, as when a page brings it: nothing else holds the window's
-        // width since it has no widest.
-        if isPresented { keepWindowWidth() }
-        setColumnCollapsed(!isPresented)
-    }
     private func setColumnCollapsed(_ collapsed: Bool) {
-        guard let window else { return }
-        for split in SplitColumnsKeepWindow.controllers(in: window) {
-            for item in split.splitViewItems where item.behavior == .inspector && item.isCollapsed != collapsed {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0
-                    context.allowsImplicitAnimation = false
-                    item.isCollapsed = collapsed
-                }
+        for item in column where item.isCollapsed != collapsed {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                context.allowsImplicitAnimation = false
+                item.isCollapsed = collapsed
             }
         }
+    }
+    private var column: [NSSplitViewItem] {
+        window.map { SplitColumnsKeepWindow.controllers(in: $0).flatMap(\.splitViewItems).filter { $0.behavior == .inspector } } ?? []
     }
     /// A page that comes or goes brings its inspector with it at once; only people's own switch
     /// slides it. Sliding in with a page, the column pushed the whole split view aside and the

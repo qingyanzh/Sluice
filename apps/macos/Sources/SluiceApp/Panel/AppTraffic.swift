@@ -30,9 +30,10 @@ struct AppTraffic: Identifiable, Equatable {
     var sourceKey: String { source ?? "" }
 
     /// Whose traffic it was, as the table writes it: the subscription the node came from,
-    /// 链路 for a chain, 直连 for DIRECT, 手动添加 for a node of no subscription.
+    /// 链路 for a chain, 手动添加 for a node of no subscription; a built-in outbound (直连, 本地应答)
+    /// is no node and names itself.
     static func source(exit: String, sources: [String: String], chains: Set<String>) -> String {
-        if Outbound.isDirect(exit) { return Outbound.title(exit) }
+        if Outbound.isBuiltIn(exit) { return Outbound.title(exit) }
         if let source = sources[exit] { return subscriptionShortLabel(source) }
         // The core names a subscription's node “@source/name” (read as 手动添加).
         if exit.hasPrefix("@"), let slash = exit.firstIndex(of: "/") {
@@ -59,7 +60,7 @@ struct AppTraffic: Identifiable, Equatable {
             byApp[request.process, default: [:]][request.outbound] = sum
         }
         for total in totals ?? [] where !Outbound.isReject(total.outbound) && (total.up > 0 || total.down > 0) {
-            let app = total.process.flatMap { AppNames.client(name: $0, path: nil, ownRequest: false) }
+            let app = total.client
             var sum = byApp[app, default: [:]][total.outbound, default: Sum()]
             sum.up = ByteCount.adding(sum.up, total.up)
             sum.down = ByteCount.adding(sum.down, total.down)

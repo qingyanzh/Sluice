@@ -427,3 +427,28 @@ async fn http_details_need_the_token_and_report_headers_in_order() {
         }
     }
 }
+
+/// The totals name a client without a process by the same fields as a connection's record.
+#[test]
+fn app_totals_say_whose_nameless_bytes_are() {
+    use crate::stats::{app_key, bucket, AppClient, Kind};
+    for (client, up) in
+        [(AppClient::App("A \"b\""), 1), (AppClient::Internal, 2), (AppClient::Hidden, 3), (AppClient::Device("192.0.2.7"), 4), (AppClient::Unknown, 5)]
+    {
+        bucket(Kind::App, &app_key(&client, "AppJson", "P")).add(up, 0);
+    }
+    let all: Vec<serde_json::Value> = serde_json::from_str(&app_totals_json()).unwrap();
+    let mut mine: Vec<_> = all.into_iter().filter(|a| a["outbound"] == "AppJson").collect();
+    mine.sort_by_key(|a| a["up"].as_u64());
+    let told: Vec<_> = mine.iter().map(|a| serde_json::json!([a["process"], a["internal"], a["hidden_owner"], a["src"]])).collect();
+    assert_eq!(
+        serde_json::json!(told),
+        serde_json::json!([
+            ["A \"b\"", false, false, null],
+            [null, true, false, null],
+            [null, false, true, null],
+            [null, false, false, "192.0.2.7"],
+            [null, false, false, null]
+        ])
+    );
+}

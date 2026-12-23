@@ -163,7 +163,7 @@ struct PanelView: View {
         .buttonStyle(.automatic)
         // The sidebar's one width, set again whenever it may have come back (SwiftUI leaves it at
         // AppKit's 140 pt minimum: 全部请求 and the apps' names were cut).
-        .background(SplitColumnsKeepWindow(generation: AnyHashable("\(current.rawValue)/\(sources.model != nil)/\(sidebar.visibility == .detailOnly)")))
+        .background(SplitColumnsKeepWindow(generation: AnyHashable("\(current.rawValue)/\(sources.model != nil)/\(sidebar.visibility == .detailOnly)")) { column.matchColumn() })
         .modifier(WindowInspectorColumn(inspector: column, idealWidth: DS.panelInspectorWidth))
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)

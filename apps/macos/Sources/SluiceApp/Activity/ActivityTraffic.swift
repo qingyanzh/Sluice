@@ -123,7 +123,7 @@ enum RunTraffic {
         for total in totals where Outbound.leaves(total.outbound) {
             let bytes = ByteCount.adding(total.up, total.down)
             guard bytes > 0 else { continue }
-            let key = total.process.flatMap { $0.isEmpty ? nil : $0 }
+            let key = total.client
             sums[key, default: [:]][total.outbound] = ByteCount.adding(sums[key]?[total.outbound] ?? 0, bytes)
         }
         return sums.map { process, exits in

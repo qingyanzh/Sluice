@@ -282,6 +282,10 @@ mod tests {
             peer.await.unwrap();
         }
         assert!(crate::conns::recent().iter().any(|r| r.url.as_deref() == Some("http://origin.script.test/upload") && r.client.internal));
+        let own = |(client, _, _, up, down): (String, String, String, u64, u64)| {
+            crate::stats::AppClient::read(&client) == crate::stats::AppClient::Internal && up > 0 && down > 0
+        };
+        assert!(crate::stats::app_totals().into_iter().any(own), "its bytes are Sluice's own, as its record is");
         let unknown = request(Arc::downgrade(&router), "GET", r#"{"url":"http://198.51.100.7/","policy":"missing"}"#, Default::default(), &|| {}).await;
         assert!(unknown["error"].as_str().unwrap().contains("unknown"));
     }

@@ -96,6 +96,19 @@ struct AppTrafficTotal: Decodable, Equatable {
     let policy: String
     let up: UInt64
     let down: UInt64
+    /// What is known of a client without a process, as a request's record says it; nil from a core
+    /// before them, which counted all of these under no name.
+    var ownRequest: Bool?
+    var hiddenOwner: Bool?
+    var src: String?
+
+    /// The client these bytes are listed under, the same as its requests'.
+    var client: String? { AppNames.client(name: process, path: nil, ownRequest: ownRequest ?? false, src: src, hidden: hiddenOwner ?? false) }
+
+    enum CodingKeys: String, CodingKey {
+        case process, outbound, policy, up, down, src
+        case ownRequest = "internal", hiddenOwner = "hidden_owner"
+    }
 }
 
 struct TrafficTotal: Decodable, Identifiable {

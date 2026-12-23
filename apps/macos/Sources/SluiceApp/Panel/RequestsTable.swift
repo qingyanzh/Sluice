@@ -157,7 +157,7 @@ struct DashboardRequestsView: View {
         // Its part of the panel's fixed toolbar (`PanelCommands`): pause, the outcome filter and more.
         .panelCommands(kind,
                        toggle: .init(title: AppCommand.pauseUpdates.title, symbol: paused ? "play" : AppCommand.pauseUpdates.icon, on: paused,
-                                     help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") { togglePause(source) },
+                                     help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") { togglePause() },
                        filter: .init(groups: filterGroups, help: "按出站方式、方法、状态与类型筛选，可同时使用") {
                            filters.kind = .all; filters.method = nil; filters.status = nil; filters.type = nil
                        },
@@ -410,13 +410,15 @@ struct DashboardRequestsView: View {
 
     private func menuContext(rows: [DashboardRequest], source: [DashboardRequest]) -> RequestMenuContext {
         var commands = CommandSet()
-        commands.set(.pauseUpdates, checked: paused) { togglePause(source) }
+        commands.set(.pauseUpdates, checked: paused) { togglePause() }
         if !active { commands.set(.clearRequests, enabled: !source.isEmpty, confirm: .alert(Self.clearQuestion)) { clear() } }
         let row = selection.flatMap { id in rows.first { $0.id == id } }
         return RequestMenuContext(entries: row.map(entries(for:)) ?? [], perform: { core.perform($0, filter: applyFilter) }, commands: commands)
     }
 
-    private func togglePause(_ source: [DashboardRequest]) {
+    /// Holds the list as it is now, read here: a menu may run the item it was given earlier, and
+    /// the rows drawn with that one were the list as the panel opened.
+    private func togglePause() {
         if !paused { frozen = source }
         paused.toggle()
     }

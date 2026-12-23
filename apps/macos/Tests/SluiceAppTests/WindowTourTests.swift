@@ -519,6 +519,53 @@ import XCTest
         core.requestedPane = .nodes
         settle(window) { inspectorOpen() }
         if closedByPeople { XCTAssertFalse(inspectorOpen(), "closed by people, it stays closed on the way back") }
+        // Folded by AppKit alone, the switch still says open: the column comes back.
+        core.requestedPane = .policy
+        settle(window) { inspectorOpen() }
+        guard inspectorOpen() else { return XCTFail("the policy page opens its inspector") }
+        SplitColumnsKeepWindow.controllers(in: window).flatMap(\.splitViewItems).first { $0.behavior == .inspector }?.isCollapsed = true
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(inspectorOpen(), "folded by AppKit, it comes back")
+    }
+
+    /// The panel's switch says what its column is, as it opens, after its window changes size, with
+    /// a request selected, and after one press.
+    func testThePanelsInspectorIsWhatItsSwitchSays() throws {
+        for (first, then) in [(1120.0, 1120.0), (880, 1500), (1500, 1120), (1120, 1500)] {
+            let tour = try open({ _ in AnyView(PanelWindow()) }, size: NSSize(width: first, height: 760))
+            defer { tour.cleanup() }
+            let window = tour.window, core = tour.core
+            func item() -> NSSplitViewItem? {
+                SplitColumnsKeepWindow.controllers(in: window).lazy.compactMap { $0.splitViewItems.first { $0.behavior == .inspector } }.first
+            }
+            func isOpen() -> Bool {
+                guard let item = item(), !item.isCollapsed else { return false }
+                let view = item.viewController.view, frame = view.convert(view.bounds, to: nil)
+                return frame.width >= 100 && frame.maxX <= (window.contentView?.bounds.width ?? 0) + 1
+            }
+            func says() -> String? { (window.toolbar?.items ?? []).filter { !$0.isHidden }.map(\.label).first { $0.contains("检查器") } }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            window.setContentSize(NSSize(width: then, height: 700))
+            let rows = (1...14).map { #"{"id":\#($0),"time_ms":\#(1_800_000_000_000 + $0),"end_ms":\#(1_800_000_001_000 + $0),"network":"http","target":"a.test:80","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1,"http":true,"url":"http://a.test/\#($0)"}"# }
+            core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
+            core.connectionsLoaded = true
+            core.requestedPanelView = .recent
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            settle(window) { isOpen() }
+            func check(_ when: String) { XCTAssertEqual(says(), isOpen() ? "隐藏检查器" : "显示检查器", "\(Int(first)) to \(Int(then)), \(when)") }
+            check("opened")
+            let table = try XCTUnwrap(views(RequestTableView.self, in: try XCTUnwrap(window.contentView)).first { isShown($0) && $0.numberOfRows == 14 })
+            table.selectRowIndexes([1], byExtendingSelection: false)
+            settle(window) { isOpen() }
+            check("a request selected")
+            XCTAssertTrue(isOpen(), "it opens with its inspector")
+            // AppKit folds a column by itself while it lays the window out, and tells no one.
+            item()?.isCollapsed = true
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(isOpen(), "folded by AppKit, it comes back")
+            check("folded by AppKit")
+            XCTAssertEqual(window.contentView?.bounds.width ?? 0, then, accuracy: 1, "the window kept its width")
+        }
     }
 
     /// The activity page with traffic shows its inspector as the window opens, on the way back from
