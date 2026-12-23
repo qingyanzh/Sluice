@@ -373,7 +373,8 @@ struct StructuredConfig {
     static func trim(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// Mirrors the core's comma splitting for AND/OR/NOT and regex values.
     /// The fields of a rule line, as the core splits it (`src/rule.rs`, `split_top`): a comma in
-    /// parentheses or in a quoted value does not end a field, and ` //` starts a comment.
+    /// parentheses or in a quoted value does not end a field, and ` //` or ` #!`
+    /// starts a comment.
     static func splitRule(_ line: String) -> [String] {
         fields(line, quotes: true) ?? fields(line, quotes: false) ?? []
     }
@@ -397,7 +398,7 @@ struct StructuredConfig {
                 atStart = false
                 continue
             }
-            if spaced, line[index...].hasPrefix("//") { end = index; break }
+            if spaced, line[index...].hasPrefix("//") || line[index...].hasPrefix("#!") { end = index; break }
             spaced = character.isWhitespace
             atStart = character == "," || character == "(" || (atStart && spaced)
             switch character {

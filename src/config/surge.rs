@@ -12,7 +12,8 @@ use std::borrow::Cow;
 /// `underlying-proxy` is not one: `subscription::dialers_of` makes a chain of it.
 const REQUIRED: [&str; 5] = ["shadow-tls-password", "gecko-password", "encryption", "client-cert", "ech-config"];
 
-/// Takes a comment off the end of a line: ` //` outside quotes. Surge also reads ` #` and ` ;`
+/// Takes a comment off the end of a line: ` //` or a condition such as ` #!MACOS-ONLY`, outside
+/// quotes. Surge also reads ` #` and ` ;`
 /// so, but node and group names such as `HK #1` are common in the lines read here.
 pub(crate) fn without_comment(line: &str) -> &str {
     let mut quoted = false;
@@ -20,7 +21,7 @@ pub(crate) fn without_comment(line: &str) -> &str {
     for (at, c) in line.char_indices() {
         if c == '"' && previous != '\\' {
             quoted = !quoted;
-        } else if c == '/' && !quoted && previous.is_whitespace() && line[at..].starts_with("//") {
+        } else if !quoted && previous.is_whitespace() && (line[at..].starts_with("//") || line[at..].starts_with("#!")) {
             return line[..at].trim_end();
         }
         previous = c;
@@ -212,6 +213,7 @@ mod tests {
     #[test]
     fn a_comment_ends_a_line_only_outside_quotes_and_after_a_space() {
         assert_eq!(without_comment("A = ss, h, 1, password=p // note"), "A = ss, h, 1, password=p");
+        assert_eq!(without_comment("DOMAIN,a.test,REJECT #!MACOS-ONLY"), "DOMAIN,a.test,REJECT");
         for whole in ["A = trojan, h, 1, password=\"a // b\"", "A = ss, h, 1, test-url=http://a.example/", "HK #1 = ss, h, 1, password=p"] {
             assert_eq!(without_comment(whole), whole);
         }
