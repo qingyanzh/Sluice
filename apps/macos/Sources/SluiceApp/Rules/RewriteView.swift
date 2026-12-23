@@ -7,7 +7,6 @@ struct RewriteView: View {
     var certificateState: () -> MitmCertificate.State = MitmCertificate.state
     @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
-    @Environment(\.pageWidth) private var pageWidth
     @State private var text = ""
     @State private var rows: [RewriteRow] = []
     @State private var selection: Set<RewriteRow.ID> = []
@@ -38,14 +37,14 @@ struct RewriteView: View {
         let shown = shown
         VStack(spacing: 0) {
             decryption
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap) }
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap) }
             table(shown)
                 .overlay { if shown.isEmpty { emptyState } }
-                .onTableCard(width: pageWidth)
+                .tablePage { count }
         }
         .background(PageSurface())
         .paneHeader {
-            PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: { count }
+            PaneHeader(title: Pane.rewrite.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
                 .background(PageSearch(id: "rewrite", prompt: "搜索重写", text: $filter))
         }

@@ -12,7 +12,7 @@ struct ExtensionPageView: View {
         ExtensionsView(part: part, tool: tool)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .paneHeader {
-            PaneHeader(title: part == .tokens ? Pane.tokenUsage.title : Pane.accounts.title, inToolbar: true, column: DS.formMaxWidth) {} trailing: {}
+            PaneHeader(title: part == .tokens ? Pane.tokenUsage.title : Pane.accounts.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
         }
     }

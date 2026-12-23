@@ -19,6 +19,7 @@ import SwiftUI
     static let body = DS.appKitFont(.body), name = DS.appKitFont(.body, weight: .medium)
     static let digits = DS.appKitFont(.body, monospacedDigits: true)
     static let reading = DS.appKitFont(.body, weight: .medium, monospacedDigits: true)
+    static let title = DS.appKitFont(.callout, weight: .medium)
     static let note = DS.appKitFont(.callout), tag = DS.appKitFont(.subheadline, weight: .medium)
 
     /// How long hover, selection and a new reading take to fade; at once with Reduce Motion.
@@ -126,7 +127,7 @@ final class UseTag: NSView {
 
 /// The node: its region's flag, its name, the traffic multiplier, the groups that use it.
 final class NodesNameCell: NodesCell {
-    static let lead: CGFloat = 16
+    static let lead = CardCell.edge
     private let region = RegionMark(), name = RowText(RowInk.name, RowInk.ink), multiplier = RowText(RowInk.note, RowInk.quiet), users = UseTag()
     override init(frame: NSRect) { super.init(frame: frame); [region, name, multiplier, users].forEach(addSubview); textField = name }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -220,7 +221,7 @@ final class NodesUptimeCell: NodesCell {
 /// title. A slow bar is amber, a failed test says so in red; measured again, the last figure stays,
 /// dimmed. Under the pointer the row offers to test this node alone.
 final class NodesLatencyCell: NodesCell {
-    static let wide: CGFloat = 176, narrow: CGFloat = 92, trail: CGFloat = 14
+    static let wide: CGFloat = 182, narrow: CGFloat = 98, trail = CardCell.edge
     private let value = RowText(RowInk.reading, RowInk.ink, align: .right), track = RowFill(), bar = RowFill(), dot = RowFill()
     private let test: NSButton
     private var share: CGFloat?, shown = "", canTest = false
@@ -276,7 +277,7 @@ final class NodesLatencyCell: NodesCell {
     }
     override func layout() {
         super.layout()
-        let right = bounds.width - Self.trail, bars = bounds.width >= 140
+        let right = bounds.width - Self.trail, bars = bounds.width >= 146
         put(value, x: right - 66, width: 66)
         dot.isHidden = !(noTrip || slow && !bars)
         dot.frame = NSRect(x: right - value.fit - 12, y: (bounds.midY - 3.5).rounded(), width: 7, height: 7)
@@ -326,9 +327,9 @@ final class NodesSourceCell: NodesCell {
     }
     override func layout() {
         super.layout()
-        arrow.frame = NSRect(x: 14, y: (bounds.midY - 8).rounded(), width: 16, height: 16)
-        press.frame = NSRect(x: 8, y: 0, width: 28, height: bounds.height)
-        line.frame = NSRect(x: 36, y: 0, width: max(0, bounds.width - 36 - NodesLatencyCell.trail), height: bounds.height)
+        arrow.frame = NSRect(x: 18, y: (bounds.midY - 8).rounded(), width: 16, height: 16)
+        press.frame = NSRect(x: 12, y: 0, width: 28, height: bounds.height)
+        line.frame = NSRect(x: 40, y: 0, width: max(0, bounds.width - 40 - NodesLatencyCell.trail), height: bounds.height)
     }
 }
 
@@ -367,7 +368,7 @@ final class CardRowView: NSTableRowView {
     }
     private func back() {
         if isFloating, backing == nil {
-            let view = NSHostingView(rootView: ZStack { PageSurface(); DS.formCard })
+            let view = NSHostingView(rootView: DS.tableGround)
             view.autoresizingMask = [.width, .height]
             view.wantsLayer = true; view.layer?.zPosition = -20
             addSubview(view, positioned: .below, relativeTo: nil)

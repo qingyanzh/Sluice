@@ -11,7 +11,7 @@ struct EgressGuardPage: View {
             .paneHeader {
                 // The title alone; the guard's actions are toolbar items declared by the view
                 // that owns their state (`EgressGuardView`).
-                PaneHeader(title: Pane.egressGuard.title, inToolbar: true, column: DS.formMaxWidth) {} trailing: {}
+                PaneHeader(title: Pane.egressGuard.title, inToolbar: true) {} trailing: {}
             }
     }
 }

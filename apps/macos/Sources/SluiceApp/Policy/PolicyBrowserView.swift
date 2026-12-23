@@ -185,15 +185,15 @@ struct PolicyView: View {
             policyTable(lines, organization: organization)
                 .overlay { if lines.isEmpty { emptyState.transition(.opacity) } }
                 .motion(DS.highlight, value: core.strategyGroups.isEmpty)
-                .onTableCard(width: pageWidth)
+                .tablePage { activity } count: {
+                    count(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder, context: context))
+                }
         }
         .background(PageSurface())
         .paneHeader {
             // The title alone; the actions are the window's toolbar items, as Finder's; the
             // outbound mode is the route's first step on the page.
-            PaneHeader(title: "策略", inToolbar: true) {} trailing: {
-                status(rows: rows, all: filter.isEmpty ? rows : PolicyRows.make(core.strategyGroups, query: "", sort: sortOrder, context: context))
-            }
+            PaneHeader(title: "策略", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "policy", prompt: "节点或策略组", text: $filter))
@@ -302,7 +302,9 @@ struct PolicyView: View {
             Spacer(minLength: 0)
         }
         .font(DS.body)
-        .padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap)
+        .padding(.horizontal, DS.pageMargin).frame(height: 44)
+        .background(DS.tableGround)
+        .overlay(alignment: .bottom) { DS.hairline.frame(height: 1) }
     }
 
     private var separator: some View {
@@ -356,7 +358,7 @@ struct PolicyView: View {
         let catalog = core.nodeRecords, absence = core.coreAbsence, core = core
         // One form for the whole table, decided by its width: per row, some said “2 个失败” and
         // others a bare dot.
-        let compact = pageWidth < 768
+        let compact = pageWidth < 560
         let current = Self.longestCurrent(lines.compactMap(\.row))
         return [
             CardColumn("name", "名称", width: 260, min: 160, fills: true, sorts: true, interactive: true) { line in
@@ -389,7 +391,6 @@ struct PolicyView: View {
         return CardTable(name: "policy", rows: lines, columns: columns(lines, organization: organization),
                          selection: Binding(get: { selection.map { [$0] } ?? [] }, set: { selection = $0.first }),
                          savedColumns: $savedColumns, active: pageActive, multiple: false, sortKey: $sortKey, scrollTarget: $scrollTarget,
-                         isGroup: \.isHead,
                          typeSelect: { $0.row?.name ?? "" },
                          menu: { ids in
                              guard let row = line(ids.first)?.row else { return ([.command(.newGroup)], .one(.newGroup) { edit(nil) }) }
@@ -489,16 +490,14 @@ struct PolicyView: View {
     /// Beside the page's name: what is going on, then the count and the groups whose node does not
     /// answer. `all`: every group, whatever the search shows: the groups that time out are a fact of
     /// the profile, not of the search (it disappeared while searching).
-    @ViewBuilder private func status(rows: [PolicyRow], all: [PolicyRow]) -> some View {
-        let total = core.strategyGroups.count
-        let failing = all.filter { $0.facts?.timesOut == true }.count
+    @ViewBuilder private var activity: some View {
         if !core.testingGroups.isEmpty || !core.testingNodes.isEmpty {
             ProgressView().controlSize(.mini)
             Text(L("正在测试延迟"))
         } else if core.loadingCatalog {
             ProgressView().controlSize(.mini)
             Text(L("正在读取策略组"))
-        } else if let failure = core.catalogError, total > 0 {
+        } else if let failure = core.catalogError, !core.strategyGroups.isEmpty {
             HStack(spacing: 4) {
                 Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.color)
                 Text(verbatim: Localization.sentence(core.catalogFailureText(failure))).lineLimit(1)
@@ -507,6 +506,11 @@ struct PolicyView: View {
         } else if let absence = core.coreAbsence {
             CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
         }
+    }
+
+    @ViewBuilder private func count(rows: [PolicyRow], all: [PolicyRow]) -> some View {
+        let total = core.strategyGroups.count
+        let failing = all.filter { $0.facts?.timesOut == true }.count
         Text(verbatim: rows.count == total || filter.isEmpty ? L("\(DisplayFormat.count(total)) 个策略组")
              : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个策略组")).monospacedDigit().lineLimit(1).fixedSize()
         // Singular for one in English (`Localization.count`).

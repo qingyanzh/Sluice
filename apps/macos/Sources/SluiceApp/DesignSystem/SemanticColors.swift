@@ -71,8 +71,14 @@ struct OnSelection {
 struct SelectionInk: ShapeStyle {
     let base: Color
     func resolve(in environment: EnvironmentValues) -> Color.Resolved {
-        (environment.backgroundProminence == .increased ? Color(nsColor: .alternateSelectedControlTextColor) : base).resolve(in: environment)
+        (environment.backgroundProminence == .increased ? Color(nsColor: .alternateSelectedControlTextColor)
+            : environment.rowChosen && base == DS.ink2 ? DS.ink2Chosen : base).resolve(in: environment)
     }
+}
+
+extension EnvironmentValues {
+    /// The cell is in a selected row of a `CardTable`.
+    @Entry var rowChosen = false
 }
 
 // Every colour this app gives text or a symbol goes through `SelectionInk`: these overloads take a

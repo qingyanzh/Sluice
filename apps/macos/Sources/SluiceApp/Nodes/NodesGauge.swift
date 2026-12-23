@@ -31,9 +31,8 @@ struct NodesGauge: View {
             NodesPlot(dots: facts.dots, active: active, selection: selection, hover: hover, pick: pick)
                 .overlay { if facts.dots.isEmpty { Text(L("尚未测试延迟")).font(DS.body).foregroundStyle(DS.ink2) } }
         }
-        .padding(.horizontal, DS.cardPadding).padding(.vertical, 12)
+        .padding(.horizontal, CardCell.edge).padding(.vertical, 12)
         .frame(height: Self.height)
-        .formCardSurface()
     }
 
     private func reading(_ title: String, _ value: String) -> some View {

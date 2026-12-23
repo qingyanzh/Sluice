@@ -147,7 +147,6 @@ struct RuleSetsView: View {
     @Environment(\.pageActive) private var pageActive
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("ruleSets.columns") private var savedColumns
-    @Environment(\.pageWidth) private var pageWidth
 
     /// One flat table: the running profile's sets
     /// with their numbers, the stopped profile's by name, then those only other profiles name.
@@ -193,20 +192,19 @@ struct RuleSetsView: View {
         let all = allRows
         let rows = all.filter(\.shown)
         VStack(spacing: 0) {
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap) }
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap) }
             table(rows)
                 .overlay { if rows.isEmpty { emptyState } }
-                .onTableCard(width: pageWidth)
+                .tablePage {
+                    if updating {
+                        ProgressView().controlSize(.mini)
+                        Text(L("正在更新规则集"))
+                    }
+                } count: { Text(verbatim: Self.statusLine(shown: rows.count, all: all, searching: !filter.isEmpty)) }
         }
         .background(PageSurface())
         .paneHeader {
-            PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {
-                if updating {
-                    ProgressView().controlSize(.mini)
-                    Text(L("正在更新规则集"))
-                }
-                Text(verbatim: Self.statusLine(shown: rows.count, all: all, searching: !filter.isEmpty)).monospacedDigit()
-            }
+            PaneHeader(title: Pane.ruleSets.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "ruleSets", prompt: "搜索规则集", text: $filter))
@@ -288,7 +286,7 @@ struct RuleSetsView: View {
         CardColumn("name", "规则集", width: 260, min: 200, fills: true) { row in
             HStack(spacing: 8) {
                 RuleTypeTag(type: row.kind)
-                Text(RuleSetLabel.file(row.source)).foregroundStyle(row.otherProfiles ? DS.ink2 : DS.ink).lineLimit(1).truncationMode(.middle)
+                Text(RuleSetLabel.file(row.source)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 // A set only other profiles use says whose it is in the column that never hides, in
                 // words, not as a rule type (“OTHER PROFILES” in English).
                 if row.otherProfiles { Text(L("其他配置")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }

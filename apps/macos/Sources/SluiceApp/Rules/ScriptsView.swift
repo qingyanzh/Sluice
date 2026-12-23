@@ -23,7 +23,6 @@ struct ScriptsView: View {
     @AppStorage("scripts.inspector") private var showInspector = true
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("scripts.columns") private var savedColumns
-    @Environment(\.pageWidth) private var pageWidth
 
     private var shown: [ScriptStatus] {
         core.scriptStatus.filter { filter.isEmpty || [$0.name, $0.type, $0.typeLabel, $0.condition, $0.path].contains { $0.localizedCaseInsensitiveContains(filter) } }
@@ -39,14 +38,14 @@ struct ScriptsView: View {
         let configured = configured
         let rows = shown
         VStack(spacing: 0) {
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap) }
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap) }
             table(rows, configured: configured)
                 .overlay { if rows.isEmpty { emptyState } }
-                .onTableCard(width: pageWidth)
+                .tablePage { activity } count: { count(shown: rows.count) }
         }
         .background(PageSurface())
         .paneHeader {
-            PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: { count(shown: rows.count) }
+            PaneHeader(title: Pane.scripts.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "scripts", prompt: "搜索脚本", text: $filter))
@@ -151,16 +150,19 @@ struct ScriptsView: View {
     }
 
     /// The status line: what is under way or partial on the left; the count and failures on the right.
-    @ViewBuilder private func count(shown: Int) -> some View {
-        let total = core.scriptStatus.count
-        let failed = core.scriptStatus.filter { $0.lastError != nil }.count
+    @ViewBuilder private var activity: some View {
         if let name = running.first {
             ProgressView().controlSize(.mini)
             Text(verbatim: String(format: L("正在运行「%@」"), name)).lineLimit(1)
         } else if core.state != .running {
             Text(L("Sluice 未运行，仅显示配置文件中的脚本"))
         }
-        Text(verbatim: (shown == total || filter.isEmpty
+    }
+
+    private func count(shown: Int) -> some View {
+        let total = core.scriptStatus.count
+        let failed = core.scriptStatus.filter { $0.lastError != nil }.count
+        return Text(verbatim: (shown == total || filter.isEmpty
             ? String(format: L("%@ 个脚本"), DisplayFormat.count(total))
             : String(format: L("显示 %@ / %@ 个脚本"), DisplayFormat.count(shown), DisplayFormat.count(total)))
             + (failed > 0 ? " · " + String(format: L("%@ 个失败"), DisplayFormat.count(failed)) : "")).monospacedDigit()

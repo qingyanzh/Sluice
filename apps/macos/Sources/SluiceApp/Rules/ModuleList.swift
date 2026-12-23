@@ -253,7 +253,7 @@ struct ModulesView: View {
         }
         .disabled(busy)
         .paneHeader {
-            PaneHeader(title: Pane.modules.title, inToolbar: true, column: DS.formMaxWidth) {} trailing: {}
+            PaneHeader(title: Pane.modules.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
         }
         .sheet(isPresented: $adding) { AddModuleSheet(existing: entries) { entry in save(entries + [entry]) } }

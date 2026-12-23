@@ -54,7 +54,6 @@ struct RuleView: View {
     @Environment(\.pageActive) private var pageActive
     /// The connections each rule decided, by row id, while the core runs and the page shows.
     @State private var hits: [Int: UInt64] = [:]
-    @Environment(\.pageWidth) private var pageWidth
 
     /// The core writes `FINAL` and a rule's value as it parsed them; compare loosely.
     nonisolated private static func same(_ reported: String, _ key: String) -> Bool {
@@ -89,12 +88,12 @@ struct RuleView: View {
         let rows = shownRules
         VStack(spacing: 0) {
             if let rulesLoadError {
-                ErrorText(raw: rulesLoadError).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap)
+                ErrorText(raw: rulesLoadError).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap)
             }
             table(rows)
                 .overlay { if rows.isEmpty { emptyState.transition(.opacity) } }
                 .motion(DS.highlight, value: rulesLoaded)
-                .onTableCard(width: pageWidth)
+                .tablePage { count(shown: rows.count) }
         }
         .background(PageSurface())
         .onChange(of: core.focusedRule, initial: true) { _, rule in reveal(rule) }
@@ -103,7 +102,7 @@ struct RuleView: View {
             if loaded, !previewSelection.isEmpty { selection = previewSelection }
         }
         .paneHeader {
-            PaneHeader(title: "规则", inToolbar: true) {} trailing: { count(shown: rows.count) }
+            PaneHeader(title: "规则", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "rules", prompt: "搜索规则", text: $filter))

@@ -507,6 +507,7 @@ struct NodesTable: NSViewRepresentable {
 
 /// The table: where the pointer is, the keys and the Edit menu's commands, and its width.
 final class NodesTableView: NSTableView {
+    override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     weak var owner: NodesTable.Coordinator?
     private var pointerArea: NSTrackingArea?
     private var clipObservers: [NSObjectProtocol] = []
@@ -587,7 +588,7 @@ final class CardHeaderCell: NSTableHeaderCell {
         let header = CardHeaderCell(textCell: L(title))
         let style = NSMutableParagraphStyle()
         style.alignment = trailing ? .right : .left; style.lineBreakMode = .byTruncatingTail
-        header.attributedStringValue = NSAttributedString(string: L(title), attributes: [.font: RowInk.note, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
+        header.attributedStringValue = NSAttributedString(string: L(title), attributes: [.font: RowInk.title, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
         return header
     }
     override func drawingRect(forBounds rect: NSRect) -> NSRect {

@@ -225,34 +225,7 @@ struct NodesView: View {
         let (allRecords, everything, rows, sections) = (content.records, content.everything, content.rows, content.sections)
         let (regions, activeRegion) = (content.regions, content.activeRegion)
         let testingByHand = core.canStopNodeTests || !core.testingNodes.isEmpty
-        let margin = DS.pageMargin
-        VStack(alignment: .leading, spacing: 0) {
-            PageTitleRow(title: "节点") { status(rows: rows, total: allRecords.count) }
-            if core.scopeMissing > 0, let profile = core.activeProfileName {
-                GuideStrip(icon: Verdict.attention.mark, text: String(format: L("「%@」的节点范围中有 %lld 个节点已不在订阅中"), profile, core.scopeMissing),
-                           action: ("调整范围", { sheet = .scope(profile) }))
-                    .padding(.bottom, DS.gap)
-            }
-            if !rows.isEmpty {
-                NodesGauge(facts: NodesGaugeFacts(rows), active: pageActive, selection: selection, hover: hover) { id in
-                    selection = id.map { [$0] } ?? []
-                    if let id, let row = rows.first(where: { $0.id == id }) { show(row, in: sections) }
-                }
-                .padding(.bottom, DS.cardPadding)
-            }
-            NodesTable(sections: sections, active: pageActive, absence: core.coreAbsence, coreRunning: core.state == .running, canTest: canTest, privacy: privacy,
-                       nameWidth: Self.longestName(rows), hover: hover, collapsed: folded, selection: $selection, sortKey: $sortKey,
-                       savedColumns: $savedColumns, scrollTarget: $scrollTarget,
-                       menu: { menu(for: $0, sections: sections, rows: rows) }, open: { openRows($0, sections: sections, rows: rows) },
-                       delete: { deleteSelected(rows) }, copy: { copied(rows) }, test: { core.testNodes([$0.reference]) })
-                .overlay { if sections.isEmpty { emptyState(total: allRecords.count).transition(.opacity) } }
-                .motion(DS.highlight, value: loaded)
-                .clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-                .formCardSurface()
-        }
-        .padding(.horizontal, margin).padding(.bottom, margin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(PageSurface())
+        page(rows, sections: sections, total: allRecords.count)
         // The core's record of every node's last day: as the page shows, and after new results.
         .task(id: HistoryKey(active: pageActive, running: core.state == .running, revision: core.latencyRevision)) {
             if pageActive { await history.follow(core: core) }
@@ -260,7 +233,7 @@ struct NodesView: View {
         .paneHeader {
             // The window's title; source, filter, actions and search are the window's toolbar
             // items, as Finder's.
-            PaneHeader(title: "节点", inToolbar: true, titled: false) {} trailing: {}
+            PaneHeader(title: "节点", inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems(allRecords, regions: regions, activeRegion: activeRegion)))
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "nodes", prompt: "名称、协议或服务器", text: $search))
@@ -529,52 +502,79 @@ struct NodesView: View {
 
     /// Beside the page's title: what is going on (testing, reading, a failed read, the core not
     /// running), and the count with its exceptions, which a test of many replaces by its progress.
-    private func status(rows: [NodeRow], total: Int) -> some View {
+    private func page(_ rows: [NodeRow], sections: [NodeTableSection], total: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if core.scopeMissing > 0, let profile = core.activeProfileName {
+                GuideStrip(icon: Verdict.attention.mark, text: String(format: L("「%@」的节点范围中有 %lld 个节点已不在订阅中"), profile, core.scopeMissing),
+                           action: ("调整范围", { sheet = .scope(profile) }))
+                    .padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap)
+            }
+            if !rows.isEmpty {
+                NodesGauge(facts: NodesGaugeFacts(rows), active: pageActive, selection: selection, hover: hover) { id in
+                    selection = id.map { [$0] } ?? []
+                    if let id, let row = rows.first(where: { $0.id == id }) { show(row, in: sections) }
+                }
+                .overlay(alignment: .bottom) { DS.hairline.frame(height: 1) }
+            }
+            table(sections, rows: rows, total: total)
+                .tablePage { activity } count: { count(rows: rows, total: total) }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(DS.tableGround)
+    }
+
+    private func table(_ sections: [NodeTableSection], rows: [NodeRow], total: Int) -> some View {
+        NodesTable(sections: sections, active: pageActive, absence: core.coreAbsence, coreRunning: core.state == .running, canTest: canTest, privacy: privacy,
+                   nameWidth: Self.longestName(rows), hover: hover, collapsed: folded, selection: $selection, sortKey: $sortKey,
+                   savedColumns: $savedColumns, scrollTarget: $scrollTarget,
+                   menu: { menu(for: $0, sections: sections, rows: rows) }, open: { openRows($0, sections: sections, rows: rows) },
+                   delete: { deleteSelected(rows) }, copy: { copied(rows) }, test: { core.testNodes([$0.reference]) })
+            .overlay { if sections.isEmpty { emptyState(total: total).transition(.opacity) } }
+            .motion(DS.highlight, value: loaded)
+    }
+
+    @ViewBuilder private var activity: some View {
+        if let progress = core.nodeTestProgress {
+            ThemeBar(fraction: Double(progress.done) / Double(max(1, progress.total)), fill: AccentRole.progress.color).frame(width: 96)
+            Text(verbatim: L("正在测试延迟 \(DisplayFormat.count(progress.done))/\(DisplayFormat.count(progress.total))"))
+        } else if !core.testingNodes.isEmpty {
+            ProgressView().controlSize(.mini)
+            Text(L("正在测试延迟"))
+        } else if core.loadingCatalog || core.updatingSubscriptions {
+            ProgressView().controlSize(.mini)
+            Text(L("正在读取订阅节点"))
+        } else if let failure = loadError ?? core.catalogError {
+            // Always visible here, also when the empty view leads with adding nodes.
+            Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.fill)
+            Text(verbatim: privacy.redact(core.catalogFailureText(failure))).appHelp(failure)
+        } else if let absence = core.coreAbsence {
+            CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
+        }
+    }
+
+    @ViewBuilder private func count(rows: [NodeRow], total: Int) -> some View {
         let counts = NodeVerdicts(rows.filter { !$0.record.isSubscription && PolicyRows.isMeasurable($0.record.reference) }.map(\.latency))
         let count = rows.count == total ? L("\(DisplayFormat.count(total)) 个节点")
             : L("显示 \(DisplayFormat.count(rows.count)) / \(DisplayFormat.count(total)) 个节点")
         // Only the exceptions, each a whole phrase for translation (9.2 5).
         let failed = counts.failed > 0 ? L("\(DisplayFormat.count(counts.failed)) 个失败") : nil
         let untested = counts.untested > 0 ? L("\(DisplayFormat.count(counts.untested)) 个未测试") : nil
-        return HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                if let progress = core.nodeTestProgress {
-                    ThemeBar(fraction: Double(progress.done) / Double(max(1, progress.total)), fill: AccentRole.progress.color).frame(width: 96)
-                    Text(verbatim: L("正在测试延迟 \(DisplayFormat.count(progress.done))/\(DisplayFormat.count(progress.total))"))
-                } else if !core.testingNodes.isEmpty {
-                    ProgressView().controlSize(.mini)
-                    Text(L("正在测试延迟"))
-                } else if core.loadingCatalog || core.updatingSubscriptions {
-                    ProgressView().controlSize(.mini)
-                    Text(L("正在读取订阅节点"))
-                } else if let failure = loadError ?? core.catalogError {
-                    // Always visible here, also when the empty view leads with adding nodes.
-                    Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.fill)
-                    Text(verbatim: privacy.redact(core.catalogFailureText(failure))).appHelp(failure)
-                } else if let absence = core.coreAbsence {
-                    CoreAbsenceStatus(absence: absence, starting: core.state == .starting)
+        if core.nodeTestProgress == nil, total > 0 {
+            // Narrow: what is going on gives way first, then the total; the exceptions stay.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    Text(verbatim: count)
+                    if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
+                    if let untested { Text(verbatim: untested) }
+                }
+                HStack(spacing: 12) {
+                    if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
+                    if let untested { Text(verbatim: untested) }
                 }
             }
-            .lineLimit(1)
-            if core.nodeTestProgress == nil, total > 0 {
-                // Narrow: what is going on gives way first, then the total; the exceptions stay.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        Text(verbatim: count)
-                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
-                        if let untested { Text(verbatim: untested) }
-                    }
-                    HStack(spacing: 12) {
-                        if let failed { Text(verbatim: failed).foregroundStyle(Verdict.problem.color) }
-                        if let untested { Text(verbatim: untested) }
-                    }
-                }
-                .lineLimit(1).layoutPriority(1)
-                .appHelp(L("双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口"))
-            }
+            .lineLimit(1).layoutPriority(1)
+            .appHelp(L("双击或按 Return 查看或编辑，右键测试延迟、用于策略组或设为全局出口"))
         }
-        .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
-        .accessibilityElement(children: .combine)
     }
 
     /// Every subscription a section is made for, also one with no node: the library's in its

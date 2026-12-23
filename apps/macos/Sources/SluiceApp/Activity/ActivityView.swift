@@ -66,7 +66,7 @@ struct ActivityView: View {
                         connections: core.activeConnections, stats: core.stats,
                         selection: $selection, inspection: inspection, filter: filter, live: live)
         .background(PageSearch(id: "activity", prompt: "筛选应用或出口", text: $filter))
-        .paneHeader { PaneHeader(title: "活动", inToolbar: true, column: ActivityColumns.widest) {} trailing: {} }
+        .paneHeader { PaneHeader(title: "活动", inToolbar: true) {} trailing: {} }
         // The exit flow reads live per-connection speeds: without this the core was never asked
         // for them here, and they stayed at zero.
         .onPageVisibility { visible in core.observeActiveConnections(visible, source: "activity") }
@@ -118,7 +118,7 @@ struct ActivityColumns: View {
                 if readings != nil { RunCard(stats: stats, filter: filter) }
             }
             .environment(\.activityCardWidth, max(0, min(width, Self.widest) - margin * 2))
-            .padding(.horizontal, margin).padding(.top, 8).padding(.bottom, 16)
+            .padding(.horizontal, margin).padding(.vertical, DS.cardPadding)
             .frame(maxWidth: Self.widest)
             .frame(maxWidth: .infinity)
         }

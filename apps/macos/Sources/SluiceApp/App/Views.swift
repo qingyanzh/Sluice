@@ -639,7 +639,7 @@ struct MainView: View {
         .modifier(WindowInspectorColumn(inspector: windowInspector))
         .environment(\.windowSidebar, sidebar)
         .environment(\.windowSearch, search)
-        .overlay { UndoToast() }
+        .overlay { UndoToast(page: pane) }
         // 显示 → the pages (⌘1…⌘5, 高级) and 命令面板 (⌘K) turn this window.
         .focusedSceneValue(\.windowCommands, windowCommands)
         .modifier(UndoMenuBridge())

@@ -126,6 +126,8 @@ enum DS {
     /// columns, units, read-only values, hints. Still above 4.5:1. The 2.1.8 ink between this
     /// and the title's (#454A52) is gone: with three near-black inks every line read alike.
     static let ink2 = tone(light: 0x646464, dark: 0xAAAAAA, contrast: (0x404040, 0xC8C8C8))
+    /// `ink2` on a selected row's wash, where it would fall under 4.5:1 in dark.
+    static let ink2Chosen = tone(light: 0x505058, dark: 0xC8CAD2, contrast: (0x303030, 0xE0E0E0))
     /// Empty and unavailable: a "—" with nothing behind it, a step not reached, a switch that is
     /// off (Duet's disabled rows measure #939393). Never for words that must be read.
     static let inkFaint = tone(light: 0x9B9B9B, dark: 0x6E6E6E, contrast: (0x6E6E6E, 0x9E9E9E))
@@ -240,14 +242,22 @@ enum DS {
         let alpha: CGFloat = DS.increasedContrast(a) ? 0.35 : 0.075
         return a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(alpha) : NSColor.black.withAlphaComponent(alpha)
     })
-    // MARK: Rows of a table on a card
-    static let rowStripe = Color(nsColor: rowTone(light: 0.038, dark: 0.042))
+    // MARK: Rows of a table
+    /// Between a table's titles and its first row, so a selected first row does not touch the line.
+    static let tableLead: CGFloat = 4
+    static let tableFooter: CGFloat = 28
+    /// The system sets a borderless menu's title in by this much (measured on macOS 27.2).
+    static let borderlessMenuInset: CGFloat = 3
+    /// A table's ground and every second row: the system's own pair, as Finder's list. In dark the
+    /// ground is deeper than the page's, so the inspector beside it stands forward.
+    static let tableGround = Color(nsColor: .alternatingContentBackgroundColors[0])
+    static let rowStripe = Color(nsColor: .alternatingContentBackgroundColors[1])
     static let rowHover = Color(nsColor: rowTone(light: 0.075, dark: 0.09))
     /// The selected row: a wash of the theme blue, so the row's own colours (a flag, a failure)
     /// stay readable; grey while the window is not in front, as the system's.
     static let rowSelected = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x7D / 255, green: 0xA2 / 255, blue: 1, alpha: 0.17)
-            : NSColor(srgbRed: 0x34 / 255, green: 0x64 / 255, blue: 0xC1 / 255, alpha: 0.11)
+        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor(srgbRed: 0x7D / 255, green: 0xA2 / 255, blue: 1, alpha: 0.27)
+            : NSColor(srgbRed: 0x34 / 255, green: 0x64 / 255, blue: 0xC1 / 255, alpha: 0.17)
     })
     static let rowSelectedIdle = Color(nsColor: rowTone(light: 0.085, dark: 0.10))
     private static func rowTone(light: CGFloat, dark: CGFloat) -> NSColor {
@@ -269,7 +279,6 @@ enum DS {
     /// uses a role name. No view writes a point size.
     static let display = Font.title2.weight(.semibold)          // 17: the one headline reading per screen
     static let toolbarTitle = Font.title3.weight(.semibold)     // 15: sheet and window titles, a table's groups
-    static let pageTitle = Font.title.weight(.semibold)         // 22: a page's name over its content (`PageTitleRow`)
     static let heading = Font.headline                          // 13 bold: section titles
     static let body = Font.body                                 // 13: tables, lists, buttons, forms
     static let bodyStrong = Font.body.weight(.medium)           // 13 medium: selection, named objects

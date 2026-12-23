@@ -39,10 +39,9 @@ struct CardRowMove<ID: Hashable> {
     let drop: (Set<ID>, Int) -> Void
 }
 
-/// The app's table: rows on a card (`onTableCard`), or edge to edge in the panel, with a stripe, hover and a wash of the theme blue for the
-/// selection, as the nodes page's (`NodesTable`), and nothing drawn below the last row. SwiftUI's
-/// `Table` offers none of these: its selection is a solid blue under white words and its stripes run
-/// on to the bottom of an almost empty page.
+/// The app's table: edge to edge on its page (`tablePage`), the system's stripes down to the bottom,
+/// and for the selection a wash of the theme blue, as the nodes page's (`NodesTable`). SwiftUI's
+/// `Table` selects in a solid blue under white words, which drowns a flag or a failure's red.
 ///
 /// The cells are the pages' own SwiftUI views; everything a row can do is handed in as closures.
 struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable {
@@ -112,6 +111,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
         table.rowHeight = parent.rowHeight
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets.top = DS.tableLead
         table.focusRingType = .none
         table.allowsMultipleSelection = parent.multiple
         table.allowsEmptySelection = true
@@ -249,7 +250,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
             .font(DS.body)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: column.trailing ? .trailing : .leading)
             .padding(.leading, index == 0 ? CardCell.edge : CardCell.inset).padding(.trailing, id == last ? CardCell.edge : CardCell.inset)
-            .environment(\.self, environment)))
+            .environment(\.self, environment)
+            .environment(\.rowChosen, table.isRowSelected(row))))
     }
 
     // MARK: the pointer
@@ -525,6 +527,7 @@ final class CardCell: NSTableCellView {
 
 /// The AppKit table under `CardTable`: keys, the pointer and the page's width, told to its owner.
 final class CardTableView: NSTableView {
+    override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     weak var owner: (any CardTableOwner)?
     private var pointerArea: NSTrackingArea?
     private var clipObservers: [NSObjectProtocol] = []
@@ -589,6 +592,7 @@ final class CardTableView: NSTableView {
 /// panel's requests and log): the row under the pointer is marked, the one that moves under it
 /// when the list is read again too.
 class HoverTableView: NSTableView {
+    override func drawBackground(inClipRect clipRect: NSRect) { super.drawBackground(inClipRect: clipRect); drawStripes(below: clipRect) }
     private weak var hovered: CardRowView?
     private var pointerArea: NSTrackingArea?
 
@@ -620,11 +624,44 @@ class HoverTableView: NSTableView {
     }
 }
 
+extension NSTableView {
+    /// The stripes go on below the last row, as the system's; a table with nothing in it has none.
+    /// Drawn here because the rows' own stripes are rounded (`CardRowView`).
+    func drawStripes(below clip: NSRect) {
+        guard numberOfRows > 0 else { return }
+        var y = rect(ofRow: numberOfRows - 1).maxY, odd = (rowView(atRow: numberOfRows - 1, makeIfNecessary: false) as? CardRowView)?.striped != true
+        NSColor(DS.rowStripe).setFill()
+        while y < clip.maxY {
+            if odd {
+                NSBezierPath(roundedRect: NSRect(x: DS.cardRowInset, y: y, width: bounds.width - 2 * DS.cardRowInset, height: rowHeight),
+                             xRadius: DS.controlRadius, yRadius: DS.controlRadius).fill()
+            }
+            y += rowHeight
+            odd.toggle()
+        }
+    }
+}
+
+/// The line under a table: at the left what is going on, at the right what the table holds.
+struct TableFooter<Status: View, Count: View>: View {
+    @ViewBuilder var status: Status
+    @ViewBuilder var count: Count
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: DS.gap) { status }
+            Spacer(minLength: 0)
+            HStack(spacing: DS.gap) { count }.layoutPriority(1)
+        }
+        .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1)
+        .padding(.horizontal, CardCell.edge)
+        .frame(height: DS.tableFooter)
+        .overlay(alignment: .top) { DS.hairline.frame(height: 1) }
+    }
+}
+
 extension View {
-    /// A table's place on its page: a card with the page's margins, on the page's ground.
-    func onTableCard(width: CGFloat) -> some View {
-        clipShape(RoundedRectangle(cornerRadius: DS.radius, style: .continuous))
-            .formCardSurface()
-            .padding(.horizontal, DS.pageMargin).padding(.bottom, DS.pageMargin)
+    /// A table that is its page: edge to edge, its footer under it.
+    func tablePage(@ViewBuilder status: () -> some View = { EmptyView() }, @ViewBuilder count: () -> some View) -> some View {
+        VStack(spacing: 0) { self; TableFooter(status: status, count: count) }.background(DS.tableGround)
     }
 }

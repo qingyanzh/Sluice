@@ -292,14 +292,9 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
     /// window, no row of controls in the page. Pages move here
     /// one by one.
     var inToolbar = false
-    /// The page's own column (a form's, the activity page's): its name starts where the cards do.
-    var column: CGFloat = .infinity
-    /// The page writes its name itself, with more beside it than `trailing` (the nodes page).
-    var titled = true
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
     @Environment(\.pageActive) private var pageActive
-    @Environment(\.pageWidth) private var pageWidth
     var body: some View {
         if compact {
             AdaptiveToolbar(spacing: 12) {
@@ -314,21 +309,11 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
             // page keeps its filters and actions as its first row, or hands them to the toolbar.
             Group {
                 if inToolbar {
-                    // The page declares its toolbar items itself (`PageToolbar`); its name and, at the
-                    // right, what it holds are over its content, on every page alike.
-                    Group {
-                        if titled {
-                            PageTitleRow(title: title) { HStack(spacing: DS.gap) { trailing }.font(DS.footnote).foregroundStyle(DS.ink2) }
-                                .padding(.horizontal, DS.pageMargin)
-                                .frame(maxWidth: column)
-                                .frame(maxWidth: .infinity)
-                                .background(PageSurface())
-                        } else { Color.clear.frame(height: 0) }
-                    }
-                    .toolbar(removing: pageActive ? .title : nil)
-                    // The toolbar keeps the system's own background. Hidden, to show the page's ground,
-                    // folding the sidebar held the app for three to six seconds on one page or
-                    // another (test VM, macOS 27.2): AppKit laid the window out again and again.
+                    // The page declares its toolbar items itself (`PageToolbar`). The toolbar keeps the
+                    // system's own title and background: hidden, to show the page's ground, folding the
+                    // sidebar held the app for three to six seconds on one page or another (test VM,
+                    // macOS 27.2): AppKit laid the window out again and again.
+                    Color.clear.frame(height: 0)
                 } else {
                     PageHeaderRow(hasLeading: Leading.self != EmptyView.self, hasActions: Trailing.self != EmptyView.self) { leading } actions: { trailing }
                 }
@@ -676,23 +661,6 @@ private struct WindowMaterial: NSViewRepresentable {
         view.blendingMode = .behindWindow
         view.state = .followsWindowActiveState
         return view
-    }
-}
-
-/// A page's name over its content, and what is going on at the right. A page that has it leaves its
-/// title out of the toolbar.
-struct PageTitleRow<Status: View>: View {
-    let title: String
-    @ViewBuilder var status: Status
-    static var height: CGFloat { 52 }
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(LocalizedStringKey(title)).font(DS.pageTitle).foregroundStyle(DS.ink).lineLimit(1).fixedSize()
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 12)
-            status
-        }
-        .frame(height: Self.height)
     }
 }
 

@@ -46,6 +46,7 @@ struct PolicyCurrentCell: View {
                     Text(verbatim: facts.compactCurrent).lineLimit(1).truncationMode(.tail)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, -DS.borderlessMenuInset)
                 // A borderless menu, as `SystemGlass`'s: it draws its title in the tint, so the name stays text colour,
                 // the selected row's on the selection.
                 .tint(OnSelection.ink(DS.ink, prominence))
@@ -67,7 +68,7 @@ struct PolicyCurrentCell: View {
 struct PolicyGroupCell: View {
     /// The group's facts (`PolicyGroupFacts`): the row only lays them out.
     let facts: PolicyGroupFacts
-    /// A narrow table: every row gives its exceptions as coloured dots (their words in the help
+    /// A narrow table: every row gives its exceptions as marks (their words in the help
     /// and the inspector), so the names keep the room.
     var compact = false
     @Environment(\.backgroundProminence) private var prominence
@@ -80,17 +81,17 @@ struct PolicyGroupCell: View {
         // One run of text (the selected row's text colour on the selection).
         let full = Text("\(coloured(details, DS.ink2))\(exceptionRun(parts, leading: true))\(coloured(tail, DS.ink2))" as LocalizedStringKey)
         let exceptionsOnly = exceptionRun(parts, leading: false)
-        let name = Text(verbatim: facts.title).font(DS.groupTitle).cellForeground(DS.ink).lineLimit(1)
+        let name = Text(verbatim: facts.title).font(DS.bodyStrong).cellForeground(DS.ink).lineLimit(1)
         HStack(spacing: DS.inline) {
             ObjectSymbol(symbol: PolicyGroupKind.icon(facts.type))
-            // The description gives way whole; then the exceptions become dots and the name is cut
+            // The description gives way whole; then the exceptions become marks and the name is cut
             // from the middle (the last form ViewThatFits falls back to). The exceptions stay in
             // colour: they are what the row is for when narrow.
             if compact {
                 HStack(spacing: DS.inline) {
                     name.truncationMode(.middle)
                     ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                        Circle().fill(part.verdict.fill).frame(width: 6, height: 6).accessibilityLabel(Text(verbatim: part.text))
+                        Image(systemName: part.verdict.mark).font(DS.footnote).foregroundStyle(part.verdict.fill).accessibilityLabel(Text(verbatim: part.text))
                     }
                 }
             } else {
@@ -104,7 +105,7 @@ struct PolicyGroupCell: View {
                 }
             }
         }
-        .appHelp([subscriptionNodeLabel(facts.name), details, facts.usage?.sentence, facts.problem?.detail].compactMap { $0 }.joined(separator: "\n"))
+        .appHelp(([subscriptionNodeLabel(facts.name), details, facts.usage?.sentence, facts.problem?.detail].compactMap { $0 } + facts.exceptions.map(\.text)).joined(separator: "\n"))
         .accessibilityElement(children: .combine)
     }
 

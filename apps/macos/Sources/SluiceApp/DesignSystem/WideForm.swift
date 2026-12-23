@@ -15,7 +15,7 @@ struct WideForm<Content: View>: View {
                     WideSectionCard(section: section)
                 }
             }
-            .padding(.horizontal, DS.pageMargin).padding(.top, 4).padding(.bottom, DS.wideGap)
+            .padding(.horizontal, DS.pageMargin).padding(.top, DS.cardPadding).padding(.bottom, DS.wideGap)
             .frame(maxWidth: DS.formMaxWidth)
             .frame(maxWidth: .infinity)
         }
