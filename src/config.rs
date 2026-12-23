@@ -6,9 +6,11 @@ use std::collections::HashMap;
 
 mod group;
 mod proxy;
+mod surge;
 
 pub use group::*;
 pub use proxy::*;
+pub(crate) use surge::{underlying_proxy, without_comment};
 
 #[derive(Debug, Default)]
 pub struct General {
