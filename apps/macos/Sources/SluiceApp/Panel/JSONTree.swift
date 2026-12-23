@@ -1,5 +1,40 @@
 import SwiftUI
 
+/// Where a JSON tree holds what is searched, found in one pass over every value: which match and
+/// which have a match under them, by their place in reading order.
+struct JSONTreeSearch: Sendable {
+    let query: String
+    /// Matches at most, as in a text (`CodeText.limit`); past it nothing more is opened.
+    let count: Int
+    fileprivate let matches: [Bool], holds: [Bool]
+    /// How many places a value takes with everything under it.
+    fileprivate let sizes: [Int32]
+
+    /// Nil when the task it runs in was cancelled: the next letter is typed.
+    init?(_ root: JSONNode, query: String) {
+        var matches: [Bool] = [], holds: [Bool] = [], sizes: [Int32] = [], count = 0, stopped = false
+        func visit(_ label: String?, _ node: JSONNode) -> Bool {
+            let place = matches.count
+            if place & 0xFFF == 0, Task.isCancelled { stopped = true }
+            guard !stopped else { return false }
+            let found = count < CodeText.limit && (label?.localizedCaseInsensitiveContains(query) == true || (!node.isContainer && node.summary.localizedCaseInsensitiveContains(query)))
+            if found { count += 1 }
+            matches.append(found); holds.append(false); sizes.append(1)
+            var under = false
+            switch node {
+            case .object(let members): for member in members where visit(member.key, member.value) { under = true }
+            case .array(let items): for (index, item) in items.enumerated() where visit(String(index), item) { under = true }
+            default: break
+            }
+            holds[place] = under; sizes[place] = Int32(matches.count - place)
+            return found || under
+        }
+        _ = visit(nil, root)
+        guard !stopped else { return nil }
+        self.query = query; self.count = count; self.matches = matches; self.holds = holds; self.sizes = sizes
+    }
+}
+
 /// The rows of a JSON tree as drawn: a pure function of the value, what is open and what is searched.
 struct JSONTreeRow: Identifiable, Equatable {
     /// The way to it from the root ("/items/0/name"), its members' names escaped; a name repeated in
@@ -15,21 +50,16 @@ struct JSONTreeRow: Identifiable, Equatable {
     /// Everything two levels deep is open at first, unless a level is long.
     static func startsOpen(_ node: JSONNode, depth: Int) -> Bool { depth == 0 || (depth < 3 && node.children.count <= 50) }
 
-    static func rows(of root: JSONNode, toggled: Set<String>, query: String) -> [JSONTreeRow] {
+    static func rows(of root: JSONNode, toggled: Set<String>, search: JSONTreeSearch? = nil) -> [JSONTreeRow] {
         var out: [JSONTreeRow] = []
-        // What holds a match is open while searching, whatever was closed.
-        func holds(_ node: JSONNode) -> Bool { node.children.contains { matches($0.label, $0.value) || holds($0.value) } }
-        func matches(_ label: String?, _ node: JSONNode) -> Bool {
-            guard !query.isEmpty else { return false }
-            return label?.localizedCaseInsensitiveContains(query) == true || (!node.isContainer && node.summary.localizedCaseInsensitiveContains(query))
-        }
-        func add(_ node: JSONNode, _ label: String?, _ id: String, _ depth: Int) {
+        func add(_ node: JSONNode, _ label: String?, _ id: String, _ depth: Int, _ place: Int) {
             let children = node.children
-            let open = children.isEmpty ? nil : (startsOpen(node, depth: depth) != toggled.contains(id)) || (!query.isEmpty && holds(node))
-            out.append(JSONTreeRow(id: id, depth: depth, label: label, value: node, open: open, matches: matches(label, node)))
+            // What holds a match is open while searching, whatever was closed.
+            let open = children.isEmpty ? nil : (startsOpen(node, depth: depth) != toggled.contains(id)) || search?.holds[place] == true
+            out.append(JSONTreeRow(id: id, depth: depth, label: label, value: node, open: open, matches: search?.matches[place] == true))
             guard open == true else { return }
             // Protocol Buffers repeat a field for each item of a list, and JSON does not forbid it.
-            var seen: [String: Int] = [:]
+            var seen: [String: Int] = [:], next = place + 1
             let repeats = if case .object = node { true } else { false }
             for child in children {
                 var step = child.label.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")
@@ -38,10 +68,11 @@ struct JSONTreeRow: Identifiable, Equatable {
                     seen[child.label] = times
                     if times > 1 { step += "~#\(times)" }
                 }
-                add(child.value, child.label, id + "/" + step, depth + 1)
+                add(child.value, child.label, id + "/" + step, depth + 1, next)
+                if let search { next += Int(search.sizes[next]) }
             }
         }
-        add(root, nil, "", 0)
+        add(root, nil, "", 0, 0)
         return out
     }
 }
@@ -62,15 +93,28 @@ extension JSONNode {
 /// colour by type, which in this app is a verdict's.
 struct JSONTree: View {
     let root: JSONNode
+    /// Another number for another `root`: comparing two trees of megabytes takes long.
+    var version = 0
+    /// The rows it opens on, when whoever read the body has them.
+    var opening: [JSONTreeRow]?
     let query: String
     /// The match brought into view, counted over all of them.
     let current: Int
     @Binding var matches: Int
     @State private var toggled: Set<String> = []
+    /// Kept, not made while drawing: the rows of a long list take longer than a frame.
+    @State private var rows: [JSONTreeRow] = []
+    @State private var found: [String] = []
+    /// The search the rows show; the last one stays until the next is done.
+    @State private var search: JSONTreeSearch?
+    @State private var searches = 0
+
+    private struct Asked: Equatable { let version: Int, query: String }
+    private struct Goal: Equatable { let searches: Int, current: Int }
+    /// People type on: a search starts once they stop for this long.
+    private static let pause = Duration.milliseconds(150)
 
     var body: some View {
-        let rows = JSONTreeRow.rows(of: root, toggled: toggled, query: query)
-        let found = rows.filter(\.matches).map(\.id)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -78,16 +122,43 @@ struct JSONTree: View {
                 }
                 .padding(.vertical, 8).padding(.horizontal, 12)
             }
-            .onChange(of: found, initial: true) { _, found in matches = found.count }
-            // Rows not drawn yet have a guessed height, so a far jump lands beside its row: once
-            // more when those around it are laid out.
-            .task(id: current) {
-                guard current > 0, found.indices.contains(current) else { return }
+            .onChange(of: version, initial: true) {
+                search = nil
+                if toggled.isEmpty, let opening { show(opening) } else { show() }
+            }
+            .task(id: Asked(version: version, query: query)) { await look() }
+            // Rows not drawn yet have a guessed height, so a far jump lands beside its row: once more
+            // when those around it are laid out.
+            .task(id: Goal(searches: searches, current: current)) {
+                guard search != nil, current > 0, found.indices.contains(current) else { return }
                 proxy.scrollTo(found[current], anchor: .center)
                 do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
+                guard found.indices.contains(current) else { return }
                 proxy.scrollTo(found[current], anchor: .center)
             }
         }
+    }
+
+    private func show(_ made: [JSONTreeRow]? = nil) {
+        rows = made ?? JSONTreeRow.rows(of: root, toggled: toggled, search: search)
+        found = search == nil ? [] : rows.filter(\.matches).map(\.id)
+    }
+
+    private func look() async {
+        guard !query.isEmpty else {
+            if search != nil { search = nil; show() }
+            matches = 0
+            return
+        }
+        do { try await Task.sleep(for: Self.pause) } catch { return }
+        let work = Task.detached(priority: .userInitiated) { [root, query, toggled] in
+            JSONTreeSearch(root, query: query).map { (search: $0, rows: JSONTreeRow.rows(of: root, toggled: toggled, search: $0)) }
+        }
+        let before = toggled
+        guard let done = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() }), !Task.isCancelled else { return }
+        search = done.search
+        show(before == toggled ? done.rows : nil)
+        searches += 1; matches = done.search.count
     }
 
     private func line(_ row: JSONTreeRow, isCurrent: Bool) -> some View {
@@ -118,5 +189,8 @@ struct JSONTree: View {
         set.set(.copyKey, enabled: row.label != nil) { copyText(row.label ?? "") }
         return set
     }
-    private func toggle(_ id: String) { if toggled.contains(id) { toggled.remove(id) } else { toggled.insert(id) } }
+    private func toggle(_ id: String) {
+        if toggled.contains(id) { toggled.remove(id) } else { toggled.insert(id) }
+        show()
+    }
 }

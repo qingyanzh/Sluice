@@ -3142,9 +3142,23 @@
         [
           "async",
           "add",
-          ".task(id: current) {",
+          ".task(id: Asked(version: version, query: query)) { await look() }",
           1,
-          "3ff02e7e31d913502c5bb5b9eb18e59c2700e596628ad2218a1bd18bdd5491fc"
+          "92a5403e29b7b6eb976d98def784ba502cc9a35e4654c54e4490e6a2289af59c"
+        ],
+        [
+          "async",
+          "add",
+          ".task(id: Goal(searches: searches, current: current)) {",
+          1,
+          "910acc552ab5c57dacc831aa09e2df86992f37a4874d1cfd27d19598f8a81219"
+        ],
+        [
+          "async",
+          "look",
+          "let work = Task.detached(priority: .userInitiated) { [root, query, toggled] in",
+          1,
+          "6a95d1b5aa2e13a2ad7f8b564934901474cdb4d64995f6d4646922301459f01c"
         ]
       ]
     },
