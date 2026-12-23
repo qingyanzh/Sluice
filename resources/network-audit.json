@@ -3745,13 +3745,6 @@
       "sites": [
         [
           "async",
-          "file",
-          ".task(id: \"\\(core.configPath)|\\(core.reloading)|\\(core.state)|\\(core.configRevision)\") { if !core.reloading { reload() } }",
-          1,
-          "f0a12d105b34de8bd94ce0dc86ddbeb484c228935d2c0b869757e51d3d8c875c"
-        ],
-        [
-          "async",
           "reload",
           "Task { error = await change(); busy = false; reload() }",
           1,

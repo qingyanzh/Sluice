@@ -695,6 +695,8 @@ struct TableFooter<Status: View, Count: View>: View {
 extension View {
     /// A table that is its page: edge to edge, its footer under it.
     func tablePage(@ViewBuilder status: () -> some View = { EmptyView() }, @ViewBuilder count: () -> some View) -> some View {
-        VStack(spacing: 0) { self; TableFooter(status: status, count: count) }.background(DS.tableGround)
+        // The clip is one steady view round the table: without it SwiftUI took the table out of the
+        // window and put it back at every page switch (test VM, macOS 27.2).
+        VStack(spacing: 0) { self; TableFooter(status: status, count: count) }.background(DS.tableGround).clipped()
     }
 }

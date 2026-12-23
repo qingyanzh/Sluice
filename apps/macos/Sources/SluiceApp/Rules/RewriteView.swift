@@ -54,7 +54,9 @@ struct RewriteView: View {
             case .test: RewriteTestSheet()
             }
         }
-        .task(id: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
+        // Read as the page appears, so it is drawn once, with its rows; then after each change.
+        .onAppear { reload() }
+        .onChange(of: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
         // Trusting happens in Keychain Access: read again when people come back.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in certificate = certificateState() }
         .onChange(of: decryptionShown) { _, open in if !open { reload() } }
