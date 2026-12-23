@@ -103,3 +103,26 @@ async fn every_endpoint_answers() {
     let open: serde_json::Value = serde_json::from_str(&open).unwrap();
     assert_eq!(open.as_object().unwrap().keys().collect::<Vec<_>>(), ["pid", "ready"], "without the token only that it runs");
 }
+
+/// A request read before a reload swapped routers in changed the router being replaced: it was
+/// answered 200 and nothing happened.
+#[tokio::test]
+async fn a_choice_made_during_a_reload_reaches_the_router_in_use() {
+    let dir = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-choice-reload-{}", rand::random::<u64>())));
+    std::fs::create_dir_all(&*dir).unwrap();
+    std::fs::write(dir.join("job.js"), "$done()").unwrap();
+    let path = dir.join("test.conf").to_string_lossy().into_owned();
+    std::fs::write(&path, PROFILE).unwrap();
+    let cfg = crate::config::Config::parse(PROFILE).unwrap();
+    let reloader = Reloader::start(Router::new(&cfg).unwrap(), &cfg, &path);
+    let before = reloader.handle.current();
+    reloader.reload("test").await.unwrap();
+    assert!(!Arc::ptr_eq(&before, &reloader.handle.current()));
+    for (path, query) in [("/v1/mode", "set=global"), ("/v1/global", "select=A"), ("/v1/scripts/job/enabled", "enabled=false")] {
+        let (status, body) = answer("POST", path, query, true, before.clone(), reloader.clone()).await.unwrap();
+        assert_eq!(status, "200 OK", "{path}: {body}");
+    }
+    let live = reloader.handle.current();
+    assert_eq!((live.mode(), live.global_policy().as_str()), (Mode::Global, "A"));
+    assert!(!live.scripts.is_enabled(&live.scripts.scripts[0]));
+}

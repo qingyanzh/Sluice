@@ -395,6 +395,13 @@ impl Reloader {
         Ok(())
     }
 
+    /// Changes the router in use (its mode, the global exit), not one a reload is replacing:
+    /// what a reload carries over is read and swapped in under the same lock.
+    pub async fn on_live<T>(&self, change: impl FnOnce(&Router) -> T) -> T {
+        let _one_at_a_time = self.lock.lock().await;
+        change(&self.handle.current())
+    }
+
     /// Rebuilds from the config file and swaps the new router in; on error the
     /// current one stays. Returns a short summary.
     pub async fn reload(&self, reason: &str) -> Result<String> {
