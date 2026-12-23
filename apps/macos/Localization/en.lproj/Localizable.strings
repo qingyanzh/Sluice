@@ -4491,3 +4491,4 @@
 "放弃未保存的源码" = "Discard unsaved source?";
 "放弃并载入" = "Discard and Load";
 "将载入“%@”，编辑器中未保存的源码将丢失" = "“%@” will be loaded and the unsaved source in the editor will be lost";
+"已切换到其他配置，脚本未保存。切换回“%@”后再保存" = "Another profile is in use now, so the script was not saved. Switch back to “%@” to save it";

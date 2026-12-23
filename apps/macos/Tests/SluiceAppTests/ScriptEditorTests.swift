@@ -170,6 +170,8 @@ final class ScriptTrialTests: XCTestCase {
         /// What the person does while the script is being checked, and while the profile is being saved.
         var whileChecking: (() -> Void)?
         var whileSaving: (() -> Void)?
+        /// The profile in use; nil is the one the script belongs to.
+        var switched: String?
         init(_ text: String) throws {
             folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -181,7 +183,7 @@ final class ScriptTrialTests: XCTestCase {
         func write(_ name: String, _ text: String) throws { try text.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
         var services: ScriptEditorServices {
             ScriptEditorServices(
-                profile: profile.path, readConfig: { self.text }, names: { Set(ScriptProfile.entries(in: self.text).map(\.name)) },
+                profile: profile.path, current: { self.switched ?? self.profile.path }, readConfig: { self.text }, names: { Set(ScriptProfile.entries(in: self.text).map(\.name)) },
                 check: { _, _ in self.whileChecking?(); return self.check }, trial: { _, _, _, _, _ in throw APIError(message: "unused") },
                 save: { text, over, undo in
                     self.whileSaving?()
@@ -293,6 +295,45 @@ final class ScriptTrialTests: XCTestCase {
         let refused = await model.save()
         XCTAssertFalse(refused)
         XCTAssertNil(app.file("c.js"))
+    }
+
+    /// The menu bar can switch profiles while the editor is open, even to a copy that reads the same.
+    func testNothingIsSavedIntoAnotherProfile() async throws {
+        let app = try App(one)
+        try app.write("a.js", "one")
+        for before in [true, false] {
+            let model = await app.model(.profile("A"))
+            model.source = "two"; model.script["timeout"] = "9"
+            if before { app.switched = "/other.conf" } else { app.whileChecking = { app.switched = "/other.conf" } }
+            var saved = await model.save()
+            XCTAssertFalse(saved)
+            XCTAssertTrue(model.failure?.contains("“p”") == true, model.failure ?? "no reason given")
+            XCTAssertEqual([app.file("a.js"), app.text], ["one", one])
+            XCTAssertTrue(app.undos.isEmpty && app.reloads == 0)
+            XCTAssertTrue(model.dirty, "the edits stay")
+            app.switched = nil; app.whileChecking = nil
+            if !before {
+                saved = await model.save()
+                XCTAssertTrue(saved)
+                XCTAssertEqual(app.file("a.js"), "two")
+            }
+        }
+    }
+
+    /// The app's own services: they read the profile the editor opened on, and know which is in use.
+    func testTheEditorKeepsToItsProfile() throws {
+        let app = try App(one)
+        try app.write("other.conf", "[Rule]\nFINAL,DIRECT\n")
+        let suite = "ScriptEditorModelTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(app.profile.path, forKey: "configPath")
+        let core = Core(defaults: defaults, profilesDirectory: app.folder.appendingPathComponent("profiles"), discoverExisting: false)
+        core.configPath = app.profile.path
+        let services = ScriptEditorServices.live(core)
+        core.configPath = app.folder.appendingPathComponent("other.conf").path
+        XCTAssertEqual(services.readConfig(), one)
+        XCTAssertNotEqual(services.current(), services.profile)
     }
 
     func testAChosenFileReplacesUnsavedSourceOnlyWhenAsked() async throws {

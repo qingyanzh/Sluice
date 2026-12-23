@@ -21,7 +21,11 @@ struct ScriptEditorRequest: Identifiable, Equatable {
 
 /// What the editor needs of the app, so its rules are tested without a core.
 @MainActor struct ScriptEditorServices {
+    /// The profile the script belongs to: the one in use when the editor opened.
     var profile: String
+    /// The profile in use now, which the menu bar can change while the editor is open.
+    var current: () -> String
+    /// The text of `profile`, whichever is in use.
     var readConfig: () -> String
     /// Every script's name, a module's too.
     var names: () -> Set<String>
@@ -34,9 +38,11 @@ struct ScriptEditorRequest: Identifiable, Equatable {
     var remoteSource: (_ name: String) async throws -> String?
 
     static func live(_ core: Core) -> ScriptEditorServices {
-        ScriptEditorServices(
-            profile: core.configPath, readConfig: { core.readConfig() },
-            names: { Set(core.scriptStatus.map(\.name)).union(ScriptProfile.entries(in: core.readConfig()).map(\.name)) },
+        let profile = core.configPath
+        let read = { (try? String(contentsOfFile: profile, encoding: .utf8)) ?? "" }
+        return ScriptEditorServices(
+            profile: profile, current: { core.configPath }, readConfig: read,
+            names: { Set(core.scriptStatus.map(\.name)).union(ScriptProfile.entries(in: read()).map(\.name)) },
             check: { await core.checkScript($0, source: $1) },
             trial: { try await core.tryScript($0, source: $1, sample: $2, network: $3, limit: $4) },
             save: { text, over, undo in
@@ -342,6 +348,12 @@ struct ScriptEditorRequest: Identifiable, Equatable {
             return false
         }
         stoppedAtSyntax = false
+        // Saving goes to the profile in use, which another one may have become meanwhile.
+        guard services.current() == services.profile else {
+            let name = URL(fileURLWithPath: services.profile).deletingPathExtension().lastPathComponent
+            failure = String(format: L("已切换到其他配置，脚本未保存。切换回“%@”后再保存"), name)
+            return false
+        }
 
         var entry = script
         entry.name = entry.name.trimmingCharacters(in: .whitespaces)

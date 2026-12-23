@@ -38,7 +38,7 @@ import SwiftUI
         """.write(to: profile, atomically: true, encoding: .utf8)
         try source.write(to: folder.appendingPathComponent("feed.js"), atomically: true, encoding: .utf8)
         let text = try String(contentsOf: profile, encoding: .utf8)
-        return ScriptEditorServices(profile: profile.path, readConfig: { text }, names: { ["首页去推广"] }, check: { _, _ in check },
+        return ScriptEditorServices(profile: profile.path, current: { profile.path }, readConfig: { text }, names: { ["首页去推广"] }, check: { _, _ in check },
                                     trial: { _, _, _, _, _ in try ScriptTrial.decode(Data(trial.utf8)) }, save: { _, _, _ in nil }, reload: { nil }, remoteSource: { _ in nil })
     }
     private static func model(_ services: ScriptEditorServices) -> ScriptEditorModel {
@@ -77,7 +77,7 @@ import SwiftUI
         return ScriptEditorSheet(model: model(try services(in: folder)), output: .runs, side: .sample, runs: runs)
     }
     static func new(in folder: URL) -> ScriptEditorSheet {
-        let services = ScriptEditorServices(profile: folder.appendingPathComponent("none.conf").path, readConfig: { "" }, names: { [] },
+        let services = ScriptEditorServices(profile: folder.appendingPathComponent("none.conf").path, current: { folder.appendingPathComponent("none.conf").path }, readConfig: { "" }, names: { [] },
                                             check: { _, _ in ScriptCheck(next_ms: 1_798_020_000_000) }, trial: { _, _, _, _, _ in throw CancellationError() },
                                             save: { _, _, _ in nil }, reload: { nil }, remoteSource: { _ in nil })
         return ScriptEditorSheet(model: ScriptEditorModel(ScriptEditorRequest(subject: .new(.cron)), services: services))
