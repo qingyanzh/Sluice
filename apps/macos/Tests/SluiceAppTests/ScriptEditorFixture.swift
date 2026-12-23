@@ -84,9 +84,11 @@ import SwiftUI
     }
 
     /// The page over a profile with scripts of several kinds, one of them off.
-    static func core(in folder: URL) throws -> Core {
-        let profile = folder.appendingPathComponent("page.conf")
+    static func core(in folder: URL, scripting: Bool = true) throws -> Core {
+        let profile = folder.appendingPathComponent(scripting ? "page.conf" : "off.conf")
         try """
+        [General]
+        scripting = \(scripting)
         [Script]
         首页去推广 = type=http-response, pattern="^https://api\\.example\\.com/v2/feed(\\?|$)", script-path=scripts/feed.js, requires-body=true
         签到 = type=cron, cronexp=0 9 * * *, script-path=https://example.com/checkin.js
@@ -98,7 +100,7 @@ import SwiftUI
         let suite = "ScriptsPage.\(UUID().uuidString)"
         let own = UserDefaults(suiteName: suite)!
         own.set(profile.path, forKey: "configPath")
-        let core = Core(defaults: own, profilesDirectory: folder.appendingPathComponent("page-profiles"), discoverExisting: false)
+        let core = Core(defaults: own, profilesDirectory: folder.appendingPathComponent(scripting ? "page-profiles" : "off-profiles"), discoverExisting: false)
         own.removePersistentDomain(forName: suite)
         return core
     }

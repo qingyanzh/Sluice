@@ -32,6 +32,10 @@ struct CoreProblem: Codable, Equatable, Hashable {
         return try? JSONDecoder().decode(CoreProblem.self, from: Data(line.dropFirst(Self.fatalPrefix.count).utf8))
     }
     static let fatalPrefix = "@problem "
+    /// The problem a failure's text carries, among its other lines.
+    static func said(in text: String) -> CoreProblem? {
+        text.split(separator: "\n").lazy.compactMap { fatal(fromLine: String($0)) }.first
+    }
 }
 
 /// Something to tell the person: one code, its words and at most one action. Built only by
@@ -57,7 +61,7 @@ struct AppNotice: Equatable {
     var key: String { "\(code.rawValue)|\(subject ?? "")" }
     /// The detail block: the fields, then the raw error.
     var detail: String? {
-        let lines = fields.map { "\($0.label)：\($0.value)" } + (raw.map { [L("原始错误") + "：" + Self.collapsed($0)] } ?? [])
+        let lines = fields.map { "\($0.label)：\($0.value)" } + (raw.map { [L("原始错误") + "：" + Self.collapsed(NoticeCatalog.peopleLines($0))] } ?? [])
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 

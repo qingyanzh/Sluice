@@ -232,7 +232,8 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         } else if source == disk {
             self.base = disk; conflict = nil
         } else {
-            conflict = .changed
+            // What was said before (the last change was loaded) is no longer so.
+            conflict = .changed; note = nil
         }
     }
     func takeDisk() { readFile(); note = nil }

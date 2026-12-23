@@ -43,7 +43,12 @@ struct WindowVisibilityObserver: NSViewRepresentable {
                     observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
                         let closing = note.name == NSWindow.willCloseNotification
                         MainActor.assumeIsolated {
-                            if closing { self?.changed(false) } else { self?.reportVisibility() }
+                            guard closing else { self?.reportVisibility(); return }
+                            // SwiftUI then takes the toolbar away; with the keyboard still in it (its
+                            // search, a view's button) AppKit lays the window out within that very
+                            // layout and stops the app (⌘W in the panel, macOS 27.2).
+                            self?.window?.makeFirstResponder(nil)
+                            self?.changed(false)
                         }
                     })
                 }

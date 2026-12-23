@@ -4499,3 +4499,12 @@
 "%@ 不是主机名" = "%@ is not a host name";
 "显示 %@ / %@ 条重写" = "Showing %@ of %@ rewrites";
 "显示 %@ / %@ 个应用" = "Showing %@ of %@ apps";
+"全部脚本已停用" = "All scripts are off";
+"所有脚本均不运行，包括来自模块的脚本。各脚本的开关保留，启用后按开关运行" = "No script runs, including those from modules. Each script keeps its own switch and follows it once scripts are on again";
+"配置已恢复，但未能启用「%@」" = "The profiles were restored, but “%@” could not be opened";
+"配置包中没有能通过检查的配置，未作任何修改" = "No profile in the bundle passes the check; nothing was changed";
+"以下配置未通过检查，将原样恢复，修正后才能启用：" = "These profiles do not pass the check. They are restored as they are and can be used once corrected:";
+"导出时使用的「%@」不能启用，恢复后改用「%@」" = "“%1$@”, in use when the bundle was made, cannot be used; “%2$@” is opened instead";
+"以下配置未通过检查，已原样放入配置包，恢复后需修正才能启用：" = "These profiles do not pass the check. They are in the bundle as they are and need correcting before they can be used:";
+"配置包已导出，%lld 份配置未通过检查" = "Bundle exported; %lld profiles do not pass the check";
+"配置包已导出，1 份配置未通过检查" = "Bundle exported; 1 profile does not pass the check";

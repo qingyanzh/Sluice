@@ -86,7 +86,7 @@ async fn a_trial_leaves_no_trace() {
         "{out}"
     );
     assert_eq!(out["writes"], json!([{"key": "k", "value": "tried"}]));
-    assert_eq!(out["requests"], json!([{"method": "GET", "url": "https://example.com/x", "sent": false}]));
+    assert_eq!(out["requests"], json!([{"method": "GET", "url": "https://example.com/x", "sent": false, "error": "network access is off in this trial run"}]));
     assert_eq!(out["changes"].as_array().unwrap().len(), 2);
     assert_eq!(out["notifications"][0]["title"], "trial-title");
     let check: Request = serde_json::from_value(json!({"script": line, "source": "$done({k: $persistentStore.read('k')});"})).unwrap();
@@ -95,6 +95,25 @@ async fn a_trial_leaves_no_trace() {
     assert_eq!(router.mode().name(), "rule");
     assert!(!events::notifications().as_array().unwrap().iter().any(|n| n["title"] == "trial-title"));
     assert_eq!(host.runs("job").unwrap().as_array().unwrap().len(), 1, "only the real run is on record");
+}
+
+/// With the network allowed, a request the kernel refuses did not go out.
+#[tokio::test]
+async fn a_refused_request_is_not_called_sent() {
+    let router = Arc::new(Router::new(&crate::config::Config::parse("[Rule]\nFINAL,DIRECT\n").unwrap()).unwrap());
+    router.scripts.bind(&router);
+    let request: Request = serde_json::from_value(json!({
+        "script": "job = type=dns,script-path=try.js",
+        "source": "$httpClient.get('http://127.0.0.1:9/x', (error) => $done({address: '192.0.2.1'}));",
+        "sample": {"host": "a.example"}, "network": true,
+    }))
+    .unwrap();
+    let out = router.scripts.trial(&request, std::path::Path::new("/")).await.unwrap();
+    assert_eq!(
+        out["requests"],
+        json!([{"method": "GET", "url": "http://127.0.0.1:9/x", "sent": false, "error": "script target is loopback, link-local or reserved"}]),
+        "{out}"
+    );
 }
 
 #[tokio::test]

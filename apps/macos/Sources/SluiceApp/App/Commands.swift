@@ -572,10 +572,10 @@ extension Core {
             if let show = AppWindows.showPane { show(nil) }
         }
         set.set(.restoreBundle, enabled: canChangeProfile) { [self] in
-            Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L("从配置包恢复"), message: error) } }
+            Task { await ProfileBundle.restoreInteractively(core: self) }
         }
         set.set(.exportBundle) { [self] in
-            Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L("导出配置包"), message: error) } }
+            Task { await ProfileBundle.exportInteractively(core: self) }
         }
         set.set(.exportDiagnostics, enabled: !DiagnosticsExporter.shared.state.isExporting) { [self] in
             Task { if let error = await exportDiagnostics() { fail(L("导出诊断信息"), message: error) } }
@@ -601,7 +601,7 @@ extension Core {
             if let show = AppWindows.showPane { show(nil) }
         }
         set.set(.find) {
-            guard let window = NSApp.keyWindow, let field = SearchFieldFinder.first(in: window) else { return }
+            guard let window = NSApp.keyWindow, !SourceTextView.find(in: window), let field = SearchFieldFinder.first(in: window) else { return }
             window.makeFirstResponder(field)
         }
         return set

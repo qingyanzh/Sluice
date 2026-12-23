@@ -125,6 +125,15 @@ final class ScriptTrialTests: XCTestCase {
         XCTAssertEqual(large.script["max-size"], "4000000")
     }
 
+    /// A request the kernel refused did not go out, and the line says why.
+    @MainActor func testARefusedRequestIsNotCalledSent() throws {
+        func line(_ json: String) throws -> String { ScriptResultPane.words(try JSONDecoder().decode(ScriptTrial.Attempt.self, from: Data(json.utf8))) }
+        XCTAssertEqual(try line(#"{"method":"GET","url":"http://a.test/","sent":false,"error":"script target is loopback, link-local or reserved"}"#),
+                       "GET http://a.test/ · 未发出 · 脚本不能访问本机、链路本地或保留地址")
+        XCTAssertEqual(try line(#"{"method":"GET","url":"http://a.test/","sent":true,"error":null}"#), "GET http://a.test/ · 已发出")
+        XCTAssertEqual(try line(#"{"method":"GET","url":"http://a.test/","sent":true}"#), "GET http://a.test/ · 已发出", "an older core")
+    }
+
     func testASampleSaysWhichFieldCannotBeRead() {
         var sample = ScriptSample()
         XCTAssertNil(sample.problem(for: .httpResponse))
@@ -366,8 +375,12 @@ final class ScriptTrialTests: XCTestCase {
         try app.write("a.js", "theirs")
         model.compareWithDisk()
         XCTAssertEqual(model.source, "theirs", "nothing edited here: taken as it is")
+        XCTAssertNotNil(model.note, "said that it was loaded")
         model.source = "mine"
         try app.write("a.js", "theirs again")
+        model.compareWithDisk()
+        XCTAssertEqual(model.conflict, .changed)
+        XCTAssertNil(model.note, "only the latest is said: this time nothing was loaded")
         var saved = await model.save()
         XCTAssertFalse(saved)
         XCTAssertEqual(model.conflict, .changed)
@@ -479,6 +492,31 @@ final class ScriptCoreTests: XCTestCase {
         guard case .fromRequest(let made) = core.requestedScript?.subject else { return XCTFail("nothing to open") }
         XCTAssertEqual(made.sample.url, "https://a.example/b")
         XCTAssertEqual(made.script.kind, .httpRequest)
+    }
+
+    /// All scripts switched off: the page says so above them, and none reads as on.
+    @MainActor func testScriptsSwitchedOffTogetherAreSeenToBeOff() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? { view as? T ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first }
+        /// How far down the page the list begins.
+        func listTop(scripting: Bool) throws -> CGFloat {
+            let place = folder.appendingPathComponent("\(scripting)")
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+            let core = try ScriptEditorFixture.core(in: place, scripting: scripting)
+            let window = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 820, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: ScriptsView().environment(core).frame(width: 820, height: 420))
+            window.contentView = host
+            defer { window.contentView = nil }
+            for _ in 0..<20 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+            let scroll = try XCTUnwrap(find(NSTableView.self, in: host)?.enclosingScrollView)
+            return scroll.convert(scroll.bounds, to: host).minY
+        }
+        XCTAssertGreaterThan(try listTop(scripting: false), try listTop(scripting: true) + 40, "the note above the list")
+        let on = ScriptStatus(name: "a", type: "rule", path: "a.js", enabled: true)
+        XCTAssertEqual([true, false].map { ScriptsInspectorPane.state(of: on, scripting: $0) }, [L("已启用"), L("全部脚本已停用")])
     }
 
     /// Switching, moving, renaming and deleting are each one saved edit that 撤销 takes back, and

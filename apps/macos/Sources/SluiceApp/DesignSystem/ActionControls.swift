@@ -50,8 +50,10 @@ extension View {
     }
 
     /// Informational help preserves the control's own accessible name.
+    /// A failure's raw text loses the line the core writes for the app (`@problem {…}`).
     func appHelp(_ text: String) -> some View {
-        background(ActionHelpAnchor(title: "", detail: L(text)))
+        let text = NoticeCatalog.peopleLines(text)
+        return background(ActionHelpAnchor(title: "", detail: L(text)))
             .accessibilityHint(L(text))
     }
 }

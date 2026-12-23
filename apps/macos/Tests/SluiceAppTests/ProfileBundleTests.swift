@@ -67,6 +67,57 @@ final class ProfileBundleTests: XCTestCase {
         XCTAssertEqual(try store.names(), ["Main"])
     }
 
+    /// Exported and restored at once, one old profile not passing the core's check: the person is
+    /// told which and why, both ways; everything comes back, that one as it was, and another opens.
+    func testAProfileThatFailsTheCheckDoesNotStopTheOthers() async throws {
+        let binary = try builtCore(Core.developmentCore)
+        let good = "[Rule]\nFINAL,DIRECT\n", bad = "[Map Local]\n^http://a/(bad data-type=text data=\"x\"\n[Rule]\nFINAL,DIRECT\n"
+        let store = try store("current", profiles: ["Good": good, "Old": bad], library: "[Proxy]\nHK = direct\n")
+        let check = ProfileBundle.check(by: binary)
+        let zip = directory.appendingPathComponent("bundle.zip")
+        try await ProfileBundle.export(store, active: "Old", to: zip)
+        let here = await ProfileBundle.unusable(["Good", "Old"], in: store.baseDirectory, check: check)
+        XCTAssertEqual(here, [.init(name: "Old", reason: "第 2 行：正则表达式无效：左括号“(”没有对应的右括号")])
+        let report = try XCTUnwrap(ProfileBundle.exportReport(leftOut: [], unusable: here))
+        XCTAssertTrue(report.title.contains("1 份配置未通过检查") && report.text.contains("Old：第 2 行"), "\(report)")
+        XCTAssertNil(ProfileBundle.exportReport(leftOut: [], unusable: []))
+
+        try "[Rule]\nFINAL,REJECT\n".write(to: store.url(for: "Good"), atomically: true, encoding: .utf8)
+        let bundle = try await ProfileBundle.open(zip)
+        let unusable = await ProfileBundle.unusable(bundle.manifest.profiles, in: bundle.folder, check: check)
+        XCTAssertEqual(unusable, here)
+        XCTAssertEqual(try ProfileBundle.usable(bundle.manifest, without: unusable), ["Good"])
+        let question = ProfileBundle.question(bundle.manifest, missing: [], unusable: unusable, opening: "Good")
+        XCTAssertTrue(question.contains("Old：第 2 行") && question.contains("改用「Good」"), question)
+
+        // Not told of it (it failed only now): nothing is changed, and the reason is in words.
+        do {
+            try await ProfileBundle.restore(bundle, into: store, check: check)
+            XCTFail("a failure nobody was told of stops the restore")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("「Old」") && !error.localizedDescription.contains("@problem"), error.localizedDescription)
+        }
+        XCTAssertEqual(try store.read("Good"), "[Rule]\nFINAL,REJECT\n")
+        let backup = try await ProfileBundle.restore(bundle, into: store, accepting: ["Old"], check: check)
+        XCTAssertEqual([try store.read("Good"), try store.read("Old")], [good, bad])
+        XCTAssertEqual(try String(contentsOf: backup.appendingPathComponent("Good.conf"), encoding: .utf8), "[Rule]\nFINAL,REJECT\n")
+    }
+
+    func testABundleWithNothingToOpenIsNotRestored() {
+        let manifest = ProfileBundle.Manifest(created: Date(), profiles: ["A", "B"], active: "B")
+        XCTAssertEqual(try ProfileBundle.usable(manifest, without: []), ["B", "A"], "the one in use first")
+        XCTAssertThrowsError(try ProfileBundle.usable(manifest, without: [.init(name: "A", reason: "x"), .init(name: "B", reason: "y")])) {
+            XCTAssertTrue(ProfileBundle.explanation($0.localizedDescription).contains("A：x\nB：y"), $0.localizedDescription)
+        }
+        XCTAssertEqual(ProfileBundle.explanation("配置已恢复，但未能启用「A」\nerror: x\n@problem {\"code\":\"failed\",\"raw\":\"no DNS server configured\",\"since_ms\":0}"),
+                       "配置已恢复，但未能启用「A」 · 未配置 DNS 服务器")
+    }
+
+    private func builtCore(_ core: URL?) throws -> URL {
+        guard let core else { throw XCTSkip("needs a built core (cargo build, or SLUICE_CORE)") }
+        return core
+    }
+
     func testARestoreReplacesTheSetAndKeepsABackup() async throws {
         let store = try store("current", profiles: ["Main": "current", "Old": "old"], library: "[Proxy]\nOld = direct\n")
         let bundle = try ProfileBundle.read(try bundleFolder(profiles: ["Main": "bundled", "Work": "bundled work"], active: "Work"))

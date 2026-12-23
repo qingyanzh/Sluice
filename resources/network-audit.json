@@ -278,16 +278,16 @@
         [
           "async",
           "revealNode",
-          "Task { if let error = await ProfileBundle.exportInteractively(core: self) { fail(L(\"导出配置包\"), message: error) } }",
+          "Task { await ProfileBundle.exportInteractively(core: self) }",
           1,
-          "6fd09e5605f69ae87a69d841a2bb6b7d44e4ac5632f1a2ab9abefc94a73e3d75"
+          "58b5ee931c7b2d52b03453c12a0f182aa260f618b7442faaf3d13c33c7538dfe"
         ],
         [
           "async",
           "revealNode",
-          "Task { if let error = await ProfileBundle.restoreInteractively(core: self) { fail(L(\"从配置包恢复\"), message: error) } }",
+          "Task { await ProfileBundle.restoreInteractively(core: self) }",
           1,
-          "b591e525d5e94050cd503c80bda4e7faa03c37105abdf4117c41b0ae560d2a21"
+          "f6da9e9be9856d2cee708fd0739ca2a992557cc077a5ef7542a46082f7516812"
         ],
         [
           "async",
@@ -867,7 +867,7 @@
           "viewDidMoveToWindow",
           "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in",
           1,
-          "8acfb7abae7d113845754607660e065691c557e8379ac229c4676d7f727fa915"
+          "1b54d63c5bc6c2cbc3eec835aa729818758061ca628954c98990001aebb3a9e5"
         ]
       ]
     },
@@ -3541,7 +3541,7 @@
           "run",
           "Task {",
           1,
-          "0ff380b0c6274c45f5e751ab6b8d33af6620595eed1060ae5d59a66228efd187"
+          "b4807b8594ddd0d4e377aeea43b147d225783770c2045262a849324e1d81dfae"
         ],
         [
           "async",
@@ -3553,23 +3553,23 @@
         [
           "async",
           "toolbarItems",
-          "Button { Task { if let error = await ProfileBundle.exportInteractively(core: core) { draft.message = (error, false) } } } label: { CommandLabel(.exportBundle, inMenu: true) }",
+          "Button { Task { await ProfileBundle.exportInteractively(core: core) } } label: { CommandLabel(.exportBundle, inMenu: true) }",
           1,
-          "c5f5ab71e1761c3c2bd14483c55275f20dbb03a51f42e19aded711d91ec0e659"
+          "b8585757f7a20c38b79974dadbccdd7b26b9999aab61b5a7cf8b3bb4d66f3f9b"
         ],
         [
           "async",
           "toolbarItems",
-          "Button { Task { if let error = await ProfileBundle.restoreInteractively(core: core) { draft.message = (error, false) } else { load() } } } label: { CommandLabel(.restoreBundle, inMenu: true) }",
+          "Button { Task { await ProfileBundle.restoreInteractively(core: core); load() } } label: { CommandLabel(.restoreBundle, inMenu: true) }",
           1,
-          "f15e107dd39da065aebad6b7b79a15a77b1f7a47e6ee4839010a6ccc7c9b4b3b"
+          "e1c2526987a4801dec5fdb4bbecc7e4cbdf2c6a4f04579e0c732dcb14921e381"
         ],
         [
           "async",
           "toolbarItems",
-          "Task { do { try await core.detachProfile(name) } catch { core.fail(L(\"取消托管\"), error) } }",
+          "Task { do { try await core.detachProfile(name); if !draft.busy { load() } } catch { core.fail(L(\"取消托管\"), error) } }",
           1,
-          "06c6dcf0381a8f6fa66edcf5cdce5eb9d1e3c1c93e224777a05eb37f0eea70d2"
+          "c2b18a3c25102f02158c425b52c3b06fde7c2ca21caaa338285db3349fcfa4c7"
         ],
         [
           "callback",
@@ -4094,13 +4094,6 @@
         ],
         [
           "async",
-          "count",
-          "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
-          1,
-          "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
-        ],
-        [
-          "async",
           "file",
           ".onChange(of: core.configRevision) { Task { await refresh() } }",
           1,
@@ -4154,6 +4147,13 @@
           "Task {",
           1,
           "742250f2cf5ba003b020978b57f74b2fea917c413e954c3f2d13ae0994ab7cb7"
+        ],
+        [
+          "async",
+          "setAll",
+          "Task { error = await core.setScripting(on); enabled = core.scriptingEnabled; busy = false }",
+          1,
+          "d1f99b10e1657181cc890316b4eae874fe94320061a2517c022aaa0c2c41a504"
         ]
       ]
     },
@@ -6440,7 +6440,7 @@
           "http",
           "let task = self.handle.spawn(async move {",
           1,
-          "4831f852f575d730ca84f0f2d12f5a7215d90b9fa7bc342b00bec9a056e31418"
+          "5df75f180852aebd06d764adabe82460ad0f733c5b05967e77385554df1252cf"
         ],
         [
           "async",

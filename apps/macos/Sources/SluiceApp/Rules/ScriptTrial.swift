@@ -122,7 +122,7 @@ struct ScriptTrial: Decodable, Equatable {
         var data: Data { Data(base64Encoded: body) ?? Data() }
     }
     struct Write: Decodable, Equatable { let key: String; var value: String? }
-    struct Attempt: Decodable, Equatable { let method: String; let url: String; let sent: Bool }
+    struct Attempt: Decodable, Equatable { let method: String; let url: String; let sent: Bool; var error: String? }
     struct Change: Decodable, Equatable { let operation: String; let target: String; let value: String }
     struct Notice: Decodable, Equatable { let title: String; let subtitle: String; let body: String }
 

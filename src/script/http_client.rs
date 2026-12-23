@@ -24,13 +24,16 @@ pub(crate) fn allowed_ip(ip: IpAddr) -> bool {
             .unwrap_or(!ip.is_loopback() && !ip.is_unicast_link_local() && !ip.is_unspecified() && !ip.is_multicast()),
     }
 }
-pub async fn request(router: Weak<Router>, method: &str, options: &str, cookies: Arc<Mutex<CookieJar>>) -> Value {
+/// `sent` is called as the request leaves on an open connection, once per redirect followed.
+pub async fn request(router: Weak<Router>, method: &str, options: &str, cookies: Arc<Mutex<CookieJar>>, sent: &(dyn Fn() + Sync)) -> Value {
     let result = super::INTERNAL
         .scope((), async {
             let options: Value = serde_json::from_str(options)?;
             let timeout = options["timeout"].as_f64().unwrap_or(5.0);
             ensure!(timeout.is_finite() && timeout > 0.0 && timeout <= 300.0, "invalid HTTP timeout");
-            tokio::time::timeout(Duration::from_secs_f64(timeout), exchange(router, method, options, cookies)).await.map_err(|_| anyhow!("HTTP timeout"))?
+            tokio::time::timeout(Duration::from_secs_f64(timeout), exchange(router, method, options, cookies, sent))
+                .await
+                .map_err(|_| anyhow!("HTTP timeout"))?
         })
         .await;
     match result {
@@ -38,7 +41,7 @@ pub async fn request(router: Weak<Router>, method: &str, options: &str, cookies:
         Err(e) => json!({"error":format!("{e:#}"),"response":null,"data":null}),
     }
 }
-async fn exchange(router: Weak<Router>, method: &str, options: Value, cookies: Arc<Mutex<CookieJar>>) -> Result<Value> {
+async fn exchange(router: Weak<Router>, method: &str, options: Value, cookies: Arc<Mutex<CookieJar>>, sent: &(dyn Fn() + Sync)) -> Result<Value> {
     ensure!(options.get("policy-descriptor").is_none(), "policy-descriptor is unsupported");
     let router = router.upgrade().ok_or_else(|| anyhow!("script router unavailable"))?;
     let mut url = url::Url::parse(options["url"].as_str().ok_or_else(|| anyhow!("HTTP URL missing"))?)?;
@@ -112,7 +115,9 @@ async fn exchange(router: Weak<Router>, method: &str, options: Value, cookies: A
                 request = request.header("Cookie", cookie);
             }
         }
-        let response = sender.send_request(request.body(Full::new(Bytes::from(body.clone())))?).await?;
+        let request = request.body(Full::new(Bytes::from(body.clone())))?;
+        sent();
+        let response = sender.send_request(request).await?;
         let status = response.status();
         let response_headers = response.headers().clone();
         if options["auto-cookie"].as_bool().unwrap_or(true) {
@@ -277,7 +282,7 @@ mod tests {
             peer.await.unwrap();
         }
         assert!(crate::conns::recent().iter().any(|r| r.url.as_deref() == Some("http://origin.script.test/upload") && r.client.internal));
-        let unknown = request(Arc::downgrade(&router), "GET", r#"{"url":"http://198.51.100.7/","policy":"missing"}"#, Default::default()).await;
+        let unknown = request(Arc::downgrade(&router), "GET", r#"{"url":"http://198.51.100.7/","policy":"missing"}"#, Default::default(), &|| {}).await;
         assert!(unknown["error"].as_str().unwrap().contains("unknown"));
     }
 }
