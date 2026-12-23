@@ -669,7 +669,7 @@ import XCTest
         defer { tour.cleanup() }
         let window = tour.window, core = tour.core
         core.preferences.set(700.0, forKey: "pane.height.panel.exchange")
-        let rows = (1...20).map { #"{"id":\#($0),"time_ms":\#(1_800_000_000_000 + $0),"end_ms":\#(1_800_000_001_000 + $0),"network":"http","target":"a.test:80","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1,"http":true}"# }
+        let rows = (1...20).map { #"{"id":\#($0),"time_ms":\#(1_800_000_000_000 + $0),"end_ms":\#(1_800_000_001_000 + $0),"network":"http","target":"a.test:80","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1,"http":true,"url":"http://a-long-host.example.com:18110/v1/collections/items/\#($0)/details.json"}"# }
         core.connections = try JSONDecoder().decode([Connection].self, from: Data("[\(rows.joined(separator: ","))]".utf8))
         core.connectionsLoaded = true
         core.requestedPanelView = .recent
