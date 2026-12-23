@@ -155,8 +155,7 @@ struct DashboardRequestsView: View {
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
         }
         // Its part of the panel's fixed toolbar (`PanelCommands`): pause, the outcome filter and more.
-        .panelCommands(kind, signature: AnyHashable([paused ? 1 : 0, Self.kindIndex(filters.kind), filters.method.hashValue, filters.status.hashValue, filters.type.hashValue, source.isEmpty ? 1 : 0,
-                                                     core.mitmSettings.active ? 1 : 0, core.state == .running && !core.reloading ? 1 : 0]),
+        .panelCommands(kind,
                        toggle: .init(title: AppCommand.pauseUpdates.title, symbol: paused ? "play" : AppCommand.pauseUpdates.icon, on: paused,
                                      help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") { togglePause(source) },
                        filter: .init(groups: filterGroups, help: "按出站方式、方法、状态与类型筛选，可同时使用") {
@@ -177,6 +176,7 @@ struct DashboardRequestsView: View {
                               dividerBefore: true) { core.reload() },
                        ])
         .modifier(ArchiveExport(archive: $exporting))
+        .modifier(RequestSheets(model: inspection))
         .background(HostWindow { if let window = $0 { core.breakpoints.window = window; core.shaping.window = window } })
         .sheet(isPresented: $shapingShown) { NetworkConditionsSheet(current: core.shaping.current).environment(core) }
         .sheet(isPresented: $breakpointsShown) {
@@ -481,6 +481,7 @@ private struct RequestInspectorKey: Equatable {
 @Observable @MainActor final class RequestInspection {
     var row: DashboardRequest?
     var active = false
+    var sheet: RequestSheet?
     @ObservationIgnored var filter: ((RequestIntent) -> Void)?
 }
 
@@ -490,7 +491,7 @@ struct RequestInspectorPane: View {
     let model: RequestInspection
     var body: some View {
         if let row = model.row {
-            RequestInspector(row: row, active: model.active, filter: model.filter).id(row.id)
+            RequestInspector(row: row, active: model.active, filter: model.filter, present: { model.sheet = $0 }).id(row.id)
         } else {
             EmptyState.noSelection(model.active ? "未选择连接" : "未选择请求", detail: "选择一行，查看其经过的规则、策略组和节点")
         }

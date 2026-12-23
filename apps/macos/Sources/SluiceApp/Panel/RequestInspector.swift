@@ -193,6 +193,32 @@ struct RuleReading: Equatable {
     }
 }
 
+/// A sheet opened from a request, with all it shows and changes taken when it is opened: the request
+/// ends, rolls out or is filtered away under it, or the core starts again, and what was typed stays.
+struct RequestSheet: Identifiable {
+    enum Content { case edit(RequestDraft), compare(HTTPExchange, HTTPExchange), rewrite(RewriteEdit) }
+    let id = UUID()
+    let content: Content
+    static func edit(_ draft: RequestDraft) -> Self { .init(content: .edit(draft)) }
+    static func compare(_ first: HTTPExchange, _ second: HTTPExchange) -> Self { .init(content: .compare(first, second)) }
+    static func rewrite(_ edit: RewriteEdit) -> Self { .init(content: .rewrite(edit)) }
+}
+
+/// Where those sheets hang: on the request view, which stays while the panel is open. The inspector's
+/// content is made anew for every row.
+struct RequestSheets: ViewModifier {
+    @Bindable var model: RequestInspection
+    func body(content: Content) -> some View {
+        content.sheet(item: $model.sheet) { sheet in
+            switch sheet.content {
+            case .edit(let draft): EditRequestSheet(draft: draft)
+            case .compare(let first, let second): ExchangeDiffSheet(first: first, second: second)
+            case .rewrite(let edit): RewriteEditorSheet(edit: edit)
+            }
+        }
+    }
+}
+
 /// The request page's inspector: what the request is, the decision chain that answers "how did it
 /// go and where do I change it", then its details.
 struct RequestInspector: View {
@@ -213,19 +239,18 @@ struct RequestInspector: View {
     let row: DashboardRequest
     let active: Bool
     var filter: ((RequestIntent) -> Void)?
+    /// Opens a sheet over the request view, which outlives the row it was opened from.
+    let present: (RequestSheet) -> Void
     @State private var tab: Tab
     @State private var exchange: HTTPExchange?
     /// What a replay answered.
     @State private var replayNote: String?
-    @State private var editing = false
-    @State private var comparing = false
-    /// A Map Local or Map Remote being made from this request.
-    @State private var rewriteEdit: RewriteEdit?
     /// The profile's rules, to place the matched rule (nil until read, or when they cannot be).
     @State private var profileRules: [RuleRow]?
 
-    init(row: DashboardRequest, active: Bool, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil) {
-        self.row = row; self.active = active; self.filter = filter
+    init(row: DashboardRequest, active: Bool, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil,
+         present: @escaping (RequestSheet) -> Void = { _ in }) {
+        self.row = row; self.active = active; self.filter = filter; self.present = present
         _tab = State(initialValue: initialTab)
         _exchange = State(initialValue: initialExchange)
     }
@@ -253,7 +278,7 @@ struct RequestInspector: View {
             exchange = nil
             guard let id = row.httpID else { return }
             await HTTPExchangeRefresh.run(fetch: { try await core.httpExchange(connection: id) },
-                                          keepRefreshing: { row.open }, receive: { exchange = $0 },
+                                          keepRefreshing: { row.open }, receive: { if exchange != $0 { exchange = $0 } },
                                           failed: { _ in exchange = nil })
         }
         .task(id: "\(core.configPath)|\(core.configRevision)|\(core.reloading)") {
@@ -262,9 +287,6 @@ struct RequestInspector: View {
             let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
             profileRules = try? await core.browserRules(path: path, text: text)
         }
-        .sheet(item: $rewriteEdit) { RewriteEditorSheet(edit: $0) }
-        .sheet(isPresented: $comparing) { if let exchange, let base = core.compareBase { ExchangeDiffSheet(first: base, second: exchange) } }
-        .sheet(isPresented: $editing) { if let exchange { EditRequestSheet(draft: RequestDraft(exchange)) } }
         // The same in the main menu's 请求 while this request is selected.
         .focusedSceneValue(\.exchangeCommands, exchangeCommands)
     }
@@ -277,14 +299,14 @@ struct RequestInspector: View {
             set.set(.replay) { Task { replayNote = await core.replay(exchange) } }
         }
         if let exchange {
-            set.set(.editRequest) { editing = true }
+            set.set(.editRequest) { present(.edit(RequestDraft(exchange))) }
             let editable = core.canChangeProfile
-            set.set(.mapLocal, enabled: editable) { rewriteEdit = .mapLocal(exchange, snapshot: core.readConfig(), path: core.configPath) }
-            set.set(.mapRemote, enabled: editable) { rewriteEdit = .mapRemote(exchange, snapshot: core.readConfig(), path: core.configPath) }
+            set.set(.mapLocal, enabled: editable) { present(.rewrite(.mapLocal(exchange, snapshot: core.readConfig(), path: core.configPath))) }
+            set.set(.mapRemote, enabled: editable) { present(.rewrite(.mapRemote(exchange, snapshot: core.readConfig(), path: core.configPath))) }
             set.set(.requestScript, enabled: editable) { core.newScript(from: exchange, kind: .httpRequest) }
             set.set(.responseScript, enabled: editable && exchange.status != nil) { core.newScript(from: exchange, kind: .httpResponse) }
             set.set(.compareBase, checked: core.compareBase == exchange) { core.compareBase = exchange }
-            set.set(.compare, enabled: core.compareBase != nil && core.compareBase != exchange) { comparing = true }
+            set.set(.compare, enabled: core.compareBase != nil && core.compareBase != exchange) { if let base = core.compareBase { present(.compare(base, exchange)) } }
         }
         return set
     }

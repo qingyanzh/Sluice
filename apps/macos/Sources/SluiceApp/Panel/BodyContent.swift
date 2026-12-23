@@ -2,7 +2,7 @@ import Foundation
 
 /// A JSON value as it was written: members in their order, numbers with their digits (a 19-digit id
 /// read as a double loses its end).
-indirect enum JSONNode: Equatable {
+indirect enum JSONNode: Equatable, Sendable {
     case object([(key: String, value: JSONNode)]), array([JSONNode]), string(String), number(String), bool(Bool), null
 
     static func == (a: JSONNode, b: JSONNode) -> Bool {

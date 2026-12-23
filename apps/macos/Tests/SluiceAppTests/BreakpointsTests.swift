@@ -18,6 +18,8 @@ final class BreakpointsTests: XCTestCase {
             var bad = HeldDraft(held()); change(&bad)
             XCTAssertThrowsError(try bad.answer(to: held()))
         }
+        var address = HeldDraft(held()); address.url = "https://a.test/x%20y|z"
+        XCTAssertEqual(try address.answer(to: held()) as NSDictionary, ["action": "continue", "url": "https://a.test/x%20y|z"], "sent as it is written")
         var status = HeldDraft(held(status: 200)); status.status = "99"
         XCTAssertThrowsError(try status.answer(to: held(status: 200)))
         status.status = "404"

@@ -12,18 +12,63 @@ struct HTTPArchive: Equatable {
     }
     var entries: [Entry]
 
-    /// Headers that sign someone in: whoever holds the file could use them.
-    static let secrets: Set<String> = ["authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key", "x-auth-token", "x-csrf-token"]
+    static let removed = "(removed)"
+    /// Whether a header or a parameter of this name signs someone in: whoever holds the file could use
+    /// it. Judged by parts of the name, as every service has its own; one taken for a secret that is
+    /// none costs a value nobody misses.
+    static func isSecret(_ name: String) -> Bool {
+        let name = name.lowercased()
+        // `:authority` is the host; CORS only says that sign-in details may be sent; a WebSocket's key is
+        // a number used once.
+        guard !name.hasPrefix(":"), !name.hasPrefix("access-control-"), name != "sec-websocket-key" else { return false }
+        let plain = name.filter { $0.isLetter || $0.isNumber }
+        return ["auth", "token", "cookie", "secret", "passw", "passphrase", "pwd", "session", "credential", "signature", "csrf", "xsrf", "jwt"].contains(where: plain.contains)
+            || plain.hasSuffix("key") || ["sig", "sid", "code", "pass", "ticket"].contains(plain)
+    }
+    /// An address without the values of the parameters that sign in, after `?` or `#`; the rest
+    /// character for character.
+    static func withoutSecrets(_ url: String) -> String {
+        guard let start = url.firstIndex(where: { $0 == "?" || $0 == "#" }) else { return url }
+        var out = String(url[..<start]), rest = url[start...]
+        while let mark = rest.first {
+            out.append(mark); rest = rest.dropFirst()
+            let pair = rest.prefix { !"?#&;".contains($0) }
+            rest = rest[pair.endIndex...]
+            if let equal = pair.firstIndex(of: "="), equal < pair.index(before: pair.endIndex), isSecret(pair[..<equal].removingPercentEncoding ?? String(pair[..<equal])) {
+                out += pair[...equal] + removed
+                // Its value may hold what elsewhere ends one.
+                rest = rest.drop { $0 != "&" && $0 != "#" }
+            } else { out += pair }
+        }
+        return out
+    }
+    /// Headers that hold an address, its parameters with it.
+    private static let addresses: Set<String> = [":path", "referer", "location", "content-location", "refresh", "link", "origin"]
+    private static func withoutSecrets(_ header: HTTPExchange.Header) -> String {
+        header.value.isEmpty ? "" : isSecret(header.name) ? removed : addresses.contains(header.name.lowercased()) ? withoutSecrets(header.value) : header.value
+    }
     var hasSecrets: Bool {
-        entries.contains { ($0.exchange.requestHeaders + $0.exchange.responseHeaders).contains { Self.secrets.contains($0.name.lowercased()) } }
+        // Thousands of requests have a few dozen names between them.
+        var judged: [String: Bool] = [:]
+        func signsIn(_ header: HTTPExchange.Header) -> Bool {
+            if let known = judged[header.name] { return known && !header.value.isEmpty }
+            guard !Self.addresses.contains(header.name.lowercased()) else { return Self.withoutSecrets(header) != header.value }
+            let secret = Self.isSecret(header.name)
+            judged[header.name] = secret
+            return secret && !header.value.isEmpty
+        }
+        return entries.contains { entry in
+            Self.withoutSecrets(entry.exchange.url) != entry.exchange.url
+                || entry.exchange.requestHeaders.contains(where: signsIn) || entry.exchange.responseHeaders.contains(where: signsIn)
+        }
     }
 
-    /// `redacting`: the values of `secrets` are left out. Addresses and bodies stay as they were.
+    /// `redacting`: the values that sign in are left out of headers and addresses. Bodies stay as they were.
     func json(redacting: Bool) throws -> Data {
         let dates = ISO8601DateFormatter()
         dates.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         func headers(_ list: [HTTPExchange.Header]) -> [[String: String]] {
-            list.map { ["name": $0.name, "value": redacting && Self.secrets.contains($0.name.lowercased()) ? "(removed)" : $0.value] }
+            list.map { ["name": $0.name, "value": redacting ? Self.withoutSecrets($0) : $0.value] }
         }
         func type(_ list: [HTTPExchange.Header]) -> String { list.first { $0.name.lowercased() == "content-type" }?.value ?? "" }
         func content(_ body: HTTPExchange.Body?, _ list: [HTTPExchange.Header]) -> [String: Any] {
@@ -36,9 +81,9 @@ struct HTTPArchive: Equatable {
             return out
         }
         let list: [[String: Any]] = entries.map { entry in
-            let exchange = entry.exchange, wait = exchange.durationMs ?? 0
-            var request: [String: Any] = ["method": exchange.method, "url": exchange.url, "httpVersion": "HTTP/1.1", "cookies": [], "headers": headers(exchange.requestHeaders),
-                                          "queryString": FormField.query(of: exchange.url).map { ["name": $0.name, "value": $0.value] },
+            let exchange = entry.exchange, wait = exchange.durationMs ?? 0, url = redacting ? Self.withoutSecrets(exchange.url) : exchange.url
+            var request: [String: Any] = ["method": exchange.method, "url": url, "httpVersion": "HTTP/1.1", "cookies": [], "headers": headers(exchange.requestHeaders),
+                                          "queryString": FormField.query(of: url).map { ["name": $0.name, "value": $0.value] },
                                           "headersSize": -1, "bodySize": exchange.requestBody?.size ?? -1]
             if let body = exchange.requestBody, !body.isEmpty { request["postData"] = content(body, exchange.requestHeaders) }
             var out: [String: Any] = ["startedDateTime": dates.string(from: entry.started), "time": wait, "request": request, "cache": [String: Any](),
@@ -128,7 +173,7 @@ struct ArchiveExport: ViewModifier {
                 Button(L("完整导出")) { save(archive, redacting: false) }
                 Button(L("取消"), role: .cancel) {}
             } message: { _ in
-                Text(L("Cookie、Authorization 等头可用于冒用登录。移除只处理这些头，地址与正文中的令牌仍会保留"))
+                Text(L("Cookie、令牌、API 密钥等可用于冒用登录。移除会处理头与地址参数中的此类内容，正文中的仍会保留"))
             }
             .onChange(of: archive) { _, new in
                 guard let new, !new.hasSecrets else { return }

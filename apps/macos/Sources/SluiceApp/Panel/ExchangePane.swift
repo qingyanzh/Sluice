@@ -60,6 +60,46 @@ struct ExchangeDetail: View {
     }
 }
 
+/// A body as the pane shows it: read once, whatever is drawn how often.
+struct ReadBody: Sendable {
+    /// All that what is shown depends on. Not the size: a long download goes on counting after the
+    /// core has kept what it keeps, and each count had the same megabytes read again.
+    struct Source: Equatable, Sendable {
+        let body: HTTPExchange.Body?
+        static func == (a: Source, b: Source) -> Bool {
+            guard let a = a.body, let b = b.body else { return a.body == nil && b.body == nil }
+            return a.isEmpty == b.isEmpty && a.truncated == b.truncated && a.encoding == b.encoding && a.decoded == b.decoded && a.dropped == b.dropped && a.data == b.data
+        }
+        /// Few enough bytes to read before the next frame; more would hold the window.
+        var isShort: Bool { (body?.data.count ?? 0) <= 32 * 1024 }
+    }
+    let source: Source
+    let content: BodyContent
+    /// The body as text; nil when it is none.
+    let text: String?
+    /// The bytes as they passed: the text, or their hexadecimal digits.
+    let raw: String
+    /// A JSON tree as it opens.
+    let rows: [JSONTreeRow]?
+
+    init(_ source: Source, headers: [HTTPExchange.Header]) {
+        self.source = source
+        content = BodyContent.read(source.body, headers: headers)
+        text = source.body?.text
+        raw = text ?? source.body.map { BodyContent.hex($0.data) } ?? ""
+        rows = switch content {
+        case .json(let node), .protobuf(let node): JSONTreeRow.rows(of: node, toggled: [])
+        default: nil
+        }
+    }
+
+    /// Whether `next` is this body with more of it arrived: what came so far stays on screen meanwhile.
+    func grows(into next: Source) -> Bool {
+        guard let now = source.body?.data, let next = next.body?.data else { return false }
+        return !now.isEmpty && next.starts(with: now)
+    }
+}
+
 /// One side of an exchange.
 struct MessagePane: View {
     enum Side { case request, response }
@@ -82,8 +122,9 @@ struct MessagePane: View {
     @State private var search = ""
     @State private var current = 0
     @State private var matches = 0
-    /// Read once for each body: a long one takes a moment, and the table's updates redraw this view.
-    @State private var content = BodyContent.none
+    /// Nil while a long body is being read.
+    @State private var read: ReadBody?
+    @State private var version = 0
 
     private var headers: [HTTPExchange.Header] { side == .request ? exchange.requestHeaders : exchange.responseHeaders }
     private var message: HTTPExchange.Body? {
@@ -119,9 +160,21 @@ struct MessagePane: View {
             footer
         }
         .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: message, initial: true) { _, message in content = BodyContent.read(message, headers: single == nil ? headers : []); current = 0 }
+        .onChange(of: ReadBody.Source(body: message), initial: true) { _, source in
+            if source.isShort { show(ReadBody(source, headers: typed)) } else if read?.grows(into: source) != true { read = nil }
+        }
+        .task(id: ReadBody.Source(body: message)) {
+            let source = ReadBody.Source(body: message)
+            guard !source.isShort else { return }
+            let done = await Task.detached(priority: .userInitiated) { [typed] in ReadBody(source, headers: typed) }.value
+            if !Task.isCancelled { show(done) }
+        }
         .onChange(of: search) { current = 0 }
     }
+
+    /// The headers that say what the body is; a WebSocket's message has none.
+    private var typed: [HTTPExchange.Header] { single == nil ? headers : [] }
+    private func show(_ body: ReadBody) { read = body; version += 1; current = 0 }
 
     @ViewBuilder private var title: some View {
         if let single {
@@ -158,18 +211,21 @@ struct MessagePane: View {
     }
 
     @ViewBuilder private var formatted: some View {
-        switch content {
+        if let read { formatted(read) } else { reading }
+    }
+    @ViewBuilder private func formatted(_ read: ReadBody) -> some View {
+        switch read.content {
         case .none: note(side == .response && exchange.error != nil ? exchange.error! : L("无正文"), "tray")
         // A request answered on this Mac was not read to its end; nothing was given up.
         case .dropped where side == .request && !exchange.rewrites.isEmpty: note(L("由本机应答，未读取请求正文"), "tray")
         case .dropped: note(L("正文已让给更新的请求，不再保留"), "clock.arrow.circlepath")
         case .opaque(let encoding): note(String(format: L("以 %@ 压缩，内核不解码此格式"), encoding), "archivebox")
-        case .json(let node), .protobuf(let node): JSONTree(root: node, query: search, current: current, matches: $matches)
+        case .json(let node), .protobuf(let node): JSONTree(root: node, version: version, opening: read.rows, query: search, current: current, matches: $matches)
         case .graphQL(let request, _): graphQL(request)
         case .form(let fields): FieldList(fields: fields.map { ($0.name, $0.value) }, search: search, matches: $matches)
         case .image(let data): BodyImage(data: data)
         case .text(let text): CodeText(text: text, query: search, current: current, matches: $matches)
-        case .binary(let data): CodeText(text: BodyContent.hex(data), query: search, current: current, matches: $matches)
+        case .binary: CodeText(text: read.raw, query: search, current: current, matches: $matches)
         }
     }
 
@@ -182,7 +238,7 @@ struct MessagePane: View {
             if let variables = request.variables {
                 Divider()
                 Text(L("变量")).font(DS.footnote).foregroundStyle(DS.ink2).padding(.horizontal, 12).padding(.top, 8)
-                JSONTree(root: variables, query: "", current: 0, matches: .constant(0))
+                JSONTree(root: variables, version: version, query: "", current: 0, matches: .constant(0))
             }
         }
     }
@@ -190,9 +246,11 @@ struct MessagePane: View {
     /// The bytes as they passed, once decompressed: nothing indented, nothing left out.
     @ViewBuilder private var raw: some View {
         if let message, !message.isEmpty, !message.dropped {
-            CodeText(text: message.text ?? BodyContent.hex(message.data), query: search, current: current, matches: $matches)
+            if let read { CodeText(text: read.raw, query: search, current: current, matches: $matches) } else { reading }
         } else { note(L("无正文"), "tray") }
     }
+
+    private var reading: some View { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
 
     private func note(_ text: String, _ symbol: String) -> some View {
         VStack(spacing: DS.inline) {
@@ -215,7 +273,7 @@ struct MessagePane: View {
                 Text(verbatim: DisplayFormat.bytes(Int64(message.size), precision: .detail) + (message.truncated && !message.dropped ? " · " + L("仅记录开头部分") : ""))
                     .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
                 Menu {
-                    if let text = message.text { Button(L("拷贝正文")) { copyText(text) } }
+                    if let text = read?.text { Button(L("拷贝正文")) { copyText(text) } }
                     if !message.dropped { Button(L("存储正文…")) { save(message) } }
                     if single == nil { Button(L("拷贝全部头")) { copyText(headers.map { "\($0.name): \($0.value)" }.joined(separator: "\n")) } }
                 } label: { Image(systemName: "ellipsis") }

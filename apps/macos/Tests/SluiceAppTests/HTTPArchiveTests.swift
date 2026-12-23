@@ -30,6 +30,41 @@ final class HTTPArchiveTests: XCTestCase {
         XCTAssertTrue(text.contains("Cookie"), "that there was one is still told")
     }
 
+    private func archive(_ url: String = "https://a.test/", request: [(String, String)] = [], response: [(String, String)] = []) -> HTTPArchive {
+        HTTPArchive(entries: [.init(id: 0, started: .distantPast, exchange: HTTPExchange(method: "GET", url: url, requestHeaders: request, status: 200, responseHeaders: response))])
+    }
+
+    func testEveryKindOfSignInHeaderIsFound() throws {
+        for name in ["api-key", "X-Goog-Api-Key", "X-Amz-Security-Token", "X-Access-Token", "X-XSRF-Token", "X-Amz-Signature", "Ocp-Apim-Subscription-Key", "X-Session-Id",
+                     "X-Client-Secret", "X-Password", "Private-Token", "apikey", "X-JWT-Assertion", "Authentication-Info"] {
+            for archive in [archive(request: [(name, "hunter2")]), archive(response: [(name, "hunter2")])] {
+                XCTAssertTrue(archive.hasSecrets, name)
+                XCTAssertFalse(String(decoding: try archive.json(redacting: true), as: UTF8.self).contains("hunter2"), name)
+                XCTAssertTrue(String(decoding: try archive.json(redacting: false), as: UTF8.self).contains("hunter2"), name)
+            }
+        }
+        let plain = archive("https://a.test/?q=1&page=2", request: [("Accept", "*/*"), (":authority", "a.test"), ("Sec-WebSocket-Key", "x"), ("Referer", "https://a.test/?q=2")],
+                            response: [("Access-Control-Allow-Credentials", "true"), ("Cache-Control", "no-store"), ("ETag", "x")])
+        XCTAssertFalse(plain.hasSecrets, "asked at every export, the question would be answered unread")
+    }
+
+    func testSignInDetailsInAddressesAreFoundAndLeftOut() throws {
+        for name in ["access_token", "api_key", "key", "X-Amz-Signature", "sig", "code", "client%5Fsecret"] {
+            let url = "https://a.test/x?a=%20b&\(name)=hunter2&c=d|e#top"
+            let archive = archive(url)
+            XCTAssertTrue(archive.hasSecrets, name)
+            let text = String(decoding: try archive.json(redacting: true), as: UTF8.self)
+            XCTAssertFalse(text.contains("hunter2"), name)
+            XCTAssertEqual(try HTTPArchive.read(Data(text.utf8)).entries[0].exchange.url, url.replacingOccurrences(of: "hunter2", with: "(removed)"), "the rest stays as it was")
+        }
+        // An address in a header, its fragment too.
+        for (name, value) in [("Referer", "https://a.test/?token=hunter2"), ("Location", "app://back#access_token=hunter2&state=1"), (":path", "/x?key=hunter2")] {
+            let archive = archive(request: [(name, value)])
+            XCTAssertTrue(archive.hasSecrets, name)
+            XCTAssertFalse(String(decoding: try archive.json(redacting: true), as: UTF8.self).contains("hunter2"), name)
+        }
+    }
+
     func testOtherFilesAreRefusedAndOddEntriesSkipped() throws {
         for text in ["", "[]", "{\"log\":{}}"] { XCTAssertThrowsError(try HTTPArchive.read(Data(text.utf8)), text) }
         let odd = #"{"log":{"entries":[{},{"request":{"method":"GET","url":"http://a/"},"time":1e99,"response":{"status":200,"content":{"size":9}}}]}}"#
@@ -58,6 +93,19 @@ final class RequestDraftTests: XCTestCase {
         for url in ["", "a.test", "ftp://a.test/", "https://"] { XCTAssertEqual(draft { $0.url = url }.problem, .url, url) }
         XCTAssertEqual(draft { $0.headers = "A: 1\n\nno colon" }.problem, .header(3))
         XCTAssertEqual(draft { $0.headers = "bad name: 1" }.problem, .header(1))
+    }
+
+    /// `URL` escaped what was escaped already as soon as one character needed it.
+    func testAnAddressGoesAsItIsWritten() throws {
+        for url in ["https://a.test/x%20y|z", "https://a.test/{\"a\"}?q={'a':[1,%22]}", "https://a.test/%zz", "HTTPS://A.test:8443/a^b?c=d%2Fe|f#g", "http://[::1]:80/x|%41", "https://a.test/路径?q=中%20", "https://a.test"] {
+            XCTAssertEqual(try draft { $0.url = url }.written().url, url)
+            var exchange = HTTPExchange(method: "GET", url: url, requestHeaders: [], status: 200)
+            exchange.requestBody = .init(size: 0, data: Data())
+            XCTAssertEqual(try RequestDraft(exchange).written().url, url)
+        }
+        // What the core refuses in an address, and only that.
+        XCTAssertEqual(try draft { $0.url = " https://a.test/a b%20c|d?e=<f> \n" }.written().url, "https://a.test/a%20b%20c|d?e=%3Cf%3E")
+        XCTAssertEqual(try draft { $0.url = "https://例子.测试:8443/a%20|" }.written().url, "https://xn--fsqu00a.xn--0zwm56d:8443/a%20|")
     }
 
     func testABinaryBodyIsSentAsItWas() throws {

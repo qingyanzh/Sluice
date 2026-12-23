@@ -4030,7 +4030,6 @@
 "打开 HAR" = "Open HAR";
 "列表中没有已读取内容的 HTTP 请求" = "No HTTP request in the list has content Sluice read";
 "导出内容含有登录信息" = "The export holds sign-in details";
-"Cookie、Authorization 等头可用于冒用登录。移除只处理这些头，地址与正文中的令牌仍会保留" = "Headers such as Cookie and Authorization can be used to sign in as you. Removing covers those headers only; tokens in addresses and bodies stay.";
 "移除后导出" = "Remove and Export";
 "完整导出" = "Export Everything";
 "%lld 个请求，正文可能含有个人数据" = "%lld requests. Bodies may hold personal data.";
@@ -4488,3 +4487,5 @@
 "直接选中该项的规则数量" = "How many rules choose it directly";
 "点按以固定经过此项的路径，再次点按取消；连线也可单独点按" = "Click to pin the paths through it; click again to release. A line can be clicked on its own";
 "近 1 分钟 1 个应用联网" = "1 app in the last minute";
+"Cookie、令牌、API 密钥等可用于冒用登录。移除会处理头与地址参数中的此类内容，正文中的仍会保留" = "Cookies, tokens, API keys and the like can be used to sign in as you. Removing covers them in headers and address parameters; those in bodies stay.";
+"此行已截断，共 %@ 个字符" = "This line is cut; it has %@ characters";
