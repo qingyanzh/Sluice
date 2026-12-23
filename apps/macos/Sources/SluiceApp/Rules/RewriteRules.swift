@@ -38,10 +38,12 @@ enum RewriteRules {
     /// others lead with it (`src/rewrite.rs`).
     static func switched(_ raw: String, kind: RewriteEntry.Kind, on: Bool) -> String {
         guard kind == .local else { return (on ? "" : "enabled=false ") + RewriteEntry.unswitched(raw).rest }
-        guard let space = raw.firstIndex(where: \.isWhitespace), let options = RewriteEntry.options(String(raw[space...])) else { return raw }
-        let kept = options.filter { ProfilePageConfig.keyValue($0)?.0 != "enabled" }
-        if on, kept.count == options.count { return raw }
-        return raw[..<space] + kept.joined(separator: ",") + (on ? "" : ", enabled=false")
+        guard let space = raw.firstIndex(where: \.isWhitespace), let options = MapLocalOptions(String(raw[space...])) else { return raw }
+        let kept = options.parts.filter { ProfilePageConfig.keyValue($0)?.0 != "enabled" }
+        if on, kept.count == options.parts.count { return raw }
+        guard options.spaced else { return raw[..<space] + " " + kept.joined(separator: ",") + (on ? "" : ", enabled=false") }
+        // One option alone would be read in the other spelling.
+        return ([String(raw[..<space])] + kept + (on ? kept.count == 1 ? ["enabled=true"] : [] : ["enabled=false"])).joined(separator: " ")
     }
 
     static func setting(_ rows: [RewriteRow], on: Bool, in text: String) -> String {
@@ -164,6 +166,8 @@ struct RewriteEdit: Identifiable {
     var recorded: (data: Data, name: String)?
     /// Why the recorded response could not be used.
     var notice: String?
+    /// The request it was made from, for a test.
+    var sample = RewriteSample()
 
     init(line: Int? = nil, entry: RewriteEntry, snapshot: String, path: String, remote: Bool = false) {
         self.line = line; self.entry = entry; self.snapshot = snapshot; self.path = path; self.remote = remote
@@ -174,6 +178,7 @@ struct RewriteEdit: Identifiable {
     static func mapLocal(_ exchange: HTTPExchange, snapshot: String, path: String) -> RewriteEdit {
         var edit = RewriteEdit(entry: RewriteEntry(kind: .local), snapshot: snapshot, path: path)
         edit.address = RewriteAddress(exchange.url)
+        edit.sample = RewriteSample(exchange)
         edit.entry.pattern = edit.address?.pattern(.path) ?? ""
         if let status = exchange.status, (200...999).contains(status) { edit.entry.status = String(status) }
         let type = exchange.responseHeaders.first { $0.name.lowercased() == "content-type" }?.value.replacingOccurrences(of: "\"", with: "")
@@ -199,6 +204,7 @@ struct RewriteEdit: Identifiable {
     static func mapRemote(_ exchange: HTTPExchange, snapshot: String, path: String) -> RewriteEdit {
         var edit = RewriteEdit(entry: RewriteEntry(kind: .url), snapshot: snapshot, path: path, remote: true)
         edit.address = RewriteAddress(exchange.url)
+        edit.sample = RewriteSample(exchange)
         edit.rescope(.path)
         return edit
     }
@@ -209,9 +215,24 @@ struct RewriteEdit: Identifiable {
         if remote { entry.replacement = address.replacement(scope) }
     }
 
+    /// Still the request's own address on both sides: nothing is wrong yet, the new one is to be typed.
+    var awaitsAddress: Bool {
+        guard remote, let address else { return false }
+        return [.path, .host].contains { address.replacement($0) == entry.replacement }
+    }
+
+    /// The entry as the core tries it before it is saved; a recorded body goes along, not yet a file.
+    var draft: RewriteSample.Draft {
+        var entry = entry
+        entry.enabled = true
+        if let recorded { entry.dataType = "base64"; entry.data = recorded.data.base64EncodedString() }
+        let replaces = line.flatMap { line in ProfilePageConfig(text: snapshot).entries(in: entry.kind.rawValue).first { $0.id == line }?.value }
+        return .init(section: entry.kind.rawValue, entry: entry.line, replaces: replaces)
+    }
+
     /// What keeps it from being saved. A recorded body gets its file's name on save.
     var problem: String? {
-        if remote, let address, [.path, .host].contains(where: { address.replacement($0) == entry.replacement }) { return L("将替换 URL 改为新的地址") }
+        if awaitsAddress { return L("将替换 URL 改为新的地址") }
         var entry = entry
         if recorded != nil { entry.data = RewriteFiles.folder }
         return entry.problem

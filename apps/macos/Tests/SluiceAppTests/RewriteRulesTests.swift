@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import SluiceApp
 
@@ -166,5 +168,118 @@ import XCTest
         XCTAssertEqual(try JSONDecoder().decode(HTTPExchange.self, from: Data(json.utf8)).rewrites, [.init(section: "Map Local", entry: ". data=x")])
         XCTAssertEqual(Outbound.title(Outbound.localAnswer), L("本地应答"))
         XCTAssertTrue(Outbound.isBuiltIn(Outbound.localAnswer))
+    }
+
+    /// The lines of `surge_lines` and `comma_lines_keep_their_meaning` in `src/map_local.rs`, read the same here.
+    func testBothSpellingsOfALocalMapAreReadAndWrittenBack() throws {
+        for (line, type, data, status) in [
+            (#"^x data-type=text data="{}" status-code=500"#, "text", "{}", "500"),
+            (#"^x data-type=file data="data/map-local.json" header="a:b|foo:bar""#, "file", "data/map-local.json", "200"),
+            (#"^x data="dGVzdA==" data-type=base64"#, "base64", "dGVzdA==", "200"),
+            (#"^x data="map.bin" header="Content-Type:text/css""#, "file", "map.bin", "200"),
+            (#"^x data-type=text data="{"code": 0, "data": []}" status-code=200"#, "text", #"{"code": 0, "data": []}"#, "200"),
+            (#"^x data-type=text data="{\"a\": \"b, c\"}""#, "text", #"{"a": "b, c"}"#, "200"),
+            ("^x data-type=tiny-gif status-code=200", "tiny-gif", "", "200"),
+            ("^x data-type=tiny-gif", "tiny-gif", "", "200"),
+            ("^x data=hello world, status-code=201", "text", "hello world", "201"),
+            (#"^x data="map.json""#, "text", "map.json", "200"),
+        ] {
+            var entry = try XCTUnwrap(RewriteEntry(kind: .local, line: line), line)
+            XCTAssertEqual([entry.dataType, entry.data, entry.status], [type, data, status], line)
+            XCTAssertNil(entry.problem, line)
+            // Editing one field leaves the rest, and the spelling.
+            entry.status = "418"
+            let again = try XCTUnwrap(RewriteEntry(kind: .local, line: entry.line), entry.line)
+            XCTAssertEqual([again.dataType, again.data, again.status, again.headers], [type, data, "418", entry.headers], entry.line)
+            XCTAssertEqual(entry.line.contains(", status-code"), !entry.spaced, entry.line)
+            for on in [false, true] {
+                let switched = RewriteRules.switched(line, kind: .local, on: on)
+                let read = try XCTUnwrap(RewriteEntry(kind: .local, line: switched), switched)
+                XCTAssertEqual([read.dataType, read.data], [type, data], switched)
+                XCTAssertEqual(read.enabled, on, switched)
+            }
+        }
+        XCTAssertEqual(RewriteRules.switched(#"^x data="a" enabled=false"#, kind: .local, on: true), #"^x data="a" enabled=true"#, "one option alone would change its meaning")
+        for line in [#"^x data-type=text data="a" other=1"#, #"^x data-type=text data="a"#, "^x data-type=text status-code=200"] {
+            XCTAssertNil(RewriteEntry(kind: .local, line: line), line)
+        }
+        // Quotes can be typed into a new entry; what cannot be read back is refused.
+        var typed = RewriteEntry(kind: .local); typed.pattern = "^x"
+        for (data, saves) in [(#"{"a":"\"b\""}"#, true), (#"say \"hi\""#, true), (#"a" status-code=9"#, false), ("a\nb", false)] {
+            typed.data = data
+            XCTAssertEqual(typed.problem == nil, saves, data)
+            if saves { XCTAssertEqual(RewriteEntry(kind: .local, line: typed.line)?.data, data) }
+        }
+    }
+
+    func testSurgesOtherRewritesAreReadAndWrittenBack() throws {
+        XCTAssertEqual(RewriteEntry(kind: .url, line: #"^http://a\.cn http://a.com"#)?.action, "header")
+        XCTAssertNil(RewriteEntry(kind: .url, line: "^http://a reject"))
+        let regex = try XCTUnwrap(RewriteEntry(kind: .header, line: #"^http://e header-replace-regex User-Agent "Safari/(\d+) x" Chrome $1"#))
+        XCTAssertEqual([regex.headerName, regex.headerPattern, regex.headerValue], ["User-Agent", #"Safari/(\d+) x"#, "Chrome $1"])
+        XCTAssertNil(regex.problem)
+        XCTAssertEqual(RewriteEntry(kind: .header, line: regex.line), regex)
+        let manual = #"http-response-jq ^http://httpbingo.org/anything '.headers |= with_entries(select(.key | test("^X-") | not))'"#
+        for line in [manual, "enabled=false " + manual, #"http-request-jq ^a ".a = \"it's\"""#, "http-request-jq ^a del(.ads) | .n = 1"] {
+            let entry = try XCTUnwrap(RewriteEntry(kind: .body, line: line), line)
+            XCTAssertEqual(entry.action, "jq")
+            XCTAssertNil(entry.problem)
+            XCTAssertEqual(RewriteEntry(kind: .body, line: entry.line)?.filter, entry.filter)
+            XCTAssertEqual(entry.enabled, !line.hasPrefix("enabled"))
+        }
+        XCTAssertEqual(RewriteEntry(kind: .body, line: manual)?.filter, #".headers |= with_entries(select(.key | test("^X-") | not))"#)
+        XCTAssertEqual(RewriteEntry(kind: .body, line: "http-response ^a b c")?.action, "regex")
+    }
+
+    func testAnUnsavedEntryIsTriedInItsPlace() throws {
+        let row = try XCTUnwrap(RewriteRules.rows(in: Self.profile).first { $0.raw.contains("ads") })
+        var edit = RewriteEdit(line: row.line, entry: try XCTUnwrap(row.entry), snapshot: Self.profile, path: "")
+        edit.entry.action = "reject-dict"
+        XCTAssertEqual(edit.draft.replaces, row.raw)
+        XCTAssertFalse(edit.draft.entry.contains("enabled="), "an entry that is off is tried as though it were on")
+        // A recorded body has no file yet: it goes along.
+        let local = RewriteEdit.mapLocal(Self.exchange, snapshot: "", path: "")
+        XCTAssertEqual(RewriteEntry(kind: .local, line: local.draft.entry)?.data, Data("{}".utf8).base64EncodedString())
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(local.sample.trying(local.draft))) as? [String: Any]
+        XCTAssertEqual(sent?["url"] as? String, Self.exchange.url)
+        XCTAssertEqual((sent?["draft"] as? [String: Any])?["section"] as? String, "Map Local")
+        XCTAssertEqual(sent?["response_body"] as? String, "{}")
+    }
+
+    func testAnUntouchedRemoteMapIsNotAnError() {
+        var edit = RewriteEdit.mapRemote(Self.exchange, snapshot: "", path: "")
+        XCTAssertTrue(edit.awaitsAddress)
+        edit.rescope(.host)
+        XCTAssertTrue(edit.awaitsAddress)
+        edit.entry.replacement = "http://localhost/$1"
+        XCTAssertFalse(edit.awaitsAddress)
+    }
+
+    func testAnAnsweredRequestNamesItsRewriteNotARule() {
+        for kind in [RewriteEntry.Kind.local, .url] {
+            let reading = RuleReading(rule: kind.rawValue, position: nil)
+            XCTAssertEqual(reading.title, kind.title)
+            XCTAssertNil(reading.tag)
+            XCTAssertEqual(reading.origin, .answered)
+            XCTAssertFalse(reading.inProfileList)
+        }
+    }
+
+    func testTheSheetsOpenWithTheKeyboardInTheAddress() throws {
+        let (core, cleanup) = try Self.core()
+        defer { cleanup() }
+        let remote = RewriteEdit.mapRemote(Self.exchange, snapshot: core.readConfig(), path: core.configPath)
+        let local = RewriteEdit(entry: RewriteEntry(kind: .local), snapshot: core.readConfig(), path: core.configPath)
+        for (view, text) in [(AnyView(RewriteTestSheet(sample: RewriteSample(url: "https://typed.test/"))), "https://typed.test/"),
+                             (AnyView(RewriteEditorSheet(edit: remote)), remote.entry.replacement), (AnyView(RewriteEditorSheet(edit: local)), "")] {
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 680, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
+            let host = NSHostingView(rootView: view.environment(core))
+            window.contentView = host
+            window.orderBack(nil)
+            defer { window.contentView = nil; window.orderOut(nil) }
+            for _ in 0..<10 { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.04)) }
+            let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "\(String(describing: window.firstResponder))")
+            XCTAssertEqual(editor.string, text)
+        }
     }
 }

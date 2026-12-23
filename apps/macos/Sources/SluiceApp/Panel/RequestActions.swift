@@ -199,6 +199,9 @@ enum RequestMenu {
             out.append(.separator)
             out.append(.action(L("在出口守护页查看"), enabled: true, .showRule(facts.rule)))
             guards.removeAll { $0.name == service }
+        case .answered:
+            out.append(.separator)
+            out.append(.action(L("在重写页查看"), enabled: true, .showRule(facts.rule)))
         case nil: break
         }
         out.append(.action(AppCommand.trace.title, enabled: canEditRules, .trace(RouteTraceQuery(facts))))
@@ -370,6 +373,8 @@ extension Core {
         case .filterHost, .filterApplication: filter(intent)
         case .close(let id): closeConnection(id)
         case .guardHost, .guardApp: handToGuard(intent)
+        case .showRule(let rule) where RuleReading.origin(of: rule) == .answered:
+            if let show = AppWindows.showPane { show(.rewrite) } else { requestedPane = .rewrite }
         case .showRule(let rule) where RuleReading.origin(of: rule) != .profile:
             // The egress guard's own rule is set on its page, the service selected there.
             if case .guarded(let service) = RuleReading.origin(of: rule) { requestedGuardService = service }

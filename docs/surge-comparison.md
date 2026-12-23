@@ -125,10 +125,10 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 
 | 项目 | Surge | Sluice | 差距与价值 | 结论 |
 | --- | --- | --- | --- | --- |
-| URL 重写 | `header`、302、307、`reject`；不写类型即 `header` | 相同，另有四种空应答（`rewrite.rs`）；类型必须写 | 省略类型的行会报错 | 待做 |
-| 头重写 | 增、删、替换、正则替换 | 前三种 | 缺 `header-replace-regex` | 待做 |
-| 正文重写 | 正则，可连写多组；jq | 正则，多组 | jq 在去广告模块里越来越多 | 待做 |
-| Map Local | 选项用空格分隔；`file`、`text`、`tiny-gif`、`base64`；缺省 `file` | 选项用逗号分隔；没有 `tiny-gif`；缺省 `text`（`map_local.rs`） | Surge 模块里的 Map Local 行都会被忽略 | 待做，价值高 |
+| URL 重写 | `header`、302、307、`reject`；不写类型即 `header` | 相同，另有四种空应答（`rewrite.rs`） | — | 已补 |
+| 头重写 | 增、删、替换、正则替换 | 同左 | — | 已补 |
+| 正文重写 | 正则，可连写多组；jq | 同左；jq 在脚本子进程里运行，限 1 秒和 512 MB | 网络扩展后端没有子进程，jq 不生效 | 已补 |
+| Map Local | 选项用空格分隔；`file`、`text`、`tiny-gif`、`base64`；缺省 `file` | 空格和逗号都认（`map_local.rs`） | 只有一个选项的行按旧含义当文本，Surge 当文件 | 已补 |
 | 解密主机列表 | 通配符、排除、`:端口`、`:0`、`<ip-address>` 等 | 相同（`mitm.rs` 的 `HostPat`）；排除不分先后 | `:0` 和尖括号写法原来不匹配任何主机 | 已补 |
 | 证书 | p12、钥匙串条目、指定主机用自己的证书 | p12 或证书加私钥 | 调试自己的应用时才需要自带证书 | 不做 |
 | `client-source-address` | 只解密部分设备 | 没有 | 只对网关模式有用 | 待需求 |
@@ -181,12 +181,10 @@ Surge 的节点行在 `src/config/surge.rs` 换成 Sluice 的写法，其余代�
 
 ## 10. 还缺的，按价值排序
 
-1. Map Local 认 Surge 的空格分隔写法和 `tiny-gif`；URL 重写允许省略类型；`header-replace-regex`。Surge 模块里最常见。
-2. 正文重写的 jq。
-3. 证书指纹固定（`server-cert-fingerprint-sha256`），连同 `server-cert-verify-name`。
-4. 组级前置（整组经一个节点）；自动组临时指定或避开某节点。
-5. `[Ruleset 名称]` 段。
-6. REJECT-DROP，压住被拒后立刻重试的程序。
-7. SS 的 `udp-port`、WireGuard 的 `section-name`、VLESS Encryption。
-8. `include-children`；`/etc/hosts`；`use-application-dns.net`。
-9. fallback 的 `timeout`；`block-quic` 自动判断。
+1. 证书指纹固定（`server-cert-fingerprint-sha256`），连同 `server-cert-verify-name`。
+2. 组级前置（整组经一个节点）；自动组临时指定或避开某节点。
+3. `[Ruleset 名称]` 段。
+4. REJECT-DROP，压住被拒后立刻重试的程序。
+5. SS 的 `udp-port`、WireGuard 的 `section-name`、VLESS Encryption。
+6. `include-children`；`/etc/hosts`；`use-application-dns.net`。
+7. fallback 的 `timeout`；`block-quic` 自动判断。

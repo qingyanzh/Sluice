@@ -180,7 +180,7 @@ pub(super) fn rejected(rejection: Rejection, head: bool) -> Result<Response<Body
 /// A `[Map Local]` answer.
 pub(super) fn local_file(map: &MapLocal, rewrites: &Rewrites, url: &str, head: bool) -> Response<Body> {
     let empty = map.status == StatusCode::NO_CONTENT || map.status == StatusCode::NOT_MODIFIED;
-    let mut response = Response::new(full(if head || empty { Vec::new() } else { map.body.clone() }));
+    let mut response = Response::new(whole(if head || empty { Bytes::new() } else { map.body.clone() }));
     *response.status_mut() = map.status;
     *response.headers_mut() = map.headers.clone();
     rewrites.rewrite_headers(true, url, response.headers_mut());
@@ -305,7 +305,11 @@ impl std::fmt::Display for Lost {
 impl std::error::Error for Lost {}
 
 pub(super) fn full(b: Vec<u8>) -> Body {
-    Full::new(Bytes::from(b)).map_err(|n| match n {}).boxed()
+    whole(b.into())
+}
+
+fn whole(b: Bytes) -> Body {
+    Full::new(b).map_err(|n| match n {}).boxed()
 }
 
 const HOP: [&str; 7] = ["connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "transfer-encoding", "upgrade"];
@@ -344,14 +348,14 @@ pub(super) async fn bounded(mut body: Body, max: usize) -> Result<(Option<Vec<u8
 }
 
 /// The body with its rewrites applied, or as it came when it is too large to hold.
-async fn rewrite_body(rewrites: &Rewrites, response: bool, url: &str, headers: &mut HeaderMap, body: Body) -> Result<Body> {
+async fn rewrite_body(router: &Router, rewrites: &Rewrites, response: bool, url: &str, headers: &mut HeaderMap, body: Body) -> Result<Body> {
     let (bytes, body) = bounded(body, MAX_REWRITE_BODY).await.context("body")?;
     let Some(bytes) = bytes else {
         debug!("{url}: body over {MAX_REWRITE_BODY} bytes, not rewritten");
         return Ok(body);
     };
     headers.remove(header::CONTENT_LENGTH);
-    Ok(full(rewrites.rewrite_body(response, url, &bytes)))
+    Ok(full(rewrites.rewrite_body(&router.scripts, response, url, bytes).await))
 }
 
 /// Says how long the body is: hyper leaves the body out of a GET that does not.
@@ -482,8 +486,8 @@ impl Session {
         if let Some(rule) = rule {
             asked.rewrites.push(answered::by("URL Rewrite", &rule.entry));
             match rule.outcome(&url) {
-                UrlOutcome::Redirect(code, to) => return self.answered(asked, simple(StatusCode::from_u16(code)?, Some(&to))).await,
-                UrlOutcome::Reject(rejection) => return self.answered(asked, rejected(rejection, head)?).await,
+                UrlOutcome::Redirect(code, to) => return self.answered(asked, req, simple(StatusCode::from_u16(code)?, Some(&to))).await,
+                UrlOutcome::Reject(rejection) => return self.answered(asked, req, rejected(rejection, head)?).await,
                 UrlOutcome::Rewritten(to) => url = to,
                 UrlOutcome::Pass => {}
             }
@@ -491,12 +495,12 @@ impl Session {
         let map = rewrites.local_matches(&url).next();
         if let Some(map) = map {
             asked.rewrites.push(answered::by("Map Local", &map.entry));
-            return self.answered(HttpExchange { url: url.clone(), ..asked }, local_file(map, &rewrites, &url, head)).await;
+            return self.answered(HttpExchange { url: url.clone(), ..asked }, req, local_file(map, &rewrites, &url, head)).await;
         }
         let (mut req, mock, scripts) = match scripts::request(&self.router, req, &mut url, self.internal()).await {
             Ok(result) => result,
             Err(error) => {
-                self.record_abort(&error, HttpExchange { url, request_body: Default::default(), ..asked }).await;
+                self.record_abort(&error, HttpExchange { url, ..asked }).await;
                 return Err(error);
             }
         };
@@ -579,7 +583,7 @@ impl Session {
             parts.headers.remove(header::ACCEPT_ENCODING);
         }
         if rewrites.has_body(false, url) {
-            body = rewrite_body(rewrites, false, url, &mut parts.headers, body).await?;
+            body = rewrite_body(&self.router, rewrites, false, url, &mut parts.headers, body).await?;
         }
         Ok((parts, body))
     }
@@ -656,7 +660,7 @@ impl Session {
         parts.version = Version::HTTP_11;
         let encoded = parts.headers.get(header::CONTENT_ENCODING).is_some_and(|e| e != "identity");
         if rewrites.has_body(true, &url) && !encoded {
-            body = rewrite_body(&rewrites, true, &url, &mut parts.headers, body).await?;
+            body = rewrite_body(&self.router, &rewrites, true, &url, &mut parts.headers, body).await?;
         }
         if !self.internal() && shared().wants(&url, Phase::Response) {
             let Some(response) = hold_response(&flow, parts, body).await? else {
@@ -695,7 +699,7 @@ impl Session {
         let (mut parts, mut body) = self.script_response(&mut flow, response).await?.into_parts();
         let (rewrites, url) = (flow.rewrites.clone(), flow.exchange.url.clone());
         if rewrites.has_body(true, &url) {
-            body = rewrite_body(&rewrites, true, &url, &mut parts.headers, body).await?;
+            body = rewrite_body(&self.router, &rewrites, true, &url, &mut parts.headers, body).await?;
         }
         rewrites.rewrite_headers(true, &url, &mut parts.headers);
         flow.answered(parts.status, &parts.headers);

@@ -33,8 +33,9 @@
 //!   GET  /v1/trace?target=<host[:port]>[&url=<url>&process=<name>&src=<ip:port>&sniffed=<name>]
 //!                                           everything that decides one request: mode, rule and its place,
 //!                                           group chain, node and its server, guard, decryption, URL rewrite and scripts
-//!   POST /v1/rewrite/test                   {url, method?, headers?: [[name, value]], body?, response_body?}: the rewrites and
-//!                                           local files that match, in order (`steps`: `section`, `entry`, `used`, `changed`),
+//!   POST /v1/rewrite/test                   {url, method?, headers?: [[name, value]], body?, response_body?,
+//!                                           draft?: {section, entry, replaces?}}: with `draft` in the profile, the rewrites and
+//!                                           local files that match, in order (`steps`: `section`, `entry`, `used`, `changed`, `note`),
 //!                                           and the result: `answer` given on this Mac, or the `request` sent on. `read` is
 //!                                           false for HTTPS that is not decrypted. Nothing is sent and no script runs
 //!   GET  /v1/status                         pid, uid, actual enhanced mode, startup readiness, `connectivity` and `path`, `version` and `started_ms`
@@ -630,11 +631,18 @@ async fn handle_stream<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
         return respond(&mut sock, status, &body).await;
     }
     if (method, path) == ("POST", "/v1/rewrite/test") {
-        let (status, body) = match request_body(&mut sock, &buf[..n], 4 << 20).await {
-            Ok(data) => match serde_json::from_slice(&data).map_err(anyhow::Error::from).and_then(|sample| crate::mitm::preview(&router, sample)) {
-                Ok(result) => ("200 OK", result.to_string()),
-                Err(error) => ("400 Bad Request", serde_json::json!({"error": format!("{error:#}")}).to_string()),
-            },
+        let (status, body) = match request_body(&mut sock, &buf[..n], 16 << 20).await {
+            Ok(data) => {
+                let profile = reloader.path();
+                let result = match serde_json::from_slice(&data) {
+                    Ok(sample) => crate::mitm::preview(&router, sample, crate::reload::config_dir(&profile)).await,
+                    Err(error) => Err(error.into()),
+                };
+                match result {
+                    Ok(result) => ("200 OK", result.to_string()),
+                    Err(error) => ("400 Bad Request", serde_json::json!({"error": format!("{error:#}")}).to_string()),
+                }
+            }
             Err((status, reason)) => (status, serde_json::json!({ "error": reason }).to_string()),
         };
         return respond(&mut sock, status, &body).await;

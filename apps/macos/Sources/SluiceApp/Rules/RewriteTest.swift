@@ -10,8 +10,16 @@ struct RewriteSample: Encodable, Equatable {
     var headerText = ""
     var body = ""
     var responseBody = ""
+    /// An entry tried before it is saved, in the place it would have.
+    var draft: Draft?
 
-    enum CodingKeys: String, CodingKey { case url, method, headers, body, response_body }
+    struct Draft: Encodable, Equatable {
+        let section: String
+        let entry: String
+        let replaces: String?
+    }
+
+    enum CodingKeys: String, CodingKey { case url, method, headers, body, response_body, draft }
     func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: CodingKeys.self)
         try fields.encode(address, forKey: .url)
@@ -19,7 +27,10 @@ struct RewriteSample: Encodable, Equatable {
         try fields.encode(headers, forKey: .headers)
         try fields.encode(body, forKey: .body)
         if !responseBody.isEmpty { try fields.encode(responseBody, forKey: .response_body) }
+        try fields.encodeIfPresent(draft, forKey: .draft)
     }
+
+    func trying(_ draft: Draft) -> Self { var next = self; next.draft = draft; return next }
 
     /// The address with a scheme: `example.com/a` is asked as HTTPS, as a browser would.
     var address: String {
@@ -34,12 +45,24 @@ struct RewriteSample: Encodable, Equatable {
     }
 }
 
+extension RewriteSample {
+    /// A recorded request, with the bodies that were kept whole and can be shown in a field.
+    init(_ exchange: HTTPExchange) {
+        func text(_ body: HTTPExchange.Body?) -> String { body.flatMap { $0.truncated || $0.size > 1 << 20 ? nil : $0.text } ?? "" }
+        self.init(url: exchange.url, method: exchange.method.uppercased(),
+                  headerText: exchange.requestHeaders.filter { !$0.name.hasPrefix(":") }.map { "\($0.name): \($0.value)" }.joined(separator: "\n"),
+                  body: text(exchange.requestBody), responseBody: text(exchange.responseBody))
+    }
+}
+
 struct RewriteTestResult: Decodable, Equatable {
     struct Step: Decodable, Equatable {
         let section: String
         let entry: String
         let used: Bool
         let changed: Bool?
+        /// Why the core skipped it.
+        var note: String?
     }
     struct Answer: Decodable, Equatable {
         let kind: String
@@ -98,6 +121,7 @@ extension RewriteTestResult.Step {
     }
     var state: String {
         if section == "Script" { return L("测试中不运行") }
+        if note != nil { return L("已跳过") }
         if !used { return L("未使用，前面的规则已生效") }
         return switch changed {
         case true?: L("已生效")
@@ -125,12 +149,12 @@ struct RewriteTestSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: AppCommand.testRewrite.icon, title: "测试重写", detail: "由内核按运行中的配置判断，不发出请求")
+            SheetHeader(icon: AppCommand.testRewrite.icon, title: "测试重写", detail: sample.draft == nil ? "由内核按运行中的配置判断，不发出请求" : "按运行中的配置加上这条未保存的重写判断，不发出请求")
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .bottom, spacing: 8) {
-                        SheetPicker(label: "方法", selection: $sample.method, choices: RewriteSample.methods.map { SheetChoice(value: $0, title: $0) }).frame(width: 120, alignment: .leading)
-                        SheetField(label: "地址", prompt: "例如 https://example.com/api/items", text: $sample.url)
+                        SheetPicker(label: "方法", selection: $sample.method, choices: (RewriteSample.methods + (RewriteSample.methods.contains(sample.method) ? [] : [sample.method])).map { SheetChoice(value: $0, title: $0) }).frame(width: 120, alignment: .leading)
+                        SheetField(label: "地址", prompt: "例如 https://example.com/api/items", text: $sample.url, startsFocused: true)
                     }
                     DisclosureGroup(L("请求头与正文"), isExpanded: $more) {
                         VStack(alignment: .leading, spacing: 12) {
@@ -175,6 +199,7 @@ struct RewriteTestSheet: View {
                 }
                 .font(DS.body)
                 .accessibilityElement(children: .combine)
+                if let note = step.note { Text(verbatim: note).font(DS.footnote).foregroundStyle(DS.ink2).textSelection(.enabled) }
             }
         }
         block("请求头的改动", result.headerChanges(from: sent).joined(separator: "\n"))

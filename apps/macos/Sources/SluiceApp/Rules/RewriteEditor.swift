@@ -11,6 +11,7 @@ struct RewriteEditorSheet: View {
     @State private var scope = RewriteAddress.Scope.path
     @State private var error: String?
     @State private var busy = false
+    @State private var testing = false
     private let opened: String
     private let saved: () -> Void
 
@@ -29,7 +30,7 @@ struct RewriteEditorSheet: View {
         return switch edit.entry.kind {
         case .url: "重定向、拒绝匹配的请求，或改写它的地址"
         case .header: "追加、删除或替换匹配请求或响应的头"
-        case .body: "用正则替换匹配请求或响应的正文"
+        case .body: "用正则或 jq 改写匹配请求或响应的正文"
         case .local: "匹配的请求不发往服务器，直接用本地内容应答"
         }
     }
@@ -42,17 +43,25 @@ struct RewriteEditorSheet: View {
                     SheetPicker(label: "匹配范围", selection: $scope, choices: [.init(value: .path, title: "仅此路径"), .init(value: .host, title: "此主机的所有路径")])
                         .onChange(of: scope) { _, scope in edit.rescope(scope) }
                 }
-                SheetField(label: "URL 正则", prompt: "例如 ^https://example\\.com/", text: $edit.entry.pattern)
+                SheetField(label: "URL 正则", prompt: "例如 ^https://example\\.com/", text: $edit.entry.pattern, startsFocused: !edit.remote || edit.address == nil)
                 fields
-                Text(L("HTTPS 主机需启用 MITM，且客户端须信任证书")).font(DS.footnote).foregroundStyle(DS.ink2)
+                if edit.awaitsAddress { Text(L("将替换 URL 改为新的地址")).font(DS.footnote).foregroundStyle(DS.ink2) }
+                HStack(spacing: 8) {
+                    Text(L("HTTPS 主机需启用 MITM，且客户端须信任证书")).font(DS.footnote).foregroundStyle(DS.ink2)
+                    Spacer(minLength: 8)
+                    Button(L(AppCommand.testRewrite.title)) { testing = true }.glassButton()
+                        .disabled(edit.problem != nil || core.state != .running)
+                        .appHelp(core.state == .running ? L("保存前查看这条重写的结果") : L("启动 Sluice 后可测试"))
+                }
             }
             .disabled(busy)
-            // A complete entry waits for its button; an unfinished one from a request says what is missing.
-            SheetFooter(error: error ?? (edit.address != nil ? edit.problem : nil), primary: busy ? L("正在保存…") : L("保存"),
+            // An entry from a request that people made unusable says why; one not touched yet has no error.
+            SheetFooter(error: error ?? (edit.address != nil && !edit.awaitsAddress ? edit.problem : nil), primary: busy ? L("正在保存…") : L("保存"),
                         enabled: !busy && EditedForm.canSave(edit.entry.line, opened: opened, isNew: edit.line == nil, valid: edit.problem == nil && core.canChangeProfile),
                         cancelEnabled: !busy, cancel: { dismiss() }, action: submit)
         }
         .fittedSheet(width: 620).interactiveDismissDisabled(busy)
+        .sheet(isPresented: $testing) { RewriteTestSheet(sample: edit.sample.trying(edit.draft)) }
     }
 
     @ViewBuilder private var fields: some View {
@@ -77,19 +86,30 @@ struct RewriteEditorSheet: View {
             ])
         }
         if !edit.entry.action.hasPrefix("reject") {
-            SheetField(label: "替换 URL", prompt: "支持 $1 等捕获组", text: $edit.entry.replacement)
+            SheetField(label: "替换 URL", prompt: "支持 $1 等捕获组", text: $edit.entry.replacement, startsFocused: edit.remote && edit.address != nil)
         }
     }
 
     @ViewBuilder private var headerFields: some View {
         direction($edit.entry.response)
-        SheetPicker(label: "操作", selection: $edit.entry.action, choices: [.init(value: "header-add", title: "追加"), .init(value: "header-del", title: "删除"), .init(value: "header-replace", title: "替换已有的头")])
+        SheetPicker(label: "操作", selection: $edit.entry.action, choices: [.init(value: "header-add", title: "追加"), .init(value: "header-del", title: "删除"), .init(value: "header-replace", title: "替换已有的头"), .init(value: "header-replace-regex", title: "用正则替换头的一部分")])
         SheetField(label: "头名称", prompt: "例如 User-Agent", text: $edit.entry.headerName)
-        if edit.entry.action != "header-del" { SheetField(label: "头内容", prompt: "要追加或替换的值", text: $edit.entry.headerValue) }
+        if edit.entry.action == "header-replace-regex" { SheetField(label: "头内容匹配（正则）", prompt: "例如 Safari/(\\d+)", text: $edit.entry.headerPattern) }
+        if edit.entry.action != "header-del" { SheetField(label: "头内容", prompt: edit.entry.action == "header-replace-regex" ? "支持 $1 等捕获组，可留空" : "要追加或替换的值", text: $edit.entry.headerValue) }
     }
 
     @ViewBuilder private var bodyFields: some View {
         direction($edit.entry.response)
+        SheetPicker(label: "方式", selection: $edit.entry.action, choices: [.init(value: "regex", title: "正则替换"), .init(value: "jq", title: "jq 过滤器")])
+        if edit.entry.action == "jq" {
+            SheetField(label: "jq 过滤器", prompt: "例如 del(.data.ads)", text: $edit.entry.filter)
+            Text(L("仅处理 JSON 正文，一秒内未完成或出错时保留原正文。使用网络扩展时不可用")).font(DS.footnote).foregroundStyle(DS.ink2)
+        } else {
+            pairFields
+        }
+    }
+
+    @ViewBuilder private var pairFields: some View {
         ForEach($edit.entry.pairs) { $pair in
             VStack(alignment: .leading, spacing: 8) {
                 SheetField(label: "正文匹配（正则）", prompt: "例如 Example (\\w+)", text: $pair.pattern)
@@ -116,14 +136,19 @@ struct RewriteEditorSheet: View {
                     .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         } else {
-            SheetPicker(label: "数据类型", selection: $edit.entry.dataType, choices: [.init(value: "text", title: "文本"), .init(value: "file", title: "文件或地址"), .init(value: "base64", title: "Base64")])
-            HStack(alignment: .bottom, spacing: 8) {
-                SheetField(label: "响应数据", prompt: "填写单行文本、文件路径、地址或 Base64", text: $edit.entry.data)
-                if edit.entry.dataType == "file" { Button(L("选择文件…"), action: choose).glassButton() }
+            SheetPicker(label: "数据类型", selection: $edit.entry.dataType, choices: [.init(value: "text", title: "文本"), .init(value: "file", title: "文件或地址"), .init(value: "base64", title: "Base64"), .init(value: "tiny-gif", title: "透明图片")])
+            if edit.entry.dataType != "tiny-gif" {
+                HStack(alignment: .bottom, spacing: 8) {
+                    SheetField(label: "响应数据", prompt: "填写单行文本、文件路径、地址或 Base64", text: $edit.entry.data)
+                    if edit.entry.dataType == "file" { Button(L("选择文件…"), action: choose).glassButton() }
+                }
             }
         }
         if edit.entry.dataType == "file" {
             Text(L("文件在载入配置时读取，修改文件后需重载配置")).font(DS.footnote).foregroundStyle(DS.ink2)
+        }
+        if edit.entry.dataType == "file", edit.entry.data.hasPrefix("http") {
+            SheetField(label: "更新间隔（秒，可选）", prompt: "86400，负数表示不再更新", text: $edit.entry.updateInterval)
         }
         SheetField(label: "状态码", prompt: "200", text: $edit.entry.status)
         SheetField(label: "响应头（可选）", prompt: "Content-Type:text/plain|X-Test:yes", text: $edit.entry.headers)

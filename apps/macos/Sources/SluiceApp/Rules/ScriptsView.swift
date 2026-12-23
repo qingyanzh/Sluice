@@ -524,7 +524,7 @@ struct ScriptsInspectorPane: View {
 
     private func problem(_ title: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label(title, systemImage: "xmark.octagon.fill").font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
+            Label(title, systemImage: Verdict.problem.mark).font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
             Text(verbatim: detail).font(DS.codeSmall).foregroundStyle(DS.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }
