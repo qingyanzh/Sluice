@@ -73,36 +73,41 @@ struct WindowVisibilityObserver: NSViewRepresentable {
 /// set again on each `generation` (a page change).
 struct SplitColumnsKeepWindow: NSViewRepresentable {
     let generation: AnyHashable
-    /// Called once a change of the window's size has settled.
+    /// Called once a change of the window's size, or of its columns', has settled.
     var resized: () -> Void = {}
     func makeNSView(context: Context) -> NSView { Watcher() }
 
-    /// Applies again once a change of the window's size has settled, which moves the columns too.
+    /// Applies again once a change of the window's size has settled, which moves the columns too,
+    /// or once the columns have moved by themselves.
     final class Watcher: NSView {
         var settled: () -> Void = {}
-        private var token: (any NSObjectProtocol)?
-        private var waiting = false
+        private var tokens: [any NSObjectProtocol] = []
+        private var changes = 0
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let token { NotificationCenter.default.removeObserver(token) }
-            token = window.map { window in
-                NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.resized() }
-                }
-            }
+            tokens.forEach(NotificationCenter.default.removeObserver)
+            tokens = []
+            guard let window else { return }
+            tokens.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.changed() }
+            })
+            // Any split view's: the window's are made after this view, and more than once.
+            tokens.append(NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main) { [weak self] note in
+                nonisolated(unsafe) let split = note.object as? NSSplitView // posted on the main thread
+                MainActor.assumeIsolated { if let self, let split, split.window === self.window { self.changed() } }
+            })
         }
-        private func resized() {
-            guard !waiting else { return }
-            waiting = true
+        /// Acts once nothing has changed for a moment: a column that slides open or closed is left alone.
+        private func changed() {
+            changes += 1
+            let now = changes
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                guard let self else { return }
-                waiting = false
-                guard let window else { return }
+                guard let self, now == changes, let window else { return }
                 SplitColumnsKeepWindow.apply(window)
                 settled()
             }
         }
-        isolated deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+        isolated deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
     }
     func updateNSView(_ view: NSView, context: Context) {
         (view as? Watcher)?.settled = resized

@@ -829,10 +829,10 @@
       "sites": [
         [
           "callback",
-          "resized",
+          "changed",
           "DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in",
           1,
-          "ed2657d78c9b748beffa430eb641cc1011774afcb2ff73e2841d012715484f0e"
+          "98e06242e043f9f297ea883eff7a36d8a06fd139fa95ad16860436b458885906"
         ],
         [
           "callback",
@@ -858,16 +858,23 @@
         [
           "callback",
           "viewDidMoveToWindow",
-          "NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in",
+          "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in",
           1,
-          "cfa0e5cbc93e254d67f3fa14d501c19c496e50b9767dba2b271042695e563ce5"
+          "1b54d63c5bc6c2cbc3eec835aa729818758061ca628954c98990001aebb3a9e5"
         ],
         [
           "callback",
           "viewDidMoveToWindow",
-          "observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in",
+          "tokens.append(NotificationCenter.default.addObserver(forName: NSSplitView.didResizeSubviewsNotification, object: nil, queue: .main) { [weak self] note in",
           1,
-          "1b54d63c5bc6c2cbc3eec835aa729818758061ca628954c98990001aebb3a9e5"
+          "9149522443568d894fa3358667a4f0724a9bcea9a3ae6bb0fe578841bbd946bf"
+        ],
+        [
+          "callback",
+          "viewDidMoveToWindow",
+          "tokens.append(NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in",
+          1,
+          "78236ce6b8d4d728bd02217ab433d26f2b43d20399d0b876cecf49b0ba1b19c1"
         ]
       ]
     },
