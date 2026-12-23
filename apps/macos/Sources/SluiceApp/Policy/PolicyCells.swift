@@ -43,7 +43,9 @@ struct PolicyCurrentCell: View {
                     } label: { EmptyView() }
                     .pickerStyle(.inline).labelsHidden()
                 } label: {
-                    Text(verbatim: facts.compactCurrent).lineLimit(1).truncationMode(.tail)
+                    // The system sets its arrow right after the title and takes no padding there; a space
+                    // in the title is the one room it keeps.
+                    Text(verbatim: facts.compactCurrent + "\u{00A0}").lineLimit(1).truncationMode(.tail)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, -DS.borderlessMenuInset)
