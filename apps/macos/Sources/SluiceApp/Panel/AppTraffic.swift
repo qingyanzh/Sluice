@@ -128,7 +128,9 @@ struct AppTrafficView: View {
     /// The app chosen in the panel's sidebar (`PanelSourcesColumn`); nil lists every app.
     @State private var app: String?
     @State private var sourceList = RequestSources()
-    @State private var sortOrder = [KeyPathComparator(\AppTraffic.down, order: .reverse)]
+    @State private var sortKey = "down-desc"
+    /// The apps whose exits are listed under them.
+    @State private var opened: Set<AppTraffic.ID> = []
     @State private var selection: AppTraffic.ID?
     @State private var inspected = PanelSelection<AppTraffic>()
     /// The library's chain names (read when the view shows), for 链路 in 流量来源.
@@ -138,12 +140,66 @@ struct AppTrafficView: View {
         LiveScope(core.live) { liveBody } 
     }
 
-    private func sorted(_ rows: [AppTraffic]) -> [AppTraffic] {
-        rows.sorted(using: sortOrder).map { row in
-            var row = row
-            row.children = row.children.map { $0.sorted(using: sortOrder) }
-            return row
+    /// A row as the table shows it: an app, or one of an open app's exits under it.
+    struct Line: Identifiable {
+        let row: AppTraffic
+        let member: Bool
+        /// Nil where there is nothing to open.
+        let isOpen: Bool?
+        var id: AppTraffic.ID { row.id }
+    }
+    /// The rows in a column's order, an app's exits in the same order under it. A search opens
+    /// every app, or the exit it found would stay out of sight.
+    static func lines(_ rows: [AppTraffic], by key: String, opened: Set<AppTraffic.ID>, searching: Bool) -> [Line] {
+        sorted(rows, by: key).flatMap { row -> [Line] in
+            guard let children = row.children else { return [Line(row: row, member: false, isOpen: nil)] }
+            let open = searching || opened.contains(row.id)
+            return [Line(row: row, member: false, isOpen: open)] + (open ? sorted(children, by: key).map { Line(row: $0, member: true, isOpen: nil) } : [])
         }
+    }
+    static func sorted(_ rows: [AppTraffic], by key: String) -> [AppTraffic] {
+        let order: SortOrder = key.hasSuffix("-desc") ? .reverse : .forward
+        let column: KeyPathComparator<AppTraffic> = switch key.replacingOccurrences(of: "-desc", with: "") {
+        case "app": KeyPathComparator(\.appKey, comparator: .localizedStandard, order: order)
+        case "exit": KeyPathComparator(\.exitKey, comparator: .localizedStandard, order: order)
+        case "source": KeyPathComparator(\.sourceKey, comparator: .localizedStandard, order: order)
+        case "connections": KeyPathComparator(\.connections, order: order)
+        case "up": KeyPathComparator(\.up, order: order)
+        case "rate": KeyPathComparator(\.rateDown, order: order)
+        default: KeyPathComparator(\.down, order: order)
+        }
+        // Rows that tie stay where they are from one reading to the next.
+        return rows.sorted(using: [column, KeyPathComparator(\.id)])
+    }
+    private func toggle(_ line: Line) {
+        guard query.isEmpty, line.isOpen != nil else { return }
+        if opened.remove(line.id) == nil { opened.insert(line.id) }
+    }
+    private var columns: [CardColumn<Line>] {
+        func quiet(_ text: String) -> some View { Text(verbatim: text).monospacedDigit().foregroundStyle(DS.ink2).lineLimit(1) }
+        return [
+            CardColumn("app", "应用", width: 190, min: 140, fills: true, sorts: true, interactive: true) { line in
+                HStack(spacing: 4) {
+                    RowDisclosure(open: line.isOpen, member: line.member) { toggle(line) }
+                    ClientCell(process: line.row.app)
+                }
+            },
+            CardColumn("exit", "出口", width: 130, min: 90, sorts: true) { line in
+                if let exit = line.row.exit { OutboundTag(name: exit) }
+                else { quiet(String(format: L("%lld 个出口"), line.row.exits)) }
+            },
+            CardColumn("policy", "策略组", width: 100, min: 70, hide: 1) { line in
+                quiet(line.row.policy.map { Outbound.isBuiltIn($0) ? Outbound.title($0) : subscriptionShortLabel($0) } ?? "")
+            },
+            CardColumn("source", "流量来源", width: 100, min: 70, hide: 3, sorts: true) { quiet($0.row.source ?? "") },
+            CardColumn("connections", "连接", width: 64, min: 52, max: 120, trailing: true, hide: 2, sorts: true, largestFirst: true) { quiet("\($0.row.connections)") },
+            CardColumn("up", "上传", width: 84, min: 68, max: 140, trailing: true, hide: 5, sorts: true, largestFirst: true) { quiet(DisplayFormat.bytes(unsigned: $0.row.up)) },
+            CardColumn("down", "下载", width: 84, min: 68, max: 140, trailing: true, sorts: true, largestFirst: true) { quiet(DisplayFormat.bytes(unsigned: $0.row.down)) },
+            CardColumn("rate", "当前速率", width: 104, min: 84, max: 160, trailing: true, hide: 4, sorts: true, largestFirst: true) { line in
+                // The larger direction, as the status menu and the exit cards write it.
+                quiet(line.row.rateDown + line.row.rateUp == 0 ? DisplayFormat.none : flowReading(line.row.rateDown, line.row.rateUp))
+            },
+        ]
     }
 
     /// The columns people chose from the header menu.
@@ -151,57 +207,48 @@ struct AppTrafficView: View {
     @ViewBuilder private var liveBody: some View {
         let sources = Dictionary(core.catalogNodes.map { ($0.name, $0.source) }, uniquingKeysWith: { first, _ in first })
         let all = AppTraffic.make(totals: core.stats?.apps, requests: core.connections, sources: sources, chains: chains)
-        let rows = sorted(AppTraffic.filter(all, query.trimmingCharacters(in: .whitespacesAndNewlines)).filter { app == nil || ($0.app ?? "") == app })
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = AppTraffic.filter(all, trimmed).filter { app == nil || ($0.app ?? "") == app }
+        let lines = Self.lines(rows, by: sortKey, opened: opened, searching: !trimmed.isEmpty)
+        let found = { (id: AppTraffic.ID?) -> Line? in id.flatMap { id in lines.first { $0.id == id } } }
         VStack(spacing: 0) {
             Color.clear.frame(height: 0)
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.traffic", prompt: "应用、出口或订阅", text: $query))
-            Table(rows, children: \.children, selection: $selection, sortOrder: $sortOrder,
-                  columnCustomization: StoredColumns.binding($savedColumns)) {
-                TableColumn("应用", value: \.appKey) { row in
-                    if row.app != nil || row.exit == nil || row.children != nil { ClientCell(process: row.app) } else { Text(verbatim: "") }
-                }
-                .width(min: 140, ideal: 200).customizationID("app").disabledCustomizationBehavior(.visibility)
-                TableColumn("出口", value: \.exitKey) { row in
-                    if let exit = row.exit { OutboundTag(name: exit) }
-                    else { Text(String(format: L("%lld 个出口"), row.exits)).cellForeground(DS.ink2) }
-                }
-                .width(min: 100, ideal: 150).customizationID("exit").disabledCustomizationBehavior(.visibility)
-                TableColumn("策略组") { row in Text(verbatim: row.policy.map { Outbound.isBuiltIn($0) ? Outbound.title($0) : subscriptionShortLabel($0) } ?? "").lineLimit(1).cellForeground(DS.ink2) }
-                    .width(min: 70, ideal: 110).customizationID("policy")
-                TableColumn("流量来源", value: \.sourceKey) { row in
-                    Text(verbatim: row.source ?? "").lineLimit(1).cellForeground(DS.ink2)
-                }
-                .width(min: 70, ideal: 110).customizationID("source")
-                TableColumn("连接", value: \.connections) { Text("\($0.connections)").monospacedDigit() }
-                    .width(min: 40, ideal: 52).alignment(.trailing).customizationID("connections")
-                TableColumn("上传", value: \.up) { Text(DisplayFormat.bytes(unsigned: $0.up)).monospacedDigit() }
-                    .width(min: 60, ideal: 76).alignment(.trailing).customizationID("up")
-                TableColumn("下载", value: \.down) { Text(DisplayFormat.bytes(unsigned: $0.down)).monospacedDigit() }
-                    .width(min: 60, ideal: 76).alignment(.trailing).customizationID("down")
-                TableColumn("当前速率", value: \.rateDown) { row in
-                    // The larger direction, as the status menu and the exit cards write it.
-                    Text(row.rateDown + row.rateUp == 0 ? DisplayFormat.none : flowReading(row.rateDown, row.rateUp))
-                        .monospacedDigit().cellForeground(row.rateDown + row.rateUp == 0 ? DS.ink2 : DS.ink)
-                }
-                .width(min: 70, ideal: 96).alignment(.trailing).customizationID("rate")
-            }
-            .font(DS.body).alternatingRowBackgrounds(TableStripes.shown(rows.count))
+            CardTable(name: "traffic", rows: lines, columns: columns,
+                      selection: Binding(get: { selection.map { [$0] } ?? [] }, set: { selection = $0.first }), savedColumns: $savedColumns,
+                      multiple: false, rowHeight: DS.panelRowHeight, sortKey: $sortKey,
+                      typeSelect: \.row.appKey,
+                      menu: { ids in
+                          guard let row = found(ids.first)?.row else { return nil }
+                          let path = AppNames.path(row.app).flatMap { $0.contains(".app/") ? $0 : nil }
+                          var commands = CommandSet()
+                          commands.set(.revealApp, enabled: path != nil) { if let path { core.perform(.reveal(path)) { _ in } } }
+                          return ([.command(.revealApp)], commands)
+                      },
+                      open: { if let line = found($0.first) { toggle(line) } },
+                      // ← and → as on the policy page: an app closes and opens; from an exit, ← goes to its app.
+                      arrow: { id, opens in
+                          guard let line = found(id) else { return false }
+                          if let isOpen = line.isOpen { if isOpen != opens { toggle(line) }; return true }
+                          guard !opens, line.member, let head = lines.last(where: { $0.row.children?.contains { $0.id == id } == true }) else { return false }
+                          selection = head.id
+                          return true
+                      },
+                      copy: { found(selection)?.row.appKey })
             .overlay {
                 if rows.isEmpty {
-                    if core.state != .running {
-                        EmptyState(icon: "chart.bar.doc.horizontal", title: core.state == .starting ? "Sluice 正在启动" : "Sluice 未运行",
-                                   detail: "Sluice 运行后按应用统计流量用量、出口和来源订阅")
-                    } else if !all.isEmpty {
+                    if !all.isEmpty {
                         EmptyState(icon: "magnifyingglass", title: "无匹配的应用", detail: "尝试其他应用、出口或订阅，或清除筛选查看全部",
-                                   action: ("清除筛选", { query = "" }))
+                                   action: ("清除筛选", { query = ""; app = nil }))
+                    } else if core.state != .running {
+                        EmptyState.notRunning(core, detail: "Sluice 运行后按应用统计流量用量、出口和来源订阅")
                     } else {
                         EmptyState(icon: "chart.bar.doc.horizontal", title: "暂无流量", detail: "应用联网后将显示在此处")
                     }
                 }
             }
-            Divider()
-            statusBar(all)
+            statusLine(all)
         }
         .panelInspector(.traffic, help: "在右侧显示选中应用的流量与出口", shownKey: "panel.traffic.inspector") {
             TrafficInspectorPane(model: inspected)
@@ -234,16 +281,14 @@ struct AppTrafficView: View {
 
     /// The count and the sum of what the table holds, and what it is counted from: since the core
     /// started when it keeps per-app totals, else the requests it keeps.
-    private func statusBar(_ all: [AppTraffic]) -> some View {
+    private func statusLine(_ all: [AppTraffic]) -> some View {
         let up = all.reduce(0) { ByteCount.adding($0, $1.up) }
         let down = all.reduce(0) { ByteCount.adding($0, $1.down) }
-        return HStack(spacing: 12) {
-            Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计")).foregroundStyle(DS.ink2)
-            Spacer()
-            Text(L("\(all.count) 个应用")).monospacedDigit()
-            Text(verbatim: readingLine(["↓ " + DisplayFormat.bytes(unsigned: down), "↑ " + DisplayFormat.bytes(unsigned: up)])).monospacedDigit()
+        return PanelStatusLine {
+            Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计"))
+        } trailing: {
+            Text(L("\(all.count) 个应用"))
+            Text(verbatim: readingLine(["↓ " + DisplayFormat.bytes(unsigned: down), "↑ " + DisplayFormat.bytes(unsigned: up)]))
         }
-        .font(DS.footnote).foregroundStyle(DS.ink2)
-        .padding(.horizontal, DS.gutter).frame(height: DashboardRequestsView.edgeHeight)
     }
 }

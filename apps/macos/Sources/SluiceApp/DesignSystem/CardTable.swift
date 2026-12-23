@@ -16,14 +16,16 @@ struct CardColumn<Row> {
     /// Offered in the header menu but not shown until asked for.
     var optional = false
     var sorts = false
+    /// The first click on its title puts the largest at the top (an amount, as Activity Monitor's).
+    var largestFirst = false
     /// Its cells hold controls that take the click; elsewhere a click is the row's.
     var interactive = false
     let cell: (Row) -> AnyView
 
     init<Content: View>(_ id: String, _ title: String, width: CGFloat, min: CGFloat = 48, max: CGFloat = 400, fills: Bool = false, trailing: Bool = false,
-                        hide: Int? = nil, optional: Bool = false, sorts: Bool = false, interactive: Bool = false, @ViewBuilder cell: @escaping (Row) -> Content) {
+                        hide: Int? = nil, optional: Bool = false, sorts: Bool = false, largestFirst: Bool = false, interactive: Bool = false, @ViewBuilder cell: @escaping (Row) -> Content) {
         self.id = id; self.title = title; self.width = width; self.min = min; self.max = max; self.fills = fills; self.trailing = trailing
-        self.hide = hide; self.optional = optional; self.sorts = sorts; self.interactive = interactive
+        self.hide = hide; self.optional = optional; self.sorts = sorts; self.largestFirst = largestFirst; self.interactive = interactive
         self.cell = { AnyView(cell($0)) }
     }
 }
@@ -37,7 +39,7 @@ struct CardRowMove<ID: Hashable> {
     let drop: (Set<ID>, Int) -> Void
 }
 
-/// The app's table: rows on a card with a stripe, hover and a wash of the theme blue for the
+/// The app's table: rows on a card (`onTableCard`), or edge to edge in the panel, with a stripe, hover and a wash of the theme blue for the
 /// selection, as the nodes page's (`NodesTable`), and nothing drawn below the last row. SwiftUI's
 /// `Table` offers none of these: its selection is a solid blue under white words and its stripes run
 /// on to the bottom of an almost empty page.
@@ -117,18 +119,15 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         table.setAccessibilityLabel(L(parent.name))
         for (index, column) in parent.columns.enumerated() {
             let made = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
-            let header = CardHeaderCell(textCell: L(column.title))
-            header.lead = index == 0 ? CardCell.edge - 4 : 4
-            header.trail = column.trailing ? CardCell.inset : 0
-            let style = NSMutableParagraphStyle()
-            style.alignment = column.trailing ? .right : .left; style.lineBreakMode = .byTruncatingTail
-            header.attributedStringValue = NSAttributedString(string: L(column.title), attributes: [.font: RowInk.note, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
+            let header = CardHeaderCell.titled(column.title, trailing: column.trailing)
+            header.lead = (index == 0 ? CardCell.edge : CardCell.inset) - CardHeaderCell.own
+            header.trail = column.trailing ? CardCell.inset - CardHeaderCell.own : 0
             made.headerCell = header
             made.width = column.width
             made.minWidth = column.min
             made.maxWidth = column.fills ? .greatestFiniteMagnitude : column.max
             made.resizingMask = column.fills ? [] : .userResizingMask
-            if column.sorts, parent.sortKey != nil { made.sortDescriptorPrototype = NSSortDescriptor(key: column.id, ascending: true) }
+            if column.sorts, parent.sortKey != nil { made.sortDescriptorPrototype = NSSortDescriptor(key: column.id, ascending: !column.largestFirst) }
             table.addTableColumn(made)
         }
         table.autosaveName = "card." + parent.name
@@ -186,11 +185,13 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         let visible = table.rows(in: scroll.documentVisibleRect), first = visible.location
         let anchor = first > 0 && rows.indices.contains(first) ? rows[first].id : nil
         let offset = anchor == nil ? 0 : scroll.documentVisibleRect.minY - table.rect(ofRow: first).minY
-        let change = new.difference(from: old).inferringMoves()
+        // Only a few rows are worth telling apart; comparing thousands that all changed is slow.
+        let slides = !old.isEmpty && !new.isEmpty && table.window != nil && parent.active && RowInk.fade > 0 && !TableBatch.isMany(from: old, to: new)
+        let change = slides ? new.difference(from: old).inferringMoves() : nil
         applying = true
         rows = next
         place = Dictionary(new.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        if !old.isEmpty, !new.isEmpty, change.count <= 24, table.window != nil, parent.active, RowInk.fade > 0 {
+        if let change, change.count <= 24 {
             table.beginUpdates()
             for step in change {
                 switch step {
@@ -327,7 +328,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     /// first column's from the left.
     private var last = ""
     func fitColumns() {
-        let width = scroll.contentSize.width
+        let width = scroll.contentSize.width - scroll.contentInsets.left - scroll.contentInsets.right
         // Not yet in a window, or between two layouts: not a narrow page.
         guard !fitting, width > 200 else { return }
         fitting = true
@@ -369,7 +370,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         last = end
         for column in table.tableColumns {
             guard let header = column.headerCell as? CardHeaderCell, parent.columns.first(where: { $0.id == column.identifier.rawValue })?.trailing == true else { continue }
-            header.trail = column.identifier.rawValue == end ? CardCell.edge : CardCell.inset
+            header.trail = (column.identifier.rawValue == end ? CardCell.edge : CardCell.inset) - CardHeaderCell.own
         }
         table.tile()
         // Rows built while a column was hidden have no cell in it.
@@ -463,6 +464,29 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     }
 }
 
+/// The chevron before a row that heads others; a member keeps the room, one step in.
+struct RowDisclosure: View {
+    /// Nil where there is nothing to open.
+    let open: Bool?
+    let member: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        if let open {
+            Button(action: toggle) {
+                Image(systemName: "chevron.right").font(DS.footnote.weight(.semibold)).foregroundStyle(DS.ink2)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .motion(DS.highlight, value: open)
+                    .frame(width: 16, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(L(open ? "收起" : "展开"))
+        } else {
+            Color.clear.frame(width: member ? 28 : 16, height: 1)
+        }
+    }
+}
+
 /// A cell that shows one of the page's SwiftUI views.
 final class CardCell: NSTableCellView {
     /// From the card's edge to the first column's words, past the row's own inset; and between columns.
@@ -543,6 +567,41 @@ final class CardTableView: NSTableView {
         }]
     }
     isolated deinit { clipObservers.forEach(NotificationCenter.default.removeObserver) }
+}
+
+/// A native table whose rows are `CardRowView`s, for lists drawn without SwiftUI cells (the
+/// panel's requests and log): the row under the pointer is marked, the one that moves under it
+/// when the list is read again too.
+class HoverTableView: NSTableView {
+    private weak var hovered: CardRowView?
+    private var pointerArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let pointerArea { removeTrackingArea(pointerArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+    override func mouseMoved(with event: NSEvent) { super.mouseMoved(with: event); hover(event.locationInWindow) }
+    override func mouseEntered(with event: NSEvent) { super.mouseEntered(with: event); hover(event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { super.mouseExited(with: event); hover(nil) }
+    override func reloadData() {
+        super.reloadData()
+        guard hovered != nil else { return }
+        // Once the new rows are placed.
+        DispatchQueue.main.async { [weak self] in self?.hover(self?.window?.mouseLocationOutsideOfEventStream) }
+    }
+    /// Marks the row at a point of the window; nil marks none.
+    func hover(_ location: NSPoint?) {
+        let place = location.map { convert($0, from: nil) }
+        let index = place.map { visibleRect.contains($0) ? row(at: $0) : -1 } ?? -1
+        let view = index < 0 ? nil : rowView(atRow: index, makeIfNecessary: false) as? CardRowView
+        guard view !== hovered else { return }
+        hovered?.hover(false)
+        view?.hover(true)
+        hovered = view
+    }
 }
 
 extension View {

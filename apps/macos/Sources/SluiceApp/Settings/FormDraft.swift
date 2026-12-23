@@ -108,14 +108,3 @@ extension Core {
         }
     }
 }
-
-/// A table's column choices (shown, order, widths) kept as stored data (`StoredData`), one key per
-/// view, for tables that do not fit columns to the width.
-enum StoredColumns {
-    static func binding<Row: Sendable>(_ data: Binding<Data>) -> Binding<TableColumnCustomization<Row>> {
-        Binding(get: { (try? JSONDecoder().decode(TableColumnCustomization<Row>.self, from: data.wrappedValue)) ?? .init() },
-                // Only a change: a table writes its customization back on its updates, and an equal
-                // write still changed the stored value and re-evaluated the view holding it.
-                set: { let next = (try? JSONEncoder().encode($0)) ?? Data(); if next != data.wrappedValue { data.wrappedValue = next } })
-    }
-}

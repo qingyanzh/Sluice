@@ -205,6 +205,23 @@ final class DesignTokenLintTests: XCTestCase {
         }
     }
 
+    /// Every table draws the app's rows (`CardRowView`: stripes to the last row, hover, a wash for the
+    /// selection) under the app's titles (`CardHeaderCell`). SwiftUI's `Table` can draw neither, and
+    /// a table with the system's own stripes or titles is another app's.
+    func testEveryTableDrawsTheSharedRowsAndTitles() throws {
+        let forbidden = try NSRegularExpression(pattern: #"(^|[^\w.])Table\(|TableColumn\("[^"]*"|alternatingRowBackgrounds|usesAlternatingRowBackgroundColors|: NSTableHeaderCell|: NSTableRowView"#)
+        var found: [String] = []
+        // `Localization.Table` is a table of words.
+        for (name, text) in try sources() where name != "Localization.swift" {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if line.contains("class CardHeaderCell") || line.contains("class CardRowView") { continue }
+                if forbidden.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil { found.append("\(name):\(number + 1)") }
+            }
+            if text.contains("NSTableViewDelegate"), !text.contains("CardRowView()") { found.append("\(name): no CardRowView") }
+        }
+        XCTAssertEqual(found, [], "use CardTable, or CardRowView and CardHeaderCell in a native table")
+    }
+
     /// Table headers are the system's, translucent as Finder's:
     /// no header cell draws its own background or highlight, and no header gets its own height.
     func testTableHeadersAreDrawnByTheSystem() throws {

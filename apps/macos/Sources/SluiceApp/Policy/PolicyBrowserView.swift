@@ -361,7 +361,7 @@ struct PolicyView: View {
         return [
             CardColumn("name", "名称", width: 260, min: 160, fills: true, sorts: true, interactive: true) { line in
                 HStack(spacing: 4) {
-                    PolicyDisclosure(open: line.isOpen, member: !line.isHead) { toggle(line) }
+                    RowDisclosure(open: line.isOpen, member: !line.isHead) { toggle(line) }
                     switch line.kind {
                     case .group(let row, _): if let facts = row.facts { PolicyGroupCell(facts: facts, compact: compact) }
                     case .member(let row): PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""])

@@ -146,7 +146,6 @@
 "内核正在应用配置，稍后重试" = "The core is applying a config; try again shortly";
 "内核输出" = "Core output";
 "内核输出和应用操作将显示在此处" = "Core output and app actions appear here";
-"Sluice 运行后自动加载 DNS 缓存" = "The DNS cache loads once Sluice runs";
 "内置" = "Built-in";
 "凌晨 h:mm:ss" = "h:mm:ss a";
 "出站" = "Outbound";
@@ -563,7 +562,6 @@
 "请求" = "Requests";
 "读取 DNS 缓存失败：%@" = "Reading the DNS cache failed: %@";
 "调整列宽" = "Resize Columns";
-"调整搜索条件或关闭问题筛选以查看其他日志" = "Adjust the search or turn off the problem filter to see other log lines";
 "负载均衡" = "Load Balance";
 "跟随最新" = "Follow Latest";
 "跟随最新日志" = "Follow the latest log";
@@ -3772,8 +3770,6 @@
 "守护转发自检" = "Guard Forwarding Check";
 "守护套接字自检" = "Guard Socket Check";
 "当前不适用" = "Not Applicable Now";
-"显示 %lld / %lld 条 · 无警告 · 最多保留 2000 条" = "Showing %lld of %lld · No warnings · Keeps the latest 2,000";
-"显示 %lld / %lld 条 · %lld 条警告或错误 · 最多保留 2000 条" = "Showing %lld of %lld · %lld warnings or errors · Keeps the latest 2,000";
 "在菜单栏图标上标出当前的出站模式" = "Mark the current outbound mode on the menu bar icon";
 "在 Sluice 的账号切换页保存账号后显示额度" = "Save an account on Sluice’s Account Switching page to see its quota here";
 "未生效" = "Not in effect";
@@ -4031,3 +4027,11 @@
 "断网保护已阻止联网" = "The kill switch is blocking the network";
 "解除后所有应用恢复直连，受守护的应用也会以真实 IP 连接" = "Once lifted, every app connects directly again, guarded apps with your real IP too";
 "解除断网保护" = "Lift the Kill Switch";
+"无警告" = "No warnings";
+"%lld 条警告或错误" = "%lld warnings or errors";
+"最多保留 2000 条" = "Keeps the latest 2,000";
+"%lld 条日志" = "%lld lines";
+"显示 %lld / %lld 条日志" = "Showing %lld of %lld lines";
+"按打开的连接统计" = "Counted from open connections";
+"Sluice 运行后，连接将按来源地址显示在此处" = "Clients appear by source address once Sluice runs";
+"尝试其他关键词，或清除筛选查看全部" = "Try other keywords, or clear the filter to see all";

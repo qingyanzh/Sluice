@@ -96,7 +96,7 @@ final class RulesLogsPageTests: XCTestCase {
         let level = try XCTUnwrap(first.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("level")))
         XCTAssertFalse(level.isHidden)
         for word in LogLevel.allCases {
-            XCTAssertGreaterThanOrEqual(level.width, NativeLogTable.levelText(word, tint: nil, dot: true).size().width + LogHeaderCell.inset, word.label)
+            XCTAssertGreaterThanOrEqual(level.width, NativeLogTable.levelText(word, tint: nil, dot: true).size().width + CardCell.inset, word.label)
         }
         let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         item.representedObject = "level"
@@ -168,12 +168,12 @@ final class RulesLogsPageTests: XCTestCase {
         let longCell = try XCTUnwrap(coordinator.tableView(tableView, viewFor: messageColumn, row: 1999) as? NSTableCellView)
         let textWidth = try XCTUnwrap(longCell.textField?.attributedStringValue.size().width)
         XCTAssertGreaterThan(textWidth, 4000, "Messages may exceed the former column width limit")
-        XCTAssertGreaterThanOrEqual(messageColumn.width, textWidth + LogHeaderCell.inset + 4)
+        XCTAssertGreaterThanOrEqual(messageColumn.width, textWidth + CardCell.inset + CardCell.edge)
         XCTAssertEqual(scroll.documentVisibleRect.minX, 400, accuracy: 1,
                        "New longer logs must not reset horizontal browsing while following")
         panel.setContentSize(NSSize(width: 720, height: 600))
         controller.view.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThanOrEqual(messageColumn.width, textWidth + LogHeaderCell.inset + 4,
+        XCTAssertGreaterThanOrEqual(messageColumn.width, textWidth + CardCell.inset + CardCell.edge,
                                     "Resizing the window must not squeeze away the scrollable message")
         coordinator.update(lines: [], follow: true)
         XCTAssertEqual(tableView.numberOfRows, 0)

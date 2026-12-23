@@ -103,12 +103,9 @@ struct NodesTable: NSViewRepresentable {
             for (id, title) in NodesTable.columns {
                 let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
                 let trailing = id == "latency"
-                let header = CardHeaderCell(textCell: L(title))
+                let header = CardHeaderCell.titled(title, trailing: trailing)
                 header.lead = id == "name" ? NodesNameCell.lead : 0
                 header.trail = trailing ? NodesLatencyCell.trail : 0
-                let style = NSMutableParagraphStyle()
-                style.alignment = trailing ? .right : .left; style.lineBreakMode = .byTruncatingTail
-                header.attributedStringValue = NSAttributedString(string: L(title), attributes: [.font: RowInk.note, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
                 column.headerCell = header
                 column.width = id == "name" ? parent.nameWidth : NodesTable.width(id)
                 column.minWidth = id == "name" ? 160 : id == "uptime" || trailing ? column.width : 60
@@ -583,6 +580,16 @@ final class NodesTableView: NSTableView {
 /// The system's column title, level with the cells under it; all else is the system's.
 final class CardHeaderCell: NSTableHeaderCell {
     var lead: CGFloat = 0, trail: CGFloat = 0
+    /// The system starts a title this far into the rectangle it is given.
+    static let own: CGFloat = 2
+    /// Every table's titles: small and quiet over the rows, in the main window and the panel.
+    @MainActor static func titled(_ title: String, trailing: Bool = false) -> CardHeaderCell {
+        let header = CardHeaderCell(textCell: L(title))
+        let style = NSMutableParagraphStyle()
+        style.alignment = trailing ? .right : .left; style.lineBreakMode = .byTruncatingTail
+        header.attributedStringValue = NSAttributedString(string: L(title), attributes: [.font: RowInk.note, .foregroundColor: RowInk.quiet, .paragraphStyle: style])
+        return header
+    }
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var rect = super.drawingRect(forBounds: rect)
         rect.origin.x += lead

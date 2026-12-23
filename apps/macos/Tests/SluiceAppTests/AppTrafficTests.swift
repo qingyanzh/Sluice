@@ -36,6 +36,24 @@ final class AppTrafficTests: XCTestCase {
         XCTAssertEqual(wechat.source, L("直连"))
     }
 
+    /// The table's lines: an app's exits only while it is open or a search looks through them, the
+    /// exits in the same order as the apps, rows that tie always in one order.
+    @MainActor func testLinesListAnOpenAppsExitsInTheColumnsOrder() throws {
+        let rows = AppTraffic.make(totals: nil, requests: try requests([
+            request(1, "Chrome", "Proxy", "HK", down: 300), request(2, "Chrome", "AI", "US", down: 1000),
+            request(3, "Mail", "Proxy", "HK", down: 5000), request(4, "Notes", "Proxy", "HK", down: 5000),
+        ]), sources: [:])
+        let chrome = try XCTUnwrap(rows.first { $0.app == "Chrome" })
+        func names(_ key: String, opened: Set<String> = [], searching: Bool = false) -> [String] {
+            AppTrafficView.lines(rows, by: key, opened: opened, searching: searching).map { ($0.member ? "-" : "") + ($0.member ? $0.row.exit ?? "" : $0.row.app ?? "") }
+        }
+        XCTAssertEqual(names("down-desc"), ["Mail", "Notes", "Chrome"])
+        XCTAssertEqual(names("down-desc", opened: [chrome.id]), ["Mail", "Notes", "Chrome", "-US", "-HK"])
+        XCTAssertEqual(names("down", searching: true), ["Chrome", "-HK", "-US", "Mail", "Notes"])
+        XCTAssertEqual(names("app"), ["Chrome", "Mail", "Notes"])
+        XCTAssertEqual(AppTrafficView.lines(rows, by: "app", opened: [], searching: false).map(\.isOpen), [false, nil, nil])
+    }
+
     func testFilterKeepsMatchingChildrenUnderTheirApp() throws {
         let rows = AppTraffic.make(totals: nil, requests: try requests([
             request(1, "Chrome", "Proxy", "香港 01", down: 1000),

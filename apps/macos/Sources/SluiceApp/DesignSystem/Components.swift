@@ -595,7 +595,6 @@ struct LoadingRows: View {
     /// The columns, as shares of the row's width (the list's own, so the bars sit under its
     /// headers); each bar fills part of its column.
     var columns: [CGFloat] = [0.06, 0.20, 0.50, 0.24]
-    var zebra = true
     /// Rows differ a little in length, as real ones do.
     private static let lengths: [CGFloat] = [1, 0.78, 0.92, 0.66, 0.86, 0.72, 0.95, 0.8]
 
@@ -621,7 +620,7 @@ struct LoadingRows: View {
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 12).frame(height: rowHeight)
-                        .background(zebra && row % 2 == 1 ? DS.zebra : .clear)
+                        .background(row % 2 == 1 ? DS.rowStripe : .clear)
                     }
                 }
             }

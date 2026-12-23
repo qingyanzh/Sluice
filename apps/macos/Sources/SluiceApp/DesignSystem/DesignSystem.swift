@@ -227,10 +227,6 @@ enum DS {
     /// A layer floating over the page (the command palette): one step brighter than a card,
     /// so it separates by tone, not by blur, and small text keeps its contrast on scaled displays.
     static let floating = Color(nsColor: .windowBackgroundColor)
-    /// Every other row of a long table: a shade under the card, never a stripe of colour.
-    static let zebra = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua]) == .darkAqua ? NSColor.white.withAlphaComponent(0.025) : NSColor.black.withAlphaComponent(0.028)
-    })
     /// Sheets: the settings pages' light grey (`formPage`), their fields and panels white on it
     /// (`FormCardField`, `onFormCard`), as every form in the app (“有的弹窗还是白色
     /// 背景 灰色框”; a white sheet with the system's grey-edged fields read as another app).
@@ -537,10 +533,10 @@ struct EmptyState: View {
             // on a table and the inspector's root ink turned the description black.
             EmptyLabel(title, icon)
         } description: {
-            if !detail.isEmpty { Text(detail).foregroundStyle(DS.ink2) }
+            if !detail.isEmpty { Text(L(detail)).foregroundStyle(DS.ink2) }
         } actions: {
-            if let action { Button(action.0, action: action.1) }
-            if let secondary { Button(secondary.0, action: secondary.1) }
+            if let action { Button(L(action.0), action: action.1) }
+            if let secondary { Button(L(secondary.0), action: secondary.1) }
         }
         // The theme's washed button, as everywhere in content: the system drew its grey bezel
         // here on table pages, which set no button style.
@@ -673,12 +669,4 @@ extension AnyTransition {
     static var float: AnyTransition {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92))
     }
-}
-
-/// Every table's rows alternate, as the log's and Activity Monitor's, whatever its length: from
-/// 12 rows only, short tables drew separators and long ones stripes, so the nodes, policy, rule
-/// set and DNS tables each looked like another kind (one table style). An empty table
-/// draws none, so no stripes run through its empty state's words.
-enum TableStripes {
-    static func shown(_ rows: Int) -> AlternatingRowBackgroundBehavior { rows > 0 ? .enabled : .disabled }
 }

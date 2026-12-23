@@ -107,6 +107,10 @@ import SluiceMenuKit
         // A Mac with more than the pages list, beside the empty one above.
         let (busy, busyCleanup) = try BusyPagesTests.core()
         defer { busyCleanup() }
+        // The panel with a day's traffic.
+        let (inUse, inUseCleanup) = try BusyPagesTests.core()
+        defer { inUseCleanup() }
+        try WindowTourTests.fillAsInUse(inUse)
         // A list as long as people's (118 nodes, a day of tests): the pictures of two nodes passed for
         // a month while the page in use looked nothing like them.
         let (many, manyDefaults, manyCleanup) = try RichPageSnapshotTests.fixture()
@@ -145,6 +149,13 @@ import SluiceMenuKit
             ("requests-dns", AnyView(PanelView(pinned: .dns))),
             ("requests-clients", AnyView(PanelView(pinned: .clients))),
             ("requests-traffic", AnyView(PanelView(pinned: .traffic))),
+            // The same six as in use: two thousand requests and lines, every view's own list.
+            ("panel-busy-recent", AnyView(PanelView(pinned: .recent).environment(inUse))),
+            ("panel-busy-active", AnyView(PanelView(pinned: .active).environment(inUse))),
+            ("panel-busy-dns", AnyView(DNSCacheView(preview: Self.dnsEntries).environment(inUse))),
+            ("panel-busy-clients", AnyView(PanelView(pinned: .clients).environment(inUse))),
+            ("panel-busy-traffic", AnyView(PanelView(pinned: .traffic).environment(inUse))),
+            ("panel-busy-logs", AnyView(PanelView(pinned: .logs).environment(inUse))),
             ("policy", AnyView(PolicyView(draft: draft))),
             ("subscriptions", AnyView(SubscriptionsView())),
             ("nodes", AnyView(NodesView(intent: .constant(nil)))),
@@ -313,7 +324,7 @@ import SluiceMenuKit
             let host = NSHostingView(rootView: page.environment(\.quotaClock, accountsNow).environment(\.windowToolbarID, "snapshot.\(name).\(dark)").environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "zh_Hans_CN")).environment(\.colorScheme, dark ? .dark : .light).tint(DS.accent).background(DS.page).transaction(SnapshotBaseline.still))
             // The settings window and the panel are never narrower than 860 pt (the panel since its
             // sidebar is always there).
-            let window = SnapshotBaseline.window(width: name == "settings" || name.hasPrefix("requests") || name == "logs" ? max(860, pageWidth) : pageWidth, height: 640)
+            let window = SnapshotBaseline.window(width: name == "settings" || name.hasPrefix("requests") || name.hasPrefix("panel-") || name == "logs" ? max(860, pageWidth) : pageWidth, height: 640)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             window.contentView = host
             // Until the IP lookup a page started has answered: `重新检测` is disabled while it runs.
@@ -376,6 +387,12 @@ import SluiceMenuKit
             }
             XCTAssertFalse(Localization.isEnglish, "the language comes back after an English fixture")
         }
+    }
+
+    static let dnsEntries: [DNSCacheEntry] = (0..<40).map { i in
+        let host = ["github.com", "chatgpt.com", "www.google.com", "claude.ai", "a-very-long-name-of-a-host.with.many.labels.example.org"][i % 5]
+        return DNSCacheEntry(name: i < 5 ? host : "n\(i).\(host)", type: i % 3 == 0 ? "AAAA" : "A", ttl: 7 * i + 3,
+                             answers: i % 4 == 0 ? ["203.0.113.\(i)", "203.0.113.\(i + 100)"] : ["198.51.100.\(i)"])
     }
 
     /// The account rows as 设置 → 账户与授权 draws them, once per 隐藏邮箱 store.
@@ -559,7 +576,7 @@ import SluiceMenuKit
                     HStack { Text(verbatim: "\(index + 1)").font(DS.codeSmall).foregroundStyle(DS.ink2).frame(width: 24, alignment: .leading)
                         Text(verbatim: title).font(DS.code); Spacer() }
                         .padding(.horizontal, 12).frame(height: 30)
-                        .background(index % 2 == 1 ? DS.zebra : .clear)
+                        .background(index % 2 == 1 ? DS.rowStripe : .clear)
                         .reorderRow(list: "preview", id: index + 1, index: index, count: rows.count, state: .constant(state), accepts: true,
                                     moving: nil, allows: { _, _ in true }, perform: { _, _ in false },
                                     preview: { _ in ReorderPreview(title: "", count: 0) })

@@ -24,26 +24,26 @@ struct NativeLogTable: NSViewRepresentable {
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         let table = LogTableView()
-        // The system's table as the request tables draw it: its
-        // header, background, inset rows, alternating rows and selection, which turns grey when
-        // the window is not key. Rows scroll under the translucent header and the toolbar.
+        // The rows as every table's in the app (`CardRowView`), drawn from strings: two thousand
+        // lines are read again several times a second.
         table.headerView = NSTableHeaderView()
-        table.rowHeight = Self.rowHeight
-        table.style = .inset
-        table.usesAlternatingRowBackgroundColors = true
-        table.intercellSpacing = NSSize(width: 10, height: 0)
+        table.rowHeight = DS.panelRowHeight
+        table.style = .plain
+        table.backgroundColor = .clear
+        scroll.drawsBackground = false
+        table.intercellSpacing = .zero
         table.allowsMultipleSelection = true
         table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.autoresizingMask = [.width]
         // The time column fits a whole time with its milliseconds ("21:11:40.481"); it never cuts it.
-        let time = ceil(NSAttributedString(string: "00:00:00.000", attributes: [.font: Self.timeFont]).size().width) + LogHeaderCell.inset + 8
+        let time = ceil(NSAttributedString(string: "00:00:00.000", attributes: [.font: Self.timeFont]).size().width) + CardCell.edge + CardCell.inset
         // The level column fits its widest word and its title in this language (`TableColumnFit`).
         let level = TableColumnFit.width(fitting: LogLevel.allCases.map { Self.levelText($0, tint: nil, dot: true) }
-                                         + [NSAttributedString(string: L(Self.titles["level"] ?? ""), attributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)])],
-                                         extra: LogHeaderCell.inset + 8)
+                                         + [NSAttributedString(string: L(Self.titles["level"] ?? ""), attributes: [.font: RowInk.note])],
+                                         extra: CardCell.edge + CardCell.inset)
         for (name, width) in [("time", time), ("level", level), ("message", 300)] {
             let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(name))
-            column.headerCell = LogHeaderCell(textCell: L(Self.titles[name] ?? name))
+            column.headerCell = CardHeaderCell.titled(Self.titles[name] ?? name)
             column.width = width
             column.minWidth = name == "message" ? 120 : name == "time" ? time : name == "level" ? level : 54
             column.maxWidth = name == "message" ? .greatestFiniteMagnitude : 4000
@@ -55,6 +55,8 @@ struct NativeLogTable: NSViewRepresentable {
         if let autosaveName {
             table.autosaveName = autosaveName
             table.autosaveTableColumns = true
+            // A width saved when the columns needed less would cut a time.
+            for column in table.tableColumns where column.width < column.minWidth { column.width = column.minWidth }
         }
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
@@ -70,14 +72,15 @@ struct NativeLogTable: NSViewRepresentable {
         }
         table.headerView?.menu = chooser
         table.copyAction = { [weak coordinator = context.coordinator] in coordinator?.copy(clicked: false) }
+        table.cancelAction = { [weak table] in table?.deselectAll(nil) }
         let menu = NSMenu()
-        let copy = NSMenuItem(title: L("拷贝完整日志"), action: #selector(Coordinator.copyClicked(_:)), keyEquivalent: "")
-        copy.target = context.coordinator
-        menu.addItem(copy)
+        menu.autoenablesItems = false
+        menu.delegate = context.coordinator
         table.menu = menu
         scroll.documentView = table
         context.coordinator.table = table
         context.coordinator.scroll = scroll
+        context.coordinator.alignHeaders()
         return scroll
     }
     /// A level as its column draws it: the coloured dot for a warning or an error, then its word.
@@ -97,16 +100,11 @@ struct NativeLogTable: NSViewRepresentable {
     static let titles = ["time": "时间", "level": "级别", "message": "内容"]
     /// The columns people may hide.
     static let optional = ["time", "level"]
-    /// The request tables' row height (SwiftUI's `Table` at the body size), so the panel's tables match.
-    static let rowHeight: CGFloat = 24
     static let timeFont = DS.appKitFont(.body, monospacedDigits: true)
     /// The level's dot: about half the text's height (7 pt beside 13 pt body).
     static var dotSize: CGFloat { (DS.appKitFont(.body).pointSize * 0.54).rounded() }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.setWrap(wrap)
-        // Stripes are for reading along rows: with none they ran through the empty state's words.
-        let stripes = !lines.isEmpty
-        if context.coordinator.table?.usesAlternatingRowBackgroundColors != stripes { context.coordinator.table?.usesAlternatingRowBackgroundColors = stripes }
         context.coordinator.onSelect = onSelect
         context.coordinator.update(lines: lines, follow: follow)
     }
@@ -133,23 +131,37 @@ struct NativeLogTable: NSViewRepresentable {
                 column.minWidth = 120
                 table.sizeLastColumnToFit()
             } else {
-                column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + LogHeaderCell.inset + 4)
+                column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + lead(column) + CardCell.edge)
                 column.width = max(column.width, column.minWidth)
             }
             table.tile()
             table.reloadData()
         }
 
+        /// From a column's edge to its words: the first one shown keeps clear of the row's own inset.
+        private func lead(_ column: NSTableColumn) -> CGFloat {
+            table?.tableColumns.first { !$0.isHidden } === column ? CardCell.edge : CardCell.inset
+        }
+        func alignHeaders() {
+            for column in table?.tableColumns ?? [] { (column.headerCell as? CardHeaderCell)?.lead = lead(column) - CardHeaderCell.own }
+        }
+
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let view = CardRowView()
+            view.striped = row % 2 == 1
+            return view
+        }
+
         func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
             guard wrap, lines.indices.contains(row),
-                  let column = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) else { return NativeLogTable.rowHeight }
-            let width = max(40, column.width - LogHeaderCell.inset - 4)
+                  let column = tableView.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) else { return DS.panelRowHeight }
+            let width = max(40, column.width - lead(column) - CardCell.edge)
             if width != measuredWidth { heights = [:]; measuredWidth = width }
             let line = lines[row]
             if let cached = heights[line.id] { return cached }
             let rect = messageText(line).boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
                                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
-            let height = max(NativeLogTable.rowHeight, ceil(rect.height) + 8)
+            let height = max(DS.panelRowHeight, ceil(rect.height) + 10)
             heights[line.id] = height
             return height
         }
@@ -157,72 +169,48 @@ struct NativeLogTable: NSViewRepresentable {
         func tableViewColumnDidResize(_ notification: Notification) {
             guard wrap, let table, (notification.userInfo?["NSTableColumn"] as? NSTableColumn)?.identifier.rawValue == "message" else { return }
             heights = [:]
+            // At once: the table otherwise grows each row over a quarter of a second, its second
+            // line missing meanwhile, for every width a drag passes through.
+            NSAnimationContext.beginGrouping()
+            NSAnimationContext.current.duration = 0
             table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<lines.count))
+            NSAnimationContext.endGrouping()
         }
 
+        /// The words of a line, broken where its row was measured to break (`heightOfRow`): the
+        /// break is the text's own, or the field drew it with another.
         private func messageText(_ line: LogLine) -> NSAttributedString {
-            if let routing = RoutingLog(line.message) { return routing.attributed(plain: true) }
-            let text = readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  ")
             let level = LogLevel(line.level)
             // Prose in the system's proportional face, as Finder and Claude set text; machine
             // values keep their place inside it.
-            return NSAttributedString(string: text, attributes: [
-                .font: DS.appKitFont(.body),
-                .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
+            let text = RoutingLog(line.message).map { NSMutableAttributedString(attributedString: $0.attributed(plain: true)) }
+                ?? NSMutableAttributedString(string: readableNodeReferences(in: line.message).replacingOccurrences(of: "\n", with: "  "), attributes: [
+                    .font: DS.appKitFont(.body), .foregroundColor: NSColor(level == .debug ? DS.ink2 : DS.ink)])
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = wrap ? .byWordWrapping : .byTruncatingTail
+            text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+            return text
         }
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard lines.indices.contains(row), let column = tableColumn else { return nil }
-            let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? LogCell) ?? makeCell(column.identifier)
+            let cell = (tableView.makeView(withIdentifier: column.identifier, owner: nil) as? LogCell) ?? LogCell(identifier: column.identifier)
             let line = lines[row]
-            let level = LogLevel(line.level)
-            cell.tone = nil
+            let last = column.identifier.rawValue == "message"
+            cell.place(lead: lead(column), trail: last ? CardCell.edge : 0, wraps: last && wrap)
             switch column.identifier.rawValue {
             case "time":
-                cell.setText(NSAttributedString(string: line.time, attributes: [
+                cell.show(NSAttributedString(string: line.time, attributes: [
                     .font: NativeLogTable.timeFont, .foregroundColor: NSColor(DS.ink2)]))
-                cell.textField?.alignment = .left
             case "level":
                 // Every line names its level in quiet grey; only a warning or an error carries a
                 // colour, as a dot and its word: colour means a state.
                 let severity = LogSeverity(level: line.level)
-                cell.setText(NativeLogTable.levelText(level, tint: severity.tint, dot: severity.tint != nil))
-                cell.textField?.alignment = .left
+                cell.show(NativeLogTable.levelText(LogLevel(line.level), tint: severity.tint, dot: severity.tint != nil))
             default:
-                cell.setText(messageText(line))
-                cell.textField?.alignment = .left
-                cell.textField?.usesSingleLineMode = !wrap
-                cell.textField?.maximumNumberOfLines = wrap ? 0 : 1
-                cell.textField?.lineBreakMode = wrap ? .byCharWrapping : .byTruncatingTail
-                cell.textField?.cell?.wraps = wrap
-                // Wraps at the width the row's height was measured at (`heightOfRow`). Left to
-                // Auto Layout, the field kept the width of its first layout: in the panel's split
-                // view the content is first laid out at no width, so lines with mixed faces drew a
-                // line lower than their row and were cut (snapshot and VM).
-                cell.textField?.preferredMaxLayoutWidth = max(40, column.width - LogHeaderCell.inset - 4)
+                cell.show(messageText(line))
             }
             cell.setHelp(readableNodeReferences(in: line.message))
-            return cell
-        }
-        private func makeCell(_ identifier: NSUserInterfaceItemIdentifier) -> LogCell {
-            let cell = LogCell()
-            cell.identifier = identifier
-            let field = NSTextField(labelWithString: "")
-            // Not selectable: a selectable label takes a field editor on click and redraws
-            // on its own. Rows copy through ⌘C and the menu; the tooltip shows the full line.
-            field.isSelectable = false
-            field.usesSingleLineMode = true
-            field.lineBreakMode = .byTruncatingTail
-            field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-            field.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(field)
-            cell.textField = field
-            // Every column's text starts under its title in the header (`LogHeaderCell.inset`).
-            NSLayoutConstraint.activate([
-                field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: LogHeaderCell.inset),
-                field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
-                field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            ])
             return cell
         }
         func tableViewSelectionDidChange(_ notification: Notification) {
@@ -255,7 +243,7 @@ struct NativeLogTable: NSViewRepresentable {
                     return (line.id, (line: line, width: width))
                 }, uniquingKeysWith: { _, latest in latest })
                 if !wrap, let column = table.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("message")) {
-                    column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + LogHeaderCell.inset + 4)
+                    column.minWidth = max(120, (messageWidths.values.map(\.width).max() ?? 0) + lead(column) + CardCell.edge)
                     column.width = max(column.width, column.minWidth)
                     table.tile()
                 }
@@ -284,18 +272,24 @@ struct NativeLogTable: NSViewRepresentable {
                 return "\(line.time) \(line.level) \(line.message)"
             }.joined(separator: "\n")
         }
-        @objc func copyClicked(_ sender: Any?) { copy(clicked: true) }
-
         /// Shows or hides the column a header menu item names.
         @objc func toggleColumn(_ sender: NSMenuItem) {
             guard let name = sender.representedObject as? String,
                   let column = table?.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(name)) else { return }
             column.isHidden.toggle()
+            alignHeaders()
             table?.sizeLastColumnToFit()
+            table?.reloadData()
         }
 
-        /// Ticks the columns that are shown.
+        /// A row's commands; in the header's menu, ticks the columns that are shown.
         func menuNeedsUpdate(_ menu: NSMenu) {
+            guard menu === table?.headerView?.menu else {
+                menu.removeAllItems()
+                guard let row = table?.clickedRow, lines.indices.contains(row) else { return }
+                ContextCommands.fill(menu, [.command(.copyLog)], .one(.copyLog) { [weak self] in self?.copy(clicked: true) })
+                return
+            }
             for item in menu.items {
                 guard let name = item.representedObject as? String,
                       let column = table?.tableColumn(withIdentifier: NSUserInterfaceItemIdentifier(name)) else { continue }
@@ -305,14 +299,17 @@ struct NativeLogTable: NSViewRepresentable {
         func copy(clicked: Bool) {
             let text = selectedText(clicked: clicked)
             guard !text.isEmpty else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            copyText(text)
         }
     }
 }
 
-private final class LogTableView: NSTableView {
+private final class LogTableView: HoverTableView {
     var copyAction: (() -> Void)?
+    var cancelAction: (() -> Void)?
+    override func cancelOperation(_ sender: Any?) {
+        if selectedRowIndexes.isEmpty { super.cancelOperation(sender) } else { cancelAction?() }
+    }
     @objc func copy(_ sender: Any?) { copyAction?() }
     /// While lines wrap, the table follows what its scroll view shows, its message column filling
     /// it, and measures its rows again whenever that column's width changes. In the panel's split
@@ -361,20 +358,6 @@ private final class LogTableView: NSTableView {
     isolated deinit { if let clipObserver { NotificationCenter.default.removeObserver(clipObserver) } }
 }
 
-/// The system's column title, moved in to where the column's text starts. It draws nothing of
-/// its own: background, translucency, separators and the title's font are the system's, so rows
-/// scroll under the header as in Finder's list.
-final class LogHeaderCell: NSTableHeaderCell {
-    /// From a column's edge to its text, in cells and header alike.
-    static let inset: CGFloat = 12
-    override func drawingRect(forBounds rect: NSRect) -> NSRect {
-        var rect = super.drawingRect(forBounds: rect)
-        rect.origin.x += Self.inset
-        rect.size.width -= Self.inset
-        return rect
-    }
-}
-
 /// Low-saturation semantic tones; message text stays neutral for long reading.
 enum LogSeverity {
     case normal, warning, error
@@ -389,35 +372,48 @@ enum LogSeverity {
         }
     }
 }
-/// A log cell; the level cell draws its colour wash itself, so no cell needs its own layer.
+/// A log cell: one label, laid out by hand to the width its row was measured at. Left to Auto
+/// Layout, it kept the width of its first layout (in the panel's split view, none) and drew lines
+/// lower than their row, cut.
 final class LogCell: NSTableCellView {
     private let helpAnchor = ActionHelpAnchorView()
-    func setHelp(_ text: String) {
-        if helpAnchor.superview == nil {
-            helpAnchor.frame = bounds
-            helpAnchor.autoresizingMask = [.width, .height]
-            addSubview(helpAnchor)
-        }
-        helpAnchor.update(title: "", detail: text)
+    private let field = NSTextField(labelWithString: "")
+    private var lead: CGFloat = 0, trail: CGFloat = 0, wraps = false
+    override var isFlipped: Bool { true }
+    /// What a label keeps on each side of its text.
+    private static let bezel: CGFloat = 2
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        // Not selectable: a selectable label takes a field editor on click and redraws
+        // on its own. Rows copy through ⌘C and the menu; the tooltip shows the full line.
+        field.isSelectable = false
+        addSubview(field)
+        textField = field
+        helpAnchor.autoresizingMask = [.width, .height]
+        addSubview(helpAnchor)
     }
-    var tone: NSColor? { didSet { if tone != oldValue { needsDisplay = true } } }
-    /// The line as coloured for an unselected row; a row in the key window's (blue) selection
-    /// shows it all in white, a selection in a window that is not key keeps the colours.
-    private var text = NSAttributedString()
-    func setText(_ value: NSAttributedString) { text = value; apply() }
-    override var backgroundStyle: NSView.BackgroundStyle { didSet { if backgroundStyle != oldValue { apply(); needsDisplay = true } } }
-    private func apply() {
-        guard backgroundStyle == .emphasized else { textField?.attributedStringValue = text; return }
-        let selected = NSMutableAttributedString(attributedString: text)
-        selected.addAttribute(.foregroundColor, value: NSColor.alternateSelectedControlTextColor, range: NSRange(location: 0, length: selected.length))
-        textField?.attributedStringValue = selected
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setHelp(_ text: String) { helpAnchor.update(title: "", detail: text) }
+    func place(lead: CGFloat, trail: CGFloat, wraps: Bool) {
+        self.lead = lead; self.trail = trail; self.wraps = wraps
+        field.usesSingleLineMode = !wraps
+        field.maximumNumberOfLines = wraps ? 0 : 1
+        field.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        field.cell?.wraps = wraps
     }
-    override func draw(_ dirtyRect: NSRect) {
-        guard let tone, backgroundStyle != .emphasized, let field = textField else { return }
-        let width = field.attributedStringValue.size().width
-        let pill = NSRect(x: field.frame.minX - 6, y: bounds.midY - 9, width: width + 12, height: 18)
-        tone.withAlphaComponent(0.13).setFill()
-        NSBezierPath(roundedRect: pill, xRadius: 5, yRadius: 5).fill()
+    func show(_ text: NSAttributedString) {
+        field.attributedStringValue = text
+        arrange()
+    }
+    // At once: a row measured again resizes its cells after the window's layout pass.
+    override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); arrange() }
+    private func arrange() {
+        let width = max(0, bounds.width - lead - trail + Self.bezel * 2)
+        let height = min(bounds.height, ceil(field.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: wraps ? .greatestFiniteMagnitude : bounds.height)).height ?? 0))
+        field.frame = NSRect(x: lead - Self.bezel, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
+        helpAnchor.frame = bounds
     }
 }
-
