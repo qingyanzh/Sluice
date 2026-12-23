@@ -99,8 +99,7 @@ struct DNSCacheView: View {
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.dns", prompt: "域名、类型或解析结果", text: $search))
                 // Its part of the panel's fixed toolbar: clearing the cache, in more.
-                .panelCommands(.dns, signature: AnyHashable([core.state == .running && !working && !entries.isEmpty ? 1 : 0]),
-                               more: [.init(title: "清空缓存", symbol: "trash", enabled: core.state == .running && !working && !entries.isEmpty, destructive: true) {
+                .panelCommands(.dns, more: [.init(title: "清空缓存", symbol: "trash", enabled: core.state == .running && !working && !entries.isEmpty, destructive: true) {
                                    flushRequested = true
                                    requestID = UUID()
                                }])

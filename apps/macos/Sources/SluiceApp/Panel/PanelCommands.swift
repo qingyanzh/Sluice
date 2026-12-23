@@ -48,18 +48,39 @@ import SwiftUI
     private(set) var toggle: Toggle?
     private(set) var filter: Filter?
     private(set) var more: [Entry] = []
-    /// What the items show, compared before setting: closures change on every render of the view,
-    /// so they are taken anew only with a change people can see.
-    @ObservationIgnored private var signature: AnyHashable?
+    /// The view's items as it last drew them. What they show changes seldom, what they do acts on the
+    /// rows drawn with them, and so is taken from here (`runToggle`, `run`): an export run by the item
+    /// on screen wrote the list as it was when the item was made.
+    @ObservationIgnored private var latest: (owner: String, toggle: Toggle?, more: [Entry])?
 
-    func set(_ owner: String, signature: AnyHashable, toggle: Toggle?, filter: Filter?, more: [Entry]) {
-        guard self.owner != owner || self.signature != signature else { return }
-        self.owner = owner; self.signature = signature
+    /// Told on every drawing of the view on screen; the toolbar hears nothing of it.
+    func keep(_ owner: String, toggle: Toggle?, more: [Entry]) { latest = (owner, toggle, more) }
+    func runToggle() { (latest?.owner == owner ? latest?.toggle ?? toggle : toggle)?.run() }
+    func run(_ entry: Entry) {
+        let now = latest?.owner == owner ? latest?.more.first { $0.id == entry.id } ?? entry : entry
+        if now.enabled { now.run() }
+    }
+
+    func set(_ owner: String, toggle: Toggle?, filter: Filter?, more: [Entry]) {
+        self.owner = owner
         self.toggle = toggle; self.filter = filter; self.more = more
     }
     func clear(_ owner: String) {
         guard self.owner == owner else { return }
-        self.owner = nil; signature = nil; toggle = nil; filter = nil; more = []
+        self.owner = nil; toggle = nil; filter = nil; more = []
+    }
+
+    /// Everything the items show, without what they do: worked out from the items themselves, so none
+    /// of it can be left out of the comparison.
+    struct Shown: Equatable {
+        private let toggle: [AnyHashable], filter: [[AnyHashable]], more: [[AnyHashable?]]
+        init(toggle: Toggle?, filter: Filter?, more: [Entry]) {
+            self.toggle = toggle.map { [$0.title, $0.symbol, $0.on, $0.help] } ?? []
+            self.filter = filter.map { filter in
+                [[filter.help]] + filter.groups.map { group in [group.title, group.selected] + group.options.flatMap { [AnyHashable($0.id), AnyHashable($0.title)] } }
+            } ?? []
+            self.more = more.map { [$0.title, $0.symbol, $0.enabled, $0.destructive, $0.checked.map(AnyHashable.init), $0.dividerBefore] }
+        }
     }
 }
 
@@ -68,31 +89,29 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// The view's part of the panel's toolbar while it shows; `signature` holds whatever the items
-    /// show (states, choices, which commands are enabled).
-    func panelCommands(_ owner: RequestsViewKind, signature: AnyHashable,
-                       toggle: PanelCommands.Toggle? = nil, filter: PanelCommands.Filter? = nil,
+    /// The view's part of the panel's toolbar while it shows.
+    func panelCommands(_ owner: RequestsViewKind, toggle: PanelCommands.Toggle? = nil, filter: PanelCommands.Filter? = nil,
                        more: [PanelCommands.Entry] = []) -> some View {
-        modifier(PanelCommandsAttach(owner: "panel.\(owner.rawValue)", signature: signature, toggle: toggle, filter: filter, more: more))
+        modifier(PanelCommandsAttach(owner: "panel.\(owner.rawValue)", toggle: toggle, filter: filter, more: more))
     }
 }
 
 private struct PanelCommandsAttach: ViewModifier {
     let owner: String
-    let signature: AnyHashable
     let toggle: PanelCommands.Toggle?
     let filter: PanelCommands.Filter?
     let more: [PanelCommands.Entry]
     @Environment(\.panelCommands) private var commands
     @Environment(\.pageActive) private var active
     func body(content: Content) -> some View {
-        content
-            .onChange(of: Key(active: active, signature: signature), initial: true) { _, key in
-                if key.active { commands?.set(owner, signature: key.signature, toggle: toggle, filter: filter, more: more) }
+        if active { commands?.keep(owner, toggle: toggle, more: more) }
+        return content
+            .onChange(of: Key(active: active, shown: .init(toggle: toggle, filter: filter, more: more)), initial: true) { _, key in
+                if key.active { commands?.set(owner, toggle: toggle, filter: filter, more: more) }
                 else { commands?.clear(owner) }
             }
     }
-    private struct Key: Equatable { let active: Bool; let signature: AnyHashable }
+    private struct Key: Equatable { let active: Bool; let shown: PanelCommands.Shown }
 }
 
 /// The panel's items, after the views' segments: each view has its own (Photos changes its
@@ -186,7 +205,7 @@ private struct PanelToggleButton: View {
     let commands: PanelCommands
     var body: some View {
         let toggle = commands.toggle
-        Button { toggle?.run() } label: {
+        Button { commands.runToggle() } label: {
             Label(L(toggle?.title ?? "暂停更新"), systemImage: toggle?.symbol ?? "pause")
         }
         .foregroundStyle(toggle?.on == true ? AnyShapeStyle(AccentRole.on.color) : AnyShapeStyle(.primary))
@@ -227,10 +246,10 @@ private struct PanelMoreMenu: View {
             ForEach(commands.more) { entry in
                 if entry.dividerBefore { Divider() }
                 if let checked = entry.checked {
-                    SwiftUI.Toggle(L(entry.title), systemImage: entry.symbol, isOn: Binding(get: { checked }, set: { _ in entry.run() }))
+                    SwiftUI.Toggle(L(entry.title), systemImage: entry.symbol, isOn: Binding(get: { checked }, set: { _ in commands.run(entry) }))
                         .disabled(!entry.enabled)
                 } else {
-                    Button(role: entry.destructive ? .destructive : nil, action: entry.run) {
+                    Button(role: entry.destructive ? .destructive : nil) { commands.run(entry) } label: {
                         Label(L(entry.title), systemImage: entry.symbol)
                     }
                     .disabled(!entry.enabled)

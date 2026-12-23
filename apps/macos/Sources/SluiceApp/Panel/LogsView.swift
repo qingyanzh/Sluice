@@ -78,7 +78,7 @@ struct LogsView: View {
             Color.clear.frame(height: 0)
                 .background(PageSearch(id: "panel.logs", prompt: "搜索日志", text: $filter))
                 // Its part of the panel's fixed toolbar: which lines, following the newest, more.
-                .panelCommands(.logs, signature: AnyHashable([Kind.allCases.firstIndex(of: kind) ?? 0, follow ? 1 : 0, wrap ? 1 : 0, lines.isEmpty ? 1 : 0]),
+                .panelCommands(.logs,
                                toggle: .init(title: "跟随最新", symbol: "arrow.down.to.line", on: follow,
                                              help: follow ? "正在跟随最新日志；点按停止自动滚动" : "已暂停跟随；点按自动滚动到最新日志") { follow.toggle() },
                                more: [

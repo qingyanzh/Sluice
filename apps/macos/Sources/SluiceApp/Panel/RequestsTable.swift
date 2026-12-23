@@ -155,8 +155,7 @@ struct DashboardRequestsView: View {
             .padding(.horizontal, flat ? 0 : 12).padding(.top, flat ? 0 : 10).padding(.bottom, flat ? 0 : 12)
         }
         // Its part of the panel's fixed toolbar (`PanelCommands`): pause, the outcome filter and more.
-        .panelCommands(kind, signature: AnyHashable([paused ? 1 : 0, Self.kindIndex(filters.kind), filters.method.hashValue, filters.status.hashValue, filters.type.hashValue, source.isEmpty ? 1 : 0,
-                                                     core.mitmSettings.active ? 1 : 0, core.state == .running && !core.reloading ? 1 : 0]),
+        .panelCommands(kind,
                        toggle: .init(title: AppCommand.pauseUpdates.title, symbol: paused ? "play" : AppCommand.pauseUpdates.icon, on: paused,
                                      help: paused ? "列表已暂停；点按继续更新" : "仅暂停列表更新，流量照常转发") { togglePause(source) },
                        filter: .init(groups: filterGroups, help: "按出站方式、方法、状态与类型筛选，可同时使用") {
