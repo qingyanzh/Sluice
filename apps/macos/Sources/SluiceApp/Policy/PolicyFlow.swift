@@ -11,6 +11,8 @@ struct PolicyFlowWindow: View {
     @State private var loadedGroups: [PolicyGroup]?
     @State private var error: String?
     @State private var focus: String?
+    /// One line chosen on its own; a box or the search takes its place.
+    @State private var link: PolicyFlowLayout.Link?
     @State private var query = ""
     @State private var viewport: CGFloat = 0
     @State private var loading = true
@@ -30,7 +32,7 @@ struct PolicyFlowWindow: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView([.horizontal, .vertical]) {
-                    PolicyFlowCanvas(layout: layout, focus: $focus, boxWidth: PolicyFlowCanvas.boxWidth(for: viewport, columns: layout.columns.count))
+                    PolicyFlowCanvas(layout: layout, focus: $focus, link: $link, boxWidth: PolicyFlowCanvas.boxWidth(for: viewport, columns: layout.columns.count))
                         .padding(.horizontal, DS.gutter).padding(.top, 8).padding(.bottom, 20)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewport = $0 }
@@ -39,9 +41,10 @@ struct PolicyFlowWindow: View {
                 .overlay { if loading { ProgressView() } }
             }
         }
-        // Esc first clears a highlighted group, then closes the window.
+        .onChange(of: focus) { _, box in if box != nil { link = nil } }
+        // Esc first clears a highlighted group or line, then closes the window.
         .background(EscapeKey(active: true) {
-            if focus != nil { focus = nil } else { dismissWindow(id: "policy-flow") }
+            if focus != nil || link != nil { focus = nil; link = nil } else { dismissWindow(id: "policy-flow") }
         })
         .paneHeader {
             PaneHeader(title: "引用关系", subtitle: String(format: L("%lld 个策略组 · %lld 条规则"), groups.count, rules.count)) {
@@ -58,19 +61,17 @@ struct PolicyFlowWindow: View {
                     legend(Symbols.node, DS.iconRest, "节点")
                     legend(Symbols.direct, DS.ink2, "直连")
                     legend("nosign", DS.ink2, "拒绝")
-                    HStack(spacing: 4) {
-                        // The same neutral capsule as the counts on the boxes (counts are not coloured).
-                        Text("3").font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
-                            .padding(.horizontal, 8).frame(height: 18).background(.fill.tertiary, in: Capsule())
-                        Text("规则数").font(DS.footnote).foregroundStyle(DS.ink2)
-                    }
+                    // The boxes' own capsule with a letter for the number: “3 规则数” read as a count.
+                    Text("N 条规则").font(DS.footnote).foregroundStyle(DS.ink2)
+                        .padding(.horizontal, 8).frame(height: 18).background(.fill.tertiary, in: Capsule())
+                        .appHelp("直接选中该项的规则数量")
                 }
                 .padding(.leading, 8)
             } trailing: {
                 // How to use the graph, in the row rather than floating over it; once a path is
                 // pinned, the way back.
-                if focus != nil {
-                    Button(L("显示全部")) { withMotion(DS.spring) { focus = nil; query = "" } }
+                if focus != nil || link != nil {
+                    Button(L("显示全部")) { withMotion(DS.spring) { focus = nil; link = nil; query = "" } }
                         .transition(.opacity)
                 }
             }
@@ -269,7 +270,9 @@ private struct BoxFrames: PreferenceKey {
 struct PolicyFlowCanvas: View {
     let layout: PolicyFlowLayout
     @Binding var focus: String?
+    var link: Binding<PolicyFlowLayout.Link?> = .constant(nil)
     @State private var hovered: String?
+    @State private var hoveredLink: PolicyFlowLayout.Link?
 
     /// The boxes share the window's width, 216–360 pt each: at a fixed 216 pt a wide window was
     /// half empty while names wrapped to three or four lines.
@@ -282,7 +285,9 @@ struct PolicyFlowCanvas: View {
 
     var body: some View {
         let shown = focus ?? hovered
-        let lit = shown.map(layout.path(through:))
+        // A box lights every path through it; one line, chosen or under the pointer, only itself.
+        let single = link.wrappedValue ?? (shown == nil ? hoveredLink : nil)
+        let lit = single.map { [$0.from, $0.to] } ?? shown.map(layout.path(through:))
         let kinds = Dictionary(layout.columns.joined().map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
         HStack(alignment: .top, spacing: 32) {
             ForEach(Array(layout.columns.enumerated()), id: \.offset) { index, column in
@@ -299,19 +304,20 @@ struct PolicyFlowCanvas: View {
         .backgroundPreferenceValue(BoxFrames.self) { anchors in
             GeometryReader { proxy in
                 // Quiet links first, the lit path on top of them.
-                let ordered = layout.links.sorted { on($0, lit) == on($1, lit) ? false : !on($0, lit) }
+                let lights = { (one: PolicyFlowLayout.Link) -> Bool in single.map { $0 == one } ?? on(one, lit) }
+                let ordered = layout.links.filter { !lights($0) } + layout.links.filter(lights)
                 let frames = anchors.mapValues { proxy[$0] }
                 let routes = Self.routes(layout.links, columns: layout.columns.map { $0.map(\.id) }, frames: frames)
                 ForEach(ordered, id: \.self) { link in
                     if let route = routes[link] {
-                        let active = lit != nil && on(link, lit)
+                        let active = lights(link)
                         Path { path in
                             path.move(to: route[0])
                             // Between two columns a curve; past a column straight, in the gap between its boxes.
                             for (index, end) in route.enumerated().dropFirst() {
                                 let start = route[index - 1]
                                 if index.isMultiple(of: 2) { path.addLine(to: end); continue }
-                                let bend = (end.x - start.x) * 0.75
+                                let bend = (end.x - start.x) * Self.bend
                                 path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
                             }
                         }
@@ -319,9 +325,27 @@ struct PolicyFlowCanvas: View {
                                 style: StrokeStyle(lineWidth: active ? 1.8 : 1, lineCap: .round, lineJoin: .round))
                     }
                 }
+                // Over the lines, under the boxes: the line nearest the pointer, since those that
+                // share a gap run two points apart.
+                Color.clear.contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        let next: PolicyFlowLayout.Link? = switch phase {
+                        case .active(let point): Self.link(at: point, routes: routes, frames: frames)
+                        case .ended: nil
+                        }
+                        if hoveredLink != next { hoveredLink = next }
+                    }
+                    .onTapGesture(coordinateSpace: .local) { point in
+                        let chosen = Self.link(at: point, routes: routes, frames: frames)
+                        withMotion(DS.spring) {
+                            if chosen != nil { focus = nil }
+                            link.wrappedValue = chosen == link.wrappedValue ? nil : chosen
+                        }
+                    }
             }
         }
         .motion(DS.highlight, value: shown)
+        .motion(DS.highlight, value: single)
     }
 
     /// Where each link runs: from its box to the next column's edge, then, for every column it only
@@ -352,6 +376,31 @@ struct PolicyFlowCanvas: View {
             out[link] = route + [end]
         }
         return out
+    }
+
+    /// The line under a point, the nearest within `reach`; none over a box.
+    static func link(at point: CGPoint, routes: [PolicyFlowLayout.Link: [CGPoint]], frames: [String: CGRect], reach: CGFloat = 6) -> PolicyFlowLayout.Link? {
+        guard !frames.values.contains(where: { $0.contains(point) }) else { return nil }
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            let dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy
+            let t = length == 0 ? 0 : min(1, max(0, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length))
+            return hypot(point.x - a.x - t * dx, point.y - a.y - t * dy)
+        }
+        return routes.compactMap { link, route -> (link: PolicyFlowLayout.Link, away: CGFloat)? in
+            let drawn = zip(route, route.dropFirst()).enumerated().flatMap { index, pair -> [CGPoint] in
+                index.isMultiple(of: 2) ? (0...16).map { curve(pair.0, pair.1, at: CGFloat($0) / 16) } : [pair.0, pair.1]
+            }
+            return zip(drawn, drawn.dropFirst()).map(distance).min().map { (link, $0) }
+        }
+        .filter { $0.away <= reach }
+        .min { ($0.away, $0.link.from, $0.link.to) < ($1.away, $1.link.from, $1.link.to) }?.link
+    }
+    /// How far along a curve between two columns its handles reach.
+    private static let bend: CGFloat = 0.75
+    private static func curve(_ a: CGPoint, _ b: CGPoint, at t: CGFloat) -> CGPoint {
+        let reach = (b.x - a.x) * bend, u = 1 - t
+        func mix(_ p: CGFloat, _ c1: CGFloat, _ c2: CGFloat, _ q: CGFloat) -> CGFloat { u * u * u * p + 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t * q }
+        return CGPoint(x: mix(a.x, a.x + reach, b.x - reach, b.x), y: mix(a.y, a.y, b.y, b.y))
     }
 
     private func on(_ link: PolicyFlowLayout.Link, _ lit: Set<String>?) -> Bool {
@@ -430,7 +479,7 @@ struct PolicyFlowCanvas: View {
         }
         if box.names.count > 1 { lines.append(box.names.prefix(8).map(subscriptionShortLabel).joined(separator: L("、")) + (box.names.count > 8 ? L(" 等") : "")) }
         // How to use the graph, on hover (it was a line always on the screen, 4.6).
-        lines.append(L("点按以固定经过此项的路径，再次点按取消"))
+        lines.append(L("点按以固定经过此项的路径，再次点按取消；连线也可单独点按"))
         return lines.joined(separator: "\n")
     }
 }

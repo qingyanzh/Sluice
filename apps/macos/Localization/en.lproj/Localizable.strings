@@ -50,7 +50,7 @@
 "SOCKS5" = "SOCKS5";
 "Sluice" = "Sluice";
 "Sluice 正在启动" = "Sluice is starting";
-"Sluice 未运行" = "Sluice Not Running";
+"Sluice 未运行" = "Sluice is not running";
 "User-Agent 不能包含换行或双引号" = "User-Agent cannot contain line breaks or double quotes";
 "User-Agent（可选）" = "User-Agent (optional)";
 "https://… 或 file://…" = "https://… or file://…";
@@ -194,7 +194,7 @@
 "取消" = "Cancel";
 "同步更新策略组和规则中的引用，订阅地址保持不变" = "Updates references in groups and rules; the subscription URL is unchanged";
 "名称" = "Name";
-"名称、协议或服务器" = "Name, protocol or server";
+"名称、协议或服务器" = "Name, type or server";
 "名称「%@」已被使用" = "The name \"%@\" is already in use.";
 "名称不能为空，不能以点开头或结尾，不能包含路径或特殊字符，不能以 .conf 结尾（扩展名自动添加）" = "Names cannot be empty, start or end with a dot, contain paths or special characters, or end in .conf (the extension is added for you)";
 "正在启动…" = "Starting…";
@@ -205,7 +205,7 @@
 "在访达中显示" = "Show in Finder";
 "地址、过滤规则和 User-Agent 不能包含换行或双引号" = "The URL, filter and User-Agent cannot contain line breaks or double quotes";
 "域名" = "Domain";
-"域名、类型或解析结果" = "Domain, type or answer";
+"域名、类型或解析结果" = "Domain or answer";
 "域名解析后，缓存记录将显示在此处" = "Cached answers appear here after domains resolve";
 "增强模式" = "Enhanced Mode";
 "增强模式以 root 权限运行内核，接管不遵循系统代理的应用（首次使用需批准辅助程序）" = "Enhanced mode runs the core as root to capture apps that ignore the system proxy (the helper needs approval the first time)";
@@ -323,7 +323,7 @@
 "无 · 直连" = "None · direct";
 "无效的辅助程序安装参数" = "Invalid helper install parameters";
 "无法识别辅助程序状态，可重试" = "Cannot read the helper status; try again";
-"无法读取 DNS 缓存" = "Cannot read the DNS cache";
+"无法读取 DNS 缓存" = "Couldn’t read the DNS cache";
 "无法读取安装文件签名" = "Cannot read the installer signature";
 "无法读取节点列表：%@" = "Cannot read the node list: %@";
 "无法读取规则：%@" = "Cannot read rules: %@";
@@ -331,14 +331,14 @@
 "日志" = "Log";
 "旧内核停止超时，当前配置未切换" = "The old core did not stop in time; the profile was not switched";
 "时间" = "Time";
-"显示 %@ / %@ 个请求" = "Showing %@ / %@ requests";
-"显示 %lld / %lld 条缓存" = "Showing %lld / %lld cached";
+"显示 %@ / %@ 个请求" = "Showing %@ of %@ requests";
+"显示 %lld / %lld 条缓存" = "Showing %lld of %lld cached";
 "显示主窗口" = "Show Main Window";
 "显示图标和实时速度" = "Icon and Live Speed";
 "显示当前的出站模式" = "Show Current Outbound Mode";
 "暂停更新" = "Pause Updates";
 "暂无 DNS 缓存" = "No DNS cache yet";
-"暂无活动连接" = "No Active Connections";
+"暂无活动连接" = "No active connections";
 "暂无请求" = "No requests yet";
 "更多操作" = "More Actions";
 "更新失败" = "Update failed";
@@ -559,7 +559,7 @@
 "规则值无效" = "Invalid rule value";
 "订阅名称不能为空，不能包含 |、逗号、等号或换行" = "Enter a valid subscription name without |, commas, equals signs or line breaks";
 "需安装兼容辅助程序，首次安装需要一次管理员授权，之后切换无需重复输入密码" = "Install the compatibility helper. The first install needs administrator approval once; switching afterwards needs no password";
-"请求" = "Requests";
+"请求" = "Request";
 "读取 DNS 缓存失败：%@" = "Reading the DNS cache failed: %@";
 "调整列宽" = "Resize Columns";
 "负载均衡" = "Load Balance";
@@ -645,19 +645,19 @@
 
 "按应用" = "By App";
 
-"应用、目标或策略" = "App, destination, or policy";
+"应用、目标或策略" = "App, host or policy";
 
 "清除请求" = "Clear Requests";
 
 "编号" = "ID";
 
-"暂无活动客户端" = "No Active Clients";
+"暂无活动客户端" = "No active clients";
 
 "连接将按来源地址显示在此处" = "Clients appear by source address when connections open";
 
 "请求将显示在此处，可按应用或主机筛选" = "Requests appear here and can be filtered by app or host";
 
-"%lld 个请求" = "%lld Requests";
+"%lld 个请求" = "%lld requests";
 
 "应用" = "Application";
 
@@ -1439,7 +1439,7 @@
 "检测出口 IP" = "Find Exit IPs";
 "检测出口 IP…" = "Find Exit IPs…";
 "新" = "New";
-"未选择节点" = "No Node Selected";
+"未选择节点" = "No node selected";
 "已选 %lld 个节点" = "%lld nodes selected";
 "，%lld 个失败" = ", %lld failed";
 "重新选择" = "Choose Again";
@@ -1500,7 +1500,7 @@
 "暂无节点" = "No nodes yet";
 "调度方式" = "Selection";
 "写入配置，可在策略页查看" = "Saved to the profile; shown on the Policy page";
-"搜索日志" = "Search Logs";
+"搜索日志" = "Search log";
 "在策略页手动选择" = "Chosen on the Policy page";
 "授权验证" = "License Check";
 "此构建未启用" = "Not enabled in this build";
@@ -1832,7 +1832,7 @@
 "模块" = "Modules";
 "模块未保存，配置未修改" = "The modules were not saved; the profile is unchanged";
 "模块按配置启用，叠加在本配置的规则之前，不修改配置文件；列表中靠前的模块优先。" = "Modules are enabled per profile and sit before its rules without changing the file; modules higher in the list come first.";
-"暂无模块" = "No Modules";
+"暂无模块" = "No modules";
 "添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置" = "Add a .sgmodule file or address to layer its rules and rewrites on this profile";
 "添加模块" = "Add Module";
 "重新读取模块，远程模块按更新间隔下载" = "Read the modules again; remote modules download at their update interval";
@@ -1861,11 +1861,11 @@
 /* Rule sets */
 "规则集" = "Rule Sets";
 "规则集在内核运行时更新" = "Rule sets update while the proxy is running";
-"暂无规则集" = "No Rule Sets";
-"无匹配的规则集" = "No Matching Rule Sets";
+"暂无规则集" = "No rule sets";
+"无匹配的规则集" = "No matching rule sets";
 "规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处" = "RULE-SET, DOMAIN-SET, GEOSITE and other sets in the rules appear here";
 "尝试其他关键词" = "Try other keywords";
-"搜索规则集" = "Search Rule Sets";
+"搜索规则集" = "Search rule sets";
 "立即下载当前配置的全部远程规则集，失败时保留原有内容" = "Download every remote rule set of this profile now; a set keeps its contents when its download fails";
 "条目" = "Entries";
 "更新" = "Updated";
@@ -2329,7 +2329,6 @@
 "端口" = "Port";
 "HTTP 与 SOCKS5 不能使用同一个端口" = "HTTP and SOCKS5 can't share a port";
 "代理服务设置未保存，配置未修改" = "Proxy service settings were not saved; the profile is unchanged";
-"规则数" = "Rules";
 "%lld 个策略组 · %lld 条规则" = "%lld groups · %lld rules";
 "暂无引用" = "No references";
 "此配置暂无规则和策略组" = "This profile has no rules or policy groups yet";
@@ -3010,7 +3009,7 @@
 
 /* The requests page's views and the request window */
 "视图" = "View";
-"无匹配的客户端" = "No Matching Clients";
+"无匹配的客户端" = "No matching clients";
 "尝试其他地址，或清除筛选查看全部" = "Try another address, or clear the filter to see all";
 "%lld 个来源" = "%lld sources";
 "显示 %lld / %lld 个来源" = "Showing %lld of %lld sources";
@@ -3119,7 +3118,7 @@
 "%@ 条规则" = "%@ rules";
 "显示 %@ / %@ 条规则" = "Showing %@ of %@ rules";
 "尝试其他关键词，或清除搜索" = "Try other keywords, or clear the search";
-"正在载入规则" = "Loading Rules";
+"正在载入规则" = "Loading rules";
 "匹配目标" = "Target";
 "来自「%@」" = "From “%@”";
 "写入此配置的规则" = "A rule written in this profile";
@@ -3134,19 +3133,19 @@
 "在“来源”中选择其他来源，或查看全部节点" = "Choose another source under Source, or show all nodes";
 "延迟" = "Latency";
 "按地区筛选，按默认顺序、延迟或名称排列；点按表头也可排序" = "Filter by region and order by default, latency or name; or click a column header to sort";
-"无法读取节点" = "Can't Read Nodes";
-"无法读取订阅节点" = "Couldn't Read Subscription Nodes";
+"无法读取节点" = "Couldn’t read nodes";
+"无法读取订阅节点" = "Couldn’t read subscription nodes";
 "正在测试延迟" = "Testing latency";
 "正在读取订阅节点" = "Reading subscription nodes";
-"正在载入节点" = "Loading Nodes";
+"正在载入节点" = "Loading nodes";
 "用于策略组" = "Use in Group";
 "设为全局出口" = "Set as Global Exit";
 "%@ 个节点" = "%@ nodes";
-"显示 %@ / %@ 个节点" = "Showing %@ / %@ nodes";
+"显示 %@ / %@ 个节点" = "Showing %@ of %@ nodes";
 "%@ 个未测试" = "%@ not tested";
 "%@到期" = "Expires %@";
 "%@ 个策略组" = "%@ groups";
-"显示 %@ / %@ 个策略组" = "Showing %@ / %@ groups";
+"显示 %@ / %@ 个策略组" = "Showing %@ of %@ groups";
 "%@ 个组当前节点测试失败" = "%@ groups failing";
 "未被规则引用的组 · %@" = "Groups not used by rules · %@";
 "在表格中显示 %@" = "Show %@ in the table";
@@ -3155,12 +3154,12 @@
 "所有流量经所选全局出口" = "All traffic takes the chosen global exit";
 "方式" = "Type";
 "用途" = "Used by";
-"无法读取策略组" = "Couldn't Read Groups";
+"无法读取策略组" = "Couldn’t read groups";
 "正在读取策略组" = "Reading groups";
-"正在载入策略组" = "Loading Groups";
+"正在载入策略组" = "Loading groups";
 "策略组决定规则分配的流量使用哪个节点" = "A group decides which node the traffic a rule hands it takes";
 "缺少可用地区" = "No usable region";
-"显示 %@ / %@ 个连接" = "Showing %@ / %@ connections";
+"显示 %@ / %@ 个连接" = "Showing %@ of %@ connections";
 "第 %@ 跳" = "Hop %@";
 "解密当前请求的主机 %@" = "Decrypt the current request's host %@";
 "共 %@ 次" = "%@ in total";
@@ -3196,8 +3195,8 @@
 "更新于" = "Updated";
 "最近一次" = "Latest";
 "最近测试" = "Last Test";
-"未选择策略组" = "No Group Selected";
-"节点或策略组" = "Search";
+"未选择策略组" = "No group selected";
+"节点或策略组" = "Node or group";
 "选择策略组或成员以查看详情" = "Select a group or member to see its details";
 "选择订阅或节点以查看详情" = "Select a subscription or node to see its details";
 "选用" = "Uses";
@@ -3217,7 +3216,7 @@
 "文件" = "File";
 "断网保护正在阻断本机流量" = "Kill Switch is blocking this Mac's traffic";
 "条件" = "Condition";
-"无匹配的脚本" = "No Matching Scripts";
+"无匹配的脚本" = "No matching scripts";
 "添加…" = "Add…";
 "添加守护…" = "Add Guard…";
 "添加模块…" = "Add Module…";
@@ -3303,13 +3302,13 @@
 "%lld 个未安装" = "%lld not installed";
 "其他 %lld 项" = "%lld others";
 "Sluice 运行后按应用统计流量用量、出口和来源订阅" = "After Sluice starts, traffic is counted per app with its exit and source subscription";
-"应用、出口或订阅" = "App, exit or subscription";
+"应用、出口或订阅" = "App, exit or source";
 "应用联网后将显示在此处" = "Apps appear here once they go online";
 "当前速率" = "Current Rate";
 "尝试其他应用、出口或订阅，或清除筛选查看全部" = "Try another app, exit or subscription, or clear the filter to see all";
-"无匹配的应用" = "No Matching Apps";
+"无匹配的应用" = "No matching apps";
 "流量来源" = "Traffic From";
-"按最近 %lld 条请求统计" = "Counted from the last %lld requests";
+"按最近 %lld 条请求统计" = "Last %lld requests";
 "本次流量" = "This run";
 "本次运行以来" = "Since the core started";
 
@@ -3342,7 +3341,6 @@
 "%@使用" = "Used by %@";
 "未被规则或策略组使用" = "Not used by any rule or group";
 "1 条规则" = "1 rule";
-"点按以固定经过此项的路径，再次点按取消" = "Click to pin the paths through it; click again to release";
 "留空使用内核默认地址" = "Empty uses the core's default address";
 
 /* Destructive command confirmations (Commands.swift, Confirmation) */
@@ -3474,13 +3472,13 @@
 "显示其余 %@ 个节点" = "Show %@ More Nodes";
 "%@ / %@ 已验证" = "%@ / %@ Verified";
 "服务 · %@" = "Services · %@";
-"未选择服务" = "No Service Selected";
+"未选择服务" = "No service selected";
 "选择服务以查看出口检测与最近拦截" = "Select a service to see its exit checks and recent blocks";
 "在右侧显示选中服务的出口检测与最近拦截" = "Show the selected service's exit checks and recent blocks on the right";
 "未设置，无法验证出口" = "Not set; exits cannot be verified";
 "IPv4 与 IPv6" = "IPv4 and IPv6";
 "Sluice 运行后检测" = "Checked once Sluice runs";
-"%@ 个应用 · %@ 个域名" = "%@ Apps · %@ Domains";
+"%@ 个应用 · %@ 个域名" = "%@ apps · %@ domains";
 " · 当前" = " · Current";
 "拦截" = "Interception";
 "监测与共享" = "Monitoring and Sharing";
@@ -3488,7 +3486,7 @@
 "其中 %@ 次因出口未验证而暂停" = "%@ of them held because the exit was not verified";
 "等 %@ 个" = "and %@ more";
 "· 当前" = "· Current";
-"%@ 个已安装应用 · %@ 个域名" = "%@ Installed Apps · %@ Domains";
+"%@ 个已安装应用 · %@ 个域名" = "%@ installed apps · %@ domains";
 
 /* Rules, rule sets, scripts, modules, DNS, rewrite, service, config (12-12) */
 "在规则集页查看" = "Show in Rule Sets";
@@ -3519,7 +3517,7 @@
 "内核运行时才能更新规则集" = "Rule sets update while the core runs";
 "拷贝 %lld 个规则集地址" = "Copy %lld Rule Set Addresses";
 "在规则页查看（只在运行中的当前配置里可查）" = "Show in Rules (only for the running profile)";
-"未选择规则集" = "No Rule Set Selected";
+"未选择规则集" = "No rule set selected";
 "选择规则集以查看内容、来源与引用" = "Select a rule set to see its content, source and uses";
 "仍在使用上次的内容" = "Still using the previous content";
 "本次内核运行以来" = "Since the core started";
@@ -3542,7 +3540,7 @@
 "停用 %lld 个脚本" = "Turn Off %lld Scripts";
 "启用 %lld 个脚本" = "Turn On %lld Scripts";
 "停用" = "Turn Off";
-"未选择脚本" = "No Script Selected";
+"未选择脚本" = "No script selected";
 "选择脚本以查看条件、文件与最近一次运行" = "Select a script to see its condition, file and last run";
 "无法载入" = "Couldn’t Load";
 "运行条件" = "Runs When";
@@ -3556,7 +3554,7 @@
 "已修改 %@ 项" = "%@ changed";
 "写入当前配置并让内核重新载入" = "Write to the current profile and reload the core";
 "写入当前配置，内核运行时生效" = "Write to the current profile; takes effect when the core runs";
-"未选择规则" = "No Rule Selected";
+"未选择规则" = "No rule selected";
 "选择规则以查看匹配、出站与来源" = "Select a rule to see its match, outbound and source";
 "添加规则后，在此处查看其详情" = "Rules you add appear here";
 "no-resolve：不为匹配解析域名" = "no-resolve: don’t resolve the domain to match";
@@ -3841,7 +3839,7 @@
 "打开出口守护" = "Open Egress Guard";
 "拷贝出口 IP（出口 IP 已隐藏）" = "Copy Exit IP (Exit IPs Hidden)";
 "按应用或主机" = "By App or Host";
-"搜索页面、节点与操作" = "Search pages, nodes and actions";
+"搜索页面、节点与操作" = "Pages, nodes, actions";
 "无解析结果" = "No answers";
 "暂无已保存账号" = "No saved accounts";
 "未选择来源" = "No source selected";
@@ -4016,9 +4014,9 @@
 "断网保护已阻止联网" = "The kill switch is blocking the network";
 "解除后所有应用恢复直连，受守护的应用也会以真实 IP 连接" = "Once lifted, every app connects directly again, guarded apps with your real IP too";
 "解除断网保护" = "Lift the Kill Switch";
-"无警告" = "No warnings";
-"%lld 条警告或错误" = "%lld warnings or errors";
-"最多保留 2000 条" = "Keeps the latest 2,000";
+"无警告" = "No problems";
+"%lld 条警告或错误" = "%lld problems";
+"最多保留 2000 条" = "Latest 2,000 kept";
 "%lld 条日志" = "%lld lines";
 "显示 %lld / %lld 条日志" = "Showing %lld of %lld lines";
 "按打开的连接统计" = "Counted from open connections";
@@ -4120,7 +4118,7 @@
 "添加头重写" = "Add Header Rewrite";
 "添加正文重写…" = "Add Body Rewrite…";
 "添加正文重写" = "Add Body Rewrite";
-"本地应答" = "Answered Locally";
+"本地应答" = "Local answer";
 "头重写" = "Header Rewrite";
 "解密 HTTPS 需要一张只保存在这台 Mac 上的证书" = "Decrypting HTTPS needs a certificate that is kept only on this Mac";
 "证书已过期" = "Certificate expired";
@@ -4134,7 +4132,7 @@
 "添加主机…" = "Add Host…";
 "添加后，访问该主机的 HTTPS 请求将被解密" = "HTTPS requests to a host you add will be decrypted";
 "解密 %@ 个主机" = "Hosts decrypted: %@";
-"搜索重写" = "Search Rewrites";
+"搜索重写" = "Search rewrites";
 "解密设置…" = "Decryption Settings…";
 "开关、解密的主机与 HTTP 抓包" = "The switch, the decrypted hosts and HTTP capture";
 "启用重写" = "Enable Rewrite";
@@ -4143,11 +4141,11 @@
 "自上而下，仅首条匹配的生效" = "Top to bottom; only the first match applies";
 "匹配的全部按顺序生效" = "Every match applies, in order";
 "移动重写" = "Move Rewrite";
-"暂无匹配的重写" = "No Matching Rewrites";
-"暂无重写" = "No Rewrites";
+"暂无匹配的重写" = "No matching rewrites";
+"暂无重写" = "No rewrites";
 "改写请求的地址、头和正文，或用本地文件应答" = "Change a request's address, headers and body, or answer it with a local file";
-"%@ 条重写" = "Rewrites: %@";
-"%@ 条已停用" = "Disabled: %@";
+"%@ 条重写" = "%@ rewrites";
+"%@ 条已停用" = "%@ disabled";
 "输入地址，查看哪些重写匹配、按什么顺序、结果是什么" = "Enter an address to see which rewrites match, in what order, and the result";
 "添加本地映射、远程映射或其他重写" = "Add a local mapping, a remote mapping or another rewrite";
 "停用 %lld 条重写" = "Disable %lld Rewrites";
@@ -4235,11 +4233,11 @@
 "保存不会覆盖它，除非选择保留这里的内容" = "Saving does not overwrite it unless you choose to keep the contents here";
 "载入文件内容" = "Load File";
 "保留这里的内容" = "Keep Contents Here";
-"远程脚本" = "Remote Script";
+"远程脚本" = "Remote script";
 "模块的脚本只能查看，复制后可修改" = "A module's script can only be viewed. Copy it to make changes";
 "由内核下载并定期更新，存为本地副本后可修改" = "Downloaded and updated by the core. Save a local copy to make changes";
 "存为本地副本" = "Save Local Copy";
-"无法显示源码" = "Source Not Available";
+"无法显示源码" = "Source not available";
 "保存后由内核下载，随后可在此查看" = "The core downloads it after saving; it can then be viewed here";
 "第 %lld 行" = "Line %lld";
 "行 %lld，列 %lld" = "Line %lld, Column %lld";
@@ -4319,7 +4317,7 @@
 "修改后" = "After";
 "（空）" = "(empty)";
 "保存后，运行记录会出现在这里" = "Runs appear here once the script is saved";
-"暂无运行记录" = "No Runs Yet";
+"暂无运行记录" = "No runs yet";
 "Sluice 未运行，暂无运行记录" = "Sluice is not running, so there are no runs";
 "在源码中显示此行" = "Show this line in the source";
 "二进制正文，%@" = "Binary body, %@";
@@ -4419,3 +4417,21 @@
 "按运行中的配置加上这条未保存的重写判断，不发出请求" = "Decided with the running profile plus this unsaved rewrite. No request is sent";
 "在这台 Mac 上应答，未经过规则" = "Answered on this Mac, before any rule";
 "在重写页查看" = "Show in Rewrites";
+"客户端（列）" = "Client";
+"1 个应用" = "1 app";
+"1 个来源" = "1 source";
+"1 个请求" = "1 request";
+"1 条日志" = "1 line";
+"1 条警告或错误" = "1 problem";
+"1 条重写" = "1 rewrite";
+"1 个脚本" = "1 script";
+"1 行相同" = "1 line the same";
+"1 个断点生效中" = "1 breakpoint on";
+"1 条消息停在断点，等待处理" = "1 message is waiting at a breakpoint";
+"1 条消息" = "1 message";
+"%lld 行相同" = "%lld lines the same";
+"双方都没有内容" = "Empty in both";
+"搜索“%@”" = "Searching for “%@”";
+"N 条规则" = "N rules";
+"直接选中该项的规则数量" = "How many rules choose it directly";
+"点按以固定经过此项的路径，再次点按取消；连线也可单独点按" = "Click to pin the paths through it; click again to release. A line can be clicked on its own";

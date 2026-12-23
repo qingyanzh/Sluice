@@ -24,6 +24,13 @@ final class PolicyFlowLayoutTests: XCTestCase {
                 crossings.append(route[index])
             }
         }
+        // Each line can be pointed at on its own, those side by side in one gap too; none over a box.
+        for (link, route) in routes where route.count > 2 {
+            let middle = CGPoint(x: (route[1].x + route[2].x) / 2, y: route[1].y)
+            XCTAssertEqual(PolicyFlowCanvas.link(at: middle, routes: routes, frames: frames), link)
+        }
+        for frame in frames.values { XCTAssertNil(PolicyFlowCanvas.link(at: CGPoint(x: frame.midX, y: frame.midY), routes: routes, frames: frames)) }
+        XCTAssertNil(PolicyFlowCanvas.link(at: CGPoint(x: 250, y: 900), routes: routes, frames: frames))
         XCTAssertEqual(crossings.count, 3, "手选 → HK, 手选 → JP and 备用 → HK pass 自动")
         XCTAssertEqual(Set(crossings.map(\.y)).count, 3, "no two of them on one line")
     }
