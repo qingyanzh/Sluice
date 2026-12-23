@@ -91,7 +91,7 @@ struct ScriptsView: View {
         .onDisappear { windowInspector?.detach("scripts") }
     }
 
-    /// On a narrow page the file goes first, then the condition; the switch, the script and its last
+    /// On a narrow page the file goes and the condition is cut short; the switch, the script and its last
     /// run stay (上次运行 ran off the table at 900 pt with the inspector open).
     private func columns(_ configured: Set<String>) -> [CardColumn<ScriptStatus>] {
         [
@@ -100,7 +100,7 @@ struct ScriptsView: View {
                     .sluiceSwitch().labelsHidden().disabled(busy || !core.canChangeProfile)
                     .appHelp(configured.contains(script.name) ? "" : L("来自模块，开关状态在内核重启前有效"))
             },
-            CardColumn("name", "名称", width: 180, min: 120, fills: true) { script in
+            CardColumn("name", "名称", width: 200, min: 200, fills: true) { script in
                 HStack(spacing: 8) {
                     Text(verbatim: script.name).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.tail)
                     RuleTypeTag(type: script.typeLabel, compact: true)
