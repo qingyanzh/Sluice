@@ -601,7 +601,7 @@ extension Core {
             if let show = AppWindows.showPane { show(nil) }
         }
         set.set(.find) {
-            guard let window = NSApp.keyWindow, let field = SearchFieldFinder.first(in: window) else { return }
+            guard let window = NSApp.keyWindow, !SourceTextView.find(in: window), let field = SearchFieldFinder.first(in: window) else { return }
             window.makeFirstResponder(field)
         }
         return set

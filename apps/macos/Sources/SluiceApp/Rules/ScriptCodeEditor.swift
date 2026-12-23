@@ -18,27 +18,9 @@ struct ScriptCodeEditor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = ScriptScrollView()
-        let view = ScriptTextView(frame: .zero)
-        view.autoresizingMask = [.width]
-        view.isVerticallyResizable = true
-        view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        view.textContainer?.widthTracksTextView = true
-        scroll.documentView = view
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        // The ruler draws its edge past its own bounds.
-        scroll.clipsToBounds = true
+        let view = SourceTextView(frame: .zero)
+        view.setUp(in: scroll)
         view.delegate = context.coordinator
-        view.isRichText = false
-        view.allowsUndo = true
-        view.usesFindBar = true
-        view.isIncrementalSearchingEnabled = true
-        view.isAutomaticQuoteSubstitutionEnabled = false
-        view.isAutomaticDashSubstitutionEnabled = false
-        view.isAutomaticTextReplacementEnabled = false
-        view.isAutomaticSpellingCorrectionEnabled = false
-        view.isContinuousSpellCheckingEnabled = false
-        view.drawsBackground = false
         view.textContainerInset = NSSize(width: 6, height: 8)
         view.setAccessibilityLabel(L("脚本源码"))
         view.string = text
@@ -154,8 +136,44 @@ struct ScriptPlace: Equatable {
     }
 }
 
-/// ⌘F opens the view's own find bar: the menu's 查找 is the page's search, which a sheet keeps off.
-private final class ScriptTextView: NSTextView {
+/// Text kept as typed (a script, the profile) with the system's find bar. In it ⌘F, ⌘G and ⇧⌘G are
+/// the bar's: the menu's 查找 is the page's search.
+final class SourceTextView: NSTextView {
+    /// Fills `scroll`, growing downwards, with nothing corrected or replaced while typing.
+    func setUp(in scroll: NSScrollView) {
+        autoresizingMask = [.width]
+        isVerticallyResizable = true
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textContainer?.widthTracksTextView = true
+        scroll.documentView = self
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        // The ruler draws its edge past its own bounds, over what is above and below the text.
+        scroll.clipsToBounds = true
+        isRichText = false
+        allowsUndo = true
+        usesFindBar = true
+        isIncrementalSearchingEnabled = true
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        drawsBackground = false
+    }
+
+    /// 编辑 → 查找 while such a text has the keyboard; false when none has.
+    static func find(in window: NSWindow) -> Bool {
+        guard let view = window.firstResponder as? SourceTextView else { return false }
+        view.perform(.showFindInterface)
+        return true
+    }
+    private func perform(_ action: NSTextFinder.Action) {
+        let sender = NSMenuItem()
+        sender.tag = action.rawValue
+        performTextFinderAction(sender)
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let keys = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
         guard window?.firstResponder === self || enclosingScrollView?.isFindBarVisible == true else { return super.performKeyEquivalent(with: event) }
@@ -167,9 +185,7 @@ private final class ScriptTextView: NSTextView {
         default: nil
         }
         guard let action else { return super.performKeyEquivalent(with: event) }
-        let sender = NSMenuItem()
-        sender.tag = action.rawValue
-        performTextFinderAction(sender)
+        perform(action)
         return true
     }
 }

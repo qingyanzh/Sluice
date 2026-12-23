@@ -395,19 +395,11 @@ struct ConfigEditor: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
-        // The ruler draws its edge past its own bounds, over the page's title and status lines.
-        scroll.clipsToBounds = true
-        scroll.drawsBackground = false
-        let tv = scroll.documentView as! NSTextView
+        let scroll = NSScrollView()
+        let tv = SourceTextView(frame: .zero)
+        tv.setUp(in: scroll)
         tv.delegate = context.coordinator
-        tv.isRichText = false
-        tv.allowsUndo = true
-        tv.isAutomaticQuoteSubstitutionEnabled = false
-        tv.isAutomaticDashSubstitutionEnabled = false
-        tv.isAutomaticTextReplacementEnabled = false
-        tv.isContinuousSpellCheckingEnabled = false
-        tv.drawsBackground = false
+        tv.setAccessibilityLabel(L("配置文本"))
         tv.textContainerInset = NSSize(width: 6, height: 12)
         tv.string = text
         Coordinator.highlight(tv)

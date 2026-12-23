@@ -51,4 +51,27 @@ import XCTest
         turn()
         XCTAssertEqual(draft.saved, many)
     }
+
+    /// ⌘F in the text opens its find bar; ⌘G and ⇧⌘G go through what it found.
+    func testTheTextHasItsOwnFind() throws {
+        let window = window(ConfigEditor(text: .constant("[Rule]\nFINAL,DIRECT\n")))
+        defer { window.contentView = nil }
+        func find<T: NSView>(_ type: T.Type, in view: NSView) -> T? { view as? T ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first }
+        func key(_ character: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                           context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code))
+        }
+        let view = try XCTUnwrap(find(NSTextView.self, in: window.contentView!))
+        XCTAssertFalse(window.performKeyEquivalent(with: try key("f", 3)), "not in the text: the page's search has it")
+        XCTAssertTrue(window.makeFirstResponder(view))
+        XCTAssertTrue(window.performKeyEquivalent(with: try key("f", 3)))
+        XCTAssertTrue(view.enclosingScrollView?.isFindBarVisible == true)
+        XCTAssertTrue(window.performKeyEquivalent(with: try key("g", 5)))
+        XCTAssertTrue(window.performKeyEquivalent(with: try key("g", 5, [.command, .shift])))
+        // 编辑 → 查找 chosen with the mouse, too.
+        view.enclosingScrollView?.isFindBarVisible = false
+        XCTAssertTrue(window.makeFirstResponder(view))
+        XCTAssertTrue(SourceTextView.find(in: window))
+        XCTAssertTrue(view.enclosingScrollView?.isFindBarVisible == true)
+    }
 }
