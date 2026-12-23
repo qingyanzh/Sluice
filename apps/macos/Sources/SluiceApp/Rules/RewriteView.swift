@@ -26,11 +26,17 @@ struct RewriteView: View {
     }
 
     private var editable: Bool { core.canChangeProfile && !busy }
-    /// What the search leaves, with the heads of the kinds that have any of it.
-    private var shown: [RewriteRow] {
-        guard !filter.isEmpty else { return rows }
-        let found = rows.filter { !$0.isHead && ($0.raw.localizedCaseInsensitiveContains(filter) || $0.entry?.detail.localizedCaseInsensitiveContains(filter) == true) }
-        return rows.filter { $0.isHead ? found.map(\.kind).contains($0.kind) : found.contains($0) }
+    /// What the search leaves, with the heads of the kinds that have any of it, each counting those.
+    private var shown: [RewriteRow] { Self.shown(rows, search: filter) }
+    static func shown(_ rows: [RewriteRow], search: String) -> [RewriteRow] {
+        guard !search.isEmpty else { return rows }
+        let found = rows.filter { !$0.isHead && ($0.raw.localizedCaseInsensitiveContains(search) || $0.entry?.detail.localizedCaseInsensitiveContains(search) == true) }
+        return rows.compactMap { row in
+            guard row.isHead else { return found.contains(row) ? row : nil }
+            var head = row
+            head.count = found.count { $0.kind == row.kind }
+            return head.count > 0 ? head : nil
+        }
     }
 
     var body: some View {
@@ -40,7 +46,7 @@ struct RewriteView: View {
             if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap) }
             table(shown)
                 .overlay { if shown.isEmpty { emptyState } }
-                .tablePage { count }
+                .tablePage { count(shown) }
         }
         .background(PageSurface())
         .paneHeader {
@@ -169,11 +175,14 @@ struct RewriteView: View {
         }
     }
 
-    private var count: some View {
-        let entries = rows.filter { !$0.isHead }, off = entries.filter { !$0.enabled }.count
-        return Text(verbatim: String(format: L("%@ 条重写"), DisplayFormat.count(entries.count))
-                    + (off > 0 ? " · " + String(format: L("%@ 条已停用"), DisplayFormat.count(off)) : ""))
-            .monospacedDigit().appHelp(core.profileScope)
+    private func count(_ shown: [RewriteRow]) -> some View {
+        Text(verbatim: Self.count(shown, of: rows)).monospacedDigit().appHelp(core.profileScope)
+    }
+    /// “8 条重写 · 2 条已停用”; “显示 1 / 8 条重写” while a search leaves fewer.
+    static func count(_ shown: [RewriteRow], of rows: [RewriteRow]) -> String {
+        let all = rows.count { !$0.isHead }, left = shown.count { !$0.isHead }, off = shown.count { !$0.isHead && !$0.enabled }
+        return (left == all ? Localization.count("%lld 条重写", all) : String(format: L("显示 %@ / %@ 条重写"), DisplayFormat.count(left), DisplayFormat.count(all)))
+            + (off > 0 ? " · " + String(format: L("%@ 条已停用"), DisplayFormat.count(off)) : "")
     }
 
     // MARK: commands

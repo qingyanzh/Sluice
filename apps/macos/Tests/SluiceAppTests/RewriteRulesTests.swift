@@ -62,6 +62,16 @@ import XCTest
         XCTAssertNil(twice[3].entry)
     }
 
+    func testASearchCountsWhatItLeaves() {
+        let rows = RewriteRules.rows(in: Self.profile)
+        XCTAssertEqual(RewriteView.shown(rows, search: "").filter(\.isHead).map(\.count), [3, 1, 1])
+        XCTAssertEqual(RewriteView.count(rows, of: rows), "5 条重写 · 2 条已停用")
+        let found = RewriteView.shown(rows, search: "ads")
+        XCTAssertEqual(found.map { $0.isHead ? "\($0.kind.rawValue) \($0.count)" : "row" }, ["URL Rewrite 1", "row"])
+        XCTAssertEqual(RewriteView.count(found, of: rows), "显示 1 / 5 条重写 · 1 条已停用")
+        XCTAssertEqual(RewriteView.count(RewriteView.shown(rows, search: "nowhere"), of: rows), "显示 0 / 5 条重写")
+    }
+
     func testASwitchTouchesOnlyItsLineAndGoesBackToTheSameWords() throws {
         for row in RewriteRules.rows(in: Self.profile) where !row.isHead {
             let other = RewriteRules.setting([row], on: !row.enabled, in: Self.profile)
