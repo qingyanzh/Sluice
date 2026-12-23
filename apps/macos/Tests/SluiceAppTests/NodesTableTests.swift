@@ -136,6 +136,27 @@ import XCTest
         XCTAssertTrue(table.selectedRowIndexes.isEmpty, "Esc clears the selection")
     }
 
+    /// Nodes keep their source's order: a row pulled at goes nowhere and stays (`CardTableTests`).
+    func testARowPulledAtStays() throws {
+        let page = try open()
+        defer { page.cleanup() }
+        toTop(page.table)
+        for row in [0, 2] {
+            let rect = page.table.rect(ofRow: row), from = page.table.convert(NSPoint(x: 200, y: rect.midY), to: nil)
+            func event(_ type: NSEvent.EventType, _ by: CGFloat) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: from.x + by / 3, y: from.y - by), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: page.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            for by in [6, 12, 20] as [CGFloat] { NSApp.postEvent(try event(.leftMouseDragged, by), atStart: false) }
+            NSApp.postEvent(try event(.leftMouseUp, 20), atStart: false)
+            page.table.mouseDown(with: try event(.leftMouseDown, 0))
+            while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: Date().addingTimeInterval(0.02), inMode: .default, dequeue: true) != nil {}
+            wait(0.2)
+            XCTAssertTrue(page.table.hiddenRowIndexes.isEmpty)
+            XCTAssertEqual(page.table.rect(ofRow: row).height, rect.height)
+        }
+    }
+
     func testTheRowsMenuIsThePagesOwn() throws {
         let page = try open(size: NSSize(width: 1280, height: 700))
         defer { page.cleanup() }
