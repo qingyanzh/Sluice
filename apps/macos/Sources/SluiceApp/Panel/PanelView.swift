@@ -157,7 +157,6 @@ struct PanelView: View {
             .themeButtons()
             // The tables keep their own minimum (`DashboardRequestsView`).
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .environment(\.pageWidth, contentWidth)
             .followsPageWidth($contentWidth)
         }
         // The split view's own buttons are the system's (see `MainView`).
@@ -262,14 +261,11 @@ struct PanelWindow: View {
     /// A toolbar identifier of its own: toolbars sharing one are kept in step by AppKit.
     static let toolbarID = "panel"
     @Environment(Core.self) private var core
-    @State private var pageWidth: CGFloat = .infinity
     var body: some View {
         PanelView()
             .environment(\.windowToolbarID, PanelWindow.toolbarID)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Backdrop())
-            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { pageWidth = $0 }
-            .environment(\.pageWidth, pageWidth)
             .background(WindowVisibilityObserver { core.setWindowVisible($0, source: "panel") })
             .onDisappear { core.setWindowVisible(false, source: "panel") }
             .themeRoot()
@@ -462,7 +458,7 @@ private struct RequestsClientsView: View {
             Color.clear.frame(height: 0)
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.clients", prompt: "来源地址", text: $query))
-            CardTable(name: "clients", rows: Self.sorted(clients, by: sortKey), columns: Self.columns, selection: $selection, savedColumns: $savedColumns,
+            CardTable(name: "clients", label: "客户端", rows: Self.sorted(clients, by: sortKey), columns: Self.columns, selection: $selection, savedColumns: $savedColumns,
                       rowHeight: DS.panelRowHeight, sortKey: $sortKey,
                       typeSelect: \.id,
                       menu: { ids in ids.isEmpty ? nil : ([.command(.copyLocation)], .one(.copyLocation) { copyText(ids.sorted().joined(separator: "\n")) }) },

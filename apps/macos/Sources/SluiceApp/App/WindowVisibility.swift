@@ -75,6 +75,7 @@ struct SplitColumnsKeepWindow: NSViewRepresentable {
     /// Applies again once a change of the window's size has settled, which moves the columns too.
     final class Watcher: NSView {
         var settled: () -> Void = {}
+        var generation: AnyHashable?
         private var token: (any NSObjectProtocol)?
         private var waiting = false
         override func viewDidMoveToWindow() {
@@ -100,7 +101,11 @@ struct SplitColumnsKeepWindow: NSViewRepresentable {
         isolated deinit { if let token { NotificationCenter.default.removeObserver(token) } }
     }
     func updateNSView(_ view: NSView, context: Context) {
-        (view as? Watcher)?.settled = resized
+        guard let watcher = view as? Watcher else { return }
+        watcher.settled = resized
+        // The window's views are updated many times for one change; the columns are set once.
+        guard watcher.generation != generation else { return }
+        watcher.generation = generation
         DispatchQueue.main.async { [weak view] in
             guard let window = view?.window else { return }
             Self.apply(window)

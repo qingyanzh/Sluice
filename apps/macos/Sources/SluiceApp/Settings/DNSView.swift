@@ -109,7 +109,7 @@ struct DNSCacheView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, DS.gutter).padding(.bottom, 12)
             }
-            CardTable(name: "dns", rows: rows, columns: Self.columns, selection: $selected, savedColumns: $savedColumns,
+            CardTable(name: "dns", label: "DNS 缓存", rows: rows, columns: Self.columns, selection: $selected, savedColumns: $savedColumns,
                       rowHeight: DS.panelRowHeight, sortKey: $sortKey,
                       typeSelect: \.name,
                       menu: { ids in ids.isEmpty ? nil : (Self.menu, Self.commands(rows.filter { ids.contains($0.id) })) },

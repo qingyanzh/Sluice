@@ -1,10 +1,5 @@
 import SwiftUI
 
-struct PageChromeInset: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
 private struct PageViewportWidth: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
@@ -26,7 +21,6 @@ private struct PageScrollAlignment: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.pageScrollInset, viewport > 0 ? max(0, outer - viewport) : 0)
-            .preference(key: PageChromeInset.self, value: viewport > 0 ? max(0, outer - viewport) : 0)
             .background { GeometryReader { Color.clear.preference(key: PageOuterWidth.self, value: $0.size.width) } }
             .onPreferenceChange(PageViewportWidth.self) { if viewport != $0 { viewport = $0 } }
             .onPreferenceChange(PageOuterWidth.self) { if outer != $0 { outer = $0 } }

@@ -414,6 +414,8 @@ extension Core {
 /// near their end. When everything is fine it is the line alone.
 struct ActivityConclusion: View {
     @Environment(Core.self) private var core
+    /// The kill switch is being released.
+    @State private var releasing = false
     @ObservedObject var events: AppEvents
     @ObservedObject private var guardState = EgressGuardState.shared
     @Binding var pane: Pane?
@@ -576,7 +578,13 @@ struct ActivityConclusion: View {
             // One button (4: at most one in the lead); a single node is added from the nodes page.
             Button("添加订阅…") { nodesIntent = .subscription; pane = .nodes }.glassButton(prominent: true)
         case .endHold:
-            Button("解除断网保护") { Task { await core.releaseKillSwitch() } }.glassButton()
+            Button("解除断网保护") {
+                releasing = true
+                Task {
+                    if let failure = await core.releaseKillSwitch() { core.fail(L("解除断网保护"), message: failure) }
+                    releasing = false
+                }
+            }.glassButton().disabled(releasing)
             Button("开启增强模式") { core.requestEnhancedMode(true) }.glassButton(prominent: true).disabled(!core.canRequestTakeover)
         case nil:
             EmptyView()

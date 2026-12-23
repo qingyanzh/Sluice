@@ -28,9 +28,9 @@
         [
           "async",
           "actions",
-          "Button(\"解除断网保护\") { Task { await core.releaseKillSwitch() } }.glassButton()",
+          "Task {",
           1,
-          "b15dca77cfe0129c6645e4bfeed7402269c63fcf5d73a3a15f75acdfbc0d2172"
+          "2d4866b2c9518748c57b4da03dccb1da26241aa84caa971341bcb8fc70a58c3f"
         ],
         [
           "system-write",

@@ -99,15 +99,11 @@ struct Backdrop: View {
     var body: some View { Color(nsColor: .windowBackgroundColor) }
 }
 
-/// The width of the page area beside the sidebar, so the window toolbar can give way (shorter
-/// subtitle, notice as an icon) instead of macOS moving its items into an overflow menu.
-private struct PageWidthKey: EnvironmentKey { static let defaultValue: CGFloat = .infinity }
-
 extension EnvironmentValues {
-    var pageWidth: CGFloat {
-        get { self[PageWidthKey.self] }
-        set { self[PageWidthKey.self] = newValue }
-    }
+    /// The page is too narrow for a list's every column (`DS.pageNarrowBelow`). Not its width: that
+    /// changes with every frame of the sidebar's slide, and the whole window was worked out again
+    /// for each.
+    @Entry var pageNarrow = false
 }
 
 extension View {

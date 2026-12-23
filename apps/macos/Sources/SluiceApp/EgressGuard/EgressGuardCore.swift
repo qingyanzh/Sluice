@@ -326,7 +326,8 @@ extension Core {
     }
 
     /// Turns it off: the user stopped Sluice or enhanced mode, or nothing is guarded strictly.
-    func releaseKillSwitch(
+    /// Nil when it is off, else why it is not.
+    @discardableResult func releaseKillSwitch(
         disable: (String) async throws -> Void = {
             guard HelperClient.bundled else { return }
             try await HelperClient.setKillSwitch(enabled: false, tunnelSource: $0)
@@ -335,8 +336,8 @@ extension Core {
             guard HelperClient.bundled else { return false }
             return try await HelperClient.killSwitchStatus()
         }
-    ) async {
-        guard E2ELaunch.current == nil else { return }
+    ) async -> String? {
+        guard E2ELaunch.current == nil else { return nil }
         // Current enforcement can be false while persisted intent is still armed
         // (pf disabled or rules cleared). An explicit release must always reach
         // the owner; otherwise its maintenance timer would turn protection back on.
@@ -352,7 +353,11 @@ extension Core {
             AppEvents.shared.remove([.killSwitchConflict, .killSwitchFailed, .killSwitchHeld])
             appendLog(level: "APP", message: "egress guard kill switch off")
             if wasOn { events.post(NoticeCatalog.killSwitchOff) }
-        } catch { EgressGuardState.shared.killSwitchError = error.localizedDescription }
+            return nil
+        } catch {
+            EgressGuardState.shared.killSwitchError = error.localizedDescription
+            return error.localizedDescription
+        }
     }
 
     /// After a settings change: on while the helper core runs and strict mode wants it; off

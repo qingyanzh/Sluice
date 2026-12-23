@@ -24,7 +24,7 @@ import SwiftUI
     /// The page on screen offers an inspector: what it shows, and whether people left it open.
     func attach(_ owner: String, shown: Bool, help: String, remember: @escaping (Bool) -> Void) {
         if self.owner != owner {
-            if shown { keepWindowWidth() }
+            if shown, columnIsClosed { keepWindowWidth() }
             Self.atOnce { self.owner = owner; isPresented = shown }
             showed[owner] = shown
             setColumnCollapsed(!shown)
@@ -80,8 +80,14 @@ import SwiftUI
         guard owner != nil else { return }
         // Its room comes from the page, as when a page brings it: nothing else holds the window's
         // width since it has no widest.
-        if isPresented { keepWindowWidth() }
+        if isPresented, columnIsClosed { keepWindowWidth() }
         setColumnCollapsed(!isPresented)
+    }
+    /// Not open yet, or not made: only then does it need room. The limit has the whole window
+    /// worked out twice, once as it comes and once as it goes.
+    private var columnIsClosed: Bool {
+        guard let window else { return true }
+        return !SplitColumnsKeepWindow.controllers(in: window).contains { $0.splitViewItems.contains { $0.behavior == .inspector && !$0.isCollapsed } }
     }
     private func setColumnCollapsed(_ collapsed: Bool) {
         guard let window else { return }

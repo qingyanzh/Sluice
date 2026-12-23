@@ -47,6 +47,8 @@ struct CardRowMove<ID: Hashable> {
 struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable {
     /// Its columns' widths are remembered under this name.
     let name: String
+    /// What VoiceOver calls it.
+    let label: String
     let rows: [Row]
     let columns: [CardColumn<Row>]
     @Binding var selection: Set<Row.ID>
@@ -117,13 +119,12 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         table.backgroundColor = .clear
         table.intercellSpacing = .zero
         table.rowHeight = parent.rowHeight
-        scroll.automaticallyAdjustsContentInsets = false
-        scroll.contentInsets.top = DS.tableLead
+        table.headerView = CardHeaderView(frame: NSRect(x: 0, y: 0, width: 0, height: (table.headerView?.frame.height ?? DS.tableFooter) + DS.tableLead))
         table.focusRingType = .none
         table.allowsMultipleSelection = parent.multiple
         table.allowsEmptySelection = true
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.setAccessibilityLabel(L(parent.name))
+        table.setAccessibilityLabel(L(parent.label))
         needs = Dictionary(parent.columns.map { ($0.id, CardHeaderCell.width(of: $0.title, sorts: $0.sorts && parent.sortKey != nil) + CardCell.inset + ($0.trailing ? CardCell.edge : CardCell.inset)) }, uniquingKeysWith: { $1 })
         for (index, column) in parent.columns.enumerated() {
             let made = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
@@ -236,16 +237,18 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     func refreshVisible() {
         guard refreshed != round else { return }
         refreshed = round
-        let range = table.rows(in: table.visibleRect)
-        for row in range.location..<(range.location + range.length) where rows.indices.contains(row) {
-            (table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.striped = striped[row]
+        // Every row there is, not those in view: a head held at the top and the rows AppKit makes
+        // ready outside the view are not among the visible ones.
+        table.enumerateAvailableRowViews { view, row in
+            guard rows.indices.contains(row) else { return }
+            (view as? CardRowView)?.striped = striped[row]
             if parent.isGroup(rows[row]) {
                 // The head's one cell spans the table: it is in no column.
-                (table.rowView(atRow: row, makeIfNecessary: false)?.subviews.first { $0 is CardCell } as? CardCell).map { fillHead($0, row) }
-                continue
+                (view.subviews.first { $0 is CardCell } as? CardCell).map { fillHead($0, row) }
+                return
             }
             for (index, column) in table.tableColumns.enumerated() where !column.isHidden {
-                if let cell = table.view(atColumn: index, row: row, makeIfNecessary: false) as? CardCell { fill(cell, row, column.identifier.rawValue) }
+                if let cell = view.view(atColumn: index) as? CardCell { fill(cell, row, column.identifier.rawValue) }
             }
         }
     }
@@ -289,8 +292,9 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
             .font(DS.body)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: column.trailing ? .trailing : .leading)
             .padding(.leading, index == 0 ? CardCell.edge : CardCell.inset).padding(.trailing, id == last ? CardCell.edge : CardCell.inset)
-            .environment(\.self, environment)
-            .environment(\.rowChosen, table.isRowSelected(row))))
+            // The page's environment is the outer one: it replaces whatever is set outside it.
+            .environment(\.rowChosen, table.isRowSelected(row))
+            .environment(\.self, environment)))
     }
 
     // MARK: the pointer
@@ -573,6 +577,23 @@ final class CardCell: NSTableCellView {
     }
     /// A click on words is the row's: the hosted view would otherwise keep it from the table.
     override func hitTest(_ point: NSPoint) -> NSView? { interactive ? super.hitTest(point) : nil }
+}
+
+/// The titles, with a little room under them before the first row: in the header, which the rows
+/// pass under, never between the two.
+final class CardHeaderView: NSTableHeaderView {
+    override func headerRect(ofColumn column: Int) -> NSRect {
+        var rect = super.headerRect(ofColumn: column)
+        rect.size.height -= DS.tableLead
+        return rect
+    }
+    /// The titles draw the line under them; the header's own, at its lower edge, would be a second.
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - DS.tableLead).clip()
+        super.draw(dirtyRect)
+        NSGraphicsContext.restoreGraphicsState()
+    }
 }
 
 /// The AppKit table under `CardTable`: keys, the pointer and the page's width, told to its owner.

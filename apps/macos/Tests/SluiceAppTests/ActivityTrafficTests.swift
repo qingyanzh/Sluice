@@ -185,7 +185,7 @@ import SwiftUI
                 let inspection = ActivityFixture.design(problem: problem)
                 let page = ActivityColumns(events: BusyPagesTests.problems(2), pane: .constant(.activity), nodesIntent: .constant(nil), connections: core.activeConnections,
                                            stats: core.stats, selection: .constant(.exit("🇺🇸 美国 02")), inspection: inspection, live: false)
-                    .environment(\.pageWidth, DS.pageMinWidth).environment(core).defaultAppStorage(defaults)
+                    .environment(core).defaultAppStorage(defaults)
                 var widest: CGFloat = 0
                 let host = NSHostingView(rootView: page.fixedSize(horizontal: false, vertical: true).frame(minWidth: 0, maxWidth: .infinity)
                     .onPreferenceChange(ActivityCardWidth.self) { value in MainActor.assumeIsolated { widest = max(0, value) } })
@@ -281,7 +281,7 @@ import SwiftUI
                 let inspector = ActivityInspectorContent(selection: shot.pick, model: inspection.model, connections: core.activeConnections, stats: core.stats, pane: .constant(.activity))
                 let page = HStack(spacing: 0) {
                     ActivityView(pane: .constant(.activity), nodesIntent: .constant(nil), inspection: inspection, live: false, events: AppEvents(journal: nil))
-                        .environment(\.pageWidth, shot.width).frame(width: shot.width)
+                        .frame(width: shot.width)
                     if shot.pick != nil { inspector.frame(width: DS.inspectorWidth).background(DS.formPage) }
                 }
                 let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(defaults)

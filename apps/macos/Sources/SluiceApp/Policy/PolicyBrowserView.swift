@@ -156,7 +156,6 @@ struct PolicyView: View {
         default: [KeyPathComparator(\PolicyRow.place)]
         }
     }
-    @Environment(\.pageWidth) private var pageWidth
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("policy.columns") private var savedColumns
     /// Visual review only: the groups shown open and the row shown selected.
@@ -356,16 +355,13 @@ struct PolicyView: View {
     /// latency, none of which hides. A node's server and protocol are one command away (“在节点页查看”).
     private func columns(_ lines: [PolicyLine], organization: PolicyOrganization) -> [CardColumn<PolicyLine>] {
         let catalog = core.nodeRecords, absence = core.coreAbsence, core = core
-        // One form for the whole table, decided by its width: per row, some said “2 个失败” and
-        // others a bare dot.
-        let compact = pageWidth < 560
         let current = Self.longestCurrent(lines.compactMap(\.row))
         return [
             CardColumn("name", "名称", width: 260, min: 160, fills: true, sorts: true, interactive: true) { line in
                 HStack(spacing: 4) {
                     RowDisclosure(open: line.isOpen, member: !line.isHead) { toggle(line) }
                     switch line.kind {
-                    case .group(let row, _): if let facts = row.facts { PolicyGroupCell(facts: facts, compact: compact) }
+                    case .group(let row, _): if let facts = row.facts { PolicyGroupCell(facts: facts) }
                     case .member(let row): PolicyMemberCell(row: row, node: catalog[row.option?.name ?? ""])
                     case .unused(let count, _):
                         Text(verbatim: L("未被规则引用的组 · \(DisplayFormat.count(count))")).font(DS.bodyStrong).foregroundStyle(DS.ink2)
@@ -388,7 +384,7 @@ struct PolicyView: View {
 
     private func policyTable(_ lines: [PolicyLine], organization: PolicyOrganization) -> some View {
         func line(_ id: String?) -> PolicyLine? { id.flatMap { id in lines.first { $0.id == id } } }
-        return CardTable(name: "policy", rows: lines, columns: columns(lines, organization: organization),
+        return CardTable(name: "policy", label: "策略组", rows: lines, columns: columns(lines, organization: organization),
                          selection: Binding(get: { selection.map { [$0] } ?? [] }, set: { selection = $0.first }),
                          savedColumns: $savedColumns, active: pageActive, multiple: false, sortKey: $sortKey, scrollTarget: $scrollTarget,
                          typeSelect: { $0.row?.name ?? "" },

@@ -215,7 +215,7 @@ struct AppTrafficView: View {
             Color.clear.frame(height: 0)
                 // The page's search, in the field at the top of the sidebar.
                 .background(PageSearch(id: "panel.traffic", prompt: "应用、出口或订阅", text: $query))
-            CardTable(name: "traffic", rows: lines, columns: columns,
+            CardTable(name: "traffic", label: "流量", rows: lines, columns: columns,
                       selection: Binding(get: { selection.map { [$0] } ?? [] }, set: { selection = $0.first }), savedColumns: $savedColumns,
                       multiple: false, rowHeight: DS.panelRowHeight, sortKey: $sortKey,
                       typeSelect: \.row.appKey,

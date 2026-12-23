@@ -240,7 +240,7 @@ struct RuleView: View {
 
     /// Rules match top to bottom, so their order is their meaning: no column sorts.
     private func table(_ rows: [RuleRow]) -> some View {
-        CardTable(name: hasSources ? "rules.sources" : "rules", rows: rows, columns: columns, selection: $selection, savedColumns: $savedColumns, active: pageActive,
+        CardTable(name: hasSources ? "rules.sources" : "rules", label: "规则", rows: rows, columns: columns, selection: $selection, savedColumns: $savedColumns, active: pageActive,
                   scrollTarget: $scrollTarget,
                   // Local rules other than FINAL move by dragging, the selection with them, where
                   // local rules can go (`reordered`).

@@ -328,7 +328,7 @@ struct RuleSetsView: View {
     ] }
 
     private func table(_ rows: [RuleSetRowModel], elsewhere: Bool) -> some View {
-        CardTable(name: "ruleSets", rows: rows, columns: Self.columns(elsewhere: elsewhere), selection: $selection, savedColumns: $savedColumns, active: pageActive, scrollTarget: $scrollTarget,
+        CardTable(name: "ruleSets", label: "规则集", rows: rows, columns: Self.columns(elsewhere: elsewhere), selection: $selection, savedColumns: $savedColumns, active: pageActive, scrollTarget: $scrollTarget,
                   typeSelect: { RuleSetLabel.file($0.source) },
                   menu: { ids in ids.isEmpty ? nil : (Self.rowMenu, commands(rows.filter { ids.contains($0.id) })) })
     }

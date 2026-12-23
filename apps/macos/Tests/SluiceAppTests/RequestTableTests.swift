@@ -41,14 +41,6 @@ import XCTest
         XCTAssertEqual(columns.hidden(width: full - 1) { $0 == "b" ? .hidden : .automatic }, [], "a column people hid makes room")
     }
 
-    /// Widths recorded at another table width are dropped when the table is built again, so it fills.
-    func testWidthsRecordedAtAnotherWidthAreStale() {
-        XCTAssertFalse(FittedColumns<DashboardRequest>.isStale(recordedAt: 860, width: 860))
-        XCTAssertFalse(FittedColumns<DashboardRequest>.isStale(recordedAt: 860, width: 845), "a scroller's width does not rebuild the table")
-        XCTAssertTrue(FittedColumns<DashboardRequest>.isStale(recordedAt: 460, width: 860))
-        XCTAssertTrue(FittedColumns<DashboardRequest>.isStale(recordedAt: 0, width: 860), "unknown counts as stale")
-    }
-
     func testRequestsFitBesideTheInspectorAtTheMinimumPanelWidth() {
         let width: CGFloat = 680 - DS.panelInspectorWidth
         let fit = DashboardRequestsView.columns
@@ -80,18 +72,6 @@ import XCTest
             XCTAssertEqual(L(NativeRequestTable.title("client", "客户端")), "Client")
             XCTAssertEqual(L("客户端"), "Clients")
         }
-    }
-
-    func testTheHeaderMenuKeepsWhatPeopleAskedFor() {
-        var stored = TableColumnCustomization<DashboardRequest>()
-        stored[visibility: "rule"] = .hidden
-        let fit = FittedColumns(stored: stored, fitted: ["downRate"])
-        XCTAssertEqual(fit.shown[visibility: "downRate"], .hidden)
-        var shownByName = fit.shown
-        shownByName[visibility: "downRate"] = .automatic
-        XCTAssertEqual(fit.receiving(shownByName)[visibility: "downRate"], .visible, "shown from the menu while fitted: kept shown")
-        XCTAssertEqual(fit.receiving(fit.shown)[visibility: "downRate"], .automatic, "still fitted: people's choice unchanged")
-        XCTAssertEqual(fit.receiving(fit.shown)[visibility: "rule"], .hidden)
     }
 
     /// The clip view's frame changes while AppKit lays the scroll view out; the table changes its

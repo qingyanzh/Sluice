@@ -502,8 +502,7 @@ struct MainView: View {
     @State private var pane: Pane? = .activity
     @StateObject private var configDraft = ConfigDraft()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var chromeInset: CGFloat = 0
-    @State private var pageWidth: CGFloat = .infinity
+    @State private var pageNarrow = false
     /// The toolbar shows names under the icons (the user's right-click choice).
     @State private var nodesIntent: NodesIntent?
     @State private var paletteShown = false
@@ -624,9 +623,8 @@ struct MainView: View {
             // scroll-edge effect (`DesignTokenLintTests.testMainWindowPagesAreNotClippedAtTheToolbar`).
             // Each control in the system's own toolbar chrome, the takeover switches last, at the
             // far right; a page with its own items declares the row.
-            .onPreferenceChange(PageChromeInset.self) { if chromeInset != $0 { chromeInset = $0 } }
-            .followsPageWidth($pageWidth)
-            .environment(\.pageWidth, pageWidth)
+            .onGeometryChange(for: Bool.self) { $0.size.width < DS.pageNarrowBelow } action: { pageNarrow = $0 }
+            .environment(\.pageNarrow, pageNarrow)
             .environment(\.overlayShown, paletteShown)
             .themeButtons()
         }

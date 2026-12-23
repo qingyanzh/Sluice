@@ -119,7 +119,7 @@ struct ScriptsView: View {
     }
 
     private func table(_ rows: [ScriptStatus], configured: Set<String>) -> some View {
-        CardTable(name: "scripts", rows: rows, columns: columns(configured), selection: $selection, savedColumns: $savedColumns, active: pageActive,
+        CardTable(name: "scripts", label: "脚本", rows: rows, columns: columns(configured), selection: $selection, savedColumns: $savedColumns, active: pageActive,
                   scrollTarget: $scrollTarget,
                   // The first HTTP script that matches runs, so their order is theirs to set; a
                   // module's come before the profile's own and stay there.

@@ -6,17 +6,33 @@ import SwiftUI
 struct RewriteView: View {
     var certificateState: () -> MitmCertificate.State = MitmCertificate.state
     @Environment(Core.self) private var core
+    var body: some View {
+        // The page is given the profile's text as it is made, so its first drawing has the rows.
+        RewritePage(text: core.readConfig(), certificateState: certificateState)
+    }
+}
+
+private struct RewritePage: View {
+    let certificateState: () -> MitmCertificate.State
+    @Environment(Core.self) private var core
     @Environment(\.pageActive) private var pageActive
-    @State private var text = ""
-    @State private var rows: [RewriteRow] = []
+    @State private var text: String
+    @State private var rows: [RewriteRow]
     @State private var selection: Set<RewriteRow.ID> = []
     @State private var filter = ""
     @State private var sheet: RewriteSheet?
-    @State private var certificate = MitmCertificate.State.missing
+    @State private var certificate: MitmCertificate.State
     @State private var decryptionShown = false
     @State private var busy = false
     @State private var error: String?
     @StoredData("rewrite.columns") private var savedColumns
+
+    init(text: String, certificateState: @escaping () -> MitmCertificate.State) {
+        self.certificateState = certificateState
+        _text = State(initialValue: text)
+        _rows = State(initialValue: RewriteRules.rows(in: text))
+        _certificate = State(initialValue: certificateState())
+    }
 
     private enum RewriteSheet: Identifiable {
         case edit(RewriteEdit), test
@@ -54,8 +70,6 @@ struct RewriteView: View {
             case .test: RewriteTestSheet()
             }
         }
-        // Read as the page appears, so it is drawn once, with its rows; then after each change.
-        .onAppear { reload() }
         .onChange(of: "\(core.configPath)|\(core.reloading)|\(core.state)|\(core.configRevision)") { if !core.reloading { reload() } }
         // Trusting happens in Keychain Access: read again when people come back.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in certificate = certificateState() }
@@ -127,7 +141,7 @@ struct RewriteView: View {
     }
 
     private func table(_ shown: [RewriteRow]) -> some View {
-        CardTable(name: "rewrite", rows: shown, columns: columns, selection: $selection, savedColumns: $savedColumns, active: pageActive,
+        CardTable(name: "rewrite", label: "重写", rows: shown, columns: columns, selection: $selection, savedColumns: $savedColumns, active: pageActive,
                   isGroup: \.isHead, head: { AnyView(Self.head($0)) },
                   move: CardRowMove(canDrag: { id in filter.isEmpty && editable && rows.contains { $0.id == id && !$0.isHead } },
                                     text: { id in rows.first { $0.id == id }?.raw ?? "" },

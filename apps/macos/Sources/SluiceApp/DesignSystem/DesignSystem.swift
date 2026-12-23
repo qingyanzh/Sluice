@@ -37,6 +37,8 @@ enum DS {
     /// It makes the window no narrower than 1120, so names keep their tags and readings beside an
     /// open inspector.
     static let pageMinWidth: CGFloat = 568
+    /// Below this a list folds a column under another (出口守护): its 620 pt and the margins round it.
+    static let pageNarrowBelow: CGFloat = 700
     /// What the page's column asks of the split view. macOS 26 adds an open inspector to it twice,
     /// once for the page and once for the window: the columns came out 348 pt wider than the window
     /// and, centred in it, put the sidebar past its left edge (seen in a real window on GitHub's

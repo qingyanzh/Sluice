@@ -84,7 +84,7 @@ final class DialogSnapshotTests: XCTestCase {
             ("script-stopped", editor, AnyView(try ScriptEditorFixture.stopped(in: root))),
             ("script-stopped-narrow", CGSize(width: 820, height: 560), AnyView(try ScriptEditorFixture.stopped(in: root))),
             ("activity-idle", CGSize(width: 568, height: 260), AnyView(ScriptEditorFixture.idle())),
-            ("rule-sets-elsewhere", CGSize(width: 568, height: 260), AnyView(RuleSetsView().environment(\.pageWidth, 568))),
+            ("rule-sets-elsewhere", CGSize(width: 568, height: 260), AnyView(RuleSetsView())),
             ("tokens-empty", CGSize(width: 568, height: 620), AnyView(WideForm { TokenUsageSection(tool: .codex, report: TokenReport.make(PageSnapshotTests.tokenEvents(), tool: .codex, now: PageSnapshotTests.tokenNow.addingTimeInterval(9 * 86_400), calendar: .current) { _ in nil }, loading: false) })),
             ("tokens-morning", CGSize(width: 820, height: 560), Self.tokensBeforeAnyToday()),
             ("extension-absent", CGSize(width: 820, height: 260), Self.extensionNotInstalled()),

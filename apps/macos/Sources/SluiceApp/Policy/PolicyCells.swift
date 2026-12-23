@@ -70,9 +70,6 @@ struct PolicyCurrentCell: View {
 struct PolicyGroupCell: View {
     /// The group's facts (`PolicyGroupFacts`): the row only lays them out.
     let facts: PolicyGroupFacts
-    /// A narrow table: every row gives its exceptions as marks (their words in the help
-    /// and the inspector), so the names keep the room.
-    var compact = false
     @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
@@ -86,24 +83,12 @@ struct PolicyGroupCell: View {
         let name = Text(verbatim: facts.title).font(DS.bodyStrong).cellForeground(DS.ink).lineLimit(1)
         HStack(spacing: DS.inline) {
             ObjectSymbol(symbol: PolicyGroupKind.icon(facts.type))
-            // The description gives way whole; then the exceptions become marks and the name is cut
-            // from the middle (the last form ViewThatFits falls back to). The exceptions stay in
-            // colour: they are what the row is for when narrow.
-            if compact {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.inline) { name.fixedSize(); full.font(DS.body).monospacedDigit().lineLimit(1).fixedSize() }
+                // The description gives way; the exceptions stay in words, the name cut first.
                 HStack(spacing: DS.inline) {
                     name.truncationMode(.middle)
-                    ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
-                        Image(systemName: part.verdict.mark).font(DS.footnote).foregroundStyle(part.verdict.fill).accessibilityLabel(Text(verbatim: part.text))
-                    }
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: DS.inline) { name.fixedSize(); full.font(DS.body).monospacedDigit().lineLimit(1).fixedSize() }
-                    // The description gives way; the exceptions stay in words, the name cut first.
-                    HStack(spacing: DS.inline) {
-                        name.truncationMode(.middle)
-                        if !parts.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize() }
-                    }
+                    if !parts.isEmpty { exceptionsOnly.font(DS.body).lineLimit(1).fixedSize() }
                 }
             }
         }
