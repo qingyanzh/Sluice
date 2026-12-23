@@ -142,7 +142,7 @@ mod tests {
         shaper.set(br#"{"pattern":"a.test","down":1000,"latency_ms":5}"#).unwrap();
         assert!(shaper.for_url("https://a.test/").is_some() && shaper.for_url("https://b.test/").is_none());
         let start = Instant::now();
-        let mut turn = || shaper.turn(true, 500).unwrap();
+        let turn = || shaper.turn(true, 500).unwrap();
         let ((first, one), (second, two)) = (turn(), turn());
         assert_eq!((first, second), (125, 125), "an eighth of a second's worth at a time");
         let (one, two) = ((one.until - start).as_secs_f64(), (two.until - start).as_secs_f64());
