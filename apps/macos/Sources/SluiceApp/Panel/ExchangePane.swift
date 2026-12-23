@@ -62,6 +62,18 @@ struct ExchangeDetail: View {
 
 /// A body as the pane shows it: read once, whatever is drawn how often.
 struct ReadBody: Sendable {
+    /// All that what is shown depends on. Not the size: a long download goes on counting after the
+    /// core has kept what it keeps, and each count had the same megabytes read again.
+    struct Source: Equatable, Sendable {
+        let body: HTTPExchange.Body?
+        static func == (a: Source, b: Source) -> Bool {
+            guard let a = a.body, let b = b.body else { return a.body == nil && b.body == nil }
+            return a.isEmpty == b.isEmpty && a.truncated == b.truncated && a.encoding == b.encoding && a.decoded == b.decoded && a.dropped == b.dropped && a.data == b.data
+        }
+        /// Few enough bytes to read before the next frame; more would hold the window.
+        var isShort: Bool { (body?.data.count ?? 0) <= 32 * 1024 }
+    }
+    let source: Source
     let content: BodyContent
     /// The body as text; nil when it is none.
     let text: String?
@@ -70,14 +82,21 @@ struct ReadBody: Sendable {
     /// A JSON tree as it opens.
     let rows: [JSONTreeRow]?
 
-    init(_ body: HTTPExchange.Body?, headers: [HTTPExchange.Header]) {
-        content = BodyContent.read(body, headers: headers)
-        text = body?.text
-        raw = text ?? body.map { BodyContent.hex($0.data) } ?? ""
+    init(_ source: Source, headers: [HTTPExchange.Header]) {
+        self.source = source
+        content = BodyContent.read(source.body, headers: headers)
+        text = source.body?.text
+        raw = text ?? source.body.map { BodyContent.hex($0.data) } ?? ""
         rows = switch content {
         case .json(let node), .protobuf(let node): JSONTreeRow.rows(of: node, toggled: [])
         default: nil
         }
+    }
+
+    /// Whether `next` is this body with more of it arrived: what came so far stays on screen meanwhile.
+    func grows(into next: Source) -> Bool {
+        guard let now = source.body?.data, let next = next.body?.data else { return false }
+        return !now.isEmpty && next.starts(with: now)
     }
 }
 
@@ -103,6 +122,7 @@ struct MessagePane: View {
     @State private var search = ""
     @State private var current = 0
     @State private var matches = 0
+    /// Nil while a long body is being read.
     @State private var read: ReadBody?
     @State private var version = 0
 
@@ -140,7 +160,15 @@ struct MessagePane: View {
             footer
         }
         .frame(minWidth: 240, maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: message, initial: true) { _, message in show(ReadBody(message, headers: typed)) }
+        .onChange(of: ReadBody.Source(body: message), initial: true) { _, source in
+            if source.isShort { show(ReadBody(source, headers: typed)) } else if read?.grows(into: source) != true { read = nil }
+        }
+        .task(id: ReadBody.Source(body: message)) {
+            let source = ReadBody.Source(body: message)
+            guard !source.isShort else { return }
+            let done = await Task.detached(priority: .userInitiated) { [typed] in ReadBody(source, headers: typed) }.value
+            if !Task.isCancelled { show(done) }
+        }
         .onChange(of: search) { current = 0 }
     }
 

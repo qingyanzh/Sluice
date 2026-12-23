@@ -17,6 +17,46 @@ import XCTest
         return ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
 
+    // MARK: a body that arrives
+
+    private func body(_ text: String, size: Int? = nil) -> HTTPExchange.Body { .init(size: size ?? text.utf8.count, truncated: size != nil, data: Data(text.utf8)) }
+
+    func testTheSameBytesAreNotReadAgain() {
+        XCTAssertEqual(ReadBody.Source(body: body("abc", size: 10)), ReadBody.Source(body: body("abc", size: 20)), "only the count went on")
+        XCTAssertNotEqual(ReadBody.Source(body: body("abc", size: 10)), ReadBody.Source(body: body("abcd", size: 10)))
+        XCTAssertNotEqual(ReadBody.Source(body: body("abc", size: 10)), ReadBody.Source(body: body("abc")), "it ended")
+        XCTAssertNotEqual(ReadBody.Source(body: nil), ReadBody.Source(body: body("")))
+        let read = ReadBody(.init(body: body("abc")), headers: [])
+        XCTAssertTrue(read.grows(into: .init(body: body("abcd")))); XCTAssertFalse(read.grows(into: .init(body: body("xabc")))); XCTAssertFalse(read.grows(into: .init(body: nil)))
+    }
+
+    @Observable final class Model { var exchange: HTTPExchange; init(_ exchange: HTTPExchange) { self.exchange = exchange } }
+    private struct Host: View { let model: Model; var body: some View { MessagePane(side: .response, exchange: model.exchange) } }
+
+    /// The pane is redrawn twice a second while a request is open: reading megabytes of JSON for it held
+    /// the window each time.
+    func testALongBodyIsReadBesideTheWindow() throws {
+        let (core, _, cleanup) = try RichPageSnapshotTests.fixture()
+        defer { cleanup() }
+        let whole = "[" + (0..<20_000).map { #"{"id":\#($0),"name":"item \#($0)"}"# }.joined(separator: ",") + "]"
+        var exchange = HTTPExchange(method: "GET", url: "https://a.test/", requestHeaders: [], status: 200, responseHeaders: [("Content-Type", "application/json")])
+        exchange.responseBody = body("[1,2]")
+        let model = Model(exchange)
+        let window = host(Host(model: model).environment(core))
+        defer { window.close() }
+        let source = ReadBody.Source(body: body(whole))
+        var began = Date()
+        _ = ReadBody(source, headers: exchange.responseHeaders)
+        let once = Date().timeIntervalSince(began)
+        began = Date()
+        model.exchange.responseBody = body(whole); wait(0.01)
+        XCTAssertLessThan(Date().timeIntervalSince(began), once / 2, "the window waited for the body")
+        let end = Date().addingTimeInterval(15)
+        func height() -> CGFloat { views(NSScrollView.self, in: window.contentView).compactMap { $0.documentView?.frame.height }.max() ?? 0 }
+        while height() < 10_000, Date() < end { wait(0.05) }
+        XCTAssertGreaterThan(height(), 10_000, "and then shows it")
+    }
+
     // MARK: sheets opened from a request
 
     private struct Sheets: View {

@@ -278,7 +278,7 @@ struct RequestInspector: View {
             exchange = nil
             guard let id = row.httpID else { return }
             await HTTPExchangeRefresh.run(fetch: { try await core.httpExchange(connection: id) },
-                                          keepRefreshing: { row.open }, receive: { exchange = $0 },
+                                          keepRefreshing: { row.open }, receive: { if exchange != $0 { exchange = $0 } },
                                           failed: { _ in exchange = nil })
         }
         .task(id: "\(core.configPath)|\(core.configRevision)|\(core.reloading)") {

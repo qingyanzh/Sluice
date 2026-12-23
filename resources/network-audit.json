@@ -3119,6 +3119,20 @@
           ".task(id: \"\\(row.id)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
           "93160ce05d71dcc9a83fd97af44cb8d81d42c837be32d7f34730aba3f306b383"
+        ],
+        [
+          "async",
+          "grows",
+          ".task(id: ReadBody.Source(body: message)) {",
+          1,
+          "aa2712e7ad946afc4611fc7d7b18c14f5cb11a374ed31fc62bb437d865281f30"
+        ],
+        [
+          "async",
+          "grows",
+          "let done = await Task.detached(priority: .userInitiated) { [typed] in ReadBody(source, headers: typed) }.value",
+          1,
+          "ccb86c0c0f69b76311060e901deaf71b144627e8a503eca946024c6d3f8598ed"
         ]
       ]
     },
@@ -3326,7 +3340,7 @@
           "body",
           ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
-          "675ede53b193321dee303a4ad1edb6da924d810d6490e27e0e7b5e2466c0a09c"
+          "6cc9783ff1968f916f7786d81fdb4bb130d7b2c00a1043d65eb5869e4958a459"
         ],
         [
           "async",
