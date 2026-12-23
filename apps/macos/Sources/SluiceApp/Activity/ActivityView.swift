@@ -99,7 +99,7 @@ struct ActivityColumns: View {
     /// The page's own width: the scroll view's, which its content cannot widen.
     @State private var width: CGFloat = 0
     /// The page's narrowest (beside the inspector) takes the tighter margin.
-    private var margin: CGFloat { DS.pageMargin(width) }
+    private var margin: CGFloat { DS.pageMargin }
     @AppStorage("activity.chart.span") private var spanRaw = TrafficSpan.minute.rawValue
 
     var body: some View {
@@ -172,7 +172,7 @@ struct ActivityColumns: View {
         // Not taken over: the conclusion already says so; no takeover reading.
         let shown = takeover.on || takeover.problem != nil
         // REJECT is a policy action, not traffic that leaves: counted as the exit flow counts.
-        let leaving = connections.filter { !Outbound.isReject($0.outbound) }
+        let leaving = connections.filter { Outbound.leaves($0.outbound) }
         let rates = inspection.model.rates.values
         return ActivityReadings(down: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateDown }),
                                 up: Double(rates.reduce(UInt64(0)) { $0 &+ $1.rateUp }),

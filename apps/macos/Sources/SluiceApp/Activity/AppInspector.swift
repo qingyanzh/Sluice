@@ -14,7 +14,7 @@ struct AppInspector: View {
         // Its exits from the tracker (every exit it used lately, folded on the page or not, short
         // connections included, at the rates the diagram draws); the open connections only for
         // what they alone know (rules, targets, path).
-        let mine = connections.filter { ($0.process ?? ExitFlowModel.unknownApp) == id && !Outbound.isReject($0.outbound) }
+        let mine = connections.filter { ($0.process ?? ExitFlowModel.unknownApp) == id && Outbound.leaves($0.outbound) }
         let tracked = Self.trackedShares(id, in: model)
         let shares = tracked.isEmpty ? ActivityInspectorContent.byExit(mine) : tracked
         header(mine, shares)

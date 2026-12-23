@@ -20,6 +20,8 @@ enum Outbound {
     static func isDirect(_ name: String) -> Bool { name.uppercased() == direct }
 
     /// DIRECT, REJECT (or a variant) or an answer given here: the core's own outbounds, not a node or a group.
+    /// Whether it went out at all: refused and answered on this Mac are no exits.
+    static func leaves(_ name: String) -> Bool { !isReject(name) && name != localAnswer }
     static func isBuiltIn(_ name: String) -> Bool { isDirect(name) || isReject(name) || name == localAnswer }
 
     /// The word for people (8): “直连”, “拒绝”, or the node or group by its short name. The raw

@@ -41,7 +41,7 @@ enum ActivityFacts {
         var counts: [String: Int] = [:], exits: [String: [String: Int]] = [:]
         var reasons: [String: [FailingTarget.Reason: Int]] = [:]
         var lastFailure: [String: Int64] = [:], lastSuccess: [String: Int64] = [:]
-        for connection in connections where !Outbound.isReject(connection.outbound) {
+        for connection in connections where Outbound.leaves(connection.outbound) {
             guard !connection.notes.contains(where: { $0.kind == "guard" && $0.node == nil }) else { continue }
             let host = DashboardRequest.host(of: connection.target)
             let reason: FailingTarget.Reason?

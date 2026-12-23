@@ -38,7 +38,7 @@ struct RewriteView: View {
         let shown = shown
         VStack(spacing: 0) {
             decryption
-            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap) }
+            if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap) }
             table(shown)
                 .overlay { if shown.isEmpty { emptyState } }
                 .onTableCard(width: pageWidth)
@@ -87,7 +87,7 @@ struct RewriteView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .formCardSurface()
-        .padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap)
+        .padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap)
     }
 
     // MARK: table

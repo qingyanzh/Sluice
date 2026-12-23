@@ -41,7 +41,6 @@ struct NodesView: View {
     /// What the window's inspector shows for this page (`NodesInspectorPane` reads it).
     @State private var inspection = NodesInspection()
     @Environment(\.pageActive) private var pageActive
-    @Environment(\.pageWidth) private var pageWidth
     /// The columns people chose from the header menu, their order and widths.
     @StoredData("nodes.columns") private var savedColumns
     /// The row under the pointer, the table's and the gauge's.
@@ -226,7 +225,7 @@ struct NodesView: View {
         let (allRecords, everything, rows, sections) = (content.records, content.everything, content.rows, content.sections)
         let (regions, activeRegion) = (content.regions, content.activeRegion)
         let testingByHand = core.canStopNodeTests || !core.testingNodes.isEmpty
-        let margin = DS.pageMargin(pageWidth)
+        let margin = DS.pageMargin
         VStack(alignment: .leading, spacing: 0) {
             PageTitleRow(title: "节点") { status(rows: rows, total: allRecords.count) }
             if core.scopeMissing > 0, let profile = core.activeProfileName {

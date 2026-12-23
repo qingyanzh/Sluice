@@ -7,7 +7,6 @@ import SwiftUI
 /// a grouped form's: the title (and its description) at the left, the value or control at the right.
 struct WideForm<Content: View>: View {
     @ViewBuilder var content: Content
-    @Environment(\.pageWidth) private var pageWidth
 
     var body: some View {
         ScrollView {
@@ -16,7 +15,7 @@ struct WideForm<Content: View>: View {
                     WideSectionCard(section: section)
                 }
             }
-            .padding(.horizontal, DS.pageMargin(pageWidth)).padding(.top, 4).padding(.bottom, DS.wideGap)
+            .padding(.horizontal, DS.pageMargin).padding(.top, 4).padding(.bottom, DS.wideGap)
             .frame(maxWidth: DS.formMaxWidth)
             .frame(maxWidth: .infinity)
         }

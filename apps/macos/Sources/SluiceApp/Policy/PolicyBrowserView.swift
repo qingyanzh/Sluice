@@ -302,7 +302,7 @@ struct PolicyView: View {
             Spacer(minLength: 0)
         }
         .font(DS.body)
-        .padding(.horizontal, DS.pageMargin(pageWidth)).padding(.bottom, DS.gap)
+        .padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap)
     }
 
     private var separator: some View {

@@ -213,7 +213,8 @@ extension View {
     /// A menu that is a window toolbar item: the toolbar draws it, as its neighbours; the arrow
     /// says it opens a choice (hidden for an actions menu such as 更多).
     func toolbarMenu(indicator: Bool = true) -> some View {
-        menuStyle(.automatic).menuIndicator(indicator ? .visible : .hidden)
+        // A menu's symbol came out a size smaller than the button's beside it.
+        menuStyle(.automatic).menuIndicator(indicator ? .visible : .hidden).imageScale(.large)
     }
 
     func roundMenu() -> some View {
@@ -318,7 +319,7 @@ struct PaneHeader<Leading: View, Trailing: View>: View {
                     Group {
                         if titled {
                             PageTitleRow(title: title) { HStack(spacing: DS.gap) { trailing }.font(DS.footnote).foregroundStyle(DS.ink2) }
-                                .padding(.horizontal, DS.pageMargin(pageWidth))
+                                .padding(.horizontal, DS.pageMargin)
                                 .frame(maxWidth: column)
                                 .frame(maxWidth: .infinity)
                                 .background(PageSurface())
