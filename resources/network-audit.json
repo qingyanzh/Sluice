@@ -5815,10 +5815,17 @@
       "sites": [
         [
           "async",
-          "renew_after_sleep",
-          "if let Ok(Some(crate::sysnet::NetworkVerdict::Restart)) = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await {",
+          "follow_interface",
+          "let verdict = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await;",
           1,
           "60bd6bf73901f8dfea82c840af52adc54e44ab48bd342b17fff7fe5f80f953ce"
+        ],
+        [
+          "async",
+          "physical_addresses",
+          "tokio::task::spawn_blocking(read).await.ok().flatten().unwrap_or_default()",
+          1,
+          "5b44ac8865ac9a5623645ccd4398d7e777a901e61dddd58989e6345807526118"
         ],
         [
           "async",
@@ -5839,7 +5846,14 @@
           "spawn_triggers",
           "tokio::spawn(async move {",
           1,
-          "6160e63ca4a5e6aee0c9401d5c57dcf33fad30830345b55d94849e456782ba59"
+          "35f7cbb11819d4226fbec6942b97882fef199a44638799380f66ecc3cfbb5244"
+        ],
+        [
+          "network-read",
+          "physical_addresses",
+          "let interface = crate::policy::read_physical_network()?.interface;",
+          1,
+          "d871314a7acd3e590541f287bbc11d5d7d07c953c2d391a2ee9eff1380445639"
         ],
         [
           "network-read",

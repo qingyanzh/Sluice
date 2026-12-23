@@ -128,6 +128,10 @@ struct Machine {
     generation: u64,
     /// The last reading: `None` before the first one and after a wake.
     signature: Option<Option<String>>,
+    /// The interface and router last joined, how many times one was joined while awake, and when.
+    joined: Option<String>,
+    joins: u64,
+    joined_at: Instant,
     since: Instant,
     asleep: Duration,
     woke: bool,
@@ -168,6 +172,9 @@ impl Machine {
             state: State::Unknown,
             generation: 0,
             signature: None,
+            joined: None,
+            joins: 0,
+            joined_at: now,
             since: now,
             asleep,
             woke: false,
@@ -265,6 +272,17 @@ impl Machine {
         if !after_wake {
             self.generation += 1;
             self.fresh_evidence(now);
+        }
+        if let Some(signature) = &signature {
+            let link = link(signature);
+            // After the link was gone, or through another interface or router. A change of DNS
+            // servers or of the IPv6 router alone leaves what is open where it was.
+            let back = matches!(previous, Some(None)) || self.joined.as_deref().is_some_and(|joined| joined != link);
+            if back && self.joined.is_some() {
+                self.joins += 1;
+                self.joined_at = now;
+            }
+            self.joined = Some(link.to_string());
         }
         match signature {
             None => self.enter(State::Offline, now),
@@ -648,6 +666,13 @@ pub fn state() -> State {
 /// Starts with each change of the physical network and each wake.
 pub fn generation() -> u64 {
     with_machine(|m, _| m.generation)
+}
+
+/// How many times this Mac joined a network while awake, and how long ago the last time was: the
+/// same one after its link was gone, or another. What was open or pooled before belongs to a link
+/// that is gone (`Reloader::renew_on_network`); a wake has its own renewal.
+pub fn joins() -> (u64, Duration) {
+    with_machine(|m, now| (m.joins, now.saturating_duration_since(m.joined_at)))
 }
 
 /// The node the exit layer failed on, while it has: a service check through it says nothing new
@@ -1054,6 +1079,12 @@ fn sync_pass(shared: &mut Shared) {
             log::warn!("web-login pass: {e:#}");
         }
     });
+}
+
+/// The interface and IPv4 router of a `signature`.
+fn link(signature: &str) -> &str {
+    let end = signature.match_indices('|').nth(1).map_or(signature.len(), |(at, _)| at);
+    &signature[..end]
 }
 
 /// Interface and routers of the primary physical service; `None` without an IPv4 router or

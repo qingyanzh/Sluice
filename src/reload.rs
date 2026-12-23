@@ -3,6 +3,7 @@
 //! new config while existing ones finish on the old router.
 
 use parking_lot::{Mutex, RwLock};
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -289,6 +290,8 @@ pub struct Reloader {
     builds: tokio::sync::Mutex<()>,
     last: Mutex<Instant>,
     subscription_every: Mutex<Option<Duration>>,
+    /// The physical interface and its addresses when sessions were last renewed.
+    own_addresses: Mutex<(String, Vec<IpAddr>)>,
 }
 
 /// Identifies the exact configuration a deferred refresh belongs to. A manual
@@ -299,6 +302,10 @@ struct RefreshStamp {
     generation: Instant,
     text: Option<String>,
 }
+
+/// How long a network has to stay as it is before sessions are renewed on it: DHCP and a weak
+/// Wi-Fi show several within a second or two.
+const NETWORK_SETTLED: Duration = Duration::from_secs(3);
 
 const STARTUP_RETRY_DELAYS: [Duration; 5] =
     [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30), Duration::from_secs(60), Duration::from_secs(120)];
@@ -325,6 +332,22 @@ pub fn watch_network() {
     }
 }
 
+/// The physical interface and the addresses it holds.
+async fn physical_addresses() -> (String, Vec<IpAddr>) {
+    let read = || {
+        let interface = crate::policy::read_physical_network()?.interface;
+        let addresses = crate::sysconfig::interface_addresses(&interface)?;
+        Some((interface, addresses))
+    };
+    tokio::task::spawn_blocking(read).await.ok().flatten().unwrap_or_default()
+}
+
+/// Whether none of the IPv4 addresses held before is held now.
+fn address_gone(before: &[IpAddr], now: &[IpAddr]) -> bool {
+    let mut before = before.iter().filter(|ip| ip.is_ipv4()).peekable();
+    before.peek().is_some() && before.all(|ip| !now.contains(ip))
+}
+
 impl Reloader {
     pub fn start(router: Router, cfg: &Config, path: &str) -> Arc<Self> {
         let router = Arc::new(router);
@@ -345,6 +368,7 @@ impl Reloader {
             builds: tokio::sync::Mutex::new(()),
             last: Mutex::new(Instant::now()),
             subscription_every: Mutex::new(subscription_interval(cfg)),
+            own_addresses: Mutex::default(),
         });
         crate::netstate::set_exit_source(Arc::new(ExitOf(Arc::downgrade(&reloader))));
         reloader
@@ -693,27 +717,56 @@ impl Reloader {
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        if self.enhanced_mode() {
-            if let Ok(Some(crate::sysnet::NetworkVerdict::Restart)) = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await {
-                warn!("after wake the pinned interface is gone; the app restarts enhanced mode");
-                crate::problem::set("interface", Some(crate::problem::Problem::new(crate::problem::Code::TunInterfaceGone)));
-            }
-        }
-        self.handle.current().refresh_network_environment().await;
-        match self.rebuild_from_cache("system woke from sleep").await {
-            Ok(_) => {}
-            Err(e) => {
-                // The old router stays; at least its cached answers must not outlive the sleep.
-                warn!("renewing after wake failed, keeping the current config: {e:#}");
-                crate::dns::flush_cache();
-            }
-        }
+        self.follow_interface().await;
+        self.renew_sessions("system woke from sleep").await;
         // Connections opened while waiting went through the pools from before sleep.
         let closed = crate::live::close_all();
         if closed > 0 {
             info!("closed {closed} connections opened while the network came back");
         }
         crate::live::publish("network", "{\"woke\":true}");
+    }
+
+    /// Enhanced mode's own route, right away. False when another interface carries the traffic
+    /// now: the app starts enhanced mode again on it.
+    async fn follow_interface(&self) -> bool {
+        if !self.enhanced_mode() {
+            return true;
+        }
+        let verdict = tokio::task::spawn_blocking(crate::sysnet::refresh_pinned).await;
+        if !matches!(verdict, Ok(Some(crate::sysnet::NetworkVerdict::Restart))) {
+            return true;
+        }
+        warn!("the interface enhanced mode is pinned to is gone; the app restarts enhanced mode");
+        crate::problem::set("interface", Some(crate::problem::Problem::new(crate::problem::Code::TunInterfaceGone)));
+        false
+    }
+
+    /// Fresh outbound pools, resolver and automatic group choices, with everything else kept.
+    async fn renew_sessions(self: &Arc<Self>, reason: &str) {
+        self.handle.current().refresh_network_environment().await;
+        if let Err(e) = self.rebuild_from_cache(reason).await {
+            // The old router stays; at least its answers must not outlive the network they are from.
+            warn!("renewing sessions ({reason}) failed, keeping the current config: {e:#}");
+            crate::dns::flush_cache();
+        }
+    }
+
+    /// This Mac joined a network while awake (`netstate::joins`): another Wi-Fi, a cable, or the
+    /// same one after an outage. Pooled sessions, DoH connections and cached answers belong to the
+    /// link before it, and automatic groups were measured there. New requests waited on dead
+    /// sessions until they timed out; renew as after a wake. Open connections are closed only when
+    /// the address they leave from is gone: otherwise they still work, and finish.
+    async fn renew_on_network(self: &Arc<Self>, own: (String, Vec<IpAddr>), held: impl Fn(&str) -> Option<Vec<IpAddr>>) {
+        let before = std::mem::replace(&mut *self.own_addresses.lock(), own);
+        if held(&before.0).is_some_and(|now| address_gone(&before.1, &now)) {
+            let closed = crate::live::close_all();
+            info!("this Mac's address changed; closed {closed} connections that left from the old one");
+        }
+        if self.follow_interface().await {
+            self.renew_sessions("network changed").await;
+        }
+        crate::live::publish("network", "{\"joined\":true}");
     }
 
     /// Rebuilds the active profile like a reload, but from cached subscriptions and rule
@@ -755,6 +808,8 @@ impl Reloader {
             let mut seen: Option<SystemTime> = mtime(&watched);
             let mut tick = tokio::time::interval(Duration::from_secs(2));
             let mut asleep = crate::netstate::asleep_so_far();
+            let mut joined = crate::netstate::joins().0;
+            *me.own_addresses.lock() = physical_addresses().await;
             loop {
                 tokio::select! {
                     _ = tick.tick() => {
@@ -762,9 +817,17 @@ impl Reloader {
                         if let Some(slept) = crate::netstate::woke_from_sleep(asleep, now_asleep) {
                             asleep = now_asleep;
                             me.renew_after_sleep(slept).await;
+                            joined = crate::netstate::joins().0;
+                            *me.own_addresses.lock() = physical_addresses().await;
                             continue;
                         }
                         asleep = now_asleep;
+                        let (joins, ago) = crate::netstate::joins();
+                        if joins != joined && ago >= NETWORK_SETTLED {
+                            joined = joins;
+                            me.renew_on_network(physical_addresses().await, crate::sysconfig::interface_addresses).await;
+                            continue;
+                        }
                         if me.path() != watched {
                             // Switched profiles; the switch already loaded the new file.
                             watched = me.path();

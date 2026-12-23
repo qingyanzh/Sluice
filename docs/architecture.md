@@ -118,6 +118,8 @@ Sluice 改动的系统状态（路由、隧道地址、DNS、转发、pf、系�
 | 内核运行期间恰好一个网络监视任务，属于当前 runtime：同一 runtime 重复调用不新建，runtime 结束任务随之结束，同进程新 runtime（NE 再次开启）重新建立并从未读取开始；不用进程级“启动过”标志守 Tokio 任务 | `netstate::spawn_monitor`（`ensure_running` 按 `runtime::Id` 与任务存活判断） | `netstate::tests::each_runtime_gets_its_own_monitor`、`no_process_flag_guards_a_runtime_task` | — |
 | 受保护日志只由 Helper 写和删：目录和当前文件只可追加，归档不可变；72 小时内的归档不删，超过 7 天删除 | Helper `LogVault.swift` 的 `RotatingCoreLog` | `CoreLogWriterTests`、`scripts/vm/logvault.sh` | — |
 | 缺省 `[Node Scope]` 是全部节点，存在但为空是明确不选节点 | 订阅展开 `AllNodes` | `subscription::tests` | — |
+| 清醒时接入网络（换 Wi-Fi、插网线、断网后恢复）和唤醒一样换掉旧会话：出站连接池、DoH 会话、DNS 缓存和自动组的测速都重新建立；只有原来的本机地址已不在时才断开进行中的连接 | `netstate::joins`、`Reloader::renew_on_network`；唤醒走 `renew_after_sleep` | `joining_a_network_while_awake_is_counted`、`joining_another_network_renews_sessions_and_closes_only_what_lost_its_address` | — |
+| 排除路由（`tun-excluded-routes`）经当前物理网络的路由器；限定网卡的 DIRECT 策略始终有自己的默认路由 | `sysnet::Excluded4`（随 `refresh_pinned`）、`bound_scoped_default` | `excluded_routes_move_to_the_new_networks_router`、`a_bound_interface_that_comes_back_gets_its_route_again` | 每 30 秒 |
 | Sluice 自己的出站连接不回到自己的隧道 | `util::egress_socket`、`bind_egress` | `util::tests`、T-14 | — |
 
 ## 6. 两种增强模式后端

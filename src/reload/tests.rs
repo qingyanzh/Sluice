@@ -771,3 +771,47 @@ async fn profile_switch_validates_and_keeps_old_on_error() {
     assert_eq!(r.handle.current().resolve("S").unwrap(), "REJECT");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+fn local_core(name: &str) -> (crate::util::TestPath, String, Arc<Reloader>) {
+    let root = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-{name}-{}", rand::random::<u64>())));
+    std::fs::create_dir_all(&root).unwrap();
+    let text = "[Proxy]\nA = trojan, a.example, 443, password=x\nB = trojan, b.example, 443, password=x\n[Proxy Group]\nP = select, A, B\n[Rule]\nFINAL,P\n";
+    let path = write(&root, "test.conf", text);
+    let cfg = Config::parse(text).unwrap();
+    let core = Reloader::start(Router::new(&cfg).unwrap(), &cfg, &path);
+    (root, path, core)
+}
+
+/// Joining another Wi-Fi while awake kept the old network's pooled sessions, DNS answers and
+/// open connections; only a wake renewed them.
+#[tokio::test]
+async fn joining_another_network_renews_sessions_and_closes_only_what_lost_its_address() {
+    let (_root, _path, core) = local_core("joined");
+    core.select("P", "B").await.unwrap();
+    let address = |ip: &str| vec!["fe80::1".parse::<IpAddr>().unwrap(), ip.parse().unwrap()];
+    let open = || crate::live::register(crate::live::ConnMeta { network: "tcp", target: "x.example:443".into(), ..Default::default() });
+    *core.own_addresses.lock() = ("en0".into(), address("192.168.1.5"));
+
+    // Back on the same network, or a cable plugged in beside Wi-Fi: the address is still held.
+    let kept = open();
+    let before = core.handle.current();
+    core.renew_on_network(("en7".into(), address("192.168.1.9")), |interface| {
+        assert_eq!(interface, "en0", "the interface the connections left from");
+        Some(address("192.168.1.5"))
+    })
+    .await;
+    assert!(!Arc::ptr_eq(&before, &core.handle.current()), "new sessions");
+    assert!(!kept.is_closed());
+    assert_eq!(core.handle.current().groups()[0].selected, "B", "the choice is kept");
+
+    core.renew_on_network(("en7".into(), address("10.0.0.9")), |_| Some(address("10.0.0.9"))).await;
+    assert!(kept.is_closed(), "it left from an address this Mac no longer has");
+    crate::live::unregister(kept.id);
+
+    // Unknown (nothing read yet, or not readable) is not gone.
+    let kept = open();
+    core.renew_on_network(Default::default(), |_| None).await;
+    core.renew_on_network(Default::default(), |_| Some(Vec::new())).await;
+    assert!(!kept.is_closed());
+    crate::live::unregister(kept.id);
+}
