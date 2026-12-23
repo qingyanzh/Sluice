@@ -68,6 +68,7 @@ Sluice 由哪些部分组成、每个事实和决定归谁、哪些规则必须�
 | 节点真实连接质量 | 内核 `stats::quality` | `/v1/stats.quality`；写法与颜色只经 `ConnectionQualityReading` | 五分钟窗口，目标失败不计入节点。按建立时间分 300/500 ms 两档，与延迟测试的 100/200 ms 档（`LatencyClassification`）各自独立 |
 | 速度历史、本次流量曲线、质量总计 | 内核 `stats` 与 `stats::quality::Tally` | `/v1/stats` 的 `history[].nodes`、`run`、`quality_total` | 应用只取样和显示，不用各出口的中位数推总计；窗口不显示时内核照常记录 |
 | 节点测试的三个读数与历史 | 内核 `Router::test_node`，记录在 `stats::node_tests` | 测试端点、`/v1/policies`、`GET /v1/nodes/history`（`by=hour` 按小时计数，供节点表显示近一天） | 手动、后台、脚本、API、命令行同一口径。url-test 按 `latency-metric` 选路；应用的“延迟”是往返延迟，只经 `NodeTestResult.shownLatency` 换算 |
+| 脚本选项、语法是否有效，脚本对请求做了什么 | 内核 `ScriptConfig::parse`、`script::trial`，结果检查与正式运行共用 `mitm::scripts` | `POST /v1/scripts/trial`、`/v1/scripts/<名称>/runs`；没有运行内核时用 `sluice script-check`、`sluice script-trial` | 试运行与正式运行的时间和内存上限相同，不写持久存储、不发通知、不改路由，默认不联网。应用 `ScriptEditorModel` 只管文件和措辞 |
 | 守护是否放行 | 内核 `guard`，复核 `Guard::audit` | `/v1/guard` | UDP 的 `DatagramPermit` 在交出数据报时核对网络、地址族与检测证据 |
 | 节点 UDP 能力、守护 UDP 出口与 ECH 查询许可 | 内核 Router、Guard | `/v1/guard`、路由追踪 | 配置许可、静态能力和实际检测分开 |
 | 当前配置的节点范围 | 内核订阅展开 `AllNodes`、`Config.scoped_node_options` | `use=*`、Router 全局候选 | 缺省是全部，空节为空；停机预览按 NodeScope 与目录生成 |

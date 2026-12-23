@@ -489,6 +489,8 @@ final class Core {
     var requestedProfileSheet: ProfileSheetRequest?
     /// A main-menu or ⌘K command that opens a page's sheet (`requestPageAction`), consumed by that page.
     var requestedPageAction: PageAction?
+    /// A script the scripts page should open in its editor (`openScriptEditor`), consumed by that page.
+    var requestedScript: ScriptEditorRequest?
     /// A notice's “编辑策略组”: the policy page opens this group's editor, not just the page.
     var requestedGroupEdit: String?
     /// A policy group to select on the policy page (a node inspector's 所属策略组 link).
