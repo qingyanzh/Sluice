@@ -402,7 +402,7 @@ fn set_value(lines: &mut Vec<String>, key: &str, value: &str) {
 
 type Sections = Vec<(Option<String>, Vec<String>)>;
 
-fn split_sections(text: &str) -> Sections {
+pub(crate) fn split_sections(text: &str) -> Sections {
     let mut out: Sections = vec![(None, Vec::new())];
     for raw in text.lines() {
         let line = raw.trim();

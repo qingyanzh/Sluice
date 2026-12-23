@@ -21,6 +21,9 @@ impl ClientIdentity {
         }
         Ok(identity)
     }
+    pub fn paths(&self) -> impl Iterator<Item = &String> {
+        [&self.certificate, &self.private_key, &self.ca].into_iter().flatten()
+    }
     pub fn resolve_paths(&mut self, base: &Path) {
         for path in [&mut self.certificate, &mut self.private_key, &mut self.ca].into_iter().flatten() {
             if !Path::new(path).is_absolute() {

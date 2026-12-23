@@ -110,6 +110,9 @@ impl Config {
         self.identity.parts(&mut parts);
         parts
     }
+    pub fn paths(&self) -> impl Iterator<Item = &String> {
+        self.identity.paths()
+    }
     pub fn resolve_paths(&mut self, base: &std::path::Path) {
         self.identity.resolve_paths(base);
     }

@@ -488,6 +488,11 @@ impl RuleSet {
     }
 }
 
+/// Whether a source is a file here, rather than an address or something that comes with Sluice.
+pub(crate) fn is_file(source: &str) -> bool {
+    source.starts_with("file://") || !(source.contains("://") || source.starts_with("sluice:"))
+}
+
 /// Whether `RULE-SET,<name>` is a list that comes with Sluice.
 pub(crate) fn is_builtin(name: &str) -> bool {
     builtin::list(name).is_some()

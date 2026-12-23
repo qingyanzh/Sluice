@@ -23,6 +23,7 @@ pub mod inbound;
 pub mod ip_info;
 pub mod ipv6net;
 pub mod live;
+pub mod local_files;
 pub mod map_local;
 pub mod mitm;
 pub mod module;
