@@ -1,4 +1,5 @@
 import Foundation
+import SluiceMenuKit
 import SwiftUI
 
 /// What differs between two exchanges, section by section, as lines.
@@ -8,6 +9,8 @@ struct ExchangeDiff: Equatable {
         let id: Int
         let change: Change
         let text: String
+        /// How many characters the line has, when `text` is only a part of them.
+        var whole: Int?
     }
     struct Section: Equatable, Identifiable {
         let title: String
@@ -39,6 +42,34 @@ struct ExchangeDiff: Equatable {
 
     /// Past this many lines a side, finding the shortest difference takes longer than a person waits.
     static let limit = 4_000
+    /// Characters of one line that are shown. A body written without line breaks is one line, and a
+    /// `Text` of a million characters held the window for more than a second at every layout.
+    static let width = 2_000
+
+    /// `lines` with the long ones cut. Of a removed and an added one that stand for each other, the part
+    /// where they part ways: their beginnings alone could look equal.
+    static func cut(_ lines: [Line]) -> [Line] {
+        var out = lines, at = 0
+        func cut(_ index: Int, from start: Int) {
+            let text = lines[index].text, count = text.count
+            guard count > width else { return }
+            let start = min(start, count - width)
+            out[index] = Line(id: lines[index].id, change: lines[index].change, text: (start > 0 ? "…" : "") + text.dropFirst(start).prefix(width) + (start + width < count ? "…" : ""), whole: count)
+        }
+        while at < lines.count {
+            guard lines[at].change != .same else { cut(at, from: 0); at += 1; continue }
+            let block = at..<(lines[at...].firstIndex { $0.change == .same } ?? lines.count)
+            let removed = block.filter { lines[$0].change == .removed }, added = block.filter { lines[$0].change == .added }
+            for index in block {
+                let pair = removed.firstIndex(of: index).flatMap { added.indices.contains($0) ? added[$0] : nil }
+                    ?? added.firstIndex(of: index).flatMap { removed.indices.contains($0) ? removed[$0] : nil }
+                let equal = pair.map { zip(lines[index].text, lines[$0].text).prefix { $0 == $1 }.count } ?? 0
+                cut(index, from: equal > width / 2 ? equal - width / 10 : 0)
+            }
+            at = block.upperBound
+        }
+        return out
+    }
 
     init(_ a: HTTPExchange, _ b: HTTPExchange) {
         func head(_ exchange: HTTPExchange) -> [String] { ["\(exchange.method) \(exchange.url)"] }
@@ -65,7 +96,7 @@ struct ExchangeDiff: Equatable {
     }
 
     static func section(_ title: String, _ a: [String], _ b: [String]) -> Section {
-        if a == b { return Section(title: title, lines: a.prefix(limit).enumerated().map { Line(id: $0.offset, change: .same, text: $0.element) }, more: max(0, a.count - limit)) }
+        if a == b { return Section(title: title, lines: cut(a.prefix(limit).enumerated().map { Line(id: $0.offset, change: .same, text: $0.element) }), more: max(0, a.count - limit)) }
         guard a.count <= limit, b.count <= limit else { return Section(title: title, lines: [], tooLong: true) }
         var removed: Set<Int> = [], added: Set<Int> = []
         for change in b.difference(from: a) {
@@ -81,7 +112,7 @@ struct ExchangeDiff: Equatable {
             else if j < b.count, added.contains(j) { add(.added, b[j]); j += 1 }
             else { add(.same, b[j]); i += 1; j += 1 }
         }
-        return Section(title: title, lines: lines)
+        return Section(title: title, lines: cut(lines))
     }
 }
 
@@ -136,7 +167,12 @@ struct ExchangeDiffSheet: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(verbatim: line.change == .same ? " " : line.change == .added ? "+" : "−").foregroundStyle(DS.ink2).frame(width: 12)
                 .accessibilityLabel(L(line.change == .same ? "相同" : line.change == .added ? "仅在所选请求中" : "仅在基准中"))
-            Text(verbatim: line.text).foregroundStyle(line.change == .same ? DS.ink2 : DS.ink).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: line.text).foregroundStyle(line.change == .same ? DS.ink2 : DS.ink).fixedSize(horizontal: false, vertical: true)
+                if let whole = line.whole {
+                    Text(verbatim: String(format: L("此行已截断，共 %@ 个字符"), DisplayFormat.count(whole))).font(DS.footnote).foregroundStyle(DS.ink2)
+                }
+            }
             Spacer(minLength: 0)
         }
         .font(DS.code).padding(.vertical, 2).padding(.horizontal, 4)

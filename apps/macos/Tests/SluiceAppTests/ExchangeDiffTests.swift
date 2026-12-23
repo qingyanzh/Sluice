@@ -19,6 +19,25 @@ final class ExchangeDiffTests: XCTestCase {
                        ["same {", "same   \"a\": 1,", "removed   \"b\": 2", "added   \"b\": 3", "same }"])
     }
 
+    /// A body without line breaks is one line: laid out whole, a million characters held the window for
+    /// more than a second.
+    func testALongLineIsCutWhereItDiffers() throws {
+        let long = String(repeating: "abcdefghij", count: 50_000)
+        for section in [ExchangeDiff.section("x", [long], [long]), ExchangeDiff.section("x", [long + "1", "same"], ["same"])] {
+            let line = try XCTUnwrap(section.lines.first)
+            XCTAssertLessThanOrEqual(line.text.count, ExchangeDiff.width + 2)
+            XCTAssertGreaterThanOrEqual(line.whole ?? 0, long.count)
+            XCTAssertTrue(line.text.hasPrefix("abc") && line.text.hasSuffix("…"))
+        }
+        // The two differ far behind what is shown of the beginning.
+        let section = ExchangeDiff.section("x", ["{", long + "ONE" + long, "}"], ["{", long + "TWO" + long, "}"])
+        XCTAssertEqual(section.lines.map(\.change), [.same, .removed, .added, .same])
+        XCTAssertTrue(section.lines[1].text.contains("ONE") && section.lines[2].text.contains("TWO"))
+        XCTAssertTrue(section.lines[1].text.hasPrefix("…"))
+        XCTAssertEqual(section.lines.map(\.whole), [nil, long.count * 2 + 3, long.count * 2 + 3, nil])
+        XCTAssertNil(ExchangeDiff.section("x", ["short"], []).lines[0].whole)
+    }
+
     func testVeryLongBodiesAreNotComparedLineByLine() {
         let long = Array(repeating: "x", count: ExchangeDiff.limit + 1)
         XCTAssertTrue(ExchangeDiff.section("x", long, long + ["y"]).tooLong)
