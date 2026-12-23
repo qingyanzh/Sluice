@@ -498,6 +498,10 @@ final class Core {
     var undoSignal: UndoSignal?
     /// The profile's last saved step, while nothing was saved over it or taken back.
     @ObservationIgnored var lastEdit: UndoableEdit?
+    /// Undos and redos asked for and not done yet, the one under way first (`queueReplay`).
+    @ObservationIgnored var replays: [UndoReplay] = []
+    /// The undo manager is being set right (`UndoMenuBridge.putBack`): its steps write nothing.
+    @ObservationIgnored var puttingBack = false
     /// Bumped when an undo writes the profile back, so pages that show it read it again.
     var configRevision = 0
     /// A rule (`TYPE,value` as the core reports it) the rules page should show and mark.

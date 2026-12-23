@@ -1765,31 +1765,24 @@
         ],
         [
           "async",
-          "register",
-          "Task { @MainActor in await core.replay(edit, undoing: undoing) }",
-          1,
-          "e4bd31712bea429e161a7fbea47ee58eed1e4418e8125c355b1d4e63be695d4d"
-        ],
-        [
-          "async",
-          "replay",
+          "forget",
           ".task(id: failure.id) { AccessibilityNotification.Announcement(failure.title + L(\"，\") + failure.reason).post() }",
           1,
           "cc83d31e93a988196fce050c08028be00cce6790102d0559dd2586026538ee16"
         ],
         [
           "async",
-          "replay",
+          "forget",
           "Button(\"撤销\") { Task { await core.undo(offer) } }",
           1,
           "d4cf4e906d9ece92063400f9ae95909527a06b1debd24f57c7f41c4d0e13483b"
         ],
         [
           "async",
-          "takeBack",
-          "Task { @MainActor in await core.replay(edit, undoing: true) }",
+          "queueReplay",
+          "Task {",
           1,
-          "bb7927e756b8ef09767012977bbe328be6b74eeca270531be5b0fca46915598a"
+          "3482d27c5f907e0122d81baf1ab7f232a34ca973c6c3ee2b1111c6f5fe32f984"
         ]
       ]
     },
