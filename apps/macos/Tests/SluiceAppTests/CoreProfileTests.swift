@@ -258,7 +258,7 @@ extension CoreProfileTests {
         XCTAssertEqual(core.logs.last?.message, core.lastActionError)
         XCTAssertNil(core.problemNotice)
         XCTAssertEqual(core.events.items.first?.title, "启动未完成")
-        XCTAssertEqual(core.events.items.first?.hint, "配置第 7 行有误，内核未载入此配置")
+        XCTAssertEqual(core.events.items.first?.hint, "配置第 7 行有误，unknown policy Missing")
         core.events.markRead()
         await core.startValidated { _, _ in "error: line 7: unknown policy Missing" }
         XCTAssertNil(core.problemNotice)
