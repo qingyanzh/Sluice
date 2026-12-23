@@ -340,7 +340,9 @@ struct ScriptEditorRequest: Identifiable, Equatable {
         let text = saved.map { ScriptProfile.replacing($0.name, with: entry, in: config) ?? config } ?? ScriptProfile.adding(entry, to: config)
 
         let file = ScriptFiles.url(entry.path, beside: services.profile)
-        let writes = !entry.isRemote && ready && source != base
+        // A place without a file takes the source even when it was not edited (moved by its path).
+        let vacant = file.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
+        let writes = !entry.isRemote && ready && (source != base || vacant)
         let before = file.flatMap { try? ScriptFiles.read($0) }
         if writes, let file {
             // One that cannot be read as a script is somebody else's file.

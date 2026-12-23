@@ -277,6 +277,24 @@ final class ScriptTrialTests: XCTestCase {
         XCTAssertEqual(app.file("scripts/N.js"), "more")
     }
 
+    /// Moved by its path alone: the source goes to the new place, which has no file yet.
+    func testANewPathTakesTheSourceAlong() async throws {
+        let app = try App(one)
+        try app.write("a.js", "one")
+        let model = await app.model(.profile("A"))
+        model.script.path = "moved/b.js"
+        let saved = await model.save()
+        XCTAssertTrue(saved)
+        XCTAssertEqual([app.file("moved/b.js"), app.file("a.js")], ["one", "one"], "the old file is not the editor's to delete")
+        XCTAssertEqual(ScriptProfile.definition("A", in: app.text)?.path, "moved/b.js")
+        // Refused by the core: the file made for it is gone again.
+        model.script.path = "c.js"
+        app.refusal = "no"
+        let refused = await model.save()
+        XCTAssertFalse(refused)
+        XCTAssertNil(app.file("c.js"))
+    }
+
     func testAFileChangedElsewhereIsNeverOverwrittenUnasked() async throws {
         let app = try App(one)
         try app.write("a.js", "one")
