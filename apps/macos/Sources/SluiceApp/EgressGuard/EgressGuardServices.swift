@@ -70,8 +70,10 @@ struct GuardServicesList: View {
         // selection away again; the inspector flashed and stayed only for a press held past the
         // tap.
         .onTapGesture { selected = selected == entry.name ? nil : entry.name; focused = entry.name }
-        // A list for the keyboard too: Tab reaches it, the arrows move the selection, ⌫ removes.
-        .focusable().focused($focused, equals: entry.name).focusEffectDisabled()
+        // A list for the keyboard too: Tab reaches it, the arrows move the selection, ↩ edits and ⌫
+        // removes what is chosen. `.edit`: a click gives it the keyboard whatever the system's
+        // 键盘导航 setting, as a table's.
+        .focusable(interactions: .edit).focused($focused, equals: entry.name).focusEffectDisabled()
         // Only focus from the keyboard (Tab) selects; a click selects through the tap alone.
         .onChange(of: focused) { _, now in
             if now == entry.name, selected == nil, Self.focusFromKeyboard(NSApp.currentEvent?.type) { selected = entry.name }
@@ -79,7 +81,9 @@ struct GuardServicesList: View {
         .onKeyPress(.upArrow) { move(-1, from: entry) }
         .onKeyPress(.downArrow) { move(1, from: entry) }
         .onKeyPress(.space) { selected = selected == entry.name ? nil : entry.name; return .handled }
-        .onKeyPress(.delete) { commands(entry)[.removeGuard].map { if $0.enabled { $0.perform() } }; return .handled }
+        .onKeyPress(.return) { run(.edit, on: entry) }
+        // The ⌫ key sends U+007F; `.delete` alone is U+0008 and never came.
+        .onKeyPress(keys: [.delete, "\u{7F}", .deleteForward], phases: .down) { _ in run(.removeGuard, on: entry) }
         // The form's rows take no row background: the selection is drawn behind the row, in the
         // system's colour for a selection whose list is not focused.
         .background {
@@ -94,6 +98,13 @@ struct GuardServicesList: View {
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         // A tap gesture is not pressed by VoiceOver once the row is one element.
         .accessibilityAction { selected = selected == entry.name ? nil : entry.name }
+    }
+
+    /// A key's command on the service chosen; the focused row may be one a second click let go.
+    private func run(_ command: AppCommand, on entry: EgressGuardSettings.Entry) -> KeyPress.Result {
+        guard selected == entry.name, let action = commands(entry)[command] else { return .ignored }
+        if action.enabled { action.perform() }
+        return .handled
     }
 
     private func move(_ step: Int, from entry: EgressGuardSettings.Entry) -> KeyPress.Result {
