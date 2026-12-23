@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
 
-use crate::stats::Bucket;
+use crate::stats::{AppClient, Bucket};
 
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -81,6 +81,13 @@ impl LiveConn {
         self.meta.client.path.as_deref().or_else(|| self.late_owner.get().and_then(|o| o.path.as_deref()))
     }
 
+    /// The client's address where it is not this Mac's loopback. The app leaves out this Mac's
+    /// other addresses, as it does for the requests.
+    fn device(&self) -> Option<String> {
+        let ip = self.meta.src.as_deref()?.parse::<std::net::SocketAddr>().ok()?.ip().to_canonical();
+        (!ip.is_loopback()).then(|| ip.to_string())
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
@@ -119,8 +126,14 @@ impl LiveConn {
         if !last && self.meta.lookup.is_some() && self.late_owner.get().is_none() {
             return;
         }
-        let bucket =
-            crate::stats::bucket(crate::stats::Kind::App, &crate::stats::app_key(self.process().unwrap_or(""), &self.meta.outbound, &self.meta.policy));
+        let device = self.device();
+        let client = match self.process() {
+            Some(name) => AppClient::App(name),
+            None if self.meta.client.internal => AppClient::Internal,
+            None if self.meta.client.hidden_owner => AppClient::Hidden,
+            None => device.as_deref().map_or(AppClient::Unknown, AppClient::Device),
+        };
+        let bucket = crate::stats::bucket(crate::stats::Kind::App, &crate::stats::app_key(&client, &self.meta.outbound, &self.meta.policy));
         match self.app_bucket.set(bucket.clone()) {
             Ok(()) => {
                 let (total_up, total_down) = (self.up.load(Ordering::Relaxed), self.down.load(Ordering::Relaxed));
@@ -593,6 +606,27 @@ mod tests {
         conn.add(3, 30);
         assert_eq!(app_bytes("AppLateApp", "AppLateN", "AppLateP"), Some((10, 100)), "the bytes before the owner was found count too");
         unregister(conn.id);
+    }
+
+    /// Bytes go to the client the request is listed under: Sluice itself, another user's process
+    /// or another device, not all of them to an unknown app.
+    #[test]
+    fn bytes_without_a_process_go_to_the_client_the_request_names() {
+        use crate::conns::Client;
+        for (name, src, client, expected) in [
+            ("Own", None, Client { internal: true, ..Default::default() }, AppClient::Internal),
+            ("Hid", Some("127.0.0.1:5000"), Client { hidden_owner: true, ..Default::default() }, AppClient::Hidden),
+            ("Dev", Some("[::ffff:192.0.2.7]:5000"), Client::default(), AppClient::Device("192.0.2.7")),
+            ("Non", Some("127.0.0.1:5000"), Client::default(), AppClient::Unknown),
+        ] {
+            let outbound = format!("AppClient{name}");
+            let conn = register(ConnMeta { network: "tcp", outbound: outbound.clone(), src: src.map(Into::into), client, ..Default::default() });
+            conn.add(154, 179);
+            unregister(conn.id);
+            let found: Vec<_> = crate::stats::app_totals().into_iter().filter(|(_, o, ..)| *o == outbound).collect();
+            assert_eq!(found.len(), 1, "{name}");
+            assert_eq!((AppClient::read(&found[0].0), found[0].3, found[0].4), (expected, 154, 179));
+        }
     }
 
     #[test]

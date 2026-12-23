@@ -75,6 +75,29 @@ final class AppTrafficTests: XCTestCase {
         XCTAssertEqual(AppTraffic.source(exit: "拒绝 01", sources: [:], chains: []), L("手动添加"), "a node's name")
     }
 
+    /// Bytes and connections of a client without a process are one row: a replayed request's bytes
+    /// stood under an unknown app beside “Sluice 内部” with one connection and none.
+    func testBytesWithoutAProcessJoinTheirRequests() throws {
+        let totals = try JSONDecoder().decode([AppTrafficTotal].self, from: Data(#"""
+        [{"process":null,"internal":true,"hidden_owner":false,"src":null,"outbound":"DIRECT","policy":"DIRECT","up":154,"down":179},
+         {"process":null,"internal":false,"hidden_owner":true,"src":null,"outbound":"DIRECT","policy":"DIRECT","up":1,"down":2},
+         {"process":null,"internal":false,"hidden_owner":false,"src":"203.0.113.9","outbound":"DIRECT","policy":"DIRECT","up":3,"down":4},
+         {"process":null,"outbound":"DIRECT","policy":"DIRECT","up":5,"down":6}]
+        """#.utf8))
+        let made = try JSONDecoder().decode([Connection].self, from: Data(#"""
+        [{"id":1,"time_ms":1,"end_ms":2,"network":"http","target":"a.test:80","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","internal":true}]
+        """#.utf8))
+        let rows = AppTraffic.make(totals: totals, requests: made, sources: [:])
+        let own = try XCTUnwrap(rows.first { $0.app == AppNames.internalClient })
+        XCTAssertEqual([own.connections, Int(own.up), Int(own.down)], [1, 154, 179])
+        XCTAssertEqual(rows.first { $0.app == AppNames.systemClient }?.down, 2)
+        XCTAssertEqual(rows.first { $0.app == AppNames.devicePrefix + "203.0.113.9" }?.down, 4)
+        XCTAssertEqual(rows.first { $0.app == nil }?.down, 6, "an older core says no more")
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(Set(RunTraffic.apps(totals).map(\.process)), Set(rows.map(\.app)), "the activity page the same")
+        XCTAssertEqual(Set(MenuClients(active: [], totals: totals).rows.map(\.app)), Set(rows.map(\.app)), "and the menu")
+    }
+
     func testCoreTotalsCountSinceStartAndRequestsGiveConnections() throws {
         let totals = [AppTrafficTotal(process: "Chrome", outbound: "香港 01", policy: "Proxy", up: 900, down: 9_000),
                       AppTrafficTotal(process: "Chrome", outbound: "家里出口", policy: "Proxy", up: 10, down: 100),

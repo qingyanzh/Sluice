@@ -108,8 +108,9 @@
 //! `rate_down` (bytes/s over the last second). Routed UDP flows are listed too.
 //!
 //! `/v1/stats` is `{"up","down","active","policies":[{name,up,down}],"nodes":[{name,up,down}],
-//! "apps":[{process,outbound,policy,up,down}] (per client process, exit and policy; process null
-//! when unknown),
+//! "apps":[{process,internal,hidden_owner,src,outbound,policy,up,down}] (per client, exit and
+//! policy; process null when unknown, and then `internal` for Sluice's own requests, `hidden_owner`
+//! for another user's process, `src` for the address of another device),
 //! "history":[{time_ms,up,down,policies:[{policy,up,down}],nodes:[{node,up,down}]}],
 //! "run":[{time_ms,secs,up,down,nodes:[{node,up,down}]}]}`: totals in bytes since start,
 //! history one sample per second (bytes/s, oldest first, at most 600), with only the policies
@@ -262,14 +263,24 @@ fn totals_json(kind: crate::stats::Kind) -> String {
     format!("[{}]", items.join(","))
 }
 
-/// `[{process, outbound, policy, up, down}]`: bytes per client process, exit and policy since the
-/// core started; `process` is null when the client was never identified.
+/// `[{process, internal, hidden_owner, src, outbound, policy, up, down}]`: bytes per client, exit and
+/// policy since the core started. `process` is null when the client was never identified; the next
+/// three then say what is known of it, as in a connection's record.
 fn app_totals_json() -> String {
     let items: Vec<String> = crate::stats::app_totals()
         .iter()
-        .map(|(process, outbound, policy, u, d)| {
-            let process = if process.is_empty() { "null".to_string() } else { json_str(process) };
-            format!("{{\"process\":{process},\"outbound\":{},\"policy\":{},\"up\":{u},\"down\":{d}}}", json_str(outbound), json_str(policy))
+        .map(|(client, outbound, policy, u, d)| {
+            use crate::stats::AppClient;
+            let client = AppClient::read(client);
+            let process = if let AppClient::App(name) = client { json_str(name) } else { "null".into() };
+            let src = if let AppClient::Device(ip) = client { json_str(ip) } else { "null".into() };
+            format!(
+                "{{\"process\":{process},\"internal\":{},\"hidden_owner\":{},\"src\":{src},\"outbound\":{},\"policy\":{},\"up\":{u},\"down\":{d}}}",
+                client == AppClient::Internal,
+                client == AppClient::Hidden,
+                json_str(outbound),
+                json_str(policy)
+            )
         })
         .collect();
     format!("[{}]", items.join(","))

@@ -60,7 +60,7 @@ struct AppTraffic: Identifiable, Equatable {
             byApp[request.process, default: [:]][request.outbound] = sum
         }
         for total in totals ?? [] where !Outbound.isReject(total.outbound) && (total.up > 0 || total.down > 0) {
-            let app = total.process.flatMap { AppNames.client(name: $0, path: nil, ownRequest: false) }
+            let app = total.client
             var sum = byApp[app, default: [:]][total.outbound, default: Sum()]
             sum.up = ByteCount.adding(sum.up, total.up)
             sum.down = ByteCount.adding(sum.down, total.down)
