@@ -1,7 +1,7 @@
 import SluiceMenuKit
 import SwiftUI
 
-/// The last row of a settings group edited in place (DNS, 代理服务, HTTPS 解密): how many settings
+/// The save bar of a page edited in place (DNS, 代理服务; `formSaveBar`): how many settings
 /// are changed, 还原, and 保存并应用 (⌘S; “保存” while the core is not running, since nothing is
 /// applied then). One batch of changes is written, and the core reloaded, once. Shown only while
 /// something is changed.
@@ -13,6 +13,7 @@ struct FormSaveRow: View {
     let running: Bool
     let revert: () -> Void
     let save: () -> Void
+    @Environment(Core.self) private var core
     /// Only the page on screen answers ⌘S: a page kept alive out of sight must not (a kept page's
     /// section saved its own stale copy of the profile).
     @Environment(\.pageActive) private var pageActive
@@ -31,7 +32,7 @@ struct FormSaveRow: View {
             Button(running ? L("保存并应用") : L("保存"), action: commit)
                 .keyboardShortcut(pageActive ? KeyboardShortcut("s", modifiers: .command) : nil)
                 .buttonStyle(ThemeButtonStyle(prominent: true))
-                .disabled(saving || problem != nil)
+                .disabled(saving || problem != nil || !core.canChangeProfile)
                 .appHelp(running ? L("写入当前配置并让内核重新载入") : L("写入当前配置，内核运行时生效"))
         }
         .transition(.opacity)
@@ -42,6 +43,31 @@ struct FormSaveRow: View {
     private func commit() {
         NSApp.keyWindow?.makeFirstResponder(nil)
         save()
+    }
+}
+
+extension View {
+    /// `FormSaveRow` at the foot of a `WideForm`, over whatever part of the page is in view, while
+    /// something is unsaved or was refused. As the form's last row it was below the window's edge
+    /// just when a switch near the top read as if it were already in effect.
+    func formSaveBar(_ shown: Bool, error: String?, @ViewBuilder row: () -> FormSaveRow) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            if shown || error != nil {
+                VStack(alignment: .leading, spacing: DS.gap) {
+                    if let error { ErrorText(raw: error) }
+                    if shown { row() }
+                }
+                // Its words and buttons on the lines of the cards' own.
+                .padding(.horizontal, DS.pageMargin + DS.formCardInset).padding(.vertical, DS.formRowInset)
+                .frame(maxWidth: DS.formMaxWidth)
+                .frame(maxWidth: .infinity)
+                .background(DS.tableGround)
+                .overlay(alignment: .top) { DS.hairline.frame(height: 1) }
+                .themeButtons()
+                .transition(.opacity)
+            }
+        }
+        .motion(DS.spring, value: shown)
     }
 }
 

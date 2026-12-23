@@ -34,6 +34,10 @@ struct DNSSettingsView: View {
             ProfileConfigSection(section: "Host", title: L("静态域名与分域解析"), text: text, reloaded: reload)
             ProfileConfigSection(section: "DNS Rule", title: L("DNS 规则"), text: text, reloaded: reload)
         }
+        .formSaveBar(changes > 0, error: error) {
+            FormSaveRow(changes: changes, saving: saving, problem: edited.problem, running: core.state == .running,
+                        revert: { core.setFormDraft("dns", nil); error = nil; refused = nil }, save: save)
+        }
         .paneHeader {
             PaneHeader(title: Pane.dns.title, inToolbar: true) {} trailing: {}
                 .modifier(PageToolbar(items: toolbarItems))
@@ -120,18 +124,12 @@ struct DNSSettingsView: View {
             ThemePicker(title: L("DNS IPv6 查询"), label: true,
                         selection: Binding(get: { ipv6 }, set: { binding("dns-ipv6").wrappedValue = $0 }),
                         choices: ipv6Choices.map { ThemeChoice(value: $0.0, title: $0.1) }, placeholder: ipv6)
-            if let error { ErrorText(raw: error) }
-            if changes > 0 {
-                FormSaveRow(changes: changes, saving: saving, problem: edited.problem, running: core.state == .running,
-                            revert: { core.setFormDraft("dns", nil); error = nil; refused = nil }, save: save)
-            }
         } header: {
             Text(L("解析"))
         } footer: {
             Text(L("加密 DNS 被规则拒绝时可能无法解析；DoQ 仅支持直连，需经代理时使用 DoH 或 DoT"))
         }
         .disabled(!core.canChangeProfile && !saving)
-        .motion(DS.spring, value: changes > 0)
     }
 
     private func save() {

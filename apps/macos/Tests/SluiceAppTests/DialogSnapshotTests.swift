@@ -34,7 +34,7 @@ final class DialogSnapshotTests: XCTestCase {
     }
 
     /// 代理服务 with its three ports set, open to the network.
-    @MainActor private static func portsSet(in root: URL) throws -> AnyView {
+    @MainActor private static func portsSet(in root: URL, unsaved: Bool = false) throws -> AnyView {
         let config = root.appendingPathComponent("ports.conf")
         try "[General]\nhttp-listen = 127.0.0.1:6152\nsocks5-listen = 127.0.0.1:6153\napi-listen = 127.0.0.1:9090\nallow-lan = true\n[Rule]\nFINAL,DIRECT\n"
             .write(to: config, atomically: true, encoding: .utf8)
@@ -45,6 +45,7 @@ final class DialogSnapshotTests: XCTestCase {
         let core = Core(defaults: defaults, profilesDirectory: root.appendingPathComponent("ports"), discoverExisting: false)
         core.localAddresses = { [LocalIPAddress(interface: "en0", address: "192.168.1.20", interfaceName: "Wi-Fi")] }
         core.refreshSummary()
+        if unsaved { core.setFormDraft(ProxyServicePage.draftPage, ["http-port": "7000"]) }
         return AnyView(ProxyServicePage().environment(core))
     }
 
@@ -93,6 +94,7 @@ final class DialogSnapshotTests: XCTestCase {
             ("exits-idle", CGSize(width: 860, height: 300), Self.exits(card: 828)),
             ("exits-idle-narrow", CGSize(width: 568, height: 300), Self.exits(card: 536)),
             ("proxy-service-ports", CGSize(width: 568, height: 620), try Self.portsSet(in: root)),
+            ("proxy-service-unsaved", CGSize(width: 820, height: 420), try Self.portsSet(in: root, unsaved: true)),
             ("dns-refused", CGSize(width: 820, height: 640), AnyView(DNSSettingsView(refused: ("dns-server", "DNS 服务器“1.1.1.x”不是有效的 IP 地址")))),
             ("script-runs", editor, AnyView(try ScriptEditorFixture.runs(in: root))),
             ("script-new", editor, AnyView(ScriptEditorFixture.new(in: root))),
@@ -109,7 +111,8 @@ final class DialogSnapshotTests: XCTestCase {
                                     ("guard-none-english", CGSize(width: 568, height: 420), { AnyView(EgressGuardPage()) }),
                                     ("scripts-off-english", CGSize(width: 568, height: 420), { AnyView(ScriptsView().environment(try ScriptEditorFixture.core(in: root, scripting: false))) }),
                                     ("exits-idle-english", CGSize(width: 568, height: 300), { Self.exits(card: 536) }),
-                                    ("proxy-service-english", CGSize(width: 568, height: 620), { try Self.portsSet(in: root) })] as [(String, CGSize, () throws -> AnyView)] {
+                                    ("proxy-service-english", CGSize(width: 568, height: 620), { try Self.portsSet(in: root) }),
+                                    ("proxy-service-unsaved-english", CGSize(width: 568, height: 420), { try Self.portsSet(in: root, unsaved: true) })] as [(String, CGSize, () throws -> AnyView)] {
             try EnglishFixture.run {
                 NSApplication.shared.appearance = NSAppearance(named: .aqua)
                 let host = NSHostingView(rootView: try sheet().environment(core).defaultAppStorage(defaults).environment(\.locale, Locale(identifier: "en_US")).environment(\.colorScheme, .light).tint(DS.accent).background(DS.sheet).transaction(SnapshotBaseline.still))

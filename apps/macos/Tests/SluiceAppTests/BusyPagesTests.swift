@@ -60,6 +60,41 @@ import XCTest
         }
     }
 
+    /// In a window too short for the page, an unsaved change shows its save button at the foot; with
+    /// nothing changed there is no bar.
+    func testAnUnsavedPageShowsItsSaveButtonAtAnyHeight() throws {
+        let (core, cleanup) = try Self.core()
+        defer { cleanup() }
+        func accented(_ page: some View) throws -> Int {
+            let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 380), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .aqua)
+            defer { window.close() }
+            let host = NSHostingView(rootView: page.environment(core).defaultAppStorage(core.preferences).tint(DS.accent))
+            window.contentView = host
+            window.orderFront(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            let picture = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: picture)
+            let scale = picture.pixelsHigh / 380
+            var count = 0
+            // The last 50 points: the bar, and nothing blue of the page's own.
+            for y in stride(from: picture.pixelsHigh - 50 * scale, to: picture.pixelsHigh, by: scale) {
+                for x in stride(from: picture.pixelsWide - 180 * scale, to: picture.pixelsWide, by: scale) {
+                    guard let colour = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if colour.blueComponent > colour.redComponent + 0.3 { count += 1 }
+                }
+            }
+            return count
+        }
+        XCTAssertEqual(try accented(ProxyServicePage()), 0)
+        XCTAssertEqual(try accented(DNSSettingsView()), 0)
+        core.setFormDraft(ProxyServicePage.draftPage, ["allow-lan": "true"])
+        core.setFormDraft("dns", ["dns-server": "1.1.1.1"])
+        XCTAssertGreaterThan(try accented(ProxyServicePage()), 200)
+        XCTAssertGreaterThan(try accented(DNSSettingsView()), 200)
+    }
+
     /// Another route leaves through another address: the inspector asks again by itself.
     func testThePublicExitFollowsTheRoute() async throws {
         let (core, cleanup) = try Self.core()

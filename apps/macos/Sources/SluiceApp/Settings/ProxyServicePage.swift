@@ -58,7 +58,9 @@ struct ProxyServicePage: View {
                 SettingsGroup(title: L("局域网共享")) {
                     SettingsRow(title: L("允许局域网设备连接"),
                                 detail: lan.allowLan ? L("同一网络的手机、电脑在代理设置中填写下面的地址")
-                                    : L("开启后显示地址，供同一网络的手机、电脑在代理设置中填写")) {
+                                    : L("开启后显示地址，供同一网络的手机、电脑在代理设置中填写"),
+                                // The addresses below answer only once it is saved.
+                                status: lan.allowLan && !saved.allowLan ? ("尚未保存", Verdict.attention.color) : nil) {
                         Toggle(L("允许局域网设备连接"), isOn: Binding(get: { lan.allowLan }, set: { on in
                             lan.allowLan = on
                             if !on { lan.gatewayMode = false }
@@ -100,15 +102,9 @@ struct ProxyServicePage: View {
                     }
                     LANDevicesSection()
                 }
-                if changes > 0 || error != nil {
-                    Section {
-                        if let error { ErrorText(raw: error) }
-                        if changes > 0 {
-                            FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running,
-                                        revert: revert, save: save)
-                        }
-                    }
-                }
+        }
+        .formSaveBar(changes > 0, error: error) {
+            FormSaveRow(changes: changes, saving: busy, problem: lan.problem ?? portProblem, running: running, revert: revert, save: save)
         }
         .paneHeader {
             PaneHeader(title: Pane.service.title, inToolbar: true) {} trailing: {}
