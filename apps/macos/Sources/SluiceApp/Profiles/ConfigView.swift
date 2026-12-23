@@ -648,8 +648,10 @@ private struct OtherProfileRow<Commands: View>: View {
                 }
             }
         }
-        .frame(minHeight: 26)
-        .contentShape(Rectangle())
+        // 40 with the form's own space around it, as the rows with a value; the badge is taller than
+        // the line and stands in that space, which answers the pointer too.
+        .frame(height: 40 - 2 * DS.formRowInset)
+        .contentShape(Rectangle().inset(by: -DS.formRowInset))
         .onHover { hovered = $0 }
         .onTapGesture(count: 2) { if !busy { switchProfile() } }
         .contextMenu { commands() }

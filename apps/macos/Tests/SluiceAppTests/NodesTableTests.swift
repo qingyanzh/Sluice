@@ -218,6 +218,16 @@ import XCTest
         XCTAssertEqual(LatencyScale.position(5), 0); XCTAssertEqual(LatencyScale.position(5_000), 1)
     }
 
+    func testTheScalesLastValueStaysClearOfTheFailedOnes() {
+        for width in stride(from: CGFloat(240), through: 1200, by: 60) {
+            let ticks = NodesPlotView.ticks(width: width)
+            for (one, next) in zip(ticks, ticks.dropFirst()) { XCTAssertGreaterThan(next.label, one.label + one.text.size().width, "\(width)") }
+            let last = ticks[ticks.count - 1]
+            XCTAssertGreaterThanOrEqual(width + NodesPlotLayout.failedGap - (last.label + last.text.size().width), 24, "\(width)")
+        }
+        XCTAssertEqual(NodesPlotView.ticks(width: 600).first?.text.string, "≤ 20 ms")
+    }
+
     func testANameLosesOnlyTheFlagTheRowDraws() {
         func parts(_ name: String) -> [String] { let p = NodeRow.parts(of: name); return [p.name, p.multiplier] }
         XCTAssertEqual(parts("🇭🇰 香港 01 · IEPL 专线 x2"), ["香港 01 · IEPL 专线", "x2"])

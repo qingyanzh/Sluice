@@ -86,7 +86,7 @@ struct RewriteView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .formCardSurface()
-        .padding(.horizontal, DS.pageMargin).padding(.bottom, DS.gap)
+        .padding(.horizontal, DS.pageMargin).padding(.vertical, 12)
     }
 
     // MARK: table
@@ -94,31 +94,29 @@ struct RewriteView: View {
     private var columns: [CardColumn<RewriteRow>] {
         [
             CardColumn("enabled", "启用", width: 72, min: 72, max: 72, interactive: true) { row in
-                if !row.isHead {
-                    Toggle(L("启用重写"), isOn: Binding(get: { row.enabled }, set: { set([row], on: $0) }))
-                        .sluiceSwitch().labelsHidden().disabled(!editable)
-                }
+                Toggle(L("启用重写"), isOn: Binding(get: { row.enabled }, set: { set([row], on: $0) }))
+                    .sluiceSwitch().labelsHidden().disabled(!editable)
             },
             CardColumn("pattern", "URL 正则", width: 200, min: 160, fills: true) { row in
-                if row.isHead {
-                    HStack(spacing: 8) {
-                        Text(verbatim: row.kind.title).font(DS.bodyStrong).foregroundStyle(DS.ink)
-                        Text(verbatim: DisplayFormat.count(row.count)).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit()
-                    }
-                } else {
-                    Text(verbatim: row.entry?.pattern ?? row.raw).font(DS.code).foregroundStyle(row.enabled ? DS.ink : DS.ink2)
-                        .lineLimit(1).truncationMode(.middle).appHelp(row.raw)
-                }
+                Text(verbatim: row.entry?.pattern ?? row.raw).font(DS.code).foregroundStyle(row.enabled ? DS.ink : DS.ink2)
+                    .lineLimit(1).truncationMode(.middle).appHelp(row.raw)
             },
-            CardColumn("detail", "操作", width: 220, min: 140, max: 600) { row in
-                if row.isHead {
-                    Text(verbatim: Self.order(row.kind)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
-                } else {
-                    let detail = row.entry?.detail ?? L("无法在此编辑，需在配置文件中修改")
-                    Text(verbatim: detail).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle).appHelp(detail)
-                }
+            CardColumn("detail", "操作", width: 320, min: 140, max: 600) { row in
+                let detail = row.entry?.detail ?? L("无法在此编辑，需在配置文件中修改")
+                Text(verbatim: detail).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle).appHelp(detail)
             },
         ]
+    }
+
+    /// A kind's line: its name, how many it has, and how several matches are taken.
+    private static func head(_ row: RewriteRow) -> some View {
+        HStack(spacing: DS.inline) {
+            Text(verbatim: row.kind.title).font(DS.captionStrong).fixedSize()
+            Text(verbatim: DisplayFormat.count(row.count)).monospacedDigit().fixedSize()
+            Text(verbatim: order(row.kind)).lineLimit(1).truncationMode(.tail)
+        }
+        .font(DS.footnote).foregroundStyle(DS.ink2)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 
     /// How several matches of one kind are taken (`Rewrites` in `src/rewrite.rs`).
@@ -128,7 +126,7 @@ struct RewriteView: View {
 
     private func table(_ shown: [RewriteRow]) -> some View {
         CardTable(name: "rewrite", rows: shown, columns: columns, selection: $selection, savedColumns: $savedColumns, active: pageActive,
-                  isGroup: \.isHead,
+                  isGroup: \.isHead, head: { AnyView(Self.head($0)) },
                   move: CardRowMove(canDrag: { id in filter.isEmpty && editable && rows.contains { $0.id == id && !$0.isHead } },
                                     text: { id in rows.first { $0.id == id }?.raw ?? "" },
                                     accepts: { RewriteRules.moved($0, to: $1, rows: rows, in: text) != nil },

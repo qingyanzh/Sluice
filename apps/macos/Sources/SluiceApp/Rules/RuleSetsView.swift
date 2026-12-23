@@ -193,7 +193,7 @@ struct RuleSetsView: View {
         let rows = all.filter(\.shown)
         VStack(spacing: 0) {
             if let error { ErrorText(raw: error).padding(.horizontal, DS.pageMargin).padding(.vertical, DS.gap) }
-            table(rows)
+            table(rows, elsewhere: all.allSatisfy(\.otherProfiles))
                 .overlay { if rows.isEmpty { emptyState } }
                 .tablePage {
                     if updating {
@@ -281,27 +281,28 @@ struct RuleSetsView: View {
     }
 
     /// The columns; on a narrow page the profiles go first, then the origin, the rules that use the
-    /// set and the entry count; the set, its hits and its update (where a failure shows) never do.
-    private static let columns: [CardColumn<RuleSetRowModel>] = [
+    /// set, the entry count and the type; the set, its hits and its update (where a failure shows)
+    /// never do. `elsewhere`: every set is another profile's, which the status line says once.
+    private static func columns(elsewhere: Bool) -> [CardColumn<RuleSetRowModel>] { [
         CardColumn("name", "规则集", width: 260, min: 200, fills: true) { row in
             HStack(spacing: 8) {
-                RuleTypeTag(type: row.kind)
                 Text(RuleSetLabel.file(row.source)).foregroundStyle(DS.ink).lineLimit(1).truncationMode(.middle)
                 // A set only other profiles use says whose it is in the column that never hides, in
                 // words, not as a rule type (“OTHER PROFILES” in English).
-                if row.otherProfiles { Text(L("其他配置")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
+                if row.otherProfiles, !elsewhere { Text(L("其他配置")).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).fixedSize() }
             }
             .appHelp(row.otherProfiles ? [row.source, String(format: L("用于配置：%@"), row.profiles)].joined(separator: "\n") : row.source)
         },
+        CardColumn("kind", "类型", width: 110, min: 96, max: 160, hide: 5) { row in RuleTypeTag(type: row.kind) },
         CardColumn("origin", "来源", width: 140, min: 80, max: 240, hide: 2) { row in
             Text(row.origin).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
         },
-        CardColumn("entries", "条目", width: 84, min: 64, max: 120, trailing: true, hide: 4) { row in
-            Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit().foregroundStyle(row.entries == nil ? DS.inkFaint : DS.ink2)
+        CardColumn("entries", "条目", width: 72, min: 64, max: 120, trailing: true, hide: 4) { row in
+            Text(row.entries.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit().foregroundStyle(row.entries == nil ? DS.inkFaint : DS.ink2).lineLimit(1)
         },
-        CardColumn("hits", "命中", width: 72, min: 56, max: 110, trailing: true) { row in
+        CardColumn("hits", "命中", width: 64, min: 56, max: 110, trailing: true) { row in
             Text(row.hits.map { DisplayFormat.count($0) } ?? DisplayFormat.none).monospacedDigit()
-                .foregroundStyle(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2)
+                .foregroundStyle(row.hits == nil ? DS.inkFaint : (row.hits ?? 0) > 0 ? DS.ink : DS.ink2).lineLimit(1)
         },
         CardColumn("updated", "更新", width: 124, min: 112, max: 180) { row in
             if let word = row.health.word {
@@ -324,10 +325,10 @@ struct RuleSetsView: View {
         CardColumn("profiles", "配置", width: 180, min: 72, max: 320, hide: 1) { row in
             Text(row.profiles).foregroundStyle(DS.ink2).lineLimit(1)
         },
-    ]
+    ] }
 
-    private func table(_ rows: [RuleSetRowModel]) -> some View {
-        CardTable(name: "ruleSets", rows: rows, columns: Self.columns, selection: $selection, savedColumns: $savedColumns, active: pageActive, scrollTarget: $scrollTarget,
+    private func table(_ rows: [RuleSetRowModel], elsewhere: Bool) -> some View {
+        CardTable(name: "ruleSets", rows: rows, columns: Self.columns(elsewhere: elsewhere), selection: $selection, savedColumns: $savedColumns, active: pageActive, scrollTarget: $scrollTarget,
                   typeSelect: { RuleSetLabel.file($0.source) },
                   menu: { ids in ids.isEmpty ? nil : (Self.rowMenu, commands(rows.filter { ids.contains($0.id) })) })
     }
@@ -342,7 +343,7 @@ struct RuleSetsView: View {
 
     @ViewBuilder private var toolbarItems: some View {
         PageItem("ruleSets.update") {
-            Button(action: updateAll) { Label("全部更新", systemImage: Symbols.update) }
+            Button(action: updateAll) { Label("全部更新", systemImage: Symbols.refresh) }
                 .actionHelp("全部更新", detail: updating ? "正在更新…" : core.state != .running ? "内核运行时才能更新规则集"
                             : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
                 .disabled(updating || core.state != .running)

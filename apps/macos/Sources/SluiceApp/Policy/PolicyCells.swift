@@ -43,7 +43,9 @@ struct PolicyCurrentCell: View {
                     } label: { EmptyView() }
                     .pickerStyle(.inline).labelsHidden()
                 } label: {
-                    Text(verbatim: facts.compactCurrent).lineLimit(1).truncationMode(.tail)
+                    // The system sets its arrow right after the title and takes no padding there; a space
+                    // in the title is the one room it keeps.
+                    Text(verbatim: facts.compactCurrent + "\u{00A0}").lineLimit(1).truncationMode(.tail)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, -DS.borderlessMenuInset)
@@ -143,7 +145,7 @@ struct PolicyMemberCell: View {
                 } else if let flag {
                     Text(verbatim: flag).accessibilityHidden(true)
                 } else {
-                    Image(systemName: Outbound.isDirect(name) ? Symbols.direct : Outbound.isReject(name) ? "nosign" : Symbols.node)
+                    Image(systemName: Outbound.isDirect(name) ? Symbols.direct : Outbound.isReject(name) ? "nosign" : Symbols.unknownRegion)
                         .cellForeground(DS.ink2).accessibilityHidden(true)
                 }
             }

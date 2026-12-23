@@ -59,8 +59,10 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     /// A column's id, "-desc" after it for the other direction; nil when the order is the rows' meaning.
     var sortKey: Binding<String>?
     var scrollTarget: Binding<Row.ID?> = .constant(nil)
-    /// A row that heads others: taller, as a source's on the nodes page.
+    /// A row that heads the ones after it, as a source's on the nodes page: taller, one line across
+    /// the columns (`head`), never selected; the stripes start again under it.
     var isGroup: (Row) -> Bool = { _ in false }
+    var head: (Row) -> AnyView = { _ in AnyView(EmptyView()) }
     var move: CardRowMove<Row.ID>?
     var typeSelect: (Row) -> String = { _ in "" }
     var menu: (Set<Row.ID>) -> (entries: [CommandEntry], actions: CommandSet)? = { _ in nil }
@@ -91,7 +93,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     private var parent: CardTable<Row>!
     private var environment = EnvironmentValues()
     let table = CardTableView(), scroll = NSScrollView()
-    private var rows: [Row] = []
+    private var rows: [Row] = [] { didSet { countStripes() } }
+    private var striped: [Bool] = []
     private var place: [Row.ID: Int] = [:]
     private var hovered: Row.ID?
     private var carried: Set<Row.ID> = []
@@ -132,7 +135,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
             if column.sorts, parent.sortKey != nil { made.sortDescriptorPrototype = NSSortDescriptor(key: column.id, ascending: !column.largestFirst) }
             table.addTableColumn(made)
         }
-        table.autosaveName = "card." + parent.name
+        // The columns are part of the name: AppKit puts one it has no saved place for at the far end.
+        table.autosaveName = (["card", parent.name] + parent.columns.map(\.id)).joined(separator: ".")
         table.autosaveTableColumns = true
         // Widths saved in another language, or before a column asked for more.
         for column in table.tableColumns where column.width < column.minWidth { column.width = column.minWidth }
@@ -215,10 +219,23 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
         }
     }
 
+    private func countStripes() {
+        var odd = true
+        striped = rows.map { row in
+            odd = parent.isGroup(row) ? true : !odd
+            return odd && !parent.isGroup(row)
+        }
+    }
+
     private func refreshVisible() {
         let range = table.rows(in: table.visibleRect)
         for row in range.location..<(range.location + range.length) where rows.indices.contains(row) {
-            (table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.striped = row % 2 == 1
+            (table.rowView(atRow: row, makeIfNecessary: false) as? CardRowView)?.striped = striped[row]
+            if parent.isGroup(rows[row]) {
+                // The head's one cell spans the table: it is in no column.
+                (table.rowView(atRow: row, makeIfNecessary: false)?.subviews.first { $0 is CardCell } as? CardCell).map { fillHead($0, row) }
+                continue
+            }
             for (index, column) in table.tableColumns.enumerated() where !column.isHidden {
                 if let cell = table.view(atColumn: index, row: row, makeIfNecessary: false) as? CardCell { fill(cell, row, column.identifier.rawValue) }
             }
@@ -231,16 +248,29 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     }
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         let view = CardRowView()
-        view.striped = row % 2 == 1
+        view.striped = rows.indices.contains(row) && striped[row]
         return view
     }
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { rows.indices.contains(row) && parent.isGroup(rows[row]) }
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { rows.indices.contains(row) && !parent.isGroup(rows[row]) }
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        guard rows.indices.contains(row), let id = column?.identifier.rawValue else { return nil }
+        guard rows.indices.contains(row) else { return nil }
+        // The system asks once for the whole of a head's row, with no column.
+        let isHead = parent.isGroup(rows[row])
+        guard isHead == (column == nil) else { return nil }
+        let id = column?.identifier.rawValue ?? "head"
         let key = NSUserInterfaceItemIdentifier("cell." + id)
         let cell = tableView.makeView(withIdentifier: key, owner: nil) as? CardCell ?? CardCell()
         cell.identifier = key
-        fill(cell, row, id)
+        cell.spans = isHead
+        if isHead { fillHead(cell, row) } else { fill(cell, row, id) }
         return cell
+    }
+    private func fillHead(_ cell: CardCell, _ row: Int) {
+        cell.show(AnyView(parent.head(rows[row])
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .padding(.horizontal, CardCell.edge)
+            .environment(\.self, environment)))
     }
     private func fill(_ cell: CardCell, _ row: Int, _ id: String) {
         guard let index = parent.columns.firstIndex(where: { $0.id == id }) else { return }
@@ -256,7 +286,7 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
 
     // MARK: the pointer
 
-    func pointer(at row: Int) { mark(rows.indices.contains(row) ? rows[row].id : nil) }
+    func pointer(at row: Int) { mark(rows.indices.contains(row) && !parent.isGroup(rows[row]) ? rows[row].id : nil) }
     private func mark(_ id: Row.ID?) {
         guard id != hovered else { return }
         func view(_ id: Row.ID?) -> CardRowView? { id.flatMap { place[$0] }.flatMap { $0 < table.numberOfRows ? table.rowView(atRow: $0, makeIfNecessary: false) as? CardRowView : nil } }
@@ -470,7 +500,8 @@ struct CardTable<Row: Identifiable>: NSViewRepresentable where Row.ID: Sendable 
     var rowsAreWhole: Bool {
         let range = table.rows(in: table.visibleRect)
         return (range.location..<(range.location + range.length)).allSatisfy { row in
-            table.tableColumns.enumerated().allSatisfy { $1.isHidden || table.view(atColumn: $0, row: row, makeIfNecessary: false) != nil }
+            if tableView(table, isGroupRow: row) { return table.rowView(atRow: row, makeIfNecessary: false)?.subviews.contains { $0 is CardCell } == true }
+            return table.tableColumns.enumerated().allSatisfy { $1.isHidden || table.view(atColumn: $0, row: row, makeIfNecessary: false) != nil }
         }
     }
 }
@@ -511,6 +542,8 @@ final class CardCell: NSTableCellView {
     static let edge: CGFloat = 20, inset: CGFloat = 8
     private var host: NSHostingView<AnyView>?
     var interactive = false
+    /// A head's: it takes its whole row (`CardRowView.layout`).
+    var spans = false
 
     func show(_ content: AnyView) {
         if let host { host.rootView = content; return }

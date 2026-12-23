@@ -71,15 +71,18 @@ class NodesCell: NSTableCellView {
     }
 }
 
-/// A region's flag, or its letters where macOS may draw no flag (`NodeRegion.flag`), in one width so
-/// the names after it start together.
+/// A region's flag, or its letters where macOS may draw no flag (`NodeRegion.flag`), or the policy
+/// page's globe where the name says no region, in one width so the names after it start together.
 final class RegionMark: NSView {
     static let width: CGFloat = 22
-    private let text = RowText(RowInk.body, RowInk.quiet, align: .center), plate = RowFill()
+    private let text = RowText(RowInk.body, RowInk.quiet, align: .center), plate = RowFill(), globe = NSImageView()
     override init(frame: NSRect) {
         super.init(frame: frame)
         plate.color = RowInk.track; plate.radius = 3; text.lineBreakMode = .byClipping
-        addSubview(plate); addSubview(text)
+        globe.image = NSImage(systemSymbolName: Symbols.unknownRegion, accessibilityDescription: nil)
+        globe.symbolConfiguration = NSImage.SymbolConfiguration(textStyle: .body)
+        globe.contentTintColor = RowInk.quiet
+        [plate, text, globe].forEach(addSubview)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var isFlipped: Bool { true }
@@ -90,6 +93,7 @@ final class RegionMark: NSView {
         text.font = flag == nil ? .systemFont(ofSize: size * 0.6, weight: .semibold) : .systemFont(ofSize: size)
         text.set(flag ?? letters)
         plate.isHidden = letters.isEmpty
+        globe.isHidden = flag != nil || !letters.isEmpty
         needsLayout = true
     }
     override func layout() {
@@ -97,6 +101,7 @@ final class RegionMark: NSView {
         let height = ceil(text.fittingSize.height)
         text.frame = NSRect(x: -4, y: ((bounds.height - height) / 2).rounded(), width: bounds.width + 8, height: height)
         plate.frame = NSRect(x: 1, y: (bounds.midY - 7).rounded(), width: bounds.width - 2, height: 14)
+        globe.frame = bounds
     }
 }
 
@@ -202,8 +207,10 @@ final class NodesUptimeCell: NodesCell {
         hours.hours = day.hours
         if let availability = day.total.availability {
             // Down, so a day with a failure never reads 100%.
-            value.set(DisplayFormat.percent(availability, rounding: .down))
-            value.textColor = day.total.verdict == .ok ? RowInk.quiet : NSColor(day.total.verdict.color)
+            let figure = DisplayFormat.percent(availability, rounding: .down), none = DisplayFormat.percent(0, rounding: .down)
+            value.set(figure)
+            // At 0% the hours are all red and the latency says it failed: the figure adds no third.
+            value.textColor = day.total.verdict == .ok || figure == none ? RowInk.quiet : NSColor(day.total.verdict.color)
         } else { value.set(DisplayFormat.none); value.textColor = RowInk.faint }
         let words = NodeHourlyBars.words(day, coreRunning: coreRunning)
         setHelp("", words)
@@ -384,8 +391,8 @@ final class CardRowView: NSTableRowView {
         line.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         CATransaction.commit()
         backing?.frame = bounds
-        // A source's cell spans its row whatever the columns were when the system placed it.
-        for case let cell as NodesSourceCell in subviews where cell.frame != bounds { cell.frame = bounds }
+        // A head's cell spans its row whatever the columns were when the system placed it.
+        for cell in subviews where (cell is NodesSourceCell || (cell as? CardCell)?.spans == true) && cell.frame != bounds { cell.frame = bounds }
         paint(animated: false)
     }
     private func paint(animated: Bool) {
