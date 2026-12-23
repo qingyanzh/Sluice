@@ -142,10 +142,19 @@ pub struct ConnRecord {
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static RECENT: Mutex<VecDeque<ConnRecord>> = Mutex::new(VecDeque::new());
 
+/// The entry of a `[URL Rewrite]` or `[Map Local]` section that took a request, as the profile writes it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct AppliedRewrite {
+    pub section: &'static str,
+    pub entry: String,
+}
+
 /// What a decrypted (or plain HTTP) request and its response looked like on the wire,
 /// for `/v1/connections/<id>/http`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HttpExchange {
+    /// What answered it or gave it another address, in order.
+    pub rewrites: Vec<AppliedRewrite>,
     pub scripts: Vec<crate::script::ScriptRun>,
     pub method: String,
     pub url: String,
@@ -224,6 +233,12 @@ impl BodyCapture {
         if kept > 0 && BODY_BYTES.fetch_add(kept, Ordering::Relaxed) + kept > BODY_BUDGET {
             trim_bodies(&HTTP.lock(), BODY_BUDGET);
         }
+    }
+    /// A body of `size` bytes that nobody will read.
+    pub fn unread(&self, size: u64) {
+        let mut held = self.0.lock();
+        held.0.total = size;
+        held.0.dropped = true;
     }
     pub fn snapshot(&self) -> BodyPreview {
         self.0.lock().0.clone()

@@ -3610,17 +3610,17 @@
       "sites": [
         [
           "async",
+          "act",
+          "Task { error = await change(); busy = false; reload() }",
+          1,
+          "b98ef45c010d2703951433ba5d9022e99e1e281df9af014bb2ef0827a3f7c487"
+        ],
+        [
+          "async",
           "apply",
           "Task {",
           1,
           "f61af31ea883a9c1349c4da95fc6f5720cdca45cb259444be3578528ec362c46"
-        ],
-        [
-          "async",
-          "generateMitmCertificate",
-          "Task { error = await core.generateMitmCertificate(); busy = false; reload() }",
-          1,
-          "b3d4b6e59ac51cdb4b9deddb2d1b3749f4c5c62acaaae12d8667df5cf2fe5af5"
         ]
       ]
     },
@@ -3665,24 +3665,36 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Rules/RewriteView.swift": {
-      "owner": "RewriteView",
+    "apps/macos/Sources/SluiceApp/Rules/RewriteEditor.swift": {
+      "owner": "RewriteEditor",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
       "sites": [
         [
           "async",
-          "certificateRow",
-          "Task { error = await core.generateMitmCertificate(); certificate = certificateState(); busy = false }",
+          "submit",
+          "Task {",
           1,
-          "e887ad6ea339e49e96e83a86a010ce932629dbccb0d815eed5599e0a86fddbe6"
-        ],
+          "090648ee0b7f4ed276b865cf1169dc7c0ac06d97cae34ace0e45bb4ae1f8d0c5"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Rules/RewriteTest.swift": {
+      "owner": "RewriteTest",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
         [
           "async",
-          "change",
-          ".task(id: core.configPath) { certificate = certificateState() }",
+          "test",
+          "Task {",
           1,
-          "29a5ff7d098e817d7d6fa8b4002cfdd3490be16469a117e4622fad76a40320a5"
-        ],
+          "d837539d6af306314e384b95ace7e7d68a221f8b8d784cda16f0bb05baa88717"
+        ]
+      ]
+    },
+    "apps/macos/Sources/SluiceApp/Rules/RewriteView.swift": {
+      "owner": "RewriteView",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
         [
           "async",
           "file",
@@ -3692,10 +3704,17 @@
         ],
         [
           "async",
+          "reload",
+          "Task { error = await change(); busy = false; reload() }",
+          1,
+          "b98ef45c010d2703951433ba5d9022e99e1e281df9af014bb2ef0827a3f7c487"
+        ],
+        [
+          "async",
           "save",
           "Task {",
           1,
-          "15591da76321d3b8b26fb42cdd82b345681c141f596727788de1984897258b9f"
+          "05fe2e3c7868965755b3565b87c8a4384c11539bfaa634c83d7ccb0ffc0b4879"
         ]
       ]
     },

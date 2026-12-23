@@ -19,10 +19,18 @@ struct HTTPExchange: Decodable, Equatable {
     let error: String?
     /// The start of each body, when the core kept one (cores before body previews send none).
     var scripts: [ScriptRunStatus] = []
+    /// The rewrites that answered it or gave it another address, in order.
+    var rewrites: [AppliedRewrite] = []
     var requestBody: Body?
     var responseBody: Body?
     /// The messages of a WebSocket; nil for any other request.
     var messages: WebSocketLog?
+
+    /// A `[URL Rewrite]` or `[Map Local]` entry, as the profile writes it.
+    struct AppliedRewrite: Decodable, Equatable {
+        let section: String
+        let entry: String
+    }
 
     /// The first part of a body as it passed through the core.
     struct Body: Decodable, Equatable {
@@ -80,7 +88,7 @@ struct HTTPExchange: Decodable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case method, url, status, error, scripts, messages
+        case method, url, status, error, scripts, rewrites, messages
         case requestHeaders = "request_headers", responseHeaders = "response_headers", durationMs = "duration_ms"
         case requestBody = "request_body", responseBody = "response_body"
     }
@@ -102,6 +110,7 @@ struct HTTPExchange: Decodable, Equatable {
                   responseHeaders: try pairs(.responseHeaders), durationMs: try fields.decodeIfPresent(Int.self, forKey: .durationMs),
                   error: try fields.decodeIfPresent(String.self, forKey: .error))
         scripts = try fields.decodeIfPresent([ScriptRunStatus].self, forKey: .scripts) ?? []
+        rewrites = try fields.decodeIfPresent([AppliedRewrite].self, forKey: .rewrites) ?? []
         requestBody = try fields.decodeIfPresent(Body.self, forKey: .requestBody)
         responseBody = try fields.decodeIfPresent(Body.self, forKey: .responseBody)
         messages = try fields.decodeIfPresent(WebSocketLog.self, forKey: .messages)

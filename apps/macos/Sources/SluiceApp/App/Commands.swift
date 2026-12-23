@@ -71,6 +71,12 @@ extension AppCommand {
     static let addRule = AppCommand(id: "rules.add", title: "添加规则…", icon: "plus")
     static let testRule = AppCommand(id: "rules.test", title: "测试规则…", icon: "scope", shortcut: KeyboardShortcut("t", modifiers: [.command, .control]))
     static let batchEditRules = AppCommand(id: "rules.batch", title: "批量编辑规则…", icon: "square.and.pencil")
+    static let testRewrite = AppCommand(id: "rewrite.test", title: "测试重写…", icon: "scope")
+    static let mapLocal = AppCommand(id: "rewrite.mapLocal", title: "添加本地映射…", icon: "doc")
+    static let mapRemote = AppCommand(id: "rewrite.mapRemote", title: "添加远程映射…", icon: "arrow.triangle.branch")
+    static let addURLRewrite = AppCommand(id: "rewrite.addURL", title: "添加 URL 重写…", icon: "link")
+    static let addHeaderRewrite = AppCommand(id: "rewrite.addHeader", title: "添加头重写…", icon: "list.bullet.rectangle")
+    static let addBodyRewrite = AppCommand(id: "rewrite.addBody", title: "添加正文重写…", icon: "text.quote")
     static let newGroup = AppCommand(id: "groups.new", title: "新建策略组…", icon: "plus")
     static let addSubscription = AppCommand(id: "nodes.addSubscription", title: "添加订阅…", icon: "link.badge.plus")
     static let addNode = AppCommand(id: "nodes.add", title: "添加节点…", icon: "plus.circle")
@@ -167,7 +173,7 @@ extension AppCommand {
     static let catalog: [AppCommand] = [
         newItem, newProfile, restoreBundle, exportBundle, exportDiagnostics, find, commandPalette,
         systemProxy, enhancedMode, switchProfile, testLatency, updateSubscriptions, reload,
-        addRule, testRule, batchEditRules, newGroup, addSubscription, addNode, newChain,
+        addRule, testRule, batchEditRules, testRewrite, mapLocal, mapRemote, addURLRewrite, addHeaderRewrite, addBodyRewrite, newGroup, addSubscription, addNode, newChain,
         edit, toggleEnabled, moveUp, moveDown, moveToTop, moveToBottom, insertAbove, showHitRequests, rename, showDetails,
         delete, copyName, copyServer, useInGroup, setGlobalExit, showSourceOnly, copyAddress, updateSubscription, duplicateGroup, overrideGroup,
         setDefaultExit, relatedRule, groupReferences, policyFlow, selectNode, showInNodes,

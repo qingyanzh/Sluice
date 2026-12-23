@@ -1,4 +1,5 @@
 //! Bounded local HTTP responses loaded when a profile is built.
+use crate::rewrite::Entry;
 use anyhow::{anyhow, bail, Context, Result};
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use regex::Regex;
@@ -8,8 +9,9 @@ const MAX_BODY: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct MapLocal {
+    pub entry: Entry,
     pattern: Regex,
-    file: Option<PathBuf>,
+    pub file: Option<PathBuf>,
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Vec<u8>,
@@ -18,7 +20,14 @@ pub struct MapLocal {
 impl MapLocal {
     pub fn parse(line: &str) -> Result<Self> {
         let (pattern, rest) = line.split_once(char::is_whitespace).ok_or_else(|| anyhow!("Map Local needs URL regex and options"))?;
-        let mut map = Self { pattern: Regex::new(pattern)?, file: None, status: StatusCode::OK, headers: HeaderMap::new(), body: Vec::new() };
+        let mut map = Self {
+            entry: Entry { line: line.to_string(), enabled: true },
+            pattern: Regex::new(pattern)?,
+            file: None,
+            status: StatusCode::OK,
+            headers: HeaderMap::new(),
+            body: Vec::new(),
+        };
         // Options are comma separated; quotes preserve commas in text and file paths.
         let mut quoted = false;
         let mut parts = Vec::new();
@@ -49,6 +58,13 @@ impl MapLocal {
             match key {
                 "data-type" => kind = value,
                 "data" => data = Some(value),
+                "enabled" => {
+                    map.entry.enabled = match value {
+                        "true" => true,
+                        "false" => false,
+                        _ => bail!("Map Local enabled must be true or false"),
+                    }
+                }
                 "status-code" => map.status = value.parse()?,
                 "header" => {
                     for header in value.split('|') {
@@ -168,5 +184,7 @@ mod tests {
         assert!(MapLocal::parse(".* data=hi,header=Content-Length:2").is_err());
         assert!(MapLocal::parse(".* data=hi,status-code=100").is_err());
         assert!(MapLocal::parse(".* data=hi,unknown=true").is_err());
+        assert!(!MapLocal::parse(".* data-type=file, data=gone.txt, enabled=false").unwrap().entry.enabled);
+        assert!(MapLocal::parse(".* data=hi,enabled=no").is_err());
     }
 }

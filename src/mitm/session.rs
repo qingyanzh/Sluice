@@ -1,6 +1,8 @@
 //! One client connection's HTTP requests: each is rewritten, scripted, routed on its own and
 //! sent upstream, and its response takes the same way back.
 
+mod answered;
+
 use super::*;
 use crate::breakpoint::{header_list, header_map, shared, Answer, Message, Phase};
 use crate::conns::HttpExchange;
@@ -154,7 +156,7 @@ async fn response_headers<T>(
     }
 }
 
-fn simple(status: StatusCode, location: Option<&str>) -> Response<Body> {
+pub(super) fn simple(status: StatusCode, location: Option<&str>) -> Response<Body> {
     let mut r = Response::new(Empty::new().map_err(|n| match n {}).boxed());
     *r.status_mut() = status;
     if let Some(l) = location.and_then(|l| HeaderValue::from_str(l).ok()) {
@@ -164,7 +166,7 @@ fn simple(status: StatusCode, location: Option<&str>) -> Response<Body> {
 }
 
 /// The answer a `reject` rewrite gives; `HEAD` gets its headers alone.
-fn rejected(rejection: Rejection, head: bool) -> Result<Response<Body>> {
+pub(super) fn rejected(rejection: Rejection, head: bool) -> Result<Response<Body>> {
     let (status, kind, body) = rejection.response();
     let mut response = Response::new(full(if head { Vec::new() } else { body.to_vec() }));
     *response.status_mut() = StatusCode::from_u16(status)?;
@@ -176,7 +178,7 @@ fn rejected(rejection: Rejection, head: bool) -> Result<Response<Body>> {
 }
 
 /// A `[Map Local]` answer.
-fn local_file(map: &MapLocal, rewrites: &Rewrites, url: &str, head: bool) -> Response<Body> {
+pub(super) fn local_file(map: &MapLocal, rewrites: &Rewrites, url: &str, head: bool) -> Response<Body> {
     let empty = map.status == StatusCode::NO_CONTENT || map.status == StatusCode::NOT_MODIFIED;
     let mut response = Response::new(full(if head || empty { Vec::new() } else { map.body.clone() }));
     *response.status_mut() = map.status;
@@ -475,26 +477,26 @@ impl Session {
         let rewrites = self.router.rewrites().clone();
         let mut url = self.url_of(&req);
         let head = req.method() == http::Method::HEAD;
-        match rewrites.rewrite_url(&url) {
-            UrlOutcome::Pass => {}
-            UrlOutcome::Redirect(code, to) => {
-                debug!("URL rewrite {url} -> {code} {to}");
-                return Ok(simple(StatusCode::from_u16(code)?, Some(&to)));
+        let mut asked = answered::asked(&req, &url);
+        let rule = rewrites.url_matches(&url).next();
+        if let Some(rule) = rule {
+            asked.rewrites.push(answered::by("URL Rewrite", &rule.entry));
+            match rule.outcome(&url) {
+                UrlOutcome::Redirect(code, to) => return self.answered(asked, simple(StatusCode::from_u16(code)?, Some(&to))).await,
+                UrlOutcome::Reject(rejection) => return self.answered(asked, rejected(rejection, head)?).await,
+                UrlOutcome::Rewritten(to) => url = to,
+                UrlOutcome::Pass => {}
             }
-            UrlOutcome::Reject(rejection) => {
-                debug!("URL rewrite {url} -> {rejection:?}");
-                return rejected(rejection, head);
-            }
-            UrlOutcome::Rewritten(to) => url = to,
         }
-        if let Some(map) = rewrites.local.iter().find(|map| map.matches(&url)) {
-            return Ok(local_file(map, &rewrites, &url, head));
+        let map = rewrites.local_matches(&url).next();
+        if let Some(map) = map {
+            asked.rewrites.push(answered::by("Map Local", &map.entry));
+            return self.answered(HttpExchange { url: url.clone(), ..asked }, local_file(map, &rewrites, &url, head)).await;
         }
-        let asked = HttpExchange { method: req.method().to_string(), request_headers: crate::conns::header_pairs(req.headers()), ..Default::default() };
         let (mut req, mock, scripts) = match scripts::request(&self.router, req, &mut url, self.internal()).await {
             Ok(result) => result,
             Err(error) => {
-                self.record_abort(&error, HttpExchange { url, ..asked }).await;
+                self.record_abort(&error, HttpExchange { url, request_body: Default::default(), ..asked }).await;
                 return Err(error);
             }
         };
@@ -518,6 +520,7 @@ impl Session {
             upgrade: upgraded.is_some(),
             script_request: serde_json::json!({"url":url,"method":parts.method.as_str(),"headers":crate::script::http::headers_value(&parts.headers,false)}),
             exchange: HttpExchange {
+                rewrites: asked.rewrites,
                 scripts,
                 method: parts.method.as_str().to_string(),
                 url,

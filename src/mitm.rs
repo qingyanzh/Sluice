@@ -51,9 +51,11 @@ type Body = BoxBody<Bytes, hyper::Error>;
 
 mod ca;
 mod http3;
+mod preview;
 pub mod quic_sni;
 mod scripts;
 mod session;
+pub use preview::{preview, Sample};
 
 pub use ca::{default_dir, gen_ca, Ca};
 use ca::{expand, key_exposure};

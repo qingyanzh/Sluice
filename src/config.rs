@@ -408,10 +408,10 @@ impl Config {
                 }
                 self.modules.push(module);
             }
-            "Map Local" => self.rewrites.local.push(crate::map_local::MapLocal::parse(text).with_context(at)?),
-            "URL Rewrite" => self.rewrites.url.push(crate::rewrite::UrlRewrite::parse(text).with_context(at)?),
-            "Header Rewrite" => self.rewrites.header.push(crate::rewrite::HeaderRewrite::parse(text).with_context(at)?),
-            "Body Rewrite" => self.rewrites.body.push(crate::rewrite::BodyRewrite::parse(text).with_context(at)?),
+            "Map Local" => self.rewrites.local.extend(Some(crate::map_local::MapLocal::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
+            "URL Rewrite" => self.rewrites.url.extend(Some(crate::rewrite::UrlRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
+            "Header Rewrite" => self.rewrites.header.extend(Some(crate::rewrite::HeaderRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
+            "Body Rewrite" => self.rewrites.body.extend(Some(crate::rewrite::BodyRewrite::parse(text).with_context(at)?).filter(|r| r.entry.enabled)),
             _ => bail!("{line}: entry outside a section"),
         }
         Ok(())
