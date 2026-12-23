@@ -368,8 +368,9 @@ impl Config {
                 *listen = lan_listen(listen);
             }
         }
+        let mut linker = crate::ruleset::inline::Linker::new(&cfg.rulesets);
         for rule in &mut cfg.rules {
-            crate::ruleset::inline::link(&mut rule.matcher, &cfg.rulesets)?;
+            linker.link(&mut rule.matcher)?;
         }
         cfg.source = text.to_string();
         Ok(cfg)

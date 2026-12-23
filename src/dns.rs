@@ -402,13 +402,14 @@ impl Resolver {
             networks.push(NetworkDns { condition: condition.clone(), plain, encrypted });
         }
         let mut rules = Vec::new();
+        let mut linker = crate::ruleset::inline::Linker::new(&cfg.rulesets);
         for config in &cfg.dns_rules {
             if config.servers.is_empty() {
                 bail!("DNS rule requires a server");
             }
             let parsed = crate::rule::Rule::parse(&format!("{},DIRECT", config.matcher))?;
             let mut parsed = parsed;
-            crate::ruleset::inline::link(&mut parsed.matcher, &cfg.rulesets)?;
+            linker.link(&mut parsed.matcher)?;
             let matcher = crate::geosite::configure_rules(&[parsed], g.geosite_db.as_deref()).remove(0).matcher;
             if !is_dns_matcher(&matcher) {
                 bail!("[DNS Rule] requires a domain condition or FINAL");
