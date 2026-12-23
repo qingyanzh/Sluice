@@ -142,7 +142,7 @@ struct PolicyMemberCell: View {
                 } else if let flag {
                     Text(verbatim: flag).accessibilityHidden(true)
                 } else {
-                    Image(systemName: Outbound.isDirect(name) ? "arrow.left.and.right" : Outbound.isReject(name) ? "nosign" : "globe")
+                    Image(systemName: Outbound.isDirect(name) ? Symbols.direct : Outbound.isReject(name) ? "nosign" : Symbols.node)
                         .cellForeground(DS.ink2).accessibilityHidden(true)
                 }
             }

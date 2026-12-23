@@ -168,14 +168,14 @@ struct ClaudeAccountsView: View {
             AccountExtensionCard(manager: extensionManager, tool: .claude, feedback: feedback, operationInProgress: opening)
             if let error = extensionManager.error {
                 Section {
-                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(error)) {
+                    FormNotice(verdict: .problem, title: L("扩展操作未完成"), detail: L(error)) {
                         Button("关闭") { extensionManager.error = nil }
                     }
                 }
             }
             if let launchError {
                 Section {
-                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(launchError)) {
+                    FormNotice(verdict: .problem, title: L("扩展操作未完成"), detail: L(launchError)) {
                         Button("关闭") { self.launchError = nil }
                     }
                 }

@@ -122,11 +122,10 @@ struct DNSCacheView: View {
                         .frame(maxHeight: .infinity, alignment: .top).padding(.top, 32).transition(.opacity)
                 } else if rows.isEmpty {
                     if let loadError {
-                        EmptyState(icon: "exclamationmark.triangle", title: "无法读取 DNS 缓存",
+                        EmptyState(icon: Symbols.unreadable, title: "无法读取 DNS 缓存",
                                    detail: NoticeCatalog.explain(loadError).reason ?? L("稍后重试"), action: ("重试", { requestID = UUID() }))
                     } else if !entries.isEmpty {
-                        EmptyState(icon: "magnifyingglass", title: "无匹配的缓存",
-                                   detail: "尝试其他域名、类型或解析结果", action: ("清除筛选", { search = ""; type = nil }))
+                        EmptyState.noMatch("无匹配的缓存", detail: "尝试其他域名、类型或解析结果") { search = ""; type = nil }
                     } else {
                         EmptyState(icon: "network", title: "暂无 DNS 缓存",
                                    detail: "域名解析后，缓存记录将显示在此处",
@@ -136,7 +135,7 @@ struct DNSCacheView: View {
             }
             PanelStatusLine {
                 if let feedback {
-                    Label(feedback, systemImage: flushFailed ? "exclamationmark.triangle" : "checkmark.circle")
+                    Label(feedback, systemImage: (flushFailed ? Verdict.problem : .ok).mark)
                         .foregroundStyle((flushFailed ? Verdict.problem : .ok).color)
                 } else {
                     Text(L(running ? "每秒自动刷新" : "Sluice 未运行，暂停刷新"))

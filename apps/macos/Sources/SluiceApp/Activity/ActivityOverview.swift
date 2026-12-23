@@ -620,7 +620,7 @@ struct IssueRow<Actions: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
-            .help([title, detail].compactMap { $0 }.joined(separator: "\n"))
+            .appHelp([title, detail].compactMap { $0 }.joined(separator: "\n"))
             // Buttons keep their words: the title's priority must not squeeze them (
             // drew empty capsules); the title wraps instead.
             HStack(spacing: 8) { actions }.fixedSize()
@@ -651,7 +651,7 @@ struct ActivityLead<Actions: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: summary.title).font(DS.display).foregroundStyle(DS.ink)
-                        .lineLimit(1).fixedSize().help(summary.help ?? "")
+                        .lineLimit(1).fixedSize().appHelp(summary.help ?? "")
                         .contentTransition(.opacity).motion(DS.spring, value: summary.title)
                     if !rests.isEmpty, summary.next != nil {
                         Text(verbatim: rests).font(DS.body).foregroundStyle(DS.ink2).lineLimit(1)

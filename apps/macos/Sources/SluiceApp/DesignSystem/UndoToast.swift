@@ -112,7 +112,7 @@ struct UndoToast: View {
             Spacer()
             if let failure = core.undoFailure {
                 bar(id: failure.id, close: { core.undoFailure = nil }) {
-                    Image(systemName: "exclamationmark.triangle").font(DS.body).foregroundStyle(Verdict.attention.color).accessibilityHidden(true)
+                    Image(systemName: Verdict.attention.mark).font(DS.body).foregroundStyle(Verdict.attention.color).accessibilityHidden(true)
                     // As wide as its words; a long reason wraps.
                     ViewThatFits(in: .horizontal) {
                         words(failure).fixedSize().frame(maxWidth: 420)

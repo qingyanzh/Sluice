@@ -162,7 +162,7 @@ private struct PanelFilterMenu: View {
                 }
             }
         } label: {
-            Label(L("筛选"), systemImage: filter?.narrowed == true ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            Label(L("筛选"), systemImage: filter?.narrowed == true ? Symbols.filter + ".fill" : Symbols.filter)
         }
         .toolbarMenu(indicator: false)
         .help(L(filter?.help ?? ""))

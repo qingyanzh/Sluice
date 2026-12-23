@@ -3122,7 +3122,6 @@
 "字节" = " bytes";
 "%@ 条规则" = "%@ rules";
 "显示 %@ / %@ 条规则" = "Showing %@ of %@ rules";
-"暂无匹配的规则" = "No Matching Rules";
 "尝试其他关键词，或清除搜索" = "Try other keywords, or clear the search";
 "正在载入规则" = "Loading Rules";
 "匹配目标" = "Target";
@@ -3141,7 +3140,6 @@
 "按地区筛选，按默认顺序、延迟或名称排列；点按表头也可排序" = "Filter by region and order by default, latency or name; or click a column header to sort";
 "无法读取节点" = "Can't Read Nodes";
 "无法读取订阅节点" = "Couldn't Read Subscription Nodes";
-"暂无匹配的节点" = "No Matching Nodes";
 "正在测试延迟" = "Testing latency";
 "正在读取订阅节点" = "Reading subscription nodes";
 "正在载入节点" = "Loading Nodes";
@@ -3162,7 +3160,6 @@
 "方式" = "Type";
 "用途" = "Used by";
 "无法读取策略组" = "Couldn't Read Groups";
-"暂无匹配的策略组" = "No Matching Groups";
 "正在读取策略组" = "Reading groups";
 "正在载入策略组" = "Loading Groups";
 "策略组决定规则分配的流量使用哪个节点" = "A group decides which node the traffic a rule hands it takes";
@@ -3523,7 +3520,6 @@
 "%@ 个规则集" = "%@ rule sets";
 "%@ 个更新未完成" = "%@ not updated";
 "%@ 个尚无可用内容" = "%@ with no content yet";
-"暂无匹配的规则集" = "No Matching Rule Sets";
 "内核运行时才能更新规则集" = "Rule sets update while the core runs";
 "拷贝 %lld 个规则集地址" = "Copy %lld Rule Set Addresses";
 "在规则页查看（只在运行中的当前配置里可查）" = "Show in Rules (only for the running profile)";
@@ -4037,3 +4033,4 @@
 "配置之后又被修改，未覆盖新的修改" = "The profile was changed since; the newer change was kept";
 "无法撤销“%@”" = "Could not undo “%@”";
 "无法重做“%@”" = "Could not redo “%@”";
+"刷新用量（%@）" = "Refresh Usage (%@)";

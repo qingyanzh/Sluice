@@ -676,9 +676,9 @@ struct NoticeStrip: View {
 
     private func icon(_ level: AppEventLevel) -> String {
         switch level {
-        case .error, .critical: "xmark.octagon.fill"
-        case .warning: "exclamationmark.circle.fill"
-        case .info: "checkmark.circle.fill"
+        case .error, .critical: Verdict.problem.mark
+        case .warning: Verdict.attention.mark
+        case .info: Verdict.ok.mark
         case .status: "bell.badge"
         }
     }

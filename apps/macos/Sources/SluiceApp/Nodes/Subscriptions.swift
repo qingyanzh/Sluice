@@ -82,7 +82,7 @@ struct SubscriptionsView: View {
                 NodesPageSwitch()
             } trailing: {
                 Button { update() } label: {
-                    Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: "arrow.triangle.2.circlepath")
+                    Label(core.updatingSubscriptions ? "正在更新…" : "全部更新", systemImage: Symbols.update)
                 }.adaptiveAction(core.updatingSubscriptions ? "正在更新…" : "全部更新", help: "更新所有订阅，下载失败时保留旧节点").disabled(sources.isEmpty || core.updatingSubscriptions || !core.canChangeProfile)
                 Button { adding = true } label: { Label("添加订阅", systemImage: "plus") }.glassButton(prominent: true).adaptiveAction("添加订阅", help: "添加订阅地址以批量导入节点")
             }
@@ -111,7 +111,7 @@ struct SubscriptionsView: View {
             }
             .overlay {
                 if sources.isEmpty {
-                    EmptyState(icon: "link.badge.plus", title: "暂无订阅", detail: "订阅仅导入节点及流量和到期信息",
+                    EmptyState(icon: Pane.subscriptions.icon, title: "暂无订阅", detail: "订阅仅导入节点及流量和到期信息",
                                action: ("添加订阅", { adding = true }))
                 }
             }
@@ -255,7 +255,7 @@ private struct SubscriptionCard: View {
             }
             if let raw = status?.lastError, let notice = core.subscriptionFailure(source.name) {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(notice.level.verdict.fill)
+                    Image(systemName: notice.level.verdict.mark).foregroundStyle(notice.level.verdict.fill)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(notice.title).font(DS.bodyStrong)
                         if let reason = notice.reason { Text(reason).font(DS.body).foregroundStyle(DS.ink2) }
@@ -276,7 +276,7 @@ private struct SubscriptionCard: View {
         .contextMenu { ContextCommands(Self.menuEntries, commands) }
     }
 
-    static let menuEntries: [CommandEntry] = [.command(.rename), .command(.edit), .command(.copyAddress), .separator, .command(.delete)]
+    static let menuEntries: [CommandEntry] = [.command(.edit), .command(.rename), .separator, .command(.copyAddress), .separator, .command(.delete)]
 
     /// The card's right-click menu and its “…” menu: one list.
     private var commands: CommandSet {
@@ -291,7 +291,7 @@ private struct SubscriptionCard: View {
     }
 
     private var menu: some View {
-        Menu { PullDownCommands([.command(.rename), .command(.copyAddress), .separator, .command(.delete)], commands) } label: { Image(systemName: "ellipsis") }
+        Menu { PullDownCommands([.command(.rename), .separator, .command(.copyAddress), .separator, .command(.delete)], commands) } label: { Image(systemName: "ellipsis") }
             .roundMenu()
             .actionHelp("更多操作", detail: "修改订阅名称、拷贝地址或删除订阅")
     }
@@ -468,7 +468,7 @@ private struct SkippedNodesRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: leftOut.isEmpty ? "info.circle.fill" : "exclamationmark.circle.fill")
+                Image(systemName: leftOut.isEmpty ? "info.circle.fill" : Verdict.attention.mark)
                     .foregroundStyle(verdict.color)
                 VStack(alignment: .leading, spacing: 2) {
                     if !leftOut.isEmpty {

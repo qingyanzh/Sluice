@@ -146,7 +146,7 @@ struct EgressGuardEditor: View {
                                 // A single address is an exit IP: masked while hidden (`PrivacyDisplay.exitRange`).
                                 Text(verbatim: privacy.exitRange(range)).font(DS.code).textSelection(.enabled)
                                 Spacer()
-                                Button { entry.expect.removeAll { $0 == range } } label: { Image(systemName: "minus.circle.fill") }
+                                Button { entry.expect.removeAll { $0 == range } } label: { Image(systemName: Symbols.removeRow) }
                                     .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                             }
                             .padding(.vertical, 8)
@@ -279,7 +279,7 @@ struct EgressGuardEditor: View {
                 }
                 ForEach(groups) { g in
                     Divider().padding(.leading, 32).opacity(0.6)
-                    exitOption(selected: currentExit == .group(g.name), icon: "square.stack.3d.up", title: subscriptionNodeLabel(g.name),
+                    exitOption(selected: currentExit == .group(g.name), icon: Symbols.group, title: subscriptionNodeLabel(g.name),
                                detail: [L(PolicyGroupKind.label(g.type)), L("\(g.nodes.count) 个节点"), g.current.map { L("当前 \($0)") }]
                                 .compactMap { $0 }.joined(separator: " · "),
                                badge: g.hasDirect ? L("含直连") : nil) {
@@ -342,7 +342,7 @@ struct EgressGuardEditor: View {
                 HStack(spacing: 12) {
                     // The order only matters for 故障转移; the other ways pick among them.
                     if ordered { Text("\(index + 1)").font(DS.footnote.monospacedDigit()).foregroundStyle(DS.ink2).frame(width: 14) }
-                    Image(systemName: group == nil ? "circle.hexagongrid" : "square.stack.3d.up")
+                    Image(systemName: group == nil ? "circle.hexagongrid" : Symbols.group)
                         .font(DS.footnote).fontWeight(.medium).foregroundStyle(DS.ink2).frame(width: 16)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(subscriptionNodeLabel(name)).font(DS.body).lineLimit(2).truncationMode(.middle)
@@ -356,7 +356,7 @@ struct EgressGuardEditor: View {
                             Button { moveCustom(index, by: 1) } label: { Image(systemName: "chevron.down") }
                                 .disabled(index == customNodes.count - 1).actionHelp("靠后使用", detail: "")
                         }
-                        Button { customNodes.remove(at: index) } label: { Image(systemName: "minus.circle") }.actionHelp("移除", detail: "")
+                        Button { customNodes.remove(at: index) } label: { Image(systemName: Symbols.removeRow) }.actionHelp("移除", detail: "")
                     }
                     .buttonStyle(.borderless).font(DS.footnote).fontWeight(.semibold).foregroundStyle(DS.ink2)
                 }
@@ -477,7 +477,7 @@ struct EgressGuardEditor: View {
                             }
                         }
                         Spacer()
-                        Button { entry.apps.removeAll { $0 == app.id } } label: { Image(systemName: "minus.circle.fill") }
+                        Button { entry.apps.removeAll { $0 == app.id } } label: { Image(systemName: Symbols.removeRow) }
                             .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
@@ -491,7 +491,7 @@ struct EgressGuardEditor: View {
                             Text("\(tool.id) · \(tool.how)").font(DS.footnote).foregroundStyle(DS.ink2)
                         }
                         Spacer()
-                        Button { entry.apps.removeAll { $0 == tool.id } } label: { Image(systemName: "minus.circle.fill") }
+                        Button { entry.apps.removeAll { $0 == tool.id } } label: { Image(systemName: Symbols.removeRow) }
                             .buttonStyle(.borderless).foregroundStyle(DS.ink2).actionHelp("移除", detail: "")
                     }
                     .padding(.vertical, 8)
@@ -639,16 +639,9 @@ struct EgressGuardEditor: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            if let message = saveError ?? (touched || !isNew ? problem : nil) {
-                Label(L(message), systemImage: "exclamationmark.circle").font(DS.body).foregroundStyle(Verdict.problem.color).lineLimit(2)
-            }
-            Spacer()
-            Button("取消", action: cancel).glassButton().keyboardShortcut(.cancelAction)
-            Button(saving ? L("正在保存…") : L(isNew ? "添加" : "保存")) { Task { await commit() } }
-                .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(problem != nil || saving)
-        }
-        .padding(.horizontal, DS.sheetInset).padding(.top, 8).padding(.bottom, 12)
+        SheetFooter(error: saveError ?? (touched || !isNew ? problem.map(L) : nil), primary: saving ? "正在保存…" : isNew ? "添加" : "保存",
+                    enabled: problem == nil && !saving, cancel: cancel) { Task { await commit() } }
+        .sheetFooterEdges()
         .onChange(of: result) { touched = true }
     }
 

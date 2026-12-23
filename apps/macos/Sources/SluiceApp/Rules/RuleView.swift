@@ -277,24 +277,12 @@ struct RuleView: View {
     /// Why the table is empty, in the system's empty view.
     @ViewBuilder private var emptyState: some View {
         if !rulesLoaded && rulesLoadError == nil {
-            ContentUnavailableView {
-                Label { Text(L("正在载入规则")) } icon: { ProgressView().controlSize(.large) }
-            }
+            EmptyState.loading("正在载入规则")
         } else if !rules.isEmpty {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无匹配的规则"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除搜索")) { filter = "" }.glassButton()
-            }
+            EmptyState.noSearchMatch("无匹配的规则") { filter = "" }
         } else if rulesLoaded {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无规则"), "line.3.horizontal.decrease.circle")
-            } description: {
-                Text(L("规则决定流量分配给哪个策略组")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }.glassButton().disabled(!core.canChangeProfile)
+            EmptyState(icon: Symbols.rule, title: "暂无规则", detail: "规则决定流量分配给哪个策略组") {
+                Button { ruleEdit = newRule() } label: { CommandLabel(.addRule) }.disabled(!core.canChangeProfile)
                     .appHelp(core.canChangeProfile ? "添加一条本地规则，放在最终规则之前" : "Sluice 正在启动或应用配置，完成后可添加规则")
             }
         }
@@ -786,9 +774,9 @@ struct LocalRulesSheet: View {
 
     var body: some View {
         let managed = ProfileKind.of(original) != .custom
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             // Named as the command that opens it: the single rule's sheet is 编辑规则.
-            SheetHeader(icon: "line.3.horizontal.decrease.circle", title: "批量编辑规则",
+            SheetHeader(icon: Symbols.rule, title: "批量编辑规则",
                         detail: managed ? L("来源规则在原位置载入。此处编辑本地规则：位于来源规则之前的优先匹配，之后的在来源规则均未匹配时匹配") : L("自上而下匹配，命中第一条即停止"),
                         trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))
             StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity)

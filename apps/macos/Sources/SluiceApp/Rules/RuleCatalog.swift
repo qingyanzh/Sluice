@@ -35,7 +35,7 @@ struct RuleKind: Identifiable, Equatable {
             case .address: "mappin.and.ellipse"
             case .port: "number"
             case .source: "macwindow"
-            case .set: "list.bullet.rectangle"
+            case .set: Symbols.ruleSet
             case .logic: "arrow.triangle.branch"
             case .fallback: "flag.checkered"
             }

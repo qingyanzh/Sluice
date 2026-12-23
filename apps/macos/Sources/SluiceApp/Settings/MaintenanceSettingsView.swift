@@ -143,7 +143,7 @@ struct DiagnosticsSettingsCard: View {
                         Text(message).font(DS.body).textSelection(.enabled)
                     }
                 } icon: {
-                    Image(systemName: "exclamationmark.triangle")
+                    Image(systemName: Verdict.attention.mark)
                 }
                 .foregroundStyle(Verdict.problem.color).fixedSize(horizontal: false, vertical: true)
             }

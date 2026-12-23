@@ -237,16 +237,10 @@ struct ModulesView: View {
     var body: some View {
         Group {
             if entries.isEmpty {
-                ContentUnavailableView {
-                    EmptyLabel(L("暂无模块"), "puzzlepiece.extension")
-                } description: {
-                    Text(L("添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置")).foregroundStyle(DS.ink2)
-                } actions: {
+                EmptyState(icon: Pane.modules.icon, title: "暂无模块", detail: "添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置") {
                     Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
                 }
-                // In the middle of the page, as every other page's empty state (it sat at the top),
-                // on the grey the page has once it lists modules (it was white while empty).
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // On the grey the page has once it lists modules (it was white while empty).
                 .background(PageSurface())
             } else {
                 // One list across the window (`WideForm`), the order is its meaning; what modules
@@ -419,7 +413,7 @@ private struct ModuleCard: View {
             if entry.enabled, status?.error == nil, let stale = status?.stale, !stale.isEmpty {
                 let health = FetchHealth(failure: stale, hasContent: true)
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: health.symbol).foregroundStyle(health.verdict.fill)
+                    Image(systemName: health.verdict.mark).foregroundStyle(health.verdict.fill)
                     Text(String(format: L("%@，仍在使用上次下载的版本：%@"), health.word ?? "", health.reason ?? "")).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true).appHelp(stale)
                 }
@@ -442,7 +436,7 @@ private struct ModuleCard: View {
             }
             if entry.enabled, let message = status?.error ?? status?.skipped, !message.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: status?.error != nil ? "exclamationmark.triangle.fill" : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink2)
+                    Image(systemName: status?.error != nil ? Verdict.problem.mark : "info.circle").foregroundStyle(status?.error != nil ? Verdict.problem.color : DS.ink2)
                     // The catalogue's sentence; the core's raw text (an HTML page at times) on hover.
                     Text(status?.error != nil ? NoticeCatalog.shortReason(message) : message).font(DS.body).foregroundStyle(DS.ink2)
                         .fixedSize(horizontal: false, vertical: true).appHelp(message)

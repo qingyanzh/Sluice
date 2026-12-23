@@ -129,7 +129,7 @@
         [
           "async",
           "exitMenu",
-          "Button(L(\"重新检测出口\")) { Task { await core.refreshIPInfo(force: true) } }",
+          "if exit.isDefault { set.set(.checkGuard) { Task { await core.refreshIPInfo(force: true) } } }",
           1,
           "250e8e09c3062a1c51ae657d3394866cfe87c6124999bc04b70bd9f603af6c17"
         ]
@@ -1590,6 +1590,19 @@
         ]
       ]
     },
+    "apps/macos/Sources/SluiceApp/DesignSystem/DesignSystem.swift": {
+      "owner": "DesignSystem",
+      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
+      "sites": [
+        [
+          "system-write",
+          "notRunning",
+          ": Self(icon: Symbols.notRunning, title: \"Sluice 未运行\", detail: detail, action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
+          1,
+          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
+        ]
+      ]
+    },
     "apps/macos/Sources/SluiceApp/DesignSystem/ListReorder.swift": {
       "owner": "ListReorder",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -1663,13 +1676,6 @@
       "sites": [
         [
           "async",
-          "_body",
-          "Task {",
-          1,
-          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
-        ],
-        [
-          "async",
           "chooseFile",
           "Task {",
           1,
@@ -1688,6 +1694,13 @@
           "let text = await Task.detached { () -> String? in",
           1,
           "9a0e92caac6e9f50de38b4599f660c4b6abb2dc1720239be649f9fd7e0fcbe8a"
+        ],
+        [
+          "async",
+          "sheetFooterEdges",
+          "Task {",
+          1,
+          "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"
         ]
       ]
     },
@@ -1860,7 +1873,7 @@
         [
           "async",
           "addDomain",
-          "Button(saving ? L(\"正在保存…\") : L(isNew ? \"添加\" : \"保存\")) { Task { await commit() } }",
+          "enabled: problem == nil && !saving, cancel: cancel) { Task { await commit() } }",
           1,
           "f19ff5e3b9809a3b5d18bb4cba75229ebfa0869d568d72d3d1b0fb458fb7b1bd"
         ]
@@ -2832,7 +2845,7 @@
         [
           "async",
           "section",
-          "Button(selection.selected.isEmpty ? L(\"检测\") : L(\"检测 \\(selection.selected.count) 个节点\")) { measuring?.cancel(); measuring = Task { await measure() } }",
+          "SheetMainButton(selection.selected.isEmpty ? L(\"检测\") : L(\"检测 \\(selection.selected.count) 个节点\")) { measuring?.cancel(); measuring = Task { await measure() } }",
           1,
           "d17ed9ee3633ac89892b6d823aeacf75351e3ac8dad7ac94b45ff48dd51e7fea"
         ],
@@ -3142,19 +3155,6 @@
         ]
       ]
     },
-    "apps/macos/Sources/SluiceApp/Panel/PanelParts.swift": {
-      "owner": "PanelParts",
-      "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
-      "sites": [
-        [
-          "system-write",
-          "notRunning",
-          ": EmptyState(icon: \"power\", title: \"Sluice 未运行\", detail: detail, action: (\"开启系统代理\", { core.setSystemProxy(true) }))",
-          1,
-          "bbbc62718c9a9205c63a2415bc2d261d774d2d28f5035662b6971f11076356d0"
-        ]
-      ]
-    },
     "apps/macos/Sources/SluiceApp/Panel/PanelView.swift": {
       "owner": "PanelView",
       "lifecycle": "UI command/page or explicit feature lifecycle; no direct network-system mutation; lexical inventory only, detailed semantic review is not asserted",
@@ -3283,7 +3283,7 @@
         [
           "async",
           "primary",
-          "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }.glassButton()",
+          "Button(L(\"重试\")) { Task { await core.loadNodeCatalog(force: true) } }",
           1,
           "dcd20db145357ef4b63d8df71cf71990552802a16f712ea74358cf3c9da65a79"
         ],

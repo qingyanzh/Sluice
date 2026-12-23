@@ -147,7 +147,7 @@ struct ExtensionsView: View {
             AccountExtensionCard(manager: manager, tool: .chatGPT)
             if let error = manager.error {
                 Section {
-                    FormNotice(verdict: .problem, icon: "exclamationmark.triangle.fill", title: L("扩展操作未完成"), detail: L(error)) {
+                    FormNotice(verdict: .problem, title: L("扩展操作未完成"), detail: L(error)) {
                         Button("关闭") { manager.error = nil }
                     }
                 }
@@ -226,7 +226,7 @@ struct ExtensionsView: View {
             }
         if let warning = manager.snapshot?.credentialWarning {
             Section {
-                Label(L(warning), systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color).textSelection(.enabled)
+                Label(L(warning), systemImage: Verdict.attention.mark).foregroundStyle(Verdict.attention.color).textSelection(.enabled)
             }
         }
         // All accounts in one list under its column titles (`SavedAccountsGrid`).

@@ -462,6 +462,70 @@ final class DesignTokenLintTests: XCTestCase {
         XCTAssertEqual(found, [], "see the rules above")
     }
 
+    /// A thing or an action has one symbol everywhere (`Symbols`), a judgement its verdict's own
+    /// (`Verdict.mark`): a warning was drawn with four signs, a node with two, 更新 with two.
+    func testOneSymbolForOneThing() throws {
+        let owned = [#""server.rack""#, #""square.stack""#, #""square.stack.3d.up""#, #""arrow.triangle.2.circlepath""#, #""arrow.down.circle""#, #""line.3.horizontal.decrease"#,
+                     #""minus.circle.fill""#, #""exclamationmark.triangle"#, #""exclamationmark.circle"#, #""exclamationmark.octagon"#, #""xmark.octagon"#,
+                     #"icon: "globe", section: "节点""#, #"EmptyState(icon: "magnifyingglass""#, #""sidebar.right""#, #""arrow.left.and.right""#, #"icon: "arrow.right""#]
+        // `Verdict` itself; the log's sidebar names its kinds.
+        let allowed: Set<String> = ["Symbols.swift", "ActivityOverview.swift", "LogsView.swift"]
+        // Not moved to the shared names yet: being rewritten elsewhere. Take a file out as it is done.
+        let pending: Set<String> = ["RequestsTable.swift", "RequestInspector.swift", "RewriteView.swift", "ScriptsView.swift", "MitmSettings.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !allowed.contains(name) && !pending.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated()
+            where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") && owned.contains(where: line.contains) { found.append("\(name):\(number + 1)") }
+        }
+        XCTAssertEqual(found, [], "take the symbol from Symbols, or a judgement's from Verdict.mark")
+    }
+
+    /// Every empty pane, list and inspector is an `EmptyState`, the usual reasons through its named
+    /// forms, so loading, nothing yet, no match, nothing selected and not running read alike.
+    /// “暂无” is for what is not there yet; what a search hides is “无匹配的…”.
+    func testEmptyStatesUseTheSharedView() throws {
+        let pending: Set<String> = ["RequestsTable.swift", "ScriptsView.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !pending.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if ["ContentUnavailableView", "EmptyLabel(", "暂无匹配"].contains(where: line.contains) { found.append("\(name):\(number + 1)") }
+            }
+        }
+        XCTAssertEqual(found, [], "use EmptyState and its named forms")
+    }
+
+    /// A dialog's buttons are `SheetFooter`, `SheetDoneFooter` or `SheetButtons` with
+    /// `SheetCancelButton` and `SheetMainButton`: 取消 before the main button, which is last, one
+    /// distance between them, Esc and Return. A sheet's parts stand `spacing: 16` apart.
+    func testDialogsShareTheirButtonsAndSpacing() throws {
+        // The sign-in window's one wide button is its page's; the palette closes on Esc and has no buttons.
+        let allowed: Set<String> = ["Sheets.swift", "License.swift", "CommandPalette.swift"]
+        let pending: Set<String> = ["RequestsTable.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !pending.contains(name) {
+            let lines = text.components(separatedBy: "\n")
+            for (number, line) in lines.enumerated() where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+                if !allowed.contains(name), line.contains(".keyboardShortcut(.cancelAction)") || line.contains(".keyboardShortcut(.defaultAction)") { found.append("\(name):\(number + 1)") }
+                if line.contains("SheetHeader("), let stack = lines[max(0, number - 3)..<number].last(where: { $0.contains("VStack(") }),
+                   !stack.contains("spacing: 16"), !stack.contains("spacing: 0") { found.append("\(name):\(number + 1) spacing") }
+            }
+        }
+        XCTAssertEqual(found, [], "use the shared dialog buttons, and 16 between a sheet's parts")
+    }
+
+    /// Hover help is the app's (`appHelp`, `actionHelp`): one delay, one look, and what the person
+    /// hid stays hidden in it, which the system's own does not know. The system's stays on window
+    /// toolbar items and menu items, which cannot hold the app's.
+    func testHoverHelpIsTheApps() throws {
+        let allowed: Set<String> = ["PanelView.swift", "PanelCommands.swift", "SystemGlass.swift"]
+        var found: [String] = []
+        for (name, text) in try sources() where !allowed.contains(name) {
+            for (number, line) in text.components(separatedBy: "\n").enumerated()
+            where line.range(of: #"(^\s*|[)}])\.help\("#, options: .regularExpression) != nil { found.append("\(name):\(number + 1)") }
+        }
+        XCTAssertEqual(found, [], "use appHelp or actionHelp")
+    }
+
     /// Everything moves with `DS.spring` or fades with `DS.highlight`, through `withMotion` and
     /// `.motion`, which stay still with Reduce Motion: six durations were written by hand and most
     /// calls ignored the setting.

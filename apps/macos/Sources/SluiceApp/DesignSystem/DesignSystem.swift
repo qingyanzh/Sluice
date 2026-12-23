@@ -473,7 +473,7 @@ struct ErrorText: View {
     var body: some View {
         let error = NoticeCatalog.explain(privacy.redact(raw))
         VStack(alignment: .leading, spacing: 6) {
-            Label(error.title, systemImage: "exclamationmark.triangle.fill")
+            Label(error.title, systemImage: Verdict.problem.mark)
                 .font(DS.bodyStrong).foregroundStyle(Verdict.problem.color)
                 .fixedSize(horizontal: false, vertical: true)
             if let hint = error.reason {
@@ -516,32 +516,70 @@ struct EmptyLabel: View {
     }
 }
 
-/// The one empty-state component: an illustration, what is missing and why, one primary
-/// action (and at most one secondary). Used by every empty pane and list.
-/// An empty, loading-free state: the system's own (`ContentUnavailableView`), its symbol, title,
-/// what to do, and at most two plain buttons (an empty state never carries a solid accent).
-struct EmptyState: View {
-    let icon: String
+/// The one empty state of every pane, list and inspector: the system's own
+/// (`ContentUnavailableView`), its symbol, title, what to do, and at most two plain buttons (an
+/// empty state never carries a solid accent). The usual reasons have their own names below, so
+/// each is said the same way everywhere.
+struct EmptyState<Actions: View>: View {
+    /// Nil while the list is being read: a spinner in the symbol's place.
+    let icon: String?
     let title: String
-    var detail: String = ""
-    /// Optional next step, e.g. enabling the system proxy.
-    var action: (String, () -> Void)?
-    var secondary: (String, () -> Void)?
+    let detail: String
+    let actions: Actions
+
+    /// Buttons of a page's own (a command that may be disabled); they take the theme's style here.
+    init(icon: String?, title: String, detail: String = "", @ViewBuilder actions: () -> Actions) {
+        self.icon = icon; self.title = title; self.detail = detail; self.actions = actions()
+    }
+
     var body: some View {
         ContentUnavailableView {
             // Each text its own ink: left to the system, the title drew grey
             // on a table and the inspector's root ink turned the description black.
-            EmptyLabel(title, icon)
+            if let icon { EmptyLabel(title, icon) }
+            else { Label { Text(L(title)).foregroundStyle(DS.ink) } icon: { ProgressView().controlSize(.large) } }
         } description: {
             if !detail.isEmpty { Text(L(detail)).foregroundStyle(DS.ink2) }
         } actions: {
-            if let action { Button(L(action.0), action: action.1) }
-            if let secondary { Button(L(secondary.0), action: secondary.1) }
+            actions
         }
         // The theme's washed button, as everywhere in content: the system drew its grey bezel
         // here on table pages, which set no button style.
         .buttonStyle(ThemeButtonStyle())
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// One or no button that always works.
+struct EmptyStateButton: View {
+    let action: (title: String, run: () -> Void)?
+    var body: some View { if let action { Button(L(action.title), action: action.run) } }
+}
+
+extension EmptyState where Actions == EmptyStateButton {
+    init(icon: String?, title: String, detail: String = "", action: (String, () -> Void)? = nil) {
+        self.init(icon: icon, title: title, detail: detail) { EmptyStateButton(action: action.map { ($0.0, $0.1) }) }
+    }
+
+    /// The list is being read for the first time.
+    static func loading(_ title: String) -> Self { Self(icon: nil, title: title) }
+
+    /// Something is there, but the search or a filter hides all of it.
+    static func noMatch(_ title: String, detail: String = "尝试其他关键词，或清除筛选", clear: String = "清除筛选", _ action: @escaping () -> Void) -> Self {
+        Self(icon: Symbols.noMatch, title: title, detail: detail, action: (clear, action))
+    }
+    /// The same where only a search can hide it.
+    static func noSearchMatch(_ title: String, _ action: @escaping () -> Void) -> Self {
+        noMatch(title, detail: "尝试其他关键词，或清除搜索", clear: "清除搜索", action)
+    }
+
+    /// An inspector with nothing chosen.
+    static func noSelection(_ title: String, detail: String) -> Self { Self(icon: Symbols.noSelection, title: title, detail: detail) }
+
+    /// A list that fills only while the core runs; `detail` says what will be there.
+    @MainActor static func notRunning(_ core: Core, detail: String) -> Self {
+        core.state == .starting ? Self(icon: Symbols.notRunning, title: "Sluice 正在启动", detail: detail)
+            : Self(icon: Symbols.notRunning, title: "Sluice 未运行", detail: detail, action: ("开启系统代理", { core.setSystemProxy(true) }))
     }
 }
 

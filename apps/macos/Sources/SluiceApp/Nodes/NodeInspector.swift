@@ -96,9 +96,7 @@ struct SubscriptionInspector: View {
 
     static func symbol(_ verdict: Verdict) -> String {
         switch verdict {
-        case .ok: "checkmark.circle.fill"
-        case .attention: "exclamationmark.triangle.fill"
-        case .problem: "xmark.octagon.fill"
+        case .ok, .attention, .problem: verdict.mark
         case .neutral, .checking: "clock"
         }
     }

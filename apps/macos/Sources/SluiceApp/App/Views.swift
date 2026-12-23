@@ -36,8 +36,8 @@ enum Pane: String, CaseIterable, Identifiable {
         case .policy: "signpost.right"
         case .subscriptions: "link"
         case .nodes: "point.3.connected.trianglepath.dotted"
-        case .rule: "list.number"
-        case .ruleSets: "list.bullet.rectangle"
+        case .rule: Symbols.rule
+        case .ruleSets: Symbols.ruleSet
         case .modules: "puzzlepiece.extension"
         case .scripts: "chevron.left.forwardslash.chevron.right"
         case .rewrite: "pencil.line"
@@ -119,7 +119,7 @@ enum OutboundMode: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .direct: "arrow.left.and.right"
+        case .direct: Symbols.direct
         case .global: "globe"
         case .rule: "arrow.triangle.branch"
         }
@@ -429,7 +429,7 @@ private struct WindowNotices: View {
                 }.padding(.horizontal, DS.gutter).padding(.vertical, 8)
             }
             if core.proxyWithoutCore && !core.takeoverBusy && page != .activity {
-                Notice(tone: Verdict.attention.color, icon: "exclamationmark.triangle.fill", title: "系统代理已开启，但 Sluice 未运行",
+                Notice(tone: Verdict.attention.color, icon: Verdict.attention.mark, title: "系统代理已开启，但 Sluice 未运行",
                        detail: "代理服务未就绪，可重新开启系统代理，或关闭系统代理恢复直连") {
                     Button("关闭系统代理") { core.setSystemProxy(false) }.glassButton()
                     Button("重新开启系统代理") { core.setSystemProxy(true) }.glassButton(prominent: true)

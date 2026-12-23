@@ -197,7 +197,7 @@ struct CheckForUpdatesButton: View {
     @ObservedObject private var updater = Updater.shared
 
     var body: some View {
-        Button("检查更新…", systemImage: "arrow.down.circle") { updater.checkForUpdates() }
+        Button("检查更新…", systemImage: Symbols.update) { updater.checkForUpdates() }
             .disabled(!updater.canCheck)
     }
 }

@@ -103,8 +103,7 @@ struct LogsView: View {
                         if core.logs.isEmpty {
                             EmptyState(icon: "doc.text.magnifyingglass", title: "暂无日志", detail: "内核输出和应用操作将显示在此处")
                         } else {
-                            EmptyState(icon: "magnifyingglass", title: "无匹配的日志", detail: "尝试其他关键词，或清除筛选查看全部",
-                                       action: ("清除筛选", { filter = ""; kind = .all }))
+                            EmptyState.noMatch("无匹配的日志", detail: "尝试其他关键词，或清除筛选查看全部") { filter = ""; kind = .all }
                         }
                     }
                 }

@@ -239,8 +239,7 @@ struct AppTrafficView: View {
             .overlay {
                 if rows.isEmpty {
                     if !all.isEmpty {
-                        EmptyState(icon: "magnifyingglass", title: "无匹配的应用", detail: "尝试其他应用、出口或订阅，或清除筛选查看全部",
-                                   action: ("清除筛选", { query = ""; app = nil }))
+                        EmptyState.noMatch("无匹配的应用", detail: "尝试其他应用、出口或订阅，或清除筛选查看全部") { query = ""; app = nil }
                     } else if core.state != .running {
                         EmptyState.notRunning(core, detail: "Sluice 运行后按应用统计流量用量、出口和来源订阅")
                     } else {
@@ -284,10 +283,17 @@ struct AppTrafficView: View {
     private func statusLine(_ all: [AppTraffic]) -> some View {
         let up = all.reduce(0) { ByteCount.adding($0, $1.up) }
         let down = all.reduce(0) { ByteCount.adding($0, $1.down) }
-        return PanelStatusLine {
+        // Narrow, the count of apps gives way: the sidebar lists them.
+        return ViewThatFits(in: .horizontal) {
+            statusLine(up: up, down: down, apps: all.count)
+            statusLine(up: up, down: down, apps: nil)
+        }
+    }
+    private func statusLine(up: UInt64, down: UInt64, apps: Int?) -> some View {
+        PanelStatusLine {
             Text(core.stats?.apps != nil ? L("本次运行以来") : L("按最近 \(core.connections.count) 条请求统计"))
         } trailing: {
-            Text(L("\(all.count) 个应用"))
+            if let apps { Text(L("\(apps) 个应用")) }
             Text(verbatim: readingLine(["↓ " + DisplayFormat.bytes(unsigned: down), "↑ " + DisplayFormat.bytes(unsigned: up)]))
         }
     }

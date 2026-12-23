@@ -37,11 +37,8 @@ struct PolicyInspectorPane: View {
             // With no group at all there is nothing to choose: say why (the profile could not be
             // read, or it has none), not "choose one".
             let unreadable = core.strategyGroups.isEmpty && core.catalogError != nil
-            ContentUnavailableView {
-                EmptyLabel(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"), "sidebar.right")
-            } description: {
-                Text(unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection(unreadable ? L("无法读取策略组") : core.strategyGroups.isEmpty ? L("暂无策略组") : L("未选择策略组"),
+                                   detail: unreadable ? L("配置无法读取，原因见详情") : core.strategyGroups.isEmpty ? L("新建策略组后，在此处查看其详情") : L("选择策略组或成员以查看详情"))
         }
     }
 }
@@ -71,7 +68,7 @@ struct PolicyGroupInspector: View {
                 .padding(.vertical, 4)
                 if let problem = facts.problem {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(problem.title, systemImage: problem.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                        Label(problem.title, systemImage: problem.verdict.mark)
                             .font(DS.bodyStrong).foregroundStyle(problem.verdict.color)
                         Text(verbatim: problem.detail).font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)
                     }

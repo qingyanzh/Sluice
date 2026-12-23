@@ -170,20 +170,19 @@ struct AppPicker: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
             }
-            HStack(spacing: 12) {
+            SheetButtons {
                 Button {
                     if let app = EgressGuardView.pickApp() { multiple ? toggle(app) : done([app]) }
                 } label: { Label("其他位置…", systemImage: "folder") }
                     // Opens a file panel in place: a system push button, not accent words.
                     .glassButton()
-                Spacer()
-                Button("取消") { done([]) }.glassButton().keyboardShortcut(.cancelAction)
+            } buttons: {
+                SheetCancelButton { done([]) }
                 if multiple {
-                    Button(selected.isEmpty ? L("添加") : L("添加 \(selected.count) 个")) { done(selected) }
-                        .glassButton(prominent: true).keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
+                    SheetMainButton(selected.isEmpty ? L("添加") : L("添加 \(selected.count) 个")) { done(selected) }.disabled(selected.isEmpty)
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
+            .sheetFooterEdges()
         }
         .frame(width: 420, height: 560)
         .background(DS.sheet)

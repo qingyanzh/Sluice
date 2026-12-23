@@ -26,7 +26,7 @@ struct NodeSourceCell: View {
                     .layoutValue(key: PriorityRow.Rank.self, value: 900).layoutValue(key: PriorityRow.Shrinks.self, value: true)
                     .layoutValue(key: PriorityRow.Grows.self, value: 500)
                 if flagged {
-                    Label(health.word, systemImage: health.verdict == .problem ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                    Label(health.word, systemImage: health.verdict.mark)
                         .font(DS.captionStrong).foregroundStyle(health.verdict.color).lineLimit(1).fixedSize()
                         .layoutValue(key: PriorityRow.Rank.self, value: 800)
                 }
@@ -71,7 +71,7 @@ struct NodeSourceCell: View {
         if section.subscription != nil { return "antenna.radiowaves.left.and.right" }
         switch section.id {
         case "chains": return "link"
-        case "manual": return "server.rack"
+        case "manual": return Symbols.node
         default: return "doc.text.fill"
         }
     }

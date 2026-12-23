@@ -613,7 +613,7 @@ struct AccountSignInView: View {
                 }
                 if let error {
                     HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Verdict.problem.fill)
+                        Image(systemName: Verdict.problem.mark).foregroundStyle(Verdict.problem.fill)
                         Text(error).font(DS.body).foregroundStyle(DS.ink).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 12)

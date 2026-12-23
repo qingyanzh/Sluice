@@ -319,25 +319,15 @@ struct RuleSetsView: View {
 
     @ViewBuilder private var emptyState: some View {
         if filter.isEmpty {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无规则集"), "list.bullet.rectangle")
-            } description: {
-                Text(L("规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处")).foregroundStyle(DS.ink2)
-            }
+            EmptyState(icon: Pane.ruleSets.icon, title: "暂无规则集", detail: "规则中的 RULE-SET、DOMAIN-SET、GEOSITE 等将列于此处")
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("暂无匹配的规则集"), "magnifyingglass")
-            } description: {
-                Text(L("尝试其他关键词，或清除搜索")).foregroundStyle(DS.ink2)
-            } actions: {
-                Button(L("清除搜索")) { filter = "" }
-            }
+            EmptyState.noSearchMatch("无匹配的规则集") { filter = "" }
         }
     }
 
     @ViewBuilder private var toolbarItems: some View {
         PageItem("ruleSets.update") {
-            Button(action: updateAll) { Label("全部更新", systemImage: "arrow.triangle.2.circlepath") }
+            Button(action: updateAll) { Label("全部更新", systemImage: Symbols.update) }
                 .actionHelp("全部更新", detail: updating ? "正在更新…" : core.state != .running ? "内核运行时才能更新规则集"
                             : "立即下载当前配置的全部远程规则集，失败时保留原有内容")
                 .disabled(updating || core.state != .running)
@@ -345,7 +335,7 @@ struct RuleSetsView: View {
     }
 
     /// A rule set's menu: its address, and the rule that reads it on the rules page.
-    static let rowMenu: [CommandEntry] = [.command(.updateNow), .separator, .command(.copyRuleSetAddress), .command(.showRule)]
+    static let rowMenu: [CommandEntry] = [.command(.updateNow), .separator, .command(.showRule), .separator, .command(.copyRuleSetAddress)]
 
     /// What a set's menu and the inspector can do with `chosen` (the system gives a row's menu
     /// the selection when the row is in it, else the row alone).
@@ -485,11 +475,7 @@ struct RuleSetsInspectorPane: View {
             // The page's own empty state is enough (two empty states side by side).
             Color.clear
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("未选择规则集"), "sidebar.right")
-            } description: {
-                Text(L("选择规则集以查看内容、来源与引用")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection("未选择规则集", detail: "选择规则集以查看内容、来源与引用")
         }
     }
 
@@ -497,7 +483,7 @@ struct RuleSetsInspectorPane: View {
         Form {
             Section {
                 HStack(spacing: DS.gap) {
-                    ObjectSymbol(symbol: "list.bullet.rectangle", header: true)
+                    ObjectSymbol(symbol: Symbols.ruleSet, header: true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: RuleSetLabel.file(row.source)).font(DS.display).foregroundStyle(DS.ink).lineLimit(2).truncationMode(.middle)
                         Text(verbatim: row.kind).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1)
@@ -508,7 +494,7 @@ struct RuleSetsInspectorPane: View {
                     // The catalogue's short reason; the core's raw text (an HTML error page
                     // at times) only on hover.
                     VStack(alignment: .leading, spacing: 4) {
-                        Label(word, systemImage: row.health.symbol)
+                        Label(word, systemImage: row.health.verdict.mark)
                             .font(DS.bodyStrong).foregroundStyle(row.health.verdict.color)
                         Text(verbatim: [row.health.kind == .incomplete ? L("仍在使用上次的内容") : nil, row.health.reason].compactMap { $0 }.joined(separator: L("。")))
                             .font(DS.footnote).foregroundStyle(DS.ink2).fixedSize(horizontal: false, vertical: true)

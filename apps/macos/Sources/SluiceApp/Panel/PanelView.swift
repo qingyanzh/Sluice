@@ -465,8 +465,7 @@ private struct RequestsClientsView: View {
             .overlay {
                 if clients.isEmpty {
                     if total > 0 {
-                        EmptyState(icon: "magnifyingglass", title: "无匹配的客户端", detail: "尝试其他地址，或清除筛选查看全部",
-                                   action: ("清除筛选", { query = ""; place = nil }))
+                        EmptyState.noMatch("无匹配的客户端", detail: "尝试其他地址，或清除筛选查看全部") { query = ""; place = nil }
                     } else if core.state != .running {
                         EmptyState.notRunning(core, detail: "Sluice 运行后，连接将按来源地址显示在此处")
                     } else {

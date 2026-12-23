@@ -221,14 +221,14 @@ struct ConfigView: View {
             if let (message, ok) = draft.message {
                 let summary = Self.statusSummary(message, saved: lastRunSaved)
                 if ok {
-                    Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(Verdict.ok.color).lineLimit(1)
+                    Label(message, systemImage: Verdict.ok.mark).foregroundStyle(Verdict.ok.color).lineLimit(1)
                 } else if errorLine != nil {
                     Button { errorJump += 1 } label: {
-                        Label(summary, systemImage: "xmark.octagon.fill").foregroundStyle(Verdict.problem.color).lineLimit(1)
+                        Label(summary, systemImage: Verdict.problem.mark).foregroundStyle(Verdict.problem.color).lineLimit(1)
                     }
                     .buttonStyle(.plain).appHelp(message)
                 } else {
-                    Label(summary, systemImage: "xmark.octagon.fill").foregroundStyle(Verdict.problem.color).lineLimit(1)
+                    Label(summary, systemImage: Verdict.problem.mark).foregroundStyle(Verdict.problem.color).lineLimit(1)
                         .appHelp(message)
                 }
             }

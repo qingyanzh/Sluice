@@ -172,26 +172,79 @@ struct SheetField: View {
     }
 }
 
+/// The button that leaves a dialog as it was, by Esc too.
+struct SheetCancelButton: View {
+    var title = "取消"
+    let action: () -> Void
+    var body: some View { Button(L(title), action: action).keyboardShortcut(.cancelAction).glassButton() }
+}
+
+/// The one button a dialog is for, by Return too (multi-line editors keep Return).
+struct SheetMainButton: View {
+    let title: String
+    let action: () -> Void
+    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
+    var body: some View { Button(L(title), action: action).keyboardShortcut(.defaultAction).glassButton(prominent: true) }
+}
+
+/// A dialog's last line: what belongs to the whole dialog at the left, then at the right 取消 and,
+/// last, the main button.
+struct SheetButtons<Leading: View, Buttons: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let buttons: Buttons
+    var body: some View {
+        HStack(spacing: DS.inline) {
+            leading
+            Spacer(minLength: DS.inline)
+            buttons
+        }
+    }
+}
+
 /// Sheet footer: an error line if any, then cancel and the primary action.
-struct SheetFooter: View {
+struct SheetFooter<Leading: View>: View {
     let error: String?
     var example: String?
     let primary: String
     let enabled: Bool
     var cancelEnabled = true
+    /// The action deletes: red words and no Return, as in every question that deletes
+    /// (`Confirmation.ask`).
+    var destructive = false
     let cancel: () -> Void
     let action: () -> Void
+    @ViewBuilder let leading: Leading
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let error { ErrorText(raw: error, example: example) }
-            HStack(spacing: 8) {
-                Spacer()
-                Button("取消", action: cancel).keyboardShortcut(.cancelAction).disabled(!cancelEnabled).glassButton()
-                // Return confirms, Esc cancels, as in every Mac dialog (multi-line editors keep Return).
-                Button(primary, action: action).keyboardShortcut(.defaultAction).disabled(!enabled).glassButton(prominent: true)
+            SheetButtons { leading } buttons: {
+                SheetCancelButton(action: cancel).disabled(!cancelEnabled)
+                if destructive { Button(L(primary), role: .destructive, action: action).glassButton().disabled(!enabled) }
+                else { SheetMainButton(primary, action: action).disabled(!enabled) }
             }
         }
     }
+}
+
+extension SheetFooter where Leading == EmptyView {
+    init(error: String?, example: String? = nil, primary: String, enabled: Bool, cancelEnabled: Bool = true, destructive: Bool = false, cancel: @escaping () -> Void, action: @escaping () -> Void) {
+        self.init(error: error, example: example, primary: primary, enabled: enabled, cancelEnabled: cancelEnabled, destructive: destructive, cancel: cancel, action: action) { EmptyView() }
+    }
+}
+
+/// The footer of a dialog that only shows something: one button that closes it, by Return or Esc.
+struct SheetDoneFooter: View {
+    let done: () -> Void
+    var body: some View {
+        SheetButtons {} buttons: { SheetMainButton("完成", action: done) }
+            // Esc too: an invisible button (a hidden one takes no shortcut).
+            .background { Button("", action: done).keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true) }
+    }
+}
+
+extension View {
+    /// The edges of a footer under a list that runs to the dialog's own.
+    func sheetFooterEdges() -> some View { padding(.horizontal, DS.sheetInset).padding(.top, DS.gap).padding(.bottom, DS.sheetInset) }
 }
 
 /// "添加节点": pasted share links, node lines, or a Clash/sing-box snippet, read by the
@@ -210,7 +263,7 @@ struct AddNodeSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            SheetHeader(icon: "server.rack", title: "添加节点",
+            SheetHeader(icon: Symbols.node, title: "添加节点",
                         detail: way == .paste ? "粘贴分享链接、代理行，或 Clash、sing-box 的节点片段，支持多条。节点存入节点库，由所有配置共用"
                                               : "运行自定义代理程序作为节点。节点存入节点库，由所有配置共用")
             GlassSegmented(options: [(Way.paste, "粘贴节点", nil), (.external, "外部程序", nil)], selection: $way)
@@ -239,7 +292,7 @@ struct AddNodeSheet: View {
                     }
                     ForEach(Array(result.skipped.prefix(8).enumerated()), id: \.offset) { _, node in
                         Label { Text("\(node.name)：\(node.explanation)").font(DS.body).foregroundStyle(DS.ink2) }
-                            icon: { Image(systemName: node.kept ? "info.circle.fill" : "exclamationmark.circle.fill").foregroundStyle(node.kept ? DS.ink2 : Verdict.attention.color) }
+                            icon: { Image(systemName: node.kept ? "info.circle.fill" : Verdict.attention.mark).foregroundStyle(node.kept ? DS.ink2 : Verdict.attention.color) }
                     }
                     if result.skipped.contains(where: { $0.key == SkippedNode.externalKey }) {
                         Button("改用“外部程序”添加") { way = .external }.inlineLink()

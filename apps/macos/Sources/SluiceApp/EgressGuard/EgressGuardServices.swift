@@ -115,7 +115,7 @@ struct GuardServicesList: View {
         return names[index + step]
     }
 
-    static let rowMenu: [CommandEntry] = [.command(.checkService), .command(.edit), .command(.copyAllowedExits), .separator, .command(.removeGuard)]
+    static let rowMenu: [CommandEntry] = [.command(.checkService), .command(.edit), .separator, .command(.copyAllowedExits), .separator, .command(.removeGuard)]
 
     /// A service's commands: its right-click menu and its inspector buttons are this one set.
     @MainActor func commands(_ entry: EgressGuardSettings.Entry) -> CommandSet {
@@ -168,11 +168,7 @@ struct GuardInspectorPane: View {
             // The page's own empty state says what to do (two empty states side by side).
             Color.clear
         } else {
-            ContentUnavailableView {
-                EmptyLabel(L("未选择服务"), "sidebar.right")
-            } description: {
-                Text(L("选择服务以查看出口检测与最近拦截")).foregroundStyle(DS.ink2)
-            }
+            EmptyState.noSelection("未选择服务", detail: "选择服务以查看出口检测与最近拦截")
         }
     }
 }

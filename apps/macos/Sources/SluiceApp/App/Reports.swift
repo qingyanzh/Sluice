@@ -383,7 +383,7 @@ struct ReportsSettingsCard: View {
                 Label("已发送，编号 \(id)，后续邮件中附上此编号", systemImage: "checkmark.circle.fill")
                     .font(DS.body).foregroundStyle(Verdict.ok.color).textSelection(.enabled)
             case .failed(let message):
-                Label("发送失败：\(message)", systemImage: "exclamationmark.triangle")
+                Label("发送失败：\(message)", systemImage: Verdict.problem.mark)
                     .font(DS.body).foregroundStyle(Verdict.problem.color).textSelection(.enabled)
             case .idle, .sending:
                 EmptyView()
@@ -469,7 +469,7 @@ struct SendDiagnosticsSheet: View {
                     HStack {
                         Label(url.lastPathComponent, systemImage: "doc").lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
-                        Button("移除附件", systemImage: "xmark.circle") {
+                        Button("移除附件", systemImage: Symbols.removeRow) {
                             attachments.removeAll { $0 == url }
                             attachmentError = nil
                             reports.resetDiagnostics()

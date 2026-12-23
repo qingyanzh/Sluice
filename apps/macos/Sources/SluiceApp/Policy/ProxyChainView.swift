@@ -137,7 +137,7 @@ struct ProxyChainEditor: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 16) {
                 // Named as the command that opened it (新建链路…; it said 配置链路节点).
                 SheetHeader(icon: "point.3.connected.trianglepath.dotted", title: originalName == nil ? "新建链路" : "编辑链路",
                             detail: "从不同订阅选择节点，按入口到出口的顺序连接")
@@ -212,17 +212,12 @@ struct ProxyChainEditor: View {
                     }.padding(.top, 8)
                 }.font(DS.body)
                 Text(L("UDP：每一跳需支持对应的 TCP 或 UDP 通道，HTTP CONNECT 和 SSH 只支持 TCP")).font(DS.body).foregroundStyle(DS.ink2)
-                if let error { ErrorText(raw: error) }
-                HStack(spacing: 12) {
+                // Saving needs a name and a node at every hop (it was enabled empty).
+                SheetFooter(error: error, primary: "保存", enabled: canSave, cancel: { dismiss() }, action: save) {
                     if inLibrary, let originalName {
                         Button(role: .destructive) { removal = LibraryRemoval(item: .chain(originalName), core: core) } label: { Label("删除", systemImage: "trash") }
                             .glassButton()
                     }
-                    Spacer()
-                    Button("取消") { dismiss() }.glassButton().keyboardShortcut(.cancelAction)
-                    // Saving needs a name and a node at every hop (it was enabled empty).
-                    Button("保存") { save() }.glassButton(prominent: true).keyboardShortcut(.defaultAction)
-                        .disabled(!canSave)
                 }
             }
         }

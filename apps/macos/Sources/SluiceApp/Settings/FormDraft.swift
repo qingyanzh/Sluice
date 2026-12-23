@@ -20,7 +20,7 @@ struct FormSaveRow: View {
     var body: some View {
         HStack(spacing: DS.inline) {
             if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Verdict.attention.color)
+                Label(problem, systemImage: Verdict.attention.mark).foregroundStyle(Verdict.attention.color)
                     .font(DS.footnote).lineLimit(2)
             } else {
                 Text(verbatim: String(format: L("已修改 %@ 项"), DisplayFormat.count(changes))).font(DS.footnote).foregroundStyle(DS.ink2)
