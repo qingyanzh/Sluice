@@ -176,6 +176,7 @@ struct DashboardRequestsView: View {
                               dividerBefore: true) { core.reload() },
                        ])
         .modifier(ArchiveExport(archive: $exporting))
+        .modifier(RequestSheets(model: inspection))
         .background(HostWindow { if let window = $0 { core.breakpoints.window = window; core.shaping.window = window } })
         .sheet(isPresented: $shapingShown) { NetworkConditionsSheet(current: core.shaping.current).environment(core) }
         .sheet(isPresented: $breakpointsShown) {
@@ -480,6 +481,7 @@ private struct RequestInspectorKey: Equatable {
 @Observable @MainActor final class RequestInspection {
     var row: DashboardRequest?
     var active = false
+    var sheet: RequestSheet?
     @ObservationIgnored var filter: ((RequestIntent) -> Void)?
 }
 
@@ -489,7 +491,7 @@ struct RequestInspectorPane: View {
     let model: RequestInspection
     var body: some View {
         if let row = model.row {
-            RequestInspector(row: row, active: model.active, filter: model.filter).id(row.id)
+            RequestInspector(row: row, active: model.active, filter: model.filter, present: { model.sheet = $0 }).id(row.id)
         } else {
             EmptyState.noSelection(model.active ? "未选择连接" : "未选择请求", detail: "选择一行，查看其经过的规则、策略组和节点")
         }

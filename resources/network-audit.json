@@ -3302,21 +3302,21 @@
       "sites": [
         [
           "async",
-          "position",
+          "body",
           ".task(id: \"\\(core.configPath)|\\(core.configRevision)|\\(core.reloading)\") {",
           1,
           "61ec2b0d07fc5373ce2d789424fe7580ae9b2e30c76c58ee2cbc5b91727395cd"
         ],
         [
           "async",
-          "position",
+          "body",
           ".task(id: \"\\(row.id)|\\(row.httpID ?? -1)|\\(row.open)|\\(pageActive)|\\(core.controlGeneration)\") {",
           1,
           "675ede53b193321dee303a4ad1edb6da924d810d6490e27e0e7b5e2466c0a09c"
         ],
         [
           "async",
-          "position",
+          "body",
           "set.set(.replay) { Task { replayNote = await core.replay(exchange) } }",
           1,
           "546c44488b46ec83db528897b061d27c88e810272e691bcfa76676277413b605"
