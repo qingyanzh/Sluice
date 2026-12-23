@@ -167,6 +167,9 @@ final class ScriptTrialTests: XCTestCase {
         var undos: [String] = []
         var reloads = 0
         var remote: String?
+        /// What the person does while the script is being checked, and while the profile is being saved.
+        var whileChecking: (() -> Void)?
+        var whileSaving: (() -> Void)?
         init(_ text: String) throws {
             folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -179,15 +182,16 @@ final class ScriptTrialTests: XCTestCase {
         var services: ScriptEditorServices {
             ScriptEditorServices(
                 profile: profile.path, readConfig: { self.text }, names: { Set(ScriptProfile.entries(in: self.text).map(\.name)) },
-                check: { _, _ in self.check }, trial: { _, _, _, _, _ in throw APIError(message: "unused") },
+                check: { _, _ in self.whileChecking?(); return self.check }, trial: { _, _, _, _, _ in throw APIError(message: "unused") },
                 save: { text, over, undo in
+                    self.whileSaving?()
                     if let refusal = self.refusal { return refusal }
                     XCTAssertEqual(over, self.text)
                     try? text.write(to: self.profile, atomically: true, encoding: .utf8)
                     self.undos.append(undo)
                     return nil
                 },
-                reload: { self.reloads += 1; return nil }, remoteSource: { _ in self.remote })
+                reload: { self.whileSaving?(); self.reloads += 1; return nil }, remoteSource: { _ in self.remote })
         }
         func model(_ subject: ScriptEditorRequest.Subject) async -> ScriptEditorModel {
             let model = ScriptEditorModel(ScriptEditorRequest(subject: subject), services: services)
@@ -235,6 +239,42 @@ final class ScriptTrialTests: XCTestCase {
         XCTAssertTrue(renamed)
         XCTAssertTrue(app.text.contains("SCRIPT,B,DIRECT"))
         XCTAssertEqual(app.undos, ["重命名脚本"])
+    }
+
+    /// Typed while a save was under way: what was there when it began is saved, the rest stays, unsaved.
+    func testWhatIsTypedDuringASaveIsKept() async throws {
+        for (step, options) in [("check", false), ("check", true), ("save", false), ("save", true)] {
+            let app = try App(one), place = "\(step), options \(options)"
+            try app.write("a.js", "one")
+            let model = await app.model(.profile("A"))
+            model.source = "two"
+            if options { model.script["timeout"] = "9" }
+            let type = { model.source = "two and more"; model.script["argument"] = "x" }
+            if step == "check" { app.whileChecking = type } else { app.whileSaving = type }
+            var saved = await model.save()
+            app.whileChecking = nil; app.whileSaving = nil
+            XCTAssertTrue(saved, place)
+            XCTAssertEqual(app.file("a.js"), "two", place)
+            XCTAssertEqual(ScriptProfile.definition("A", in: app.text)?["timeout"], options ? "9" : nil, place)
+            XCTAssertTrue(model.dirty, place)
+            model.compareWithDisk()
+            XCTAssertEqual([model.source, model.script["argument"]], ["two and more", "x"], place)
+            XCTAssertNil(model.conflict, place)
+            saved = await model.save()
+            XCTAssertTrue(saved, place)
+            XCTAssertFalse(model.dirty, place)
+            XCTAssertEqual([app.file("a.js"), ScriptProfile.definition("A", in: app.text)?["argument"]], ["two and more", "x"], place)
+        }
+        // A new script typed on: its file is the one just made, not a second.
+        let app = try App(one), new = await app.model(.new(.rule))
+        new.script.name = "N"
+        app.whileSaving = { new.source = "more" }
+        _ = await new.save()
+        app.whileSaving = nil
+        XCTAssertTrue(new.dirty && !new.isNew)
+        XCTAssertEqual(new.script.path, "scripts/N.js")
+        _ = await new.save()
+        XCTAssertEqual(app.file("scripts/N.js"), "more")
     }
 
     func testAFileChangedElsewhereIsNeverOverwrittenUnasked() async throws {
