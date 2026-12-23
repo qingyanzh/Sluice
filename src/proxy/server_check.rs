@@ -305,6 +305,39 @@ mod tests {
             assert!(skipped.is_empty(), "{text}: {skipped:?}");
             assert_eq!(nodes[0].1.tls_options().check.pin.unwrap().as_slice(), expected, "{text}");
         }
+        let vmess = |more: &str| {
+            use base64::Engine;
+            let json = format!(
+                r#"{{"v":"2","ps":"A","add":"h.example","port":"443","id":"0233d11c-15a4-47d3-ade3-48ffca0ce119","net":"tcp","allowInsecure":"1",{more}}}"#
+            );
+            format!("vmess://{}", base64::engine::general_purpose::STANDARD.encode(json))
+        };
+        let tuic = "tuic://0233d11c-15a4-47d3-ade3-48ffca0ce119:p@h.example:443?insecure=1&";
+        for link in [
+            format!("{tuic}pinSHA256={pin}#A"),
+            format!("{tuic}fingerprint={colons}#A"),
+            format!("hysteria://h.example:443?auth=a&upmbps=1&downmbps=1&insecure=1&pinSHA256={colons}#A"),
+            format!("https://u:p@h.example:443?insecure=1&pinSHA256={pin}#A"),
+            format!("socks5://u:p@h.example:443?tls=1&insecure=1&pcs={pin}#A"),
+            vmess(&format!(r#""tls":"tls","pinSHA256":"{pin}""#)),
+            vmess(&format!(r#""tls":"tls","pcs":"{pin}""#)),
+        ] {
+            let (_, def, ignored) = crate::subscription::parse_link_reporting(&link).unwrap();
+            assert_eq!(def.tls_options().check.pin.unwrap().as_slice(), expected, "{link}");
+            assert!(ignored.is_empty(), "{link}: {ignored:?}");
+            assert_eq!(parse_proxy(&def.to_line("A")).unwrap().1.tls_options().check, def.tls_options().check, "{link}");
+        }
+        // A pin under a name Sluice does not know, or where nothing can be pinned, is no pin at all.
+        for link in [
+            format!("{tuic}pinned_peer_cert_sha256={pin}#A"),
+            format!("hy2://p@h.example:443?insecure=1&cert-sha256={pin}#A"),
+            format!("http://u:p@h.example:80?pinSHA256={pin}#A"),
+            vmess(&format!(r#""tls":"tls","pinnedPeerCertSha256":"{pin}""#)),
+            vmess(&format!(r#""pcs":"{pin}""#)),
+        ] {
+            assert!(crate::subscription::parse_link_reporting(&link).is_err(), "{link}");
+        }
+        assert!(crate::subscription::parse_link_reporting(&format!("{tuic}fingerprint=chrome#A")).is_ok(), "the browser to look like");
         for (text, key) in [
             (yaml.replace(&colons, "chrome"), "node-option:fingerprint"),
             ("trojan://p@h.example:443?allowInsecure=1&pcs=aa,bb#A".into(), "node-option:pcs"),
