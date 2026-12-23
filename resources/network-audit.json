@@ -1644,6 +1644,13 @@
         [
           "async",
           "_body",
+          ".task { if startsFocused { focused = true } }",
+          1,
+          "b5654acf6ec948d6e1cc56fc44fc4f037554eb08edab482a51ab34ad9a77f82a"
+        ],
+        [
+          "async",
+          "_body",
           "Task {",
           1,
           "773cd63b6e901b3f6f5e2a4e57532083ca0578090dcf074117acf154f983cd10"

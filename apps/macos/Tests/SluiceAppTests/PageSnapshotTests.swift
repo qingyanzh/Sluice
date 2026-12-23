@@ -254,6 +254,7 @@ import SluiceMenuKit
             ("profile-entry", AnyView(RewriteEditorSheet(edit: RewriteEdit(entry: RewriteEntry(kind: .url), snapshot: core.readConfig(), path: core.configPath)))),
             ("rewrite-map-local", AnyView(RewriteEditorSheet(edit: RewriteEdit.mapLocal(RewriteRulesTests.exchange, snapshot: core.readConfig(), path: "/Profiles/base.conf")))),
             ("rewrite-map-remote", AnyView(RewriteEditorSheet(edit: RewriteEdit.mapRemote(RewriteRulesTests.exchange, snapshot: core.readConfig(), path: "/Profiles/base.conf")))),
+            ("rewrite-jq", AnyView(RewriteEditorSheet(edit: RewriteEdit(entry: RewriteEntry(kind: .body, line: "http-response-jq ^https://a 'del(.ads)'")!, snapshot: core.readConfig(), path: core.configPath)))),
             ("rewrite-test", AnyView(RewriteTestSheet(sample: RewriteRulesTests.sample, result: (RewriteRulesTests.sample, RewriteRulesTests.result)))),
             ("profile-name", AnyView(ProfileNameSheet(action: .duplicate("base")) { _ in })),
             ("module-args", AnyView(ModuleArgumentsSheet(entry: ModuleEntry(name: "示例模块", location: "https://example.test/a.sgmodule", arguments: [("key", "value")]), status: nil) { _ in })),

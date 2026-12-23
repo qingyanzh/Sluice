@@ -67,9 +67,11 @@ final class RewritePageConfigTests: XCTestCase {
         let defaults = try XCTUnwrap(RewriteEntry(kind: .local, line: ".* data=hi"))
         XCTAssertEqual(defaults.dataType, "text"); XCTAssertEqual(defaults.status, "200")
         for raw in [".* data=hi, future=true", ".* data=one,data=two", ".* data=\"unterminated"] { XCTAssertNil(RewriteEntry(kind: .local, line: raw)) }
-        var invalid = defaults; invalid.data = "a\"b"
-        XCTAssertNotNil(invalid.problem)
-        invalid = defaults; invalid.status = "100"
+        // A quote is written in Surge's spelling, which can hold one.
+        var quoted = defaults; quoted.data = "a\"b"
+        XCTAssertNil(quoted.problem)
+        XCTAssertEqual(RewriteEntry(kind: .local, line: quoted.line)?.data, "a\"b")
+        var invalid = defaults; invalid.status = "100"
         XCTAssertNotNil(invalid.problem)
     }
 
