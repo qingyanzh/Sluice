@@ -107,7 +107,7 @@ struct ScriptsView: View {
                 }
                 .appHelp(script.name)
             },
-            CardColumn("condition", "条件", width: 180, min: 90, hide: 2) { script in
+            CardColumn("condition", "条件", width: 240, min: 90, hide: 2) { script in
                 Text(verbatim: script.condition.isEmpty ? DisplayFormat.none : script.condition).font(DS.code).foregroundStyle(script.condition.isEmpty ? DS.inkFaint : DS.ink2)
                     .lineLimit(1).truncationMode(.middle).appHelp(script.condition)
             },
