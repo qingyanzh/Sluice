@@ -42,6 +42,10 @@ const TYPE_AAAA: u16 = 28;
 
 const TYPE_OPT: u16 = 41;
 
+const TYPE_SVCB: u16 = 64;
+
+const TYPE_HTTPS: u16 = 65;
+
 const FAKE_TTL: u32 = 1;
 
 const STATIC_TTL: u32 = 60;
@@ -105,8 +109,8 @@ impl FakeDns {
 
     /// Answers a query received on the TUN. `[Host]` entries come first: static ones are
     /// answered as written, per-domain servers are asked for the real answer. Otherwise A
-    /// gets a fake address, AAAA gets nothing (so apps fall back to IPv4), and everything
-    /// else goes to the real upstream.
+    /// gets a fake address, AAAA, SVCB and HTTPS get nothing (so apps fall back to IPv4 and to
+    /// A), and everything else goes to the real upstream.
     pub async fn handle(&self, query: &[u8]) -> Option<Vec<u8>> {
         let router = current_router();
         self.handle_routed(query, router.as_deref()).await
@@ -122,7 +126,7 @@ impl FakeDns {
     async fn handle_routed_inner(&self, query: &[u8], router: Option<&crate::router::Router>) -> Option<Vec<u8>> {
         if let (Some(router), Some(q)) = (router, parse_question(query)) {
             let guard = router.guard();
-            if q.qtype == 65 && guard.config.ech && guard.config.local_dns && guard.domain_guard(&q.name).is_some() {
+            if q.qtype == TYPE_HTTPS && guard.config.ech && guard.config.local_dns && guard.domain_guard(&q.name).is_some() {
                 return Some(match https::answer(router, query, &q).await {
                     Ok(answer) => answer,
                     Err(error) => {
@@ -162,7 +166,10 @@ impl FakeDns {
                 privacy::fake_answer();
                 Some(build_response(query, &q, &[IpAddr::V4(ip)], FAKE_TTL))
             }
-            TYPE_AAAA => Some(build_response(query, &q, &[], FAKE_TTL)),
+            // SVCB and HTTPS records carry the server's real addresses as hints: an app that
+            // connects to one is seen by its address, and no rule on the name applies. With no
+            // record it asks for A and gets the fake one.
+            TYPE_AAAA | TYPE_SVCB | TYPE_HTTPS => Some(build_response(query, &q, &[], FAKE_TTL)),
             _ => match r.query(query).await {
                 Ok(resp) => Some(resp),
                 // The live egress servers: they follow a same-interface network change.

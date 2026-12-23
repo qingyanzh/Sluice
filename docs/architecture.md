@@ -101,6 +101,7 @@ Sluice 改动的系统状态（路由、隧道地址、DNS、转发、pf、系�
 | --- | --- | --- | --- |
 | Mac 对外表现的 IPv6 能力不超过真实网络：没有可用 IPv6（含只有路由没有地址）或配置关闭 IPv6 时，应用连 IPv6 立即得到“无路由” | `ipv6net`、`sysnet::Ipv6Routes`、系统扩展 `followIPv6` | `ipv6net::tests`、`sysnet::tests::ipv6_follows_the_network`、T-87 | 未做 |
 | 停止增强模式后，系统的路由、DNS、转发与开启前一致；内核或 netops 被强制结束时由另一方或下次启动还原 | `SystemGuard` 的 `Drop`、`privileged::Ledger::undo`、DNS 恢复记录 | T-13、T-16、T-86，`scripts/tun-check.sh after` | — |
+| 得到 fake IP 的域名不下发真实地址：SVCB/HTTPS 查询回答无记录（受守护且开启 ECH 时只下发去掉地址提示的记录），应用改查 A 记录，规则始终看到域名 | `FakeDns::handle_guarded` | `fake_answers` | — |
 | 任何连接都不发往 fake IP | `Router::refuse_fake_dial` | `router::destination::tests` | 计数在 `/v1/status` 的 `fake_ip.dial_refused`，应为 0 |
 | 受守护的流量不直连，经过的节点出口在允许范围内 | `Router::guard_route` / `guard_watch`、`Guard::audit`、`Guard::sweep` | `the_audit_and_the_routing_decision_agree`、T-56、T-73–T-75 | `audit`、`sweep` 每 4 秒 |
 | 维护中的 Held 路由与替换屏障始终保持 BLACKHOLE，接管路由没有 REJECT；查不到不能报告健康 | sysnet 的路由预期与 `audit_routes`；停止先撤销审计代次 | 故障/取消并发夹具、T-87 删除阻断路由恢复 | `self_checks.tunnel-routes`，失败为结构化问题 |

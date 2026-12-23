@@ -142,8 +142,11 @@ async fn fake_answers() {
     assert_eq!(f.alloc("www.google.com"), Ipv4Addr::new(198, 18, 0, 3));
     assert!(f.contains(Ipv4Addr::new(198, 19, 255, 1)));
     assert!(!f.contains(Ipv4Addr::new(198, 20, 0, 1)));
-    let resp = f.handle(&query("a.com", TYPE_AAAA)).await.unwrap();
-    assert_eq!(be16(&resp, 6), Some(0));
+    // An SVCB or HTTPS record names the real addresses: with one, an app went round its fake one.
+    for kind in [TYPE_AAAA, TYPE_SVCB, TYPE_HTTPS] {
+        let resp = f.handle(&query("a.com", kind)).await.unwrap();
+        assert_eq!((be16(&resp, 6), resp[3] & 0x0f), (Some(0), 0), "type {kind}: no record, and the name exists");
+    }
 }
 
 #[tokio::test]
