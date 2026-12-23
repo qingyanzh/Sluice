@@ -257,8 +257,11 @@ fn host_matching() {
     assert_eq!(h.lookup("corp.internal"), Some(&HostValue::Server(vec![Server::System])));
     assert_eq!(h.lookup("lan"), None);
     assert_eq!(h.lookup("example.org"), None);
-    for (name, value) in [("a.com", "1.2.3.4x"), ("a.com", "1.2.3"), ("a.com", "b.com, c.com"), ("a.com", ""), ("DOMAIN-SET:https://x.test/a", "1.2.3.4")] {
+    for (name, value) in [("a.com", "1.2.3.4x"), ("a.com", "1.2.3"), ("a.com", "b.com, c.com"), ("a.com", "")] {
         assert!(Hosts::parse(&[(name.into(), value.into())]).is_err(), "{name} = {value}");
+    }
+    for name in ["DOMAIN-SET:https://x.test/a", "example.com:443", "a.com/x"] {
+        assert!(Hosts::parse(&[(name.into(), "1.2.3.4".into())]).unwrap().is_empty(), "{name} is left out, with a notice");
     }
     let mut big = build_response(&query("big.example", TYPE_A), &parse_question(&query("big.example", TYPE_A)).unwrap(), &["192.0.2.1".parse().unwrap()], 60);
     big.extend(std::iter::repeat_n(0, 2000));

@@ -68,14 +68,20 @@ fn alias(value: &str) -> Result<HostValue> {
     Ok(HostValue::Alias(name.to_ascii_lowercase(), servers))
 }
 
+/// Whether a line can be for `name`. One with a port, a path or a rule set it cannot read is left
+/// out with a notice (`problem::of_config`): the rest of the profile works without it.
+pub fn is_host_name(name: &str) -> bool {
+    !name.contains([':', '/'])
+}
+
 impl Hosts {
     pub fn parse(entries: &[(String, String)]) -> Result<Self> {
         let mut hosts = Hosts::default();
         for (name, value) in entries {
             let name = name.trim().trim_end_matches('.').to_ascii_lowercase();
             let value = value.trim();
-            if name.contains([':', '/']) {
-                bail!("[Host] {name}: expected a host name; a rule set there takes server:<dns>");
+            if !is_host_name(&name) {
+                continue;
             }
             let v = if let Some(script) = value.strip_prefix("script:") {
                 anyhow::ensure!(!script.is_empty(), "DNS script name is empty");

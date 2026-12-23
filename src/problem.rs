@@ -65,6 +65,8 @@ codes! {
     // Rules with an option Sluice does not read; `subject` is the first, `other` its option,
     // `count` how many rules.
     RuleOptionIgnored = "rule.option_ignored",
+    // `[Host]` lines whose name is not one; `subject` is the first, `count` how many.
+    HostLineIgnored = "host.line_ignored",
     DnsServerRefused = "dns.server_refused",
     NetworkNotReady = "network.not_ready",
     // Enhanced mode could not start: the system has no default route (`sysnet`). Not
@@ -521,6 +523,10 @@ pub fn of_config(cfg: &crate::config::Config) -> Vec<Problem> {
     if let Some(first) = ignoring.first() {
         problems.push(Problem::new(Code::RuleOptionIgnored).about("rule", first.to_string()).other(first.ignored.join(", ")).count(ignoring.len()));
     }
+    let unusable: Vec<_> = cfg.hosts.iter().filter(|(name, _)| !crate::dns::is_host_name(name)).collect();
+    if let Some((first, _)) = unusable.first() {
+        problems.push(Problem::new(Code::HostLineIgnored).about("host", first).count(unusable.len()));
+    }
     problems
 }
 
@@ -653,6 +659,19 @@ mod tests {
         assert!(of("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n").is_empty());
         let found = of("IP-CIDR,10.0.0.0/8,DIRECT,no-reslove\nDOMAIN,a.test,REJECT,pre-matching\n");
         assert_eq!((found.len(), found[0].code, found[0].count, found[0].other.as_deref()), (1, Code::RuleOptionIgnored, Some(2), Some("no-reslove")));
+    }
+
+    /// They used to be kept and match nothing; refusing them stopped profiles that had worked.
+    #[test]
+    fn a_host_line_that_names_no_host_is_left_out_and_told() {
+        let text = "[Host]\nexample.com:443 = 1.2.3.4\na.test/x = 1.2.3.4\nfe80::1 = 1.2.3.4\nok.test = 5.6.7.8\n[Rule]\nFINAL,DIRECT\n";
+        let cfg = crate::config::Config::parse(text).unwrap();
+        let hosts = crate::dns::Hosts::parse(&cfg.hosts).unwrap();
+        assert!(hosts.lookup("ok.test").is_some() && hosts.lookup("example.com").is_none());
+        crate::router::Router::new(&cfg).unwrap();
+        let found = of_config(&cfg);
+        assert_eq!((found.len(), found[0].code, found[0].count), (1, Code::HostLineIgnored, Some(3)));
+        assert_eq!(found[0].subject.as_ref().map(|subject| subject.name.as_str()), Some("example.com:443"));
     }
 
     #[test]
