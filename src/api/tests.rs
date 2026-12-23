@@ -349,6 +349,33 @@ fn body_previews_are_decompressed_when_possible_and_say_what_they_are() {
     assert_eq!((value["size"].as_u64(), value["dropped"].as_bool()), (Some(900), Some(true)));
 }
 
+#[tokio::test]
+async fn a_rewrite_test_needs_the_token_and_a_whole_body() {
+    let cfg = crate::config::Config::parse("[URL Rewrite]\n^http://a\\.test/ _ reject\n[Rule]\nFINAL,DIRECT\n").unwrap();
+    let reloader = Reloader::start(crate::router::Router::new(&cfg).unwrap(), &cfg, "unused.conf");
+    let good = r#"{"url":"http://a.test/x"}"#;
+    for (token, length, body, expected) in [
+        ("wrong", good.len(), good, "401 Unauthorized"),
+        ("test-token", good.len(), good, "200 OK"),
+        ("test-token", 9, "{\"url\":1}", "400 Bad Request"),
+        ("test-token", 5 << 20, good, "413 Payload Too Large"),
+    ] {
+        let (mut client, socket) = tokio::io::duplex(64 * 1024);
+        let owner = reloader.clone();
+        let server = tokio::spawn(async move { handle_stream(socket, owner, Arc::new("test-token".into()), 6170).await });
+        let head = format!("POST /v1/rewrite/test HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Length: {length}\r\n\r\n");
+        client.write_all((head + body).as_bytes()).await.unwrap();
+        let mut raw = String::new();
+        client.read_to_string(&mut raw).await.unwrap();
+        server.await.unwrap().unwrap();
+        assert!(raw.starts_with(&format!("HTTP/1.1 {expected}")), "{raw}");
+        if expected == "200 OK" {
+            let result: serde_json::Value = serde_json::from_str(raw.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!((&result["answer"]["kind"], &result["steps"][0]["entry"]), (&"reject".into(), &r"^http://a\.test/ _ reject".into()));
+        }
+    }
+}
+
 /// Decrypted headers hold cookies and tokens, so this one GET needs the API token.
 #[tokio::test]
 async fn http_details_need_the_token_and_report_headers_in_order() {

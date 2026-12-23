@@ -69,8 +69,10 @@ fn inspected(prefix: &str) -> String {
     let record = crate::conns::recent().into_iter().rev().find(|r| r.url.as_deref().is_some_and(|url| url.starts_with(prefix)));
     let Some(exchange) = record.and_then(|r| crate::conns::http(r.id)) else { return "-".into() };
     let text = |capture: &crate::conns::BodyCapture| String::from_utf8_lossy(&capture.snapshot().bytes).into_owned();
+    let by: Vec<_> = exchange.rewrites.iter().map(|r| r.section).collect();
     format!(
-        "{} {:?} {:?} req={:?} resp={:?} {:?}",
+        "{}{} {:?} {:?} req={:?} resp={:?} {:?}",
+        if by.is_empty() { String::new() } else { format!("{} > ", by.join(", ")) },
         exchange.url,
         exchange.status,
         exchange.scripts.iter().map(|s| s.outcome.as_str()).collect::<Vec<_>>(),
@@ -107,29 +109,68 @@ fn post(url: &str) -> Request<Body> {
 
 #[tokio::test]
 async fn a_rewrite_or_a_local_file_answers_without_an_origin() {
-    assert_eq!(ask(REWRITES, ["", ""], get("http://u1.example/found")).await, ["302 location=http://to.example/x | ", "-"], "found");
-    assert_eq!(ask(REWRITES, ["", ""], get("http://u2.example/gone")).await, ["404 content-length=0 | ", "-"], "gone");
-    assert_eq!(ask(REWRITES, ["", ""], head("http://u3.example/image")).await, ["200 content-length=43 content-type=image/gif | ", "-"], "image head");
-    assert_eq!(ask(REWRITES, ["", ""], get("http://u4.example/dict")).await, ["200 content-length=2 content-type=application/json | {}", "-"], "dict");
+    assert_eq!(
+        ask(REWRITES, ["", ""], get("http://u1.example/found")).await,
+        ["302 location=http://to.example/x | ", r#"URL Rewrite > http://u1.example/found Some(302) [] req="" resp="" None"#],
+        "found"
+    );
+    assert_eq!(
+        ask(REWRITES, ["", ""], get("http://u2.example/gone")).await,
+        ["404 content-length=0 | ", r#"URL Rewrite > http://u2.example/gone Some(404) [] req="" resp="" None"#],
+        "gone"
+    );
+    assert_eq!(
+        ask(REWRITES, ["", ""], head("http://u3.example/image")).await,
+        ["200 content-length=43 content-type=image/gif | ", r#"URL Rewrite > http://u3.example/image Some(200) [] req="" resp="" None"#],
+        "image head"
+    );
+    assert_eq!(
+        ask(REWRITES, ["", ""], get("http://u4.example/dict")).await,
+        ["200 content-length=2 content-type=application/json | {}", r#"URL Rewrite > http://u4.example/dict Some(200) [] req="" resp="{}" None"#],
+        "dict"
+    );
     assert_eq!(
         ask(REWRITES, ["", ""], get("http://u5.example/old")).await,
         [
             r#"200 content-length=25 server=origin | origin GET /new ["host"] "#,
-            r#"http://u5.example/new Some(200) [] req="" resp="origin GET /new [\"host\"] " None"#
+            r#"URL Rewrite > http://u5.example/new Some(200) [] req="" resp="origin GET /new [\"host\"] " None"#
         ],
         "old"
     );
     assert_eq!(
         ask(LOCAL, ["", ""], get("http://l1.example/text")).await,
-        ["200 content-length=5 content-type=text/plain x-added=yes x-local=1 | hello", "-"],
+        [
+            "200 content-length=5 content-type=text/plain x-added=yes x-local=1 | hello",
+            r#"Map Local > http://l1.example/text Some(200) [] req="" resp="hello" None"#
+        ],
         "local"
     );
     assert_eq!(
         ask(LOCAL, ["", ""], head("http://l2.example/text")).await,
-        ["200 content-length=5 content-type=text/plain x-added=yes x-local=1 | ", "-"],
+        ["200 content-length=5 content-type=text/plain x-added=yes x-local=1 | ", r#"Map Local > http://l2.example/text Some(200) [] req="" resp="" None"#],
         "local head"
     );
-    assert_eq!(ask(LOCAL, ["", ""], get("http://l3.example/none")).await, ["204 x-added=yes | ", "-"], "local none");
+    assert_eq!(
+        ask(LOCAL, ["", ""], get("http://l3.example/none")).await,
+        ["204 x-added=yes | ", r#"Map Local > http://l3.example/none Some(204) [] req="" resp="" None"#],
+        "local none"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_given_here_is_listed_with_its_entry_and_no_route() {
+    let config = format!("[URL Rewrite]\n^http://a1\\.example/(.*) http://a2.example/$1 header\nenabled=false . _ reject\n{LOCAL}");
+    let session = session(&config, ["", ""], "a1.example", 80);
+    let response = session.forward(post("http://a1.example/text")).await.unwrap();
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "hello");
+    let record = crate::conns::recent().into_iter().rev().find(|r| r.url.as_deref() == Some("http://a2.example/text")).unwrap();
+    assert_eq!((record.rule.as_str(), record.outbound.as_str(), record.target.as_str()), ("Map Local", "LOCAL-ANSWER", "a2.example:80"));
+    assert!(record.remote.address.is_none() && record.traffic.rates().is_none(), "nothing was dialled, and it is over");
+    let exchange = crate::conns::http(record.id).unwrap();
+    assert_eq!(exchange.rewrites.iter().map(|r| r.entry.split(' ').next().unwrap()).collect::<Vec<_>>(), ["^http://a1\\.example/(.*)", "/text"]);
+    // The upload was not read: it is not taken for an empty one.
+    let body = exchange.request_body.snapshot();
+    assert_eq!((body.total, body.dropped), (2, true));
 }
 
 #[tokio::test]

@@ -10,10 +10,34 @@
 //! [Body Rewrite]
 //! http-response ^https://example\.com/ "Example Domain" "Sluice Domain"
 //! ```
+//!
+//! An entry written after `enabled=false` is kept and checked but not used. The switch leads the
+//! line because a header's value runs to the end of it; `[Map Local]`, whose entries have named
+//! options, takes `enabled=false` as one of them, as scripts and modules do.
 
 use anyhow::{anyhow, bail, Result};
 use http::{HeaderMap, HeaderName, HeaderValue};
 use regex::Regex;
+
+/// An entry as the profile writes it, which is how a record or a test names it, and its switch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub line: String,
+    pub enabled: bool,
+}
+
+impl Entry {
+    /// Takes a leading `enabled=true|false` off `line`.
+    fn split(line: &str) -> (Self, &str) {
+        let word = line.split_whitespace().next().unwrap_or_default();
+        let (enabled, rest) = match word.strip_prefix("enabled=") {
+            Some("false") => (false, line.trim_start()[word.len()..].trim_start()),
+            Some("true") => (true, line.trim_start()[word.len()..].trim_start()),
+            _ => (true, line),
+        };
+        (Entry { line: line.to_string(), enabled }, rest)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UrlAction {
@@ -26,6 +50,7 @@ pub enum UrlAction {
 
 #[derive(Debug, Clone)]
 pub struct UrlRewrite {
+    pub entry: Entry,
     pub re: Regex,
     pub replacement: String,
     pub action: UrlAction,
@@ -40,6 +65,7 @@ pub enum HeaderOp {
 
 #[derive(Debug, Clone)]
 pub struct HeaderRewrite {
+    pub entry: Entry,
     pub response: bool,
     pub re: Regex,
     pub op: HeaderOp,
@@ -47,6 +73,7 @@ pub struct HeaderRewrite {
 
 #[derive(Debug, Clone)]
 pub struct BodyRewrite {
+    pub entry: Entry,
     pub response: bool,
     pub re: Regex,
     pub pairs: Vec<(Regex, String)>,
@@ -167,8 +194,20 @@ fn direction(t: &mut Vec<String>) -> bool {
 }
 
 impl UrlRewrite {
+    /// What it makes of a URL it matches.
+    pub fn outcome(&self, url: &str) -> UrlOutcome {
+        let to = self.re.replace(url, self.replacement.as_str()).into_owned();
+        match self.action {
+            UrlAction::Found => UrlOutcome::Redirect(302, to),
+            UrlAction::TempRedirect => UrlOutcome::Redirect(307, to),
+            UrlAction::Reject(how) => UrlOutcome::Reject(how),
+            UrlAction::Header => UrlOutcome::Rewritten(to),
+        }
+    }
+
     pub fn parse(line: &str) -> Result<Self> {
-        let t = tokens(line)?;
+        let (entry, text) = Entry::split(line);
+        let t = tokens(text)?;
         let [re, replacement, kind] = t.as_slice() else { bail!("expected `regex replacement 302|307|reject|header`") };
         let kind = kind.to_ascii_lowercase();
         let action = match kind.as_str() {
@@ -180,13 +219,35 @@ impl UrlRewrite {
                 None => bail!("unknown URL rewrite type {k:?} (302, 307, header, reject, reject-200, reject-img, reject-dict or reject-array)"),
             },
         };
-        Ok(UrlRewrite { re: regex(re)?, replacement: replacement.clone(), action })
+        Ok(UrlRewrite { entry, re: regex(re)?, replacement: replacement.clone(), action })
+    }
+}
+
+impl HeaderOp {
+    pub fn apply(&self, headers: &mut HeaderMap) {
+        let pair = |n: &str, v: &str| Some((HeaderName::from_bytes(n.as_bytes()).ok()?, HeaderValue::from_str(v).ok()?));
+        match self {
+            HeaderOp::Add(n, v) => {
+                if let Some((n, v)) = pair(n, v) {
+                    headers.append(n, v);
+                }
+            }
+            HeaderOp::Del(n) => {
+                headers.remove(n.as_str());
+            }
+            HeaderOp::Replace(n, v) => {
+                if let Some((n, v)) = pair(n, v).filter(|(n, _)| headers.contains_key(n)) {
+                    headers.insert(n, v);
+                }
+            }
+        }
     }
 }
 
 impl HeaderRewrite {
     pub fn parse(line: &str) -> Result<Self> {
-        let mut t = tokens(line)?;
+        let (entry, text) = Entry::split(line);
+        let mut t = tokens(text)?;
         let response = direction(&mut t);
         if t.len() < 3 {
             bail!("expected `[http-request|http-response] regex header-add|header-del|header-replace name [value]`");
@@ -203,19 +264,26 @@ impl HeaderRewrite {
         if let HeaderOp::Add(_, v) | HeaderOp::Replace(_, v) = &op {
             HeaderValue::from_str(v).map_err(|_| anyhow!("bad header value {v:?}"))?;
         }
-        Ok(HeaderRewrite { response, re, op })
+        Ok(HeaderRewrite { entry, response, re, op })
     }
 }
 
 impl BodyRewrite {
     pub fn parse(line: &str) -> Result<Self> {
-        let mut t = tokens(line)?;
+        let (entry, text) = Entry::split(line);
+        let mut t = tokens(text)?;
         let response = direction(&mut t);
         if t.len() < 3 || t.len() % 2 == 0 {
             bail!("expected `http-request|http-response url-regex pattern replacement [pattern replacement...]`");
         }
         let pairs = t[1..].chunks(2).map(|p| Ok((regex(&p[0])?, p[1].clone()))).collect::<Result<_>>()?;
-        Ok(BodyRewrite { response, re: regex(&t[0])?, pairs })
+        Ok(BodyRewrite { entry, response, re: regex(&t[0])?, pairs })
+    }
+}
+
+impl BodyRewrite {
+    pub fn apply(&self, text: String) -> String {
+        self.pairs.iter().fold(text, |text, (re, to)| re.replace_all(&text, to.as_str()).into_owned())
     }
 }
 
@@ -224,53 +292,42 @@ impl Rewrites {
         self.url.is_empty() && self.header.is_empty() && self.body.is_empty() && self.local.is_empty()
     }
 
-    /// The first matching `[URL Rewrite]` decides.
+    /// The `[URL Rewrite]` entries that match, in order. The first decides.
+    pub fn url_matches<'a, 'u>(&'a self, url: &'u str) -> impl Iterator<Item = &'a UrlRewrite> + use<'a, 'u> {
+        self.url.iter().filter(move |r| r.re.is_match(url))
+    }
+
     pub fn rewrite_url(&self, url: &str) -> UrlOutcome {
-        let Some(r) = self.url.iter().find(|r| r.re.is_match(url)) else { return UrlOutcome::Pass };
-        let to = r.re.replace(url, r.replacement.as_str()).into_owned();
-        match r.action {
-            UrlAction::Found => UrlOutcome::Redirect(302, to),
-            UrlAction::TempRedirect => UrlOutcome::Redirect(307, to),
-            UrlAction::Reject(r) => UrlOutcome::Reject(r),
-            UrlAction::Header => UrlOutcome::Rewritten(to),
-        }
+        self.url_matches(url).next().map_or(UrlOutcome::Pass, |r| r.outcome(url))
+    }
+
+    /// The `[Map Local]` entries that match, in order. The first answers.
+    pub fn local_matches<'a, 'u>(&'a self, url: &'u str) -> impl Iterator<Item = &'a crate::map_local::MapLocal> + use<'a, 'u> {
+        self.local.iter().filter(move |map| map.matches(url))
+    }
+
+    /// The header rewrites that apply in this direction, in order.
+    pub fn header_matches<'a, 'u>(&'a self, response: bool, url: &'u str) -> impl Iterator<Item = &'a HeaderRewrite> + use<'a, 'u> {
+        self.header.iter().filter(move |r| r.response == response && r.re.is_match(url))
     }
 
     /// Applies every matching header rewrite for this direction, in order.
     pub fn rewrite_headers(&self, response: bool, url: &str, headers: &mut HeaderMap) {
-        for r in self.header.iter().filter(|r| r.response == response && r.re.is_match(url)) {
-            match &r.op {
-                HeaderOp::Add(n, v) => {
-                    if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(n.as_bytes()), HeaderValue::from_str(v)) {
-                        headers.append(n, v);
-                    }
-                }
-                HeaderOp::Del(n) => {
-                    headers.remove(n.as_str());
-                }
-                HeaderOp::Replace(n, v) => {
-                    if let (Ok(n), Ok(v)) = (HeaderName::from_bytes(n.as_bytes()), HeaderValue::from_str(v)) {
-                        if headers.contains_key(&n) {
-                            headers.insert(n, v);
-                        }
-                    }
-                }
-            }
-        }
+        self.header_matches(response, url).for_each(|r| r.op.apply(headers));
+    }
+
+    /// The body rewrites that apply in this direction, in order.
+    pub fn body_matches<'a, 'u>(&'a self, response: bool, url: &'u str) -> impl Iterator<Item = &'a BodyRewrite> + use<'a, 'u> {
+        self.body.iter().filter(move |r| r.response == response && r.re.is_match(url))
     }
 
     pub fn has_body(&self, response: bool, url: &str) -> bool {
-        self.body.iter().any(|r| r.response == response && r.re.is_match(url))
+        self.body_matches(response, url).next().is_some()
     }
 
     pub fn rewrite_body(&self, response: bool, url: &str, body: &[u8]) -> Vec<u8> {
-        let mut text = String::from_utf8_lossy(body).into_owned();
-        for r in self.body.iter().filter(|r| r.response == response && r.re.is_match(url)) {
-            for (re, rep) in &r.pairs {
-                text = re.replace_all(&text, rep.as_str()).into_owned();
-            }
-        }
-        text.into_bytes()
+        let text = String::from_utf8_lossy(body).into_owned();
+        self.body_matches(response, url).fold(text, |text, r| r.apply(text)).into_bytes()
     }
 }
 
@@ -363,5 +420,22 @@ mod tests {
         assert!(!rw.has_body(false, "https://e.test/"));
         assert_eq!(rw.rewrite_body(true, "https://e.test/", b"<h1>Example Domain foo</h1>"), b"<h1>Sluice Domain bar</h1>");
         assert!(BodyRewrite::parse("http-response ^a only").is_err());
+    }
+
+    #[test]
+    fn a_switched_off_entry_is_read_and_older_lines_keep_their_meaning() {
+        for line in ["enabled=false ^a b 302", "enabled=false  ^a _ reject"] {
+            let r = UrlRewrite::parse(line).unwrap();
+            assert_eq!((r.entry.enabled, r.entry.line.as_str(), r.re.as_str()), (false, line, "^a"));
+        }
+        assert!(UrlRewrite::parse("enabled=true ^a b 302").unwrap().entry.enabled);
+        assert!(!HeaderRewrite::parse("enabled=false http-response ^a header-del Server").unwrap().entry.enabled);
+        assert!(!BodyRewrite::parse("enabled=false http-request ^a b c").unwrap().entry.enabled);
+        // The words belong to the value here, as they always did.
+        let header = HeaderRewrite::parse("^a header-add Cookie a=1; enabled=false").unwrap();
+        assert!(header.entry.enabled);
+        assert_eq!(header.op, HeaderOp::Add("Cookie".into(), "a=1; enabled=false".into()));
+        // A switched-off entry is still checked.
+        assert!(UrlRewrite::parse("enabled=false ^a b 301").is_err());
     }
 }

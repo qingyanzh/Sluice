@@ -616,3 +616,13 @@ fn errors_name_the_line() {
     let err = Config::parse("[Proxy]\nA = vless, h, 1\n").unwrap_err();
     assert!(format!("{err:#}").contains("line 2"));
 }
+
+#[test]
+fn a_switched_off_rewrite_takes_no_part_and_leaves_no_file_to_read() {
+    let text =
+        "[URL Rewrite]\nenabled=false . _ reject\n[Header Rewrite]\nenabled=false . header-del Cookie\n[Body Rewrite]\nenabled=false http-response . a b\n\
+        [Map Local]\n. data-type=file, data=/nowhere/gone.txt, enabled=false\n[Rule]\nFINAL,DIRECT\n";
+    let cfg = Config::parse(text).unwrap();
+    assert!(cfg.rewrites.is_empty());
+    assert!(Config::parse("[URL Rewrite]\nenabled=false ( _ reject\n").is_err());
+}
