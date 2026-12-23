@@ -64,8 +64,9 @@ struct DNSSettingsView: View {
             var draft = core.formDraft("dns") ?? [:]
             draft[key] = value
             if refused?.field == key { refused = nil }
-            // Back to what is saved: no longer a change.
-            if DNSGeneralSettings.keys.allSatisfy({ (draft[$0] ?? saved[$0]) == saved[$0] }) { core.setFormDraft("dns", nil) }
+            // Back to what is saved: no longer a change. Not while a save is under way, which is
+            // about to replace what is saved.
+            if !saving, DNSGeneralSettings.keys.allSatisfy({ (draft[$0] ?? saved[$0]) == saved[$0] }) { core.setFormDraft("dns", nil) }
             else { core.setFormDraft("dns", draft) }
         })
     }
@@ -135,14 +136,14 @@ struct DNSSettingsView: View {
 
     private func save() {
         // The profile as it is on disk now, never a copy this view read earlier.
-        let snapshot = core.readConfig()
+        let snapshot = core.readConfig(), path = core.configPath
         let next = edited
         if let problem = next.problem { error = problem; return }
         saving = true; error = nil; refused = nil
         Task {
             error = await core.saveConfig(next.applied(to: snapshot), expected: snapshot, undo: .named("修改 DNS 设置"))
             saving = false
-            if error == nil { core.setFormDraft("dns", nil) }
+            if error == nil { core.formSaved("dns", path: path) { next[$0] } }
             // Not written: beside the field at fault, which takes the keyboard.
             if let raw = error, core.readConfig() == snapshot, let field = next.field(refusedBy: raw), Self.fields.contains(where: { $0.0 == field }) {
                 let notice = NoticeCatalog.explain(raw)

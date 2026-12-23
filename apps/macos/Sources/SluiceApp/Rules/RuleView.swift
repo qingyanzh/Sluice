@@ -778,7 +778,7 @@ struct LocalRulesSheet: View {
             SheetHeader(icon: Symbols.rule, title: "批量编辑规则",
                         detail: managed ? L("来源规则在原位置载入。此处编辑本地规则：位于来源规则之前的优先匹配，之后的在来源规则均未匹配时匹配") : L("自上而下匹配，命中第一条即停止"),
                         trailing: String(format: L("%d 条"), StructuredConfig(text).rules.count))
-            StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity)
+            StructuredConfigEditors(text: $text, section: "Rule").frame(maxHeight: .infinity).disabled(saving)
             SheetFooter(error: error, primary: saving ? "正在保存…" : "保存", enabled: !saving && text != original, cancel: { dismiss() }, action: save)
         }
         .resizableSheet(width: 900, minWidth: 720, minHeight: 520, idealHeight: 660).interactiveDismissDisabled(saving)

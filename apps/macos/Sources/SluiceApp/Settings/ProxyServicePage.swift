@@ -222,17 +222,21 @@ struct ProxyServicePage: View {
     }
 
     static let draftPage = "service"
-    private func keepDraft() {
-        guard changes > 0 else { core.setFormDraft(Self.draftPage, nil); return }
-        var draft = lan.draft(over: saved)
-        if httpPort != currentPorts.0 { draft["http-port"] = httpPort }
-        if socksPort != currentPorts.1 { draft["socks-port"] = socksPort }
-        core.setFormDraft(Self.draftPage, draft)
+    private var draft: [String: String] {
+        Self.typedSince(lan, ports: [httpPort, socksPort], saved: saved, savedPorts: [currentPorts.0, currentPorts.1])
     }
+    /// The settings on the page that differ from the saved ones, as its draft keeps them.
+    static func typedSince(_ lan: LanSettings, ports: [String], saved: LanSettings, savedPorts: [String]) -> [String: String] {
+        var draft = lan.draft(over: saved)
+        for (key, port, saved) in [("http-port", ports[0], savedPorts[0]), ("socks-port", ports[1], savedPorts[1])] where port != saved { draft[key] = port }
+        return draft
+    }
+    private func keepDraft() { core.setFormDraft(Self.draftPage, changes > 0 ? draft : nil) }
     private func revert() { core.setFormDraft(Self.draftPage, nil); load() }
 
     private func save() {
         if let problem = lan.problem ?? portProblem { error = problem; return }
+        let path = core.configPath, sentPorts = [httpPort, socksPort], sent = draft
         let ports = [("http-listen", core.summary.httpListen, httpPort), ("socks5-listen", core.summary.socksListen, socksPort)]
         let next = lan
         busy = true
@@ -242,7 +246,11 @@ struct ProxyServicePage: View {
                 guard let listen, let (host, old) = SystemProxy.split(listen), String(old) != port else { return nil }
                 return (key, "\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(port)")
             })
-            if error == nil { saved = next; (httpPort, socksPort) = currentPorts; core.setFormDraft(Self.draftPage, nil) }
+            guard error == nil else { return }
+            guard core.configPath == path else { core.formSaved(Self.draftPage, path: path) { sent[$0] }; return }
+            let left = Self.typedSince(lan, ports: [httpPort, socksPort], saved: next, savedPorts: sentPorts)
+            core.setFormDraft(Self.draftPage, left.isEmpty ? nil : left)
+            load()
         }
     }
 }

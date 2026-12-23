@@ -74,6 +74,7 @@ struct EgressGuardEditor: View {
             footer
         }
         .frame(width: 620)
+        .disabled(saving).interactiveDismissDisabled(saving)
         .background(DS.sheet).environment(\.onCard, true)
         .motion(DS.spring, value: entry.expect.isEmpty)
         // A new guard whose allowed exits are all of one family leaves over that family, until

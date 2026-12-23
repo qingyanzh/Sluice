@@ -5,6 +5,36 @@ import XCTest
 /// pages keep with `FormSaveRow` and `Core.formDrafts`: what is compared is the value as it would
 /// be written, so opening an entry and settling it into the form is no change.
 @MainActor final class EditedFormTests: XCTestCase {
+    /// Typed while the page saved, or saved while another profile came into use: what was saved is
+    /// no draft any more, what was typed since is, and only in its own profile.
+    @MainActor func testADraftKeepsWhatWasTypedDuringTheSave() throws {
+        let suite = "EditedFormTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let core = Core(defaults: defaults, profilesDirectory: FileManager.default.temporaryDirectory.appendingPathComponent(suite), discoverExisting: false)
+        core.configPath = "/a.conf"
+        let sent = ["dns-server": "1.1.1.1", "fake-ip-range": "10.0.0.0/8"]
+        core.setFormDraft("dns", sent.merging(["dns-server": "1.1.1.1, 8.8.8.8", "dns-ipv6": ""]) { $1 })
+        core.configPath = "/b.conf"
+        core.setFormDraft("dns", ["dns-server": "9.9.9.9"])
+        core.formSaved("dns", path: "/a.conf") { sent[$0] ?? "true" }
+        XCTAssertEqual(core.formDraft("dns"), ["dns-server": "9.9.9.9"], "another profile's draft")
+        core.configPath = "/a.conf"
+        XCTAssertEqual(core.formDraft("dns"), ["dns-server": "1.1.1.1, 8.8.8.8", "dns-ipv6": ""])
+        core.formSaved("dns", path: "/a.conf") { core.formDraft("dns")?[$0] }
+        XCTAssertNil(core.formDraft("dns"))
+    }
+
+    @MainActor func testTheProxyPageKeepsWhatWasTypedDuringTheSave() {
+        var sent = LanSettings(), now = LanSettings()
+        sent.allowLan = true; sent.user = "a"; sent.password = "b"
+        now = sent
+        XCTAssertEqual(ProxyServicePage.typedSince(now, ports: ["1", "2"], saved: sent, savedPorts: ["1", "2"]), [:])
+        now.user = "ab"; now.allowLan = false
+        XCTAssertEqual(ProxyServicePage.typedSince(now, ports: ["1", "3"], saved: sent, savedPorts: ["1", "2"]),
+                       ["user": "ab", "allow-lan": "false", "socks-port": "3"], "a value put back is a change too")
+    }
+
     func testSaveWaitsForAChangeThatChecks() {
         XCTAssertFalse(EditedForm.canSave("a", opened: "a", isNew: false, valid: true), "Nothing changed yet")
         XCTAssertTrue(EditedForm.canSave("b", opened: "a", isNew: false, valid: true))
