@@ -360,17 +360,20 @@ static BOUND_SCOPED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(V
 
 /// Enhanced mode's /1 routes would otherwise win the lookup for a socket bound to another
 /// interface (a VPN's `utun`) and the kernel would refuse it. Adds a default route scoped to
-/// `iface` once, if it has none.
+/// `iface` when it has none.
 pub fn ensure_bound_scoped_default(iface: &str) -> Result<()> {
-    let mut added = BOUND_SCOPED.lock();
-    if added.iter().any(|i| i == iface) {
-        return Ok(());
-    }
-    let table = sh("netstat", &["-rn", "-f", "inet"])?;
+    bound_scoped_default(iface, &mut BOUND_SCOPED.lock(), &mut |program, args| sh(program, args))
+}
+
+/// Reads the table each time: a VPN that reconnects brings its interface back without the route.
+fn bound_scoped_default(iface: &str, added: &mut Vec<String>, run: &mut Run) -> Result<()> {
+    let table = run("netstat", &["-rn", "-f", "inet"])?;
     if !has_scoped_default(&table, iface) {
-        sh("route", &["-n", "add", "-ifscope", iface, "-net", "default", "-interface", iface])?;
+        run("route", &["-n", "add", "-ifscope", iface, "-net", "default", "-interface", iface])?;
         info!("added default route scoped to {iface} for a DIRECT policy bound to it");
-        added.push(iface.to_string());
+        if !added.iter().any(|known| known == iface) {
+            added.push(iface.to_string());
+        }
     }
     Ok(())
 }
@@ -395,6 +398,45 @@ fn delete_routes(commands: &[Vec<String>]) {
 static PINNED: parking_lot::Mutex<Option<(String, Option<std::net::IpAddr>)>> = parking_lot::Mutex::new(None);
 
 type Run<'a> = dyn FnMut(&str, &[&str]) -> Result<String> + 'a;
+
+/// `tun-excluded-routes` in place: they name the router, so another network leaves them pointing
+/// at one that is not there, and losing the link removes them.
+struct Excluded4 {
+    nets: Vec<String>,
+    /// The router they were last put through; `None` when that did not finish.
+    gateway: Option<IpAddr>,
+    cancelled: Arc<AtomicBool>,
+}
+
+static EXCLUDED4: parking_lot::Mutex<Option<Excluded4>> = parking_lot::Mutex::new(None);
+
+impl Excluded4 {
+    /// Puts the routes through `gateway` when they are not. `lost`: the interface's own route had
+    /// gone, and these with it.
+    fn follow(&mut self, gateway: IpAddr, lost: bool, run: &mut Run) {
+        if self.gateway == Some(gateway) && !lost {
+            return;
+        }
+        self.gateway = None;
+        let via = gateway.to_string();
+        let mut done = true;
+        for net in &self.nets {
+            if self.cancelled.load(Ordering::Acquire) {
+                return;
+            }
+            // Already gone with the link, or still through the old router.
+            let _ = run("route", &["-n", "delete", "-net", net]);
+            if let Err(e) = run("route", &["-n", "add", "-net", net, &via]) {
+                warn!("tun-excluded-routes: {net} through {via}: {e:#}");
+                done = false;
+            }
+        }
+        if done {
+            info!("tun-excluded-routes now through {via}");
+            self.gateway = Some(gateway);
+        }
+    }
+}
 
 /// What a network change means for a running enhanced mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -453,6 +495,11 @@ pub fn refresh_pinned() -> Option<NetworkVerdict> {
                 warn!("could not re-point the scoped default route: {e:#}");
                 return Some(NetworkVerdict::Restart);
             }
+        }
+    }
+    if let Some(gateway) = physical.router.filter(|router| router.is_ipv4() && physical.interface == PINNED.lock().as_ref().map_or("", |(iface, _)| iface)) {
+        if let Some(excluded) = EXCLUDED4.lock().as_mut() {
+            excluded.follow(gateway, !present, &mut |program, args| sh(program, args));
         }
     }
     // IPv6 follows the network on the same interface, both ways, without a restart.
@@ -679,12 +726,21 @@ impl SystemGuard {
             guard.routes.push(net.to_string());
         }
         if !plan.excluded4.is_empty() {
-            let gateway = default_gateway().ok_or_else(|| anyhow!("tun-excluded-routes needs an IPv4 default gateway"))?;
+            // The physical network's router; the system's default may be another VPN's.
+            let gateway = PINNED
+                .lock()
+                .as_ref()
+                .and_then(|(_, router)| *router)
+                .filter(IpAddr::is_ipv4)
+                .or_else(|| default_gateway()?.parse().ok())
+                .ok_or_else(|| anyhow!("tun-excluded-routes needs an IPv4 default gateway"))?;
+            let via = gateway.to_string();
             for net in &plan.excluded4 {
                 check_startup()?;
-                sh("route", &["-n", "add", "-net", net, &gateway])?;
+                sh("route", &["-n", "add", "-net", net, &via])?;
                 guard.excluded_routes4.push(net.clone());
             }
+            *EXCLUDED4.lock() = Some(Excluded4 { nets: plan.excluded4.clone(), gateway: Some(gateway), cancelled: guard.reclaim_cancelled.clone() });
         }
         check_startup()?;
         start_ipv6(tun, egress, plan)?;
@@ -709,6 +765,8 @@ impl Drop for SystemGuard {
         self.reclaim_cancelled.store(true, Ordering::Release);
         let _reclaim = ROUTE_RECLAIM.lock();
         *PINNED.lock() = None;
+        // Waits for the command a network change is running; its deletes come after that.
+        *EXCLUDED4.lock() = None;
         *OWNED_ROUTES.lock() = None;
         *OWNED_DNS.lock() = None;
         crate::capability::record_check("system-dns", 0, 0, 0, 0);
