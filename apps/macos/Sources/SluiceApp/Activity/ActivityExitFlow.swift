@@ -228,6 +228,12 @@ enum ExitReading {
             return route(plain) ?? nodeName(exit)
         }
     }
+    /// `line` where it adds to the name: an exit known only by its node's name is not named twice.
+    static func subtitle(_ exit: ExitFlowModel.Exit) -> String? {
+        let line = line(exit)
+        // Compared with the same spaces: a route's are unbreakable, a title's are not.
+        return unbroken(line) == unbroken(title(exit)) ? nil : line
+    }
     /// The core's names for what this row stands for: its node, or every folded one.
     static func nodes(_ exit: ExitFlowModel.Exit) -> [String] {
         if case .folded = exit.kind { exit.foldedIDs } else { [exit.id] }

@@ -101,7 +101,8 @@ struct ExitList: View {
         .accessibilityHidden(true)
     }
 
-    /// An exit nothing goes through and nothing is wrong with: kept in its place, faded, so the
+    /// An exit nothing goes through and nothing is wrong with: kept in its place, its figures and
+    /// bar faded (its name is still what one looks for), so the
     /// list does not jump as traffic comes and goes (leaving it out moved the rest).
     private func idle(_ exit: ExitFlowModel.Exit) -> Bool {
         let apps = leaving(exit)
@@ -137,11 +138,11 @@ struct ExitList: View {
                 speed(exit).frame(width: ExitColumns.speed, alignment: .trailing)
             }
             .font(DS.body).foregroundStyle(DS.ink).monospacedDigit().lineLimit(1)
+            .opacity(idle(exit) ? 0.5 : 1)
             .allowsHitTesting(false)
         }
         .padding(.horizontal, DS.cardPadding)
         .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
-        .opacity(idle(exit) ? 0.5 : 1)
         // The whole row chooses the exit; the apps in front of it choose themselves.
         .background {
             Button { pick(.exit(exit.id)) } label: {
@@ -182,7 +183,9 @@ struct ExitList: View {
                 }
                 title.truncationMode(.middle)
             }
-            Text(verbatim: ExitReading.line(exit)).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+            if let line = ExitReading.subtitle(exit) {
+                Text(verbatim: line).font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(1).truncationMode(.middle)
+            }
         }
     }
 
@@ -259,8 +262,9 @@ struct ExitList: View {
 
     // MARK: apps
 
-    /// The apps' icons, at most three places: past three the last is a count that opens the panel.
-    /// Their names follow where the card has the room.
+    /// The apps' icons, at most three places, their names where the card has the room, then how
+    /// many are left out, which opens the panel. The count is in words; only between two icons and
+    /// the column's edge, where no words fit, is it “+3”.
     @ViewBuilder private func apps(_ exit: ExitFlowModel.Exit, columns: ExitColumns) -> some View {
         let all = leaving(exit)
         let count = all.named.count + all.folded
@@ -268,13 +272,18 @@ struct ExitList: View {
         let more = count - shown
         HStack(spacing: 4) {
             ForEach(all.named.prefix(shown), id: \.app.id) { item in chip(item.app, blocked: item.blocked) }
-            if more > 0 {
-                Button { showConnections() } label: { Text(verbatim: "+\(more)").font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit() }
-                    .buttonStyle(.plain).appHelp(L("在面板中查看全部活动连接"))
-            }
             if columns.named, !all.named.isEmpty {
                 Text(verbatim: all.named.prefix(shown).map { ExitApp.name($0.app) }.joined(separator: L("、")))
                     .font(DS.body).foregroundStyle(DS.ink2).lineLimit(1).padding(.leading, 4).allowsHitTesting(false)
+            }
+            if more > 0 {
+                let words = shown > 0 ? Localization.count("其他 %lld 个应用", more) : Localization.count("%lld 个应用", more)
+                Button { showConnections() } label: {
+                    Text(verbatim: shown > 0 && !columns.named ? "+\(more)" : words)
+                        .font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit().lineLimit(1).fixedSize()
+                }
+                .buttonStyle(.plain).padding(.leading, columns.named && shown > 0 ? 4 : 0).accessibilityLabel(Text(verbatim: words))
+                .appHelp(words + "\n" + L("在面板中查看全部活动连接"))
             }
         }
     }

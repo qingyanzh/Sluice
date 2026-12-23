@@ -121,11 +121,12 @@ struct TrafficChart: View {
     private func draw(in context: inout GraphicsContext, size: CGSize, scale: (top: Double, lines: [Double])) {
         let plot = Self.plot(size.width), hovered = slot(at: pointer, plot: plot)
         let height = size.height
-        func y(_ value: Double) -> CGFloat { height - height * value / scale.top }
+        // Half a line kept above the top line, whose own words are centred on it as the others' are.
+        func y(_ value: Double) -> CGFloat { height - (height - 8) * value / scale.top }
         for line in scale.lines {
             context.fill(Path(CGRect(x: 0, y: y(line), width: plot, height: 1)), with: .color(DS.hairline))
             context.draw(Text(verbatim: DisplayFormat.rate(line)).font(DS.footnote).foregroundStyle(DS.ink2).monospacedDigit(),
-                         at: CGPoint(x: size.width, y: max(8, y(line))), anchor: .trailing)
+                         at: CGPoint(x: size.width, y: y(line)), anchor: .trailing)
         }
         let place = plot / CGFloat(model.slots)
         let width = min(12, max(1, place - 2))

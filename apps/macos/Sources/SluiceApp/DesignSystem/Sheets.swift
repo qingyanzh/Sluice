@@ -80,6 +80,8 @@ private struct SheetTextInput: ViewModifier {
 /// the text background, near black in dark mode, a hole in the lighter card. Drawn here instead:
 /// the card's tone one step up, the separator's edge, the system's focus colour as the ring.
 struct FormCardField: ViewModifier {
+    /// From the field's edge to its words.
+    static let inset: CGFloat = 8
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
@@ -89,7 +91,7 @@ struct FormCardField: ViewModifier {
         content.textFieldStyle(.plain)
             .foregroundStyle(enabled ? DS.ink : DS.inkFaint)
             .focused($focused)
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, Self.inset).padding(.vertical, 4)
             .background(DS.formField, in: shape)
             .overlay(shape.strokeBorder(focused ? SystemMark.focus : DS.fieldStroke, lineWidth: focused ? 2 : 1))
     }

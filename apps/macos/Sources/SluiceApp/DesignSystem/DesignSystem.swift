@@ -172,9 +172,12 @@ enum DS {
     /// Chart series in a fixed order: system colours.
     static let series: [Color] = [accent, Color(nsColor: .systemTeal), Color(nsColor: .systemPurple), Color(nsColor: .systemPink)]
     /// Chart marks that are not chosen: a neutral grey, so the chosen one in the accent is the only
-    /// colour. No colour is ever faded into a second one (a red faded to pink, a blue
-    /// faded to pale blue, both rejected).
+    /// colour. A colour is not faded into a second one (a red faded to pink, a blue
+    /// faded to pale blue, both rejected), but for `chartUnchosen`.
     static let chartRest = Color.primary.opacity(0.16)
+    /// The bars beside the chosen one where every bar can be chosen (Token 用量): the accent at 35%
+    /// over the card. Mixed here rather than drawn translucent, so grid lines never show through.
+    static let chartUnchosen = tone(light: 0xB8C9E9, dark: 0x495574)
     /// A bar's or ring's empty track: neutral grey, the same under every fill colour.
     static let barTrack = quotaTrack
 
@@ -183,6 +186,11 @@ enum DS {
     static let wellStrong = Color(nsColor: .tertiarySystemFill)
     /// A control's resting fill: the system's.
     static let control = Color(nsColor: .quaternarySystemFill)
+    /// A push button's resting and pressed fill: the system's second and first fills (8% and 10%
+    /// of black or white). The two under them (3% and 5%) left a button on a white card reading
+    /// as bare words.
+    static let button = Color(nsColor: .secondarySystemFill)
+    static let buttonPressed = Color(nsColor: .systemFill)
     /// A selection on the page: the system's.
     static let selectionOnPage = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
     /// A selection on a card: the system's.
@@ -527,19 +535,22 @@ struct EmptyLabel: View {
 }
 
 /// The one empty state of every pane, list and inspector: the system's own
-/// (`ContentUnavailableView`), its symbol, title, what to do, and at most two plain buttons (an
-/// empty state never carries a solid accent). The usual reasons have their own names below, so
+/// (`ContentUnavailableView`), its symbol, title, what to do, and its buttons. The usual reasons have their own names below, so
 /// each is said the same way everywhere.
 struct EmptyState<Actions: View>: View {
     /// Nil while the list is being read: a spinner in the symbol's place.
     let icon: String?
     let title: String
     let detail: String
+    /// Its one button is what the page is waiting for (the first module, the first guard), so it
+    /// is the page's main button. Not for two choices of equal weight, nor for a button that only
+    /// clears a filter, reads again or repeats a toolbar command.
+    let mainAction: Bool
     let actions: Actions
 
     /// Buttons of a page's own (a command that may be disabled); they take the theme's style here.
-    init(icon: String?, title: String, detail: String = "", @ViewBuilder actions: () -> Actions) {
-        self.icon = icon; self.title = title; self.detail = detail; self.actions = actions()
+    init(icon: String?, title: String, detail: String = "", mainAction: Bool = false, @ViewBuilder actions: () -> Actions) {
+        self.icon = icon; self.title = title; self.detail = detail; self.mainAction = mainAction; self.actions = actions()
     }
 
     var body: some View {
@@ -553,9 +564,9 @@ struct EmptyState<Actions: View>: View {
         } actions: {
             actions
         }
-        // The theme's washed button, as everywhere in content: the system drew its grey bezel
-        // here on table pages, which set no button style.
-        .buttonStyle(ThemeButtonStyle())
+        // The theme's button, as everywhere in content: the system drew its grey bezel here on
+        // table pages, which set no button style.
+        .buttonStyle(ThemeButtonStyle(prominent: mainAction))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

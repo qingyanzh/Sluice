@@ -923,7 +923,7 @@
 "已用完" = "Used up";
 "服务商未提供流量信息" = "No usage data from the provider";
 "，" = "; ";
-"。" = ".";
+"。" = ". ";
 "未运行" = "Not running";
 "需要更新" = "Update Needed";
 "更新辅助程序" = "Update Helper";
@@ -3775,7 +3775,7 @@
 "模块未更新，已保留原有内容" = "The module was not updated; its copy stays";
 "立即更新" = "Update Now";
 "运行记录" = "Run History";
-"%@ · 已运行 %@" = "%1$@ · running for %2$@";
+"%@ · 已运行%@" = "%1$@ · running for %2$@";
 "内核" = "Core";
 "同步失败" = "Sync failed";
 "%@ 重置" = "Resets %@";
@@ -3938,12 +3938,11 @@
 "峰值 %@，平均 %@" = "Peak %@, average %@";
 "60 秒前" = "60 s ago";
 "10 分钟前" = "10 min ago";
-"本次流量最多，已运行 %@" = "Most traffic this run, up %@";
+"本次流量最多，已运行%@" = "Most traffic this run, up %@";
 "连接质量" = "Quality";
 "最近 5 分钟" = "Last 5 min";
 "成功率" = "Success rate";
 "不计目标自身的失败" = "Failures of the target itself are not counted";
-"失败请求" = "Failures";
 "建立耗时" = "Setup time";
 "成功连接的中位数" = "Median of successful connections";
 "共 %lld 个" = "%lld in all";
@@ -4437,7 +4436,7 @@
 "近 5 分钟经此节点" = "Through this node, last 5 min";
 "近 5 分钟内没有应用的连接经过此节点" = "No app connected through this node in the last 5 minutes";
 "节点测试的结果，与应用的连接分开统计" = "From node tests, counted apart from apps' connections";
-"5 分钟内" = "5 min";
+"5 分钟内" = "5m";
 "当前连接" = "Open connections";
 "此刻打开的连接。速度按最近 3 秒计算，包含刚关闭的连接" = "Connections open right now. Speeds cover the last 3 seconds, including connections just closed";
 "内核启动以来的全部流量，包括查询出口、下载规则集等 Sluice 自身的请求" = "All traffic since the core started, including Sluice's own requests such as exit lookups and rule set downloads";
@@ -4487,3 +4486,4 @@
 "N 条规则" = "N rules";
 "直接选中该项的规则数量" = "How many rules choose it directly";
 "点按以固定经过此项的路径，再次点按取消；连线也可单独点按" = "Click to pin the paths through it; click again to release. A line can be clicked on its own";
+"近 1 分钟 1 个应用联网" = "1 app in the last minute";

@@ -241,9 +241,9 @@ struct ThemeCapsule: View {
         // Every action but the page's main one on the neutral fill, words in ink: the blue wash on
         // every button made each page a field of blue pills; blue is
         // the main action's alone, as in the system's dialogs.
-        Capsule().fill(!enabled ? AnyShapeStyle(Color(nsColor: .quaternarySystemFill).opacity(0.6))
+        Capsule().fill(!enabled ? AnyShapeStyle(DS.button.opacity(0.5))
                        : prominent ? AnyShapeStyle(destructive ? Verdict.problem.color : DS.accentSolid)
-                       : AnyShapeStyle(Color(nsColor: pressed ? .tertiarySystemFill : .quaternarySystemFill)))
+                       : AnyShapeStyle(pressed ? DS.buttonPressed : DS.button))
             .overlay { if prominent && pressed { Capsule().fill(Color.black.opacity(0.12)) } }
     }
 }

@@ -108,6 +108,27 @@ import XCTest
         XCTAssertFalse(TokenUsageSection.emptyWords(day, scale: .day, others: false).contains("柱子"), "no bar to click")
     }
 
+    /// Two sentences in English have a space between them.
+    func testSentencesAreSpacedInEnglish() throws {
+        let day = Date(timeIntervalSince1970: 1_798_000_000)
+        try EnglishFixture.run {
+            let words = TokenUsageSection.emptyWords(day, scale: .day, others: true)
+            XCTAssertTrue(words.contains(". Click"), words)
+        }
+    }
+
+    /// Opened on the latest period with usage; on the latest when there is none at all.
+    func testTokenUsageOpensWhereThereIsUsage() {
+        func bucket(_ day: Double, _ tokens: Int) -> TokenReport.Bucket {
+            .init(start: Date(timeIntervalSince1970: day * 86_400), breakdown: .init(total: .init(input: tokens)))
+        }
+        let used = [bucket(1, 5), bucket(2, 7), bucket(3, 0)]
+        XCTAssertEqual(TokenUsageSection.opening(used), used[1])
+        XCTAssertEqual(TokenUsageSection.opening([bucket(1, 5), bucket(2, 7)])?.start, bucket(2, 7).start)
+        XCTAssertEqual(TokenUsageSection.opening([bucket(1, 0), bucket(2, 0)])?.start, bucket(2, 0).start)
+        XCTAssertNil(TokenUsageSection.opening([]))
+    }
+
     func testARuleSetWithoutFiguresSaysWhy() {
         let elsewhere = RuleSetRowModel(id: "o|RULE-SET|a", kind: "RULE-SET", source: "a", origin: "", profiles: "工作")
         let stopped = RuleSetRowModel(id: "s|RULE-SET|a", kind: "RULE-SET", source: "a", origin: "", profiles: "当前配置")

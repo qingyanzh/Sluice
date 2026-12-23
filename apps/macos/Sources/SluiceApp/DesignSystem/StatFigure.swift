@@ -30,11 +30,17 @@ struct StatFigure: View {
     var size = Size.regular
     var tone: Color = DS.ink
     var alignment: HorizontalAlignment = .leading
+    /// The larger figure it stands beside: this one takes that line's height and baseline, so the
+    /// labels line up as well as the numbers.
+    var beside: Size?
 
     var body: some View {
         VStack(alignment: alignment, spacing: size == .reading ? 0 : 4) {
             Text(verbatim: label).font(DS.statLabel).foregroundStyle(DS.ink2).lineLimit(1)
-            FigureWithUnit(value: value, size: size, tone: tone)
+            ZStack(alignment: Alignment(horizontal: alignment, vertical: .lastTextBaseline)) {
+                if let beside { Text(verbatim: "0").font(beside.number).hidden().accessibilityHidden(true) }
+                FigureWithUnit(value: value, size: size, tone: tone)
+            }
         }
         .accessibilityElement(children: .combine)
     }
