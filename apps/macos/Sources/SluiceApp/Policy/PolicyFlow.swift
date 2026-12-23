@@ -300,23 +300,58 @@ struct PolicyFlowCanvas: View {
             GeometryReader { proxy in
                 // Quiet links first, the lit path on top of them.
                 let ordered = layout.links.sorted { on($0, lit) == on($1, lit) ? false : !on($0, lit) }
+                let frames = anchors.mapValues { proxy[$0] }
+                let routes = Self.routes(layout.links, columns: layout.columns.map { $0.map(\.id) }, frames: frames)
                 ForEach(ordered, id: \.self) { link in
-                    if let from = anchors[link.from], let to = anchors[link.to] {
-                        let a = proxy[from], b = proxy[to]
+                    if let route = routes[link] {
                         let active = lit != nil && on(link, lit)
                         Path { path in
-                            let start = CGPoint(x: a.maxX, y: a.midY), end = CGPoint(x: b.minX, y: b.midY)
-                            let bend = max(24, (end.x - start.x) * 0.5)
-                            path.move(to: start)
-                            path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
+                            path.move(to: route[0])
+                            // Between two columns a curve; past a column straight, in the gap between its boxes.
+                            for (index, end) in route.enumerated().dropFirst() {
+                                let start = route[index - 1]
+                                if index.isMultiple(of: 2) { path.addLine(to: end); continue }
+                                let bend = (end.x - start.x) * 0.75
+                                path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
+                            }
                         }
                         .stroke(active ? color(for: link, kinds: kinds) : lit == nil ? DS.ink.opacity(0.16) : DS.ink.opacity(0.05),
-                                style: StrokeStyle(lineWidth: active ? 1.8 : 1, lineCap: .round))
+                                style: StrokeStyle(lineWidth: active ? 1.8 : 1, lineCap: .round, lineJoin: .round))
                     }
                 }
             }
         }
         .motion(DS.highlight, value: shown)
+    }
+
+    /// Where each link runs: from its box to the next column's edge, then, for every column it only
+    /// passes, in at one side and out at the other through the gap between boxes nearest its way.
+    /// Drawn straight, it went under the box in between and read as that box's own link.
+    static func routes(_ links: [PolicyFlowLayout.Link], columns: [[String]], frames: [String: CGRect]) -> [PolicyFlowLayout.Link: [CGPoint]] {
+        var place: [String: Int] = [:]
+        for (index, column) in columns.enumerated() { for id in column { place[id] = index } }
+        var taken: [String: Int] = [:]
+        var out: [PolicyFlowLayout.Link: [CGPoint]] = [:]
+        for link in links {
+            guard let from = frames[link.from], let to = frames[link.to], let first = place[link.from], let last = place[link.to] else { continue }
+            let start = CGPoint(x: from.maxX, y: from.midY), end = CGPoint(x: to.minX, y: to.midY)
+            var route = [start]
+            for index in first + 1..<max(first + 1, last) {
+                let boxes = columns[index].compactMap { frames[$0] }.sorted { $0.minY < $1.minY }
+                guard let top = boxes.first, let bottom = boxes.last else { continue }
+                let share = end.x > start.x ? (top.midX - start.x) / (end.x - start.x) : 0.5
+                let way = start.y + (end.y - start.y) * share
+                let gaps = [top.minY - 6] + zip(boxes, boxes.dropFirst()).map { ($0.maxY + $1.minY) / 2 } + [bottom.maxY + 6]
+                let gap = gaps.indices.min { abs(gaps[$0] - way) < abs(gaps[$1] - way) } ?? 0
+                // Links sharing a gap run side by side: 0, 2, -2, 4, -4 points from its middle.
+                let lane = taken["\(index)/\(gap)", default: 0] % 5
+                taken["\(index)/\(gap)", default: 0] += 1
+                let y = gaps[gap] + CGFloat((lane + 1) / 2 * 2 * (lane.isMultiple(of: 2) ? -1 : 1))
+                route += [CGPoint(x: top.minX, y: y), CGPoint(x: top.maxX, y: y)]
+            }
+            out[link] = route + [end]
+        }
+        return out
     }
 
     private func on(_ link: PolicyFlowLayout.Link, _ lit: Set<String>?) -> Bool {
