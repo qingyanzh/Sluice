@@ -731,6 +731,13 @@ async fn a_poor_network_slows_and_fails_the_requests_it_is_set_for() {
     let [answer, _] = ask(DIRECT, ["", ""], get(slow)).await;
     assert!(answer.contains("origin GET /slow"), "whole and unchanged: {answer}");
     assert!(started.elapsed() > Duration::from_millis(400), "{:?}", started.elapsed());
+    // Turned off, what still waits goes at once: 16 KB would take over two minutes.
+    let mut body = paced(full(vec![7; 16 << 10]), true);
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(first.len(), 12, "in parts, not a frame at a time");
+    crate::conditions::shared().set(b"null").unwrap();
+    let rest = tokio::time::timeout(Duration::from_secs(2), body.collect()).await.expect("no wait is left").unwrap().to_bytes();
+    assert_eq!(first.len() + rest.len(), 16 << 10);
     crate::conditions::shared().set(br#"{"pattern":"poor.example","fail_percent":100}"#).unwrap();
     let [answer, inspected] = ask(DIRECT, ["", ""], get(slow)).await;
     assert!(answer.starts_with("error: failed by") && inspected.contains("failed by"), "{answer} {inspected}");

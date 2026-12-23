@@ -252,35 +252,52 @@ fn hear(flow: &mut Flow, response: &HeaderMap) -> Option<[Reader; 2]> {
     ])
 }
 
-/// A body at the speed the panel's network conditions leave it: each frame waits its turn.
+/// A body at the speed the panel's network conditions leave it: each part of a frame waits its turn.
 struct Paced {
     inner: Body,
     down: bool,
-    waiting: Option<(Pin<Box<tokio::time::Sleep>>, hyper::body::Frame<Bytes>)>,
+    /// What is left of the last frame.
+    rest: Bytes,
+    /// The part whose turn is next.
+    waiting: Option<(Bytes, crate::conditions::Wait, Pin<Box<tokio::time::Sleep>>)>,
 }
 
 impl hyper::body::Body for Paced {
     type Data = Bytes;
     type Error = hyper::Error;
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut TaskCx<'_>) -> Poll<Option<Result<hyper::body::Frame<Bytes>, hyper::Error>>> {
+        let shaper = crate::conditions::shared();
         loop {
-            if let Some((sleep, _)) = &mut self.waiting {
-                std::task::ready!(std::future::Future::poll(sleep.as_mut(), cx));
-                return Poll::Ready(self.waiting.take().map(|(_, frame)| Ok(frame)));
+            if let Some((_, wait, sleep)) = &mut self.waiting {
+                if let Some(left) = shaper.left(*wait) {
+                    std::task::ready!(std::future::Future::poll(sleep.as_mut(), cx));
+                    sleep.as_mut().reset(tokio::time::Instant::now() + left);
+                    continue;
+                }
+                return Poll::Ready(self.waiting.take().map(|(part, ..)| Ok(hyper::body::Frame::data(part))));
             }
-            let frame = match std::task::ready!(Pin::new(&mut self.inner).poll_frame(cx)) {
-                Some(Ok(frame)) => frame,
+            if !self.rest.is_empty() {
+                let Some((bytes, wait)) = shaper.turn(self.down, self.rest.len()) else {
+                    return Poll::Ready(Some(Ok(hyper::body::Frame::data(std::mem::take(&mut self.rest)))));
+                };
+                let part = self.rest.split_to(bytes);
+                self.waiting = Some((part, wait, Box::pin(tokio::time::sleep(Duration::ZERO))));
+                continue;
+            }
+            match std::task::ready!(Pin::new(&mut self.inner).poll_frame(cx)) {
+                Some(Ok(frame)) => match frame.into_data() {
+                    Ok(data) => self.rest = data,
+                    Err(trailers) => return Poll::Ready(Some(Ok(trailers))),
+                },
                 end => return Poll::Ready(end),
-            };
-            let wait = crate::conditions::shared().wait(self.down, frame.data_ref().map_or(0, Bytes::len));
-            self.waiting = Some((Box::pin(tokio::time::sleep(wait)), frame));
+            }
         }
     }
     fn is_end_stream(&self) -> bool {
-        self.waiting.is_none() && self.inner.is_end_stream()
+        self.waiting.is_none() && self.rest.is_empty() && self.inner.is_end_stream()
     }
     fn size_hint(&self) -> hyper::body::SizeHint {
-        if self.waiting.is_some() {
+        if self.waiting.is_some() || !self.rest.is_empty() {
             hyper::body::SizeHint::default()
         } else {
             self.inner.size_hint()
@@ -289,7 +306,7 @@ impl hyper::body::Body for Paced {
 }
 
 fn paced(inner: Body, down: bool) -> Body {
-    Paced { inner, down, waiting: None }.boxed()
+    Paced { inner, down, rest: Bytes::new(), waiting: None }.boxed()
 }
 
 /// A request the panel's network conditions let fail: its connection closes, as a lost one's.
@@ -610,7 +627,8 @@ impl Session {
         let mut body = observed(body, flow.exchange.request_body.clone());
         let conditions = if self.internal() { None } else { crate::conditions::shared().for_url(&flow.exchange.url) };
         if let Some(conditions) = &conditions {
-            tokio::time::sleep(Duration::from_millis(conditions.latency_ms)).await;
+            let shaper = crate::conditions::shared();
+            shaper.sleep(shaper.delay(Duration::from_millis(conditions.latency_ms))).await;
             if rand::random::<u32>() % 100 < u32::from(conditions.fail_percent) {
                 flow.decision.traffic.end();
                 flow.fail(Lost.to_string());
