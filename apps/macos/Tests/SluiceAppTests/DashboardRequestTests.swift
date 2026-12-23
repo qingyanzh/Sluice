@@ -5,6 +5,56 @@ import XCTest
 @testable import SluiceApp
 
 @MainActor final class DashboardRequestTests: XCTestCase {
+    /// The time of an open request goes on by itself, in the inspector and in the table, and stands
+    /// still for one that ended and in a paused list.
+    @MainActor func testAnOpenRequestsTimeGoesOn() throws {
+        let (core, defaults, cleanup) = try RichPageSnapshotTests.fixture()
+        defer { cleanup() }
+        core.findCore = { nil }
+        let start = Int(Date().timeIntervalSince1970 * 1000) - 5000
+        func row(ended: Bool) throws -> DashboardRequest {
+            let json = #"{"id":7,"time_ms":\#(start),"network":"tcp","target":"idle.test:443","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1\#(ended ? #","end_ms":\#(start + 900)"# : "")}"#
+            return DashboardRequest(try JSONDecoder().decode(Connection.self, from: Data(json.utf8)))
+        }
+        func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        func texts(ended: Bool, held: Bool = false) throws -> Set<String> {
+            final class Seen { var texts: Set<String> = [] }
+            let seen = Seen()
+            let view = RequestDuration(row: try row(ended: ended), held: held) { text in let _ = seen.texts.insert(text); Text(verbatim: text) }
+            let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 200, height: 60), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.alphaValue = 0.01
+            window.contentView = NSHostingView(rootView: view)
+            window.orderFrontRegardless(); wait(2.4)
+            window.close()
+            return seen.texts
+        }
+        XCTAssertGreaterThanOrEqual(try texts(ended: false).count, 2)
+        XCTAssertEqual(try texts(ended: true).count, 1)
+        XCTAssertEqual(try texts(ended: false, held: true).count, 1)
+
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1500, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        func find(in view: NSView?) -> RequestTableView? { view.flatMap { $0 as? RequestTableView ?? $0.subviews.lazy.compactMap { find(in: $0) }.first } }
+        func shown(ended: Bool) throws -> (before: String, after: String) {
+            let json = #"[{"id":7,"time_ms":\#(start),"network":"tcp","target":"idle.test:443","policy":"DIRECT","rule":"FINAL","outbound":"DIRECT","process":"curl","up":1,"down":1\#(ended ? #","end_ms":\#(start + 900)"# : "")}]"#
+            core.connections = try JSONDecoder().decode([Connection].self, from: Data(json.utf8)); core.connectionsLoaded = true
+            window.contentView = NSHostingView(rootView: DashboardRequestsView(active: false).environment(core).defaultAppStorage(defaults))
+            window.orderFront(nil); wait(0.5)
+            let table = try XCTUnwrap(find(in: window.contentView)), column = table.column(withIdentifier: NSUserInterfaceItemIdentifier("duration"))
+            XCTAssertFalse(table.tableColumns[column].isHidden)
+            func text() -> String { (table.view(atColumn: column, row: 0, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue ?? "" }
+            let before = text()
+            wait(1.2)
+            (table.delegate as? NativeRequestTable.Coordinator)?.countOn()
+            return (before, text())
+        }
+        let open = try shown(ended: false), ended = try shown(ended: true)
+        XCTAssertNotEqual(open.before, open.after)
+        XCTAssertEqual(ended.before, ended.after)
+    }
+
     private func connection(_ extra: String, process: String? = "Calculator") throws -> Connection {
         let json = """
         {"id":24636,"time_ms":1763000000000,"network":"https","target":"www.gstatic.com:443","policy":"Proxy","rule":"DOMAIN-SUFFIX,gstatic.com","outbound":"AnyTLS-1","process":\(process.map { "\"\($0)\"" } ?? "null"),"src":"127.0.0.1:55043","up":417,"down":4096\(extra)}

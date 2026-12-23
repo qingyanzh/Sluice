@@ -55,6 +55,8 @@ extension DS {
     static let wideGap: CGFloat = 20
     /// Above and below a row's content in a form's card.
     static let formRowInset: CGFloat = 12
+    /// From a page's card to its rows' words.
+    static let formCardInset: CGFloat = 16
 }
 
 /// One group: its header, its rows in one white card with separators between them, its footer.
@@ -64,7 +66,7 @@ private struct WideSectionCard: View {
     var compact = false
 
     var body: some View {
-        let inset: CGFloat = compact ? 12 : 16
+        let inset: CGFloat = compact ? 12 : DS.formCardInset
         VStack(alignment: .leading, spacing: compact ? 6 : 8) {
             if !section.header.isEmpty {
                 section.header

@@ -5,7 +5,11 @@ import SwiftUI
 struct PolicyInspectorKey: Equatable {
     let active: Bool
     let selection: String?
-    let groups: Int
+    /// The group and the member selected, nil once they are gone from the table.
+    let group: PolicyGroup?
+    let member: String?
+    /// The profile's text the page read last: who refers to the groups comes from it.
+    let reading: Int
 }
 
 /// What the policy page's inspector shows: the group selected (or the group a nested member is),
@@ -17,8 +21,9 @@ struct PolicyInspectorKey: Equatable {
     var memberGroup: String?
     /// Who refers to the groups (the profile as the page last read it), for the group's facts.
     var organization: PolicyOrganization?
-    var groupCommands: CommandSet?
-    var memberCommands: CommandSet?
+    /// Asked for when shown: whether they can run changes while the selection stays.
+    var groupCommands: (() -> CommandSet)?
+    var memberCommands: (() -> CommandSet)?
 }
 
 /// The window inspector's content on the policy page, one view for as long as the page shows.
@@ -27,11 +32,11 @@ struct PolicyInspectorPane: View {
     let model: PolicyInspection
 
     var body: some View {
-        if let member = model.member, let commands = model.memberCommands, let node = core.nodeRecords[member] {
+        if let member = model.member, let commands = model.memberCommands?(), let node = core.nodeRecords[member] {
             PolicyMemberInspector(node: node, group: model.memberGroup,
                                   latency: PolicyRows.latency(of: member, lookup: core.latencyLookup),
                                   commands: commands)
-        } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands {
+        } else if let name = model.group, let group = core.strategyGroups.first(where: { $0.group == name }), let commands = model.groupCommands?() {
             PolicyGroupInspector(group: group, facts: core.groupContext(organization: model.organization).facts(group), commands: commands)
         } else {
             // With no group at all there is nothing to choose: say why (the profile could not be

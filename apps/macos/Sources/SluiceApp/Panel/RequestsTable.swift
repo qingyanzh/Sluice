@@ -211,6 +211,7 @@ struct DashboardRequestsView: View {
             }
             inspection.row = key.row
         }
+        .onChange(of: paused, initial: true) { _, held in inspection.held = held }
         // The filter bar's list follows the rows, and its choices come back to this view's filters.
         .onChange(of: sourcesState(groups: groups, titles: titles, total: matching.count), initial: true) { _, state in
             sources.update(state)
@@ -231,7 +232,9 @@ struct DashboardRequestsView: View {
         }
         .onChange(of: core.requestFocus) { _, focus in applyFocus(focus) }
         // The main menu's 请求 acts on the selected request, as its row's menu does.
-        .focusedSceneValue(\.requestCommands, menuContext(rows: rows, source: source))
+        // Only from the view on screen: all six are kept, and 活动 left the menu acting on what was
+        // chosen in 最近.
+        .focusedSceneValue(\.requestCommands, pageActive ? menuContext(rows: rows, source: source) : nil)
         // Esc clears the selection as on every table page (it did not here).
         .escapeClearsSelection(selection != nil) { selection = nil }
 
@@ -375,7 +378,7 @@ struct DashboardRequestsView: View {
     private var fit: TableColumnFit { active ? Self.activeColumns : Self.columns }
 
     private func table(_ rows: [DashboardRequest], titles: [String: String]) -> some View {
-        NativeRequestTable(rows: rows, titles: titles, guardTitles: RuleReading.guardTitles(core), fit: fit,
+        NativeRequestTable(rows: rows, held: paused, titles: titles, guardTitles: RuleReading.guardTitles(core), fit: fit,
                            selection: $selection, sortOrder: $sortOrder, scrollTarget: $scrollTarget, savedColumns: $savedColumns,
                            autosaveName: "SluiceRequests.\(kind.rawValue).v2",
                            entries: { entries(for: $0) }, perform: { core.perform($0, filter: applyFilter) })
@@ -483,6 +486,7 @@ private struct RequestInspectorKey: Equatable {
 @Observable @MainActor final class RequestInspection {
     var row: DashboardRequest?
     var active = false
+    var held = false
     var sheet: RequestSheet?
     @ObservationIgnored var filter: ((RequestIntent) -> Void)?
 }
@@ -493,7 +497,7 @@ struct RequestInspectorPane: View {
     let model: RequestInspection
     var body: some View {
         if let row = model.row {
-            RequestInspector(row: row, active: model.active, filter: model.filter, present: { model.sheet = $0 }).id(row.id)
+            RequestInspector(row: row, active: model.active, held: model.held, filter: model.filter, present: { model.sheet = $0 }).id(row.id)
         } else {
             EmptyState.noSelection(model.active ? "未选择连接" : "未选择请求", detail: "选择一行，查看其经过的规则、策略组和节点")
         }

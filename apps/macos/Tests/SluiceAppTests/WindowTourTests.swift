@@ -215,6 +215,47 @@ import XCTest
         XCTAssertGreaterThan(seen.entries ?? 0, 0, "the menu saw the context but no entries for the selected request")
     }
 
+    /// 请求 is about the view on screen and its own selection; on a view without requests it has nothing.
+    func testTheRequestMenuFollowsTheView() throws {
+        final class Seen { var context: RequestMenuContext? }
+        struct Probe: View {
+            let seen: Seen
+            @FocusedValue(\.requestCommands) private var context
+            var body: some View { let _ = { seen.context = context }(); Color.clear }
+        }
+        let seen = Seen()
+        let tour = try open({ _ in AnyView(PanelWindow().background(Probe(seen: seen))) }, size: NSSize(width: 1280, height: 760))
+        defer { tour.cleanup() }
+        let window = tour.window, core = tour.core
+        core.state = .running
+        core.connections = Array(try Self.requestPool(20)); core.connectionsLoaded = true
+        core.activeConnections = try JSONDecoder().decode([ActiveConnection].self, from: Data(#"""
+        [{"id":900,"start_ms":1800000000000,"network":"tcp","target":"open.test:443","src":"127.0.0.1:5","rule":"FINAL","policy":"DIRECT","chain":[],"outbound":"DIRECT","process":"curl","up":1,"down":1,"rate_up":0,"rate_down":0}]
+        """#.utf8))
+        window.makeKeyAndOrderFront(nil)
+        func show(_ view: RequestsViewKind) { core.requestedPanelView = view; settle(window) { [toolbar(window).description, "\(seen.context?.entries.count ?? -1)"] } }
+        func table(rows: Int) throws -> RequestTableView {
+            try XCTUnwrap(views(RequestTableView.self, in: try XCTUnwrap(window.contentView)).first { isShown($0) && $0.numberOfRows == rows })
+        }
+        func can(_ command: AppCommand) -> Bool? { seen.context.flatMap { RequestMenu.action(command, in: $0.entries)?.enabled } }
+        show(.recent)
+        try table(rows: 20).selectRowIndexes([0], byExtendingSelection: false)
+        settle(window) { seen.context?.entries.count ?? -1 }
+        XCTAssertNotNil(can(.trace))
+        XCTAssertNotNil(seen.context?.commands[.clearRequests])
+
+        show(.active)
+        XCTAssertEqual(seen.context?.entries.count, 0, "nothing is selected here")
+        XCTAssertNil(seen.context?.commands[.clearRequests], "open connections are not cleared")
+        try table(rows: 1).selectRowIndexes([0], byExtendingSelection: false)
+        settle(window) { seen.context?.entries.count ?? -1 }
+        XCTAssertEqual(can(.disconnect), true)
+        for view in [RequestsViewKind.dns, .clients, .traffic, .logs] { show(view); XCTAssertNil(seen.context, "\(view)") }
+        show(.recent)
+        XCTAssertNotNil(can(.trace), "its own selection again")
+        XCTAssertNotEqual(can(.disconnect), true)
+    }
+
     /// The 最近 view's native table (`NativeRequestTable`) does what its SwiftUI table did: a
     /// header click sorts, the header menu hides a column and remembers it, a selected row stays
     /// selected as new requests arrive, Esc clears it (the menu's view of it:

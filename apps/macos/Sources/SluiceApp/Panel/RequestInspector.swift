@@ -226,6 +226,22 @@ struct RequestSheets: ViewModifier {
     }
 }
 
+/// How long a request has taken, counted on by itself while it is open: its record changes only as
+/// it moves data, so an idle connection's time stood still.
+struct RequestDuration<Content: View>: View {
+    let row: DashboardRequest
+    var held = false
+    @ViewBuilder let content: (String) -> Content
+    @Environment(\.pageActive) private var pageActive
+    private var now: Content { content(DashboardRequest.durationText(row.duration())) }
+    var body: some View {
+        if row.open, !held, pageActive {
+            // From its start, so it turns with its own seconds and an update does not restart it.
+            TimelineView(.periodic(from: Date(timeIntervalSince1970: Double(row.startMs) / 1000), by: 1)) { _ in now }
+        } else { now }
+    }
+}
+
 /// The request page's inspector: what the request is, the decision chain that answers "how did it
 /// go and where do I change it", then its details.
 struct RequestInspector: View {
@@ -245,6 +261,8 @@ struct RequestInspector: View {
     @PrivacySetting private var privacy
     let row: DashboardRequest
     let active: Bool
+    /// The list is paused: what it shows stands still.
+    let held: Bool
     var filter: ((RequestIntent) -> Void)?
     /// Opens a sheet over the request view, which outlives the row it was opened from.
     let present: (RequestSheet) -> Void
@@ -255,9 +273,9 @@ struct RequestInspector: View {
     /// The profile's rules, to place the matched rule (nil until read, or when they cannot be).
     @State private var profileRules: [RuleRow]?
 
-    init(row: DashboardRequest, active: Bool, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil,
+    init(row: DashboardRequest, active: Bool, held: Bool = false, filter: ((RequestIntent) -> Void)? = nil, initialTab: Tab = .general, initialExchange: HTTPExchange? = nil,
          present: @escaping (RequestSheet) -> Void = { _ in }) {
-        self.row = row; self.active = active; self.filter = filter; self.present = present
+        self.row = row; self.active = active; self.held = held; self.filter = filter; self.present = present
         _tab = State(initialValue: initialTab)
         _exchange = State(initialValue: initialExchange)
     }
@@ -348,8 +366,10 @@ struct RequestInspector: View {
         // One text, so a narrow inspector wraps it after a whole part instead of cutting each part.
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let tone { Circle().fill(tone.fill).frame(width: 7, height: 7).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 } }
-            Text("\(Text(verbatim: text).foregroundStyle(DS.ink)) · \(Text(verbatim: row.time).monospacedDigit()) · \(Text(verbatim: DashboardRequest.durationText(row.duration())).monospacedDigit())" as LocalizedStringKey)
-                .fixedSize(horizontal: false, vertical: true)
+            RequestDuration(row: row, held: held) { duration in
+                Text("\(Text(verbatim: text).foregroundStyle(DS.ink)) · \(Text(verbatim: row.time).monospacedDigit()) · \(Text(verbatim: duration).monospacedDigit())" as LocalizedStringKey)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .font(DS.footnote).foregroundStyle(DS.ink2).lineLimit(2)
     }
@@ -507,7 +527,7 @@ struct RequestInspector: View {
                     field("当前") { Text("↑ \(DashboardRequest.rateText(row.rateUp, open: true, precision: .detail)) · ↓ \(DashboardRequest.rateText(row.rateDown, open: true, precision: .detail))").monospacedDigit() }
                 }
                 field("开始") { Text(startText).monospacedDigit() }
-                field("时长") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() }
+                field("时长") { RequestDuration(row: row, held: held) { Text(verbatim: $0).monospacedDigit() } }
             } }
         }
     }
@@ -560,7 +580,7 @@ struct RequestInspector: View {
         let longest = max(1, steps.compactMap(\.1).max() ?? 1)
         return Group {
             section("耗时") {
-                fields { field("总计") { Text(DashboardRequest.durationText(row.duration())).monospacedDigit() } }
+                fields { field("总计") { RequestDuration(row: row, held: held) { Text(verbatim: $0).monospacedDigit() } } }
                 ForEach(steps.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {

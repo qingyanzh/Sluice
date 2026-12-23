@@ -741,6 +741,26 @@ fn local_subscriptions_keep_loopback_nodes() {
     }
 }
 
+/// A pasted node on this Mac is taken, as a profile's own line is; a notice is told apart from
+/// text that holds nothing.
+#[test]
+fn pasted_loopback_nodes_are_taken_and_notices_named() {
+    for (text, line) in [
+        ("Local = socks5, 127.0.0.1, 1080\n", "Local = socks5, 127.0.0.1, 1080"),
+        ("trojan://p@localhost:8443#Relay\n", "Relay = trojan, localhost, 8443"),
+        ("proxies:\n- {name: V6, type: socks5, server: '::1', port: 1080}\n", "V6 = socks5, ::1, 1080"),
+    ] {
+        let out = manual_nodes(text);
+        assert!(out.nodes.len() == 1 && out.nodes[0].starts_with(line), "{:?}", out.nodes);
+        assert!(out.skipped.is_empty() && out.notices.is_empty());
+        let own = Config::parse(&format!("[Proxy]\n{}\n[Rule]\nFINAL,DIRECT\n", out.nodes[0])).unwrap();
+        assert_eq!(own.proxies.len(), 1);
+    }
+    let out = manual_nodes("剩余流量 10 GB = trojan, 127.0.0.1, 443, password=p\n");
+    assert!(out.nodes.is_empty() && out.skipped.is_empty());
+    assert_eq!(out.notices, ["剩余流量 10 GB"]);
+}
+
 #[tokio::test]
 async fn file_subscription_expansion_counts_loopback_nodes() {
     let path = crate::util::TestPath::new(std::env::temp_dir().join(format!("sluice-loopback-sub-{}", std::process::id())));

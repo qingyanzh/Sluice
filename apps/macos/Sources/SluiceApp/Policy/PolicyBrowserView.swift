@@ -179,6 +179,7 @@ struct PolicyView: View {
         let used = rows.filter { !organization.isUnused($0.group.group) }
         let unused = rows.filter { organization.isUnused($0.group.group) }
         let lines = PolicyLine.make(used: used, unused: unused, open: { expanded($0).wrappedValue }, showUnused: showUnused || !filter.isEmpty)
+        let chosen = selection.flatMap { find($0, in: rows) }
         VStack(spacing: 0) {
             route(organization)
             policyTable(lines, organization: organization)
@@ -200,20 +201,21 @@ struct PolicyView: View {
         .onPageVisibility { if $0 { refreshText() } }
         // The selected group or member in the window's inspector: one view for as long as the
         // page shows, only its data changes (a new view resizes the column, see the nodes page).
-        .onChange(of: PolicyInspectorKey(active: pageActive, selection: selection, groups: core.strategyGroups.count), initial: true) { _, key in
+        .onChange(of: PolicyInspectorKey(active: pageActive, selection: selection, group: chosen?.group, member: chosen?.option?.name,
+                                         reading: documentGeneration), initial: true) { _, key in
             guard let inspector = windowInspector else { return }
             guard key.active else { inspector.detach("policy"); return }
             if inspector.owner != "policy" {
                 inspector.attach("policy", shown: showInspector, help: "在右侧显示选中策略组或成员的详情") { showInspector = $0 }
                 inspector.show("policy", PolicyInspectorPane(model: inspection))
             }
-            let row = key.selection.flatMap { find($0, in: rows) }
+            let row = chosen
             inspection.group = row?.isGroup == true ? row?.group.group : (row?.nested?.group)
             inspection.member = row?.isGroup == false && row?.nested == nil ? row?.option?.name : nil
             inspection.memberGroup = inspection.member == nil ? nil : row?.group.group
             inspection.organization = organization
-            inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { groupCommands($0, organization: organization) }
-            inspection.memberCommands = row.flatMap { $0.isGroup ? nil : memberCommands($0) }
+            inspection.groupCommands = (row.flatMap { $0.isGroup ? $0.group : $0.nested }).map { group in { groupCommands(group, organization: organization) } }
+            inspection.memberCommands = row.flatMap { row in row.isGroup ? nil : { memberCommands(row) } }
         }
         // A search that hides the selected row clears the selection: the inspector showed a row
         // that was no longer in the table.

@@ -946,10 +946,14 @@ pub struct ManualImport {
     pub nodes: Vec<String>,
     pub chains: Vec<String>,
     pub skipped: Vec<SkippedNode>,
+    /// Entries that are a provider's words, not nodes (`is_metadata`).
+    pub notices: Vec<String>,
 }
 
 pub fn manual_nodes(text: &str) -> ManualImport {
-    let (nodes, mut skipped, _) = parse_with_metadata(text, "");
+    // People's own text, as a local file's: a node on this Mac is one they run (a relay, another
+    // client), and works in a profile's own [Proxy] too. Only a remote subscription puts a notice there.
+    let (nodes, mut skipped, notices) = parse_with_metadata(text, "pasted");
     let nodes = usable_nodes("pasted", nodes, &mut skipped);
     let mut taken = HashSet::new();
     let mut unique = |raw: &str| {
@@ -969,7 +973,7 @@ pub fn manual_nodes(text: &str) -> ManualImport {
     let dialers: HashMap<String, String> = dialers_of(&decoded_body(text)).into_iter().collect();
     let parsed: HashSet<&str> = nodes.iter().map(|(n, _)| n.as_str()).collect();
     let mut names: HashMap<String, String> = HashMap::new();
-    let mut out = ManualImport::default();
+    let mut out = ManualImport { notices, ..Default::default() };
     for (name, def) in &nodes {
         if let Some(dialer) = dialers.get(name) {
             let mut hop = dialer.as_str();

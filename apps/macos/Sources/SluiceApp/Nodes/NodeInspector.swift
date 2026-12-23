@@ -151,9 +151,9 @@ struct NodesInspectorPane: View {
             SubscriptionInspector(section: NodeTableSection(id: "sub:" + subscription, title: subscription, subscription: subscription,
                                                             status: core.subscriptions.first { $0.group == subscription }, rows: rows),
                                   commands: commands)
-        } else if let node = model.node, let commands = model.nodeCommands {
+        } else if let node = model.node, let commands = model.nodeCommands?() {
             NodeInspector(node: node, latency: latency(node), commands: commands)
-        } else if !model.nodes.isEmpty, let commands = model.nodeCommands {
+        } else if !model.nodes.isEmpty, let commands = model.nodeCommands?() {
             NodesSelectionInspector(nodes: model.nodes, latencies: model.nodes.map(latency), commands: commands)
         } else {
             NodesOverviewInspector(overview: model.overview) { model.open($0) }

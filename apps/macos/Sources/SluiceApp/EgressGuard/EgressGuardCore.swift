@@ -8,6 +8,8 @@ extension Core {
     /// Parsed once per version of the config file: pages, the palette and the desktop card read
     /// it on every render, which must not mean a disk read and a parse each time.
     var guardSettings: EgressGuardSettings {
+        // The file is nothing a view can watch; the summary is made anew each time it is written.
+        _ = summary
         let attributes = try? FileManager.default.attributesOfItem(atPath: configPath)
         let stamp = GuardSettingsCache.Stamp(path: configPath, modified: attributes?[.modificationDate] as? Date,
                                              size: (attributes?[.size] as? NSNumber)?.intValue)
