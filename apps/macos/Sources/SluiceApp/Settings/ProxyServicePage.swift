@@ -42,7 +42,12 @@ struct ProxyServicePage: View {
                         // One unbroken address (it wrapped into fragments at 1180).
                         if let port = core.summary.apiPort {
                             HStack(spacing: 8) {
-                                AddressText(text: "127.0.0.1:\(port)")
+                                HStack(spacing: Self.portGap) {
+                                    AddressText(text: "127.0.0.1:")
+                                    // In the fields' measures, so the three ports start on one line.
+                                    AddressText(text: String(port)).padding(.horizontal, FormCardField.inset)
+                                        .frame(width: Self.portWidth, alignment: .leading)
+                                }
                                 CopyValueButton(help: "拷贝地址", value: "127.0.0.1:\(port)")
                             }
                         } else {
@@ -128,6 +133,10 @@ struct ProxyServicePage: View {
 
     // MARK: parts
 
+    /// Between an address and its port, and the port's own width, field or not.
+    private static let portGap: CGFloat = 2
+    private static let portWidth: CGFloat = 64
+
     /// The page's one line under the title: who can connect now, and whose settings these are.
     private var lead: String {
         let on = running && (core.summary.httpListen != nil || core.summary.socksListen != nil)
@@ -165,10 +174,10 @@ struct ProxyServicePage: View {
                 if let listen, let (host, value) = SystemProxy.split(listen) {
                     // The host and the port read as one address: the prefix right against the
                     // field (it never wraps; it stacked "127.0.0.1" a character per line).
-                    HStack(spacing: 2) {
+                    HStack(spacing: Self.portGap) {
                         AddressText(text: host + ":")
                         TextField(L("端口"), text: port, prompt: Text(L("端口")).foregroundStyle(DS.ink2)).labelsHidden().accessibilityLabel(L(title) + " " + L("端口")).textFieldStyle(.sheet)
-                            .multilineTextAlignment(.leading).frame(width: 64).monospacedDigit()
+                            .multilineTextAlignment(.leading).frame(width: Self.portWidth).monospacedDigit()
                     }
                     CopyValueButton(help: "拷贝代理地址", value: "\(scheme)://\(host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host):\(value)")
                 } else {
@@ -277,6 +286,8 @@ struct CopyValueButton: View {
             Image(systemName: copied ? "checkmark" : "doc.on.doc").font(DS.footnote.weight(copied ? .semibold : .regular))
                 .foregroundStyle(copied ? Verdict.ok.color : hover ? DS.ink : DS.ink2)
                 .accessibilityLabel(L(help))
+                // One width for the symbol and its tick: the value beside it stays put on a copy.
+                .frame(width: 16)
         }
         .buttonStyle(.plain).onHover { hover = $0 }
         .actionHelp(help, detail: value)

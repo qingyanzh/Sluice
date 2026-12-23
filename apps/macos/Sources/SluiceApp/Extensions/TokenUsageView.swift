@@ -132,7 +132,7 @@ struct TokenUsageSection: View {
     var titled = true
     @State private var scale = TokenReport.Scale.day
     @PrivacySetting private var privacy
-    /// The chosen bar; nil is the latest (today, this week, this month).
+    /// The bar chosen by hand; nil until one is (`opening`).
     @State private var chosen: Date?
     /// Layout tests: the bar (counted from the latest) shown as chosen.
     var previewHover: Int? = nil
@@ -144,13 +144,16 @@ struct TokenUsageSection: View {
 
     var body: some View {
         let buckets = report.buckets(scale)
-        let current = buckets.first { $0.start == chosen } ?? buckets.last
+        let current = buckets.first { $0.start == chosen } ?? Self.opening(buckets)
         // The page's one line first (what is counted), then the period's readings over the
         // chart, then one list per breakdown, all in one column.
         Section {} footer: { Text(origin).font(DS.body) }
         Section {
-            summary(current)
-            chart(buckets, current: current)
+            // One row: the figures are the chosen bar's, no rule between them.
+            VStack(alignment: .leading, spacing: DS.inline) {
+                summary(current)
+                chart(buckets, current: current)
+            }
         } header: {
             HStack(spacing: DS.inline) {
                 Text(titled ? L("Token 用量") : (current.map { TokenReport.title($0.start, scale: scale) } ?? ""))
@@ -183,6 +186,12 @@ struct TokenUsageSection: View {
         }
     }
 
+    /// The period shown before one is chosen: the latest with any usage, so a morning with none
+    /// yet does not open on a row of zeros; the latest when all are empty.
+    static func opening(_ buckets: [TokenReport.Bucket]) -> TokenReport.Bucket? {
+        buckets.last { $0.breakdown.total.total > 0 } ?? buckets.last
+    }
+
     /// Which period is empty, and how to see one that is not when the chart has any.
     static func emptyWords(_ start: Date?, scale: TokenReport.Scale, others: Bool) -> String {
         let empty = start.map { String(format: L("%@ 无用量"), TokenReport.title($0, scale: scale)) } ?? L("此期间无用量")
@@ -206,10 +215,10 @@ struct TokenUsageSection: View {
         let total = StatFigure(label: L("合计"), value: shown ? TokenReport.tokens(counts.total) : DisplayFormat.none, size: .hero)
         ViewThatFits(in: .horizontal) {
             // The total leads by its size; the kinds beside it share the rest of the row, their
-            // figures on the total's baseline.
-            HStack(alignment: .lastTextBaseline, spacing: 0) {
+            // labels and their figures each on the total's line.
+            HStack(alignment: .top, spacing: 0) {
                 total.frame(minWidth: 148, alignment: .leading)
-                ForEach(readings, id: \.0) { reading in tile(reading).frame(minWidth: 96, maxWidth: .infinity, alignment: .leading) }
+                ForEach(readings, id: \.0) { reading in tile(reading, beside: .hero).frame(minWidth: 96, maxWidth: .infinity, alignment: .leading) }
             }
             VStack(alignment: .leading, spacing: 16) {
                 total
@@ -222,15 +231,15 @@ struct TokenUsageSection: View {
         .padding(.vertical, 8)
     }
 
-    private func tile(_ reading: (String, String, String?)) -> some View {
-        StatFigure(label: reading.0, value: reading.1).appHelp(reading.2 ?? "")
+    private func tile(_ reading: (String, String, String?), beside: StatFigure.Size? = nil) -> some View {
+        StatFigure(label: reading.0, value: reading.1, beside: beside).appHelp(reading.2 ?? "")
     }
 
     /// One bar per day, week or month, stacked by model (the largest four, the rest as one), in
     /// Swift Charts with the system's axes; a click makes a bar the period shown above.
     /// One colour for the data (the per-model hues, faded on unchosen bars, read as
-    /// lilac, pink and teal that meant nothing): every bar the period's total in a quiet grey,
-    /// the chosen bar in the accent. Models are told apart by name in the 模型 list, not by hue.
+    /// lilac, pink and teal that meant nothing): every bar the period's total in a light
+    /// accent, the chosen bar in the accent itself. Models are told apart by name in the 模型 list, not by hue.
     private func chart(_ buckets: [TokenReport.Bucket], current: TokenReport.Bucket?) -> some View {
         let labels = buckets.enumerated().map { index, bucket in
             TokenReport.label(bucket.start, scale: scale, latest: index == buckets.count - 1)
@@ -240,7 +249,7 @@ struct TokenUsageSection: View {
         return Chart {
             ForEach(Array(buckets.enumerated()), id: \.element.id) { index, bucket in
                 BarMark(x: .value("时间", labels[index]), y: .value("Token", loaded ? bucket.breakdown.total.total : 0))
-                    .foregroundStyle(bucket.start == current?.start ? AccentRole.data.color : DS.chartRest)
+                    .foregroundStyle(bucket.start == current?.start ? AccentRole.data.color : DS.chartUnchosen)
                     .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
             }
         }
@@ -267,7 +276,7 @@ struct TokenUsageSection: View {
                         guard let frame = proxy.plotFrame else { return }
                         let x = location.x - geometry[frame].origin.x
                         guard let label: String = proxy.value(atX: x), let index = labels.firstIndex(of: label) else { return }
-                        chosen = index == buckets.count - 1 ? nil : buckets[index].start
+                        chosen = buckets[index].start
                     }
             }
         }

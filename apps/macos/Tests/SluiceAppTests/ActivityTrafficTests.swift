@@ -73,7 +73,49 @@ import SwiftUI
             XCTAssertTrue((2...5).contains(scale.lines.count), "\(peak): \(scale.lines)")
             XCTAssertLessThanOrEqual(scale.lines.last ?? 0, scale.top)
         }
-        XCTAssertEqual(TrafficChartModel.scale(peak: 5.7 * 1_048_576).lines.map { $0 / 1_048_576 }, [2, 4])
+        XCTAssertEqual(TrafficChartModel.scale(peak: 5.7 * 1_048_576).lines.map { $0 / 1_048_576 }, [5, 10])
+    }
+
+    /// The top is 2 KB/s at the least and goes up by 1, 2 and 5: a trickle is drawn, and a rate
+    /// that moves a little does not move the scale.
+    func testTheTopGoesUpInRoundSteps() {
+        let kilo = 1024.0, mega = 1024 * 1024.0
+        func top(_ peak: Double) -> Double { TrafficChartModel.scale(peak: peak).top }
+        XCTAssertEqual([0, 300, 2 * kilo].map(top), [2 * kilo, 2 * kilo, 2 * kilo])
+        XCTAssertEqual([2.1, 5, 5.1, 11, 21, 499].map { top($0 * kilo) / kilo }, [5, 5, 10, 20, 50, 500])
+        XCTAssertEqual([501 * kilo, 1.1 * mega, 700 * mega].map { top($0) / mega }, [1, 2, 1024])
+        XCTAssertEqual(TrafficChartModel.scale(peak: 0).lines, [kilo, 2 * kilo])
+    }
+
+    /// An exit known only by its node's name says it once; one with a region keeps its route.
+    func testAnExitIsNotNamedTwice() throws {
+        var exit = ExitFlowModel.Exit(id: "R", node: "R", kind: .policy(""), name: "拒绝 01")
+        XCTAssertEqual(ExitReading.title(exit), "拒绝 01")
+        XCTAssertNil(ExitReading.subtitle(exit))
+        exit.group = "广告"
+        XCTAssertNotNil(ExitReading.subtitle(exit))
+        let known = ExitFlowModel.Exit(id: "H", node: "H", kind: .policy(""), name: "香港 01")
+        XCTAssertEqual(ExitReading.subtitle(known), unbroken("香港 01"))
+        try EnglishFixture.run {
+            XCTAssertNil(ExitReading.subtitle(.init(id: "U", node: "U", kind: .policy(""), name: "United States")))
+        }
+    }
+
+    /// The narrow quality card's head keeps its period whole, in both languages.
+    func testTheNarrowQualityHeadFits() throws {
+        func width() -> CGFloat {
+            NSHostingView(rootView: ActivityCardHead(title: L("连接质量"), note: L("5 分钟内"), link: (L("面板"), {}))).fittingSize.width
+        }
+        XCTAssertLessThanOrEqual(width(), RunCard.narrowQuality)
+        try EnglishFixture.run { XCTAssertLessThanOrEqual(width(), RunCard.narrowQuality) }
+    }
+
+    func testEnglishCountsOfOne() throws {
+        try EnglishFixture.run {
+            XCTAssertEqual(Localization.count("近 1 分钟 %lld 个应用联网", 1), "1 app in the last minute")
+            XCTAssertEqual(Localization.count("%lld 个应用", 1), "1 app")
+            XCTAssertEqual(Localization.count("%lld 个请求", 1), "1 request")
+        }
     }
 
     /// The core keeps sampling while no window shows: its samples fill what the live ticks lack,

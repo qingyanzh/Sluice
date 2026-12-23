@@ -237,7 +237,7 @@ struct ModulesView: View {
     var body: some View {
         Group {
             if entries.isEmpty {
-                EmptyState(icon: Pane.modules.icon, title: "暂无模块", detail: "添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置") {
+                EmptyState(icon: Pane.modules.icon, title: "暂无模块", detail: "添加 .sgmodule 文件或地址，将其规则和重写叠加到此配置", mainAction: true) {
                     Button(L("添加模块…")) { adding = true }.disabled(!core.canChangeProfile)
                 }
                 // On the grey the page has once it lists modules (it was white while empty).

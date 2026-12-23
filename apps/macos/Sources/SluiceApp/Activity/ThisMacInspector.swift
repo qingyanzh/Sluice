@@ -134,7 +134,7 @@ struct ThisMacInspector: View {
             if let run = coreRun {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     LabeledContent(L("内核")) {
-                        Text(verbatim: String(format: L("%@ · 已运行 %@"), run.version,
+                        Text(verbatim: String(format: L("%@ · 已运行%@"), run.version,
                                               DisplayFormat.remaining(context.date.timeIntervalSince(run.started))))
                             .monospacedDigit()
                     }

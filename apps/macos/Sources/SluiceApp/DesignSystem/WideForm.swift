@@ -137,7 +137,9 @@ extension FormStyle where Self == CardFormStyle {
 /// second text) at the left, the value at the right in the secondary ink.
 struct WideRowLabeledContent: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        // The value centred on the whole row, as the switches (`WideRowToggle`): on the title's
+        // line a field and its copy button sat high beside a title with a description.
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 configuration.label.wideRowDescriptions()
             }

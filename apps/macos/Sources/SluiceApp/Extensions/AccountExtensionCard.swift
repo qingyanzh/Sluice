@@ -105,7 +105,9 @@ struct AccountExtensionCard: View {
         LabeledContent("权限", value: L("登录文件、钥匙串、官方账号服务"))
         installationLocation
         HStack(spacing: DS.inline) {
+            // Until it is installed this is the page's one main action.
             Button(L(manager.installed ? "检查扩展更新" : "下载扩展")) { install { await manager.download() } }
+                .buttonStyle(ThemeButtonStyle(prominent: !manager.installed))
             Button("从文件安装…") { install { await manager.installFromFile() } }
             Spacer(minLength: DS.inline)
             if manager.installed {
@@ -118,7 +120,7 @@ struct AccountExtensionCard: View {
     private var installationLocation: some View {
         LabeledContent("安装位置") {
             HStack(spacing: DS.inline) {
-                Text(manager.installationDirectory.path).foregroundStyle(DS.ink2)
+                Text(verbatim: (manager.installationDirectory.path as NSString).abbreviatingWithTildeInPath).foregroundStyle(DS.ink2)
                     .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     .appHelp(manager.installationDirectory.path)
                 Button("更改…") { Task { await manager.chooseInstallationDirectory() } }
